@@ -4,7 +4,8 @@
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-16 (A2, review round 1)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-16 (A3, review round 2)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-16 (A4, round-three brake)
-**Status:** ready to build from `origin/main` `20678b2ef`; BF-1010 slice 2 is merged (PR #2169). **Anchors** were read at `b3b611819`, which is `origin/main` `600cb2746` plus BF-1010 slice 2. BF-1010 touches no file named here: `git diff --name-only origin/main HEAD` lists only Bridge, fault, tracker and ledger files. On 2026-12-15 the orchestrator re-checked against `20678b2ef` that every SEARCH anchor of sections 3.3 and 3.4 occurs exactly once and that no file under `ui/src/components/profile`, `ui/src/audio`, `ui/src/test`, `useStore.ts`, `e2e/_helpers.ts` or `components/ui` changed since `b3b611819`. **Dependencies:** none. **Tests:** 58 new named cases (79 runtime tests) in five new files, two new test helpers, and one new browser spec (verification, 4 cases). **Numbers:** BF-1027 is the issue's own number. No new AD or BF.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-16 (A5, round-three brake, second call)
+**Status:** ready to build from `origin/main` `20678b2ef`; BF-1010 slice 2 is merged (PR #2169). **Anchors** were read at `b3b611819`, which is `origin/main` `600cb2746` plus BF-1010 slice 2. BF-1010 touches no file named here: `git diff --name-only origin/main HEAD` lists only Bridge, fault, tracker and ledger files. On 2026-12-15 the orchestrator re-checked against `20678b2ef` that every SEARCH anchor of sections 3.3 and 3.4 occurs exactly once and that no file under `ui/src/components/profile`, `ui/src/audio`, `ui/src/test`, `useStore.ts`, `e2e/_helpers.ts` or `components/ui` changed since `b3b611819`. **Dependencies:** none. **Tests:** 61 new named cases (82 runtime tests) in five new files, two new test helpers, and one new browser spec (verification, 4 cases). **Numbers:** BF-1027 is the issue's own number. No new AD or BF.
 
 **License posture.** No new dependency and no copied code. The change uses the browser's Web Locks API and the repo's own `Button`, speech ledger and isolation helper.
 
@@ -87,8 +88,9 @@ Verify all changes comply with the Engineering Principles in `.github/copilot-in
    further wait before writing it fences it again with a mark taken in the same tick as the read (the sidebar's
    mount hydration, the only such caller). A view this tab builds without a read (a chat reply in a thread the
    store lacks) is, where Web Locks exist, read with `getThread` before the reply's speech decision and installed
-   only after that read, filled from what this tab heard if the read fails (§3.19). The guarantee is this
-   browser's knowledge: an End made where no notice reaches shows at the next read.
+   only after that read; the view is not pointed at the thread before it, and what this tab heard fills the view if
+   the read fails (§3.19). The guarantee is this browser's knowledge: an End made where no notice reaches shows at
+   the next read.
 7. **Losing the call retires its audio.** On role `elsewhere`, `stopSpeakingFor(speechOwner, 'call-played-elsewhere')`
    drops this surface's queued entries and stops the playing utterance if this surface queued it (read from the
    device's owner, `_activeOwner`, set with `_activeUtteranceId`, not from the queue, which lets go of an entry at
@@ -114,6 +116,7 @@ Verify all changes comply with the Engineering Principles in `.github/copilot-in
   - A store that applies the record without a mark is wrong in the other direction: a read taken after an End made in another browser would be overridden by an older "live" record.
   - The server event carrying `meeting_active` (F3) retires the records entirely, so building store-level machinery now would be thrown away.
 - Installing a reply's metadata-free thread view before its read (A4): the thread is then held during the read, so a notice heard in that time merges into it (`callLiveSync.ts:16-20`) and a seat joins. This send's takeover then leaves the tab `claiming` at the speech decision; `mayPlayCallAudio('claiming')` is false and the ledger claim is already made, so this tab never speaks the reply, and the steal cuts the other tab's copy. No tab speaks it.
+- Pointing the view at the reply's thread (`setThreadForAgent`) before the read (A5, R4-1): the view's own effects then act on a thread whose reply is not yet claimed; the transcript load seeds the speech ledger with the persisted reply (the server appends it before it answers), so the HTTP path's claim loses and the tab takes the call without speaking the reply.
 
 ## 3. The change (M1)
 
@@ -1050,7 +1053,7 @@ Its deps become `[activeThreadId, agentId, callBusy, triggerCallGreeting, claimS
 - **Pins kept:** `ad1062:185` (`greetedThreadsRef`), `:190` (`void triggerCallGreeting(tid)`), `:191` (`greetedThreadsRef.current.delete(activeThreadId)` in `handleEndCall`, now redundant and kept for the pin, not a row).
 - **Blind spot 13:** the guard now matters only for a Start pressed while the view shows the call live, which the menu doesn't offer.
 
-### 3.19 `ThreadSidebar.tsx` and `ProfileChatTab.tsx`: the repairs of review round 3 (A4)
+### 3.19 `ThreadSidebar.tsx` and `ProfileChatTab.tsx`: the repairs of review round 3 (A4; R3-2 amended by A5)
 
 R3-1 and R3-2 are two store writers that N1's fence census missed, not a new failure class (§5 now holds the complete census). The fence is applied when a read helper returns, but stale data gets in when the store is written. Round 2 censused the read helpers; round 3 found the two write points that sit outside them. One caller waits on another request before it writes (R3-1). One writer builds a view without any read (R3-2).
 
@@ -1092,7 +1095,7 @@ REPLACE:
   - `ChatsPanel:375` uses the list copy only when its GET fails; that fallback is already blind spot 11.
   - `requestProgressThread` (`ProfileChatTab.tsx:321-341`) is a `Promise.race`, so it adds no task boundary.
 
-**R3-2: `ProfileChatTab.tsx`.** The repair combines a fenced `getThread` read with a mark-0 fence on the metadata-free view, which serves only if the read fails. In the election case nothing is installed for this thread until after the read: while the thread is not held, a notice is only recorded (`callLiveSync.ts:17`), and `getThread`'s own mark then fences it into the answer. All of it runs only where Web Locks exist.
+**R3-2: `ProfileChatTab.tsx`.** The repair combines a fenced `getThread` read with a mark-0 fence on the metadata-free view, which serves only if the read fails. In the election case nothing in this tab points the view at the thread, or installs it, until after the read. While the thread is not held, a notice is only recorded (`callLiveSync.ts:17`) and `getThread`'s own mark fences it into the answer. While the view does not resolve to the thread, none of its effects (the call join, the transcript load and its speech seed, the progress read) acts on it. All of it runs only where Web Locks exist.
 
 **Step 1.** After `import { useStore, type AD791aChatThreadView } from '../../store/useStore';` add `import { fenceCallLive } from '../../store/callLiveFence';`.
 
@@ -1104,8 +1107,14 @@ REPLACE:
     let unheldView: AD791aChatThreadView | null = null;
 ```
 
-**Step 3.** The reply's thread view (`:2061-2073`). SEARCH:
+**Step 3 (A5).** The association block (`:2060-2086` on `d3d9d8b`; the SEARCH is the base's text of it, `:1985-2004`). SEARCH:
 ```ts
+      if (associationStillCurrent && typeof data?.thread_id === 'string' && data.thread_id.length > 0) {
+        useStore.getState().setThreadForAgent(requestAgentId, data.thread_id);
+        // AD-794: when the response carries an updated thread title
+        // (first-turn auto-name fired) or any other thread fields,
+        // hydrate the local chatThreads map so the future sidebar
+        // (AD-792) sees the rename without a full reload.
         const _threadView = useStore.getState().chatThreads.get(data.thread_id);
         if (typeof data?.title === 'string' && data.title.length > 0) {
           const _next = _threadView
@@ -1119,15 +1128,23 @@ REPLACE:
               };
           useStore.getState().setChatThread(_next);
         }
+      }
 ```
 REPLACE:
 ```ts
+      if (associationStillCurrent && typeof data?.thread_id === 'string' && data.thread_id.length > 0) {
         const _threadView = useStore.getState().chatThreads.get(data.thread_id);
-        // BF-1027 (review round 3): the server answers a send without a thread with the agent's EXISTING default
-        // (`get_or_create_default_for_agent`), whose call may already be live in another tab. A thread this tab does
-        // not hold is read below and installed only then: held earlier, a notice heard during the read would make the
-        // view join the call and wait, and this send's takeover would then leave the reply unspoken.
+        // BF-1027 (review rounds 3 and 4): the server answers a send without a thread with the agent's EXISTING
+        // default (`get_or_create_default_for_agent`), whose call may already be live in another tab. A thread this
+        // tab does not hold is read below; until the read settles this view is not pointed at it and nothing is
+        // installed for it, so no effect of the view (the call join, the transcript load and its speech seed) acts on
+        // it early.
         if (_threadView === undefined && callElectionSupported) unheldThreadId = data.thread_id;
+        else useStore.getState().setThreadForAgent(requestAgentId, data.thread_id);
+        // AD-794: when the response carries an updated thread title
+        // (first-turn auto-name fired) or any other thread fields,
+        // hydrate the local chatThreads map so the future sidebar
+        // (AD-792) sees the rename without a full reload.
         if (typeof data?.title === 'string' && data.title.length > 0) {
           const _next = _threadView
             ? { ..._threadView, title: data.title, last_active_at: Date.now() / 1000 }
@@ -1142,9 +1159,10 @@ REPLACE:
           if (_defer) unheldView = _next;
           else useStore.getState().setChatThread(_next);
         }
+      }
 ```
 
-**Step 4.** After the association block's closing `}` (`:2074`), before `// AD-809`. It comes before the system and refusal returns, so the view learns the call whatever kind of reply arrives. SEARCH:
+**Step 4 (A5).** After the association block's closing `}` (`:2086` on `d3d9d8b`, `:2004` on the base), before `// AD-809`; the read block it replaces is `:2090-2105` on `d3d9d8b`. It comes before the system and refusal returns, so the view learns the call whatever kind of reply arrives. SEARCH:
 ```ts
       }
       // AD-809: the /personality slash command returns {system: true,
@@ -1157,6 +1175,8 @@ REPLACE:
       // choosing this tab (E5), applied now that the call is known.
       const unheld = unheldThreadId;
       if (unheld !== null) {
+        // Taken before the wait: a navigation that moves this agent's thread during it wins over this send.
+        const mappedAtAnswer = useStore.getState().threadIdByAgent.get(requestAgentId);
         const resolved = await requestProgressThread(
           signal => getThread(unheld, signal), new AbortController().signal, 1500,
         );
@@ -1166,6 +1186,11 @@ REPLACE:
         // it, and its call flag is already fenced against what this tab heard.
         const fallback = held ?? (unheldView === null ? undefined : fenceCallLive(unheldView, 0));
         const view = resolved ?? fallback;
+        // BF-1027 (review round 4): the view is pointed at the thread only now. Nothing awaits from here to this reply's
+        // speech claim below, so that claim and the takeover are taken before any effect of this view sees the thread.
+        if (useStore.getState().threadIdByAgent.get(requestAgentId) === mappedAtAnswer) {
+          useStore.getState().setThreadForAgent(requestAgentId, unheld);
+        }
         // Before the store update, which renders the call live and runs the join that consumes it. The thread was not
         // held, so no seat exists: the claim is recorded for that join, and the decision below sees role 'none'.
         if (view && Boolean(view.metadata?.meeting_active)) claimStartedCall(unheld);
@@ -1173,6 +1198,10 @@ REPLACE:
       }
       // AD-809: the /personality slash command returns {system: true,
 ```
+
+- The system and refusal returns stay after this block, so the view is pointed at the thread whatever kind of reply arrives, as in A4.
+- The output policy and `claimSpeech` stay at `:2151-2158`, unchanged.
+- Without Web Locks the `else` branch is the base's line, so nothing changes there.
 
 **Step 5.** Add `claimStartedCall` after `isCallLiveNow` in `sendText`'s dependency list (`:2153`). SEARCH:
 ```ts
@@ -1185,18 +1214,18 @@ REPLACE:
 No test pins that list: a Grep of the test folders for `isCallLiveNow` finds none.
 
 **What the repair does:**
-- **The reply's speech.** The claim is recorded before the store write, and the thread is installed only after the read. The store then holds the live view, so `isOutputAudioEnabledNow` takes the call branch. The role is `'none'` at the decision, because no seat exists yet, so this tab plays the reply as `'interactive'`.
+- **The reply's speech.** The view is pointed at the thread, the takeover claim is recorded and the thread is installed after the read. Nothing awaits from there to `claimSpeech`, so this reply's claim is taken before any effect of the view sees the thread, as in the base, where the map write and the claim share one task. The role is `'none'` at the decision, so this tab plays the reply as `'interactive'`.
   - The join then consumes the takeover intent and steals the lock. The other tab becomes `elsewhere`, and its `stopSpeakingFor` stops its copy of the reply.
-  - There is a brief overlap: one render plus one lock steal. This is the same convergence as "peer joins before the starter's steal" in property 17. Record it.
-- **E5's takeover.** It runs through `claimStartedCall`, which checks that this mount is still mounted and that its view shows this thread. After `setThreadForAgent` at `:2056`, the view resolves to this thread.
+  - There is a brief overlap of one render plus one lock steal. Until the steal is granted, the holder is still `speaker` and keeps playing; at the grant it becomes `elsewhere` and `stopSpeakingFor` cuts its copy. This is the election's convergence whenever a steal is in flight. Record it.
+- **E5's takeover.** It runs through `claimStartedCall`, which checks that this mount is still mounted and that its view shows this thread. After the post-read `setThreadForAgent`, the view resolves to this thread.
 - **The mic guard.** It applies from the next render, because `meetingActive` is then true. The takeover makes this tab the player, so its mic is allowed.
-- **Latency.** One localhost GET, at most 1500 ms, only when the store lacks the reply's thread. That is a first turn on a thread this tab has not seen. Held threads see no change.
+- **Latency.** One localhost GET, at most 1500 ms, only when the store lacks the reply's thread. That is a first turn on a thread this tab has not seen. Held threads see no change. Until the read settles (at most 1500 ms) the view shows the agent's conversation; the reply is rendered after the read in any case (`:2126`). Supported cold case: two thread GETs (the send read, then one progress read).
 - **If the read fails.** The tab falls back to what it heard: the view it built, filled by the mark-0 fence, covers the case where this tab heard a notice. If it heard none and the reply has no title, nothing changes; that is the accepted residual.
 - **Without Web Locks.** The gate makes the block inert, so property 2 is unchanged by R3-2. jsdom has no `navigator.locks`, so every existing test also sees the block inert.
 
-**The one case this leaves open.** Another writer in this tab installs T while the read is in flight: the sidebar's mount hydration, or a navigation. A seat can then exist and the reply goes unspoken. That needs a send in the first second after load, into a thread the tab does not hold. Recorded as blind spot 14 (§15); it is not a finding.
+**The one case this leaves open.** A view that already resolves to the reply's thread while the store lacks its copy: a known mapping with no installed thread, after a first send whose read failed and whose reply had no title. Or a navigation into that thread during §3.19's read. The view's own effects can then act during the read, and the reply can go unspoken. A navigation that moves this agent's mapping during the read wins, so the send then does not take the call. Recorded as blind spot 14 (§15); it is not a finding.
 
-**Note.** The first R3-2 sequence of the Architect's answer (the view installed, fenced with mark 0, before the read) was replaced after a finding of the orchestrator's: a seat that joins during the read leaves the tab `claiming` at the speech decision (§2, Rejected); read this section, not that answer.
+**Note.** The first R3-2 sequence of the Architect's answer (the view installed, fenced with mark 0, before the read) was replaced after a finding of the orchestrator's: a seat that joins during the read leaves the tab `claiming` at the speech decision (§2, Rejected); read this section, not that answer. A5 (round 4, R4-1): A4 published the association before the read, so the view's first transcript load could seed the reply's claim during it. A5 moves the map write after the read and closes the window both failed sequences used, not one consumer.
 
 ## 4. Tests (M1)
 
@@ -1403,12 +1432,21 @@ export class FakeBroadcastChannel {
 | M14 | a group Start takes the call from another tab | P-R16, G-R1: group thread with 2 or more crew, not live in this copy, other tab holds its lock; click `meeting-toggle`; this tab `speaker`, other `elsewhere` |
 | M15 | a call ended in another tab greets again on the next Start here and stops the camera | P-R15: M5 harness; Start (greeting POST 1); peer posts not-live; `stopCameraStream` called once; Start again: greeting POST 2 |
 | M16 | a call ended in another tab while this view showed another thread greets again on the next Start | P-R17, red on the base: seed T1 and T2, neither live, as in M12 (`:575-604`); mount on T1; Start (greeting POST 1); `rerender` on T2; the peer posts T1 not live; wait until the store's T1 is not live; `rerender` on T1; Start: greeting POST 2. Do not assert the camera: that would pin the existing navigation behaviour |
-| M18 | a reply in a thread this tab did not hold that has a live call: the tab learns it and takes the call | Lock fake; another holder owns T's lock; the store lacks T; no thread prop or mapping. No notice. The chat answers `{thread_id: T, title: 'Ezri', response}`. Hold `GET /api/threads/T`; flush with `act`; assert `callSpeaker().role(T) === 'none'`. Release the GET with T live; settle. Assert: `speakResponse` called once, with `'interactive'`; the store's T is live; this tab ends `'speaker'`; the fake holder's lock is ended by a steal (the other tab is `'elsewhere'`) (P-R18, P-R20). Red on `f52e4e8` |
-| M19 | a reply in an unheld thread whose call this tab heard of is live even when its read fails | Before the send, deliver the peer notice that T is live (T is not held). Same chat answer. Hold the GET; flush; assert the role is `'none'`. Under the old sequence (§3.19's note) it would be `'elsewhere'`. Release the GET with a 500; settle. Same as M18: spoken once, `'interactive'`, the store's T live, this tab `'speaker'`, the holder stolen (P-R19). Red on `f52e4e8` |
+| M18 | a reply in a thread this tab did not hold that has a live call: the tab learns it and takes the call | Lock fake; another holder owns T's lock; the store lacks T; no thread prop or mapping. No notice. The chat answers `{thread_id: T, title: 'Ezri', response}`. Hold `GET /api/threads/T`; flush with `act`; assert `callSpeaker().role(T) === 'none'`. Release the GET with T live; settle. Assert: `speakResponse` called once, with `'interactive'`; the store's T is live; this tab ends `'speaker'`; the fake holder's lock is ended by a steal (the other tab is `'elsewhere'`) (P-R18, P-R20, P-R24). Red on `f52e4e8`; with the persisted transcript also red on `d3d9d8b`: 0 speech calls (R4-1) |
+| M19 | a reply in an unheld thread whose call this tab heard of is live even when its read fails | Before the send, deliver the peer notice that T is live (T is not held). Same chat answer. Hold the GET; flush; assert the role is `'none'`. Under the old sequence (§3.19's note) it would be `'elsewhere'`. Release the GET with a 500; settle. Same as M18: spoken once, `'interactive'`, the store's T live, this tab `'speaker'`, the holder stolen (P-R19). Red on `f52e4e8`; with the persisted transcript also red on `d3d9d8b`: 0 speech calls (R4-1) |
 | M20 | without Web Locks a reply in an unheld thread reads nothing and speaks as before | No lock fake; same responses as M18. Assert no fetch of `/api/threads/T`, the store's T has no `metadata`, and the class is `'narration'` (P-R21). Green on `f52e4e8`: a pin |
-| M21 | a notice heard while an unheld thread is being read does not seat the tab before its reply is decided | No notice before the send. Hold the GET; flush; deliver the notice that T is live; flush; assert the role is still `'none'`. Release the GET with T live; settle. Same as M18 (P-R22). Red on `f52e4e8` |
+| M21 | a notice heard while an unheld thread is being read does not seat the tab before its reply is decided | No notice before the send. Hold the GET; flush; deliver the notice that T is live; flush; assert the role is still `'none'`. Release the GET with T live; settle. Same as M18 (P-R22). Red on `f52e4e8`; with the persisted transcript also red on `d3d9d8b`: 0 speech calls (R4-1) |
+| M22 | a reply in an unheld thread is spoken once though the server's transcript already holds it | M18's setup up to the hold. Assert the premise that `serverMessages` holds the reply. Answer 200; `expectCallTaken()`. Then wait until the store's `threadMessages` for T renders the reply, settle, and assert `speakResponse` was still called exactly once. Kills P-R23. Red on `d3d9d8b`: 0 calls |
+| M23 | a copy of an unheld thread installed by another writer during its read does not seat the tab before its reply is decided | At the hold, `act(() => setChatThread({...mkThread(T, ['captain', AGENT_ID], true), title: 'Ezri'}))`, settle twice, assert the role is `'none'`. Answer 200; `expectCallTaken()`. Second killer of P-R23. Red on `d3d9d8b` at the role assertion (`'elsewhere'`) |
+| M24 | a send whose agent's thread is changed during an unheld read keeps the change and does not take the call | At the hold, install a non-live `thread-other` and `setThreadForAgent(AGENT_ID, 'thread-other')`; settle. Answer 200. Assert the map is `thread-other`, `otherTab.role(T)` is `'speaker'` and this tab's role for T is `'none'`. Kills P-R25. Green on `d3d9d8b`: a pin for A5's new write point |
 
 **File 2 additions (A4).** M18, M19 and M21 hold the GET, flush with `act` after the chat answer, and assert there is no seat before they release the GET.
+
+**File 2 additions (A5).**
+- **Fixture.** Add `let persistChatReply: boolean`, reset to `false` in `beforeEach`. When it is set, the chat POST handler pushes ``serverMsg(`persisted-${serverMessages.length}`, String(chatReply.response))`` at the moment the response is produced, in both the immediate branch and the held branch, as `agents.py:3946-3963` appends before it responds. `seedWithoutThread` sets it to `true`, so M18 to M24 all serve a transcript that already holds the reply. If a non-T thread's transcript GET trips validation, make the `/messages` handler echo the requested id with an empty list for non-T threads.
+- **Expected on the candidate (`d3d9d8b`).**
+  - M18, M19 and M21 turn red with 0 speech calls. That is R4-1 itself, through `expectCallTaken`'s first assertion.
+  - M20 stays green: it is the compatibility pin.
 
 **Comment changes (A3, `ProfileChatTab.bf1027.test.tsx`):**
 - **M9 comment (`:497-499`) becomes:** "The chain of the started/ended notice as the view sees it: the tab is open before the call starts and has not joined the election; the notice alone makes it join, say so and stay silent, and leave again when the call ends. Not a mutation killer: the case injects the notices itself (Z-R1 is C3's, T-R1 is T1's; section 6)."
@@ -1459,6 +1497,8 @@ export class FakeBroadcastChannel {
 **Counts (A3).** F1 to F9 in File 4 (+9 named, +18 runtime), V4 to V6 in File 5 (+3, +5), and M16 in File 2 (+1, +1). That gives 53 named and 74 runtime.
 
 **Counts (A4).** F10 in File 4 (+1 named, +1 runtime) and M18 to M21 in File 2 (+4, +4). That gives 58 named cases and 79 runtime tests in five files. The Builder must run all of File 2 and report any existing M-case that now sees the new GET (unheld thread with the lock fake present).
+
+**Counts (A5).** M22 to M24 in File 2 (+3 named, +3 runtime). That gives 61 named cases and 82 runtime tests in five files.
 
 **Existing tests and pins: unchanged, with the reasons.**
 - Every existing ProfileChatTab test runs without `navigator.locks`, so the role is `unsupported`: E3, E6 and E7 return as today, and E8 renders nothing.
@@ -1592,9 +1632,12 @@ Under the default config (`http://localhost:5173`, a secure context) those two s
 | P-R19 | chat | `fenceCallLive(unheldView, 0)` | `unheldView` | M19 (the GET fails; only the fence supplies live) |
 | P-R20 | chat | `if (view && Boolean(view.metadata?.meeting_active)) claimStartedCall(unheld);` | (empty) | M18 (the join waits, so this tab ends `'elsewhere'`) |
 | P-R21 | chat | `const callElectionSupported = callSpeaker().role(null) !== 'unsupported';` | `const callElectionSupported = true;` | M20 |
-| P-R22 | chat | `const _defer = _threadView === undefined && callElectionSupported;` | `const _defer = false;` | M21 (the early view merges the notice, a seat joins, the reply is silenced; M19 also fails) |
+| P-R22 | chat | `const _defer = _threadView === undefined && callElectionSupported;` | `const _defer = false;` | M19 (A5: an early copy no longer seats a view that is not pointed at T; the unfenced copy is not live) |
+| P-R23 | chat | `        else useStore.getState().setThreadForAgent(requestAgentId, data.thread_id);` | `        useStore.getState().setThreadForAgent(requestAgentId, data.thread_id);` | M22 (the transcript seeds the claim during the read; M23, M18, M19 and M21 also fail) |
+| P-R24 | chat | `          useStore.getState().setThreadForAgent(requestAgentId, unheld);` | (empty) | M18 (`claimStartedCall` refuses because the view does not show T, so the other tab keeps the call) |
+| P-R25 | chat | `if (useStore.getState().threadIdByAgent.get(requestAgentId) === mappedAtAnswer) {` | `{` | M24 |
 
-That is 58 rows (57 in B1027A, 1 in B1027B).
+That is 61 rows (60 in B1027A, 1 in B1027B).
 - P-R2's `old` ends in `;` and E13's line ends in `),`, so both stay unique.
 - P-R15 must be counted with its comment: bare `void stopCameraStream();` prints 2.
 - P-R14 was retired by A3 (review round 2): E14's `greetedThreadsRef.current.delete(ended)` line is deleted (§3.18), so its row is deleted.
@@ -1606,7 +1649,7 @@ That is 58 rows (57 in B1027A, 1 in B1027B).
   - `searchThreads`: its answer never reaches the store.
   - F4, F7, F9 and V5.
 - The new campaign replaces the old one of record, which was run on another tree.
-- **Rerun rule (A4; one campaign per candidate):** rerun all 58 rows at the new head as the single campaign of record. It takes 20 minutes, and one table is easier to check than a mixed one. Keep the `getThread` negative control. Recount uniqueness for all 58 rows.
+- **Rerun rule (A4; one campaign per candidate):** rerun all 61 rows at the new head as the single campaign of record. It takes 20 minutes, and one table is easier to check than a mixed one. Keep the `getThread` negative control. Recount uniqueness for all 61 rows.
 
 - **C-R9** matches only the rejection handler's line. Count it with the leading six spaces and a line-anchored grep: the callback's `if (!live()) return undefined;` differs.
 - **Not a row:** the `onBlur` `relatedTarget` guard. jsdom does not fire blur on removal, so only Chromium can show it (§7, the C2 focus assertion).
@@ -1739,7 +1782,14 @@ Run commands from `ui/`. Before a browser run, check the port is free: `netstat 
 | Milestone | Files it may change | Runs | Exit |
 |---|---|---|---|
 | R9 (one delegation, tests first) | File 4 (F10), File 2 (M18–M21); then `ThreadSidebar.tsx`, `ProfileChatTab.tsx` | Red step: `tsc -b`, the two files (F10, M18, M19, M21 red for the named reason; M20 green). Green step: `tsc -b`; the five bf1027 files (79 pass); `vitest src/components/profile/__tests__ src/__tests__/ProfileChatTab src/__tests__/ThreadSidebar src/components/sidebar src/store src/audio` (the seven `?raw` scanners included); Chromium C1–C4 | all green; report any File 2 case that saw the new GET |
-| R10 | `prompts/bf-1027-one-call-speaker.md` (Build notes only, after A4 lands), `PROGRESS.md`, ledger pair | the 58-row campaign; the whole UI suite (`npx vitest run --maxWorkers=2`); `gen_ad_ledger.py --check` | 58 of 58 killed by their named case; the DECISIONS check unchanged |
+| R10 | `prompts/bf-1027-one-call-speaker.md` (Build notes only, after A4 lands), `PROGRESS.md`, ledger pair | the 61-row campaign; the whole UI suite (`npx vitest run --maxWorkers=2`); `gen_ad_ledger.py --check` | 61 of 61 killed by their named case; the DECISIONS check unchanged |
+
+**Repair milestones (A5, the round-three brake's second call; these R10 and R11 are the A5 table's, not the A3 table's or the A4 table's):**
+
+| Milestone | Files it may change | Runs | Exit |
+|---|---|---|---|
+| R10 (the Builder; one delegation, about 100 tool calls, tests first) | File 2 (the `persistChatReply` fixture, M22 to M24); then `ProfileChatTab.tsx` (§3.19, Steps 3 and 4) | First the fixture and M22 to M24: run File 2 on the candidate and record each red or green state against the File 2 table in §4. Then the code: before editing, grep the `?raw` scanners for `setThreadForAgent(requestAgentId` and `associationStillCurrent`. Then File 2 green; the whole UI suite (`npx vitest run --maxWorkers=2`); `tsc -b` | each case's red or green state recorded; File 2, the whole UI suite and `tsc -b` green |
+| R11 (the orchestrator) | `prompts/bf-1027-one-call-speaker.md` (Build notes only, after A5 lands), `PROGRESS.md`, ledger pair | the 61-row campaign as the single campaign of record, with uniqueness recounted for all rows; `gen_ad_ledger.py --check` | 61 of 61 killed by their named case; the DECISIONS check unchanged |
 
 Then the broad gate once, on the final head.
 
@@ -1797,6 +1847,14 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 > 13. A Start pressed while the view's copy is not live greets; a remote end shown in this view stops the camera.
 > 14. `stopSpeakingFor` is read only in the `'elsewhere'` branch.
 > 15. Every thread-answering `threadApi` export takes `callLiveMark()` before its request and fences its answer; `setMeetingActive` records, unfenced.
+> 16. Between the post-read map write and `claimSpeech` nothing awaits; no effect keyed on the resolved thread can act on T during the read while the map lacks the agent.
+> 17. The fixture's append order matches `agents.py:3946-3963`.
+> 18. The held path and the no-Web-Locks path are unchanged.
+> 19. The mapping guard handles navigation during the read.
+> 20. P-R22's new killer, the counts, and that R4-2's references are gone.
+> 21. Blind spot 14's new text is accurate.
+>
+> Properties 16 to 21 are the checks of round 5 (A5), a delta review of `d3d9d8b..<new head>`. The shared-contract check passes: no public signature, store shape, event or persisted format changes.
 >
 > **Ask the reviewer to.**
 > - audit the record's lifetime;
@@ -1831,7 +1889,7 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 > 3. **Property 2:** it holds with exactly the two documented exceptions.
 > 4. **Ordering:** the overlap before the steal converges.
 > 5. **Documents:** rule 6, §3.16, the `Departures (A3)` paragraph of the Build notes and §5 are factual, and DECISIONS still equals §12.3.
-> 6. **Counts and campaign:** 58 cases, 79 tests, 58 rows, 27 files; the anchors are unique; the 52 existing rows are still killed by their named cases.
+> 6. **Counts and campaign:** 61 cases, 82 tests, 61 rows, 27 files; the anchors are unique; the 58 existing rows are still killed by their named cases.
 > 7. **Wording table:** no new UI strings (check).
 > 8. For every finding, its severity, reach, regression flag and size tag.
 > 9. **The order of R3-2:** the claim is recorded before the store write, and no seat exists for the thread at the speech decision unless another writer installed it during the read.
@@ -1846,7 +1904,7 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 2. **`PROGRESS.md`:** a new top entry above BF-1010 slice 2, using the host's local date on the build day: `**BF-1027 (<date>), #1961 -- one open HXI plays a live call; the others say so and can take it, and only the playing tab keeps the call's open mic.**` Bullets:
    - Cause (§1);
    - Change (§2; rebuild `ui/dist`, no restart). A2 text: after "speaks nothing", add: "; a tab that loses the call stops the call audio it had queued or was playing, and its group batch stops at the next reply". Append: "A tab open before the call started learns of it, and of its end, from a same-browser notice (`probos-call-live` BroadcastChannel, posted by `setMeetingActive` from the server's answer; the lock still elects). Start, 1:1 or group, takes the call only for the view that pressed it. A call ended in another tab greets again on the next Start, and the camera stops."; A3 text: append: "A thread read that crossed a call's start or end keeps the newer flag; a tab that loses the call stops its utterance even after the speech queue let it go; a Start greets whenever the view showed the call not live."; A4 text: append: "A thread list that lands while a call starts or ends keeps the newer flag, and a reply that lands in a thread the tab did not hold reads it before it speaks, so it joins the election.";
-   - Tests (A4 text, replacing A3's): "58 named cases (79 runtime tests) in five files, with a lock fake and a BroadcastChannel fake; Chromium C1 to C4; mutation 58 of 58 rows killed by their named case.";
+   - Tests (A5 text, replacing A4's): "61 named cases (82 runtime tests) in five files, with a lock fake and a BroadcastChannel fake; Chromium C1 to C4; mutation 61 of 61 rows killed by their named case.";
    - The Captain sees (A2 text): "With both tabs open first, he starts the call in one and hears the voice once; the other says 'This call is playing in another tab.' 'Play here instead' silences the first tab at once and moves the mic. Ending the call in either tab ends it in both.";
    - Recorded, not done (F1, F2);
    - Contract path.
@@ -1889,8 +1947,8 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 2. `ui/src/audio/callSpeaker.ts` has no `import` line: `grep -c "^import" ui/src/audio/callSpeaker.ts` prints 0; the same for `ui/src/store/callLiveChannel.ts`: `grep -c "^import" ui/src/store/callLiveChannel.ts` prints 0; the same for `ui/src/store/callLiveFence.ts`: `grep -c "^import" ui/src/store/callLiveFence.ts` prints 0.
 3. Each §6 `old` prints 1 with `grep -c -F` in its file.
 4. `git diff --name-only origin/main...HEAD` lists exactly **27 files**. That is M1's 7, plus `callLiveChannel.ts`, `callLiveFence.ts`, `callLiveSync.ts`, `fakeBroadcastChannel.ts`, the three new test files, `threadApi.ts`, `main.tsx`, `GroupChatHeader.tsx`, `ThreadSidebar.tsx` and `voice.ts`, plus M2's 3, plus the 5 documents.
-5. All M1 and M2 commands exit 0; the M1 baseline count rises by exactly 23; + 79 tests over the R4 baseline. The full Vitest run is expected at 220 files and 2831 tests; report the measured count.
-6. The campaign of record shows 58 of 58 rows killed by their named case.
+5. All M1 and M2 commands exit 0; the M1 baseline count rises by exactly 23; + 82 tests over the R4 baseline. The full Vitest run is expected at 220 files and 2831 tests; report the measured count.
+6. The campaign of record shows 61 of 61 rows killed by their named case.
 7. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1027 -- " DECISIONS.md` prints 1.
 8. The broad gate is green with a receipt: `scripts/run_test_gate.py --label bf-1027 --receipt logs/gates/bf-1027.receipt.json`.
 9. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -1931,8 +1989,8 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 11. The `ChatsPanel.tsx:375` fallback after a failed GET.
 12. A read in flight across two changes, the second from outside this browser, shows the first until the next read (F1/F3).
 13. The guard is now inert unless Start is pressed while the view shows the call live.
-14. Another writer in this tab installs the reply's thread while §3.19's read is in flight: the sidebar's mount hydration, or a navigation. A seat can then exist and the reply goes unspoken. That needs a send in the first second after load, into a thread the tab does not hold.
-15. A message admitted while a steal is in flight is claimed but not spoken by the taking tab, and is cut in the losing tab. The window is one lock grant (ordering 17's case; generalises 10).
+14. A view that already resolves to the reply's thread while the store lacks its copy: a known mapping with no installed thread, after a first send whose read failed and whose reply had no title. Or a navigation into that thread during §3.19's read. The view's own effects can then act during the read, and the reply can go unspoken. A navigation that moves this agent's mapping during the read wins, so the send then does not take the call.
+15. A message admitted while a steal is in flight is claimed but not spoken by the taking tab, and is cut in the losing tab. The window is one lock grant (between the taking tab's `takeOver` and the grant, the losing tab is still `speaker`; its `stopSpeakingFor` runs at the grant; generalises 10).
 
 ## 16. Verified Against Codebase (2026-12-15, `b3b611819`; `origin/main` `600cb2746`)
 
