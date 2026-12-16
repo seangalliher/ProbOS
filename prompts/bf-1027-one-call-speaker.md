@@ -1065,7 +1065,7 @@ export class FakeBroadcastChannel {
 | Case | Name | Fails without |
 |---|---|---|
 | S1 | a notice from another tab marks the held thread live and keeps the rest of it | the merge (Y-R3): participants, title and `is_default` kept; `meeting_active` true |
-| S2 | a notice for a thread this tab does not hold changes nothing | Y-R2: the `chatThreads` Map is the same object; no new key |
+| S2 | a notice for a thread this tab does not hold changes nothing | Y-R2: `applyCallLiveNotice` for that thread does not throw (called directly: through the channel a throw is only an unhandled error after the case has passed); the `chatThreads` Map is the same object; no new key |
 | S3 | a notice that matches this tab's copy changes nothing | Y-R4: same Map object |
 | S4 | a call ended in another tab ends in this tab's copy | live false clears the flag |
 | S5 | without Web Locks this tab does not listen | Y-R1: no `navigator.locks`; peer posts live; flag unchanged |
@@ -1404,7 +1404,7 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 
 ## 14. Acceptance criteria
 
-1. `grep -c -F "callSpeaker().takeOver(" ui/src/components/profile/ProfileChatTab.tsx` prints 3 (E4, E5, E8).
+1. `grep -c -F "callSpeaker().takeOver(" ui/src/components/profile/ProfileChatTab.tsx` prints 3 (E5, E8, and E12's `claimStartedCall`, which carries the call E4 made before R4).
 2. `ui/src/audio/callSpeaker.ts` has no `import` line: `grep -c "^import" ui/src/audio/callSpeaker.ts` prints 0; the same for `ui/src/store/callLiveChannel.ts`: `grep -c "^import" ui/src/store/callLiveChannel.ts` prints 0.
 3. Each §6 `old` prints 1 with `grep -c -F` in its file.
 4. `git diff --name-only origin/main...HEAD` lists exactly **25 files**. That is M1's 7, plus `callLiveChannel.ts`, `callLiveSync.ts`, `fakeBroadcastChannel.ts`, the three new test files, `threadApi.ts`, `main.tsx`, `GroupChatHeader.tsx` and `voice.ts`, plus M2's 3, plus the 5 documents.
@@ -1550,28 +1550,64 @@ CLAIM no scanner pins E10-E15 lines but audioControl:1064   RUN Grep over the 7 
 
 **The two neighbour specs (the orchestrator, in the Playwright lab with a real `node_modules`, synced from an export of `722727ae3` and compared by file count and SHA1).** They cannot run under the default config (it proxies `/api` and `/ws` to the live vessel) or beside another dev server on port 5173, and `meeting-avatars.spec.ts` hard-codes that port in its backend-free guard (`:16`) and in one expected URL (`:317`). The lab therefore ran them under a proxy-less config on port 5231 at `http://localhost:5231`, with `meeting-avatars.spec.ts` copied to a lab-only variant that differs from it in exactly those two port literals. `audio-output-control.spec.ts` (a live call, the one place the new region could matter): 1 passed (17.8 s and 18.8 s in two runs). `meeting-avatars` (the variant): 6 passed and 2 failed, both `bounds telemetry and recovers asset errors` (1440px and 430px), at the assertion that `bf301-progress` has the title `Loading STT model: 25%` (received `Loading STT model Xenova/whisper-tiny.en...`). The same variant on an export of `origin/main` `20678b2ef`, without this change, gave the same 6 passed and the same 2 failures with the same expected and received text, so they are not from this change (recorded as a follow-up on #2034).
 
-**The campaign of record (section 6; each mutant applied to a copy, the file restored by its hash and compared with the blob).** Base: the M2 commit `722727ae3`, tree `4ca84af2bd18032396ce37ebb0052933bb3b6c95`; the three production files equal the hashes above. Run on 2026-12-16 UTC, 00:17Z to 00:19Z, in an export of that commit (`ui`; `node_modules` by junction). The spec was generated from section 6 and section 4 of this prompt by a script that refuses to write it unless there are 19 unique rows, every row's case has a name here that occurs in its test file at the commit, and every `old` occurs exactly once in its file. The harness's verdict `KILLED` only means "the command failed", so the named-case check was made by script over each row's full Vitest log (a suite error would not count). Baseline: `Tests 23 passed (23)`. Result: **19 of 19 rows killed by their named case, 0 restore failures.**
+**Review round 1 (2026-12-16, 00:36Z to 01:01Z; a Diff Reviewer on `gpt-6.1-sol`; the whole candidate `8f0072d58`, ref `refs/review/bf1027-c1`): NOT READY, five findings, `Size findings: 0`.** F1 (P1, ordinary reach): a tab open before the call started never learned it had started (`meeting_active` reaches a document's store only through its own PATCH answer, hydration or navigation), so it kept the role `none` and spoke every reply the player spoke. The orchestrator confirmed it in real Chromium with a throwaway probe: with Ezri's voice on in both tabs, the stale tab synthesized the same reply as the player; the control, a peer that opens after the call started, was correct. F2 (P1): a tab that lost the lock kept speaking what it had already admitted (its queued entries, the utterance playing, the rest of a group batch). F3 (P2, a regression): a Start press still pending when the view moved could authorize a later rejoin. F4 (P2): the group header's Start never took the call. F5 (P3): two statements of these notes overstated the evidence; both are corrected above (the greeting's grant order, and which page recorded `play()` in C1 and C2).
 
-| Row | Mutation | Named case | Result of the 23 tests | Other cases that also failed |
+**Amendment A2 (the Architect, a read-only call, session `12ded7e6-deb0-4f45-a944-72b88a4e0910`; recorded on #1961 as `issuecomment-7755853057`; commit `25735f339`: sections 3.6 to 3.12, the cases L1 to L4, S1 to S5, T1, T2, V1 to V3 and M9 to M15, the 40 rows of section 6, C3 and C4, and milestones R1 to R5).** F1: a BroadcastChannel `probos-call-live` used only as a notifier, never an election: `setMeetingActive` posts `{threadId, live}` from the server's answer; one listener per document is started in `main.tsx`, only where Web Locks exist, and merges only `meeting_active` into a thread the tab holds. F2: an owner-scoped `stopSpeakingFor(owner, reason)` in `voice.ts`, run when the role becomes `elsewhere`, and a group batch that also checks the role at its next reply. F3 and F4: `claimStartedCall(tid)`, acting only while the mount lives and the view still shows the thread, called by the 1:1 Start and, through a new `onCallStarted` prop, by `GroupChatHeader`. Also: a call that ends in another tab is handled like a local End (the next Start greets again; the camera stops), and the lock fake gains the browser's option refusals. The next review covers the whole candidate, because shared contracts changed.
+
+**R1 to R4 (2026-12-16; red tests first).**
+- R1 `006997f8c` (tests only): M10 to M14 (`ProfileChatTab.bf1027.test.tsx`: 13 tests, 8 passed and 5 failed) and the Chromium cases C3 and C4, red for the reasons their names state: M10 `stopSpeakingFor` is never called; M11 a group batch's `shouldContinue` stays true; M12 and M13 a stale Start takes the call; M14 the group Start does not; C3 fails at step 2 (B never shows the notice) and C4 at step 5 (A synthesizes R6 45.004 s and 45.002 s after R5, in two runs).
+- R2 `e3607e4c4` (finding 1): `callLiveChannel.ts` (importless), `callLiveSync.ts`, `fakeBroadcastChannel.ts`, the Vitest setup's reset (it also deletes Node's own `BroadcastChannel`), `threadApi.ts`, `main.tsx`, E14 (a remote End) and the cases L1 to L4, S1 to S5, T1, T2, M9, M15. C1 to C3 pass in Chromium (B showed the notice 137 ms after the press in A); C4 stays red.
+- R3 `9ffdb241b` (finding 2): `stopSpeakingFor` and `_stopActiveUtterance` in `voice.ts` (the device half of `stopSpeaking`, moved unchanged), E10 to E13, V1 to V3. C4 passes; with E11's call removed it fails at step 5 ("R6 arrived 45 s after R5") while C1 to C3 pass.
+- R4 `65be72fd1` (findings 3 and 4, and the lock fake): E12, the revised E4, E15, `GroupChatHeader` G1 and the lock fake's refusals; M12 to M14 pass; comment-only relabels of M8 and U7.
+- The last green run (R4 `65be72fd1`): `tsc -b` exit 0 (17.7 s); the five bf1027 files: 5 files and 50 tests passed; the wide set over `src/audio src/store src/components/profile src/components/sidebar src/components/chats src/navigation` and the named `src/__tests__` files: 220 files and 2807 tests passed (before R4 the same counts, with M12 to M14 red); the seven `ProfileChatTab` source scanners: 182 tests passed; Chromium 148.0.7778.96: C1 to C4 passed twice (79 s and 78 s).
+
+**Departure (R3).** The contract's C4 text did not mention the playback signal: `ttsPlaybackSignal.ts` posts `end` to `POST /api/audio/tts-playback` for every `dropped` event, and the drop of R6 fires one, which the isolation denied in `afterEach`. The reading that changes least: one fixture (`[TTS_PLAYBACK, answer({})]`, a plain 200, because a 404 or 503 halts the signal) and `allowedWrites.add(TTS_PLAYBACK)` in C4 alone; C1 to C3 never drop an utterance, so their write check still fails on it. One post reached the fixture in C4, from A: `{"agent_id":"ezri","utterance_id":"2","state":"end"}`. Not observed by the Builders: V1 to V3 red before `voice.ts` changed (V-R1 to V-R3 run in the campaign below); and the R3 Builder hashed the control's pre-edit file in the same call as its edit, so it checked the restore another way (removing the injected line from the restored file gives the same hash, and `git diff` shows only the intended hunks).
+
+**Recorded and not repaired.** The vessel's audio floor keys its leases by a per-document utterance number (`src/probos/audio/floor.py:153-174`, `ui/src/audio/ttsPlaybackSignal.ts:30-33`), so an `end` posted by one tab for a dropped utterance can end a same-numbered lease of another tab. That predates this change (any `dropped` or `end` did it), and the new drop adds one more `end` of the same kind: a follow-up.
+
+**The campaign of record (section 6; each mutant applied to a copy, the file restored by its hash and compared with the blob).** Base: the final code commit R5a `e40835d59c55494e9f6443dfa8da293aa890510d`, tree `82a0280d92ae425ed2c72ee8f761db3469a3ff12` (its production files equal R4's `65be72fd1`; R5a changed one test). Run on 2026-12-16 UTC, 02:49Z to 02:57Z, in an export of that commit (`ui`; `node_modules` by junction). The spec was generated from sections 4 and 6 of this prompt by a script that refuses to write it unless there are 40 unique rows, every row's case has a name here that occurs in its test source at the commit (a Chromium row's title word occurs in the spec), and every `old` occurs exactly once in its file (V-R2 shares V-R1's `old`). The harness's verdict `KILLED` only means "the command failed", so the named-case check was made by script over each row's full log (a run whose tests all pass with an unhandled error does not count). Two commands: B1027A, the five bf1027 Vitest files (baseline `Tests 50 passed (50)`, 5.8 s), for 39 rows, and B1027B, the whole Chromium spec (baseline exit 0, 78.4 s), for Z-R1. Result: **40 of 40 rows killed by their named case, 0 restore failures.** The first run, at `65be72fd1`, killed Y-R2 only through an unhandled error (`Tests 50 passed (50)`, `Errors 1 error`, exit 1): without the guard the listener throws before it writes anything, so S2's state assertions still held and S2 passed. R5a made S2 call `applyCallLiveNotice` directly (with the guard deleted S2 now fails by name), and the whole campaign was rerun at the new commit; the other 39 rows were killed by their named case in both runs.
+
+| Row | Mutation | Named case | Result of the 50 tests (Z-R1: the Chromium spec's 4) | Other cases that also failed |
 |---|---|---|---|---|
-| C-R1 | a join that finds the call taken no longer queues for it | U2 | 4 failed, 19 passed | 3 |
-| C-R2 | a tab whose lock is stolen no longer waits in line again | U4 | 1 failed, 22 passed | 0 |
-| C-R3 | a join steals the call | U3 | 12 failed, 11 passed | 11 |
-| C-R4 | a `claiming` tab may play the call | U7 | 3 failed, 20 passed | 2 |
-| C-R5 | a leave ignores the seat's reference count | U5 | 1 failed, 22 passed | 0 |
-| C-R6 | a leave does not release the held lock | U2 | 6 failed, 17 passed | 5 |
-| C-R7 | a leave does not drop the queued request | U11 | 1 failed, 22 passed | 0 |
-| C-R8 | without `navigator.locks` the role is `none`, not `unsupported` | U6 | 2 failed, 21 passed | 1 |
-| C-R9 | a stale request's rejection is acted on (the `live()` check is gone) | U8 | 4 failed, 19 passed | 3 |
-| C-R11 | `takeOver` of a thread this document has not joined reports success | M5 | 1 failed, 22 passed | 0 |
-| P-R1 | E3: the output check ignores the role | M1 | 1 failed, 22 passed | 0 |
-| P-R2 | E6: the group branch ignores the role | M7 | 1 failed, 22 passed | 0 |
-| P-R3 | E5: a send into a live call does not take the call | M6 | 2 failed, 21 passed | 1 |
-| P-R4 | E4: Start call does not record its takeover | M5 | 1 failed, 22 passed | 0 |
-| P-R5 | E7: the open-mic guard is off | M4 | 1 failed, 22 passed | 0 |
-| P-R6 | E8: Play here instead is never `pending` | M3 | 1 failed, 22 passed | 0 |
-| P-R7 | E8: focus is not moved to the call audio control | M3 | 1 failed, 22 passed | 0 |
-| P-R8 | E8: the status region renders without Web Locks | M8 | 1 failed, 22 passed | 0 |
-| P-R9 | the hook joins without taking over for a Start call | M5 | 1 failed, 22 passed | 0 |
+| C-R1 | a join that finds the call taken no longer queues for it | U2 | 4 failed, 46 passed | 3 |
+| C-R2 | a tab whose lock is stolen no longer waits in line again | U4 | 1 failed, 49 passed | 0 |
+| C-R3 | a join steals the call | U3 | 15 failed, 35 passed | 14 |
+| C-R4 | a `claiming` tab may play the call | U7 | 3 failed, 47 passed | 2 |
+| C-R5 | a leave ignores the seat's reference count | U5 | 1 failed, 49 passed | 0 |
+| C-R6 | a leave does not release the held lock | U2 | 6 failed, 44 passed | 5 |
+| C-R7 | a leave does not drop the queued request | U11 | 1 failed, 49 passed | 0 |
+| C-R8 | without `navigator.locks` the role is `none`, not `unsupported` | U6 | 3 failed, 47 passed | 2 |
+| C-R9 | a stale request's rejection is acted on (the `live()` check is gone) | U8 | 4 failed, 46 passed | 3 |
+| C-R11 | `takeOver` of a thread this document has not joined reports success | M5 | 3 failed, 47 passed | 2 |
+| P-R1 | E3: the output check ignores the role | M1 | 2 failed, 48 passed | 1 |
+| P-R2 | E6: the group branch ignores the role | M7 | 1 failed, 49 passed | 0 |
+| P-R3 | E5: a send into a live call does not take the call | M6 | 2 failed, 48 passed | 1 |
+| P-R4 | Start does not record its takeover (claimStartedCall) | M5 | 3 failed, 47 passed | 2 |
+| P-R5 | E7: the open-mic guard is off | M4 | 1 failed, 49 passed | 0 |
+| P-R6 | E8: Play here instead is never `pending` | M3 | 1 failed, 49 passed | 0 |
+| P-R7 | E8: focus is not moved to the call audio control | M3 | 1 failed, 49 passed | 0 |
+| P-R8 | E8: the status region renders without Web Locks | M8 | 1 failed, 49 passed | 0 |
+| P-R9 | the hook joins without taking over for a Start call | M5 | 3 failed, 47 passed | 2 |
+| N-R1 | a notice of the wrong kind is accepted | L2 | 2 failed, 48 passed | 0 |
+| N-R2 | a notice without a thread id is accepted | L2 | 2 failed, 48 passed | 0 |
+| N-R3 | a notice whose flag is not a boolean is accepted | L2 | 1 failed, 49 passed | 0 |
+| N-R4 | closing the channel leaves the port open | L4 | 1 failed, 49 passed | 0 |
+| Y-R1 | the listener runs without Web Locks | S5 | 1 failed, 49 passed | 0 |
+| Y-R2 | a notice for a thread this tab does not hold is applied | S2 | 1 failed, 49 passed | 0 |
+| Y-R3 | the merge replaces the thread metadata instead of the flag | S1 | 1 failed, 49 passed | 0 |
+| Y-R4 | a notice that matches the copy still writes the thread | S3 | 1 failed, 49 passed | 0 |
+| T-R1 | setMeetingActive does not tell the other tabs | T1 | 1 failed, 49 passed | 0 |
+| Z-R1 | the document does not start the listener (main.tsx) | C3 | 1 failed, 3 passed (Chromium) | 0 |
+| V-R1 | stopSpeakingFor stops the playing utterance of any surface | V2 | 1 failed, 49 passed | 0 |
+| V-R2 | stopSpeakingFor never stops the playing utterance | V1 | 1 failed, 49 passed | 0 |
+| V-R3 | stopSpeakingFor drops every surface's queued entries | V3 | 1 failed, 49 passed | 0 |
+| P-R10 | E11: losing the call does not stop this surface's speech | M10 | 1 failed, 49 passed | 0 |
+| P-R11 | E13: a group batch does not stop when the call is lost | M11 | 1 failed, 49 passed | 0 |
+| P-R12 | a Start continuation acts after its mount ended | M13 | 1 failed, 49 passed | 0 |
+| P-R13 | a Start continuation acts after its view moved to another thread | M12 | 1 failed, 49 passed | 0 |
+| P-R14 | a call ended elsewhere does not let the next Start greet again | M15 | 1 failed, 49 passed | 0 |
+| P-R15 | a call ended elsewhere does not stop the camera | M15 | 1 failed, 49 passed | 0 |
+| P-R16 | the group header is not given `onCallStarted` | M14 | 1 failed, 49 passed | 0 |
+| G-R1 | the group Start does not call `onCallStarted` | M14 | 1 failed, 49 passed | 0 |
 
 Expected survivors: none; there were none. Leftovers (AD-1359): nothing this change made unused; the dead code of the files it touches was not touched.
