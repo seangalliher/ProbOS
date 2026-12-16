@@ -1222,6 +1222,23 @@ function _speakBrowserFallback(
  *  cancels anything. */
 export function stopSpeaking(): void {
   flushSpeechQueue('barge-in');
+  _stopActiveUtterance();
+}
+
+/** BF-1027 (#1961, review round 1): stop ONE surface's speech. Its queued entries are dropped (with `reason`),
+ *  and the utterance now playing is stopped only when that surface queued it. A tab that loses a live call to
+ *  another tab calls it, so the call's audio stops here at once (a long reply is one entry of many sentences)
+ *  without silencing another surface (the Ship's Computer, a sibling profile) that is queued or speaking.
+ *  `stopSpeaking` stays the Captain's stop of everything. */
+export function stopSpeakingFor(owner: string, reason: string): void {
+  const active = speechQueueState().entries.find((entry) => entry.started);
+  flushSpeechQueue(reason, owner);
+  if (active !== undefined && active.owner === owner) _stopActiveUtterance();
+}
+
+/** AD-1291 / BF-918: stop the utterance now playing and the sentence queue feeding it: the device half of
+ *  `stopSpeaking`, shared with `stopSpeakingFor` since BF-1027. */
+function _stopActiveUtterance(): void {
   // Also ends any AD-1071 sentence queue still feeding the device: without
   // this, cancelling the current utterance would let its remaining sentences
   // keep synthesizing over the Captain.

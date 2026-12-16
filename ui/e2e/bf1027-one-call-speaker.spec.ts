@@ -177,7 +177,8 @@ let threadLive: boolean;
 let patches: PatchRecord[];
 let chats: ChatRecord[];
 let postAt: Record<string, number>;
-// The write requests a case may make beyond the synthesis (empty unless the case adds them: C3 alone does).
+// The write requests a case may make beyond the synthesis (empty unless the case adds them: C3 adds the PATCH and the greeting POST,
+// C4 the playback signal of the drop).
 let allowedWrites: Set<string>;
 
 const pageOf = (request: Request): 'A' | 'B' | '?' => {
@@ -194,6 +195,7 @@ const synthesisAnswer = (request: Request): unknown => {
 };
 
 const SYNTHESIS = 'POST /api/avatars/tts';
+const TTS_PLAYBACK = 'POST /api/audio/tts-playback';
 const PATCH_THREAD = `PATCH /api/threads/${THREAD}`;
 const CHAT_POST = `POST /api/agent/${EZRI.id}/chat`;
 
@@ -216,7 +218,7 @@ const chatAnswer = (request: Request): unknown => {
 
 // Exact keys only: the reads the app and the 1:1 chat make when a test opens Ezri's thread (first-load entries of bf1064-pending-focus.spec.ts
 // and bf1010s2-fault-close-focus.spec.ts; a read without a fixture is denied and fails the test) and this spec's own: the speech backend's
-// status and the synthesis.
+// status, the synthesis and the playback signal a dropped utterance fires (a plain 200: a 404 or 503 would halt it).
 function fixtures(): Map<string, (request: Request) => unknown> {
   const answer = (body: unknown) => () => body;
   return new Map<string, (request: Request) => unknown>([
@@ -243,6 +245,7 @@ function fixtures(): Map<string, (request: Request) => unknown> {
     ['GET /api/config', answer(configSnapshot)],
     ['GET /api/avatars/tts/status', answer({ enabled: true, backend: 'kokoro', sentence_pipelining_enabled: false })],
     [SYNTHESIS, synthesisAnswer],
+    [TTS_PLAYBACK, answer({})],
     [PATCH_THREAD, patchAnswer],
     [CHAT_POST, chatAnswer],
   ]);
@@ -584,6 +587,7 @@ test('C3 a tab open before the call starts learns it: the other tab waits, shows
 
 test('C4 losing the call silences what was admitted: a reply queued behind a playing one is dropped when the call moves', async ({ browser }, testInfo) => {
   test.setTimeout(150_000);
+  allowedWrites.add(TTS_PLAYBACK);
   await openPair();
 
   const fifth = push(R5);

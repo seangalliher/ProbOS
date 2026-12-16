@@ -5,7 +5,7 @@ import { isProgressIdentity } from '../../store/liveToolProgress';
 import { RESOURCE_TIMEOUT_MS } from '../../utils/resourceState';
 import { LiveToolProgress } from './LiveToolProgress';
 import {
-  speakResponse, stripMarkdownForSpeech, flushSpeechQueue, type VoiceProfile,
+  speakResponse, stripMarkdownForSpeech, flushSpeechQueue, stopSpeakingFor, type VoiceProfile,
 } from '../../audio/voice';
 import { denialNotice, policyDenialOf } from '../../chat/policyDenial';
 import { useMeetingVoice } from '../../audio/useMeetingVoice';
@@ -974,6 +974,14 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     const active = document.activeElement;
     if (active === null || active === document.body) outputAudioToggleRef.current?.focus();
   }, [callPlaysElsewhere]);
+  // BF-1027 (#1961, review round 1): when another tab plays this call, the call audio this view had already
+  // admitted stops here too: its queued entries, and the utterance now playing when this view queued it (a long
+  // reply is one entry of many sentences). Another surface's speech is untouched. Every speaking path checks the
+  // role in the same turn as it speaks, so nothing is admitted after this.
+  useEffect(() => {
+    if (callSpeakerRole !== 'elsewhere') return;
+    stopSpeakingFor(speechOwner, 'call-played-elsewhere');
+  }, [callSpeakerRole, speechOwner]);
   // AD-1291: the live-call signal, extracted so the send path's speech CLASS
   // and the output-audio policy cannot drift apart. The same reply is a
   // conversational turn during a live call and narration of already-rendered
@@ -1935,7 +1943,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
             // begins and reveal that agent's text the instant it finishes.
             speakMeetingReplies(replies as PerAgentReply[], {
               onBatchSettled: settleReplyDisplay,
-              shouldContinue: ownsSpeech,
+              // BF-1027 (review round 1): the batch also stops at its next reply once another tab plays the call.
+              shouldContinue: () => ownsSpeech() && mayPlayCallAudio(callSpeaker().role(groupThreadId)),
               claimSpeech: (reply) => {
                 const row = replyRows.get(reply as StaggerReply);
                 return !!row && claimSpeech(
