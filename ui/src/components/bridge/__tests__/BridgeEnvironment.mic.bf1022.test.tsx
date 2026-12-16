@@ -39,6 +39,7 @@ import {
   getSpeechMicStatus,
   loadSpeechMicChoice,
   publishSpeechMicStatus,
+  requestSpeechMicReopen,
   saveSpeechMicChoice,
   setSpeechMicReopenHandler,
   type SpeechMicStatus,
@@ -118,6 +119,7 @@ beforeEach(() => {
   stopVoiceActivity();
   _resetPcmSubscribers();
   localStorage.removeItem(SPEECH_MIC_DEVICE_KEY);
+  expect(requestSpeechMicReopen(), 'no reopen handler is left from an earlier case').toBe(false);
   md = new FakeMediaDevices();
   md.devices = [input('id-a', 'Microphone A')];
   md.defaultId = 'id-a';
@@ -132,6 +134,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   stopVoiceActivity();
+  setSpeechMicReopenHandler(null);
   localStorage.removeItem(SPEECH_MIC_DEVICE_KEY);
   _resetPcmSubscribers();
   Reflect.deleteProperty(window.navigator, 'mediaDevices');

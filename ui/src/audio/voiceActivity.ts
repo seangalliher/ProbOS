@@ -322,8 +322,9 @@ let _pending: Promise<boolean> | null = null;
 // BF-1022 (#1955): device follow. The loop reopens on the current device when the open track ends, or
 // when the audio-input list changes while it follows the system default (or a missing choice): read on
 // devicechange and on a focus or visibility return, because Chrome fires no devicechange when the OS
-// default changes. One reopen per burst, never mid-utterance unless the track ended, at most
-// AUTO_REOPEN_LIMIT automatic reopens per window, and the same startup (so the hearing guard runs again).
+// default changes. One reopen per burst, never mid-utterance unless the track ended or
+// REOPEN_DEFER_MAX_MS (8 s) has passed, at most AUTO_REOPEN_LIMIT automatic reopens per window, and the
+// same startup (so the hearing guard runs again).
 const DEVICE_CHANGE_DEBOUNCE_MS = 500;
 const REOPEN_DEFER_POLL_MS = 250;
 const REOPEN_DEFER_MAX_MS = 8000;
@@ -388,6 +389,10 @@ function _scheduleReopen(reason: 'devicechange' | 'focus' | 'ended'): void {
   if (!follow) return;
   if (reason === 'ended') follow.trackEnded = true;
   if (reason === 'devicechange') follow.sawDeviceChange = true;
+  // A reopen is already due and its deferral poll keeps the 8 s limit: a new debounce would restart the
+  // wait. The flags stay recorded and the reopen answers them. A track that ended still replaces the poll:
+  // its look reopens at once, without waiting for the end of speech.
+  if (follow.reopenDue && reason !== 'ended') return;
   _setFollowTimer(follow, DEVICE_CHANGE_DEBOUNCE_MS, () => { void _considerReopen(follow); });
 }
 
@@ -428,11 +433,13 @@ async function _considerReopen(follow: Follow): Promise<void> {
   const sawChange = follow.sawDeviceChange;
   follow.trackEnded = false;
   follow.sawDeviceChange = false;
+  const generation = _generation;
   const fingerprint = await audioInputFingerprint();
   if (_follow !== follow) return;
-  if (_pending !== null) {
-    // A1 (I2): a startup began during the read (the Captain's reopen, or a start). It opens the current
-    // device, so this look's reasons are answered: look again after it, as before the read.
+  if (_pending !== null || _generation !== generation) {
+    // A1 (I2): a startup began during the read, pending or already finished (the Captain's reopen, or a
+    // start). It opened the current device, so this look's reasons are answered: look again after it, as
+    // before the read.
     _scheduleReopen('focus');
     return;
   }

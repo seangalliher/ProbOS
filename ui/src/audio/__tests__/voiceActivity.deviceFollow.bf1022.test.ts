@@ -890,4 +890,109 @@ describe('BF-1022: the speech stream follows a device change', () => {
     expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone A', missingChoice: null });
     expect(_peekState()?.stream).toBe(md.streams[1]);
   });
+
+  // D24 (section 4): the Captain's reopen starts and completes while a look reads the input list; the look does not replace it.
+  it('a_captain_reopen_that_completes_during_the_input_list_read_is_not_replaced', async () => {
+    const log: string[] = [];
+    md.log = log;
+    await begin();
+    expect(log, 'the first stream opened').toEqual(['gum1']);
+    const track = md.tracks[0];
+
+    track.end();
+    expect(track.endedSeen, 'the ended event reached a listener').toBe(1);
+    const read = md.holdNextListRead();
+    const readsBefore = md.enumerateDevices.mock.calls.length;
+    await advance(DEBOUNCE_MS);
+    expect(md.enumerateDevices.mock.calls.length - readsBefore, 'the look read the input list once').toBe(1);
+    expect(read.held(), 'that read is held').toBe(true);
+
+    expect(requestSpeechMicReopen(), 'a loop is wanted').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the Captain\'s open ran').toHaveBeenCalledTimes(2);
+    expect(_peekState()?.stream, 'the Captain\'s stream is the open one before the read is released').toBe(md.streams[1]);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone A', missingChoice: null });
+
+    read.release();
+    await settle();
+    await advance(5_000);
+
+    expect(md.getUserMedia, 'the look added no open of its own').toHaveBeenCalledTimes(2);
+    expect(log, 'no third start').toEqual(['gum1', 'gum2']);
+    expect(md.tracks[1].stop, 'the Captain\'s stream was not stopped').not.toHaveBeenCalled();
+    expect(_peekState()?.stream, 'the Captain\'s stream is still the open one').toBe(md.streams[1]);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone A', missingChoice: null });
+  });
+
+  // D25 (section 4): the Captain's reopen starts and ends as denied while a look reads the input list; the look does not retry it.
+  it('a_captain_reopen_that_completes_as_denied_during_the_input_list_read_is_not_retried', async () => {
+    await begin();
+    const track = md.tracks[0];
+
+    track.end();
+    expect(track.endedSeen, 'the ended event reached a listener').toBe(1);
+    const read = md.holdNextListRead();
+    const readsBefore = md.enumerateDevices.mock.calls.length;
+    await advance(DEBOUNCE_MS);
+    expect(md.enumerateDevices.mock.calls.length - readsBefore, 'the look read the input list once').toBe(1);
+    expect(read.held(), 'that read is held').toBe(true);
+
+    md.failure = 'NotAllowedError';
+    expect(requestSpeechMicReopen(), 'a loop is wanted').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the Captain\'s open was tried').toHaveBeenCalledTimes(2);
+    expect(getSpeechMicStatus(), 'the Captain\'s open was denied before the read is released').toEqual({ state: 'failed', kind: 'denied', detail: 'NotAllowedError', stopped: false });
+    expect(_peekState(), 'no loop is armed').toBeNull();
+
+    read.release();
+    await settle();
+    await advance(5_000);
+
+    expect(md.getUserMedia, 'the denial was not retried').toHaveBeenCalledTimes(2);
+    expect(getSpeechMicStatus()).toEqual({ state: 'failed', kind: 'denied', detail: 'NotAllowedError', stopped: false });
+  });
+
+  // D26 (section 4): notifications keep arriving while a reopen waits for the end of speech; the wait still ends 8 s after it began.
+  it('device_notifications_during_a_deferral_do_not_postpone_the_eight_second_limit', async () => {
+    const log: string[] = [];
+    md.log = log;
+    const openedAt: number[] = [];
+    const realOpen = md.getUserMedia.getMockImplementation()!;
+    md.getUserMedia.mockImplementation(async (constraints?: Constraints) => {
+      openedAt.push(Date.now());
+      return realOpen(constraints);
+    });
+    const probe = subscribeProbe(log);
+    await begin();
+    await pump(SPEECH, 300);
+    expect(probe.starts, 'an utterance is in flight').toBe(1);
+    const old = md.tracks[0];
+    const realStop = old.stop.getMockImplementation()!;
+    old.stop.mockImplementation(() => { log.push('stop1'); realStop(); });
+    const timersBefore = vi.getTimerCount();
+
+    plugIn('id-b', 'Headset B');
+    deviceChange();
+    await advance(DEBOUNCE_MS);
+    const firstLook = Date.now();
+    expect(vi.getTimerCount() - timersBefore, 'the look deferred the reopen: its poll is the one timer more').toBe(1);
+    expect(md.getUserMedia, 'the reopen waits while the utterance runs').toHaveBeenCalledTimes(1);
+    expect(probe.ends, 'the utterance was not cut').toBe(0);
+
+    let sent = 0;
+    while (Date.now() - firstLook < 9_000) {
+      focusWindow();
+      sent += 1;
+      await advance(400);
+    }
+    await advance(2_000);
+    expect(sent, 'the focus notifications were dispatched').toBeGreaterThan(20);
+    expect(focusSeen, 'every one of them reached a listener').toBe(sent);
+
+    expect(openedAt, 'the reopen was made').toHaveLength(2);
+    expect(openedAt[1] - firstLook, 'the second open came within 8 s and one poll of the first look').toBeLessThanOrEqual(8_250);
+    expect(probe.ends, 'the utterance in flight was closed as captured, once').toBe(1);
+    expect(log, 'the utterance was closed before the old stream was released').toEqual(['gum1', 'start', 'end', 'stop1', 'gum2']);
+    expect(md.getUserMedia, 'no third open').toHaveBeenCalledTimes(2);
+  });
 });
