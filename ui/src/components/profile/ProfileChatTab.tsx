@@ -2,14 +2,17 @@ import { useState, useRef, useEffect, useCallback, useSyncExternalStore, type Re
 import { useStore, type AD791aChatThreadView } from '../../store/useStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { isProgressIdentity } from '../../store/liveToolProgress';
+import { fenceCallLive } from '../../store/callLiveFence';
 import { RESOURCE_TIMEOUT_MS } from '../../utils/resourceState';
 import { LiveToolProgress } from './LiveToolProgress';
 import {
-  speakResponse, stripMarkdownForSpeech, flushSpeechQueue, type VoiceProfile,
+  speakResponse, stripMarkdownForSpeech, flushSpeechQueue, stopSpeakingFor, type VoiceProfile,
 } from '../../audio/voice';
 import { denialNotice, policyDenialOf } from '../../chat/policyDenial';
 import { useMeetingVoice } from '../../audio/useMeetingVoice';
 import type { PerAgentReply } from '../../audio/meetingVoice';
+import { callSpeaker, mayPlayCallAudio } from '../../audio/callSpeaker';
+import { useCallSpeaker } from '../../audio/useCallSpeaker';
 import { startListening, isSpeechRecognitionSupported, type ListeningHandle } from '../../audio/speechInput';
 import { ArtifactCard, type ArtifactOpenCallback } from '../artifacts/ArtifactCard';
 import { parseArtifactStub } from '../artifacts/artifactApi';
@@ -70,6 +73,7 @@ import { MeetingView } from './MeetingView';
 // AD-1058: Teams-style call control + the get-or-create-1:1-thread helper that
 // lets a call start from a fresh chat (no message first), and the shared camera.
 import { CallMenu } from './CallMenu';
+import { Button } from '../ui/Button';
 import { repairThreadMessages, setMeetingActive, getOrCreateAgentThread, getThread } from '../sidebar/threadApi';
 import { startCameraStream, stopCameraStream } from '../../hooks/useCameraStream';
 // AD-936: per-message avatar + timestamp row (extracted; keeps the heavy
@@ -956,6 +960,47 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const meetingActive = useStore((s) =>
     !!(activeThreadId && (s.chatThreads.get(activeThreadId)?.metadata as Record<string, unknown> | undefined)?.meeting_active),
   );
+  // BF-1027 (#1961): which open HXI plays this call. A tab that does not play it shows the transcript
+  // silently, keeps no open mic for it, and says so with a control to take the call.
+  const callTakeOverRef = useRef<string | null>(null);
+  const playHereFocusRef = useRef(false);
+  const outputAudioToggleRef = useRef<HTMLButtonElement>(null);
+  const callSpeakerRole = useCallSpeaker(activeThreadId ?? null, meetingActive, callTakeOverRef);
+  const callPlaysElsewhere = !mayPlayCallAudio(callSpeakerRole);
+  // BF-1027: when "Play here instead" leaves because this tab now plays the call, the focus it held moves to
+  // the call audio control rather than dropping to the page.
+  useEffect(() => {
+    if (callPlaysElsewhere || !playHereFocusRef.current) return;
+    playHereFocusRef.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) outputAudioToggleRef.current?.focus();
+  }, [callPlaysElsewhere]);
+  // BF-1027 (#1961, review round 1): when another tab plays this call, the call audio this view had already
+  // admitted stops here too: its queued entries, and the utterance now playing when this view queued it (a long
+  // reply is one entry of many sentences). Another surface's speech is untouched. Every speaking path checks the
+  // role in the same turn as it speaks, so nothing is admitted after this.
+  useEffect(() => {
+    if (callSpeakerRole !== 'elsewhere') return;
+    stopSpeakingFor(speechOwner, 'call-played-elsewhere');
+  }, [callSpeakerRole, speechOwner]);
+  // BF-1027 (review round 1): a Start press takes the call only for the mount, and the view, that pressed it. Its
+  // continuation runs after the server answers; by then the Captain may have moved this view to another thread,
+  // or this mount may have ended and a newer one taken its seat.
+  const callMountedRef = useRef(false);
+  useEffect(() => {
+    callMountedRef.current = true;
+    return () => { callMountedRef.current = false; };
+  }, []);
+  const claimStartedCall = useCallback((tid: string): void => {
+    if (!callMountedRef.current) return;
+    const state = useStore.getState();
+    const viewThread = resolveProfileThreadId(
+      outputPolicyThreadIdRef.current, state.activeProfileThreadId, state.threadIdByAgent, outputPolicyAgentIdRef.current,
+    );
+    if (viewThread !== tid) return;
+    // Recorded before the caller's store update, which renders the call live and runs the join that consumes it.
+    if (!callSpeaker().takeOver(tid)) callTakeOverRef.current = tid;
+  }, []);
   // AD-1291: the live-call signal, extracted so the send path's speech CLASS
   // and the output-audio policy cannot drift apart. The same reply is a
   // conversational turn during a live call and narration of already-rendered
@@ -988,7 +1033,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         : state.threadIdByAgent.get(targetAgentId)
     );
     const liveMeetingActive = isCallLiveNow(resolvedThreadId);
-    if (liveMeetingActive) return state.callAudioEnabled;
+    // BF-1027: in a live call only the tab that plays the call speaks. Every caller claims the message in
+    // this tab's ledger before asking, so taking the call later does not replay it.
+    if (liveMeetingActive) return state.callAudioEnabled && mayPlayCallAudio(callSpeaker().role(resolvedThreadId));
     if (targetAgentId === mountedAgentId) return ttsEnabledRef.current;
     const stored = localStorage.getItem(`hxi_chat_tts_${targetAgentId}`);
     return stored === null ? state.voiceEnabled : stored === '1';
@@ -1180,14 +1227,26 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // — for a video call — starts the shared camera; ``handleEndCall`` clears the
   // flag + stops the camera. Honest-degrade: a null thread aborts quietly.
   const [callBusy, setCallBusy] = useState(false);
-  // AD-1062: proactive call-open greeting. ``greetedThreadsRef`` makes it
-  // once-per-call — the thread id is recorded on greet and cleared on End, so
-  // reopening a call greets again but a mid-call re-render does not.
+  // AD-1062: proactive call-open greeting. ``greetedThreadsRef`` makes it once-per-call — the thread id is
+  // recorded on greet and cleared on End and, since BF-1027 review round 2, at a Start pressed while this view's
+  // copy of the thread is not live, so reopening a call greets again but a mid-call re-render does not.
   // ``greetTokenRef`` is the "yield if the Captain speaks first" guard: sendText
   // bumps it on every Captain send, so a greeting still generating when the
   // Captain has already spoken is dropped (no double-greeting / no talking over).
   const greetedThreadsRef = useRef<Set<string>>(new Set());
   const greetTokenRef = useRef(0);
+  // BF-1027 (#1961, review round 1): a call can now end in another tab (the started/ended notice), so a view that
+  // sees the call it shows end stops the camera, as its own End does. Whether the next Start greets is decided at
+  // that Start (review round 2), because this view may have shown another thread when the call ended.
+  const liveCallThreadRef = useRef<string | null>(null);
+  useEffect(() => {
+    const ended = !meetingActive && liveCallThreadRef.current !== null && liveCallThreadRef.current === activeThreadId
+      ? liveCallThreadRef.current
+      : null;
+    liveCallThreadRef.current = meetingActive && activeThreadId ? activeThreadId : null;
+    if (ended === null) return;
+    void stopCameraStream(); // BF-1027 R1: as this view's own End stops it
+  }, [meetingActive, activeThreadId]);
   const triggerCallGreeting = useCallback(async (tid: string) => {
     if (!tid || greetedThreadsRef.current.has(tid)) return;
     const requestAgentId = agentId;
@@ -1249,7 +1308,14 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         useStore.getState().setThreadForAgent(agentId, thread.id);
         tid = thread.id;
       }
+      // BF-1027 (#1961, review round 2): a Start pressed while this view's copy of the thread is not live begins a
+      // new call, so the greeting is owed again, whatever ended the last one: this view's End, another tab's, or an
+      // End this mount never saw because it showed another thread at the time (the persistent CompactApp mount).
+      if (!isCallLiveNow(tid)) greetedThreadsRef.current.delete(tid);
       const updated = await setMeetingActive(tid, true);
+      // BF-1027: starting the call here is the Captain choosing this tab to play it, while this mount still shows
+      // that thread (review round 1). Before the store update, which renders the call live.
+      if (updated && updated.metadata?.meeting_active) claimStartedCall(tid);
       if (updated) useStore.getState().setChatThread(updated);
       if (video) void startCameraStream();
       // AD-1062: greet once the call surface is live (1:1 only — the CallMenu
@@ -1258,7 +1324,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     } finally {
       setCallBusy(false);
     }
-  }, [activeThreadId, agentId, callBusy, triggerCallGreeting]);
+  }, [activeThreadId, agentId, callBusy, triggerCallGreeting, claimStartedCall, isCallLiveNow]);
   const handleEndCall = useCallback(async () => {
     if (callBusy || !activeThreadId) return;
     setCallBusy(true);
@@ -1656,12 +1722,18 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     let associationOwner: typeof progressOwnerRef.current | null = null;
     let associationKey: string | null = null;
     let associationRevision = 0;
+    // BF-1027 (review round 3): only where an election exists; without Web Locks a reply speaks as before.
+    const callElectionSupported = callSpeaker().role(null) !== 'unsupported';
+    let unheldThreadId: string | null = null;
+    let unheldView: AD791aChatThreadView | null = null;
     setInput('');
     setSending(true);
     // AD-1062: the Captain spoke — invalidate any in-flight call-open greeting so
     // it yields to this real turn instead of double-greeting / talking over.
     greetTokenRef.current += 1;
     const sendGeneration = greetTokenRef.current;
+    // BF-1027: a send into a live call is the Captain choosing this tab, so this tab plays the call from now on.
+    if (groupThreadId && isCallLiveNow(groupThreadId)) callSpeaker().takeOver(groupThreadId);
 
     // AD-430b: Capture conversation history BEFORE adding current message
     const conv = useStore.getState().agentConversations.get(requestAgentId);
@@ -1883,7 +1955,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           const _meetingLive = !!(
             _meetingThread?.metadata as Record<string, unknown> | undefined
           )?.meeting_active;
-          const _callAudioOn = useStore.getState().callAudioEnabled;
+          // BF-1027: a tab that does not play this call reveals the replies as text, unspoken.
+          const _callAudioOn = useStore.getState().callAudioEnabled
+            && mayPlayCallAudio(callSpeaker().role(groupThreadId));
           const ownsSpeech = (): boolean => greetTokenRef.current === sendGeneration
             && groupSpeechEpochRef.current === speechEpoch
             && transcriptOwnerRef.current.agentId === requestAgentId
@@ -1896,7 +1970,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
             // begins and reveal that agent's text the instant it finishes.
             speakMeetingReplies(replies as PerAgentReply[], {
               onBatchSettled: settleReplyDisplay,
-              shouldContinue: ownsSpeech,
+              // BF-1027 (review round 1): the batch also stops at its next reply once another tab plays the call.
+              shouldContinue: () => ownsSpeech() && mayPlayCallAudio(callSpeaker().role(groupThreadId)),
               claimSpeech: (reply) => {
                 const row = replyRows.get(reply as StaggerReply);
                 return !!row && claimSpeech(
@@ -1983,12 +2058,18 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         || (progressOwnerRef.current.key === associationKey
           && progressOwnerRef.current.revision === associationRevision);
       if (associationStillCurrent && typeof data?.thread_id === 'string' && data.thread_id.length > 0) {
-        useStore.getState().setThreadForAgent(requestAgentId, data.thread_id);
+        const _threadView = useStore.getState().chatThreads.get(data.thread_id);
+        // BF-1027 (review rounds 3 and 4): the server answers a send without a thread with the agent's EXISTING
+        // default (`get_or_create_default_for_agent`), whose call may already be live in another tab. A thread this
+        // tab does not hold is read below; until the read settles this view is not pointed at it and nothing is
+        // installed for it, so no effect of the view (the call join, the transcript load and its speech seed) acts on
+        // it early.
+        if (_threadView === undefined && callElectionSupported) unheldThreadId = data.thread_id;
+        else useStore.getState().setThreadForAgent(requestAgentId, data.thread_id);
         // AD-794: when the response carries an updated thread title
         // (first-turn auto-name fired) or any other thread fields,
         // hydrate the local chatThreads map so the future sidebar
         // (AD-792) sees the rename without a full reload.
-        const _threadView = useStore.getState().chatThreads.get(data.thread_id);
         if (typeof data?.title === 'string' && data.title.length > 0) {
           const _next = _threadView
             ? { ..._threadView, title: data.title, last_active_at: Date.now() / 1000 }
@@ -1999,8 +2080,36 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                 created_at: Date.now() / 1000,
                 last_active_at: Date.now() / 1000,
               };
-          useStore.getState().setChatThread(_next);
+          const _defer = _threadView === undefined && callElectionSupported;
+          if (_defer) unheldView = _next;
+          else useStore.getState().setChatThread(_next);
         }
+      }
+      // BF-1027 (#1961, review round 3): the reply landed in a thread this tab did not hold. Read it (bounded like the
+      // send's own thread lookup) before anything decides this reply's speech; a send into a live call is the Captain
+      // choosing this tab (E5), applied now that the call is known.
+      const unheld = unheldThreadId;
+      if (unheld !== null) {
+        // Taken before the wait: a navigation that moves this agent's thread during it wins over this send.
+        const mappedAtAnswer = useStore.getState().threadIdByAgent.get(requestAgentId);
+        const resolved = await requestProgressThread(
+          signal => getThread(unheld, signal), new AbortController().signal, 1500,
+        );
+        const held = useStore.getState().chatThreads.get(unheld);
+        // A view built without a read carries no flag; what this tab heard of the call fills it (mark 0: every record
+        // is newer). If the read fails, a copy another writer installed during it is kept as it is; an answer replaces
+        // it, and its call flag is already fenced against what this tab heard.
+        const fallback = held ?? (unheldView === null ? undefined : fenceCallLive(unheldView, 0));
+        const view = resolved ?? fallback;
+        // BF-1027 (review round 4): the view is pointed at the thread only now. Nothing awaits from here to this reply's
+        // speech claim below, so that claim and the takeover are taken before any effect of this view sees the thread.
+        if (useStore.getState().threadIdByAgent.get(requestAgentId) === mappedAtAnswer) {
+          useStore.getState().setThreadForAgent(requestAgentId, unheld);
+        }
+        // Before the store update, which renders the call live and runs the join that consumes it. The thread was not
+        // held, so no seat exists: the claim is recorded for that join, and the decision below sees role 'none'.
+        if (view && Boolean(view.metadata?.meeting_active)) claimStartedCall(unheld);
+        if (view && view !== held) useStore.getState().setChatThread(view);
       }
       // AD-809: the /personality slash command returns {system: true,
       // response: "Personality set to ..."}. Render as a system note
@@ -2080,7 +2189,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     } finally {
       setSending(false);
     }
-  }, [agentId, threadId, sending, seedMemories, voiceProfile, pendingAttachments, speakMeetingReplies, activeThreadId, isOutputAudioEnabledNow, isCallLiveNow, speechOwner, setInput, setPendingAttachments, setAttachError, composerOwner]);
+  }, [agentId, threadId, sending, seedMemories, voiceProfile, pendingAttachments, speakMeetingReplies, activeThreadId, isOutputAudioEnabledNow, isCallLiveNow, claimStartedCall, speechOwner, setInput, setPendingAttachments, setAttachError, composerOwner]);
 
   // AD-985: keep the send ref current so the meeting open-mic's
   // ``submitTranscript`` routes through the live group-fan-out path.
@@ -2108,6 +2217,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     // decoupling from the global Ship's-Computer flag).
     if (meetingActive) {
       if (!callAudioEnabled) {
+        disarmConversationMode();
+        return;
+      }
+      // BF-1027 (#1961): only the tab that plays the call keeps an open mic, so two tabs never both send the
+      // Captain's speech. Taking the call moves the mic with the audio.
+      if (callPlaysElsewhere) {
         disarmConversationMode();
         return;
       }
@@ -2334,7 +2449,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       retirePendingReplies();
       disposeConversation();
     };
-  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, threadId, speechOwner]);
+  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner]);
 
   // AD-973: the single mic is the composer mic next to Send (the MicIndicator
   // button below). It already captures one VAD-bounded utterance via the
@@ -2457,9 +2572,36 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           />
         </div>
       )}
+      {/* BF-1027 (#1961): one open HXI plays a live call. The region is rendered for the whole live call
+          wherever Web Locks exist, so it is in place before its text changes; the control appears only
+          while another tab plays the call. */}
+      {meetingActive && callSpeakerRole !== 'unsupported' && (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
+          padding: callPlaysElsewhere ? '6px 12px' : 0,
+        }}>
+          <div role="status" aria-label="Call audio status" style={{ color: '#bbb', fontSize: 11 }}>
+            {callPlaysElsewhere ? 'This call is playing in another tab.' : ''}
+          </div>
+          {callPlaysElsewhere && activeThreadId && (
+            <Button
+              pending={callSpeakerRole === 'claiming'}
+              onFocus={() => { playHereFocusRef.current = true; }}
+              onBlur={(event) => { if (event.relatedTarget !== null) playHereFocusRef.current = false; }}
+              onClick={() => { callSpeaker().takeOver(activeThreadId); }}
+              style={{
+                padding: '2px 8px', fontSize: 11, color: '#f0b060',
+                border: '1px solid rgba(240, 176, 96, 0.4)', borderRadius: 4,
+              }}
+            >
+              Play here instead
+            </Button>
+          )}
+        </div>
+      )}
       {/* AD-917: in-chat group controls (rename / participants / add). Renders
           nothing until a thread exists. Mounted above the message list. */}
-      {activeThreadId && <GroupChatHeader key={activeThreadId} threadId={activeThreadId} />}
+      {activeThreadId && <GroupChatHeader key={activeThreadId} threadId={activeThreadId} onCallStarted={claimStartedCall} />}
       <LiveToolProgress
         threadId={activeThreadId ?? null}
         participantIds={progressBinding?.key === progressKey && progressBinding.repairEpoch === liveRepairEpoch
@@ -2788,6 +2930,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
             per-agent preference outside calls and session call audio inside
             any active 1:1/group call; the two backing states stay independent. */}
         <button
+          ref={outputAudioToggleRef}
           type="button"
           data-testid="output-audio-toggle"
           onClick={toggleOutputAudio}
