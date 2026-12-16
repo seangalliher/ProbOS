@@ -8,7 +8,7 @@
 **License posture:** no new dependency; SQLite through the existing `ConnectionFactory`; all code is ProbOS's own.
 **Dependencies:** none unmerged.
 **Estimated size:** about 390 production and data lines (two new modules about 285; edits about 105) and about 330 test lines in one new file, plus two regenerated documents (`docs/development/config-reference.md`, `docs/development/config-facade-baseline.yaml`) and the ledger pair. This is above the 600-line guide; section 3 says why the slice is not split.
-**Estimated tests:** 14 collected in one new file; one census row and two counts in the AD-1346 store census (no new case there); none removed.
+**Estimated tests:** 16 collected in one new file; one census row and two counts in the AD-1346 store census (no new case there); none removed.
 **Line endings:** every edited tracked file is `i/lf w/crlf` (`git ls-files --eol`, 15 files listed in section 16); match after normalising. All new text is ASCII.
 **Scope:** S1 only: the flag, the store, the recorder, the AD-554 trigger, the confidence preview. One review round, one gate.
 
@@ -483,6 +483,13 @@ async def _scalar(db: DatabaseConnection, sql: str) -> Any:
     return row[0] if row else None
 
 
+async def _release(db: DatabaseConnection) -> None:
+    try:
+        await db.close()
+    except Exception:
+        logger.warning("AD-1426: a belief shadow store connection did not close cleanly", exc_info=True)
+
+
 class BeliefShadowStore:
     """The shadow ledger's file (module docstring). Log-and-degrade: only ``read()`` may raise an ``Exception``."""
 
@@ -549,7 +556,7 @@ class BeliefShadowStore:
             )
             return False
         finally:
-            await db.close()
+            await _release(db)
         self._ready = True
         return True
 
@@ -577,7 +584,7 @@ class BeliefShadowStore:
             logger.warning("AD-1426: %d belief shadow rows were not recorded", len(rows), exc_info=True)
             return 0
         finally:
-            await db.close()
+            await _release(db)
         return len(rows)
 
     async def read(self) -> list[BeliefShadowRow]:
@@ -1026,7 +1033,8 @@ ci_divergences:
 - **Change.** New `belief_revision` settings (`enabled`, default false; `shadow_retention_days`, default 90). Armed, `ProbOSRuntime.start` builds `BeliefShadowRecorder` over `BeliefShadowStore` (`belief_shadow.db`, declared as `cognitive.belief-shadow`, opened through the `ConnectionFactory` for each call). The proactive loop, given the recorder by `finalize_startup`, writes two rows for each divergent pair, one per direction: the trigger, the hook, the target path and its author, the confidence before and after one `contradict_entry` call (read through the new `RecordsStore.preview_confidence_change` and `ConfidenceTracker.preview_contradict`, whose arithmetic `contradict` now uses), whether that is below the auto-supersede threshold, the evidence path, the topic, the pair's similarity and the time. No content is stored. Reset tier 2 removes the file. Contract `prompts/ad-1426-s1-belief-shadow-ledger.md`.
 - **The Captain sees.** Nothing while the flag is off (the default). Armed, the boot log names the ledger and `belief_shadow.db` gains rows as notebooks diverge; no confidence, recall or trust value changes.
 - **Remaining on #2074.** S2: the AD-403 dream contradiction and its `contradicted_by` links; S3: the AD-583f observable-state mismatch; S4: the corroboration tool. Applying any change is a separate, flagged step after a trial.
-- Tests `tests/test_ad1426_s1_belief_shadow.py` (14, new); one census row and two counts in the AD-1346 store census.
+- Tests `tests/test_ad1426_s1_belief_shadow.py` (16, new); one census row and two counts in the AD-1346 store census.
+- Recorded, left for later: `belief_shadow.py:65` evaluates `.get` before the `try`; it cannot fail today because `proactive.py:3600` evaluates it first; move it inside the `try` when a second caller appears (S2).
 
 ```
 
@@ -1280,8 +1288,9 @@ async def test_a_failed_write_is_logged_and_reported_as_zero_never_raised(tmp_pa
     recorder = BeliefShadowRecorder(store=store, records_store=None)
     factory.refuse = True
     with caplog.at_level(logging.WARNING, logger="probos.cognitive.belief_shadow_store"):
+        assert await store.append([_a_row()]) == 0
         assert await recorder.record_divergence(_divergence(_match(_PEER, "Reyes")), anchor_path=_ANCHOR, anchor_holder="Bones") == 0
-    assert "belief shadow rows were not recorded" in caplog.text
+    assert "rows were not recorded: the store could not be opened" in caplog.text
     factory.refuse = False
     broken = MagicMock(spec=RecordsStore)
     broken.preview_confidence_change.side_effect = RuntimeError("AD-1426 test: the tracker broke")
@@ -1290,6 +1299,41 @@ async def test_a_failed_write_is_logged_and_reported_as_zero_never_raised(tmp_pa
         assert await failing.record_divergence(_divergence(_match(_PEER, "Reyes")), anchor_path=_ANCHOR, anchor_holder="Bones") == 0
     assert "was not recorded in the belief shadow ledger" in caplog.text
     assert await store.read() == []
+
+
+class _CloseRaises:
+    def __init__(self, db: Any) -> None:
+        self._db = db
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._db, name)
+
+    async def close(self) -> None:
+        await self._db.close()
+        raise OSError("AD-1426 test: close failed")
+
+
+class _CloseRaisesFactory:
+    async def connect(self, db_path: str) -> Any:
+        from probos.storage.sqlite_factory import default_factory
+
+        return _CloseRaises(await default_factory.connect(db_path))
+
+
+async def test_a_connection_that_fails_to_close_does_not_stop_start(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    store = BeliefShadowStore(db_path=str(tmp_path / BELIEF_SHADOW_DB), retention_days=90, connection_factory=_CloseRaisesFactory())
+    with caplog.at_level(logging.WARNING, logger="probos.cognitive.belief_shadow_store"):
+        assert await store.start() is True
+    assert store.ready and "did not close cleanly" in caplog.text
+
+
+async def test_a_connection_that_fails_to_close_still_reports_the_committed_rows(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    store = BeliefShadowStore(db_path=str(tmp_path / BELIEF_SHADOW_DB), retention_days=90, wall_fn=lambda: 1.0, connection_factory=_CloseRaisesFactory())
+    assert await store.start() is True
+    with caplog.at_level(logging.WARNING, logger="probos.cognitive.belief_shadow_store"):
+        assert await store.append([_a_row()]) == 1
+    assert "did not close cleanly" in caplog.text
+    assert len(await _stored(tmp_path)) == 1
 
 
 # --- the proactive notebook path (the seam) ---------------------------------------------------------------------
@@ -1421,6 +1465,8 @@ def test_recommissioning_removes_the_ledger_and_a_soft_reset_keeps_it() -> None:
 | 12 | `test_off_the_same_seam_writes_no_file_and_emits_what_armed_emits` | off at the seam: no file, same events and same write | A1 |
 | 13 | `test_the_new_modules_reach_no_trust_or_confidence_writer` | no trust import, no writer call in the new modules | A4 |
 | 14 | `test_recommissioning_removes_the_ledger_and_a_soft_reset_keeps_it` | reset tiers | |
+| 15 | `test_a_connection_that_fails_to_close_does_not_stop_start` | a close failure is logged, not raised, in start | |
+| 16 | `test_a_connection_that_fails_to_close_still_reports_the_committed_rows` | append counts the committed rows despite a failed close | |
 
 ## 8. Checks and mutation table
 
@@ -1450,13 +1496,13 @@ d:/ProbOS/.venv/Scripts/python.exe -P scripts/check_config_facade.py --check
 - Architecture: no new row. `BeliefShadowStore` has 5 direct methods (`__init__`, `ready`, `start`, `append`, `read`), `BeliefShadowRecorder` 3, `ConfidenceTracker` 12 (9 at the base plus 3), against the limit of 15. No `create_task`. No direct `aiosqlite.connect`.
 - Config profiles: the census counts of P-S6 are the checker's own measure; if it reports other numbers, the checker is right and the block is wrong: record the measured numbers and amend the block, not the checker.
 
-**Collected cases:** new file 14; every other file unchanged.
+**Collected cases:** new file 16; every other file unchanged.
 
 **B1, red on base** (the test edits applied to the base source):
 
 | Test | First failing line at the base |
 |---|---|
-| all 14 cases of `test_ad1426_s1_belief_shadow.py` | collection: the import of `probos.cognitive.belief_shadow` (`ModuleNotFoundError`) |
+| all 16 cases of `test_ad1426_s1_belief_shadow.py` | collection: the import of `probos.cognitive.belief_shadow` (`ModuleNotFoundError`) |
 | `test_ad1346_admission_store_census.py::test_every_file_with_a_sql_write_statement_is_a_row_and_every_row_is_one` | `:110`: the new row names a file with no SQL write |
 
 **Mutation table:** this is the campaign of record. Each mutant is a single-line anchor, replaced in place with a `.mutbak` sibling and restored in `finally`. K1: `pytest tests/test_ad1426_s1_belief_shadow.py -q -n 0 -p no:randomly`. K2: `pytest tests/test_ad444_confidence_scoring.py -q -n 0 -p no:randomly`. Run the unmutated baseline first. An anchor that is not found is INERT.
@@ -1473,7 +1519,7 @@ d:/ProbOS/.venv/Scripts/python.exe -P scripts/check_config_facade.py --check
 | M8 | belief_shadow_store.py | `        self._ready = True` | `        pass` | a started store writes | K1 case 7 |
 | M9 | belief_shadow_store.py | `        if not rows or not self._ready:` | `        if not rows:` | an unstarted store creates no file | K1 case 2 |
 | M10 | belief_shadow_store.py | `            await db.execute(_PRUNE, (self._wall_fn() - self._retention_seconds,))` | `            pass` | retention | K1 case 9 |
-| M11 | belief_shadow_store.py | `            return 0` (2nd occurrence: the connect failure in `append`; the 1st is `append`'s guard, the 3rd its write failure) | `            raise` | a failed open is logged, not raised | K1 case 10 (the store's message is missing) |
+| M11 | belief_shadow_store.py | `            return 0` (2nd occurrence: the connect failure in `append`; the 1st is `append`'s guard, the 3rd its write failure) | `            raise` | a failed open is logged, not raised | K1 case 10 (the direct `store.append` call raises) |
 | M12 | belief_shadow.py | `        if not conv_result.get("divergence_detected"):` | `        if False:` | no divergence, no row | K1 case 8 |
 | M13 | belief_shadow.py | `                if not isinstance(path, str) or not path or path == anchor_path:` | `                if False:` | unusable match skipped | K1 case 8 (the anchor-self match writes 2) |
 | M14 | belief_shadow.py | `                rows.append(self._contradict_row(now, path, str(match.get("callsign") or ""), anchor_path, detail))` | `                pass` | both directions | K1 cases 7, 11 |
@@ -1487,15 +1533,19 @@ d:/ProbOS/.venv/Scripts/python.exe -P scripts/check_config_facade.py --check
 | M22 | __main__.py | `            "belief_shadow.db",` | `            "belief_shadow.db.unused",` | tier 2 removes it | K1 case 14 |
 | M23 | runtime.py | `        self.belief_shadow = await build_belief_shadow(` | `        self.belief_shadow = None and build_belief_shadow(` | the runtime builds the recorder | **not unit-killed**: review + live check L1 |
 | M24 | finalize.py | `        proactive_loop.set_belief_shadow(getattr(runtime, "belief_shadow", None))` | `        pass` | the loop receives it | **not unit-killed**: review + live check L2 |
+| M25 | belief_shadow_store.py | `            await _release(db)` (1st occurrence: the `finally` of `start`) | `            await db.close()` | start raises nothing | K1 case 15 |
+| M26 | belief_shadow_store.py | `            await _release(db)` (2nd occurrence: the `finally` of `append`) | `            await db.close()` | append raises nothing | K1 case 16 |
 
-M11 and M17 count `return 0` lines (12 spaces) by occurrence: `belief_shadow_store.py` has three, all in `append`; `belief_shadow.py` has two (the no-divergence return, then the `except`). Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing case.
+M11 and M17 count `return 0` lines (12 spaces) by occurrence: `belief_shadow_store.py` has three, all in `append`; `belief_shadow.py` has two (the no-divergence return, then the `except`). M25 and M26 count the `await _release(db)` lines (12 spaces) by occurrence: both are `finally` blocks, `start`'s first and `append`'s second. Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing case.
+
+Revision 2: round 1's campaign recorded M11 SURVIVED. Case 10 reached `append` only through the recorder, whose `except` hid the raise. That was a test gap, not a code defect; case 10 now calls the store directly.
 
 ## 9. Phases (the orchestrator; checkpoint after each)
 
 1. **Preconditions.** `git rev-parse HEAD`; `git diff --stat HEAD` shows only this contract. Each SEARCH of section 6 matches exactly once. A Glob for `src/probos/cognitive/belief_shadow*.py` and `tests/test_ad1426*` returns nothing.
-2. **Apply.** Checkpoints: the method counts of section 8; `pytest --collect-only -q tests/test_ad1426_s1_belief_shadow.py` lists 14; both regenerations run and their `--check` passes.
+2. **Apply.** Checkpoints: the method counts of section 8; `pytest --collect-only -q tests/test_ad1426_s1_belief_shadow.py` lists 16; both regenerations run and their `--check` passes.
 3. **Run the focused command and the preflight checks** (section 8).
-4. **Mutation campaign** M1 to M22. Restore every file and confirm with `git diff --stat` that the tree matches the end of step 2.
+4. **Mutation campaign** M1 to M22, M25 and M26. Restore every file and confirm with `git diff --stat` that the tree matches the end of step 2.
 5. **Trackers.** Substitute `YYYY-MM-DD` in P-T1 and P-T2; run `gen_ad_ledger.py`, then `--check`, then `git diff --check`.
 6. **Stage** the section 4 paths by name. Checkpoint: `git diff --cached --stat` lists exactly 22 files (18 code, data and generated; 4 trackers), none with more than 200 deletions.
 
@@ -1527,7 +1577,7 @@ Brief the Diff Reviewer with properties to verify:
 
 ## 12. PR body
 
-> AD-1426 S1 (`Refs #2074`; #2074 stays open for S2 to S4): adds `belief_revision.enabled` (default false). Armed, each AD-554 notebook divergence is written to a new append-only shadow ledger, `belief_shadow.db` (`BeliefShadowStore`, through the `ConnectionFactory`, declared as `cognitive.belief-shadow`), as the confidence change `contradict_entry` would make, in both directions per divergent pair, with the trigger, the target path and its author, the evidence path, the topic, the similarity and the time. Nothing is applied: no confidence, recall weight or trust value moves, and no content is stored. Off, nothing is built and no file is created. Tests: `tests/test_ad1426_s1_belief_shadow.py` (14). Review: <rounds and outcome>. Gate: `ad-1426-s1`, <full | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/ad-1426-s1.receipt.json`. **The flag stays off after the merge; arming it on the vessel starts the shadow trial and is the Captain's decision.** Live checks once armed and restarted: L1, the boot log shows `AD-1426: the belief shadow ledger records at` and the data directory holds `belief_shadow.db` with `PRAGMA user_version` 1; L2, after the next AD-554 divergence (`AD-554: Divergence detected!` in the log), `SELECT trigger_kind, target_id, holder, evidence_ids FROM belief_shadow_event` (read-only) shows two rows for it. Remaining on #2074: S2 (AD-403 and episode links), S3 (AD-583f), S4 (the corroboration tool).
+> AD-1426 S1 (`Refs #2074`; #2074 stays open for S2 to S4): adds `belief_revision.enabled` (default false). Armed, each AD-554 notebook divergence is written to a new append-only shadow ledger, `belief_shadow.db` (`BeliefShadowStore`, through the `ConnectionFactory`, declared as `cognitive.belief-shadow`), as the confidence change `contradict_entry` would make, in both directions per divergent pair, with the trigger, the target path and its author, the evidence path, the topic, the similarity and the time. Nothing is applied: no confidence, recall weight or trust value moves, and no content is stored. Off, nothing is built and no file is created. Tests: `tests/test_ad1426_s1_belief_shadow.py` (16). Review: <rounds and outcome>. Gate: `ad-1426-s1`, <full | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/ad-1426-s1.receipt.json`. **The flag stays off after the merge; arming it on the vessel starts the shadow trial and is the Captain's decision.** Live checks once armed and restarted: L1, the boot log shows `AD-1426: the belief shadow ledger records at` and the data directory holds `belief_shadow.db` with `PRAGMA user_version` 1; L2, after the next AD-554 divergence (`AD-554: Divergence detected!` in the log), `SELECT trigger_kind, target_id, holder, evidence_ids FROM belief_shadow_event` (read-only) shows two rows for it. Remaining on #2074: S2 (AD-403 and episode links), S3 (AD-583f), S4 (the corroboration tool). Recorded, left for later: `belief_shadow.py:65` evaluates `.get` before the `try`; it cannot fail today because `proactive.py:3600` evaluates it first; move it inside the `try` when a second caller appears (S2); the 26-file focused run's pytest process did not exit by itself after its summary (non-daemon aiosqlite worker threads left by another file of the set; the new file alone exits in 2.8 s).
 
 ## 13. What this does not change
 
@@ -1545,10 +1595,10 @@ Brief the Diff Reviewer with properties to verify:
 
 ## 15. Acceptance criteria
 
-- The 14 new tests pass and every focused file stays green.
+- The 16 new tests pass and every focused file stays green.
 - Off: no file, no recorder, the seam emits what it emits armed (cases 1, 12). Armed: both directions of a real AD-554 divergence are stored with trigger, hook, target, holder, figures, evidence ids and time, and no trust or confidence value moves (cases 7, 11, 13).
 - The five preflight checks are green with the counts of section 8.
-- M1 to M22 KILLED; M23 and M24 are covered by review and the live checks.
+- M1 to M22, M25 and M26 KILLED; M23 and M24 are covered by review and the live checks.
 - No file outside section 4 changed.
 - Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
@@ -1658,3 +1708,12 @@ Brief the Diff Reviewer with properties to verify:
 - **The substring rule of section 4's last paragraph covers tracker and commit text only** (PROGRESS, DECISIONS, the ledger pair, commit subjects and bodies, the PR body), because that is where closing keywords and the ledger's status words act. Source files carry this contract's text verbatim: the Builder had reworded three docstring phrases of `belief_shadow_store.py` under a stricter brief, and the orchestrator restored them (`each open one through the ConnectionFactory`, `close it before returning`, `cannot be opened`); the three new files equal their blocks in sections 3, 4 and 7 line for line.
 - **Readings the Architect accepted:** P-C1 matched its primary SEARCH (the fallback anchor was unused); `TRIGGER_AD583F_MISMATCH`, `TRIGGER_AD403_CONTRADICTION` and `TRIGGERS` are S2 and S3 vocabulary, unused in S1 by design; `ProbOSRuntime.belief_shadow` is assigned only in `start()`, as the interface table says, and `finalize` reads it with `getattr(..., None)` for the test runtimes that are not a `ProbOSRuntime`.
 - The code of sections 3 to 6, the tests of the new file and the mutation table are unchanged.
+
+## Revision 2, 2026-12-16 (after review round 1 and the round-1 mutation campaign; the decisions are the Architect's, applied by the orchestrator from the Architect's text)
+
+- **The campaign recorded M11 SURVIVED, and review finding 2 named the same gap.** Case 10 reached `BeliefShadowStore.append` only through the recorder, whose `except` hid the raise of a connect failure, and the store's warning is logged before the `return 0` that M11 turns into `raise`. Case 10 now calls `store.append([_a_row()])` directly, before the recorder call, and checks the narrower message `rows were not recorded: the store could not be opened`, which only the connect-failure path writes. M11's killer is the direct call. A test gap, not a code defect.
+- **Review finding 1 (P2, injected faults) is repaired:** a `db.close()` that raises in the `finally` of `start()` or `append()` would have escaped the store (through `build_belief_shadow` into `ProbOSRuntime.start`), against the class docstring and the section 11 property "only `read()` may raise". A module-level `_release(db)` logs a failed close as a warning and swallows it; `start()` and `append()` use it; `read()` keeps its own `close()` (it may raise). `append()` returns `len(rows)` when only the close fails (the commit has already landed). The class keeps 5 methods. Two cases are added after case 10 (15 and 16), each with a proxy connection whose `close()` closes the real connection first and then raises; two mutation rows (M25 for `start`, M26 for `append`) put `await db.close()` back. The file now holds 16 cases.
+- **Review finding 3 (P3, injected faults) is recorded, not repaired:** `belief_shadow.py:65` evaluates `conv_result.get("divergence_detected")` before the `try`. It cannot fail today, because the only caller (`proactive.py:3600`) evaluates the same expression on the same dict first; moving it inside the `try` would renumber M12 and M17 for no gain. Move it when a second caller appears (S2). The tracker's remaining list and the PR body say so.
+- **Review finding 4 (P4, procedure) is answered by a sentence:** commit subjects follow the repository form `#2074: <section 4 subject text> (Refs #2074)`; section 4's texts are the `<text>`. Commits 0 and 1 already do.
+- **The pytest process of the 26-file focused run did not exit by itself after its summary** (py-spy: `threading._shutdown` waiting on four aiosqlite `_connection_worker_thread`s and two tqdm monitors, left by tests of another file of the set; the new file alone exits in 2.8 s). Recorded in the PR body, not attributed or repaired here; bisect only if the receipted broad gate stalls at worker exit.
+- **The campaign is rerun in full after Revision 2** (M1 to M22, M25 and M26), because `belief_shadow_store.py` and case 10 changed.
