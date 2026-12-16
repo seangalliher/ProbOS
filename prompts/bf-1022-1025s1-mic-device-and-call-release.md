@@ -1,0 +1,1374 @@
+# BF-1022 + BF-1025 slice 1 -- the speech mic follows a device change and names a failed open; a call's open mic stays armed through the agent's turn (#1955, #1959)
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-15
+**Status:** ready to build from `origin/main` after BF-1027 (#1961) merges. **Anchors** were read at `722727ae3` (`origin/main` `20678b2ef` + BF-1027's contract, M1 and M2). Under `ui/src`, BF-1027 changes only `ProfileChatTab.tsx`, `test/setup.ts` and its own new files: `git diff --name-only origin/main HEAD -- ui/src` lists `callSpeaker.ts`, `useCallSpeaker.ts`, `ProfileChatTab.tsx`, `test/setup.ts` and three test files. So `voiceActivity.ts`, `conversationController.ts`, `BridgeEnvironment.tsx`, `speechMicGuard.ts`, `App.tsx` and `CompactApp.tsx` are equal on both bases. `ProfileChatTab.tsx` anchors include BF-1027's E7 and the Builder re-checks them on the real base (§16). **Dependencies:** BF-1027 merged. **Tests:** 54 named cases in 7 new files and 5 added cases in one existing file. **Numbers:** BF-1022 and BF-1025 are the issues' own; no new AD or BF.
+
+**License posture.** No new dependency, no copied code.
+
+Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 0. Scope
+
+**In scope (UI only):**
+- #1955 (BF-1022): follow a microphone change, a per-browser device choice with "System default", and a failed open shown with its reason.
+- #1959 slice 1 (BF-1025 parts 1 and 3): a 1.5 s end-of-speech pause in conversation mode; a call's open mic that counts only the quiet after the agent's turn; the existing release-time setting wired; the agent's own speech treated as echo in a 1:1 call.
+
+**Not in scope. Changing any of these is a hard stop:**
+- Everything under `src/` and `tests/*.py` (the main lane owns the backend and `config.py`).
+- `ui/src/App.tsx`, `CompactApp.tsx`, `audio/voice.ts`, `speechQueueStore.ts`, `meetingVoice.ts`, `useMeetingVoice.ts`, `speechMicGuard.ts`, `hearingLink.ts`, `transformersStt.ts`, `bargeInDetector.ts`, `wakeWord.ts`, `components/perception/HearingStatus.tsx`, `components/MicPermissionHint.tsx`, `components/ui/*`, `ui/e2e/_helpers.ts`.
+- `ui/src/audio/callSpeaker.ts` and `useCallSpeaker.ts` (BF-1027).
+- The live vessel's `D:\ProbOS\ui\dist`: never built into.
+- The AD-1378 music input.
+- #1959 slice 2: barge-in thresholds and calibration, barge-in logging, PTT interrupt on headsets, barge-in in a call, `conversation_barge_in_enabled` wiring, "still listening" and "released" cues, the pause length as a setting.
+
+## 1. Problem
+
+**#1955.**
+- `voiceActivity.ts:358-364` opens one `getUserMedia({audio:{echoCancellation, noiseSuppression, autoGainControl}})` with no `deviceId`, at page load (`App.tsx:117-124`, `CompactApp.tsx:137-144`), and keeps it.
+- Nothing listens for `devicechange` or a track `ended` (Absence Verified 1). An unplugged, replugged or switched microphone stays dead until a reload.
+- A rejected open is silent: the `catch` at `:365-368` destroys the session and returns `false`.
+- The speech line of `HearingStatus.tsx:214-220` (AD-1378 S1-H) shows "Speech mic: <label>" only after the guard ran (`speechMicGuard.ts:97-107`). After a failed open it shows nothing, and after an unplug it still names the dead device as armed.
+- `MicPermissionHint` covers only the wake-word recognizer (`wakeWord.ts:345`).
+
+**#1959 part 1.**
+- `voiceActivity.ts:95` `SILENCE_HANGOVER_MS = 700` (BF-316) ends every utterance after 700 ms of sub-threshold frames (`:195`), so a thinking pause sends the message.
+- The value is one constant for every subscriber of the PCM tap.
+
+**#1959 part 3.**
+- In a call, the AD-985 meeting path arms the controller with a fire-and-forget `submitTranscript` (`ProfileChatTab.tsx:2166-2169`).
+- After the submit returns, `_onTranscript` enters `silence_pending` (`conversationController.ts:409`), and `_enterSilencePending` (`:460-472`) starts a 30 s release timer.
+- The agent's turn takes 15-60 s to start, plus its speech, so the mic is usually released before she finishes. Only a dropped echo refreshes the timer (`:379-386`), and on headphones there is none.
+- The 1:1 path outside calls already starts the timer at TTS end through `markAgentReplyComplete` (`:450-454`).
+
+**Also found:**
+- `cognitive.conversation_silence_timeout_ms` (`config.py:499`, in Settings via `section_registry.py:178`) is never read by the HXI (Absence Verified 2).
+- In a 1:1 call, `speakingAgentId` is never set: it is produced only by group replies (`useMeetingVoice.ts:60,89,117,135,166`). So `canListen` (`:2161`) is always true and the agent's own speech is not echo-gated. Keeping the mic armed through her reply would let her speech, on speakers, be sent back as the Captain's words.
+
+## 2. Solution
+
+**Device follow (M2).**
+- A new module, `audio/speechMicDevice.ts`, holds:
+  - the per-browser choice;
+  - the open stream's published state;
+  - the failure classification;
+  - the device list and wording.
+- It is a separate module because 16 test files mock `voiceActivity` with a factory, and a consumer reading a new export from it would fail under all of them.
+- `voiceActivity.ts` gains a device-follow block. It is installed by `startVoiceActivity` and removed by `stopVoiceActivity`. A reopen happens when:
+  1. the open track ended (event, or `readyState === 'ended'`); or
+  2. the stream follows the system default (or a missing choice) and the audio-input list changed. The list is read on `devicechange`, on a window `focus`, or when the page becomes visible again. Chrome fires no `devicechange` on an OS default change (§15).
+- When the stream is not open after a retryable failure, a list change retries.
+- Each reopen:
+  - is debounced (500 ms);
+  - waits for the end of an utterance (at most 8 s) unless the track ended;
+  - closes an utterance in flight as captured (`onSpeechEnd` to every subscriber, so the STT transcribes what it has: kept, not discarded);
+  - reruns the same startup, so the hearing guard checks the new device.
+- At most 3 automatic reopens run per 30 s, and a working stream is never given up for the limit.
+- A denied or unsupported microphone is never retried automatically. The Captain's choice or "Reopen microphone" resets the limit and tries at once.
+
+**Choice and failure (M3).**
+- The choice lives in Bridge, Environment, "Speech microphone": `Field` + `Select`, plus a `Button` "Reopen microphone" that is never disabled and is `pending` while opening.
+  - Options: "System default" and the named inputs (Chrome's `default` and `communications` entries left out).
+  - A saved device that is not listed shows as "(not connected)".
+  - Choosing writes `hxi_speech_mic_device` (JSON `{deviceId,label}`; "System default" removes it) and reopens.
+  - The field's description says what is open; its error says why it is not.
+- The composer shows a failed open, or a missing chosen device, in one status region named "Microphone status". It takes the place of BF-1011's model-error line in the same corner, so at most one status region renders there.
+- The open label stays where it is already shown: the HearingStatus speech line and the Bridge field.
+
+**Release timer and pause (M1).**
+- `PcmTapHandler.speechEndHangoverMs`: the tap ends speech after the longest hangover any subscriber asks, at least 700 ms and at most 5 s. The controller's tap handler asks `CONVERSATION_SPEECH_END_HANGOVER_MS = 1500`, both for 1:1 conversation mode and for the call's open mic. Press-to-talk keeps 700 ms. The value ends with the arm, because it ends with the subscription.
+- `ArmOptions.replyActive`: when given, the release timer reads it every second. It disarms after `silenceTimeoutMs` of time in which it was false, and trusts it for at most `REPLY_HOLD_MAX_MS = 180_000` after the Captain's last utterance.
+  - A dropped echo resets the quiet clock but not that bound.
+  - A predicate that throws counts as quiet.
+  - Without `replyActive` the timer is byte for byte today's.
+- `ProfileChatTab`'s call arm passes:
+  - `replyActive: sendingRef || ttsActiveRef || speakingAgentIdRef != null` (each source is self-bounded: `sending` ends in `finally`, `ttsActive` by BF-655's 45 s watchdog, `speakingAgentId` by `useMeetingVoice`);
+  - `canListen` extended with `!ttsActiveRef.current`;
+  - `silenceTimeoutMs` from the Captain's setting.
+- The 1:1 path outside calls gets only the setting.
+- **Privacy bound:** in a call the open mic is released at most 180 s + the release time (30 s by default, 300 s at the setting's maximum) after the Captain's last utterance. The exceptions are crew speech dropped as echo (AD-985, unchanged) and the Captain speaking. The open mic is armed only in the tab that plays the call (BF-1027 E7, unchanged).
+
+**Rejected (one line each):**
+- Swapping the source node in the old `AudioContext`: it skips the hearing guard on the new device.
+- Reopening on every `devicechange`: output-device changes would cut the mic.
+- A picker in the per-agent mic menu: the choice is per browser, and a `<select>` inside `role="menu"` is invalid.
+- Awaiting the whole reply in `submitTranscript`: `sendText` refuses a second send while one is pending, and TTS still plays after.
+- Caller edge refreshes only: no edge covers a 45 s wait.
+- A global hangover setter: it outlives the arm that set it.
+- A tick counter instead of `Date.now()`: hidden-tab throttling would under-count and keep the mic open longer.
+
+## 3. The change
+
+### 3.1 M1: `ui/src/audio/voiceActivity.ts` (hangover)
+
+SEARCH:
+```ts
+  onSpeechStart?(now: number): void;
+  onSpeechEnd?(now: number): void;
+}
+```
+REPLACE:
+```ts
+  onSpeechStart?(now: number): void;
+  onSpeechEnd?(now: number): void;
+  /** BF-1025 S1 (#1959): the sustained silence (ms) this subscriber needs before ``onSpeechEnd``.
+   *  The end of speech is one event for every subscriber, so the tap waits for the longest any
+   *  subscriber asks, never less than SILENCE_HANGOVER_MS and never more than 5 s. */
+  speechEndHangoverMs?: number;
+}
+```
+
+SEARCH:
+```ts
+const SILENCE_HANGOVER_MS = 700;
+let _silenceStartAt: number | null = null;
+```
+REPLACE:
+```ts
+const SILENCE_HANGOVER_MS = 700;
+let _silenceStartAt: number | null = null;
+// BF-1025 S1 (#1959): conversation mode asks a longer hangover than press-to-talk; bounded.
+const SPEECH_END_HANGOVER_MAX_MS = 5000;
+function _speechEndHangoverMs(): number {
+  let hangover = SILENCE_HANGOVER_MS;
+  for (const handler of _pcmSubscribers) {
+    const asked = handler.speechEndHangoverMs;
+    if (typeof asked === 'number' && Number.isFinite(asked) && asked > hangover) hangover = asked;
+  }
+  return Math.min(hangover, SPEECH_END_HANGOVER_MAX_MS);
+}
+```
+
+SEARCH: `      } else if (now - _silenceStartAt >= SILENCE_HANGOVER_MS) {`
+REPLACE: `      } else if (now - _silenceStartAt >= _speechEndHangoverMs()) {`
+
+### 3.2 M1: `ui/src/audio/conversationController.ts`
+
+1. **Header state table.** After the line `*     → user speech         ⇒ listening` add:
+   ` *   (call path, ``replyActive`` given: the 30s counts only quiet after the agent's turn; BF-1025 S1)`
+2. **`ArmOptions`.** SEARCH `  canListen?: () => boolean;` and REPLACE with that line plus:
+```ts
+  /** BF-1025 S1 (#1959): the call path's "the agent's turn is not over" signal (a reply is pending or
+   *  speech is playing). When given, the release timer counts only quiet time: it disarms after
+   *  ``silenceTimeoutMs`` with this false, and trusts it for at most REPLY_HOLD_MAX_MS after the
+   *  Captain's last utterance. When omitted (the 1:1 path, which starts the timer at TTS end through
+   *  ``markAgentReplyComplete``), the timer is unchanged. */
+  replyActive?: () => boolean;
+```
+3. SEARCH `let _silenceTimer: ReturnType<typeof setTimeout> | null = null;` and REPLACE with that line plus:
+```ts
+let _replyHoldSince = 0; // BF-1025 S1: Date.now() of the Captain's last submitted turn (call path)
+let _idleSince = 0; // BF-1025 S1: Date.now() when the call last had a pending reply or speech
+```
+4. SEARCH `const _FRAME_MS = 30;` and REPLACE with that line plus:
+```ts
+
+/** BF-1025 S1 (#1959): conversation mode ends the Captain's turn after this much silence (BF-316's
+ *  700 ms stays for press-to-talk). Thinking pauses run 1 to 2 s; 1.5 s is the issue's upper value. */
+export const CONVERSATION_SPEECH_END_HANGOVER_MS = 1500;
+/** BF-1025 S1: how often a call's release timer reads ``replyActive``. */
+const REPLY_POLL_MS = 1000;
+/** BF-1025 S1: ``replyActive`` keeps a call's open mic for at most this long after the Captain's last
+ *  utterance: a turn start of up to 60 s (#1959; BF-932 measured 19-41 s) plus up to 120 s of spoken
+ *  reply. A signal stuck true cannot keep the mic open longer than this plus the release time. */
+export const REPLY_HOLD_MAX_MS = 180_000;
+```
+5. SEARCH `    onSpeechStart: () => _onVadSpeechStart(owner),` and REPLACE with:
+```ts
+    onSpeechStart: () => _onVadSpeechStart(owner),
+    // BF-1025 S1: conversation mode waits 1.5 s of silence before ending the Captain's turn.
+    speechEndHangoverMs: CONVERSATION_SPEECH_END_HANGOVER_MS,
+```
+6. Replace the whole `_enterSilencePending` function (`:456-472`, from its doc comment to its closing brace) with:
+```ts
+/** Enter ``silence_pending`` and start the release timer. Shared by the 1:1 reply-complete path
+ *  (markAgentReplyComplete) and the AD-985 call path (after a submit). On expiry the controller
+ *  disarms; the BF-318 ``onReleased`` then lets wake-word resume. ``refresh`` (a dropped echo) keeps
+ *  the call path's hold bound. */
+function _enterSilencePending(owner: ControllerOwner, refresh = false): void {
+  if (!_owns(owner)) return;
+  if (!_setState(owner, 'silence_pending')) return;
+  if (!_owns(owner)) return;
+  _cancelSilenceTimer(owner);
+  if (!_owns(owner)) return;
+  const timeoutMs = owner.opts.silenceTimeoutMs ?? 30000;
+  const replyActive = owner.opts.replyActive;
+  if (replyActive === undefined) {
+    _silenceTimer = setTimeout(() => {
+      if (!_owns(owner)) return;
+      _silenceTimer = null;
+      if (_state === 'silence_pending') _disarmOwned(owner);
+    }, timeoutMs);
+    return;
+  }
+  // BF-1025 S1 (#1959): in a call the release timer counts only quiet after the agent's turn: a
+  // pending reply or speech resets the quiet clock, for at most REPLY_HOLD_MAX_MS after the turn.
+  const enteredAt = Date.now();
+  if (!refresh) _replyHoldSince = enteredAt;
+  _idleSince = enteredAt;
+  const tick = (): void => {
+    if (!_owns(owner)) return;
+    _silenceTimer = null;
+    if (_state !== 'silence_pending') return;
+    const now = Date.now();
+    let active = false;
+    try {
+      active = now - _replyHoldSince < REPLY_HOLD_MAX_MS && replyActive() === true;
+    } catch {
+      active = false; // Tier-2: a predicate that throws cannot keep the mic open
+    }
+    if (!_owns(owner)) return;
+    if (active) _idleSince = now;
+    if (now - _idleSince >= timeoutMs) {
+      _disarmOwned(owner);
+      return;
+    }
+    _silenceTimer = setTimeout(tick, REPLY_POLL_MS); // next look
+  };
+  _silenceTimer = setTimeout(tick, REPLY_POLL_MS); // first look
+}
+```
+7. SEARCH:
+```ts
+  if (!_owns(owner) || _state !== 'silence_pending' || _silenceTimer === null) return;
+  _enterSilencePending(owner);
+```
+REPLACE:
+```ts
+  if (!_owns(owner) || _state !== 'silence_pending' || _silenceTimer === null) return;
+  _enterSilencePending(owner, true);
+```
+
+### 3.3 M1: `ui/src/components/profile/ProfileChatTab.tsx` (call arm)
+
+- **E1.** After `function loadMicMode(...) {...}` (`:135-139`) insert:
+```ts
+/** BF-1025 S1 (#1959): the Captain's `cognitive.conversation_silence_timeout_ms` (1000..300000, the
+ *  config.py bounds); 30000 when the snapshot has not loaded or the value is out of range. Read when the
+ *  controller is armed, so a change applies at the next arm. */
+function conversationSilenceTimeoutMs(): number {
+  const value = useSettingsStore.getState().snapshot?.config?.cognitive?.conversation_silence_timeout_ms;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1000 && value <= 300000 ? value : 30000;
+}
+```
+- **E2.** SEARCH `  const sendTextRef = useRef<((text: string) => void | Promise<void>) | null>(null);` and REPLACE with that line plus:
+  `  const sendingRef = useRef(false); // BF-1025 S1: a reply is pending (the call's open mic holds through it)`
+- **E3.** SEARCH:
+```ts
+    speakingAgentIdRef.current = speakingAgentId;
+  }, [speakingAgentId]);
+```
+  REPLACE with the same two lines plus:
+```ts
+  useEffect(() => {
+    sendingRef.current = sending;
+  }, [sending]);
+```
+- **E4.** SEARCH `    const armAgentId = agentId;` and REPLACE with that line plus:
+  `    const silenceTimeoutMs = conversationSilenceTimeoutMs(); // BF-1025 S1: the Captain's release time`
+- **E5.** SEARCH `        canListen: () => speakingAgentIdRef.current == null,` and REPLACE:
+```ts
+        // BF-1025 S1 (#1959): in a 1:1 call the reply is spoken by speakResponse, which never sets
+        // speakingAgentId, so this agent's own TTS (ttsActiveRef, BF-300) is echo too.
+        canListen: () => speakingAgentIdRef.current == null && !ttsActiveRef.current,
+        // BF-1025 S1: the release timer counts only quiet after the turn: a pending reply or speech holds it.
+        replyActive: () => sendingRef.current || ttsActiveRef.current || speakingAgentIdRef.current != null,
+        silenceTimeoutMs,
+```
+- **E6.** SEARCH:
+```ts
+    const armOpts: ArmOptions = {
+      agentId: armAgentId,
+```
+  REPLACE with the same two lines plus `      silenceTimeoutMs,`
+
+**Rules for E1-E6:**
+- No dependency is added to the arm effect: the deps line stays BF-1027's.
+- The E7 guard (`if (callPlaysElsewhere) {`) stays after the `callAudioEnabled` check and before `armConversationMode`.
+- `replyActive` exists only in the call branch, which is reached only past that guard.
+
+### 3.4 M2: new `ui/src/audio/speechMicDevice.ts`
+
+```ts
+/* BF-1022 (#1955): the speech microphone's device, for the browser this runs in.
+ *
+ * - The Captain's choice (one per browser, `localStorage`): a device by its id, or none for the system default.
+ * - The state of the speech stream voiceActivity.ts opens (it publishes; the composer and the Bridge read).
+ * - Why an open failed, from the error's name, and the words the HXI shows for each state.
+ *
+ * A separate module, not exports of voiceActivity.ts: 16 test files mock that module with a factory, and a
+ * component that read a new name from it would fail under every one of them. */
+import { speechMicName } from './speechMicGuard';
+
+export const SPEECH_MIC_DEVICE_KEY = 'hxi_speech_mic_device';
+
+export interface SpeechMicChoice {
+  deviceId: string;
+  label: string;
+}
+
+export type SpeechMicFailureKind = 'no_device' | 'denied' | 'in_use' | 'unsupported' | 'unknown';
+
+export type SpeechMicStatus =
+  | { state: 'off' }
+  | { state: 'opening' }
+  | { state: 'open'; label: string; missingChoice: string | null }
+  | { state: 'refused' }
+  | { state: 'failed'; kind: SpeechMicFailureKind; detail: string; stopped: boolean };
+
+export interface SpeechMicDevice {
+  deviceId: string;
+  label: string;
+}
+
+/** The saved choice, or null for the system default (also for a missing or unreadable value). */
+export function loadSpeechMicChoice(): SpeechMicChoice | null {
+  try {
+    const raw = localStorage.getItem(SPEECH_MIC_DEVICE_KEY);
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw) as Partial<SpeechMicChoice> | null;
+    if (parsed && typeof parsed.deviceId === 'string' && parsed.deviceId !== '' && typeof parsed.label === 'string') {
+      return { deviceId: parsed.deviceId, label: parsed.label };
+    }
+    return null;
+  } catch {
+    return null; // Tier-2: storage unavailable or a value this version cannot read: the system default
+  }
+}
+
+/** Saves the choice; null removes it (the system default follows the OS). */
+export function saveSpeechMicChoice(choice: SpeechMicChoice | null): void {
+  try {
+    if (choice === null) localStorage.removeItem(SPEECH_MIC_DEVICE_KEY);
+    else localStorage.setItem(SPEECH_MIC_DEVICE_KEY, JSON.stringify(choice));
+  } catch {
+    // Tier-2: storage unavailable (private mode): the next open uses the system default.
+  }
+}
+
+/** Why getUserMedia refused, from the error's name (Media Capture names and Chrome's legacy ones). */
+export function classifyMicError(error: unknown): { kind: SpeechMicFailureKind; detail: string } {
+  const named = error as { name?: unknown } | null;
+  const name = typeof named?.name === 'string' ? named.name : '';
+  const detail = name || String(error).slice(0, 80);
+  switch (name) {
+    case 'NotFoundError': case 'OverconstrainedError': case 'DevicesNotFoundError': return { kind: 'no_device', detail };
+    case 'NotAllowedError': case 'SecurityError': case 'PermissionDeniedError': return { kind: 'denied', detail };
+    case 'NotReadableError': case 'AbortError': case 'TrackStartError': return { kind: 'in_use', detail };
+    default: return { kind: 'unknown', detail };
+  }
+}
+
+let status: SpeechMicStatus = { state: 'off' };
+const listeners = new Set<() => void>();
+
+export function getSpeechMicStatus(): SpeechMicStatus {
+  return status;
+}
+
+/** For `useSyncExternalStore`: the listener runs after each publish. */
+export function subscribeSpeechMicStatus(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** voiceActivity.ts only. */
+export function publishSpeechMicStatus(next: SpeechMicStatus): void {
+  status = next;
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch {
+      // Tier-2: a failing reader must not stop the others.
+    }
+  }
+}
+
+let reopenHandler: (() => void) | null = null;
+
+/** voiceActivity.ts sets it while the speech loop is wanted, and clears it on stop. */
+export function setSpeechMicReopenHandler(handler: (() => void) | null): void {
+  reopenHandler = handler;
+}
+
+/** The Captain chose a device or pressed Reopen microphone: reopen now. False when no loop is wanted. */
+export function requestSpeechMicReopen(): boolean {
+  if (reopenHandler === null) return false;
+  reopenHandler();
+  return true;
+}
+
+const PSEUDO_IDS = new Set(['', 'default', 'communications']);
+
+/** The named audio inputs, without Chrome's "default" and "communications" entries. `named` is false
+ *  while the browser hides names (before the microphone is allowed); the list is then empty. */
+export async function listSpeechMics(): Promise<{ devices: SpeechMicDevice[]; named: boolean }> {
+  const md = (globalThis as any).navigator?.mediaDevices;
+  if (!md || typeof md.enumerateDevices !== 'function') return { devices: [], named: false };
+  try {
+    const all: MediaDeviceInfo[] = await md.enumerateDevices();
+    const inputs = all.filter((d) => d.kind === 'audioinput' && !PSEUDO_IDS.has(d.deviceId));
+    const withNames = inputs.filter((d) => d.label !== '');
+    return {
+      devices: withNames.map((d) => ({ deviceId: d.deviceId, label: d.label })),
+      named: withNames.length > 0 || inputs.length === 0,
+    };
+  } catch {
+    return { devices: [], named: false }; // Tier-2: only "System default" is offered
+  }
+}
+
+/** The audio-input list as one string (order kept); null when it cannot be read. */
+export async function audioInputFingerprint(): Promise<string | null> {
+  const md = (globalThis as any).navigator?.mediaDevices;
+  if (!md || typeof md.enumerateDevices !== 'function') return null;
+  try {
+    const all: MediaDeviceInfo[] = await md.enumerateDevices();
+    return all.filter((d) => d.kind === 'audioinput').map((d) => `${d.deviceId}|${d.groupId}|${d.label}`).join('\n');
+  } catch {
+    return null;
+  }
+}
+
+const REOPEN_HINT = 'choose Reopen microphone (Bridge, Environment)';
+
+/** The composer's status line and the Bridge field's error; null when there is nothing to say. */
+export function speechMicStatusText(s: SpeechMicStatus): string | null {
+  if (s.state === 'open') {
+    return s.missingChoice === null ? null
+      : `Your chosen microphone (${s.missingChoice}) is not connected. Using the system default: ${speechMicName(s.label)}.`;
+  }
+  if (s.state !== 'failed') return null;
+  const paused = s.stopped ? ' Retrying paused: 3 tries in 30 seconds.' : '';
+  switch (s.kind) {
+    case 'no_device': return `No microphone found. Voice input resumes when one is connected.${paused}`;
+    case 'denied': return `Microphone access is blocked for this site. Allow it in the browser's site settings, then ${REOPEN_HINT}.`;
+    case 'in_use': return `The microphone could not start; another app may be using it. Close that app, then ${REOPEN_HINT}.${paused}`;
+    case 'unsupported': return 'This page cannot open a microphone: it needs HTTPS or localhost.';
+    case 'unknown': return `The microphone could not be opened (${s.detail || 'no reason given'}). To try again, ${REOPEN_HINT}.${paused}`;
+  }
+}
+
+/** The Bridge field's description. */
+export function speechMicFieldDescription(s: SpeechMicStatus, named: boolean): string {
+  const base = s.state === 'open' ? `Open: ${speechMicName(s.label)}`
+    : s.state === 'opening' ? 'Opening the microphone…'
+    : s.state === 'refused' ? 'Not armed on the opened device: see the Hearing panel.'
+    : s.state === 'failed' ? 'Not open.'
+    : 'Speech capture is off.';
+  return named ? base : `${base} Device names appear once the microphone is allowed.`;
+}
+```
+
+**Wording table (every new string):**
+
+| Where | State | Text |
+|---|---|---|
+| composer `bf1022-mic-status`, Bridge field error | failed `no_device` | `No microphone found. Voice input resumes when one is connected.` |
+| same | failed `denied` | `Microphone access is blocked for this site. Allow it in the browser's site settings, then choose Reopen microphone (Bridge, Environment).` |
+| same | failed `in_use` | `The microphone could not start; another app may be using it. Close that app, then choose Reopen microphone (Bridge, Environment).` |
+| same | failed `unsupported` | `This page cannot open a microphone: it needs HTTPS or localhost.` |
+| same | failed `unknown` | `The microphone could not be opened ({detail}). To try again, choose Reopen microphone (Bridge, Environment).` |
+| same | suffix when `stopped` | ` Retrying paused: 3 tries in 30 seconds.` |
+| same | open, chosen device missing | `Your chosen microphone ({saved}) is not connected. Using the system default: {label}.` |
+| Bridge description | open / opening / refused / failed / off | `Open: {label}` / `Opening the microphone…` / `Not armed on the opened device: see the Hearing panel.` / `Not open.` / `Speech capture is off.` |
+| Bridge description suffix | names hidden | ` Device names appear once the microphone is allowed.` |
+| Bridge | field label, options, button | `Speech microphone`; `System default`, `{label} (not connected)`; `Reopen microphone` |
+| composer | region name | `Microphone status` |
+| limiter detail | a device that keeps ending | `it keeps disconnecting` |
+
+`{label}` goes through `speechMicName` (an empty label reads "an unnamed device").
+
+### 3.5 M2: `ui/src/audio/voiceActivity.ts` (device follow)
+
+1. **Header comment** `:22-23`. Replace the getUserMedia bullet with:
+   `- ``getUserMedia`` rejects → the loop stays unarmed and the reason is published (BF-1022, ``speechMicDevice.ts``); start resolves false and nothing throws.`
+2. **Import.** After `import { usePerceptionModeStore } from '../store/usePerceptionModeStore';` add:
+```ts
+import {
+  audioInputFingerprint,
+  classifyMicError,
+  loadSpeechMicChoice,
+  publishSpeechMicStatus,
+  setSpeechMicReopenHandler,
+  type SpeechMicFailureKind,
+} from './speechMicDevice';
+```
+3. **`LoopState`.** After `  guardOwner: SpeechMicOwner;` add `  // BF-1022: removes the open track's 'ended' listener.` and `  untrack: (() => void) | null;`
+4. **`startVoiceActivity`.** Replace `:274-284` with:
+```ts
+export function startVoiceActivity(opts: VadOptions = {}): Promise<boolean> {
+  if (_state && _state.active) return Promise.resolve(true);
+  // AD-1378 S1-H: a second call while a startup is pending joins it (one getUserMedia).
+  if (_pending) return _pending;
+  // BF-1022 (#1955): follow device changes until the matching stop.
+  _ensureFollow(opts);
+  return _beginStartup(opts);
+}
+
+function _beginStartup(opts: VadOptions): Promise<boolean> {
+  const generation = ++_generation;
+  const startup: Promise<boolean> = _startup(opts, generation).finally(() => {
+    if (_pending === startup) _pending = null;
+    void _recordFingerprint();
+  });
+  _pending = startup;
+  return startup;
+}
+```
+5. **Device-follow block.** After `let _pending: Promise<boolean> | null = null;` insert:
+```ts
+
+// BF-1022 (#1955): device follow. The loop reopens on the current device when the open track ends, or
+// when the audio-input list changes while it follows the system default (or a missing choice): read on
+// devicechange and on a focus or visibility return, because Chrome fires no devicechange when the OS
+// default changes. One reopen per burst, never mid-utterance unless the track ended, at most
+// AUTO_REOPEN_LIMIT automatic reopens per window, and the same startup (so the hearing guard runs again).
+const DEVICE_CHANGE_DEBOUNCE_MS = 500;
+const REOPEN_DEFER_POLL_MS = 250;
+const REOPEN_DEFER_MAX_MS = 8000;
+const AUTO_REOPEN_LIMIT = 3;
+const AUTO_REOPEN_WINDOW_MS = 30_000;
+
+type LastOutcome = SpeechMicFailureKind | 'refused' | null;
+
+interface Follow {
+  opts: VadOptions;
+  timer: ReturnType<typeof setTimeout> | null;
+  trackEnded: boolean;
+  sawDeviceChange: boolean;
+  reopenDue: boolean;
+  deferredSince: number | null;
+  attempts: number[];
+  stopped: boolean;
+  fingerprint: string | null;
+  lastFailure: LastOutcome;
+  missingChoiceId: string | null;
+  detach: () => void;
+}
+
+let _follow: Follow | null = null;
+
+function _ensureFollow(opts: VadOptions): void {
+  if (_follow) return;
+  const md = (globalThis as any).navigator?.mediaDevices;
+  const win = (globalThis as any).window;
+  const doc = (globalThis as any).document;
+  const onDeviceChange = (): void => _scheduleReopen('devicechange');
+  const onFocus = (): void => _scheduleReopen('focus');
+  const onVisibility = (): void => {
+    if (doc?.visibilityState === 'visible') _scheduleReopen('focus');
+  };
+  if (md && typeof md.addEventListener === 'function') md.addEventListener('devicechange', onDeviceChange);
+  if (win && typeof win.addEventListener === 'function') win.addEventListener('focus', onFocus);
+  if (doc && typeof doc.addEventListener === 'function') doc.addEventListener('visibilitychange', onVisibility);
+  _follow = {
+    opts, timer: null, trackEnded: false, sawDeviceChange: false, reopenDue: false, deferredSince: null,
+    attempts: [], stopped: false, fingerprint: null, lastFailure: null, missingChoiceId: null,
+    detach: () => {
+      if (md && typeof md.removeEventListener === 'function') md.removeEventListener('devicechange', onDeviceChange);
+      if (win && typeof win.removeEventListener === 'function') win.removeEventListener('focus', onFocus);
+      if (doc && typeof doc.removeEventListener === 'function') doc.removeEventListener('visibilitychange', onVisibility);
+    },
+  };
+  setSpeechMicReopenHandler(() => _reopenNow('captain'));
+}
+
+function _endFollow(): void {
+  const follow = _follow;
+  if (!follow) return;
+  _follow = null;
+  if (follow.timer !== null) clearTimeout(follow.timer);
+  follow.detach();
+  setSpeechMicReopenHandler(null);
+}
+
+function _scheduleReopen(reason: 'devicechange' | 'focus' | 'ended'): void {
+  const follow = _follow;
+  if (!follow) return;
+  if (reason === 'ended') follow.trackEnded = true;
+  if (reason === 'devicechange') follow.sawDeviceChange = true;
+  if (follow.timer !== null) clearTimeout(follow.timer);
+  follow.timer = setTimeout(() => { follow.timer = null; void _considerReopen(follow); }, DEVICE_CHANGE_DEBOUNCE_MS);
+}
+
+async function _recordFingerprint(): Promise<void> {
+  const follow = _follow;
+  if (!follow) return;
+  const fingerprint = await audioInputFingerprint();
+  if (_follow === follow && fingerprint !== null) follow.fingerprint = fingerprint;
+}
+
+function _trackEnded(): boolean {
+  const track = _state?.stream?.getAudioTracks?.()[0];
+  return Boolean(_state?.active) && track?.readyState === 'ended';
+}
+
+/** Whether to reopen: the track ended; or the stream is not open after a retryable failure and the input
+ *  list changed; or the stream follows the default (or a missing choice) and the list changed. */
+function _shouldReopen(state: { ended: boolean; open: boolean; listChanged: boolean; lastFailure: LastOutcome; onChoice: boolean }): boolean {
+  if (state.ended) return true;
+  if (!state.open) return state.listChanged && state.lastFailure !== null && state.lastFailure !== 'denied' && state.lastFailure !== 'unsupported';
+  if (state.onChoice) return false; // on the chosen device: only its end reopens it
+  return state.listChanged;
+}
+
+async function _considerReopen(follow: Follow): Promise<void> {
+  if (_follow !== follow) return;
+  if (_pending) {
+    _scheduleReopen('focus'); // a startup is running: look again after it
+    return;
+  }
+  const ended = follow.trackEnded || _trackEnded();
+  const sawChange = follow.sawDeviceChange;
+  follow.trackEnded = false;
+  follow.sawDeviceChange = false;
+  const fingerprint = await audioInputFingerprint();
+  if (_follow !== follow) return;
+  const listChanged = fingerprint === null || follow.fingerprint === null ? sawChange : fingerprint !== follow.fingerprint;
+  if (fingerprint !== null) follow.fingerprint = fingerprint;
+  const onChoice = loadSpeechMicChoice() !== null && follow.missingChoiceId === null;
+  const open = Boolean(_state?.active);
+  if (!follow.reopenDue && !_shouldReopen({ ended, open, listChanged, lastFailure: follow.lastFailure, onChoice })) return;
+  follow.reopenDue = true;
+  _reopenWhenQuiet(follow, ended);
+}
+
+function _reopenWhenQuiet(follow: Follow, ended: boolean): void {
+  if (_follow !== follow) return;
+  if (!ended && _speechActiveForTap) {
+    follow.deferredSince ??= Date.now();
+    if (Date.now() - follow.deferredSince < REOPEN_DEFER_MAX_MS) {
+      follow.timer = setTimeout(() => { follow.timer = null; _reopenWhenQuiet(follow, false); }, REOPEN_DEFER_POLL_MS);
+      return;
+    }
+  }
+  _reopenNow('auto');
+}
+
+/** An automatic reopen is allowed while fewer than AUTO_REOPEN_LIMIT ran in the window. At the limit a
+ *  working stream stays; a dead or failed one is released and the pause is said. */
+function _allowAutoReopen(follow: Follow): boolean {
+  const now = Date.now();
+  follow.attempts = follow.attempts.filter((at) => now - at < AUTO_REOPEN_WINDOW_MS);
+  if (follow.attempts.length >= AUTO_REOPEN_LIMIT) {
+    follow.stopped = true;
+    if (_state?.active && !_trackEnded()) return false; // a working stream stays: only a dead one is given up
+    _flushSpeechForReopen();
+    _releaseLoop();
+    const kind = follow.lastFailure !== null && follow.lastFailure !== 'refused' ? follow.lastFailure : 'unknown';
+    publishSpeechMicStatus({ state: 'failed', kind, detail: 'it keeps disconnecting', stopped: true });
+    return false;
+  }
+  follow.attempts.push(now);
+  follow.stopped = false;
+  return true;
+}
+
+function _reopenNow(kind: 'auto' | 'captain'): void {
+  const follow = _follow;
+  if (!follow) return;
+  if (follow.timer !== null) {
+    clearTimeout(follow.timer);
+    follow.timer = null;
+  }
+  follow.reopenDue = false;
+  follow.deferredSince = null;
+  if (kind === 'captain') {
+    follow.attempts = []; // the Captain's action resets the automatic limit
+    follow.stopped = false;
+  } else if (!_allowAutoReopen(follow)) {
+    return;
+  }
+  _flushSpeechForReopen();
+  _releaseLoop();
+  void _beginStartup(follow.opts);
+}
+
+/** Before the stream is replaced, an utterance in flight is closed as captured, the way a pause closes it. */
+function _flushSpeechForReopen(): void {
+  if (!_speechActiveForTap) return;
+  _speechActiveForTap = false;
+  _silenceStartAt = null;
+  const at = Date.now();
+  for (const handler of [..._pcmSubscribers]) {
+    try {
+      handler.onSpeechEnd?.(at); // close the utterance as captured
+    } catch {
+      // Tier-2.
+    }
+  }
+}
+
+function _openFailed(failure: { kind: SpeechMicFailureKind; detail: string }): void {
+  if (_follow) _follow.lastFailure = failure.kind;
+  publishSpeechMicStatus({ state: 'failed', kind: failure.kind, detail: failure.detail, stopped: _follow?.stopped ?? false });
+}
+```
+6. **`_startup`, the open.** Replace `:344-368` (from `  session = await createVadSession();` through the `catch` block's `return false;\n  }`) with:
+```ts
+  session = await createVadSession();
+  if (!session) {
+    return false;
+  }
+  if (cancelled()) return abandon(false);
+  publishSpeechMicStatus({ state: 'opening' });
+  // BF-1022: the Captain's per-browser choice, by exact id; a missing one falls back to the default and says so.
+  const choice = loadSpeechMicChoice();
+  let missingChoice: string | null = null;
+  try {
+    const md = (globalThis as any).navigator?.mediaDevices;
+    if (!md || typeof md.getUserMedia !== 'function') {
+      session.destroy();
+      _openFailed({ kind: 'unsupported', detail: '' });
+      return false;
+    }
+    // AD-760: enable echo cancellation, noise suppression, and AGC on
+    // the conversation pipeline's single getUserMedia call. First-line
+    // defense against TTS bleed driving false barge-ins.
+    const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    try {
+      stream = await md.getUserMedia({ audio: choice !== null ? { ...audio, deviceId: { exact: choice.deviceId } } : audio });
+    } catch (error) {
+      const failure = classifyMicError(error);
+      if (choice !== null && failure.kind === 'no_device' && !cancelled()) {
+        stream = await md.getUserMedia({ audio });
+        missingChoice = choice.label;
+      } else {
+        throw error;
+      }
+    }
+  } catch (error) {
+    session.destroy();
+    if (!cancelled()) _openFailed(classifyMicError(error));
+    return false;
+  }
+```
+   (With no choice the call's argument still equals `src/__tests__/voiceActivity.test.ts:53-59`.)
+7. **Guard refusal.** Inside `if (!armed) {` (`:380`), after the track-stop `try`/`catch` and before `session.destroy();`, add:
+```ts
+      if (_follow) _follow.lastFailure = 'refused';
+      publishSpeechMicStatus({ state: 'refused' });
+```
+8. **Success.** Immediately before `  _state = {` (`:444`) insert:
+```ts
+  // BF-1022: an ended track (unplugged, or the device was taken) reopens on the current device.
+  let untrack: (() => void) | null = null;
+  const opened = stream;
+  const track = opened?.getAudioTracks?.()[0];
+  if (track && typeof track.addEventListener === 'function') {
+    const onEnded = (): void => { if (_state?.stream === opened) _scheduleReopen('ended'); };
+    track.addEventListener('ended', onEnded);
+    untrack = () => track.removeEventListener('ended', onEnded);
+  }
+```
+   Add `    untrack,` to the `_state` literal after `guardOwner: owner,`. Replace the two lines `  _scheduleNextTick();\n  return true;\n}` that end `_startup` with:
+```ts
+  if (_follow) {
+    _follow.lastFailure = null;
+    _follow.missingChoiceId = missingChoice !== null && choice !== null ? choice.deviceId : null;
+  }
+  const label = track?.label;
+  publishSpeechMicStatus({ state: 'open', label: typeof label === 'string' ? label : '', missingChoice });
+  _scheduleNextTick();
+  return true;
+}
+```
+9. **Stop.** SEARCH:
+```ts
+export function stopVoiceActivity(): void {
+  // AD-1378 S1-H: cancels a pending startup as well as stopping a running loop.
+  _generation += 1;
+  _pending = null;
+  if (!_state) return;
+  _state.active = false;
+```
+   REPLACE:
+```ts
+export function stopVoiceActivity(): void {
+  // BF-1022: an explicit stop ends device following and says the microphone is off.
+  _endFollow();
+  _releaseLoop();
+  publishSpeechMicStatus({ state: 'off' });
+}
+
+function _releaseLoop(): void {
+  // AD-1378 S1-H: cancels a pending startup as well as stopping a running loop.
+  _generation += 1;
+  _pending = null;
+  if (!_state) return;
+  _state.active = false;
+  try {
+    _state.untrack?.();
+  } catch {
+    // Tier-2.
+  }
+```
+   The rest of the old stop body stays as the body of `_releaseLoop`.
+
+### 3.6 M3: `ui/src/components/bridge/BridgeEnvironment.tsx`
+
+- Imports: `useSyncExternalStore` joins the react import (`:10`). Add:
+```ts
+import {
+  getSpeechMicStatus, listSpeechMics, loadSpeechMicChoice, requestSpeechMicReopen, saveSpeechMicChoice,
+  speechMicFieldDescription, speechMicStatusText, subscribeSpeechMicStatus, type SpeechMicDevice,
+} from '../../audio/speechMicDevice';
+import { Button } from '../ui/Button';
+```
+- After `  const noVoices = voices.length === 0;` insert:
+```ts
+  // BF-1022 (#1955): the speech microphone, chosen per browser.
+  const micStatus = useSyncExternalStore(subscribeSpeechMicStatus, getSpeechMicStatus);
+  const [micChoice, setMicChoice] = useState(() => loadSpeechMicChoice());
+  const [mics, setMics] = useState<{ devices: SpeechMicDevice[]; named: boolean }>({ devices: [], named: true });
+  useEffect(() => {
+    let live = true;
+    const refresh = (): void => {
+      void listSpeechMics().then((list) => { if (live) setMics(list); });
+    };
+    refresh();
+    const md = (globalThis as any).navigator?.mediaDevices;
+    if (md && typeof md.addEventListener === 'function') md.addEventListener('devicechange', refresh);
+    return () => {
+      live = false;
+      if (md && typeof md.removeEventListener === 'function') md.removeEventListener('devicechange', refresh);
+    };
+  }, [micStatus.state]); // re-list on each state change: names appear once the microphone is allowed
+  const micOptions = useMemo(() => {
+    const options = [{ value: '', label: 'System default' }, ...mics.devices.map((d) => ({ value: d.deviceId, label: d.label }))];
+    if (micChoice !== null && !mics.devices.some((d) => d.deviceId === micChoice.deviceId)) {
+      options.push({ value: micChoice.deviceId, label: mics.named ? `${micChoice.label} (not connected)` : micChoice.label });
+    }
+    return options;
+  }, [mics, micChoice]);
+```
+- Insert before `        {/* AD-705: wake-word loop toggle. Default OFF — Captain explicitly`:
+```tsx
+        {/* BF-1022 (#1955): the speech microphone for this browser. "System default" follows the OS. The
+            picker never calls getUserMedia; Reopen is never natively disabled (pending while opening). */}
+        <Field
+          label="Speech microphone"
+          description={speechMicFieldDescription(micStatus, mics.named)}
+          error={speechMicStatusText(micStatus) ?? undefined}
+          style={{ marginBottom: 8 }}
+        >
+          {(micControl) => (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Select {...micControl}
+                value={micChoice?.deviceId ?? ''}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const device = mics.devices.find((d) => d.deviceId === id);
+                  const choice = id === '' ? null : { deviceId: id, label: device?.label ?? micChoice?.label ?? '' };
+                  saveSpeechMicChoice(choice);
+                  setMicChoice(choice);
+                  requestSpeechMicReopen(); // the choice applies now
+                }}
+                style={FIELD_SELECT_STYLE}
+              >
+                {micOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </Select>
+              {micStatus.state !== 'off' && (
+                <Button
+                  pending={micStatus.state === 'opening'}
+                  onClick={() => { requestSpeechMicReopen(); }}
+                  style={btnStyle(false)}
+                >
+                  Reopen microphone
+                </Button>
+              )}
+            </div>
+          )}
+        </Field>
+```
+
+### 3.7 M3: `ui/src/components/profile/ProfileChatTab.tsx` (status region)
+
+- **E7.** After `import { subscribePcm } from '../../audio/voiceActivity';` add:
+  `import { getSpeechMicStatus, speechMicStatusText, subscribeSpeechMicStatus } from '../../audio/speechMicDevice';`
+- **E8.** After `  const sttPct = sttStatus.state === 'loading' ? sttPercent(sttStatus.fraction) : null;` add:
+```ts
+  // BF-1022 (#1955): the speech microphone's state; a failed open or a missing chosen device is said here.
+  const micStatus = useSyncExternalStore(subscribeSpeechMicStatus, getSpeechMicStatus);
+  const micStatusText = speechMicStatusText(micStatus);
+```
+- **E9.** SEARCH `            {sttStatus.state === 'error' && !micMenuOpen && (` and REPLACE:
+```tsx
+            {/* BF-1022 (#1955): a microphone that will not open (or a missing chosen one) is said in the
+                same corner, in place of the model error: one status region. */}
+            {micStatusText !== null && !micMenuOpen ? (
+              <div
+                data-testid="bf1022-mic-status"
+                role="status"
+                aria-label="Microphone status"
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  bottom: 'calc(100% + 6px)',
+                  width: 260,
+                  whiteSpace: 'normal',
+                  fontSize: 10,
+                  padding: '2px 6px',
+                  borderRadius: 3,
+                  pointerEvents: 'none',
+                  background: 'rgba(10, 10, 18, 0.96)',
+                  border: '1px solid rgba(240, 176, 96, 0.4)',
+                  color: '#f0b060',
+                }}
+              >
+                {micStatusText}
+              </div>
+            ) : sttStatus.state === 'error' && !micMenuOpen && (
+```
+  The existing BF-1011 `<div>` and its closing `)}` stay unchanged.
+
+## 4. Tests
+
+**Rules for every test file:**
+- Every file that publishes or saves resets in `afterEach`: `stopVoiceActivity()` (which publishes `off`), `localStorage.removeItem(SPEECH_MIC_DEVICE_KEY)`, `_resetPcmSubscribers()`.
+- Fakes: a fake `navigator.mediaDevices` built on `EventTarget`, with `getUserMedia` (resolve or reject with `new DOMException('', name)`) and `enumerateDevices` returning a mutable list. Fake tracks are `EventTarget`s with `stop`, `label`, `readyState` and `getSettings`.
+- Silero is stubbed with `vi.spyOn(silero, 'createVadSession')` returning scripted scores, as in `voiceActivity.startup.test.ts`.
+- Timers: `vi.useFakeTimers()` (Date included). Use `advanceTimersByTimeAsync` so the enumeration promises settle.
+
+**M1. `ui/src/audio/__tests__/voiceActivity.hangover.bf1025.test.ts`** (pump `_processFrame(buf, now)` at 30 ms steps):
+- **H1** `a_one_second_pause_does_not_end_speech_when_a_subscriber_asks_1500`. Without the change it ends at 700 ms.
+- **H2** `speech_ends_once_after_the_longest_asked_hangover`.
+- **H3** `without_an_asking_subscriber_the_700_ms_hangover_is_unchanged` (guard).
+- **H4** `an_asked_hangover_is_capped_at_5000_ms`.
+- **H5** `unsubscribing_the_asking_subscriber_restores_700_ms`.
+
+**M1. `ui/src/audio/__tests__/conversationController.replyHold.bf1025.test.ts`** (mocks copied from `conversationController.group.test.ts:22-57`):
+- **T1** `a_reply_that_starts_at_45_s_and_speaks_30_s_leaves_the_mic_armed_after`. `replyActive` is pending until 45 s, then speaking until 75 s. Armed (`silence_pending`, whisper armed) at 45 s and at 104 s; `inactive` by 106 s. Without the change it is `inactive` at 30 s.
+- **T2** `with_no_activity_the_mic_releases_30_s_after_the_turn_not_before`: armed at 29 s, inactive by 31 s.
+- **T3** `a_reply_signal_stuck_true_is_trusted_for_180_s_then_the_release_time_runs`: armed at 207 s, inactive by 211 s.
+- **T4** `without_replyActive_the_30_s_timer_is_unchanged` (guard: inactive at exactly 30 s).
+- **T5** `an_echo_drop_resets_the_quiet_clock_but_not_the_180_s_bound`, two parts:
+  - `replyActive` false, echo at 20 s: armed at 45 s, inactive by 51 s;
+  - `replyActive` true, echo at 100 s and 150 s: inactive by 211 s.
+- **T6** `a_replyActive_that_throws_counts_as_quiet`: inactive by 31 s.
+- **T7** `the_controller_asks_the_tap_for_the_conversation_hangover`: the subscribed handler's `speechEndHangoverMs === CONVERSATION_SPEECH_END_HANGOVER_MS === 1500`.
+- **T8** `a_captain_utterance_during_the_hold_submits_and_restarts_the_hold`.
+- **T9** `disarm_during_the_hold_leaves_no_timer`: `vi.getTimerCount() === 0`.
+- **T10** `the_release_time_comes_from_silenceTimeoutMs_in_hold_mode`: 45000 gives armed at 44 s, inactive by 46 s.
+
+**M1. `ui/src/audio/__tests__/conversationController.hangover.bf1025.test.ts`** (the seam: real controller and real `voiceActivity`; mock only `transformersStt` and `voice`):
+- **X1** `conversation_mode_keeps_one_utterance_across_a_one_second_pause_and_press_to_talk_does_not`:
+  - start the loop with a fake mic, arm conversation mode, subscribe a probe;
+  - speech, a 1000 ms pause, speech, a 1600 ms pause: exactly one `onSpeechEnd`;
+  - `disarmConversationMode()`, then speech and an 800 ms pause: one more end.
+
+**M1. Added to `ProfileChatTab.audioControl.test.tsx`** (its `mkThread`, `seed`, `network.chatJson`, `deferred`, captured `onSpeechEvent` listeners):
+- **R-UI1** `the_call_open_mic_holds_while_the_reply_is_pending_and_while_the_agent_speaks`. 1:1 call: `mkThread('dm', ['captain', AGENT_ID], true)`, conversation mode, `network.chatJson` held.
+  - `opts.replyActive()` is false at rest;
+  - true after `submitTranscript('hi')` while the POST is held;
+  - false after it resolves;
+  - true after a `start` event for `AGENT_ID`, false after its `end`.
+- **R-UI2** `in_a_1_1_call_the_agent_s_own_speech_is_echo`: `opts.canListen()` is false between a `start` and an `end` for `AGENT_ID`.
+- **R-UI3** `the_release_time_comes_from_the_settings_snapshot`: snapshot `cognitive.conversation_silence_timeout_ms: 45000` gives `silenceTimeoutMs === 45000` on the call arm and on the 1:1 arm.
+- **R-UI4** `an_out_of_range_or_missing_release_time_falls_back_to_30_s`: 999999 and missing both give 30000.
+- **R-UI5** `the_1_1_non_call_arm_passes_no_replyActive`.
+
+**M2. `ui/src/audio/__tests__/speechMicDevice.bf1022.test.ts`:**
+- **K1** `classify_maps_each_error_name_to_its_kind` (`it.each` over the nine names plus an unnamed error).
+- **K2** `choice_round_trips_and_a_bad_value_reads_as_system_default`.
+- **K3** `listSpeechMics_drops_default_and_communications_and_reports_hidden_names`.
+- **K4** `the_wording_is_exact` (every row of §3.4's table).
+- **K5** `status_publishes_to_subscribers_and_a_throwing_listener_does_not_stop_the_rest`.
+
+**M2. `ui/src/audio/__tests__/voiceActivity.deviceFollow.bf1022.test.ts`:**
+- **D1** `a_devicechange_that_changes_the_input_list_reopens_on_the_default_with_the_same_constraints`: second `getUserMedia` argument equals the first; old track stopped; status open with the new label.
+- **D2** `a_devicechange_that_leaves_the_input_list_unchanged_does_not_reopen`.
+- **D3** `a_burst_of_devicechange_events_reopens_once`.
+- **D4** `an_ended_track_reopens_without_a_devicechange`.
+- **D5** `an_ended_track_mid_utterance_closes_the_utterance_before_reopening`: the probe's `onSpeechEnd` comes before the second `getUserMedia`.
+- **D6** `a_devicechange_mid_utterance_waits_for_the_end_of_speech_then_reopens`, plus the 8 s bound.
+- **D7** `a_rejected_getUserMedia_publishes_its_kind_and_start_resolves_false` (`NotAllowedError`, `NotFoundError`, `NotReadableError`, unnamed, no `mediaDevices`).
+- **D8** `a_failing_device_is_tried_at_most_three_times_in_30_s`.
+- **D8b** `the_captain_reopen_resets_the_limit` (`requestSpeechMicReopen()`).
+- **D9** `a_denied_microphone_is_not_retried_on_devicechange`.
+- **D10** `stop_removes_the_listeners_and_cancels_a_pending_reopen`.
+- **D11** `a_saved_device_opens_with_its_exact_deviceId`.
+- **D12** `a_missing_saved_device_falls_back_to_the_default_and_says_so`.
+- **D13** `on_the_chosen_device_an_input_list_change_does_not_reopen`.
+- **D14** `the_saved_device_returning_reopens_on_it`.
+- **D15** `a_reopen_runs_the_guard_on_the_new_stream`: a refusing guard gives `refused` and an unarmed loop.
+- **D16** `a_window_focus_with_a_changed_input_list_reopens`.
+- **D17** `the_speech_line_follows_the_reopen`: real `speechMicGuard` with the `ad1378Routes` helper as in `voiceActivity.startup.test.ts`; `useHearingStore.getState().speech.label` is the new label.
+- **D18** `at_the_limit_a_working_stream_is_kept`.
+
+**M3. `ui/src/__tests__/ProfileChatTab.bf1022.test.tsx`** (copies `ProfileChatTab.bf301.test.tsx`'s mocks and render helper):
+- **S1** `a_failed_microphone_shows_its_reason_in_one_named_status_region`.
+- **S2** `the_microphone_reason_takes_the_place_of_the_speech_model_error`: with both, `bf1022-mic-status` is present, `bf1011-stt-error` is absent, and one `role="status"` is named `Microphone status`.
+- **S3** `an_open_microphone_shows_no_status`.
+- **S4** `a_missing_chosen_microphone_is_said`.
+
+**M3. `ui/src/components/bridge/__tests__/BridgeEnvironment.mic.bf1022.test.tsx`:**
+- **B1** `the_picker_lists_system_default_and_the_named_inputs_and_is_never_disabled`.
+- **B2** `choosing_a_device_saves_it_and_reopens_and_system_default_removes_the_key`.
+- **B3** `a_saved_device_that_is_not_listed_shows_as_not_connected`.
+- **B4** `reopen_stays_focusable_while_opening`: `aria-disabled` and `aria-busy`; focus kept.
+- **B5** (seam) `a_denied_open_then_a_device_choice_reopens_and_the_field_says_what_is_open`: real `voiceActivity` with a fake `mediaDevices`.
+- **B6** `without_names_the_field_says_names_appear_once_allowed`.
+
+**Pins checked (none change):**
+- `voicewave.test.tsx:49`: E5 keeps the substring.
+- `voicewave.test.tsx:53`, `:61` and `:72-74`: deps unchanged.
+- `audioControl.test.tsx:1063`: no `callMicEnabled`.
+- `src/__tests__/voiceActivity.test.ts:53-59`: no choice gives the same argument.
+- `BridgeEnvironmentFeed.ad1202.test.tsx:187` (four switches; none added), `:254` (combobox name `Voice` is exact), `:531-537` (the new `Button` meets them).
+- `convertedAreas.guard` (shared `Select` and `Button`).
+- `ProfileChatTab.bf301.test.tsx:306-391` (the BF-1011 region when no mic status).
+- `bf1027` M4.
+
+## 5. Enumeration (for the reviewer)
+
+**Consumers:**
+- `startVoiceActivity`/`stopVoiceActivity`: `App.tsx:117-124`, `CompactApp.tsx:137-144`, `hearingLink.ts:39`.
+- `subscribePcm`: `transformersStt.ts:718`, `whisperStt.ts:164`, `bargeInDetector.ts:134`, `conversationController.ts:343`, `ProfileChatTab.tsx:422`.
+- `armConversationMode`: only `ProfileChatTab.tsx` (`:2148`, `:2361`).
+- `_enterSilencePending`: `:409`, `:453`, `:480`.
+
+**Factory mocks** (a new export of these modules would break them):
+- `voiceActivity`: 16 test files. They are unaffected because consumers read only `speechMicDevice`.
+- `conversationController`: 18 test files. Unaffected because `ArmOptions` is type-only.
+- `speechMicGuard`, `BridgeEnvironment`, `speechMicDevice`: no mocks.
+
+**`?raw` scanners of the changed files:**
+- `ProfileChatTab.tsx`: `ad1075`, `ad1062` (regex), `audioControl` (regex, `:1063-1064`), `a2ui`, `voicewave` (regex), `threadTranscript`, `voice.balancedEnd` (regex).
+- `BridgeEnvironment.tsx`: `convertedAreas.guard` (regex scanner).
+- None for `voiceActivity.ts`, `conversationController.ts` or `speechMicDevice.ts`.
+- Before editing, grep each changed line in those tests (BF-1027 amendment A1).
+
+**e2e:** no pin names `bf1011-stt-error`, `speech-mic` or `profile-chat-mic`. The only e2e config fixture has `vad_engagement_enabled: false`, so no spec starts the loop.
+
+## 6. Mutation table (M4, M5)
+
+**Rules (BF-1064 §6):**
+- Count each `old` with `grep -c -F`; each must print 1 in its file.
+- The baseline passes first.
+- Restore the file after every row.
+- A kill counts only when the failing test's name is the row's case.
+- Record the base tree and each file's sha256. This is the campaign of record: a Builder whose files match does not repeat it.
+
+**Part B1025 (M4):** `npx vitest run src/audio/__tests__/voiceActivity.hangover.bf1025.test.ts src/audio/__tests__/conversationController.replyHold.bf1025.test.ts src/audio/__tests__/conversationController.hangover.bf1025.test.ts src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx`
+
+| Row | File | `old` | `new` | Killed by |
+|---|---|---|---|---|
+| V-R1 | voiceActivity | `if (typeof asked === 'number' && Number.isFinite(asked) && asked > hangover) hangover = asked;` | (empty) | H1 |
+| V-R2 | voiceActivity | `} else if (now - _silenceStartAt >= _speechEndHangoverMs()) {` | `} else if (now - _silenceStartAt >= SILENCE_HANGOVER_MS) {` | H1 |
+| V-R3 | voiceActivity | `return Math.min(hangover, SPEECH_END_HANGOVER_MAX_MS);` | `return hangover;` | H4 |
+| C-R1 | controller | `active = now - _replyHoldSince < REPLY_HOLD_MAX_MS && replyActive() === true;` | `active = replyActive() === true;` | T3 |
+| C-R2 | controller | `if (active) _idleSince = now;` | (empty) | T1 |
+| C-R3 | controller | `if (!refresh) _replyHoldSince = enteredAt;` | `_replyHoldSince = enteredAt;` | T5 |
+| C-R4 | controller | `if (replyActive === undefined) {` | `if (true) {` | T1 |
+| C-R5 | controller | `active = false; // Tier-2: a predicate that throws cannot keep the mic open` | `active = true;` | T6 |
+| C-R6 | controller | `speechEndHangoverMs: CONVERSATION_SPEECH_END_HANGOVER_MS,` | (empty) | T7 |
+| C-R7 | controller | `_silenceTimer = setTimeout(tick, REPLY_POLL_MS); // next look` | (empty) | T2 |
+| C-R8 | controller | `_enterSilencePending(owner, true);` | `_enterSilencePending(owner);` | T5 |
+| P-R1 | chat | `replyActive: () => sendingRef.current \|\| ttsActiveRef.current \|\| speakingAgentIdRef.current != null,` | (empty) | R-UI1 |
+| P-R2 | chat | `sendingRef.current = sending;` | (empty) | R-UI1 |
+| P-R3 | chat | `canListen: () => speakingAgentIdRef.current == null && !ttsActiveRef.current,` | `canListen: () => speakingAgentIdRef.current == null,` | R-UI2 |
+| P-R4 | chat | `const silenceTimeoutMs = conversationSilenceTimeoutMs(); // BF-1025 S1: the Captain's release time` | `const silenceTimeoutMs = 30000;` | R-UI3 |
+| P-R5 | chat | `return typeof value === 'number' && Number.isInteger(value) && value >= 1000 && value <= 300000 ? value : 30000;` | `return typeof value === 'number' ? value : 30000;` | R-UI4 |
+
+**Part B1022 (M5):** `npx vitest run src/audio/__tests__/speechMicDevice.bf1022.test.ts src/audio/__tests__/voiceActivity.deviceFollow.bf1022.test.ts src/__tests__/ProfileChatTab.bf1022.test.tsx src/components/bridge/__tests__/BridgeEnvironment.mic.bf1022.test.tsx`
+
+| Row | File | `old` | `new` | Killed by |
+|---|---|---|---|---|
+| D-R1 | voiceActivity | `if (md && typeof md.addEventListener === 'function') md.addEventListener('devicechange', onDeviceChange);` | (empty) | D1 |
+| D-R2 | voiceActivity | `handler.onSpeechEnd?.(at); // close the utterance as captured` | (empty) | D5 |
+| D-R3 | voiceActivity | `if (!ended && _speechActiveForTap) {` | `if (false) {` | D6 |
+| D-R4 | voiceActivity | `if (follow.attempts.length >= AUTO_REOPEN_LIMIT) {` | `if (false) {` | D8 |
+| D-R5 | voiceActivity | `if (!state.open) return state.listChanged && state.lastFailure !== null && state.lastFailure !== 'denied' && state.lastFailure !== 'unsupported';` | `if (!state.open) return state.listChanged && state.lastFailure !== null;` | D9 |
+| D-R6 | voiceActivity | `if (choice !== null && failure.kind === 'no_device' && !cancelled()) {` | `if (false) {` | D12 |
+| D-R7 | voiceActivity | `if (state.onChoice) return false; // on the chosen device: only its end reopens it` | (empty) | D13 |
+| D-R8 | voiceActivity | `follow.timer = setTimeout(() => { follow.timer = null; void _considerReopen(follow); }, DEVICE_CHANGE_DEBOUNCE_MS);` | `void _considerReopen(follow);` | D3 |
+| D-R9 | voiceActivity | `publishSpeechMicStatus({ state: 'failed', kind: failure.kind, detail: failure.detail, stopped: _follow?.stopped ?? false });` | (empty) | D7 |
+| D-R10 | voiceActivity | `  follow.detach();` | (empty) | D10 |
+| D-R11 | voiceActivity | `track.addEventListener('ended', onEnded);` | (empty) | D4 |
+| D-R12 | voiceActivity | `follow.attempts = []; // the Captain's action resets the automatic limit` | (empty) | D8b |
+| D-R13 | voiceActivity | `if (state.ended) return true;` | (empty) | D4 |
+| D-R14 | voiceActivity | `if (_state?.active && !_trackEnded()) return false; // a working stream stays: only a dead one is given up` | (empty) | D18 |
+| D-R15 | voiceActivity | `publishSpeechMicStatus({ state: 'refused' });` | (empty) | D15 |
+| K-R1 | device | `case 'NotAllowedError': case 'SecurityError': case 'PermissionDeniedError': return { kind: 'denied', detail };` | (empty) | K1 |
+| K-R2 | device | `const inputs = all.filter((d) => d.kind === 'audioinput' && !PSEUDO_IDS.has(d.deviceId));` | `const inputs = all.filter((d) => d.kind === 'audioinput');` | K3 |
+| U-R1 | chat | `{micStatusText !== null && !micMenuOpen ? (` | `{false ? (` | S1 |
+| U-R2 | bridge | `requestSpeechMicReopen(); // the choice applies now` | (empty) | B2 |
+| U-R3 | bridge | ``options.push({ value: micChoice.deviceId, label: mics.named ? `${micChoice.label} (not connected)` : micChoice.label });`` | (empty) | B3 |
+| U-R4 | bridge | `pending={micStatus.state === 'opening'}` | (empty) | B4 |
+
+- D-R10's `old` has two leading spaces and is unique only line-anchored: count it with `grep -c -E "^  follow\.detach\(\);$"`.
+- **Expected survivors:** none. Rerun the uniqueness counts after any repair round.
+
+## 7. Browser verification
+
+**No new spec.**
+- Chromium's fake devices fire no `devicechange`, and an unplug cannot be produced.
+- A denial spec would need `vad_engagement_enabled` and the Silero model assets served.
+- The seam cases X1, B5 and D17 cover the chain in Vitest.
+- The live device behaviour is the Captain's check (§13).
+- **Regression runs** (M3): `npx playwright test -c playwright.ad1202.config.ts` (the Environment station) and `npx playwright test -c playwright.bf1027.config.ts` (port 5229; the call arm). Before each run, check its port is free with `netstat -ano | findstr :<port>`.
+
+## 8. Milestones (each Builder delegation is bounded at about 150 tool calls)
+
+Run from `ui/`.
+
+| M | Files | Commands | Commit body records |
+|---|---|---|---|
+| M1 | `voiceActivity.ts` (§3.1), `conversationController.ts`, `ProfileChatTab.tsx` (E1-E6), 3 new test files, `ProfileChatTab.audioControl.test.tsx` | `npx tsc -b`; `npx vitest run src/audio/__tests__/voiceActivity src/__tests__/voiceActivity.test.ts src/audio/__tests__/conversationController src/__tests__/BargeInDetector.test.ts src/components/profile/__tests__ src/__tests__/ProfileChatTab src/audio/__tests__/voice.balancedEnd.test.tsx` | cases, the baseline count before and after |
+| M2 | `speechMicDevice.ts` (new), `voiceActivity.ts` (§3.5), 2 new test files | `npx tsc -b`; `npx vitest run src/audio/__tests__/speechMicDevice src/audio/__tests__/voiceActivity src/__tests__/voiceActivity.test.ts src/audio/__tests__/speechMicGuard src/components/perception/__tests__ src/__tests__/CompactApp src/__tests__/App` | the same |
+| M3 | `BridgeEnvironment.tsx`, `ProfileChatTab.tsx` (E7-E9), 2 new test files | `npx tsc -b`; `npx vitest run src/__tests__/ProfileChatTab src/components/profile/__tests__ src/__tests__/BridgeEnvironment.test.tsx src/components/bridge/__tests__ src/components/ui/__tests__/convertedAreas.guard.test.ts src/__tests__/voiceE2E.smoke.test.tsx`; §7's two Playwright runs | the same, plus the Chromium version |
+| M4 | §6 part B1025; documents (§12) | §6 | the campaign of record, part B1025 |
+| M5 | §6 part B1022 | §6 | the campaign of record, part B1022 |
+
+- If a browser spec cannot boot in this work tree (BF-1010's note on the `ui/node_modules` junction), run it in the Playwright lab and say so.
+- **Leftovers (AD-1359):** remove only what this change made unused; nothing is expected. List each judgement you made where this prompt is silent.
+
+## 9. What does not change
+
+- §0's out-of-scope files.
+- Press-to-talk's 700 ms pause.
+- The 1:1 non-call timer (it gains only the setting).
+- AD-985's echo refresh.
+- BF-1027's call election and its E7 guard and deps.
+- The HearingStatus speech line (it follows the reopen through the guard).
+- No new `localStorage` key other than `hxi_speech_mic_device`.
+- No route, config field or event.
+
+## 10. Follow-ups and inheritance
+
+1. **F1 (HXI; the orchestrator files a BF after a duplicate search).** While a reply is pending, `sendText` returns early on `sending` (`ProfileChatTab.tsx:1672`), so a Captain utterance is dropped silently and the controller still enters `silence_pending`. The open mic now stays armed through the wait, which widens that window from at most 30 s to the whole wait.
+2. **Slice 2 of #1959 inherits** (the orchestrator posts this list on #1959):
+   - Barge-in in a call: the AD-985 path never enters `agent_speaking`, so the AD-760 detector never attaches. E5's echo gate drops the Captain's words while the agent speaks; a headset interrupt replaces that for headsets.
+   - `conversation_barge_in_enabled` (`config.py:507`) is unread by the HXI.
+   - Thresholds, calibration and server logging (a route: main lane).
+   - The "still listening" cue: needs a tap event for a hangover in progress.
+   - The "released" cue: use the existing `onStateChange` arm option (18 test files mock the controller, so no new import).
+   - The pause length as a setting: a config field (main lane) or a per-browser value next to the device choice.
+   - `REPLY_HOLD_MAX_MS` and `CONVERSATION_SPEECH_END_HANGOVER_MS` stay the owners of those values.
+3. **#1955 after this:** the Captain's live device switch (§13). Following an OS default change in Chrome without a list change is not covered; the device choice is the path.
+
+## 11. Review brief (paste to the Diff Reviewer)
+
+> **Change.** BF-1022 (#1955) and BF-1025 slice 1 (#1959), UI only.
+> - The speech stream reopens with the same constraints when its track ends, or when the audio-input list changes while it follows the default. It is debounced, waits out an utterance unless the track ended (then closes it as captured), allows at most 3 automatic reopens per 30 s, never auto-retries a denial, and reruns the hearing guard.
+> - A per-browser device choice lives in Bridge, Environment; a missing device falls back and says so.
+> - A failed open is named in the composer's one status region and in the Bridge field.
+> - Conversation mode asks a 1.5 s end-of-speech hangover.
+> - In a call the release timer counts only quiet after the agent's turn (`replyActive`), trusted for 180 s, with the Captain's release-time setting, and the agent's own speech is echo in a 1:1 call.
+>
+> Contract: `prompts/bf-1022-1025s1-mic-device-and-call-release.md`.
+>
+> **Properties.**
+> 1. Production lines change only in `voiceActivity.ts`, `conversationController.ts`, `speechMicDevice.ts` (new), `ProfileChatTab.tsx` (E1-E9) and `BridgeEnvironment.tsx`. Nothing under `src/` (Python), `tests/`, `App.tsx` or `CompactApp.tsx` changes.
+> 2. Without `replyActive` the release timer is today's; without a saved choice the `getUserMedia` argument is today's.
+> 3. No component or controller reads a new export of `voiceActivity` or `conversationController`.
+> 4. `replyActive` exists only past BF-1027's `callPlaysElsewhere` guard; the arm effect's deps are unchanged.
+> 5. No automatic reopen spins: a burst gives one reopen, at most 3 per 30 s, none after `denied` or `unsupported`, and a working stream is never released for the limit.
+> 6. No utterance is lost silently: a deferred reopen waits for the end of speech (at most 8 s); otherwise the utterance is closed as captured before the stream is released.
+> 7. "Reopen microphone" is never natively disabled. At most one status region renders in the composer corner, named `Microphone status`.
+> 8. The picker never calls `getUserMedia`.
+> 9. The §4 pins still match; each §6 `old` occurs exactly once.
+>
+> **Tags.** Severity, reach, regression, size. The Builder's listed judgements are attached.
+>
+> **Consumers.** `App`/`CompactApp` (start/stop), `hearingLink` (stop), the PCM-tap subscribers, every ProfileChatTab mount, the Bridge Environment station, the ProfileChatTab and Bridge Vitest suites, `ad1202-bridge-shell.spec.ts`, `bf1027-one-call-speaker.spec.ts`.
+>
+> **Live probes.** None.
+
+## 12. Tracking (M4, in this order)
+
+**Verify-first on the base:**
+- `grep -c -F "### BF-1027 -- " DECISIONS.md` prints 1, and `PROGRESS.md:3` starts `**BF-1027 (`.
+- If either is absent, do not wait: put the new entries at the top and report it. The orchestrator's merge before the gate puts them in order (newest first, ours above BF-1027's).
+
+1. **This prompt:** append `## Build notes`: the campaigns of record, the M3 browser results, and any departure with evidence.
+2. **`PROGRESS.md`:** a new top entry above BF-1027's, with the host's local date:
+   `**BF-1022 + BF-1025 slice 1 (<date>), #1955 #1959 -- the HXI's speech mic follows a device change and says why it will not open; conversation mode waits 1.5 s before ending the Captain's turn, and a call's open mic stays armed through the agent's turn.**`
+   Bullets:
+   - Cause (§1);
+   - Change (§2; rebuild `ui/dist`, no restart);
+   - Tests (54 named; the two campaigns);
+   - The Captain sees (§13);
+   - Not done (F1, slice 2, §10.3);
+   - Contract path.
+3. **`DECISIONS.md`:** directly under `## Era V — Civilization (Phases 31-36)`, above BF-1027. ASCII:
+
+   `### BF-1022 -- the speech mic follows a device change, keeps a per-browser choice, and says why it will not open (<date>, #1955)`
+   - **The rule.** The speech stream reopens with the same constraints when its track ends, or when the audio-input list changes while it follows the system default (checked on devicechange, focus and visibility). It waits for the end of an utterance unless the track ended (then the utterance is closed as captured), tries at most three automatic reopens per 30 s, never retries a denied microphone by itself, and runs the hearing guard on every new stream. A per-browser choice (Bridge, Environment, Speech microphone; `hxi_speech_mic_device`) opens a device by exact id; a missing one falls back to the default and says so. A failed open is named in the composer's one status region and in the Bridge field.
+   - **Why.** An ended track never resumes by itself, and Chrome fires no devicechange when the OS default changes (mediacapture-main #1058). The explicit choice is the path that does not depend on the browser noticing.
+   - **Not covered.** An OS default change in Chrome without a list change; the wake-word and camera paths; the AD-1378 music input.
+   - **Rejected.** Swapping the source node in the old AudioContext (skips the guard); reopening on every devicechange (output changes would cut the mic); a picker in the per-agent mic menu.
+
+   `### BF-1025 slice 1 -- conversation mode waits 1.5 s before ending the Captain's turn; a call's open mic counts only the quiet after the agent's turn (<date>, #1959)`
+   - **The rule.** The PCM tap ends speech after the longest hangover a subscriber asks (at least 700 ms, at most 5 s). The conversation controller asks 1500 ms; press-to-talk keeps 700 ms. In a call the release timer counts only time with no pending reply and no speech (`replyActive`), trusts that signal for at most 180 s after the Captain's last utterance, and uses the Captain's `cognitive.conversation_silence_timeout_ms`. In a 1:1 call the agent's own speech is echo for the open mic, as in a group meeting.
+   - **Why.** A turn takes 15-60 s to start plus its speech, so a 30 s timer started at submit released the mic before the agent finished. Each activity source is self-bounded, and the 180 s bound covers a stuck one.
+   - **Not covered.** Slice 2 (§10.2).
+   - **Rejected.** Awaiting the whole reply in the submit (sendText refuses a second send); caller edge refreshes only; a global hangover setter.
+4. **`docs/development/roadmap.md`:** no row.
+5. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py` without `--online`.
+6. **One documents commit:** stage by path; never `git add -A`.
+7. **Verify:** `gen_ad_ledger.py --check` exits 0.
+
+## 13. PR text rules
+
+- **Subject:** no `AD-` or `BF-`, and none of close, fix or resolve. Example: `HXI voice: follow microphone changes, name a failed open, keep a call's open mic through the reply`.
+- **Both issues stay open.** #1955 waits on the Captain's live device check; #1959 keeps slice 2.
+  - No commit message and no part of the PR title or body may put a closing keyword (close, closes, closed, fix, fixes, fixed, resolve, resolves, resolved) next to an issue reference (`#N`, `owner/repo#N` or an issues URL), **even negated**. GitHub reads "does not close #1955" as "close #1955".
+  - Commits use `Refs #1955` / `Refs #1959`. The body ends exactly `Refs #1955. Refs #1959.`
+- **Pre-push scan (the orchestrator):** both commands must print nothing.
+  - `git log --format=%B origin/main..HEAD | grep -n -i -E "(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[: ]+([a-z0-9_.-]+/[a-z0-9_.-]+)?(#|issues/)[0-9]+"`
+  - The same `grep` over `gh pr view <n> --json title,body --jq '.title + "\n" + .body'` before the merge.
+- **Body:**
+  - UI only; rebuild `ui/dist`, no vessel restart.
+  - Decided by the Architect: reopen rules and limits; the choice in Bridge, Environment; one status region; a 1.5 s conversation hangover; a quiet-only release timer with a 180 s bound; the release-time setting wired; 1:1-call echo.
+  - The M3 Playwright results with the Chromium version.
+  - Review rounds and `Size findings: <n>`.
+  - The broad gate's label `bf-1022-1025s1`, kind and worker count.
+  - F1 to be filed; the slice-2 list posted on #1959.
+  - The live check below.
+- **The live check (the Captain's actions, not decisions):**
+  1. After the merge, rebuild `ui/dist` in `D:\ProbOS` (no restart). Record the browser: Chrome, Edge or the desktop app.
+  2. Unplug the BRIO, then plug it back in. While it is out, the composer shows "No microphone found…". After the replug, voice works without a refresh, and Bridge, Environment shows "Open: …BRIO".
+  3. Switch the Windows default input, then return to the HXI. Record whether the HearingStatus "Speech mic:" line changes. If it does not, Chrome did not notice: choose the device in the picker.
+  4. Choose the BRIO in "Speech microphone", then unplug it: "Your chosen microphone (…BRIO) is not connected. Using the system default: …". Replug it: back on the BRIO.
+  5. In a 1:1 call with Ezri in conversation mode:
+     - a 1 s mid-sentence pause sends one message;
+     - the console line `AD-985: meeting conversation state` stays `silence_pending` through her reply, and reads `inactive` about 30 s after her speech ends.
+- **Before the merge:** `scripts/nightly_status.py --check-merge`.
+
+## 14. Acceptance criteria
+
+1. `git diff --name-only origin/main...HEAD` lists exactly 18 files:
+   - `voiceActivity.ts`, `conversationController.ts`, `speechMicDevice.ts`, `ProfileChatTab.tsx`, `BridgeEnvironment.tsx`;
+   - the 7 new test files and `ProfileChatTab.audioControl.test.tsx`;
+   - this prompt, `PROGRESS.md`, `DECISIONS.md`, `docs/development/ad-ledger-snapshot.json`, `docs/development/open-ads-report.md`.
+2. `grep -c -F "replyActive:" ui/src/components/profile/ProfileChatTab.tsx` prints 1, and the line follows `if (callPlaysElsewhere) {`.
+3. `grep -c "speechMicDevice" ui/src/audio/voiceActivity.ts` prints 1, and no file outside `ui/src/audio/voiceActivity.ts` calls `publishSpeechMicStatus` (`grep -rn "publishSpeechMicStatus(" ui/src --include=*.ts --include=*.tsx`, tests excluded).
+4. Each §6 `old` prints 1 with `grep -c -F` (D-R10 line-anchored).
+5. All M1-M3 commands exit 0; each baseline count rises by that milestone's cases.
+6. The campaigns of record show 37 of 37 rows killed by their named case.
+7. `gen_ad_ledger.py --check` exits 0; `grep -c -F "### BF-1022 -- " DECISIONS.md` and `grep -c -F "### BF-1025 slice 1 -- " DECISIONS.md` each print 1.
+8. The broad gate is green with a receipt: `scripts/run_test_gate.py --label bf-1022-1025s1 --receipt logs/gates/bf-1022-1025s1.receipt.json`.
+9. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 15. Prior Art and Blind Spots
+
+**External** (date used: 2026-12-15):
+- **W3C mediacapture-main #1058, "Clarify what 'system default' means"** ([log](https://lists.w3.org/Archives/Public/public-webrtc-logs/2025Oct/0063.html)). When the OS default changes, Chrome's list does not update and no `devicechange` fires. **Absorbed:** the explicit choice is the dependable path; the focus and visibility re-check is best effort and is measured live (§13 step 3).
+- **Mozilla bug reports** ([1438341](https://bugzilla.mozilla.org/show_bug.cgi?id=1438341)). A disconnected mic's track ends permanently and resuming needs the page to call `getUserMedia` again. **Absorbed:** reopen on `ended`.
+- **discuss-webrtc** ([thread](https://groups.google.com/g/discuss-webrtc/c/f2NdyxWjbN4)). A specific `deviceId` pins the device. **Absorbed:** `deviceId: {exact}`, with a fallback on `OverconstrainedError` or `NotFoundError`.
+- **LiveKit turn tuning** ([docs](https://docs.livekit.io/agents/logic/turns/tuning/)). `min_delay` defaults to 0.5 s and `max_delay` to 3 s. **Adapted:** a fixed per-mode 1.5 s inside that range. Dynamic or semantic endpointing (a turn-detector model) is considered and deferred.
+- **NVIDIA's Pipecat voice-agent example** ([docs](https://docs.nvidia.com/nemo/labs-voice-agent/about/core-concepts/speech-pipeline/turn-taking-backchannels)). It sets `vad.stop_secs` to 1.2. This supports the issue's 1.2-1.5 s range.
+
+**Internal:**
+- BF-316 (`voiceActivity.ts:86-95`).
+- AD-985 echo refresh (`conversationController.ts:474-481`).
+- BF-655 watchdog (`ProfileChatTab.tsx:291`).
+- BF-300 TTS gate (`:613-631`).
+- AD-1378 S1-H speech line and guard (`HearingStatus.tsx:214-220`, `speechMicGuard.ts:97-107`).
+- BF-1011's status precedent (`ProfileChatTab.tsx:3210-3232`).
+- AD-1202 `Button` `pending` (`Button.tsx:46-58`).
+- AD-736 `MicPermissionHint` covers wake-word only.
+- `docs/research/`: no note on endpointing or device change.
+- `reference-projects.md`: no relevant row is overdue (speech rows reviewed 2026-11-29 to 12-04); no row updates.
+
+**Blind spots:**
+1. Chrome and OS default changes (above).
+2. Hidden-tab timer throttling: the release timer uses `Date.now()`, so throttling delays a release but never extends the open time it measures.
+3. Permission prompts: a denial is never auto-retried, so a device change cannot raise a prompt by itself.
+4. Labels are empty before permission: the Bridge says so.
+5. A flapping USB or Bluetooth device: the limit keeps a working stream.
+6. A Captain utterance during a pending reply is dropped (F1).
+7. Barge-in in calls (slice 2).
+8. In private mode the choice is not kept: the next open uses the default.
+
+## 16. Verified Against Codebase (2026-12-15, `722727ae3`; `origin/main` `20678b2ef`)
+
+```
+git diff --name-only origin/main HEAD -- ui/src
+  callSpeaker.bf1027.test.ts, fakeLockManager.ts, callSpeaker.ts, useCallSpeaker.ts, ProfileChatTab.tsx,
+  ProfileChatTab.bf1027.test.tsx, test/setup.ts
+git diff --name-only 0bef67ab6 HEAD   -> only ui/e2e/bf1027-*.spec.ts, playwright/vite bf1027 configs
+grep -n "SILENCE_HANGOVER_MS" ui/src/audio/voiceActivity.ts
+  95: const SILENCE_HANGOVER_MS = 700;   195: } else if (now - _silenceStartAt >= SILENCE_HANGOVER_MS) {
+voiceActivity.ts:69-77 PcmTapHandler (onFrame, onSpeechStart?, onSpeechEnd?)
+voiceActivity.ts:274 export function startVoiceActivity   :289 let _pending   :291 async function _startup
+voiceActivity.ts:358-364 stream = await md.getUserMedia({ audio: { echoCancellation: true, ... } })
+voiceActivity.ts:365-368 } catch { session.destroy(); return false; }
+voiceActivity.ts:380-388 guard refusal   :444-459 _state = {...}   :465-470 export function stopVoiceActivity
+App.tsx:117-124 / CompactApp.tsx:137-144 startVoiceActivity({ guard: speechMicGuard }) / stopVoiceActivity
+hearingLink.ts:39 stopVoiceActivity();   speechMicGuard.ts:44 export function speechMicName
+HearingStatus.tsx:214-220 speech line ("Speech mic: ..." / refusal role="alert")
+conversationController.ts:101 canListen?: () => boolean;  :103 silenceTimeoutMs?: number;  :156 const _FRAME_MS = 30;
+conversationController.ts:335-343 vadHandler { onFrame, onSpeechStart } ; _subscribePcm(vadHandler)
+conversationController.ts:399-411 submitTranscript then _enterSilencePending(owner)
+conversationController.ts:450-454 markAgentReplyComplete ; :460-472 _enterSilencePending (silenceTimeoutMs ?? 30000)
+conversationController.ts:478-481 _refreshSilenceTimer
+ProfileChatTab.tsx:131-139 hxi_chat_mic_mode_<agent>, loadMicMode   :291 PTT_TTS_WATCHDOG_MS = 45000
+ProfileChatTab.tsx:373 const [sending, setSending]   :388 const ttsActiveRef   :497-498 speakingAgentIdRef, sendTextRef
+ProfileChatTab.tsx:521-522 sttStatus (useSyncExternalStore), sttPct   :1193-1195 speakingAgentIdRef mirror
+ProfileChatTab.tsx:1672 if ((!text && ...) || sending || progressSendRef.current) return;
+ProfileChatTab.tsx:2126 const armAgentId = agentId;  :2141-2146 BF-1027 E7  :2161 canListen  :2166-2169 submitTranscript
+ProfileChatTab.tsx:2203 const armOpts: ArmOptions = {   :2370 deps [agentId, micMode, ..., ttsKey, callPlaysElsewhere, threadId, speechOwner]
+ProfileChatTab.tsx:3210-3232 BF-1011 bf1011-stt-error role="status"   :3233-3313 mic-mode menu (role="menu")
+useMeetingVoice.ts:60,89,117,135,166 setSpeakingAgentId (the only producer)
+config.py:499 conversation_silence_timeout_ms (ge=1000, le=300000)  :507 conversation_barge_in_enabled
+section_registry.py:178 / :189   useSettingsStore.ts:26 config: Record<string, any>
+BridgeEnvironment.tsx:10 react import  :13-19 imports  :52 noVoices  :166-186 Voice Field  :188 wake-word comment
+Button.tsx:46-58 pending (aria-disabled, aria-busy, never disabled)   Field.tsx:41 Field({label, description, error})
+tests: voicewave :49 :53 :61 :72-74 ; audioControl :1027-1051 :1063 ; src/__tests__/voiceActivity.test.ts:53-59 ;
+  conversationController.group.test.ts:141-179 ; ProfileChatTab.bf301.test.tsx:306-391 ;
+  BridgeEnvironmentFeed.ad1202.test.tsx:187 :254 :511-537 ; convertedAreas.guard.test.ts:20 :57
+e2e/fixtures/ad1312s3-config-snapshot.json: "vad_engagement_enabled":false, "conversation_silence_timeout_ms":30000
+```
+
+### Absence Verified (2026-12-15)
+
+```
+CLAIM: nothing in ui/src listens for devicechange
+RUN:   Grep "getUserMedia|devicechange|ondevicechange|enumerateDevices|onended|..." ui/src
+FOUND: no devicechange/ondevicechange hit anywhere; 'ended' only voice.ts:1011 (TTS audio), useScreenStream.ts:219 (screen)
+HOLDS: yes
+
+CLAIM: the HXI never reads conversation_silence_timeout_ms or conversation_barge_in_enabled
+RUN:   Grep "conversation_silence_timeout_ms|conversation_barge_in" {src/**/*.py, ui/src/**/*.ts(x)}
+FOUND: config.py:499, :507; section_registry.py:178, :189
+HOLDS: yes
+
+CLAIM: no UI consumes onConversationState/getConversationState
+RUN:   Grep "onConversationState|getConversationState|conversationState" ui/src (tests excluded)
+FOUND: conversationController.ts:233, :237 only
+HOLDS: yes
+
+CLAIM: speakingAgentId is produced only by group replies
+RUN:   Grep "setSpeakingAgentId|speakingAgentId" ui/src (tests excluded)
+FOUND: setter only in useMeetingVoice.ts; ProfileChatTab reads it (:1184, :1194)
+HOLDS: yes
+
+CLAIM: no ?raw test scans voiceActivity.ts, conversationController.ts, speechMicGuard.ts or HearingStatus.tsx
+RUN:   Grep "\?raw" ui/src
+FOUND: ProfileChatTab.tsx (7 files), BridgeEnvironment.tsx (convertedAreas.guard), App.tsx (2), others unrelated
+HOLDS: yes
+
+CLAIM: factory mocks of voiceActivity / conversationController
+RUN:   Grep "vi\.mock\(['\"][./]*(audio/)?voiceActivity['\"]" ; Grep "vi\.mock\([^)]*conversationController"
+FOUND: 16 files ; 18 files ; none for speechMicGuard or BridgeEnvironment
+HOLDS: yes (the reason for speechMicDevice.ts)
+
+CLAIM: no e2e pin names the changed test ids, and no e2e run starts the loop
+RUN:   Grep "bf1011-stt-error|speech-mic|profile-chat-mic|devicechange" ui/e2e ; Grep vad_engagement_enabled ui
+FOUND: none ; the only e2e fixture has "vad_engagement_enabled":false
+HOLDS: yes
+```
+
+### Builder verify-first steps (run on the actual base; report any difference before editing)
+
+1. `git diff --name-only <base> -- ui/src/audio ui/src/components/bridge/BridgeEnvironment.tsx ui/src/components/profile/ProfileChatTab.tsx` since `722727ae3`: only BF-1027's merge is expected.
+2. Each SEARCH anchor of §3 occurs exactly once (`grep -c -F`); E5's `canListen` line and E4's `const armAgentId` line sit inside the block that BF-1027's E7 guard gates.
+3. Re-run the two mock counts and the `?raw` list; a new file in either changes the risk assessment and is reported.
+4. `ui/src/test/setup.ts` (BF-1027's line) does not stub `navigator.mediaDevices`; if it does, the fakes in §4 replace it per test and restore it.
