@@ -835,8 +835,9 @@ describe('BF-1027 -- one open HXI plays a live call', () => {
     await expectCallTaken();
   });
 
-  // Kills P-R22 (the view installed before the read). A notice heard while the read is out would then merge into it,
-  // a seat would join and wait behind the other tab, and the takeover that follows would leave the reply unspoken.
+  // Fails P-R20, P-R23 and P-R24, but is the named case of no row since A5 (P-R22's is M19). A notice heard while the
+  // read is out must leave no seat before the reply is decided: the thread is not held, so the notice is only
+  // recorded, and the view is not pointed at the thread yet.
   it('a notice heard while an unheld thread is being read does not seat the tab before its reply is decided', async () => {
     seedWithoutThread();
     otherTab.join(THREAD_ID);
