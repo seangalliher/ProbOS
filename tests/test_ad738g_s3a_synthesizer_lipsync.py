@@ -96,6 +96,9 @@ _GOOD = [("m", 0.0, 0.1), ("\u0251", 0.1, 0.5)]
 _HALF = _wav(12000)  # 0.5 s
 _DEEP = b"[" * 100_000 + b"]" * 100_000  # 200,000 B, under TIMING_MAX_BYTES; deeper than any parser recursion limit
 _HUGE = 10**400  # 401 digits: parses (under the 4,300-digit limit) but has no float value
+# #1869 K-WAV-RUNTIMEERROR: a LIST chunk declaring 1000 bytes inside a 16-byte RIFF body; wave.open's chunk skip
+# seeks past the RIFF chunk and raises RuntimeError (CPython 3.12 Lib/wave.py _Chunk.seek), not wave.Error.
+_CHUNK_PAST_RIFF = b"RIFF" + (16).to_bytes(4, "little") + b"WAVE" + b"LIST" + (1000).to_bytes(4, "little") + b"abcd"
 
 
 # --- the table --------------------------------------------------------------------------------
@@ -267,12 +270,14 @@ def test_f6_a_rounding_gap_is_closed_not_shown_as_sil() -> None:
         (_timing([("m", float("nan"), 0.1)], 12000), _HALF),
         (_DEEP, _HALF),
         (_timing([("m", _HUGE, 0.1)], 12000), _HALF),
+        (_timing(_GOOD, 12000), _CHUNK_PAST_RIFF),
     ],
     ids=[
         "not-utf8", "truncated-json", "not-an-object", "not-a-wav", "version-2", "rate-22050", "rate-bool",
         "samples-11999", "samples-float", "no-timings", "4097-timings", "timings-not-a-list", "entry-not-an-object",
         "symbol-two-chars", "symbol-not-a-string", "end-before-start", "negative-start", "past-the-audio",
         "start-goes-back", "time-bool", "time-string", "time-nan", "nested-past-the-recursion-limit", "integer-past-float-range",
+        "chunk-past-the-riff-size",
     ],
 )
 def test_x1_a_file_that_fails_a_check_is_refused_with_one_warning(
@@ -291,6 +296,13 @@ def test_x2_the_boundaries_are_accepted() -> None:
     assert frames_from_timing(_timing([("m", 0.0, 0.525)], 12000), _HALF) is not None  # one frame past the audio
     assert frames_from_timing(_timing([("m", 0, 0.1)], 12000), _HALF) is not None  # integers are numbers
     assert _shape(frames_from_timing(_timing([("m", 0.0, 0.0)] * 4096, 12000), _HALF)) == [("sil", 0.0, 0.5)]
+
+
+def test_x3_the_chunk_case_raises_runtime_error_inside_wave() -> None:
+    # #1869: this self-check keeps the x1 chunk-past-the-riff-size case from passing vacuously if a later Python
+    # raises something else for it.
+    with pytest.raises(RuntimeError):
+        wave.open(io.BytesIO(_CHUNK_PAST_RIFF), "rb")
 
 
 # --- config and registry ----------------------------------------------------------------------

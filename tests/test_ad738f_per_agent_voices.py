@@ -38,6 +38,7 @@ FAKE_WORKER = _REPO / "tests" / "fixtures" / "fake_kokoro_worker.py"
 COUNSELOR_ID = "counselor_counselor_0_1a2b3c4d"
 COUNSELOR_TWO_ID = "counselor_counselor_1_5e6f7a8b"
 LONG_COUNSELOR_ID = "counselor_" + "x" * 119  # 129 characters: over the route's bound
+EDGE_COUNSELOR_ID = "counselor_" + "x" * 118  # 128 characters: the route's bound, accepted
 UNKNOWN_ID = "nobody_here_0_00000000"
 
 
@@ -369,6 +370,25 @@ async def test_t3_a_missing_unknown_or_malformed_agent_id_speaks_the_ship_voice(
         assert response.json()["duration_ms"] == 50  # af_heart, the fake's 1st voice
 
     assert [call["voice"] for call in _calls(record)] == ["af_heart"] * 6
+
+
+@pytest.mark.asyncio
+async def test_t3b_an_agent_id_of_exactly_128_characters_speaks_the_roles_voice(
+    crew_client, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #1869 F-LEN128: test_t3 pins 129 refused; this pins 128 accepted, so the route's `<= 128` is held from both sides.
+    client, rt, tmp_path = crew_client
+    assert len(EDGE_COUNSELOR_ID) == 128 and len(LONG_COUNSELOR_ID) == 129
+    await rt.registry.register(SimpleNamespace(id=EDGE_COUNSELOR_ID, agent_type="counselor", pool="counselor"))
+    record = _kokoro_on(rt, tmp_path, monkeypatch)
+
+    response = await client.post(
+        "/api/avatars/tts", json={"text": "Edge.", "agent_id": EDGE_COUNSELOR_ID, "defer_visemes": True},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["duration_ms"] == 100  # af_bella, the counselor's voice: the fake's 2nd voice
+    assert [c["voice"] for c in _calls(record)] == ["af_bella"]
 
 
 @pytest.mark.asyncio

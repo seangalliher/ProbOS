@@ -125,7 +125,7 @@ def _checked_spans(timing: bytes, wav: bytes) -> tuple[list[tuple[str, float, fl
         body = json.loads(timing.decode("ascii"))
         with wave.open(io.BytesIO(wav), "rb") as handle:
             rate, samples = handle.getframerate(), handle.getnframes()
-    except (ValueError, EOFError, wave.Error, struct.error, RecursionError) as exc:  # RecursionError: nested too deep
+    except (ValueError, EOFError, wave.Error, struct.error, RecursionError, RuntimeError) as exc:  # RecursionError: nested too deep; RuntimeError: wave's chunk seek past the RIFF size (#1869)
         return _refused(f"unreadable: {type(exc).__name__}")
     if not isinstance(body, dict) or body.get("v") != TIMING_VERSION:
         return _refused("not a version-1 timing object")
