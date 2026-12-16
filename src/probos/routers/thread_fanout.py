@@ -487,7 +487,7 @@ def _render_agent_scene_block(runtime: Any, agent_id: str) -> str:
                 logger.debug(
                     "AD-978: note_dm_activity raised for %s", agent_id, exc_info=True,
                 )
-        from probos.perception.consumer import get_or_create_working_memory
+        from probos.perception.consumer import get_or_create_working_memory, shared_observation_admits
         _wm = get_or_create_working_memory(agent_id)
         # BF-617 / BF-620 / BF-624: a shared-camera room has ONE live feed, but
         # only registered ambient observers (vision_capable crew, e.g. the
@@ -499,8 +499,8 @@ def _render_agent_scene_block(runtime: Any, agent_id: str) -> str:
         # held an old frame so the BF-617 *empty-ring* fallback never fired and
         # he never refreshed). Fix: share the consumer's latest observation into
         # this agent's ring whenever it is FRESHER than the ring's own latest
-        # (covers both empty and stale), so everyone in the room sees the same
-        # current camera. Byte-identical for an up-to-date observer (the shared
+        # (covers both empty and stale), so everyone in the room whose bindings admit the frame sees the same
+        # current camera (BF-1086). Byte-identical for an up-to-date observer (the shared
         # obs is not newer than its own, so no append). Meeting-scoped (this
         # render path only); no register_observer, so no ambient cost.
         _consumer = getattr(runtime, "vision_consumer", None)
@@ -511,7 +511,12 @@ def _render_agent_scene_block(runtime: Any, agent_id: str) -> str:
         )
         if _shared is not None:
             _own = _wm.latest()
-            if _own is None or _shared.timestamp > _own.timestamp:
+            # BF-1086 (#2171): the shared frame honours the observer fan-out's bindings -- the uploader's (AD-742c)
+            # and this agent's source binding (AD-746, BF-1085). A withheld frame is not appended here; a frame the
+            # ring already holds is not removed, and the episode's dispatch read (BF-1085) binds the ring's latest.
+            if (_own is None or _shared.timestamp > _own.timestamp) and shared_observation_admits(
+                _shared, agent_id, getattr(runtime, "profile_store", None),
+            ):
                 _wm.append(_shared)
         # AD-1055: a stale (camera-off) frame renders as the no-data sentinel,
         # not a carried-over scene from a prior session.

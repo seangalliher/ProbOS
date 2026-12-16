@@ -42,6 +42,11 @@ class VisionObservation:
     novelty_score: float       # 0.0–1.0 from supervisor
     subject_identity: str = "unknown"  # "captain" | "unknown" | "other" — AD-733b populates
     session_id: str = ""
+    # BF-1086 (#2171): what the observer fan-out decided from, so a shared copy (BF-617) honours the same bindings.
+    # ``None`` = not recorded (a double, or a row stored before BF-1086); ``shared_observation_admits`` treats a
+    # ``None`` source as unknown (BF-1085's rule) and ``None`` agents as unrestricted.
+    capture_sources: tuple[str, ...] | None = None  # the intent's sources; ("force_describe",) = unknown
+    bound_agent_ids: tuple[str, ...] | None = None  # AD-742c uploader binding, sorted; () = nobody
 
 
 class VisionWorkingMemory:

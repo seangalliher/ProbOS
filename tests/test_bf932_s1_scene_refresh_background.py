@@ -509,3 +509,43 @@ async def test_h2_the_helper_does_not_wait_for_a_refresh_of_another_loop() -> No
     finally:
         consumer_module._SCENE_REFRESH_TASKS.discard(foreign)
         other.close()
+
+
+@pytest.mark.asyncio
+async def test_bf1086_a_forced_describe_in_a_group_round_does_not_reach_a_participant_bound_to_one_source(
+    tmp_path: Path,
+) -> None:
+    # BF-1086 (#2171), the reviewer's probe end to end: the round's own forced describe has no known source, so the real
+    # consumer fans it out only to the observers whose binding covers every source, and the room's shared copy (BF-617) is
+    # appended only for the same participants. scout1 is bound to the screen alone: its ring, its prompt and its episode
+    # (BF-1085) stay on its own latest frame. bones1 keeps the default binding: the control. The typed profile store is the
+    # one the consumer's fan-out filter and the router both read, as on the vessel.
+    from tests.test_bf1086_shared_frame_bindings import _Profiles, _typed_profile
+
+    async def _complete(request: Any) -> LLMResponse:
+        return LLMResponse(content=_NEW, model="vision-fake")
+
+    seam = _seam(tmp_path, _complete)
+    try:
+        seam.rt.profile_store = _Profiles(
+            {"scout1": _typed_profile("scout1", ["screen"]), "bones1": _typed_profile("bones1", None)}
+        )
+        sha_new = await _upload(seam)
+        await asyncio.wait_for(_group_round(seam), _GUARD_S)
+
+        episodes = {e.agent_ids[0]: e for e in seam.rt.episodic_memory.stored if e.source == "group_chat_fanout"}
+        assert sorted(seam.prompts) == sorted(_AGENTS) and sorted(episodes) == sorted(_AGENTS)  # premise: both spoke, both stored
+        scout_ring = get_or_create_working_memory("scout1").latest()
+        assert scout_ring is not None and scout_ring.attachment_ref == "sha-old"
+        assert _NEW not in seam.prompts["scout1"] and _OLD in seam.prompts["scout1"]
+        assert episodes["scout1"].anchors.visual_attachment_ref == "sha-old"
+        assert f"[saw: {_NEW}]" not in EpisodicMemory._prepare_document(episodes["scout1"])
+        # The control: the default binding covers every source, so the fan-out and the shared append both reach bones1.
+        assert episodes["bones1"].anchors.visual_attachment_ref == sha_new
+        assert _NEW in seam.prompts["bones1"]
+        # The field premise comes last: on a tree without BF-1086 the assertions above are the red ones.
+        shared = seam.consumer.latest_shared_observation()
+        assert shared.capture_sources == ("force_describe",)
+        assert shared.bound_agent_ids is None
+    finally:
+        await _close_seam(seam)
