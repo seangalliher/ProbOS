@@ -1134,7 +1134,7 @@ describe('BF-1025 S1 the call open mic through the agent turn', () => {
     return { oneToOne, call, stored };
   }
 
-  // Kills P-R1 and P-R2 (section 6, part B1025). Without the change the call arm passes no replyActive.
+  // R-UI1 (section 4): Without the change the call arm passes no replyActive.
   it('the_call_open_mic_holds_while_the_reply_is_pending_and_while_the_agent_speaks', async () => {
     const pending = deferred<JsonValue>();
     network.chatJson = pending.promise;
@@ -1172,7 +1172,7 @@ describe('BF-1025 S1 the call open mic through the agent turn', () => {
     expect(replyActive()).toBe(false);
   });
 
-  // Kills P-R3 (section 6, part B1025). Without the change the open mic transcribes the agent's own speech.
+  // R-UI2 (section 4): Without the change the open mic transcribes the agent's own speech.
   it('in_a_1_1_call_the_agent_s_own_speech_is_echo', async () => {
     const thread = mkThread('dm', ['captain', AGENT_ID], true);
     seed(thread, { tts: false, callAudio: true, conversation: true });
@@ -1189,7 +1189,7 @@ describe('BF-1025 S1 the call open mic through the agent turn', () => {
     expect(canListen()).toBe(true);
   });
 
-  // Kills P-R4 (section 6, part B1025). Without the change neither arm passes the Captain's release time.
+  // R-UI3 (section 4): Without the change neither arm passes the Captain's release time.
   it('the_release_time_comes_from_the_settings_snapshot', async () => {
     for (const ms of [45_000, 1_000, 300_000]) {
       const times = await releaseTimesFor({ cognitive: { conversation_silence_timeout_ms: ms } });
@@ -1197,7 +1197,7 @@ describe('BF-1025 S1 the call open mic through the agent turn', () => {
     }
   });
 
-  // Kills P-R5 (section 6, part B1025). Without the range check an out-of-range value reaches the controller.
+  // R-UI4 (section 4): Without the range check an out-of-range value reaches the controller.
   it('an_out_of_range_or_missing_release_time_falls_back_to_30_s', async () => {
     const cases: Array<[string, Record<string, unknown> | null, number | undefined]> = [
       ['999999', { cognitive: { conversation_silence_timeout_ms: 999_999 } }, 999_999],
@@ -1212,7 +1212,7 @@ describe('BF-1025 S1 the call open mic through the agent turn', () => {
     }
   });
 
-  // Kills no section 6 row: a guard (green before and after the change).
+  // R-UI5 (section 4): a guard (green before and after the change).
   it('the_1_1_non_call_arm_passes_no_replyActive', async () => {
     const thread = mkThread('dm', ['captain', AGENT_ID]);
     seed(thread, { tts: false, callAudio: true, conversation: true });

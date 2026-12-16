@@ -118,7 +118,7 @@ afterEach(() => {
 });
 
 describe('BF-1025 S1: the conversation controller and the PCM tap, together', () => {
-  // Kills no section 6 row by name (V-R2 and C-R6 also fail it).
+  // X1 (section 4).
   it('conversation_mode_keeps_one_utterance_across_a_one_second_pause_and_press_to_talk_does_not', async () => {
     await expect(startVoiceActivity()).resolves.toBe(true);
     armConversationMode({ agentId: 'seam-agent', submitTranscript: async () => undefined });

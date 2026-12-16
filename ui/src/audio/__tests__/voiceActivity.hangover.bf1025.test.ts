@@ -99,7 +99,7 @@ afterEach(() => {
 });
 
 describe('BF-1025 S1: the PCM tap waits for the longest hangover a subscriber asks', () => {
-  // Kills V-R1 and V-R2 (section 6, part B1025). Without the change the tap ends speech at 700 ms.
+  // H1 (section 4): Without the change the tap ends speech at 700 ms.
   it('a_one_second_pause_does_not_end_speech_when_a_subscriber_asks_1500', async () => {
     const asker = subscribeRecorder(1500);
     await pump(SPEECH, 300);
@@ -119,7 +119,7 @@ describe('BF-1025 S1: the PCM tap waits for the longest hangover a subscriber as
     expect(asker.ends).toBe(1);
   });
 
-  // Kills no section 6 row by name (V-R1 and V-R2 fail it too; their named case is H1).
+  // H2 (section 4).
   it('speech_ends_once_after_the_longest_asked_hangover', async () => {
     const short = subscribeRecorder(1000);
     const longest = subscribeRecorder(1500);
@@ -143,7 +143,7 @@ describe('BF-1025 S1: the PCM tap waits for the longest hangover a subscriber as
     }
   });
 
-  // Kills no section 6 row: a guard (green before and after the change).
+  // H3 (section 4): a guard (green before and after the change).
   it('without_an_asking_subscriber_the_700_ms_hangover_is_unchanged', async () => {
     const plain = subscribeRecorder();
     const belowTheFloor = subscribeRecorder(300);
@@ -161,7 +161,7 @@ describe('BF-1025 S1: the PCM tap waits for the longest hangover a subscriber as
     for (const subscriber of all) expect(subscriber.ends).toBe(1);
   });
 
-  // Kills V-R3 (section 6, part B1025). Without the cap a 60 s ask holds the end for 60 s.
+  // H4 (section 4): Without the cap a 60 s ask holds the end for 60 s.
   it('an_asked_hangover_is_capped_at_5000_ms', async () => {
     const greedy = subscribeRecorder(60_000);
     await pump(SPEECH, 300);
@@ -174,7 +174,7 @@ describe('BF-1025 S1: the PCM tap waits for the longest hangover a subscriber as
     expect(greedy.ends).toBe(1);
   });
 
-  // Kills no section 6 row by name.
+  // H5 (section 4).
   it('unsubscribing_the_asking_subscriber_restores_700_ms', async () => {
     const asker = subscribeRecorder(1500);
     const plain = subscribeRecorder();

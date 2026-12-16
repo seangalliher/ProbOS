@@ -145,7 +145,7 @@ afterEach(() => {
 });
 
 describe('BF-1025 S1: the call release timer counts only quiet after the agent turn', () => {
-  // Kills C-R2 and C-R4 (section 6, part B1025). Without the change the mic is released at 30 s.
+  // T1 (section 4): Without the change the mic is released at 30 s.
   it('a_reply_that_starts_at_45_s_and_speaks_30_s_leaves_the_mic_armed_after', async () => {
     // pending until 45 s, then speaking until 75 s
     const replyActive = vi.fn(() => Date.now() - t0 <= 75_000);
@@ -163,7 +163,7 @@ describe('BF-1025 S1: the call release timer counts only quiet after the agent t
     expectReleased();
   });
 
-  // Kills C-R7 (section 6, part B1025).
+  // T2 (section 4).
   it('with_no_activity_the_mic_releases_30_s_after_the_turn_not_before', async () => {
     const replyActive = vi.fn(() => false);
     armCall({ replyActive });
@@ -177,7 +177,7 @@ describe('BF-1025 S1: the call release timer counts only quiet after the agent t
     expectReleased();
   });
 
-  // Kills C-R1 (section 6, part B1025).
+  // T3 (section 4).
   it('a_reply_signal_stuck_true_is_trusted_for_180_s_then_the_release_time_runs', async () => {
     expect(REPLY_HOLD_MAX_MS).toBe(180_000);
     const replyActive = vi.fn(() => true);
@@ -192,7 +192,7 @@ describe('BF-1025 S1: the call release timer counts only quiet after the agent t
     expectReleased();
   });
 
-  // Kills no section 6 row: a guard (green before and after the change).
+  // T4 (section 4): a guard (green before and after the change).
   it('without_replyActive_the_30_s_timer_is_unchanged', async () => {
     armCall();
     await submitFirstTurn();
@@ -204,7 +204,7 @@ describe('BF-1025 S1: the call release timer counts only quiet after the agent t
     expectReleased();
   });
 
-  // Kills C-R3 and C-R8 (section 6, part B1025).
+  // T5 (section 4).
   it('an_echo_drop_resets_the_quiet_clock_but_not_the_180_s_bound', async () => {
     let echoing = false;
 
@@ -245,7 +245,7 @@ describe('BF-1025 S1: the call release timer counts only quiet after the agent t
     expectReleased();
   });
 
-  // Kills C-R5 (section 6, part B1025).
+  // T6 (section 4).
   it('a_replyActive_that_throws_counts_as_quiet', async () => {
     const replyActive = vi.fn((): boolean => {
       throw new Error('the reply signal failed');
@@ -261,7 +261,7 @@ describe('BF-1025 S1: the call release timer counts only quiet after the agent t
     expectReleased();
   });
 
-  // Kills C-R6 (section 6, part B1025).
+  // T7 (section 4).
   it('the_controller_asks_the_tap_for_the_conversation_hangover', () => {
     expect(CONVERSATION_SPEECH_END_HANGOVER_MS).toBe(1500);
 
@@ -277,7 +277,7 @@ describe('BF-1025 S1: the call release timer counts only quiet after the agent t
     expect(_vadState.handler?.speechEndHangoverMs).toBe(CONVERSATION_SPEECH_END_HANGOVER_MS);
   });
 
-  // Kills no section 6 row by name.
+  // T8 (section 4).
   it('a_captain_utterance_during_the_hold_submits_and_restarts_the_hold', async () => {
     armCall({ replyActive: () => true });
     await submitFirstTurn();
@@ -297,7 +297,7 @@ describe('BF-1025 S1: the call release timer counts only quiet after the agent t
     expectReleased();
   });
 
-  // Kills no section 6 row by name.
+  // T9 (section 4).
   it('disarm_during_the_hold_leaves_no_timer', async () => {
     const replyActive = vi.fn(() => true);
     armCall({ replyActive });
@@ -317,7 +317,7 @@ describe('BF-1025 S1: the call release timer counts only quiet after the agent t
     expect(replyActive).toHaveBeenCalledTimes(polls);
   });
 
-  // Kills no section 6 row by name.
+  // T10 (section 4).
   it('the_release_time_comes_from_silenceTimeoutMs_in_hold_mode', async () => {
     const replyActive = vi.fn(() => false);
     armCall({ replyActive, silenceTimeoutMs: 45_000 });
