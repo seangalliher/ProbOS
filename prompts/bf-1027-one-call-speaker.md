@@ -2,7 +2,8 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-15
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-16 (A2, review round 1)
-**Status:** ready to build from `origin/main` `20678b2ef`; BF-1010 slice 2 is merged (PR #2169). **Anchors** were read at `b3b611819`, which is `origin/main` `600cb2746` plus BF-1010 slice 2. BF-1010 touches no file named here: `git diff --name-only origin/main HEAD` lists only Bridge, fault, tracker and ledger files. On 2026-12-15 the orchestrator re-checked against `20678b2ef` that every SEARCH anchor of sections 3.3 and 3.4 occurs exactly once and that no file under `ui/src/components/profile`, `ui/src/audio`, `ui/src/test`, `useStore.ts`, `e2e/_helpers.ts` or `components/ui` changed since `b3b611819`. **Dependencies:** none. **Tests:** 40 new named cases (50 runtime tests) in five new files, two new test helpers, and one new browser spec (verification, 4 cases). **Numbers:** BF-1027 is the issue's own number. No new AD or BF.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-16 (A3, review round 2)
+**Status:** ready to build from `origin/main` `20678b2ef`; BF-1010 slice 2 is merged (PR #2169). **Anchors** were read at `b3b611819`, which is `origin/main` `600cb2746` plus BF-1010 slice 2. BF-1010 touches no file named here: `git diff --name-only origin/main HEAD` lists only Bridge, fault, tracker and ledger files. On 2026-12-15 the orchestrator re-checked against `20678b2ef` that every SEARCH anchor of sections 3.3 and 3.4 occurs exactly once and that no file under `ui/src/components/profile`, `ui/src/audio`, `ui/src/test`, `useStore.ts`, `e2e/_helpers.ts` or `components/ui` changed since `b3b611819`. **Dependencies:** none. **Tests:** 53 new named cases (74 runtime tests) in five new files, two new test helpers, and one new browser spec (verification, 4 cases). **Numbers:** BF-1027 is the issue's own number. No new AD or BF.
 
 **License posture.** No new dependency and no copied code. The change uses the browser's Web Locks API and the repo's own `Button`, speech ledger and isolation helper.
 
@@ -20,7 +21,7 @@ Verify all changes comply with the Engineering Principles in `.github/copilot-in
 
 **Not in scope.** Changing any of these is a hard stop:
 - Every file under `src/` and every `tests/*.py`: the main lane owns the backend.
-- `ui/src/audio/voice.ts` except the new `stopSpeakingFor` and the extraction of `stopSpeaking`'s device stop into `_stopActiveUtterance` (behaviour unchanged); `speechQueueStore.ts`, `conversationController.ts`, `voiceActivity.ts`, `meetingVoice.ts`, `useMeetingVoice.ts`, `ui/src/components/profile/profileTranscript.ts`, `speechLedgerStore.ts`, `ui/src/components/ui/*`, `ui/e2e/_helpers.ts`; `useStore.ts` and `CallMenu.tsx` stay out of scope.
+- `ui/src/audio/voice.ts` except the new `stopSpeakingFor`, its `_activeOwner` and the extraction of `stopSpeaking`'s device stop into `_stopActiveUtterance` (behaviour unchanged); `speechQueueStore.ts`, `conversationController.ts`, `voiceActivity.ts`, `meetingVoice.ts`, `useMeetingVoice.ts`, `ui/src/components/profile/profileTranscript.ts`, `speechLedgerStore.ts`, `ui/src/components/ui/*`, `ui/e2e/_helpers.ts`; `useStore.ts` and `CallMenu.tsx` stay out of scope.
 - The live vessel's `D:\ProbOS\ui\dist`: never built into.
 - #1959 (pause length, barge-in, the mic's release timer) and #1955 (following mic device changes).
 - The desktop app plus a browser tab (F1), and doubled speech outside calls (F2).
@@ -78,12 +79,19 @@ Verify all changes comply with the Engineering Principles in `.github/copilot-in
    `{kind, threadId, live}` from the server's answer on the `probos-call-live` BroadcastChannel before returning.
    `startCallLiveSync()` (main.tsx, once; only where Web Locks exist) merges only `metadata.meeting_active` into a
    thread this tab holds, so its `meetingActive` and the election follow. A channel, not an election.
+   A thread read that left before this tab learned a start or end cannot put the older flag back: each thread
+   read in `threadApi.ts` takes a mark before it leaves and, on return, has only `metadata.meeting_active`
+   replaced by what the tab learned after the mark (`store/callLiveFence.ts`: notices heard, held thread or not,
+   and this tab's own Start/End answers, which are not fenced themselves).
 7. **Losing the call retires its audio.** On role `elsewhere`, `stopSpeakingFor(speechOwner, 'call-played-elsewhere')`
-   drops this surface's queued entries and stops the playing utterance if this surface queued it; a group batch
-   stops at its next reply. Other surfaces' speech is untouched.
+   drops this surface's queued entries and stops the playing utterance if this surface queued it (read from the
+   device's owner, `_activeOwner`, set with `_activeUtteranceId`, not from the queue, which lets go of an entry at
+   its 45 s join timeout while its audio or synthesis may still run); a group batch stops at its next reply. Other
+   surfaces' speech is untouched.
 8. **Start is scoped.** `claimStartedCall` acts only while this mount is mounted and this view still shows the
    thread; the group header calls it through `onCallStarted`.
-9. **A call that ends elsewhere ends here like a local End:** the next Start greets again; the camera stops.
+9. A Start pressed while this view's copy is not live begins a new call and greets, whatever ended the last one;
+   a call that ends elsewhere while this view shows it stops the camera.
 
 **Rejected:**
 - A `BroadcastChannel` election (a lease, a heartbeat and a tie-break to rebuild what the lock gives, for insecure contexts the Captain does not use).
@@ -92,6 +100,9 @@ Verify all changes comply with the Engineering Principles in `.github/copilot-in
 - Also covering ordinary voice replies outside calls (F2).
 - `navigator.locks.query()` at speaking time (four synchronous speaking checks would become asynchronous; no notice, button or mic guard until something is spoken).
 - A document-wide stop for a lost call (it would silence another surface).
+- A time window on store writes.
+- Discarding a crossed read whole.
+- A store subscription clearing greeting guards.
 
 ## 3. The change (M1)
 
@@ -663,6 +674,8 @@ export function startCallLiveSync(channel: CallLiveChannel = callLiveChannel()):
 
 ### 3.8 `ui/src/components/sidebar/threadApi.ts`
 
+*Amended by A3 (review round 2): `setMeetingActive` now reads its answer through `requestThreadPatch` and records it (`recordCallLive`) before it publishes, and every thread read takes a fence mark; the `setMeetingActive` body below is superseded by §3.16.*
+
 SEARCH `import type { AD791aChatThreadView } from '../../store/useStore';` and REPLACE with that line plus `import { callLiveChannel } from '../../store/callLiveChannel';`.
 
 SEARCH:
@@ -697,6 +710,8 @@ startCallLiveSync();
 ```
 
 ### 3.10 `ui/src/audio/voice.ts`
+
+*Amended by A3 (review round 2): `stopSpeakingFor`'s body below is superseded by §3.17: it reads the device's owner (`_activeOwner`, set with `_activeUtteranceId`), not the queue.*
 
 SEARCH:
 ```ts
@@ -823,7 +838,7 @@ SEARCH `  }, [activeThreadId, agentId, callBusy, triggerCallGreeting]);` → REP
               shouldContinue: () => ownsSpeech() && mayPlayCallAudio(callSpeaker().role(groupThreadId)),
 ```
 
-**E14.** SEARCH:
+**E14.** *Amended by A3 (review round 2): the `greetedThreadsRef.current.delete(ended)` line below is superseded by §3.18, which deletes it and replaces E14's comment.* SEARCH:
 ```ts
   const greetedThreadsRef = useRef<Set<string>>(new Set());
   const greetTokenRef = useRef(0);
@@ -845,6 +860,184 @@ REPLACE: the same two lines, then:
 ```
 
 **E15.** SEARCH `      {activeThreadId && <GroupChatHeader key={activeThreadId} threadId={activeThreadId} />}` → REPLACE `      {activeThreadId && <GroupChatHeader key={activeThreadId} threadId={activeThreadId} onCallStarted={claimStartedCall} />}`.
+
+### 3.13 New: `ui/src/store/callLiveFence.ts` (importless)
+
+```ts
+/** BF-1027 (#1961, review round 2): the freshness fence for a call's live flag in this tab.
+ *
+ *  A thread read (a GET, the list, a PATCH answer) that left before this tab learned that a call started or ended
+ *  can come back after it with the server's older `meeting_active`; written into the store, it erased the notice
+ *  and nothing corrected it (no event carries the flag). Each read takes a mark before it leaves; when it returns,
+ *  a record made after that mark replaces the flag in the answer, and only the flag. A read that left after the
+ *  record is newer than it and is kept as the server sent it.
+ *
+ *  Recorded: every notice this tab hears (`callLiveSync.applyCallLiveNotice`, held thread or not) and every answer
+ *  to this tab's own Start or End (`threadApi.setMeetingActive`). One entry per thread that had a call in this
+ *  document's life; nothing prunes them. Prior art: `liveReadFence.ts` (#1375), whose per-key stamps decide whether
+ *  a whole read applies; here the rest of the read is fresh, so one field is replaced with the recorded value.
+ *  Deliberately IMPORTLESS, like `callLiveChannel`: the global vitest setup resets it. */
+
+interface CallLiveRecord {
+  at: number;
+  live: boolean;
+}
+
+let clock = 0;
+const records = new Map<string, CallLiveRecord>();
+
+/** Record that this tab learned, now, whether `threadId`'s call is live. */
+export function recordCallLive(threadId: string, live: boolean): void {
+  clock += 1;
+  records.set(threadId, { at: clock, live });
+}
+
+/** Take before a thread read leaves; give it to `fenceCallLive` when the read returns. */
+export function callLiveMark(): number {
+  return clock;
+}
+
+/** The thread as read, with `metadata.meeting_active` replaced when this tab learned the call's state after `mark`.
+ *  Every other field is the read's. The same object when nothing changes. */
+export function fenceCallLive<T extends { id: string; metadata?: Record<string, unknown> }>(thread: T, mark: number): T {
+  const record = records.get(thread.id);
+  if (record === undefined || record.at <= mark) return thread;
+  const metadata = thread.metadata ?? {};
+  if (Boolean(metadata.meeting_active) === record.live) return thread;
+  return { ...thread, metadata: { ...metadata, meeting_active: record.live } };
+}
+
+/** Test seam, called from the global vitest setup. */
+export function resetCallLiveFenceForTests(): void {
+  clock = 0;
+  records.clear();
+}
+```
+
+### 3.14 `ui/src/test/setup.ts`
+
+- Add `import { resetCallLiveFenceForTests } from '../store/callLiveFence';` after the `callLiveChannel` import (`:29`).
+- Add `resetCallLiveFenceForTests();` after `resetCallLiveChannelForTests();` (`:36`).
+
+### 3.15 `ui/src/store/callLiveSync.ts`
+
+- Add the import `import { recordCallLive } from './callLiveFence';`.
+- The first lines of `applyCallLiveNotice`'s body become:
+
+```ts
+  // BF-1027 (review round 2): recorded first, held thread or not, so a thread read already in flight cannot put
+  // the older flag back when it lands (`callLiveFence.ts`).
+  recordCallLive(notice.threadId, notice.live);
+  const state = useStore.getState();
+```
+
+### 3.16 `ui/src/components/sidebar/threadApi.ts`
+
+**Rule:** every exported function whose answer carries a thread view takes `const mark = callLiveMark();` before its request, and fences the success answer. `setMeetingActive` records its answer instead and is not fenced.
+
+- **Import.** After `import { callLiveChannel } from '../../store/callLiveChannel';` add `import { callLiveMark, fenceCallLive, recordCallLive } from '../../store/callLiveFence';`.
+- **`fetchNotificationContext` (`:95`).** Put `const mark = callLiveMark();` before its `try {`, and change the success branch to:
+  `      ? { kind: 'success', context: { ...context, thread: fenceCallLive(context.thread, mark) } }`
+- **`listThreads` (`:117`).** Put `const mark = callLiveMark();` after `const limit = …;`, and change the return to:
+  `    return Array.isArray(data?.threads) ? data.threads.map((thread) => fenceCallLive(thread, mark)) : [];`
+- **`searchThreads` (`:130`).** Put the mark after the `query.trim()` guard, and change the return to:
+  `data.results.map((thread) => fenceCallLive(thread, mark))`
+- **`readThreadPresence` (`:598`).** Put the mark before `try`, and change the found branch to:
+  `      ? { kind: 'found', thread: fenceCallLive(data as unknown as AD791aChatThreadView, mark) }`
+- **`createThread`, `getThread`, `getOrCreateAgentThread`, `addParticipant`, `removeParticipant`.** Put the mark as the first statement. Change each success return `return data && typeof data.id === 'string' ? data : null;` to `return data && typeof data.id === 'string' ? fenceCallLive(data, mark) : null;`. That line is identical in all five, so give each SEARCH its function-specific lines before it: the `routers/threads.py:117` comment; `if (!res.ok) return null;` after the `signal === undefined ? await fetch(url)` line; `...(signal === undefined ? {} : { signal }),`; `JSON.stringify({ agent_id: agentId })`; `{ method: 'DELETE' },\n    );`.
+- **`patchThread` (`:548-564`).** Replace with:
+
+```ts
+export async function patchThread(
+  threadId: string,
+  body: PatchThreadBody,
+): Promise<AD791aChatThreadView | null> {
+  const mark = callLiveMark();
+  const updated = await requestThreadPatch(threadId, body);
+  return updated === null ? null : fenceCallLive(updated, mark);
+}
+
+/** The PATCH itself, unfenced: `setMeetingActive` reads its own Start or End answer through it (BF-1027 R2). */
+async function requestThreadPatch(
+  threadId: string,
+  body: PatchThreadBody,
+): Promise<AD791aChatThreadView | null> {
+  // (the old patchThread body, unchanged: try { fetch PATCH … } catch { return null; })
+}
+```
+
+- **`setMeetingActive` (`:644-654`).** Its body becomes:
+
+```ts
+  const updated = await requestThreadPatch(threadId, { meeting_active: active });
+  // BF-1027 (#1961, review round 1): tell this browser's other tabs before the caller shows the change, so a tab
+  // open before the call started joins the player election (and leaves it when the call ends). The server's
+  // answer is sent, not the request. Every Start and End control comes through here.
+  if (updated) {
+    const live = Boolean(updated.metadata?.meeting_active);
+    // BF-1027 (review round 2): this tab's own answer is the newest it knows, so a thread read that left before it
+    // cannot put the older flag back. The answer itself is not fenced: it is the server's word on this press.
+    recordCallLive(threadId, live);
+    callLiveChannel().publish({ threadId, live });
+  }
+  return updated;
+```
+
+**Notes (review round 2, finding N1).**
+- **Aborted or failed request:** the helper returns null, `[]` or `unavailable`. The mark is a local number, so nothing is recorded or written.
+- **`hydrateChatThreads`:** fed by `listThreads`, which is fenced element by element. The store is untouched.
+- **The poster's own PATCH answer:** it is not fenced but is recorded. A notice that crosses it remains blind spot 8.
+- **Without Web Locks:** nothing subscribes, so no peer records exist. Own answers are still recorded, so a read that crosses this tab's own Start keeps it live. That is a strict improvement and the one exception to property 2.
+
+### 3.17 `ui/src/audio/voice.ts`: `_activeOwner`
+
+Confirmed: there is one source. `_activeUtteranceId` is assigned only at `:240` (reset), `:660` (`_playNow`) and `:1245` (`_stopActiveUtterance`), and only `voice.ts` calls `speechSynthesis.speak` (Grep: `voice.ts:1206`). So `_activeOwner` names the owner of whatever the device plays. After a natural finish with nothing queued, a stop for that owner cancels an idle device, which is harmless.
+
+```ts
+// after `let _activeUtteranceId: number | null = null;` (:264)
+/** BF-1027 (#1961, review round 2): the surface (`owner`) whose utterance holds the device, set and cleared with
+ *  `_activeUtteranceId`. The queue lets go of an entry when its join timer fires while that utterance's audio or
+ *  synthesis can still be running, so `stopSpeakingFor` reads the device's owner here, not the queue. */
+let _activeOwner: string | null = null;
+```
+
+- **Reset (`:240`).** Add `  _activeOwner = null;` after `  _activeUtteranceId = null;`. The SEARCH includes the following `_pendingFirstSound = null;` line.
+- **`_playNow` (`:660`).** It becomes `  _activeUtteranceId = utterance_id;` followed by `  _activeOwner = entry.owner ?? null;`, then `_wakeFirstSoundGates();`.
+- **`_stopActiveUtterance` (`:1245`).** Add `  _activeOwner = null; // BF-1027 R2: a stopped device has no owner` after `_activeUtteranceId = null;`.
+- **`stopSpeakingFor`.** Its body becomes `flushSpeechQueue(reason, owner);` followed by `if (_activeOwner === owner) _stopActiveUtterance();`. Add to its docstring: "even after the queue let go of it at its join timeout (review round 2)".
+
+`stopSpeaking()` is unchanged; it clears the owner through `_stopActiveUtterance`. There are no other callers.
+
+### 3.18 `ProfileChatTab.tsx`: E14 revised, and the Start rule E16
+
+The guard is read in one place: `triggerCallGreeting`, called only from `handleStartCall` (`:1318`; Grep `triggerCallGreeting` shows `:1249/1250/1252/1318/1322`). Start is offered only while the view shows the call not live (`CallMenu.tsx:86-108`). So the Start can decide whether the call is new, with no tracking.
+
+**Notes (review round 2, finding N3).**
+- No guard is added after `setChatThread(updated)` while live, because the decision comes before the PATCH.
+- A stale hydration can't clear a guard mid-call: nothing clears it except End and Start.
+- A thread missing from the store reads as not live, so its Start greets. That is correct: the view offers Start.
+- StrictMode: there is no new effect.
+- A retry after a failed PATCH now greets. Today `:1318` adds the guard even when `updated` is null.
+
+**E14 (revised; amends §3.12).** The comment becomes:
+```ts
+  // BF-1027 (#1961, review round 1): a call can now end in another tab (the started/ended notice), so a view that
+  // sees the call it shows end stops the camera, as its own End does. Whether the next Start greets is decided at
+  // that Start (review round 2), because this view may have shown another thread when the call ended.
+```
+Delete `    greetedThreadsRef.current.delete(ended); // BF-1027 R1: the next Start of this call greets again`. This retires P-R14; keeping it would mask P-R17 in M15.
+
+**E16 (the Start rule).** In `handleStartCall`, between `tid = thread.id;\n      }` and `const updated = await setMeetingActive(tid, true);`:
+```ts
+      // BF-1027 (#1961, review round 2): a Start pressed while this view's copy of the thread is not live begins a
+      // new call, so the greeting is owed again, whatever ended the last one: this view's End, another tab's, or an
+      // End this mount never saw because it showed another thread at the time (the persistent CompactApp mount).
+      if (!isCallLiveNow(tid)) greetedThreadsRef.current.delete(tid);
+```
+Its deps become `[activeThreadId, agentId, callBusy, triggerCallGreeting, claimStartedCall, isCallLiveNow]`. `isCallLiveNow` is a stable `useCallback([])` at `:1007`, defined before this handler.
+
+- **Pins kept:** `ad1062:185` (`greetedThreadsRef`), `:190` (`void triggerCallGreeting(tid)`), `:191` (`greetedThreadsRef.current.delete(activeThreadId)` in `handleEndCall`, now redundant and kept for the pin, not a row).
+- **Blind spot 13:** the guard now matters only for a Start pressed while the view shows the call live, which the menu doesn't offer.
 
 ## 4. Tests (M1)
 
@@ -1049,7 +1242,12 @@ export class FakeBroadcastChannel {
 | M12 | a Start still pending when the view moves to another thread does not take the call later | P-R13: other tab holds T1 (this tab's copy is not live); PATCH held; press Start on T1; rerender on T2; release the PATCH (live); rerender on T1: this tab `elsewhere`, other `speaker` |
 | M13 | a Start pressed in a view that has since unmounted does not take the call from a newer view | P-R12: PATCH held; press in mount 1; unmount; mark T1 live in the store; mount 2 joins (`elsewhere`); release the PATCH: mount 2 still `elsewhere` |
 | M14 | a group Start takes the call from another tab | P-R16, G-R1: group thread with 2 or more crew, not live in this copy, other tab holds its lock; click `meeting-toggle`; this tab `speaker`, other `elsewhere` |
-| M15 | a call ended in another tab greets again on the next Start here and stops the camera | P-R14, P-R15: M5 harness; Start (greeting POST 1); peer posts not-live; `stopCameraStream` called once; Start again: greeting POST 2 |
+| M15 | a call ended in another tab greets again on the next Start here and stops the camera | P-R15: M5 harness; Start (greeting POST 1); peer posts not-live; `stopCameraStream` called once; Start again: greeting POST 2 |
+| M16 | a call ended in another tab while this view showed another thread greets again on the next Start | P-R17, red on the base: seed T1 and T2, neither live, as in M12 (`:575-604`); mount on T1; Start (greeting POST 1); `rerender` on T2; the peer posts T1 not live; wait until the store's T1 is not live; `rerender` on T1; Start: greeting POST 2. Do not assert the camera: that would pin the existing navigation behaviour |
+
+**Comment changes (A3, `ProfileChatTab.bf1027.test.tsx`):**
+- **M9 comment (`:497-499`) becomes:** "The chain of the started/ended notice as the view sees it: the tab is open before the call starts and has not joined the election; the notice alone makes it join, say so and stay silent, and leave again when the call ends. Not a mutation killer: the case injects the notices itself (Z-R1 is C3's, T-R1 is T1's; section 6)."
+- **M15 comment (`:659-660`) becomes:** "Kills P-R15 (the camera left running). The guard's reset (P-R17) is decided at the second Start; M16 is its killer."
 
 **File 3: `ui/src/store/__tests__/callLiveChannel.bf1027.test.ts`**
 
@@ -1071,6 +1269,15 @@ export class FakeBroadcastChannel {
 | S5 | without Web Locks this tab does not listen | Y-R1: no `navigator.locks`; peer posts live; flag unchanged |
 | T1 | starting or ending a call tells the other tabs the server's answer | T-R1: fetch mock answers the PATCH with `meeting_active: true`; a peer fake hears one notice `{kind, threadId, live: true}` |
 | T2 | a failed start tells the other tabs nothing | PATCH 500: nothing heard |
+| F1 | a read that left before a notice cannot erase it, and keeps the rest of what it read | mark; `recordCallLive(T, true)`; fence a thread with participants, title and `{is_default:true}`: `meeting_active` is true and the rest is kept. A thread with no record comes back as the same object (F-R2, F-R3) |
+| F2 | a read that left after the notice keeps the server's value | record; mark (equal to the record's stamp); fence a not-live thread: same object (F-R1) |
+| F3 | a notice for a thread this tab does not hold still fences a read in flight | `getThread(T)` held; T not in the store; peer posts live; resolve stale: the answer is live, and the store Map is unchanged (F-R4) |
+| F4 | an older thread read cannot erase a newer call notice | T held and not live; `getThread` held; peer posts live (store live); resolve with T plus a new participant and no flag; `setChatThread((await read) ?? seeded)`: the store is live **and** has the new participant (chain, not a row) |
+| F5 | a read that crossed this tab's own Start keeps the call live | GET held; `await setMeetingActive(T, true)` (answer live); resolve the stale GET: live (F-R5) |
+| F6 | this tab's own Start answer is not overridden by a notice heard during it | PATCH held; peer posts live false; resolve the PATCH live: it returns live and the peer hears `live: true` (F-R6; green before the repair, a pin) |
+| F7 | a failed or aborted read leaves the fence as it was | aborted `getThread` returns null; PATCH 500; `callLiveMark()` unchanged (boundary) |
+| F8 | every thread read in threadApi fences a crossed answer | `it.each` over the 10 helpers: held fetch, `recordCallLive(T, true)`, resolve a valid body: the answer is live and its other fields are as sent. For `fetchNotificationContext`, copy the fixture from `threadApi.crewSession.test.ts` (H-R1 to H-R4 by row) |
+| F9 | the census: every exported threadApi function answering a thread takes a mark | `threadApi.ts?raw`: the functions whose `Promise<…>` names `AD791aChatThreadView`, `ThreadPresence` or `NotificationContextOutcome` equal F8's 10 plus `setMeetingActive`. Each of the 10 slices (from its `export async function` to the next `\nexport `) contains `callLiveMark()` and `fenceCallLive(`, and `setMeetingActive`'s contains `recordCallLive(` (not a row) |
 
 **File 5: `ui/src/audio/__tests__/voice.stopSpeakingFor.bf1027.test.ts`.** Use the owner harness of `voice.arbiter.test.ts:360-395` on the browser path.
 
@@ -1079,6 +1286,11 @@ export class FakeBroadcastChannel {
 | V1 | stopping a surface stops its own utterance and drops its queue | V-R2: a1 (surface-a) playing, a2 queued; `speechSynthesis.cancel` called once; `dropped` for a2 with the reason |
 | V2 | stopping a surface leaves another surface's utterance playing | V-R1: b1 (surface-b) playing; stop surface-a; `cancel` not called |
 | V3 | stopping a surface leaves another surface's queued speech | V-R3: a1 playing, b1 queued; no `dropped` for b1; after a1's end, b1 is dispatched |
+| V4 | a surface's stop still stops its utterance after the queue let go of it at the join timeout | fake timers; a1 (`surface-a`) speaking with no `onend`; advance `SPEECH_JOIN_TIMEOUT_MS + 1`; `speechQueueState().entries` is empty; stop `surface-b`: no `cancel`; stop `surface-a`: `cancel` once (V-R4) |
+| V5 | a synthesis still in flight when its surface stops never plays; another surface's or no surface's does | server harness of `voice.serverTts.test.tsx`; `it.each` 3: utterance owner a / stop a → 0 plays; owner a / stop b → 1; no owner / stop a → 1. TTS POST held, advance 45 s + 1, stop, resolve (boundary) |
+| V6 | after the Captain's stop, a surface's stop cancels nothing more | a1 playing; `stopSpeaking()`; clear; `stopSpeakingFor('surface-a')`: `cancel` 0 (V-R5; red on the base too) |
+
+**Counts (A3).** F1 to F9 in File 4 (+9 named, +18 runtime), V4 to V6 in File 5 (+3, +5), and M16 in File 2 (+1, +1). That gives 53 named and 74 runtime.
 
 **Existing tests and pins: unchanged, with the reasons.**
 - Every existing ProfileChatTab test runs without `navigator.locks`, so the role is `unsupported`: E3, E6 and E7 return as today, and E8 renders nothing.
@@ -1090,7 +1302,7 @@ export class FakeBroadcastChannel {
 - `ad1062.test.tsx:185`, `:191` and `:210-211`: `greetedThreadsRef`, its delete, and `&& isOutputAudioEnabledNow(requestAgentId, tid)` followed by `speakResponse(` are untouched.
 - `threadTranscript.test.tsx:596-605`: `<CallMenu`, `chat-call-bar`, `setMeetingActive(tid, true)` and `if (video) void startCameraStream()` all remain.
 - `audioControl.test.tsx:1064`: E11 sits above `toggleOutputAudio`.
-- `ad1062 :191`, which pins `greetedThreadsRef.current.delete(activeThreadId)`, still matches `handleEndCall`; E14 deletes `ended`.
+- `ad1062 :191`, which pins `greetedThreadsRef.current.delete(activeThreadId)`, still matches `handleEndCall`; E14's own delete of `ended` was retired by A3 (§3.18: the Start decides).
 - `threadTranscript :603/:605` unchanged.
 - `GroupChatHeader.meeting.test.tsx:186-188` (no call-audio tokens): G1 adds none.
 - Relabel M8 as a compatibility pin that passes on the base by design; its job is P-R8. Of U7's rows, `claiming` is C-R4's killer.
@@ -1121,6 +1333,17 @@ Under the default config (`http://localhost:5173`, a secure context) those two s
 - `setMeetingActive` callers: `ProfileChatTab` Start/End and `GroupChatHeader` toggle.
 - `stopSpeakingFor` caller: only E11.
 - `voice` mock factories without the new name: about 60. Every one is safe, because the name is read only in the `'elsewhere'` branch, which only `navigator.locks` reaches. Only the two bf1027 test files and `callSpeaker.ts` touch `locks` (grep below).
+
+**Added by A3: writers of server thread views to the store** (Grep `setChatThread\(|hydrateChatThreads\(`, non-test): every one reaches the store through a fenced helper, through `setMeetingActive`, or from a synchronous store copy:
+- `ChatsPanel:383` (getThread)
+- `destinations:279` and `conversationShell:61` (readThreadPresence and getOrCreateAgentThread, bound at `roomUrl.ts:241` and `conversationShell.ts:137`)
+- `BridgeNotifications:200` (fetchNotificationContext)
+- `NewChatModal:74` and `ThreadSidebar:686` (createThread)
+- `GroupChatHeader:92/97/103`
+- `ThreadSidebar:584/723/742/919`
+- `ProfileChatTab:1306/1786`
+
+The exception is `ChatsPanel.tsx:375`'s `?? thread` fallback after a failed GET, which is now blind spot 11.
 
 ## 6. Mutation table (M3)
 
@@ -1163,25 +1386,45 @@ Under the default config (`http://localhost:5173`, a secure context) those two s
 | Y-R2 | callLiveSync | `if (current === undefined) return;` | (empty) | S2 |
 | Y-R3 | callLiveSync | `state.setChatThread({ ...current, metadata: { ...metadata, meeting_active: notice.live } });` | `state.setChatThread({ ...current, metadata: { meeting_active: notice.live } });` | S1 |
 | Y-R4 | callLiveSync | `if (Boolean(metadata.meeting_active) === notice.live) return;` | (empty) | S3 |
-| T-R1 | threadApi | `if (updated) callLiveChannel().publish({ threadId, live: Boolean(updated.metadata?.meeting_active) });` | (empty) | T1 |
+| T-R1 | threadApi | `    callLiveChannel().publish({ threadId, live });` | (empty) | T1 |
 | Z-R1 | main | `startCallLiveSync();` | (empty) | C3 (B1027B) |
-| V-R1 | voice | `if (active !== undefined && active.owner === owner) _stopActiveUtterance();` | `_stopActiveUtterance();` | V2 |
+| V-R1 | voice | `if (_activeOwner === owner) _stopActiveUtterance();` | `_stopActiveUtterance();` | V2 |
 | V-R2 | voice | same `old` | (empty) | V1 |
 | V-R3 | voice | `flushSpeechQueue(reason, owner);` | `flushSpeechQueue(reason);` | V3 |
 | P-R10 | chat | `stopSpeakingFor(speechOwner, 'call-played-elsewhere');` | (empty) | M10 |
 | P-R11 | chat | `shouldContinue: () => ownsSpeech() && mayPlayCallAudio(callSpeaker().role(groupThreadId)),` | `shouldContinue: ownsSpeech,` | M11 |
 | P-R12 | chat | `if (!callMountedRef.current) return;` | (empty) | M13 |
 | P-R13 | chat | `if (viewThread !== tid) return;` | (empty) | M12 |
-| P-R14 | chat | `greetedThreadsRef.current.delete(ended); // BF-1027 R1: the next Start of this call greets again` | (empty) | M15 |
 | P-R15 | chat | `void stopCameraStream(); // BF-1027 R1: as this view's own End stops it` | (empty) | M15 |
 | P-R16 | chat | ` onCallStarted={claimStartedCall}` | (empty) | M14 |
 | G-R1 | header | `if (updated && !meetingActive && updated.metadata?.meeting_active) onCallStarted?.(threadId);` | (empty) | M14 |
+| V-R4 | voice | `_activeOwner = entry.owner ?? null;` | (empty) | V4 |
+| V-R5 | voice | `_activeOwner = null; // BF-1027 R2: a stopped device has no owner` | (empty) | V6 |
+| P-R17 | chat | `if (!isCallLiveNow(tid)) greetedThreadsRef.current.delete(tid);` | (empty) | M16 |
+| F-R1 | fence | `if (record === undefined \|\| record.at <= mark) return thread;` | `if (record === undefined) return thread;` | F2 |
+| F-R2 | fence | `return { ...thread, metadata: { ...metadata, meeting_active: record.live } };` | `return { ...thread, metadata: { meeting_active: record.live } };` | F1 |
+| F-R3 | fence | same `old` | `return thread;` | F1 |
+| F-R4 | sync | `recordCallLive(notice.threadId, notice.live);` | (empty) | F3 |
+| F-R5 | threadApi | `    recordCallLive(threadId, live);` | (empty) | F5 |
+| F-R6 | threadApi | `const updated = await requestThreadPatch(threadId, { meeting_active: active });` | `const updated = await patchThread(threadId, { meeting_active: active });` | F6 |
+| H-R1 | threadApi | `data.threads.map((thread) => fenceCallLive(thread, mark))` | `data.threads` | F8 [listThreads] |
+| H-R2 | threadApi | `thread: fenceCallLive(data as unknown as AD791aChatThreadView, mark) }` | `thread: data as unknown as AD791aChatThreadView }` | F8 [readThreadPresence] |
+| H-R3 | threadApi | `context: { ...context, thread: fenceCallLive(context.thread, mark) } }` | `context }` | F8 [fetchNotificationContext] |
+| H-R4 | threadApi | `return updated === null ? null : fenceCallLive(updated, mark);` | `return updated;` | F8 [patchThread] |
 
-That is 40 rows (39 in B1027A, 1 in B1027B).
+That is 52 rows (51 in B1027A, 1 in B1027B).
 - P-R2's `old` ends in `;` and E13's line ends in `),`, so both stay unique.
-- P-R14 and P-R15 must be counted with their comments: bare `void stopCameraStream();` prints 2.
+- P-R15 must be counted with its comment: bare `void stopCameraStream();` prints 2.
+- P-R14 was retired by A3 (review round 2): E14's `greetedThreadsRef.current.delete(ended)` line is deleted (§3.18), so its row is deleted.
 - Not rows: the `meeting_active` condition in E4 (a 200 that refuses live is not a supported answer), and L1/L3/S4/T2/M9 (boundary and chain cases).
-- The new campaign replaces the old one of record, which was run on another tree. All 40 rows are rerun.
+- **Not rows (A3):**
+  - The mark lines.
+  - The test reset's `_activeOwner = null;`.
+  - The five identical success returns: their anchors are not unique. They are covered by F8's rows and F9. The campaign adds one recorded negative control for `getThread`, N1's path: remove its fence, F8 [getThread] fails, then restore and compare the hash.
+  - `searchThreads`: its answer never reaches the store.
+  - F4, F7, F9 and V5.
+- The new campaign replaces the old one of record, which was run on another tree.
+- **Rerun rule (A3; one campaign per candidate):** rerun every row whose production file or killing test file differs from the `e40835d59` campaign of record. That is all rows except C-R1 to C-R9 (`callSpeaker.ts` and File 1 unchanged), N-R1 to N-R4 (`callLiveChannel.ts` and File 3 unchanged) and Z-R1 (`main.tsx` and the spec unchanged): **38 rows**. C-R11 is killed by M5 in File 2, so it is rerun. Verify the 14 skipped rows' file hashes against the record, and rerun any that differ. Recount uniqueness for all 52 rows.
 
 - **C-R9** matches only the rejection handler's line. Count it with the leading six spaces and a line-anchored grep: the callback's `if (!live()) return undefined;` differs.
 - **Not a row:** the `onBlur` `relatedTarget` guard. jsdom does not fire blur on removal, so only Chromium can show it (§7, the C2 focus assertion).
@@ -1276,6 +1519,8 @@ If BF-1010 is not on the base, copy the bf1064 pair.
 - Removing `startCallLiveSync();` fails C3 at step 2.
 - Removing E11's call fails C4 at step 5; record when A's R6 POST arrives (about 45 s).
 
+**A3 (review round 2): no new case.** C1 to C4 run once on the candidate (`voice.ts` changed).
+
 ## 8. Milestones (each Builder delegation is bounded at about 150 tool calls)
 
 Run commands from `ui/`. Before a browser run, check the port is free: `netstat -ano | findstr :5229` (and `:5173` for the default config) shows no `LISTENING`.
@@ -1295,6 +1540,18 @@ Run commands from `ui/`. Before a browser run, check the port is free: `netstat 
 | R4 (F3/F4) | E12, E4, E15, GroupChatHeader, lock fake | `tsc -b`; repair Vitest set on `origin/main` first, then on the candidate: `npx vitest run src/audio src/store src/components/profile src/components/sidebar src/components/chats src/navigation src/__tests__/ProfileChatTab src/__tests__/AgentProfilePanel src/__tests__/CompactApp src/__tests__/MobileShell src/__tests__/voiceE2E src/__tests__/wakeWord`; C1 to C4; the two neighbour specs in the lab | candidate = baseline + 5 files and + 50 tests |
 | R5 (documents) | Build notes (A2 plus R1 to R4 plus corrections), PROGRESS, DECISIONS, ledger pair | the 40-row campaign; uniqueness recount | the campaign of record |
 
+**Repair milestones (A3, review round 2; each Builder delegation about 150 tool calls or fewer; tests first):**
+
+| R | Files | Commands | Records |
+|---|---|---|---|
+| R6 (red) | `store/callLiveFence.ts` (new, unwired), `test/setup.ts`, File 4 (F1–F9), File 5 (V4–V6), File 2 (M16; M9 and M15 comments) | `tsc -b`; the three files | Green: F1, F2, F7, and F6 (a pin). Red for the reason named: F3, F4, F5, F8 (each helper), F9, V4, V5 row 1, V6, M16 |
+| R7 (N1) | `callLiveSync.ts`, `threadApi.ts` | `tsc -b`; `vitest src/store src/components/sidebar src/components/chats src/components/bridge src/navigation src/__tests__/WorkStateReconciliation.issue1375.test.tsx` plus the bf1027 files | F1–F9 green; report any existing identity assertion broken (don't edit it) |
+| R8 (N2, N3) | `voice.ts`, `ProfileChatTab.tsx` (E14, E16) | `tsc -b`; `vitest src/audio src/components/profile/__tests__ src/__tests__/ProfileChatTab src/__tests__/CompactApp` (it must include the seven `?raw` scanners from the A1 note) | V4–V6, M15, M16 green |
+| R9 (whole) | none | R4's repair Vitest set plus `src/components/bridge`; full `npx vitest run` count; Chromium C1–C4 once. The orchestrator runs both neighbour specs in the lab | counts, Chromium version |
+| R10 (documents and campaign) | Build notes (A3, R6–R9, the N5 correction), PROGRESS, DECISIONS, ledger pair | the 38-row rerun, the `getThread` negative control, the 52-row uniqueness count, hashes of the 14 skipped rows' files | the campaign of record. Split R10a (campaign) and R10b (documents) if over budget |
+
+Then the broad gate once, on the final head.
+
 **M3 (documents):**
 - Files: this prompt's build notes, `PROGRESS.md`, `DECISIONS.md`, the ledger pair.
 - Commands: §6.
@@ -1307,7 +1564,7 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 ## 9. What does not change
 
 - Everything under `src/`, `tests/`, `config/`, `scripts/` and `desktop/`.
-- The ledger, the queue, `voice.ts` except `stopSpeakingFor` and the extraction of `_stopActiveUtterance`, the conversation controller and VAD, `meetingVoice.ts`, `useMeetingVoice.ts`, `components/ui/*`, `e2e/_helpers.ts`, `useStore.ts` and `CallMenu.tsx` unchanged.
+- The ledger, the queue, `voice.ts` except `stopSpeakingFor`, its `_activeOwner` and the extraction of `_stopActiveUtterance`, the conversation controller and VAD, `meetingVoice.ts`, `useMeetingVoice.ts`, `components/ui/*`, `e2e/_helpers.ts`, `useStore.ts` and `CallMenu.tsx` unchanged.
 - Who speaks outside a live call (F2).
 - The `Mute call audio` toggle's meaning. In a tab that does not play the call it still shows and changes that tab's session preference.
 - `DECISIONS.md` gains only §11's entry.
@@ -1334,8 +1591,8 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 > **Change.** BF-1027 (#1961), UI only. A Web Lock per call thread (`probos-call-speaker:<id>`) elects one open HXI to play a live call. Joining or reconnecting never steals. Start call, a send into the live call, or "Play here instead" steals. Close or crash hands the call over. A tab that does not play the call claims each message but does not speak it, reveals group replies as text, keeps no open mic for the call, and shows "This call is playing in another tab." with "Play here instead". Without `navigator.locks` everything behaves as before. Contract: `prompts/bf-1027-one-call-speaker.md`.
 >
 > **Properties.**
-> 1. Production lines change only in `callSpeaker.ts`, `useCallSpeaker.ts`, `store/callLiveChannel.ts` (new, importless), `store/callLiveSync.ts` (new), `ProfileChatTab.tsx` (E1 to E15), `GroupChatHeader.tsx` (G1), `threadApi.ts` (T1), `voice.ts` (V1), `main.tsx` (Z1) and `test/setup.ts`. No file under `src/` (Python), `tests/` or `desktop/` changes.
-> 2. With no `navigator.locks`, every speech, mic and render decision equals the base's, and no `Call audio status` region renders.
+> 1. Production lines change only in `callSpeaker.ts`, `useCallSpeaker.ts`, `store/callLiveChannel.ts` (new, importless), `store/callLiveSync.ts` (new), `store/callLiveFence.ts` (new, importless), `ProfileChatTab.tsx` (E1 to E16), `GroupChatHeader.tsx` (G1), `threadApi.ts` (T1), `voice.ts` (V1), `main.tsx` (Z1) and `test/setup.ts`. No file under `src/` (Python), `tests/` or `desktop/` changes.
+> 2. With no `navigator.locks`, every speech, mic and render decision equals the base's, and no `Call audio status` region renders, except that a thread read that crossed this tab's own Start or End keeps that answer's flag.
 > 3. No path steals except E4, E5 and E8's control, and the group Start (G1, through `claimStartedCall`). A join or rejoin uses `ifAvailable`, then a queued request.
 > 4. In a non-playing tab every 1:1 path still claims before the check, so a later takeover speaks only messages that arrive after it.
 > 5. A request's late callback or rejection after leave or a newer request changes nothing (the ticket).
@@ -1343,11 +1600,19 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 > 7. The pins listed in §4 still match.
 > 8. The spec holds requests only through the isolation fixture map, uses two pages in one context, and exempts only the attachment media GETs.
 > 9. Each mutation `old` occurs exactly once.
-> 10. A tab open before Start learns start and end: the post comes from the server's answer, before the caller's store update. The listener runs only with Web Locks. The merge touches only `meeting_active` on a held thread. A malformed message, an unknown thread, or a value that already matches changes nothing. Vitest has no `BroadcastChannel`.
-> 11. Losing the call (role `elsewhere`) stops this surface's queued entries, and its playing utterance only if this surface owns it. A group batch stops at its next reply. Other surfaces are untouched, and `stopSpeaking` behaves as before.
+> 10. A tab open before Start learns start and end: the post comes from the server's answer, before the caller's store update. The listener runs only with Web Locks. The merge touches only `meeting_active` on a held thread. A malformed message, an unknown thread, or a value that already matches changes nothing. Vitest has no `BroadcastChannel`. A thread read that left before this tab learned a start or end cannot put the older flag back: each thread read in `threadApi.ts` takes a mark before it leaves and, on return, has only `metadata.meeting_active` replaced by what the tab learned after the mark (`store/callLiveFence.ts`: notices heard, held thread or not, and this tab's own Start/End answers, which are not fenced themselves). The census (F9): the functions whose `Promise<…>` names `AD791aChatThreadView`, `ThreadPresence` or `NotificationContextOutcome` equal F8's 10 plus `setMeetingActive`; each of the 10 takes the mark and fences (its slice contains `callLiveMark()` and `fenceCallLive(`), and `setMeetingActive`'s contains `recordCallLive(`.
+> 11. Losing the call (role `elsewhere`) stops this surface's queued entries, and its playing utterance only if this surface owns the device, including after the queue's join timeout. A group batch stops at its next reply. Other surfaces are untouched, and `stopSpeaking` behaves as before.
 > 12. A pending Start (1:1 or group) does nothing after the view moved or the mount ended.
-> 13. A call that ends elsewhere: the next Start greets again, and the camera stops.
+> 13. A Start pressed while the view's copy is not live greets; a remote end shown in this view stops the camera.
 > 14. `stopSpeakingFor` is read only in the `'elsewhere'` branch.
+> 15. Every thread-answering `threadApi` export takes `callLiveMark()` before its request and fences its answer; `setMeetingActive` records, unfenced.
+>
+> **Ask the reviewer to.**
+> - audit the record's lifetime;
+> - find any writer of a server thread to the store that bypasses `threadApi` (the §5 list);
+> - confirm the order record → publish;
+> - confirm `_activeOwner`'s three assignment sites match `_activeUtteranceId`'s;
+> - check the Start rule against the `ad1062` pins and `CallMenu.tsx:86`.
 >
 > **Tags.** Severity (Critical/High/Medium/Low), reach (ordinary or injected-only), regression (yes/no), and size where it applies. The Builder's listed judgements are attached for your Assumptions check.
 >
@@ -1364,18 +1629,18 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 1. **This prompt:** append `## Build notes` with the campaign of record, M2's results and any departure, with evidence.
 2. **`PROGRESS.md`:** a new top entry above BF-1010 slice 2, using the host's local date on the build day: `**BF-1027 (<date>), #1961 -- one open HXI plays a live call; the others say so and can take it, and only the playing tab keeps the call's open mic.**` Bullets:
    - Cause (§1);
-   - Change (§2; rebuild `ui/dist`, no restart). A2 text: after "speaks nothing", add: "; a tab that loses the call stops the call audio it had queued or was playing, and its group batch stops at the next reply". Append: "A tab open before the call started learns of it, and of its end, from a same-browser notice (`probos-call-live` BroadcastChannel, posted by `setMeetingActive` from the server's answer; the lock still elects). Start, 1:1 or group, takes the call only for the view that pressed it. A call ended in another tab greets again on the next Start, and the camera stops.";
-   - Tests (A2 text): "40 named cases (50 runtime tests) in five files, with a lock fake and a BroadcastChannel fake; Chromium C1 to C4; mutation 40 of 40 rows killed by their named case.";
+   - Change (§2; rebuild `ui/dist`, no restart). A2 text: after "speaks nothing", add: "; a tab that loses the call stops the call audio it had queued or was playing, and its group batch stops at the next reply". Append: "A tab open before the call started learns of it, and of its end, from a same-browser notice (`probos-call-live` BroadcastChannel, posted by `setMeetingActive` from the server's answer; the lock still elects). Start, 1:1 or group, takes the call only for the view that pressed it. A call ended in another tab greets again on the next Start, and the camera stops."; A3 text: append: "A thread read that crossed a call's start or end keeps the newer flag; a tab that loses the call stops its utterance even after the speech queue let it go; a Start greets whenever the view showed the call not live.";
+   - Tests (A3 text, replacing A2's): "53 named cases (74 runtime tests) in five files, with a lock fake and a BroadcastChannel fake; Chromium C1 to C4; mutation 52 of 52 rows killed by their named case.";
    - The Captain sees (A2 text): "With both tabs open first, he starts the call in one and hears the voice once; the other says 'This call is playing in another tab.' 'Play here instead' silences the first tab at once and moves the mic. Ending the call in either tab ends it in both.";
    - Recorded, not done (F1, F2);
    - Contract path.
 3. **`DECISIONS.md`:** directly under `## Era V — Civilization (Phases 31-36)`, above BF-1010 slice 2. ASCII:
 
    ### BF-1027 -- one open HXI plays a live call, chosen by a Web Lock per thread; a tab takes the call only on the Captain's action in it (<date>, #1961)
-   - **The rule.** While a call is live, the tabs and windows of one browser profile at one address elect one player per call thread with a Web Lock. The first to join plays it. A tab that joins or reconnects later waits, says "This call is playing in another tab." and offers "Play here instead". Starting the call, sending into it, or that control takes the call (Start only while the view that pressed it still shows the call). Closing or crashing the playing tab hands it to a waiting one. A tab that does not play the call claims each message in its speech ledger, so a takeover never replays history, and it keeps no open mic for the call; a tab that loses the call stops the call audio it had queued or was playing. Without Web Locks every tab plays as before. Starting and ending a call is told to the other tabs by a BroadcastChannel notice carrying only the thread and the server's flag, so a tab open before the call started joins the election and a call ended anywhere ends everywhere (the next Start greets again; the camera stops).
-   - **Why.** The once-only guard and the speech queue are per document by design. A lock the browser releases on close or crash needs no lease or heartbeat, and stealing only on the Captain's action keeps a stale tab from taking a call back on its own.
-   - **Not covered.** The desktop app plus a browser tab, and two addresses for one vessel (F1, a server-side player); speech outside calls (F2); a server event carrying `meeting_active` (F3); a start and an end that cross from two tabs can leave a tab's flag wrong until it reloads the thread. A reply to this tab's own send that lands after the tab has left that call's view can still be spoken here (role `none`).
-   - **Rejected.** A BroadcastChannel election (rebuilds the lock's release with a lease and a heartbeat, for contexts the Captain does not use); the most recently focused tab (audio would follow focus without intent); handing the call over on mute; the channel carries only the notice; `locks.query()` at speaking time; a document-wide stop for a lost call.
+   - **The rule.** While a call is live, the tabs and windows of one browser profile at one address elect one player per call thread with a Web Lock. The first to join plays it. A tab that joins or reconnects later waits, says "This call is playing in another tab." and offers "Play here instead". Starting the call, sending into it, or that control takes the call (Start only while the view that pressed it still shows the call). Closing or crashing the playing tab hands it to a waiting one. A tab that does not play the call claims each message in its speech ledger, so a takeover never replays history, and it keeps no open mic for the call; a tab that loses the call stops the call audio it had queued or was playing, even after the speech queue let go of it at its join timeout. Without Web Locks every tab plays as before. Starting and ending a call is told to the other tabs by a BroadcastChannel notice carrying only the thread and the server's flag, so a tab open before the call started joins the election and a call ended anywhere ends everywhere (the camera stops in the view that shows it, and a Start pressed while the view shows the call not live greets again). A thread read that left before a tab learned a start or end cannot put the older flag back: only that flag is replaced, by what the tab learned after the read left.
+   - **Why.** The once-only guard and the speech queue are per document by design. A lock the browser releases on close or crash needs no lease or heartbeat, and stealing only on the Captain's action keeps a stale tab from taking a call back on its own. The flag has no server version, so freshness is decided by when a read left, not by a time window.
+   - **Not covered.** The desktop app plus a browser tab, and two addresses for one vessel (F1, a server-side player); speech outside calls (F2); a server event carrying `meeting_active` (F3); a start and an end that cross from two tabs can leave a tab's flag wrong until it reloads the thread; a thread read that fails can fall back to the chat list's older copy until the next read. A reply to this tab's own send that lands after the tab has left that call's view can still be spoken here (role `none`).
+   - **Rejected.** A BroadcastChannel election (rebuilds the lock's release with a lease and a heartbeat, for contexts the Captain does not use); the most recently focused tab (audio would follow focus without intent); handing the call over on mute; the channel carries only the notice; `locks.query()` at speaking time; a document-wide stop for a lost call; a time window on store writes, or discarding a crossed read whole.
 4. **`docs/development/roadmap.md`:** no row (BF-1064 §11 item 4).
 5. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py` without `--online`.
 6. **One documents commit:** stage by path; never `git add -A`.
@@ -1387,7 +1652,7 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 - **Body:**
   - UI only; rebuild `ui/dist`, no vessel restart.
   - C1/C2 results with the Chromium version.
-  - Decided by the Architect: a Web Lock, not a channel; steal only on Start call, send or "Play here instead"; the mic guard here, with #1959 and #1955 inheriting it (§10.3); the notice channel (not an election); an owner-scoped stop; Start scoped to its view; group Start through the same path; a remote end handled like a local End.
+  - Decided by the Architect: a Web Lock, not a channel; steal only on Start call, send or "Play here instead"; the mic guard here, with #1959 and #1955 inheriting it (§10.3); the notice channel (not an election); an owner-scoped stop; Start scoped to its view; group Start through the same path; a remote end handled like a local End; a read fence for the call flag; the device owner kept with the device; the greeting decided at Start.
   - Review rounds and `Size findings: <n>`.
   - The broad gate's label `bf-1027`, kind `full`, and its worker count.
   - F1 and F2 to be filed.
@@ -1405,11 +1670,11 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 ## 14. Acceptance criteria
 
 1. `grep -c -F "callSpeaker().takeOver(" ui/src/components/profile/ProfileChatTab.tsx` prints 3 (E5, E8, and E12's `claimStartedCall`, which carries the call E4 made before R4).
-2. `ui/src/audio/callSpeaker.ts` has no `import` line: `grep -c "^import" ui/src/audio/callSpeaker.ts` prints 0; the same for `ui/src/store/callLiveChannel.ts`: `grep -c "^import" ui/src/store/callLiveChannel.ts` prints 0.
+2. `ui/src/audio/callSpeaker.ts` has no `import` line: `grep -c "^import" ui/src/audio/callSpeaker.ts` prints 0; the same for `ui/src/store/callLiveChannel.ts`: `grep -c "^import" ui/src/store/callLiveChannel.ts` prints 0; the same for `ui/src/store/callLiveFence.ts`: `grep -c "^import" ui/src/store/callLiveFence.ts` prints 0.
 3. Each §6 `old` prints 1 with `grep -c -F` in its file.
-4. `git diff --name-only origin/main...HEAD` lists exactly **25 files**. That is M1's 7, plus `callLiveChannel.ts`, `callLiveSync.ts`, `fakeBroadcastChannel.ts`, the three new test files, `threadApi.ts`, `main.tsx`, `GroupChatHeader.tsx` and `voice.ts`, plus M2's 3, plus the 5 documents.
-5. All M1 and M2 commands exit 0; the M1 baseline count rises by exactly 23; + 50 tests over the R4 baseline.
-6. The campaign of record shows 40 of 40 rows killed by their named case.
+4. `git diff --name-only origin/main...HEAD` lists exactly **26 files**. That is M1's 7, plus `callLiveChannel.ts`, `callLiveFence.ts`, `callLiveSync.ts`, `fakeBroadcastChannel.ts`, the three new test files, `threadApi.ts`, `main.tsx`, `GroupChatHeader.tsx` and `voice.ts`, plus M2's 3, plus the 5 documents.
+5. All M1 and M2 commands exit 0; the M1 baseline count rises by exactly 23; + 74 tests over the R4 baseline. The full Vitest run is expected at 220 files and 2831 tests; report the measured count.
+6. The campaign of record shows 52 of 52 rows killed by their named case.
 7. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1027 -- " DECISIONS.md` prints 1.
 8. The broad gate is green with a receipt: `scripts/run_test_gate.py --label bf-1027 --receipt logs/gates/bf-1027.receipt.json`.
 9. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -1447,6 +1712,9 @@ If a browser spec cannot boot in this work tree (BF-1010's note: `ui/node_module
 8. Crossed start/end notices.
 9. A remote end stops the camera even when the Perception panel started it, as a local End does.
 10. A greeting that lands before the steal is granted finds the tab `claiming`; the old player speaks it.
+11. The `ChatsPanel.tsx:375` fallback after a failed GET.
+12. A read in flight across two changes, the second from outside this browser, shows the first until the next read (F1/F3).
+13. The guard is now inert unless Start is pressed while the view shows the call live.
 
 ## 16. Verified Against Codebase (2026-12-15, `b3b611819`; `origin/main` `600cb2746`)
 
@@ -1531,6 +1799,20 @@ CLAIM ProfileChatTab-reaching camera mocks define stopCameraStream   RUN Grep vi
 CLAIM no scanner pins E10-E15 lines but audioControl:1064   RUN Grep over the 7 ?raw scanners  FOUND :1064 only  HOLDS (E11 above toggleOutputAudio)
 ```
 
+### Verified (A3, 2026-12-15, at `24d4342a5`)
+
+- `useStore.ts:2407-2410` setChatThread and `:2560-2564` hydrateChatThreads;
+- `threadApi.ts:43-53, 95-115, 117-140, 517-654, 672-709`;
+- `voice.ts:240, 264, 447-470, 539-603, 619-628, 635-664, 1223-1266`;
+- `ProfileChatTab.tsx:1007-1013, 1235-1335`;
+- `CallMenu.tsx:86-108`;
+- `liveReadFence.ts:1-85`;
+- `threads/__init__.py:472-511` (no version field);
+- the setChatThread writer grep in §5;
+- `threadTranscript.test.tsx:32,541` (the `threadApi ?raw` pin is emoji-only);
+- `ad1062.test.tsx:185,190,191`;
+- the draft's SEARCH anchors (`architect-bf1022-1025-draft.out.txt:158-954`): none is in the lines touched here.
+
 ### Builder verify-first steps (run on the actual base; report any difference before editing)
 
 1. `git log -1 --format=%H origin/main`, then the §12 BF-1010 check.
@@ -1544,7 +1826,7 @@ CLAIM no scanner pins E10-E15 lines but audioControl:1064   RUN Grep over the 7 
 
 **Amendment A1 (found by M1's run; decided by the Architect, read-only call, session `0f84dfe8-1b41-4d3a-a721-959a24700264`).** Section 3.4 E7 first put `callPlaysElsewhere` between `callAudioEnabled` and `voiceProfile` in the call-mic effect's dependencies. `ProfileChatTab.voicewave.test.tsx:72-74` source-scans `ProfileChatTab.tsx` for `[agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey[^\]]*]` (open after `ttsKey`, closed before it), so the existing test went red; the contract's pin list named `voicewave :40/:45/:81` but not this pin. The Builder built E7 as written, left the red test alone and returned it. The Architect confirmed the remedy: the new dependency goes after `ttsKey` (React does not care about the order). One line of production code, one line of section 3.4, one bullet of section 4 and the pin line of section 16 changed (commit `1d8b2d4fb`); a second Builder run changed the line in `ProfileChatTab.tsx`. A search of `ui` for `ProfileChatTab(\.tsx)?\?raw` found exactly seven source scanners (`voice.balancedEnd`, `a2ui`, `ad1062`, `ad1075`, `audioControl`, `threadTranscript`, `voicewave`); all seven are inside M1's Vitest command, and no other test or spec names the dependency array.
 
-**Readings the Builder took where the prompt was silent** (the reviewer's Assumptions check): the bf718 harness was trimmed of unused helpers (`seed` still sets `TTS_KEY` to `'0'`); U1 also asserts the in-flight role is `none` before the first grant; U5 calls the first `leave` twice, to check it is idempotent; U6 asserts `'locks' in window.navigator` is false before the plain read; M2's "no other tab" part is a second mount after `cleanup()` and `otherTab.releaseAll()`; M3's focus assertion relies on jsdom clearing `document.activeElement` when the focused element is removed; M4's order check allows the tab's transient first arm and asserts `disarmConversationMode` was called first; M5 builds its own Start-call harness from bf718 (`ProfileChatTab.ad1062.test.tsx` has none, only a mirror and `?raw` checks), pressing `call-start` then `call-audio`, with a `PATCH /api/threads/<id>` branch added to the fetch mock, and holds the greeting POST until the grant lands, so it covers the grant-before-response order. Production does not await the grant (`ProfileChatTab.tsx:1280` starts the greeting at once); that order holds in practice, because a steal is granted at once and the greeting waits for the model, but the code does not guarantee it (corrected in review round 1, finding 5); M7 uses the bf718 harness with `useMeetingVoice` mocked rather than the groupReplyIdentity fixture, with fake timers installed only after the waits (RTL's `waitFor` hangs on faked `setTimeout`); M8 sits in its own `describe` with no fake installed, and the lock hooks sit in the other `describe`, which also calls `cleanup()` before `otherTab.releaseAll()` to avoid act warnings. Departures from the prompt: none.
+**Readings the Builder took where the prompt was silent** (the reviewer's Assumptions check): the bf718 harness was trimmed of unused helpers (`seed` still sets `TTS_KEY` to `'0'`); U1 also asserts the in-flight role is `none` before the first grant; U5 calls the first `leave` twice, to check it is idempotent; U6 asserts `'locks' in window.navigator` is false before the plain read; M2's "no other tab" part is a second mount after `cleanup()` and `otherTab.releaseAll()`; M3's focus assertion relies on jsdom clearing `document.activeElement` when the focused element is removed; M4's order check allows the tab's transient first arm and compares the settled last calls (`invocationCallOrder`): while the other tab plays, `disarmConversationMode`'s last call comes after `armConversationMode`'s; after the takeover, `armConversationMode`'s comes after `disarmConversationMode`'s (corrected in review round 2, finding N5); M5 builds its own Start-call harness from bf718 (`ProfileChatTab.ad1062.test.tsx` has none, only a mirror and `?raw` checks), pressing `call-start` then `call-audio`, with a `PATCH /api/threads/<id>` branch added to the fetch mock, and holds the greeting POST until the grant lands, so it covers the grant-before-response order. Production does not await the grant (`ProfileChatTab.tsx:1280` starts the greeting at once); that order holds in practice, because a steal is granted at once and the greeting waits for the model, but the code does not guarantee it (corrected in review round 1, finding 5); M7 uses the bf718 harness with `useMeetingVoice` mocked rather than the groupReplyIdentity fixture, with fake timers installed only after the waits (RTL's `waitFor` hangs on faked `setTimeout`); M8 sits in its own `describe` with no fake installed, and the lock hooks sit in the other `describe`, which also calls `cleanup()` before `otherTab.releaseAll()` to avoid act warnings. Departures from the prompt: none.
 
 **M2 (2026-12-15), commit `722727ae3` (tree `4ca84af2bd18032396ce37ebb0052933bb3b6c95`).** The spec `ui/e2e/bf1027-one-call-speaker.spec.ts` (482 lines, sha256 `ab36c56b4fbb7f3bbb98f28458d8073650fc4318cd7439dc979992361c5b5c81`) and the two configs (port 5229, an empty proxy) are copies of the bf1010s2 harness with section 7's changes: two pages from one `context.newPage()` pair (created before the isolation is installed, because its init scripts read `localStorage`, which a blank page denies), the isolation's fixture map only (no `page.route`; the warm-up hook's scratch context is the one copied from bf1010s2), `afterEach` accepting only `^GET /api/chat/attachments/[0-9a-f]{64}$` in `deniedHttp`, and a 1500 ms settle before "exactly one" is read. The first run passed both bodies but `afterEach` failed on four denied `GET /api/lessons/status` reads (a harness failure, not counted); the fixture was added from bf1064. Then three runs in a row passed (the Builder's runs 2 to 4, 18 to 21 s) and the orchestrator's rerun passed (2 passed in 18.2 s). **Chromium 148.0.7778.96.** C1: the lock query after R1 read `held 1, pending 1`; R1 was synthesized once, by A; after A closed, B had no button and an empty status within 5 s (the query read `held 1, pending 0`); R2 was synthesized once, by B; B never spoke R1. C2: B's event socket dropped and returned under a new stream generation (the third snapshot) and B still waited; R3 was synthesized once, by A, and B never spoke it; focusing "Play here instead" and pressing Enter removed the button, focus landed on `Mute call audio` and was still there after a double animation frame, B's status was empty and A showed the notice and the button; the button's `aria-busy` log read `[null, "true"]`; R4 was synthesized once, by B. Report-only values: in C1's sample, taken before the handoff, A (which had spoken) recorded `serviceWorker.register`, `HTMLMediaElement.play` and `speechSynthesis.speak`, and B recorded `serviceWorker.register` alone; in C2 both pages had spoken (A R3, B R4), so both recorded all three (`check-bf1027-c1.log:47,49`; corrected in review round 1, finding 5); two denied media requests per case, both the allowed attachment read; no TTS POST matched no pushed message. Negative controls (spec only, each reverted and the file's hash compared): asserting A's R1 count is 2 failed C1's hard sample (`Expected length: 2, Received length: 1`) and left C2 green; asserting the focus label `Unmute call audio` failed C2's (`Received "Mute call audio"`) and left C1 green. No production repair was needed. One tooling note: the capped runner's config allow-list did not name `playwright.bf1027.config.ts`, so the Builder's first run was refused; the orchestrator added it (a tool outside the repository) and the Builder continued.
 
