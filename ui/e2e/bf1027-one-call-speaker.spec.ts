@@ -47,6 +47,10 @@ const R1 = 'First reply from Ezri about the survey.';
 const R2 = 'Second reply from Ezri about the survey.';
 const R3 = 'Third reply from Ezri about the survey.';
 const R4 = 'Fourth reply from Ezri about the survey.';
+const R5 = 'Fifth reply from Ezri about the survey.';
+const R6 = 'Sixth reply from Ezri about the survey.';
+const R7 = 'Seventh reply from Ezri about the survey.';
+const GREETING = 'Welcome aboard, Captain, the survey is ready.';
 
 // How long a would-be second POST gets to arrive before "exactly one" is read: the synthesis is one request and answer against a fixture.
 const SETTLE_MS = 1500;
@@ -155,6 +159,8 @@ interface ThreadMessageDto {
   id: string; thread_id: string; author_id: string; role: 'agent'; body: string; created_at: number; metadata: Record<string, unknown>;
 }
 interface Post { page: 'A' | 'B' | '?'; text: string }
+interface PatchRecord { page: 'A' | 'B' | '?'; live: boolean }
+interface ChatRecord { page: 'A' | 'B' | '?'; body: Record<string, unknown> }
 interface EventSocket { socket: WebSocketRoute; index: number; generation: string; sequence: number; open: boolean }
 
 // What the fixtures answer and what the test records, reset by beforeEach: the thread's transcript, the TTS POSTs with the page that made
@@ -165,16 +171,48 @@ let pushed: string[];
 let eventSockets: EventSocket[];
 let pageA: Page;
 let pageB: Page;
+// Whether the thread's call is live on the server: the thread fixture reads it and the PATCH fixture writes it (reset to live by beforeEach).
+let threadLive: boolean;
+// The Start/End PATCHes and the greeting POSTs, each with the page that made it; the time each text's first TTS POST arrived (ms).
+let patches: PatchRecord[];
+let chats: ChatRecord[];
+let postAt: Record<string, number>;
+// The write requests a case may make beyond the synthesis (empty unless the case adds them: C3 alone does).
+let allowedWrites: Set<string>;
+
+const pageOf = (request: Request): 'A' | 'B' | '?' => {
+  const from = request.frame().page();
+  return from === pageA ? 'A' : from === pageB ? 'B' : '?';
+};
 
 // The synthesis POST: recorded with the page that made it, answered with a 64-hex attachment id (the audio itself is a denied media read).
 const synthesisAnswer = (request: Request): unknown => {
   const { text } = request.postDataJSON() as { text: string };
-  const from = request.frame().page();
-  posts.push({ page: from === pageA ? 'A' : from === pageB ? 'B' : '?', text });
+  posts.push({ page: pageOf(request), text });
+  postAt[text] ??= Date.now();
   return { backend: 'kokoro', audio_attachment_id: AUDIO_ID, visemes_deferred: false, visemes: [] };
 };
 
 const SYNTHESIS = 'POST /api/avatars/tts';
+const PATCH_THREAD = `PATCH /api/threads/${THREAD}`;
+const CHAT_POST = `POST /api/agent/${EZRI.id}/chat`;
+
+// The thread as the server holds it now: its call is live while `threadLive` says so.
+const threadNow = (): unknown => ({ ...dmThread, metadata: threadLive ? { meeting_active: true } : {} });
+
+// Start or End call: the server records the flag and answers the thread.
+const patchAnswer = (request: Request): unknown => {
+  const { meeting_active: live } = request.postDataJSON() as { meeting_active: boolean };
+  threadLive = live;
+  patches.push({ page: pageOf(request), live });
+  return threadNow();
+};
+
+// The call greeting: recorded, answered with GREETING.
+const chatAnswer = (request: Request): unknown => {
+  chats.push({ page: pageOf(request), body: request.postDataJSON() as Record<string, unknown> });
+  return { response: GREETING };
+};
 
 // Exact keys only: the reads the app and the 1:1 chat make when a test opens Ezri's thread (first-load entries of bf1064-pending-focus.spec.ts
 // and bf1010s2-fault-close-focus.spec.ts; a read without a fixture is denied and fails the test) and this spec's own: the speech backend's
@@ -190,7 +228,7 @@ function fixtures(): Map<string, (request: Request) => unknown> {
     ['GET /api/capability-requests/actionable', answer({ view: 'actionable', requests: [] })],
     ['GET /api/skill-requests?status=pending', answer({ requests: [] })],
     [`GET /api/threads/${THREAD}/messages?limit=200`, () => ({ thread_id: THREAD, messages: transcript })],
-    [`GET /api/threads/${THREAD}`, answer(dmThread)],
+    [`GET /api/threads/${THREAD}`, threadNow],
     [`GET /api/artifacts/thread/${THREAD}?limit=1001`, answer({ thread_id: THREAD, artifacts: [] })],
     ['GET /api/wardroom/dms', answer([])],
     ['GET /api/threads?include_archived=false&limit=100', answer({ threads: [] })],
@@ -205,6 +243,8 @@ function fixtures(): Map<string, (request: Request) => unknown> {
     ['GET /api/config', answer(configSnapshot)],
     ['GET /api/avatars/tts/status', answer({ enabled: true, backend: 'kokoro', sentence_pipelining_enabled: false })],
     [SYNTHESIS, synthesisAnswer],
+    [PATCH_THREAD, patchAnswer],
+    [CHAT_POST, chatAnswer],
   ]);
 }
 
@@ -235,6 +275,11 @@ test.beforeEach(async ({ context, baseURL }) => {
   posts = [];
   pushed = [];
   eventSockets = [];
+  threadLive = true;
+  patches = [];
+  chats = [];
+  postAt = {};
+  allowedWrites = new Set();
   pageA = await context.newPage();
   pageB = await context.newPage();
   isolation = await installIssue1369Isolation(context, {
@@ -272,8 +317,8 @@ test.afterEach(async ({}, testInfo) => {
   // A check over an empty record proves nothing: the journey reached the fixtured server before the record is read.
   expect(delivered, `the journey reached the fixtured server at ${SYNTHESIS}`).toContain(SYNTHESIS);
   expect(
-    [...delivered, ...denied].filter(key => WRITE_REQUEST.test(key) && key !== SYNTHESIS),
-    'no write request other than a synthesis was delivered or denied',
+    [...delivered, ...denied].filter(key => WRITE_REQUEST.test(key) && key !== SYNTHESIS && !allowedWrites.has(key)),
+    'no write request other than a synthesis (and the ones the case allows) was delivered or denied',
   ).toEqual([]);
 });
 
@@ -304,6 +349,21 @@ async function openCall(page: Page): Promise<void> {
     state.openAgentProfile(agent);
   }, { thread: dmThread, agent: EZRI.id });
   await expect(notice(page), 'the call surface shows its status region').toBeAttached();
+}
+
+// Ezri's 1:1 as the server holds it now (C3: its call is not live), opened the same way. A view whose call is not live renders no
+// `Call audio status` region, so this waits for the chat itself: the composer and the call control.
+async function openChat(page: Page): Promise<void> {
+  await openApp(page);
+  expect(await page.evaluate(() => 'locks' in navigator), 'Web Locks exist on this page: the harness can run').toBe(true);
+  await page.evaluate(({ thread, agent }) => {
+    const state = (window as unknown as AppWindow).__store.getState();
+    state.setChatThread(thread);
+    state.setThreadForAgent(agent, thread.id);
+    state.openAgentProfile(agent);
+  }, { thread: threadNow(), agent: EZRI.id });
+  await expect(page.getByPlaceholder('Message...'), 'the chat composer shows').toBeVisible();
+  await expect(page.getByTestId('call-start'), 'the call control offers Start call').toBeVisible();
 }
 
 // A holds the call and B waits in line, in the order the cases need: B opens only after A holds the lock, so B's first request finds it taken.
@@ -479,4 +539,77 @@ test('C2 a stale tab reconnects and the Captain takes the call: Play here instea
     landing, resample, ariaBusyDuringClaim: busy, lockedAfterClaim: await lockState(pageB),
   });
   await reportOnly(testInfo, 'aria-busy of Play here instead during the claim', JSON.stringify(busy));
+});
+
+test('C3 a tab open before the call starts learns it: the other tab waits, shows the notice, and speaks nothing; ending it clears both', async ({ browser }, testInfo) => {
+  test.setTimeout(150_000);
+  threadLive = false;
+  allowedWrites.add(PATCH_THREAD);
+  allowedWrites.add(CHAT_POST);
+  await openChat(pageA);
+  await openChat(pageB);
+  await expect(notice(pageA), 'a view whose call is not live has no status region (A)').toHaveCount(0);
+  await expect(notice(pageB), 'a view whose call is not live has no status region (B)').toHaveCount(0);
+  expect(await lockState(pageA), 'nothing holds or waits for the call lock before the call starts').toEqual({ held: 0, pending: 0 });
+
+  const pressed = Date.now();
+  await pageA.getByTestId('call-start').click();
+  await pageA.getByTestId('call-audio').click();
+  await expect.poll(() => patches.length, { message: 'Start call made one PATCH' }).toBe(1);
+  expect(patches, 'the PATCH is A\'s, and it starts the call').toEqual([{ page: 'A', live: true }]);
+  await expect(notice(pageA), 'A plays: its status is present and empty').toHaveText('');
+  await expect(notice(pageB), 'within 5 s of the press, B says the call plays in another tab').toHaveText(NOTICE, { timeout: HANDOFF_WITHIN_MS });
+  await expect(playHere(pageB), 'within 5 s of the press, B offers to take the call').toBeVisible({ timeout: HANDOFF_WITHIN_MS });
+  const sawNoticeAfterMs = Date.now() - pressed;
+  await expect.poll(() => lockState(pageA), { message: 'A holds the call lock and B waits for it' }).toEqual({ held: 1, pending: 1 });
+
+  await expect.poll(() => chats.length, { message: 'Start call made one greeting request' }).toBe(1);
+  expect(chats[0].page, 'the greeting request is A\'s').toBe('A');
+  expect(chats[0].body, 'the greeting request is the system trigger').toMatchObject({ system_trigger: true });
+  const greeting = push(GREETING);
+  await reachedAndSettled(greeting, pageA, pageB);
+  expect(postsOf(GREETING), 'the greeting is synthesized once, by A').toEqual([{ page: 'A', text: GREETING }]);
+  const blocked = await blockedOn(pageA, pageB);
+
+  await pageB.getByTestId('call-end').click();
+  await expect.poll(() => patches.length, { message: 'End call made a second PATCH' }).toBe(2);
+  expect(patches[1], 'the second PATCH is B\'s, and it ends the call').toEqual({ page: 'B', live: false });
+  await expect(notice(pageA), 'within 5 s of the end, A has no status region').toHaveCount(0, { timeout: HANDOFF_WITHIN_MS });
+  await expect(notice(pageB), 'within 5 s of the end, B has no status region').toHaveCount(0, { timeout: HANDOFF_WITHIN_MS });
+  await expect(pageA.getByTestId('call-start'), 'within 5 s of the end, A offers Start call').toBeVisible({ timeout: HANDOFF_WITHIN_MS });
+  await expect.poll(() => lockState(pageA), { message: 'the call lock is released' }).toEqual({ held: 0, pending: 0 });
+  await publish(testInfo, browser, 'C3', blocked, { patches, chats, sawNoticeAfterMs });
+  await reportOnly(testInfo, 'ms from the press on A to B showing the notice', String(sawNoticeAfterMs));
+});
+
+test('C4 losing the call silences what was admitted: a reply queued behind a playing one is dropped when the call moves', async ({ browser }, testInfo) => {
+  test.setTimeout(150_000);
+  await openPair();
+
+  const fifth = push(R5);
+  await reachedAndSettled(fifth, pageA, pageB);
+  expect(postsOf(R5), 'R5 is synthesized once, by A').toEqual([{ page: 'A', text: R5 }]);
+  const t0 = postAt[R5];
+  expect(t0, 'the time of the R5 synthesis is known').toBeGreaterThan(0);
+
+  const sixth = push(R6);
+  await reachedAndSettled(sixth, pageA, pageB);
+  expect(postsOf(R6), 'R6 waits behind R5 on A and is not synthesized yet').toEqual([]);
+
+  await playHere(pageB).click();
+  await expect(notice(pageA), 'within 5 s, A says the call plays in another tab').toHaveText(NOTICE, { timeout: HANDOFF_WITHIN_MS });
+  await expect(playHere(pageA), 'within 5 s, A offers to take it back').toBeVisible({ timeout: HANDOFF_WITHIN_MS });
+  await expect(notice(pageB), 'within 5 s, B plays: its status is empty').toHaveText('', { timeout: HANDOFF_WITHIN_MS });
+
+  // R5's join timer on A is 45 s: a queued R6 that survived the loss is dispatched when it ends.
+  await pageB.waitForTimeout(Math.max(0, t0 + 50_000 - Date.now()));
+  const sixthPosts = postsOf(R6);
+  const r6Seconds = postAt[R6] === undefined ? 'never' : String((postAt[R6] - t0) / 1000);
+  await reportOnly(testInfo, 'seconds from the R5 POST to the R6 POST', r6Seconds);
+  expect(sixthPosts, `A lost the call, so it never synthesizes R6 (R6 arrived ${r6Seconds} s after R5)`).toEqual([]);
+
+  const seventh = push(R7);
+  await reachedAndSettled(seventh, pageA, pageB);
+  expect(postsOf(R7), 'R7 is synthesized once, by B').toEqual([{ page: 'B', text: R7 }]);
+  await publish(testInfo, browser, 'C4', await blockedOn(pageA, pageB), { r6Seconds, lockedAfterClaim: await lockState(pageB) });
 });

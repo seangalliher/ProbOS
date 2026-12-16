@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => {
     armConversationMode: vi.fn(() => () => {}),
     disarmConversationMode: vi.fn(),
     markAgentReplyComplete: vi.fn(),
+    stopSpeakingFor: vi.fn(),
     speakMeetingReplies: vi.fn(),
     startCameraStream: vi.fn(async () => undefined),
     stopCameraStream: vi.fn(async () => undefined),
@@ -29,6 +30,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('../../../audio/voice', () => ({
   flushSpeechQueue: vi.fn(),
+  stopSpeakingFor: mocks.stopSpeakingFor,
   getServerVoiceCatalogue: vi.fn(async () => null),
   speakResponse: mocks.speakResponse,
   stripMarkdownForSpeech: (text: string) => text,
@@ -76,6 +78,7 @@ import type { Agent } from '../../../store/types';
 const AGENT_ID = 'bf1027-host';
 const PEER_ID = 'bf1027-peer';
 const THREAD_ID = 'bf1027-thread';
+const OTHER_THREAD_ID = 'bf1027-other-thread';
 const TTS_KEY = `hxi_chat_tts_${AGENT_ID}`;
 const MIC_KEY = `hxi_chat_mic_mode_${AGENT_ID}`;
 
@@ -85,6 +88,9 @@ let serverMessages: Array<Record<string, unknown>>;
 let chatReply: Record<string, unknown>;
 /** Set to hold the chat POST open, so the server's WebSocket append can be made to land FIRST. */
 let releaseChat: (() => void) | null;
+/** Set to hold the Start-call `PATCH /api/threads/<id>` open until the test releases it. */
+let holdPatch: boolean;
+let releasePatch: (() => void) | null;
 let groupReplies: Array<{ agent_id: string; callsign: string; text: string }>;
 
 /** ``repairThreadMessages`` reads ``text()``, not ``json()``, and validates an EXACT DTO key set. */
@@ -142,10 +148,17 @@ function installNetwork(): void {
       return Promise.resolve(response({ thread_id: THREAD_ID, messages: serverMessages }));
     }
     if (/^\/api\/threads\/[^/?]+$/.test(url) && method === 'PATCH') {
-      const current = useStore.getState().chatThreads.get(THREAD_ID);
-      return Promise.resolve(response({
-        ...current, metadata: { ...(current?.metadata ?? {}), meeting_active: true },
-      }));
+      const patchedId = url.slice('/api/threads/'.length);
+      const answer = (): Response => {
+        const current = useStore.getState().chatThreads.get(patchedId);
+        return response({
+          ...current, metadata: { ...(current?.metadata ?? {}), meeting_active: true },
+        });
+      };
+      if (!holdPatch) return Promise.resolve(answer());
+      return new Promise<Response>((resolve) => {
+        releasePatch = () => resolve(answer());
+      });
     }
     if (/^\/api\/threads\/[^/?]+\/messages$/.test(url) && method === 'POST') {
       return Promise.resolve(response({
@@ -253,6 +266,8 @@ beforeEach(() => {
   localStorage.clear();
   serverMessages = [];
   releaseChat = null;
+  holdPatch = false;
+  releasePatch = null;
   groupReplies = [];
   chatReply = { response: 'Typed response.', thread_id: THREAD_ID };
   installNetwork();
@@ -452,6 +467,144 @@ describe('BF-1027 -- one open HXI plays a live call', () => {
       .filter((message) => message.role === 'agent')
       .map((message) => message.text);
     expect(revealed).toEqual(['First reply.', 'Second reply.']);
+  });
+
+  // Kills P-R10 (a tab that loses the call keeping the call audio it had admitted): the owner is the one this
+  // view passed to `speakResponse` for X, and it must be the one stopped, with the reason, once.
+  it('a tab that loses the call stops the call audio it had admitted', async () => {
+    seed({ meetingActive: true });
+    await mount();
+    await waitFor(() => { expect(callSpeaker().role(THREAD_ID)).toBe('speaker'); });
+
+    await serverPushes('X: said while this tab plays');
+    await waitFor(() => { expect(spokenTexts()).toEqual(['X: said while this tab plays']); });
+    const owner = String(mocks.speakResponse.mock.calls[0][5]);
+    expect(owner).not.toBe('');
+    expect(mocks.stopSpeakingFor).not.toHaveBeenCalled();
+
+    await act(async () => {
+      otherTab.join(THREAD_ID);
+      await settle();
+      otherTab.takeOver(THREAD_ID);
+      await settle();
+    });
+    expect(callSpeaker().role(THREAD_ID)).toBe('elsewhere');
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+
+    expect(mocks.stopSpeakingFor).toHaveBeenCalledTimes(1);
+    expect(mocks.stopSpeakingFor).toHaveBeenCalledWith(owner, 'call-played-elsewhere');
+  });
+
+  // Kills P-R11 (the group batch ignoring a lost call): the batch's `shouldContinue` is true while this tab plays
+  // the call and false once another tab has taken it.
+  it('a live group batch stops at the next reply when another tab takes the call', async () => {
+    seed({ meetingActive: true, participants: ['captain', AGENT_ID, PEER_ID] });
+    groupReplies = [
+      { agent_id: AGENT_ID, callsign: 'Host', text: 'First reply.' },
+      { agent_id: PEER_ID, callsign: 'Peer', text: 'Second reply.' },
+    ];
+    await mount();
+    await waitFor(() => { expect(callSpeaker().role(THREAD_ID)).toBe('speaker'); });
+
+    act(() => { sendTyped('Crew report'); });
+    await waitFor(() => { expect(mocks.speakMeetingReplies).toHaveBeenCalledTimes(1); });
+    const hooks = mocks.speakMeetingReplies.mock.calls[0][1] as { shouldContinue: () => boolean };
+    expect(hooks.shouldContinue()).toBe(true);
+
+    await act(async () => {
+      otherTab.join(THREAD_ID);
+      await settle();
+      otherTab.takeOver(THREAD_ID);
+      await settle();
+    });
+    expect(callSpeaker().role(THREAD_ID)).toBe('elsewhere');
+
+    expect(hooks.shouldContinue()).toBe(false);
+  });
+
+  // Kills P-R13 (a Start pressed for one view taking the call after the view moved to another thread). The other
+  // tab plays T1; the Start's answer arrives while this view shows T2.
+  it('a Start still pending when the view moves to another thread does not take the call later', async () => {
+    seed({ meetingActive: false });
+    useStore.setState({
+      chatThreads: new Map([
+        [THREAD_ID, mkThread(THREAD_ID, ['captain', AGENT_ID])],
+        [OTHER_THREAD_ID, mkThread(OTHER_THREAD_ID, ['captain', AGENT_ID])],
+      ]),
+    });
+    holdPatch = true;
+    otherTab.join(THREAD_ID);
+    await settle();
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+    const view = await mount();
+
+    await act(async () => { fireEvent.click(screen.getByTestId('call-start')); });
+    await act(async () => { fireEvent.click(screen.getByTestId('call-audio')); await Promise.resolve(); });
+    await waitFor(() => { expect(releasePatch).not.toBeNull(); });
+
+    await act(async () => {
+      view.rerender(<ProfileChatTab agentId={AGENT_ID} threadId={OTHER_THREAD_ID} />);
+      await settle();
+    });
+    await act(async () => { releasePatch?.(); await settle(); });
+    await waitFor(() => {
+      expect(useStore.getState().chatThreads.get(THREAD_ID)?.metadata?.meeting_active).toBe(true);
+    });
+
+    await act(async () => {
+      view.rerender(<ProfileChatTab agentId={AGENT_ID} threadId={THREAD_ID} />);
+      await settle();
+      await settle();
+    });
+    expect(callSpeaker().role(THREAD_ID)).toBe('elsewhere');
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+  });
+
+  // Kills P-R12 (a Start pressed in a mount that has since ended taking the call from the newer mount).
+  it('a Start pressed in a view that has since unmounted does not take the call from a newer view', async () => {
+    seed({ meetingActive: false });
+    holdPatch = true;
+    otherTab.join(THREAD_ID);
+    await settle();
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+    const first = await mount();
+
+    await act(async () => { fireEvent.click(screen.getByTestId('call-start')); });
+    await act(async () => { fireEvent.click(screen.getByTestId('call-audio')); await Promise.resolve(); });
+    await waitFor(() => { expect(releasePatch).not.toBeNull(); });
+
+    first.unmount();
+    act(() => {
+      useStore.getState().setChatThread(mkThread(THREAD_ID, ['captain', AGENT_ID], true));
+    });
+    await mount();
+    await waitUntilPlayingElsewhere();
+    expect(callSpeaker().role(THREAD_ID)).toBe('elsewhere');
+
+    await act(async () => { releasePatch?.(); await settle(); });
+    await act(async () => { await settle(); });
+
+    expect(callSpeaker().role(THREAD_ID)).toBe('elsewhere');
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+  });
+
+  // Kills P-R16 (the view not passing `onCallStarted` to the group header) and G-R1 (the header not calling it):
+  // starting a group call in this tab is the Captain choosing this tab to play it.
+  it('a group Start takes the call from another tab', async () => {
+    seed({ meetingActive: false, participants: ['captain', AGENT_ID, PEER_ID] });
+    otherTab.join(THREAD_ID);
+    await settle();
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+    await mount();
+
+    await act(async () => { fireEvent.click(screen.getByTestId('meeting-toggle')); await settle(); });
+    await waitFor(() => {
+      expect(useStore.getState().chatThreads.get(THREAD_ID)?.metadata?.meeting_active).toBe(true);
+    });
+    await act(async () => { await settle(); await settle(); });
+
+    expect(callSpeaker().role(THREAD_ID)).toBe('speaker');
+    expect(otherTab.role(THREAD_ID)).toBe('elsewhere');
   });
 });
 
