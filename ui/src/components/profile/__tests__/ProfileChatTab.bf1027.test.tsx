@@ -94,6 +94,9 @@ let releaseChat: (() => void) | null;
 /** Set to hold the Start-call `PATCH /api/threads/<id>` open until the test releases it. */
 let holdPatch: boolean;
 let releasePatch: (() => void) | null;
+/** Set to hold every `GET /api/threads/<id>` open until the test answers it (review round 3: M18 to M21). */
+let holdThreadReads: boolean;
+let heldThreadReads: Array<(answer: Response) => void>;
 let groupReplies: Array<{ agent_id: string; callsign: string; text: string }>;
 
 /** ``repairThreadMessages`` reads ``text()``, not ``json()``, and validates an EXACT DTO key set. */
@@ -162,6 +165,9 @@ function installNetwork(): void {
       return new Promise<Response>((resolve) => {
         releasePatch = () => resolve(answer());
       });
+    }
+    if (holdThreadReads && /^\/api\/threads\/[^/?]+$/.test(url) && method === 'GET') {
+      return new Promise<Response>((resolve) => { heldThreadReads.push(resolve); });
     }
     if (/^\/api\/threads\/[^/?]+\/messages$/.test(url) && method === 'POST') {
       return Promise.resolve(response({
@@ -239,6 +245,37 @@ function sendTyped(text = 'Captain message'): void {
   fireEvent.keyDown(input, { key: 'Enter' });
 }
 
+/** A cold 1:1 (review round 3): no thread in the store, no mapping, no prop. The server answers its first send
+ *  with the agent's existing default thread, THREAD_ID, titled 'Ezri', which this tab does not hold. */
+function seedWithoutThread(): void {
+  seed({});
+  useStore.setState({ activeProfileThreadId: null, threadIdByAgent: new Map(), chatThreads: new Map() });
+  chatReply = { response: 'Typed response.', thread_id: THREAD_ID, title: 'Ezri' };
+}
+
+async function mountCold(): Promise<void> {
+  await act(async () => {
+    render(<ProfileChatTab agentId={AGENT_ID} />);
+    await Promise.resolve();
+  });
+  await act(async () => { await settle(); });
+}
+
+/** What `GET /api/threads/<THREAD_ID>` answers: the thread with its call live, or a server error. */
+function threadReadAnswer(status: number): Response {
+  if (status === 200) return response({ ...mkThread(THREAD_ID, ['captain', AGENT_ID], true), title: 'Ezri' });
+  return { ok: false, status, json: () => Promise.resolve({}), text: () => Promise.resolve('{}') } as Response;
+}
+
+/** The server answers the reads this tab holds, as the network does after the effects have run. */
+async function answerThreadReads(answer: Response): Promise<void> {
+  await act(async () => {
+    heldThreadReads.splice(0).forEach((resolve) => resolve(answer));
+    await settle();
+    await settle();
+  });
+}
+
 /** About ten microtasks: enough for a grant, a `null` answer and the re-queue that follows it. */
 async function settle(): Promise<void> {
   for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
@@ -271,6 +308,8 @@ beforeEach(() => {
   releaseChat = null;
   holdPatch = false;
   releasePatch = null;
+  holdThreadReads = false;
+  heldThreadReads = [];
   groupReplies = [];
   chatReply = { response: 'Typed response.', thread_id: THREAD_ID };
   installNetwork();
@@ -725,6 +764,81 @@ describe('BF-1027 -- one open HXI plays a live call', () => {
     await act(async () => { fireEvent.click(screen.getByTestId('call-audio')); await Promise.resolve(); });
     await waitFor(() => { expect(greetingPosts()).toBe(2); });
   });
+
+  // The reply was spoken once here as a turn of the call, and this tab took the call from the other one.
+  async function expectCallTaken(): Promise<void> {
+    expect(mocks.speakResponse).toHaveBeenCalledTimes(1);
+    expect(mocks.speakResponse.mock.calls[0][4]).toBe('interactive');
+    expect(useStore.getState().chatThreads.get(THREAD_ID)?.metadata?.meeting_active).toBe(true);
+    await waitFor(() => { expect(callSpeaker().role(THREAD_ID)).toBe('speaker'); });
+    expect(otherTab.role(THREAD_ID)).toBe('elsewhere');
+  }
+
+  // Kills P-R18 (the read's answer not written) and P-R20 (no takeover recorded for the join that the live view
+  // triggers). The server answers a send that names no thread with the agent's existing default, whose call is live in
+  // another tab and unknown here. The read is held and the effects are flushed, as in a browser, before it is
+  // answered: until then no seat exists, so the reply's speech decision sees role 'none'.
+  it('a reply in a thread this tab did not hold that has a live call: the tab learns it and takes the call', async () => {
+    seedWithoutThread();
+    otherTab.join(THREAD_ID);
+    await settle();
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+    await mountCold();
+    holdThreadReads = true;
+
+    act(() => { sendTyped(); });
+    await act(async () => { await settle(); });
+    expect(heldThreadReads.length).toBeGreaterThan(0);
+    expect(callSpeaker().role(THREAD_ID)).toBe('none');
+
+    await answerThreadReads(threadReadAnswer(200));
+
+    await expectCallTaken();
+  });
+
+  // Kills P-R19 (a view built without a read not filled from what this tab heard). The notice for T arrives while T
+  // is not held, so it is only recorded; the read then fails, so only the record can make the view live.
+  it('a reply in an unheld thread whose call this tab heard of is live even when its read fails', async () => {
+    seedWithoutThread();
+    otherTab.join(THREAD_ID);
+    await settle();
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+    await mountCold();
+    await peerAnnounces(true);
+    expect(useStore.getState().chatThreads.has(THREAD_ID)).toBe(false);
+    holdThreadReads = true;
+
+    act(() => { sendTyped(); });
+    await act(async () => { await settle(); });
+    expect(heldThreadReads.length).toBeGreaterThan(0);
+    expect(callSpeaker().role(THREAD_ID)).toBe('none');
+
+    await answerThreadReads(threadReadAnswer(500));
+
+    await expectCallTaken();
+  });
+
+  // Kills P-R22 (the view installed before the read). A notice heard while the read is out would then merge into it,
+  // a seat would join and wait behind the other tab, and the takeover that follows would leave the reply unspoken.
+  it('a notice heard while an unheld thread is being read does not seat the tab before its reply is decided', async () => {
+    seedWithoutThread();
+    otherTab.join(THREAD_ID);
+    await settle();
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+    await mountCold();
+    holdThreadReads = true;
+
+    act(() => { sendTyped(); });
+    await act(async () => { await settle(); });
+    expect(heldThreadReads.length).toBeGreaterThan(0);
+    await peerAnnounces(true);
+    await act(async () => { await settle(); });
+    expect(callSpeaker().role(THREAD_ID)).toBe('none');
+
+    await answerThreadReads(threadReadAnswer(200));
+
+    await expectCallTaken();
+  });
 });
 
 describe('BF-1027 -- without Web Locks', () => {
@@ -742,5 +856,27 @@ describe('BF-1027 -- without Web Locks', () => {
     await waitFor(() => {
       expect(spokenTexts()).toEqual(['the report that landed mid-call']);
     });
+  });
+
+  // Kills P-R21 (the unheld-thread read made where there is no election). Green on the base by design: without Web
+  // Locks a reply in a thread this tab does not hold is installed and spoken at once, as before. Every thread read is
+  // held, so a reply that waited for one would not be spoken. The one read there is belongs to the progress effect,
+  // which runs once the reply makes the thread this view's, on the base too; the send adds none.
+  it('without Web Locks a reply in an unheld thread reads nothing and speaks as before', async () => {
+    expect('locks' in window.navigator).toBe(false);
+    seedWithoutThread();
+    localStorage.setItem(TTS_KEY, '1');
+    holdThreadReads = true;
+    await mountCold();
+
+    act(() => { sendTyped(); });
+    await act(async () => { await settle(); });
+
+    expect(mocks.speakResponse).toHaveBeenCalledTimes(1);
+    expect(mocks.speakResponse.mock.calls[0][4]).toBe('narration');
+    const installed = useStore.getState().chatThreads.get(THREAD_ID);
+    expect(installed?.title).toBe('Ezri');
+    expect(installed?.metadata).toBeUndefined();
+    expect(heldThreadReads).toHaveLength(1);
   });
 });

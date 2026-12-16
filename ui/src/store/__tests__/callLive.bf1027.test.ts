@@ -1,14 +1,18 @@
 /** BF-1027 (#1961, review round 1): a call started or ended in another tab reaches this tab's copy of the thread,
  *  and `setMeetingActive` tells the other tabs. The lock fake is on `navigator.locks` except in S5. Each case names
  *  the section 6 mutation row it kills (or says it kills none). Review round 2 (F1 to F9): a thread read that left
- *  before a notice cannot put the older flag back (`callLiveFence.ts`). */
+ *  before a notice cannot put the older flag back (`callLiveFence.ts`). Review round 3 (F10): the sidebar's mount
+ *  hydration writes the list after the projects answer too, and keeps a notice heard in between. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
 import { fakeLockManager } from '../../audio/__tests__/fakeLockManager';
 import {
   addParticipant, createThread, fetchNotificationContext, getOrCreateAgentThread, getThread, listThreads,
   patchThread, readThreadPresence, removeParticipant, searchThreads, setMeetingActive,
 } from '../../components/sidebar/threadApi';
 import threadApiSource from '../../components/sidebar/threadApi.ts?raw';
+import { ThreadSidebar } from '../../components/sidebar/ThreadSidebar';
 import {
   CALL_LIVE_CHANNEL_NAME, CALL_LIVE_KIND, resetCallLiveChannelForTests,
 } from '../callLiveChannel';
@@ -501,5 +505,47 @@ describe('BF-1027 (review round 2) -- every thread read in threadApi fences its 
       .map((fn) => fn.name);
     expect(unfenced).toEqual([]);
     expect(answering.find((fn) => fn.name === 'setMeetingActive')?.slice).toContain('recordCallLive(');
+  });
+});
+
+describe('BF-1027 (review round 3) -- the sidebar\'s mount hydration', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  // Kills S-R1 (the list written as `listThreads` returned it). The sidebar writes the list only after the projects
+  // answer too; a notice heard in between must survive that whole-map write. The notice comes after `listThreads` has
+  // returned, so that helper's own fence cannot be what keeps it.
+  it("the sidebar's hydration keeps a notice heard after the list answered", async () => {
+    seedThread(false);
+    const held = holdFetch();
+
+    render(createElement(ThreadSidebar, { onThreadSelected: () => undefined, activeThreadId: null }));
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toEqual([
+      '/api/threads?include_archived=false&limit=100',
+      '/api/projects?include_archived=false&limit=100',
+    ]);
+    expect(held.waiting('GET')).toBe(2);
+
+    const listed = { ...thread(false), title: 'Listed title', participants: ['captain', 'host', 'peer', 'newcomer'] };
+    await act(async () => {
+      held.release('GET', { threads: [listed] });
+      await settle();
+    });
+    expect(useStore.getState().chatThreads.get(THREAD_ID)?.title).toBe('Crew call');
+
+    act(() => { applyCallLiveNotice({ threadId: THREAD_ID, live: true }); });
+    expect(useStore.getState().chatThreads.get(THREAD_ID)?.metadata?.meeting_active).toBe(true);
+
+    await act(async () => {
+      held.release('GET', { projects: [] });
+      await settle();
+    });
+    await waitFor(() => { expect(useStore.getState().chatThreads.get(THREAD_ID)?.title).toBe('Listed title'); });
+
+    const stored = useStore.getState().chatThreads.get(THREAD_ID);
+    expect(stored?.metadata?.meeting_active).toBe(true);
+    expect(stored?.metadata).toEqual({ is_default: true, meeting_active: true });
+    expect(stored?.participants).toEqual(['captain', 'host', 'peer', 'newcomer']);
   });
 });

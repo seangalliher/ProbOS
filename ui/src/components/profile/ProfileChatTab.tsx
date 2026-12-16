@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback, useSyncExternalStore, type Re
 import { useStore, type AD791aChatThreadView } from '../../store/useStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { isProgressIdentity } from '../../store/liveToolProgress';
+import { fenceCallLive } from '../../store/callLiveFence';
 import { RESOURCE_TIMEOUT_MS } from '../../utils/resourceState';
 import { LiveToolProgress } from './LiveToolProgress';
 import {
@@ -1721,6 +1722,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     let associationOwner: typeof progressOwnerRef.current | null = null;
     let associationKey: string | null = null;
     let associationRevision = 0;
+    // BF-1027 (review round 3): only where an election exists; without Web Locks a reply speaks as before.
+    const callElectionSupported = callSpeaker().role(null) !== 'unsupported';
+    let unheldThreadId: string | null = null;
+    let unheldView: AD791aChatThreadView | null = null;
     setInput('');
     setSending(true);
     // AD-1062: the Captain spoke — invalidate any in-flight call-open greeting so
@@ -2059,6 +2064,11 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         // hydrate the local chatThreads map so the future sidebar
         // (AD-792) sees the rename without a full reload.
         const _threadView = useStore.getState().chatThreads.get(data.thread_id);
+        // BF-1027 (review round 3): the server answers a send without a thread with the agent's EXISTING default
+        // (`get_or_create_default_for_agent`), whose call may already be live in another tab. A thread this tab does
+        // not hold is read below and installed only then: held earlier, a notice heard during the read would make the
+        // view join the call and wait, and this send's takeover would then leave the reply unspoken.
+        if (_threadView === undefined && callElectionSupported) unheldThreadId = data.thread_id;
         if (typeof data?.title === 'string' && data.title.length > 0) {
           const _next = _threadView
             ? { ..._threadView, title: data.title, last_active_at: Date.now() / 1000 }
@@ -2069,8 +2079,29 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                 created_at: Date.now() / 1000,
                 last_active_at: Date.now() / 1000,
               };
-          useStore.getState().setChatThread(_next);
+          const _defer = _threadView === undefined && callElectionSupported;
+          if (_defer) unheldView = _next;
+          else useStore.getState().setChatThread(_next);
         }
+      }
+      // BF-1027 (#1961, review round 3): the reply landed in a thread this tab did not hold. Read it (bounded like the
+      // send's own thread lookup) before anything decides this reply's speech; a send into a live call is the Captain
+      // choosing this tab (E5), applied now that the call is known.
+      const unheld = unheldThreadId;
+      if (unheld !== null) {
+        const resolved = await requestProgressThread(
+          signal => getThread(unheld, signal), new AbortController().signal, 1500,
+        );
+        const held = useStore.getState().chatThreads.get(unheld);
+        // A view built without a read carries no flag; what this tab heard of the call fills it (mark 0: every record
+        // is newer). If the read fails, a copy another writer installed during it is kept as it is; an answer replaces
+        // it, and its call flag is already fenced against what this tab heard.
+        const fallback = held ?? (unheldView === null ? undefined : fenceCallLive(unheldView, 0));
+        const view = resolved ?? fallback;
+        // Before the store update, which renders the call live and runs the join that consumes it. The thread was not
+        // held, so no seat exists: the claim is recorded for that join, and the decision below sees role 'none'.
+        if (view && Boolean(view.metadata?.meeting_active)) claimStartedCall(unheld);
+        if (view && view !== held) useStore.getState().setChatThread(view);
       }
       // AD-809: the /personality slash command returns {system: true,
       // response: "Personality set to ..."}. Render as a system note
@@ -2150,7 +2181,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     } finally {
       setSending(false);
     }
-  }, [agentId, threadId, sending, seedMemories, voiceProfile, pendingAttachments, speakMeetingReplies, activeThreadId, isOutputAudioEnabledNow, isCallLiveNow, speechOwner, setInput, setPendingAttachments, setAttachError, composerOwner]);
+  }, [agentId, threadId, sending, seedMemories, voiceProfile, pendingAttachments, speakMeetingReplies, activeThreadId, isOutputAudioEnabledNow, isCallLiveNow, claimStartedCall, speechOwner, setInput, setPendingAttachments, setAttachError, composerOwner]);
 
   // AD-985: keep the send ref current so the meeting open-mic's
   // ``submitTranscript`` routes through the live group-fan-out path.

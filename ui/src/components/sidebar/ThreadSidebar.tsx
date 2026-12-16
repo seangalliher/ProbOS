@@ -16,6 +16,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useStore, type AD791aChatThreadView, type ProjectView } from '../../store/useStore';
+import { callLiveMark, fenceCallLive } from '../../store/callLiveFence';
 import {
   createThread,
   deleteThread,
@@ -575,13 +576,17 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
   useEffect(() => {
     let cancelled = false;
     void (async () => {
+      // BF-1027 (#1961, review round 3): the list is fenced when it answers, but it is written only after the
+      // projects answer too; a call notice heard in between would be erased by the whole-map write. The mark is
+      // taken in the same tick as the list's own, so fencing again here covers the wait.
+      const callMark = callLiveMark();
       // AD-793: hydrate threads + projects in parallel.
       const [threads, projectList] = await Promise.all([
         listThreads({ includeArchived: false, limit: 100 }),
         listProjects({ includeArchived: false, limit: 100 }),
       ]);
       if (cancelled) return;
-      if (threads.length > 0) hydrateChatThreads(threads);
+      if (threads.length > 0) hydrateChatThreads(threads.map((thread) => fenceCallLive(thread, callMark)));
       if (projectList.length > 0) hydrateProjects(projectList);
     })();
     return () => {
