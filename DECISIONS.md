@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1426 S1 -- a detected contradiction is recorded as the change a hook would make before any hook is applied (2026-12-16, #2074)
+- **The rule.** While `belief_revision.enabled` is on, a contradiction check writes the change each existing revision hook would make to the shadow ledger and applies nothing; no confidence, recall weight or trust value moves. A divergence names neither side as wrong, so both directions of each pair are recorded. Off builds nothing and creates no file.
+- **Why.** The hooks were built and never called (rows 4, 7 and 14a of the belief-consistency study). A heuristic penalty could lower a correct minority view, and the crew have held correct figures against a confident correction; a trial must show the effect before anything is applied. Watchman rule 5: no agent gains or loses trust for flagging a contradiction.
+- **Rejected.** An event-log category (7-day default retention and a shared 100,000-row cap would prune trial rows); a table in the admission shadow store (another owner's file); subscribing to `DivergenceDetectedEvent` (it carries no paths, so no evidence ids); a persistent connection with a writer task (writes are rare; nothing to stop at shutdown); one cumulative row per entry (the trial needs each event; rows are summed when read).
+
 ### BF-1086 -- a shared frame obeys the bindings of the fan-out that produced it (2026-12-16, #2171)
 - **The rule.** A room's shared frame (BF-617) reaches a participant only when the observer fan-out's two bindings would admit it: the uploader's agent binding (AD-742c) and the participant's source binding (AD-746; a frame of unknown source needs a binding that covers every source, BF-1085). One public rule decides both paths, so they cannot drift.
 - **Why.** "Everyone in the room sees the same camera" was written for a non-observer with an empty or stale ring, not to override a binding. A binding that one path enforces and another bypasses is not a control.
