@@ -2058,17 +2058,18 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         || (progressOwnerRef.current.key === associationKey
           && progressOwnerRef.current.revision === associationRevision);
       if (associationStillCurrent && typeof data?.thread_id === 'string' && data.thread_id.length > 0) {
-        useStore.getState().setThreadForAgent(requestAgentId, data.thread_id);
+        const _threadView = useStore.getState().chatThreads.get(data.thread_id);
+        // BF-1027 (review rounds 3 and 4): the server answers a send without a thread with the agent's EXISTING
+        // default (`get_or_create_default_for_agent`), whose call may already be live in another tab. A thread this
+        // tab does not hold is read below; until the read settles this view is not pointed at it and nothing is
+        // installed for it, so no effect of the view (the call join, the transcript load and its speech seed) acts on
+        // it early.
+        if (_threadView === undefined && callElectionSupported) unheldThreadId = data.thread_id;
+        else useStore.getState().setThreadForAgent(requestAgentId, data.thread_id);
         // AD-794: when the response carries an updated thread title
         // (first-turn auto-name fired) or any other thread fields,
         // hydrate the local chatThreads map so the future sidebar
         // (AD-792) sees the rename without a full reload.
-        const _threadView = useStore.getState().chatThreads.get(data.thread_id);
-        // BF-1027 (review round 3): the server answers a send without a thread with the agent's EXISTING default
-        // (`get_or_create_default_for_agent`), whose call may already be live in another tab. A thread this tab does
-        // not hold is read below and installed only then: held earlier, a notice heard during the read would make the
-        // view join the call and wait, and this send's takeover would then leave the reply unspoken.
-        if (_threadView === undefined && callElectionSupported) unheldThreadId = data.thread_id;
         if (typeof data?.title === 'string' && data.title.length > 0) {
           const _next = _threadView
             ? { ..._threadView, title: data.title, last_active_at: Date.now() / 1000 }
@@ -2089,6 +2090,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       // choosing this tab (E5), applied now that the call is known.
       const unheld = unheldThreadId;
       if (unheld !== null) {
+        // Taken before the wait: a navigation that moves this agent's thread during it wins over this send.
+        const mappedAtAnswer = useStore.getState().threadIdByAgent.get(requestAgentId);
         const resolved = await requestProgressThread(
           signal => getThread(unheld, signal), new AbortController().signal, 1500,
         );
@@ -2098,6 +2101,11 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         // it, and its call flag is already fenced against what this tab heard.
         const fallback = held ?? (unheldView === null ? undefined : fenceCallLive(unheldView, 0));
         const view = resolved ?? fallback;
+        // BF-1027 (review round 4): the view is pointed at the thread only now. Nothing awaits from here to this reply's
+        // speech claim below, so that claim and the takeover are taken before any effect of this view sees the thread.
+        if (useStore.getState().threadIdByAgent.get(requestAgentId) === mappedAtAnswer) {
+          useStore.getState().setThreadForAgent(requestAgentId, unheld);
+        }
         // Before the store update, which renders the call live and runs the join that consumes it. The thread was not
         // held, so no seat exists: the claim is recorded for that join, and the decision below sees role 'none'.
         if (view && Boolean(view.metadata?.meeting_active)) claimStartedCall(unheld);

@@ -89,12 +89,15 @@ const MIC_KEY = `hxi_chat_mic_mode_${AGENT_ID}`;
  *  server appended without being asked. */
 let serverMessages: Array<Record<string, unknown>>;
 let chatReply: Record<string, unknown>;
+/** Set to have the chat POST handler append its reply to `serverMessages` before it answers, as the server does
+ *  (`agents.py:3946-3963`): a transcript read after the answer then already holds the reply. */
+let persistChatReply: boolean;
 /** Set to hold the chat POST open, so the server's WebSocket append can be made to land FIRST. */
 let releaseChat: (() => void) | null;
 /** Set to hold the Start-call `PATCH /api/threads/<id>` open until the test releases it. */
 let holdPatch: boolean;
 let releasePatch: (() => void) | null;
-/** Set to hold every `GET /api/threads/<id>` open until the test answers it (review round 3: M18 to M21). */
+/** Set to hold every `GET /api/threads/<id>` open until the test answers it (review rounds 3 and 4: M18 to M24). */
 let holdThreadReads: boolean;
 let heldThreadReads: Array<(answer: Response) => void>;
 let groupReplies: Array<{ agent_id: string; callsign: string; text: string }>;
@@ -150,8 +153,13 @@ function installNetwork(): void {
         voiceProfile: { voice_name: 'test', pitch: 1, rate: 1, volume: 1 },
       }));
     }
-    if (/\/api\/threads\/[^/?]+\/messages\?limit=200$/.test(url) && method === 'GET') {
-      return Promise.resolve(response({ thread_id: THREAD_ID, messages: serverMessages }));
+    const transcriptOf = /\/api\/threads\/([^/?]+)\/messages\?limit=200$/.exec(url);
+    if (transcriptOf !== null && method === 'GET') {
+      // Only THREAD_ID has a transcript; another thread answers an empty one under its own id.
+      const requested = decodeURIComponent(transcriptOf[1]);
+      return Promise.resolve(response(requested === THREAD_ID
+        ? { thread_id: THREAD_ID, messages: serverMessages }
+        : { thread_id: requested, messages: [] }));
     }
     if (/^\/api\/threads\/[^/?]+$/.test(url) && method === 'PATCH') {
       const patchedId = url.slice('/api/threads/'.length);
@@ -175,9 +183,15 @@ function installNetwork(): void {
       }));
     }
     if (url === `/api/agent/${AGENT_ID}/chat` && method === 'POST') {
-      if (!releaseChat) return Promise.resolve(response(chatReply));
+      const answer = (): Response => {
+        if (persistChatReply) {
+          serverMessages.push(serverMsg(`persisted-${serverMessages.length}`, String(chatReply.response)));
+        }
+        return response(chatReply);
+      };
+      if (!releaseChat) return Promise.resolve(answer());
       return new Promise<Response>((resolve) => {
-        releaseChat = () => resolve(response(chatReply));
+        releaseChat = () => resolve(answer());
       });
     }
     return Promise.resolve(response({}));
@@ -246,11 +260,13 @@ function sendTyped(text = 'Captain message'): void {
 }
 
 /** A cold 1:1 (review round 3): no thread in the store, no mapping, no prop. The server answers its first send
- *  with the agent's existing default thread, THREAD_ID, titled 'Ezri', which this tab does not hold. */
+ *  with the agent's existing default thread, THREAD_ID, titled 'Ezri', which this tab does not hold. As on the
+ *  server, that thread's transcript already holds the reply when the answer is produced (review round 4). */
 function seedWithoutThread(): void {
   seed({});
   useStore.setState({ activeProfileThreadId: null, threadIdByAgent: new Map(), chatThreads: new Map() });
   chatReply = { response: 'Typed response.', thread_id: THREAD_ID, title: 'Ezri' };
+  persistChatReply = true;
 }
 
 async function mountCold(): Promise<void> {
@@ -312,6 +328,7 @@ beforeEach(() => {
   heldThreadReads = [];
   groupReplies = [];
   chatReply = { response: 'Typed response.', thread_id: THREAD_ID };
+  persistChatReply = false;
   installNetwork();
 });
 
@@ -838,6 +855,90 @@ describe('BF-1027 -- one open HXI plays a live call', () => {
     await answerThreadReads(threadReadAnswer(200));
 
     await expectCallTaken();
+  });
+
+  // Kills P-R23 (the view pointed at the thread before the read). The server has already appended the reply to the
+  // transcript it serves, as in production, so a transcript load that runs during the read seeds the speech ledger
+  // with it, the reply's own claim loses and the tab takes the call without speaking. Nothing may load that
+  // transcript until the reply is decided; once it has loaded, it must not speak the reply a second time.
+  it("a reply in an unheld thread is spoken once though the server's transcript already holds it", async () => {
+    seedWithoutThread();
+    otherTab.join(THREAD_ID);
+    await settle();
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+    await mountCold();
+    holdThreadReads = true;
+
+    act(() => { sendTyped(); });
+    await act(async () => { await settle(); });
+    expect(heldThreadReads.length).toBeGreaterThan(0);
+    expect(serverMessages.map((message) => message.body)).toEqual(['Typed response.']);
+    expect(callSpeaker().role(THREAD_ID)).toBe('none');
+
+    await answerThreadReads(threadReadAnswer(200));
+
+    await expectCallTaken();
+    await waitFor(() => {
+      const rendered = useStore.getState().threadMessages.get(THREAD_ID) ?? [];
+      expect(rendered.some((message) => message.text === 'Typed response.')).toBe(true);
+    });
+    await act(async () => { await settle(); });
+    expect(mocks.speakResponse).toHaveBeenCalledTimes(1);
+  });
+
+  // Kills P-R23 a second way. Another writer installs the thread, call live, while its read is out. A view already
+  // pointed at it would join the call and wait behind the other tab, and this send's takeover would then leave the
+  // reply unspoken; the view is pointed at the thread only when the read is answered.
+  it('a copy of an unheld thread installed by another writer during its read does not seat the tab before its reply is decided', async () => {
+    seedWithoutThread();
+    otherTab.join(THREAD_ID);
+    await settle();
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+    await mountCold();
+    holdThreadReads = true;
+
+    act(() => { sendTyped(); });
+    await act(async () => { await settle(); });
+    expect(heldThreadReads.length).toBeGreaterThan(0);
+    act(() => {
+      useStore.getState().setChatThread({ ...mkThread(THREAD_ID, ['captain', AGENT_ID], true), title: 'Ezri' });
+    });
+    await act(async () => { await settle(); });
+    await act(async () => { await settle(); });
+    expect(useStore.getState().chatThreads.get(THREAD_ID)?.metadata?.meeting_active).toBe(true);
+    expect(callSpeaker().role(THREAD_ID)).toBe('none');
+
+    await answerThreadReads(threadReadAnswer(200));
+
+    await expectCallTaken();
+  });
+
+  // Kills P-R25 (the post-read write of the thread association not guarded). A navigation that moves this agent's
+  // thread while the read is out wins over the send: the view is not pointed back at the reply's thread, and the
+  // send does not take the call for a thread the view does not show.
+  it("a send whose agent's thread is changed during an unheld read keeps the change and does not take the call", async () => {
+    seedWithoutThread();
+    otherTab.join(THREAD_ID);
+    await settle();
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+    await mountCold();
+    holdThreadReads = true;
+
+    act(() => { sendTyped(); });
+    await act(async () => { await settle(); });
+    expect(heldThreadReads.length).toBeGreaterThan(0);
+    act(() => {
+      useStore.getState().setChatThread(mkThread(OTHER_THREAD_ID, ['captain', AGENT_ID]));
+      useStore.getState().setThreadForAgent(AGENT_ID, OTHER_THREAD_ID);
+    });
+    await act(async () => { await settle(); });
+
+    await answerThreadReads(threadReadAnswer(200));
+
+    expect(useStore.getState().chatThreads.get(THREAD_ID)?.metadata?.meeting_active).toBe(true);
+    expect(useStore.getState().threadIdByAgent.get(AGENT_ID)).toBe(OTHER_THREAD_ID);
+    expect(otherTab.role(THREAD_ID)).toBe('speaker');
+    expect(callSpeaker().role(THREAD_ID)).toBe('none');
   });
 });
 
