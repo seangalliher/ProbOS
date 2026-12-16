@@ -10,6 +10,7 @@ NO image bytes in this DB.
 """
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from pathlib import Path
@@ -37,6 +38,27 @@ CREATE INDEX IF NOT EXISTS idx_vision_observations_agent_ts
     ON vision_observations (agent_id, timestamp);
 """
 
+# BF-1086 (#2171): the observation's bindings, added to new and existing files alike (one path). A JSON list of
+# strings; NULL = not recorded (every row written before BF-1086).
+_ADDED_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("capture_sources", "ALTER TABLE vision_observations ADD COLUMN capture_sources TEXT"),
+    ("bound_agent_ids", "ALTER TABLE vision_observations ADD COLUMN bound_agent_ids TEXT"),
+)
+
+
+def _encode_str_tuple(value: tuple[str, ...] | None) -> str | None:
+    return None if value is None else json.dumps(list(value))
+
+
+def _decode_str_tuple(raw: object) -> tuple[str, ...] | None:
+    """NULL -> ``None``; a JSON list of strings -> a tuple; anything else raises ``ValueError``."""
+    if raw is None:
+        return None
+    value = json.loads(str(raw))  # json.JSONDecodeError is a ValueError
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ValueError("not a JSON list of strings")
+    return tuple(value)
+
 
 class WorkingMemoryStore:
     """Synchronous sqlite3-backed ring persistence.
@@ -55,6 +77,10 @@ class WorkingMemoryStore:
             self._db_path.parent.mkdir(parents=True, exist_ok=True)
             with sqlite3.connect(self._db_path) as conn:
                 conn.executescript(_SCHEMA)
+                present = {row[1] for row in conn.execute("PRAGMA table_info(vision_observations)")}
+                for name, ddl in _ADDED_COLUMNS:
+                    if name not in present:
+                        conn.execute(ddl)
                 conn.commit()
             self._available = True
             logger.info("AD-742f: vision WM store ready at %s", self._db_path)
@@ -78,7 +104,8 @@ class WorkingMemoryStore:
             with self._lock, sqlite3.connect(self._db_path) as conn:
                 cursor = conn.execute(
                     "SELECT timestamp, attachment_ref, description, novelty_score, "
-                    "subject_identity, session_id FROM vision_observations "
+                    "subject_identity, session_id, capture_sources, bound_agent_ids "
+                    "FROM vision_observations "
                     "WHERE agent_id = ? ORDER BY timestamp DESC LIMIT ?",
                     (agent_id, int(capacity)),
                 )
@@ -91,17 +118,30 @@ class WorkingMemoryStore:
             return []
         # Reverse so the deque receives oldest-first -> newest-last.
         rows.reverse()
-        return [
-            VisionObservation(
-                timestamp=float(r[0]),
-                attachment_ref=str(r[1]),
-                description=str(r[2]),
-                novelty_score=float(r[3]),
-                subject_identity=str(r[4]),
-                session_id=str(r[5]),
+        loaded: list[VisionObservation] = []
+        for r in rows:
+            try:
+                capture_sources = _decode_str_tuple(r[6])
+                bound_agent_ids = _decode_str_tuple(r[7])
+            except ValueError:
+                # Fail safe: a frame whose binding cannot be read is not hydrated as an unrestricted one.
+                logger.warning(
+                    "BF-1086: vision WM row for %s has an unreadable binding; not loaded", agent_id,
+                )
+                continue
+            loaded.append(
+                VisionObservation(
+                    timestamp=float(r[0]),
+                    attachment_ref=str(r[1]),
+                    description=str(r[2]),
+                    novelty_score=float(r[3]),
+                    subject_identity=str(r[4]),
+                    session_id=str(r[5]),
+                    capture_sources=capture_sources,
+                    bound_agent_ids=bound_agent_ids,
+                )
             )
-            for r in rows
-        ]
+        return loaded
 
     def append(self, agent_id: str, obs: "VisionObservation", *, capacity: int) -> None:
         """Insert + evict-oldest-beyond-capacity. Best-effort."""
@@ -112,8 +152,9 @@ class WorkingMemoryStore:
                 conn.execute(
                     "INSERT INTO vision_observations "
                     "(agent_id, timestamp, attachment_ref, description, "
-                    "novelty_score, subject_identity, session_id) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "novelty_score, subject_identity, session_id, "
+                    "capture_sources, bound_agent_ids) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         agent_id,
                         float(obs.timestamp),
@@ -122,6 +163,8 @@ class WorkingMemoryStore:
                         float(obs.novelty_score),
                         str(obs.subject_identity),
                         str(obs.session_id),
+                        _encode_str_tuple(obs.capture_sources),
+                        _encode_str_tuple(obs.bound_agent_ids),
                     ),
                 )
                 # Evict any rows beyond capacity for THIS agent. Keep the
