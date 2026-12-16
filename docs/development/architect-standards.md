@@ -41,6 +41,7 @@ When reviewing PROGRESS.md or evaluating changes, check for:
 - **Test isolation violation**: "This test relies on state from a previous test. Each test must create its own fixtures."
 - **Missing boundary test**: "This public method has a happy-path test but no error/edge case test."
 - **Circular import risk**: "This import creates a cycle between [X] and [Y]. Use `TYPE_CHECKING` guard for type-only imports."
+- **Import-ban test missed**: "Before writing 'no import cycle' or telling the Builder to keep an import, search `tests/` for AST scans of the importing directory (`ast.ImportFrom` in a test that walks that directory), not only `LAYER_MAP` in `tests/test_layer_boundaries.py`, and put every hit in the focused gate. BF-1012: AD-738g S3a's `test_v3` failed at the M3 gate because the earlier focused gates left it out (#1899, #1910 H)."
 - **Raw config access**: "This reads configuration from a raw dict/env var instead of using the Pydantic models in config.py."
 - **Half-chain evidence**: "A test proves the producer fires and another proves the consumer works, but nothing crosses the seam. That is the signature of this repo's most common defect — every link correct, the chain dead. Require one test spanning file → approve → fulfil → resume."
 - **Test pinning the defect as contract**: "This assertion encodes the buggy behaviour as a requirement — highest risk in `?raw` source scans, which cannot tell 'required' from 'what shipped'. Update the assertion and record why inline; never delete it."

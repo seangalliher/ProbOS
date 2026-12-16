@@ -119,31 +119,78 @@ def test_v2_each_vocabulary_symbol_has_its_key(symbol: str) -> None:
 # Decision 3 (AD-738g S3a), narrowed by BF-1012 (#1899, DECISIONS "BF-1012" D4): avatars/rhubarb_backend.py
 # imports probos.audio.tts.resident, so an audio -> avatars edge becomes a cycle as soon as the avatars module
 # it names loads any probos.audio module. audio may import exactly one avatars name: the AD-722-1 manifest
-# rule read. What test_v3 checks: every ABSOLUTE `import probos.avatars...` / `from probos.avatars... import`
-# anywhere under src/probos/audio (including inside functions and under TYPE_CHECKING) equals this set, so a new
-# one fails and so does an allowed one that disappears (equality, not subset). What it does not check: relative
-# imports and importlib calls are not scanned (recorded as a follow-up). test_v3b pins that probos.avatars.telemetry
-# loads no audio module; test_v3c catches a cycle that breaks import (a non-zero exit), not a benign one.
+# rule read. What test_v3 checks: every `import probos.avatars...` / `from probos.avatars... import` anywhere under
+# src/probos/audio (including inside functions and under TYPE_CHECKING), and every relative import read against
+# the module's own package, equals this set, so a new one fails and so does an allowed one that disappears
+# (equality, not subset). A call spelled import_module or __import__ under audio fails it too (#1910 J): its
+# target cannot be read from source, and no audio module makes one (an aliased spelling is not recognised).
+# test_v3b pins that probos.avatars.telemetry loads no audio module; test_v3c catches a cycle that breaks import
+# (a non-zero exit), not a benign one.
 _AUDIO_TO_AVATARS_ALLOWED = {
     ("src/probos/audio/tts/delivery.py", "probos.avatars.telemetry", "intent_rule_factors"),
     ("src/probos/audio/tts/kokoro_backend.py", "probos.avatars.telemetry", "intent_rule_factors"),
 }
 
 
+def _audio_to_avatars_edges(rel: str, source: bytes) -> set[tuple[str, str, str]]:
+    """#1910 J: the audio -> avatars import edges of one module: absolute imports, relative imports read
+    against the module's package, and a call spelled ``import_module`` or ``__import__`` as
+    ``(rel, "<dynamic import>", "*")``."""
+    package = rel.removeprefix("src/").removesuffix(".py").split("/")[:-1]  # an __init__.py: its own package
+    found: set[tuple[str, str, str]] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found |= {(rel, a.name, "*") for a in node.names
+                      if a.name == "probos.avatars" or a.name.startswith("probos.avatars.")}
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package[: len(package) - node.level + 1]
+                module = ".".join(base + ([node.module] if node.module else []))
+            else:
+                module = node.module or ""
+            if module == "probos.avatars" or module.startswith("probos.avatars."):
+                found |= {(rel, module, a.name) for a in node.names}
+            elif module == "probos":
+                found |= {(rel, "probos.avatars", "*") for a in node.names if a.name == "avatars"}
+        elif isinstance(node, ast.Call):
+            func = node.func
+            called = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+            if called in ("import_module", "__import__"):
+                found.add((rel, "<dynamic import>", "*"))
+    return found
+
+
 def test_v3_audio_imports_from_avatars_only_the_manifest_rule_read() -> None:
     found: set[tuple[str, str, str]] = set()
     for path in sorted((_REPO / "src" / "probos" / "audio").rglob("*.py")):
-        rel = path.relative_to(_REPO).as_posix()
-        for node in ast.walk(ast.parse(path.read_bytes())):
-            if isinstance(node, ast.Import):
-                found |= {(rel, a.name, "*") for a in node.names
-                          if a.name == "probos.avatars" or a.name.startswith("probos.avatars.")}
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                if node.module == "probos.avatars" or node.module.startswith("probos.avatars."):
-                    found |= {(rel, node.module, a.name) for a in node.names}
-                elif node.module == "probos":
-                    found |= {(rel, "probos.avatars", "*") for a in node.names if a.name == "avatars"}
+        found |= _audio_to_avatars_edges(path.relative_to(_REPO).as_posix(), path.read_bytes())
     assert found == _AUDIO_TO_AVATARS_ALLOWED
+
+
+_X = "src/probos/audio/tts/x.py"
+_INIT = "src/probos/audio/__init__.py"
+
+
+@pytest.mark.parametrize(
+    ("rel", "source", "expected"),
+    [
+        pytest.param(_X, "from ...avatars.telemetry import intent_rule_factors\n",
+                     {(_X, "probos.avatars.telemetry", "intent_rule_factors")}, id="relative-three-dots"),
+        pytest.param(_X, "from ... import avatars\n", {(_X, "probos.avatars", "*")}, id="relative-package-name"),
+        pytest.param(_INIT, "from ..avatars import telemetry\n",
+                     {(_INIT, "probos.avatars", "telemetry")}, id="relative-from-a-package-init"),
+        pytest.param(_X, "from .backends import TTSBackend\nfrom .. import tts\n", set(), id="relative-inside-audio"),
+        pytest.param(_X, "import importlib\nimportlib.import_module('probos.audio.tts')\n",
+                     {(_X, "<dynamic import>", "*")}, id="dynamic-importlib"),
+        pytest.param(_X, "m = __import__('json')\n", {(_X, "<dynamic import>", "*")}, id="dynamic-builtin"),
+        pytest.param(_X, "from probos.avatars.telemetry import intent_rule_factors\n",
+                     {(_X, "probos.avatars.telemetry", "intent_rule_factors")}, id="absolute-as-before"),
+    ],
+)
+def test_v3d_the_scan_reads_relative_and_dynamic_imports(
+    rel: str, source: str, expected: set[tuple[str, str, str]],
+) -> None:
+    assert _audio_to_avatars_edges(rel, source.encode()) == expected
 
 
 _AUDIO_OR_LIPSYNC = (

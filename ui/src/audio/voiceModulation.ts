@@ -118,10 +118,11 @@ export function applyEmotionalModulation(
   }
 
   // AD-722a-7: intent layering. Apply after operational rules; clamp
-  // covers both stages. Unknown intent names are silently dropped --
-  // the server-side parser (parse_intent_self_tag) is the boundary.
+  // covers both stages. Unknown intent names are silently dropped.
   if (intent !== undefined && intent !== null) {
-    const rule = INTENT_RULES[intent];
+    // #1910 A: own keys only: a plain-object lookup of a name such as `constructor` or `__proto__`
+    // returns an inherited member and would turn every factor into NaN.
+    const rule = Object.prototype.hasOwnProperty.call(INTENT_RULES, intent) ? INTENT_RULES[intent] : undefined;
     if (rule !== undefined) {
       pitch *= rule.pitch;
       rate *= rule.rate;
