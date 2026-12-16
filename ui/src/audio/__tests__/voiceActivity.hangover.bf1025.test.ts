@@ -1,0 +1,202 @@
+/**
+ * BF-1025 S1 (#1959): the PCM tap ends speech after the longest hangover any subscriber asks.
+ *
+ * Silero is scripted (one score per pumped frame) and frames go through ``_processFrame`` at the
+ * worklet's 30 ms cadence with an explicit clock, so every boundary below is exact. A subscriber
+ * that asks nothing keeps BF-316's 700 ms; one that asks more moves the end for every subscriber,
+ * up to 5 s. The end of speech is one event: it reaches all subscribers at the same frame.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import * as silero from '../silero-vad';
+import {
+  _peekPcmSubscriberCount,
+  _processFrame,
+  _resetPcmSubscribers,
+  startVoiceActivity,
+  stopVoiceActivity,
+  subscribePcm,
+  type PcmTapHandler,
+} from '../voiceActivity';
+
+const FRAME_MS = 30;
+const SPEECH = 0.9;
+const SILENCE = 0;
+
+interface Recorder extends PcmTapHandler {
+  frames: number;
+  starts: number;
+  ends: number;
+  unsubscribe: () => void;
+}
+
+class FakeTrack extends EventTarget {
+  label = 'Test microphone';
+  readyState: 'live' | 'ended' = 'live';
+  stop = vi.fn();
+  getSettings = (): Record<string, unknown> => ({});
+}
+
+class FakeMediaDevices extends EventTarget {
+  devices: Array<{ kind: string; deviceId: string; label: string }> = [];
+  getUserMedia = vi.fn(async (_constraints?: unknown): Promise<MediaStream> => {
+    const track = new FakeTrack();
+    return { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
+  });
+  enumerateDevices = vi.fn(async () => this.devices);
+}
+
+let level = SILENCE;
+let clock = 0;
+let pumped = 0;
+
+/** One frame per 30 ms of ``ms``, each scored ``score``; the clock moves on with every frame. */
+async function pump(score: number, ms: number): Promise<void> {
+  level = score;
+  for (let elapsed = 0; elapsed < ms; elapsed += FRAME_MS) {
+    await _processFrame(new Float32Array(480), clock);
+    clock += FRAME_MS;
+    pumped += 1;
+  }
+}
+
+/** A tap subscriber that counts what it is told; ``asks`` is its ``speechEndHangoverMs`` when given. */
+function subscribeRecorder(asks?: number): Recorder {
+  const recorder: Recorder = {
+    frames: 0,
+    starts: 0,
+    ends: 0,
+    unsubscribe: () => undefined,
+    onFrame() { recorder.frames += 1; },
+    onSpeechStart() { recorder.starts += 1; },
+    onSpeechEnd() { recorder.ends += 1; },
+  };
+  if (asks !== undefined) recorder.speechEndHangoverMs = asks;
+  recorder.unsubscribe = subscribePcm(recorder);
+  return recorder;
+}
+
+beforeEach(async () => {
+  stopVoiceActivity();
+  _resetPcmSubscribers();
+  level = SILENCE;
+  clock = 1_000;
+  pumped = 0;
+  vi.stubGlobal('fetch', vi.fn(async () => ({ status: 200 })));
+  vi.stubGlobal('navigator', { mediaDevices: new FakeMediaDevices() });
+  vi.spyOn(silero, 'createVadSession').mockImplementation(async () => ({
+    score: async () => level,
+    destroy: vi.fn(),
+  }));
+  await expect(startVoiceActivity()).resolves.toBe(true);
+});
+
+afterEach(() => {
+  stopVoiceActivity();
+  _resetPcmSubscribers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('BF-1025 S1: the PCM tap waits for the longest hangover a subscriber asks', () => {
+  // Kills V-R1 and V-R2 (section 6, part B1025). Without the change the tap ends speech at 700 ms.
+  it('a_one_second_pause_does_not_end_speech_when_a_subscriber_asks_1500', async () => {
+    const asker = subscribeRecorder(1500);
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 1000);
+    expect(asker.frames).toBe(pumped);
+    expect(pumped).toBe(44);
+    expect(asker.starts).toBe(1);
+    expect(asker.ends).toBe(0);
+
+    await pump(SPEECH, 300);
+    expect(asker.starts).toBe(1);
+    expect(asker.ends).toBe(0);
+
+    await pump(SILENCE, 1600);
+    expect(asker.frames).toBe(pumped);
+    expect(asker.starts).toBe(1);
+    expect(asker.ends).toBe(1);
+  });
+
+  // Kills no section 6 row by name (V-R1 and V-R2 fail it too; their named case is H1).
+  it('speech_ends_once_after_the_longest_asked_hangover', async () => {
+    const short = subscribeRecorder(1000);
+    const longest = subscribeRecorder(1500);
+    const silent = subscribeRecorder();
+    const all = [short, longest, silent];
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 1500); // frames at 0..1470 ms of silence: one short of the longest ask
+    for (const subscriber of all) {
+      expect(subscriber.frames).toBe(pumped);
+      expect(subscriber.starts).toBe(1);
+      expect(subscriber.ends).toBe(0);
+    }
+
+    await pump(SILENCE, 30); // the frame at 1500 ms
+    for (const subscriber of all) expect(subscriber.ends).toBe(1);
+
+    await pump(SILENCE, 600);
+    for (const subscriber of all) {
+      expect(subscriber.frames).toBe(pumped);
+      expect(subscriber.ends).toBe(1);
+    }
+  });
+
+  // Kills no section 6 row: a guard (green before and after the change).
+  it('without_an_asking_subscriber_the_700_ms_hangover_is_unchanged', async () => {
+    const plain = subscribeRecorder();
+    const belowTheFloor = subscribeRecorder(300);
+    const notANumber = subscribeRecorder(Number.NaN);
+    const all = [plain, belowTheFloor, notANumber];
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 720); // frames at 0..690 ms of silence: one short of 700
+    for (const subscriber of all) {
+      expect(subscriber.frames).toBe(pumped);
+      expect(subscriber.starts).toBe(1);
+      expect(subscriber.ends).toBe(0);
+    }
+
+    await pump(SILENCE, 30); // the frame at 720 ms
+    for (const subscriber of all) expect(subscriber.ends).toBe(1);
+  });
+
+  // Kills V-R3 (section 6, part B1025). Without the cap a 60 s ask holds the end for 60 s.
+  it('an_asked_hangover_is_capped_at_5000_ms', async () => {
+    const greedy = subscribeRecorder(60_000);
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 5010); // frames at 0..4980 ms of silence: one short of the cap
+    expect(greedy.frames).toBe(pumped);
+    expect(greedy.starts).toBe(1);
+    expect(greedy.ends).toBe(0);
+
+    await pump(SILENCE, 30); // the frame at 5010 ms
+    expect(greedy.ends).toBe(1);
+  });
+
+  // Kills no section 6 row by name.
+  it('unsubscribing_the_asking_subscriber_restores_700_ms', async () => {
+    const asker = subscribeRecorder(1500);
+    const plain = subscribeRecorder();
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 1000);
+    expect(plain.frames).toBe(pumped);
+    expect(plain.starts).toBe(1);
+    expect(plain.ends).toBe(0); // the ask is in force while its subscriber is
+
+    asker.unsubscribe();
+    expect(_peekPcmSubscriberCount()).toBe(1);
+    await pump(SILENCE, 30); // 1020 ms of silence: already past 700 ms
+    expect(plain.ends).toBe(1);
+    expect(asker.ends).toBe(0);
+
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 720); // frames at 0..690 ms of the new pause
+    expect(plain.starts).toBe(2);
+    expect(plain.ends).toBe(1);
+
+    await pump(SILENCE, 30); // the frame at 720 ms
+    expect(plain.ends).toBe(2);
+    expect(asker.ends).toBe(0);
+  });
+});

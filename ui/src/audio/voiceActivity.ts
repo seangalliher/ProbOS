@@ -74,6 +74,10 @@ export interface PcmTapHandler {
   onFrame(frame: Float32Array, sampleRate: number, score?: number): void;
   onSpeechStart?(now: number): void;
   onSpeechEnd?(now: number): void;
+  /** BF-1025 S1 (#1959): the sustained silence (ms) this subscriber needs before ``onSpeechEnd``.
+   *  The end of speech is one event for every subscriber, so the tap waits for the longest any
+   *  subscriber asks, never less than SILENCE_HANGOVER_MS and never more than 5 s. */
+  speechEndHangoverMs?: number;
 }
 
 const SAMPLE_RATE = 16000;
@@ -94,6 +98,16 @@ let _speechActiveForTap = false;
 // the hangover elapses. Any new above-threshold frame resets the timer.
 const SILENCE_HANGOVER_MS = 700;
 let _silenceStartAt: number | null = null;
+// BF-1025 S1 (#1959): conversation mode asks a longer hangover than press-to-talk; bounded.
+const SPEECH_END_HANGOVER_MAX_MS = 5000;
+function _speechEndHangoverMs(): number {
+  let hangover = SILENCE_HANGOVER_MS;
+  for (const handler of _pcmSubscribers) {
+    const asked = handler.speechEndHangoverMs;
+    if (typeof asked === 'number' && Number.isFinite(asked) && asked > hangover) hangover = asked;
+  }
+  return Math.min(hangover, SPEECH_END_HANGOVER_MAX_MS);
+}
 
 interface LoopState {
   stream: MediaStream | null;
@@ -192,7 +206,7 @@ export async function _processFrame(buffer: Float32Array, now: number = Date.now
       // frame just starts the clock.
       if (_silenceStartAt === null) {
         _silenceStartAt = now;
-      } else if (now - _silenceStartAt >= SILENCE_HANGOVER_MS) {
+      } else if (now - _silenceStartAt >= _speechEndHangoverMs()) {
         _speechActiveForTap = false;
         _silenceStartAt = null;
         for (const handler of _pcmSubscribers) {

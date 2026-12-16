@@ -81,6 +81,7 @@ vi.mock('../../workspace/WorkspaceFilesRail', () => ({
 import { ProfileChatTab } from '../ProfileChatTab';
 import profileChatSource from '../ProfileChatTab.tsx?raw';
 import { useStore, type AD791aChatThreadView } from '../../../store/useStore';
+import { useSettingsStore, type ConfigSnapshot } from '../../../store/useSettingsStore';
 import type { Agent } from '../../../store/types';
 
 const AGENT_ID = 'audio-host';
@@ -97,6 +98,9 @@ type MockArmOptions = {
   agentId: string;
   onAgentReply?: (text: string) => void;
   submitTranscript?: (text: string) => Promise<void>;
+  canListen?: () => boolean;
+  replyActive?: () => boolean;
+  silenceTimeoutMs?: number;
 };
 
 type MockArmRecord = {
@@ -1062,5 +1066,160 @@ describe('BF-671 group voice/reveal and meeting mic contracts', () => {
   it('contains no active-speech cancellation or new microphone state/control', () => {
     expect(profileChatSource).not.toMatch(/speechSynthesis\.cancel|_activeAudio\.pause|callMicEnabled/);
     expect(profileChatSource).not.toMatch(/toggleOutputAudio[\s\S]{0,500}stopSpeaking/);
+  });
+});
+
+describe('BF-1025 S1 the call open mic through the agent turn', () => {
+  type SpeechListener = (event: {
+    type: string;
+    agent_id?: string;
+    utterance_id?: number;
+    final?: boolean;
+  }) => void;
+  let speechListeners: Set<SpeechListener>;
+  let snapshotBefore: ConfigSnapshot | null;
+
+  beforeEach(() => {
+    snapshotBefore = useSettingsStore.getState().snapshot;
+    // A speech bus: every subscriber hears every event, until it unsubscribes.
+    speechListeners = new Set();
+    (mocks.onSpeechEvent as unknown as {
+      mockImplementation: (implementation: (listener: SpeechListener) => () => void) => void;
+    }).mockImplementation((listener) => {
+      speechListeners.add(listener);
+      return () => { speechListeners.delete(listener); };
+    });
+  });
+
+  afterEach(() => {
+    useSettingsStore.setState({ snapshot: snapshotBefore });
+  });
+
+  function emitSpeech(event: Parameters<SpeechListener>[0]): void {
+    act(() => {
+      for (const listener of [...speechListeners]) listener(event);
+    });
+  }
+
+  /** The Captain's typed chat POSTs to the agent (the call greeting is a system trigger, not one). */
+  function typedChatPosts(): number {
+    return vi.mocked(global.fetch).mock.calls.filter(([url, init]) => (
+      String(url) === `/api/agent/${AGENT_ID}/chat`
+      && init?.method === 'POST'
+      && !(JSON.parse(String(init?.body ?? '{}')) as { system_trigger?: boolean }).system_trigger
+    )).length;
+  }
+
+  /** Mount a 1:1 chat in conversation mode, then start its call: the release time each arm was given. */
+  async function releaseTimesFor(
+    config: Record<string, unknown> | null,
+  ): Promise<{ oneToOne: number | undefined; call: number | undefined; stored: unknown }> {
+    installOwnerRecordingArmMock();
+    resetStore();
+    localStorage.clear();
+    useSettingsStore.setState({ snapshot: config === null ? null : ({ config } as unknown as ConfigSnapshot) });
+    const thread = mkThread('dm', ['captain', AGENT_ID]);
+    seed(thread, { tts: false, callAudio: true, conversation: true });
+    await renderProfileChat({ agentId: AGENT_ID, threadId: thread.id });
+    await waitFor(() => expect(currentArmRecord?.opts.onAgentReply).toBeTypeOf('function'));
+    const oneToOne = requireCurrentArm().opts.silenceTimeoutMs;
+
+    act(() => setMeeting(thread.id, true));
+    await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
+    expect(requireCurrentArm().opts.onAgentReply).toBeUndefined();
+    const call = requireCurrentArm().opts.silenceTimeoutMs;
+    // What the settings store held when the arms read it: the premise of every expectation below.
+    const stored = useSettingsStore.getState().snapshot?.config?.cognitive?.conversation_silence_timeout_ms;
+    cleanup();
+    return { oneToOne, call, stored };
+  }
+
+  // Kills P-R1 and P-R2 (section 6, part B1025). Without the change the call arm passes no replyActive.
+  it('the_call_open_mic_holds_while_the_reply_is_pending_and_while_the_agent_speaks', async () => {
+    const pending = deferred<JsonValue>();
+    network.chatJson = pending.promise;
+    const thread = mkThread('dm', ['captain', AGENT_ID], true);
+    seed(thread, { tts: false, callAudio: true, conversation: true });
+    await renderProfileChat({ agentId: AGENT_ID, threadId: thread.id });
+    await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
+    expect(requireCurrentArm().opts.onAgentReply).toBeUndefined();
+    expect(requireCurrentArm().opts.replyActive).toBeTypeOf('function');
+    expect(speechListeners.size).toBeGreaterThan(0);
+    const replyActive = (): boolean => requireCurrentArm().opts.replyActive!();
+    expect(replyActive()).toBe(false);
+
+    await act(async () => {
+      await requireCurrentArm().opts.submitTranscript?.('hi');
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(typedChatPosts()).toBe(1));
+    expect(replyActive()).toBe(true);
+
+    await act(async () => {
+      pending.resolve({ response: 'Typed response.', thread_id: thread.id });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      const messages = useStore.getState().agentConversations.get(AGENT_ID)?.messages ?? [];
+      expect(messages.some((message) => message.text === 'Typed response.')).toBe(true);
+    });
+    await waitFor(() => expect(replyActive()).toBe(false));
+
+    emitSpeech({ type: 'start', agent_id: AGENT_ID, utterance_id: SPOKEN_UTTERANCE_ID });
+    expect(replyActive()).toBe(true);
+    emitSpeech({ type: 'end', agent_id: AGENT_ID, utterance_id: SPOKEN_UTTERANCE_ID });
+    expect(replyActive()).toBe(false);
+  });
+
+  // Kills P-R3 (section 6, part B1025). Without the change the open mic transcribes the agent's own speech.
+  it('in_a_1_1_call_the_agent_s_own_speech_is_echo', async () => {
+    const thread = mkThread('dm', ['captain', AGENT_ID], true);
+    seed(thread, { tts: false, callAudio: true, conversation: true });
+    await renderProfileChat({ agentId: AGENT_ID, threadId: thread.id });
+    await waitFor(() => expect(currentArmRecord?.opts.canListen).toBeTypeOf('function'));
+    expect(requireCurrentArm().opts.onAgentReply).toBeUndefined();
+    expect(speechListeners.size).toBeGreaterThan(0);
+    const canListen = (): boolean => requireCurrentArm().opts.canListen!();
+    expect(canListen()).toBe(true);
+
+    emitSpeech({ type: 'start', agent_id: AGENT_ID, utterance_id: SPOKEN_UTTERANCE_ID });
+    expect(canListen()).toBe(false);
+    emitSpeech({ type: 'end', agent_id: AGENT_ID, utterance_id: SPOKEN_UTTERANCE_ID });
+    expect(canListen()).toBe(true);
+  });
+
+  // Kills P-R4 (section 6, part B1025). Without the change neither arm passes the Captain's release time.
+  it('the_release_time_comes_from_the_settings_snapshot', async () => {
+    for (const ms of [45_000, 1_000, 300_000]) {
+      const times = await releaseTimesFor({ cognitive: { conversation_silence_timeout_ms: ms } });
+      expect(times, `snapshot ${ms}`).toEqual({ oneToOne: ms, call: ms, stored: ms });
+    }
+  });
+
+  // Kills P-R5 (section 6, part B1025). Without the range check an out-of-range value reaches the controller.
+  it('an_out_of_range_or_missing_release_time_falls_back_to_30_s', async () => {
+    const cases: Array<[string, Record<string, unknown> | null, number | undefined]> = [
+      ['999999', { cognitive: { conversation_silence_timeout_ms: 999_999 } }, 999_999],
+      ['300001', { cognitive: { conversation_silence_timeout_ms: 300_001 } }, 300_001],
+      ['999', { cognitive: { conversation_silence_timeout_ms: 999 } }, 999],
+      ['the field missing', { cognitive: {} }, undefined],
+      ['no snapshot', null, undefined],
+    ];
+    for (const [label, config, stored] of cases) {
+      const times = await releaseTimesFor(config);
+      expect(times, label).toEqual({ oneToOne: 30_000, call: 30_000, stored });
+    }
+  });
+
+  // Kills no section 6 row: a guard (green before and after the change).
+  it('the_1_1_non_call_arm_passes_no_replyActive', async () => {
+    const thread = mkThread('dm', ['captain', AGENT_ID]);
+    seed(thread, { tts: false, callAudio: true, conversation: true });
+    await renderProfileChat({ agentId: AGENT_ID, threadId: thread.id });
+    await waitFor(() => expect(currentArmRecord?.opts.onAgentReply).toBeTypeOf('function'));
+    const arm = requireCurrentArm();
+    expect(arm.opts.submitTranscript).toBeUndefined();
+    expect(arm.opts.replyActive).toBeUndefined();
   });
 });

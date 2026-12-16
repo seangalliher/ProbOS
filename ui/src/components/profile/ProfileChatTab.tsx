@@ -139,6 +139,14 @@ function loadMicMode(agentId: string): MicMode {
     : 'ptt';
 }
 
+/** BF-1025 S1 (#1959): the Captain's `cognitive.conversation_silence_timeout_ms` (1000..300000, the
+ *  config.py bounds); 30000 when the snapshot has not loaded or the value is out of range. Read when the
+ *  controller is armed, so a change applies at the next arm. */
+function conversationSilenceTimeoutMs(): number {
+  const value = useSettingsStore.getState().snapshot?.config?.cognitive?.conversation_silence_timeout_ms;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1000 && value <= 300000 ? value : 30000;
+}
+
 // BF-1011 (#1898): fractions arrive on a 1% grid and are at most 0.99, so Math.round
 // is exact; Math.floor(0.57 * 100) is 56 by float error.
 function sttPercent(fraction: number | null): number | null {
@@ -497,6 +505,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // callback an effect dependency.
   const speakingAgentIdRef = useRef<string | null>(null);
   const sendTextRef = useRef<((text: string) => void | Promise<void>) | null>(null);
+  const sendingRef = useRef(false); // BF-1025 S1: a reply is pending (the call's open mic holds through it)
   // AD-826 — fetch voice-health on mount. The health endpoint is cheap
   // (filesystem stat); we refetch when the agent changes so a swap to
   // a tab with different STT settings honors the new config.
@@ -1220,6 +1229,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   useEffect(() => {
     speakingAgentIdRef.current = speakingAgentId;
   }, [speakingAgentId]);
+  useEffect(() => {
+    sendingRef.current = sending;
+  }, [sending]);
   // AD-1058: Teams-style call control. The CallMenu (top of a 1:1 crew chat)
   // starts a call straight from a fresh chat — no message needed.
   // ``handleStartCall`` ensures the canonical 1:1 thread (get-or-create: the SAME
@@ -2206,6 +2218,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   useEffect(() => {
     const mode = loadMicMode(agentId);
     const armAgentId = agentId;
+    const silenceTimeoutMs = conversationSilenceTimeoutMs(); // BF-1025 S1: the Captain's release time
     if (mode !== 'conversation') {
       disarmConversationMode();
       return;
@@ -2240,7 +2253,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         // AD-922 meeting-wide echo gate: never transcribe while ANY crew member
         // is mid-TTS (not BF-300's host-filtered ref, which misses non-host
         // speakers — the exact AD-922 lesson).
-        canListen: () => speakingAgentIdRef.current == null,
+        // BF-1025 S1 (#1959): in a 1:1 call the reply is spoken by speakResponse, which never sets
+        // speakingAgentId, so this agent's own TTS (ttsActiveRef, BF-300) is echo too.
+        canListen: () => speakingAgentIdRef.current == null && !ttsActiveRef.current,
+        // BF-1025 S1: the release timer counts only quiet after the turn: a pending reply or speech holds it.
+        replyActive: () => sendingRef.current || ttsActiveRef.current || speakingAgentIdRef.current != null,
+        silenceTimeoutMs,
         // Route the utterance through the live group send path (DRY): sendText
         // self-routes to the AD-914 fan-out and useMeetingVoice speaks the
         // crew replies. Fire-and-forget — the controller only awaits the
@@ -2284,6 +2302,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     let replyTurn = 0;
     const armOpts: ArmOptions = {
       agentId: armAgentId,
+      silenceTimeoutMs,
       historyProvider: () => {
         const conv = useStore.getState().agentConversations.get(armAgentId);
         const msgs = conv?.messages ?? [];
