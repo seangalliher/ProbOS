@@ -14,7 +14,7 @@
 #      it kokoro-v1.0.onnx too, so it is saved as kokoro-v1.1.onnx beside S1's file; its pin is
 #      the release's own asset digest (read 2026-11-28). Nothing changes until
 #      tts.kokoro.model_path is set to it; setting it back to its previous value undoes that.
-#   3. One test sentence spoken through scripts/kokoro_worker.py, the worker ProbOS runs.
+#   3. One test sentence spoken through scripts/kokoro_worker.py, the worker ProbOS runs, sent by scripts/kokoro_fetch_check.py as ASCII bytes (BF-1081).
 #
 # The destination must be an ASCII-only path: espeak-ng, inside the venv, cannot open its
 # data under a path with a non-ASCII character (measured 2026-11-27), so the script refuses
@@ -110,20 +110,23 @@ $Model = Join-Path $DestDir "kokoro-v1.0.onnx"
 if ($TimedModel) { $Model = Join-Path $DestDir "kokoro-v1.1.onnx" }  # AD-738g S3a: the test line runs on the new file
 $Voices = Join-Path $DestDir "voices-v1.0.bin"
 $Worker = Join-Path $Root "scripts\kokoro_worker.py"
+$Check = Join-Path $Root "scripts\kokoro_fetch_check.py"
 $Probe = Join-Path $DestDir "fetch-check.wav"
 $Timing = "$Probe.timing.json"  # AD-738g S3a: the worker's phoneme timings beside the WAV
 if (Test-Path $Probe) { Remove-Item $Probe -Force }
 if ($TimedModel -and (Test-Path $Timing)) { Remove-Item $Timing -Force }
-# $Probe lies under $DestDir, which the guard above keeps ASCII, so the piped line needs no
-# escaping (PowerShell 5.1 pipes ASCII). The worker answers in UTF-8, and PowerShell decodes
-# a native program's output with [Console]::OutputEncoding, which need not be ASCII-compatible
-# (a UTF-16 console garbles even an ASCII answer): the console decodes UTF-8 for this one
-# call and gets its own encoding back afterwards.
-$Line = '{"text": "Kokoro is ready, Captain.", "output_file": ' + (ConvertTo-Json $Probe) + ', "voice": "af_heart", "speed": 1.0}'
+# BF-1081 (#1880): PowerShell never pipes text into the worker. Windows PowerShell 5.1 in a
+# UTF-8 console writes a BOM before anything it pipes to a native program, and the worker's
+# ASCII protocol refuses that line (exit 3). The venv's Python runs kokoro_fetch_check.py,
+# which writes the request as ASCII bytes, as ProbOS does, and passes the worker's answer and
+# exit code through. The worker answers in UTF-8, and PowerShell decodes a native program's
+# output with [Console]::OutputEncoding, which need not be ASCII-compatible (a UTF-16 console
+# garbles even an ASCII answer): the console decodes UTF-8 for this one call and gets its own
+# encoding back afterwards.
 $ConsoleEncoding = [Console]::OutputEncoding
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { Write-Host "[warn] cannot set the console encoding; the answer comparison may fail" -ForegroundColor Yellow }
 try {
-    $Answer = $Line | & $Python -I $Worker --model $Model --voices $Voices --threads 4 --default-voice af_heart
+    $Answer = & $Python -I $Check --worker $Worker --model $Model --voices $Voices --output $Probe
     $Exit = $LASTEXITCODE
 } finally {
     try { [Console]::OutputEncoding = $ConsoleEncoding } catch { }
