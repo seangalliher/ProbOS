@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import time
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -222,6 +223,16 @@ class KokoroBackend:
                 ", ".join(missing),
             )
             return None
+        if sys.platform == "win32" and not str(python).isascii():
+            # #1869 K-ASCII-RUNTIME: measured 2026-11-27, espeak-ng inside the venv cannot open its data under a
+            # non-ASCII path and the worker exits at the first sentence. A warning, not a refusal: the limit is a
+            # measurement of one espeak-ng build, so the attempt below still runs.
+            logger.warning(
+                "AD-738g: the Kokoro interpreter path is not ASCII (%s); on Windows espeak-ng inside its venv cannot "
+                "open its data under such a path, so speech will likely degrade to the browser; install Kokoro in an "
+                "ASCII-only folder (scripts/kokoro-fetch.ps1 -DestDir) and set tts.kokoro.*",
+                python,
+            )
         key = KokoroWorkerKey(
             python=str(python),
             script=str(script),

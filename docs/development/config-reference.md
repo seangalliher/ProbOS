@@ -2060,7 +2060,7 @@ AD-738 — Server-side TTS backend selection.
 | `binary_path` | `str` | `'tools/piper/piper'` | — |  |
 | `voice_model` | `str` | `'en_US-amy-medium'` | — |  |
 | `voices_dir` | `str` | `'tools/piper/voices'` | — |  |
-| `timeout_seconds` | `float` | `10.0` | — |  |
+| `timeout_seconds` | `float` | `10.0` | > 0.0, ≤ 600.0 |  |
 | `noise_scale` | `float` | `0.85` | — |  |
 | `length_scale` | `float` | `1.0` | — |  |
 | `noise_w` | `float` | `1.0` | — |  |
