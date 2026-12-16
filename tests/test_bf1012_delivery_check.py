@@ -516,9 +516,12 @@ def test_clearing_tolerates_a_runtime_without_the_slot_or_the_entry(slot: str) -
 
 # ── the note, the history note and the history API ───────────────────────
 
+# #1910 E: the player applies the volume; this pins the sentence that says so.
 _APOLOGETIC_PLANNED = (
     "Delivery: planned for Kokoro at speed 1.00. The rule's pitch 0.96 and volume 0.94 cannot be applied. "
-    "Kokoro has no pitch or volume control. 0 of 2 changes can be delivered on this voice."
+    "Kokoro has no pitch or volume control. "
+    "The HXI player sets the rule's volume 0.94 on the audio it plays; the server does not observe it. "
+    "0 of 2 changes can be delivered on this voice."
 )
 
 
@@ -559,6 +562,13 @@ _APOLOGETIC_PLANNED = (
             "Delivery: planned for Piper at length scale 1.00 (speed 1.00). The rule's rate 0.98 and pitch 1.04 "
             "cannot be applied. Piper has no pitch or volume control. 0 of 2 changes can be delivered on this voice.",
             id="piper-warm-history",
+        ),
+        pytest.param(
+            _piper(), "apologetic", False,
+            "Delivery: planned for Piper at length scale 1.00 (speed 1.00). The rule's pitch 0.96 and volume 0.94 "
+            "cannot be applied. Piper has no pitch or volume control. The HXI player sets the rule's volume 0.94 "
+            "on the audio it plays; the server does not observe it. 0 of 2 changes can be delivered on this voice.",
+            id="piper-apologetic-history",
         ),
         pytest.param(
             TTSConfig(enabled=True, backend="browser"), "warm", True,
