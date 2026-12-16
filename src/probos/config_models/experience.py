@@ -8,6 +8,8 @@ it references no other config model and no module-level helper in
 from __future__ import annotations
 
 import re
+import sys
+from pathlib import PureWindowsPath
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -692,9 +694,20 @@ class KokoroTTSConfig(BaseModel):
     @field_validator("python_path", "model_path", "voices_path")
     @classmethod
     def _paths_can_name_a_file(cls, value: str) -> str:
-        """A path is non-blank and holds no NUL character, which no file system accepts."""
+        """A path is non-blank and holds no NUL character, which no file system accepts. #1869: on Windows it is
+        not drive-relative (``C:model.onnx``, ``C:``). Such a path is not absolute. Joined to an install root on
+        another drive it keeps its own drive and drops the root, so the file would be looked up in that drive's
+        current directory; joined to a root on the same drive it stays under the root, so what it names depends on
+        where ProbOS is installed (``resolve_executable_path`` also refuses it for the interpreter at run time)."""
         if not value.strip() or "\x00" in value:
             raise ValueError("tts.kokoro: a path must be non-blank and must not contain a NUL character")
+        if sys.platform == "win32":
+            windows = PureWindowsPath(value)
+            if windows.drive and not windows.is_absolute():
+                raise ValueError(
+                    f"tts.kokoro: {value!r} is drive-relative, so it depends on that drive's current directory; "
+                    "write a full path (C:\\kokoro\\kokoro-v1.0.onnx) or a path relative to the ProbOS root"
+                )
         return value
 
     @field_validator("agent_voices")
@@ -1076,11 +1089,15 @@ class TTSConfig(BaseModel):
     location, so existing installs need no change. Operator places the
     files; the repo never ships them (gitignored under ``/tools/``)."""
 
-    timeout_seconds: float = 10.0
+    timeout_seconds: float = Field(default=10.0, gt=0.0, le=600.0, allow_inf_nan=False)
     """Subprocess timeout. Piper on a sentence-length input typically
     takes 0.3-1.5s on CPU; default leaves ample headroom for cold
     model load on first call. Tier-2 log-and-degrade on TimeoutExpired —
-    endpoint returns honest-degrade, browser falls back."""
+    endpoint returns honest-degrade, browser falls back. #1869: at most
+    600 s and finite, as ``tts.kokoro.timeout_seconds``: the resident
+    service's ``threading.Timer`` takes no more than ``threading.TIMEOUT_MAX``
+    (4294967 s on Windows), an infinite deadline never fires, and zero,
+    a negative value or NaN fires at once."""
 
     # AD-738e (BF-285 2026-05-13): prosody controls. Piper-VITS exposes
     # three inference knobs plus a sentence-silence gap. Defaults below

@@ -13,6 +13,7 @@ it cannot speak (an engine error: no phonemes, a speed out of range) is answered
 and no file, and the worker keeps serving. A line it cannot read ends the worker (exit 3). A
 model it cannot load, or a default voice the voices file lacks, ends it before it reads a line
 (exit 2). Logs go to stderr, which the service sends to a file; library prints go there too.
+Native writes to file descriptor 1 go there as well: the protocol answers on a private duplicate of it (#1869 K-FD1).
 
 AD-738g S3a: when the model reports durations (kokoro-onnx's ``has_timings``: the
 ``model-files-v1.1`` export), the worker asks for the phoneme timings with no added pauses and,
@@ -203,14 +204,44 @@ def load_engine(args: argparse.Namespace) -> Engine:
     return Kokoro.from_session(session, args.voices)
 
 
+def isolate_protocol_stream(log: IO[str]) -> IO[bytes]:
+    """#1869 K-FD1: the protocol pipe on a private descriptor, with file descriptor 1 pointed at stderr.
+
+    ``sys.stdout = sys.stderr`` (in ``main``) moves Python-level prints only; a native library
+    (onnxruntime, espeak-ng) writes to file descriptor 1 itself. So the worker keeps a duplicate of
+    fd 1 as its protocol stream and points fd 1 at stderr, before the engine loads. On Windows the C
+    runtime's ``_dup2`` also re-points the process's standard output handle (a console program), so a
+    library that writes through ``GetStdHandle``, or that starts its own C runtime after this call,
+    follows it too. When stdout is not fd 1 (an in-process caller that swapped ``sys.stdout``), nothing
+    is moved. When the duplication fails, one line is logged and the worker serves on stdout as before.
+    """
+    stream = sys.stdout.buffer
+    try:
+        if stream.fileno() != 1:
+            return stream
+    except (OSError, ValueError):  # io.UnsupportedOperation is both: an in-memory stream has no descriptor
+        return stream
+    stream.flush()
+    saved: int | None = None
+    try:
+        saved = os.dup(1)
+        os.dup2(2, 1)
+    except OSError as exc:
+        if saved is not None:
+            os.close(saved)
+        _log(log, f"AD-738g: cannot move native output off the protocol pipe ({type(exc).__name__}: {exc}); serving on stdout")
+        return stream
+    return os.fdopen(saved, "wb")
+
+
 def main(
     argv: list[str] | None = None,
     *,
     engine_factory: Callable[[argparse.Namespace], Engine] = load_engine,
 ) -> int:
     args = build_parser().parse_args(argv)
-    protocol = sys.stdout.buffer
     log = sys.stderr
+    protocol = isolate_protocol_stream(log)  # #1869 K-FD1: before the engine loads
     sys.stdout = sys.stderr  # a library print can never reach the protocol pipe
     try:
         engine = engine_factory(args)

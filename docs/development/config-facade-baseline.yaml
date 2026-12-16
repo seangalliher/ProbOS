@@ -3475,7 +3475,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 0a6bf65c5e20610a4f2d5cd11c1c8fdbf281f2e801c1a76c700d1a82623a13c6
+    schema_sha256: f1908fcf6adf80e41f58238178da4b594d503e825d7a109b75aa77b582ac5846
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
@@ -3690,7 +3690,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 630f4c4fc8cac1e6be8e1da8868b789d549247c3039f2fc4a602bd9eb4469023
+    schema_sha256: 3da6b3728212b78bf04666bf2e9d00d6d845c356ea958742f076c1a0c969dec1
     fields:
     - {default: 'True', name: enabled}
     - {default: '''browser''', name: backend}

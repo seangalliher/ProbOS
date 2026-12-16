@@ -93,6 +93,25 @@ def test_select_backend_unknown_degrades_to_null(caplog):
 
 
 # ---------------------------------------------------------------------------
+# TTSConfig.timeout_seconds (1 test)
+# ---------------------------------------------------------------------------
+
+
+def test_tts_timeout_seconds_refuses_a_deadline_the_timer_cannot_keep():
+    import threading
+
+    # #1869 K-TIMEOUT-PIPER, as test_c4 pins it for tts.kokoro.timeout_seconds: the resident service's threading.Timer
+    # raises OverflowError past TIMEOUT_MAX (4294967.0 on Windows) inside its own thread, so such a deadline never
+    # fires, and infinity is past it too. Zero, a negative value and NaN make the timer fire at once.
+    assert 600.0 <= threading.TIMEOUT_MAX
+    for value in (float("inf"), float("nan"), 0.0, -1.0, 600.01, 4294968.0, 1e30):
+        with pytest.raises(ValueError):
+            TTSConfig(timeout_seconds=value)
+    assert TTSConfig(timeout_seconds=600.0).timeout_seconds == 600.0
+    assert TTSConfig().timeout_seconds == 10.0
+
+
+# ---------------------------------------------------------------------------
 # PiperBackend (7 tests)
 # ---------------------------------------------------------------------------
 

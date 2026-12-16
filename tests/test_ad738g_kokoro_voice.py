@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import struct
+import subprocess
 import sys
 import wave
 from pathlib import Path
@@ -25,11 +26,12 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from probos.audio.tts import KokoroBackend, PiperBackend, TTSResult, select_backend
-from probos.audio.tts import kokoro_backend, resident
+from probos.audio.tts import kokoro_backend, piper_backend, resident
 from probos.audio.tts.kokoro_backend import KOKORO_VOICES, kokoro_speed
 from probos.audio.tts.piper_backend import resolve_executable_path
 from probos.audio.tts.resident import KokoroWorkerKey, PiperOutcome, PiperWorkerKey, VoiceSynthesisService
 from probos.config import AttachmentsConfig, KokoroTTSConfig, LipSyncConfig, TTSConfig
+from probos.config_models import experience
 from probos.execution.command_env import trusted_command_env
 from probos.routers import avatars as avatars_router_mod
 from probos.routers import chat as chat_router_mod
@@ -325,6 +327,101 @@ def test_w7_main_keeps_library_prints_off_the_protocol_pipe(tmp_path: Path, monk
     assert code == 0
     assert stdout.buffer.getvalue() == str(out).encode("utf-8") + b"\n"
     assert "library chatter on stdout" in stderr.getvalue()
+
+
+def test_w11_native_writes_to_fd_1_never_reach_the_protocol_pipe(tmp_path: Path) -> None:
+    # #1869 K-FD1: sys.stdout = sys.stderr moves Python-level prints only. A native library writes to file descriptor 1
+    # itself (here: os.write, while the engine loads and while it speaks), and on Windows a library may write through
+    # the process's standard output handle (here: WriteFile on GetStdHandle). None of it may reach the protocol pipe.
+    record = tmp_path / "engine-calls.native.jsonl"
+    record.write_text("", encoding="utf-8")
+    voices = tmp_path / "voices.bin"
+    voices.write_bytes(b"")
+    out = tmp_path / "out.wav"
+
+    proc = subprocess.run(
+        [
+            sys.executable, "-I", str(FAKE_WORKER), "--model", str(record), "--voices", str(voices),
+            "--threads", "1", "--default-voice", "af_heart",
+        ],
+        input=_line({"text": "NATIVE", "output_file": str(out), "voice": "af_heart"}),
+        capture_output=True,
+        timeout=60,
+    )
+
+    assert proc.returncode == 0
+    assert proc.stdout == str(out).encode("utf-8") + b"\n"  # byte-exact: no chatter, no CR
+    assert b"native load chatter" in proc.stderr
+    assert b"native chatter" in proc.stderr
+    if sys.platform == "win32":
+        assert b"native handle chatter" in proc.stderr
+    assert out.is_file()
+
+
+class _FakeStdoutBuffer:
+    """``sys.stdout.buffer`` for the descriptor cases: ``fileno()`` answers ``descriptor``, or raises
+    ``io.UnsupportedOperation`` (an in-memory stream has no descriptor) when it is ``None``."""
+
+    def __init__(self, descriptor: int | None) -> None:
+        self.descriptor = descriptor
+
+    def fileno(self) -> int:
+        if self.descriptor is None:
+            raise io.UnsupportedOperation("fileno")
+        return self.descriptor
+
+    def flush(self) -> None:
+        pass
+
+
+def _fake_worker_os(calls: list[tuple], *, dup: object = 99, dup2: object = None) -> SimpleNamespace:
+    """The worker module's ``os`` for the descriptor cases. Each call is recorded in ``calls`` as ``(name, args)``;
+    ``dup`` and ``dup2`` answer with the value given, or raise it when it is an exception."""
+
+    def _stub(name: str, answer: object = None):
+        def call(*args: object) -> object:
+            calls.append((name, args))
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+        return call
+
+    return SimpleNamespace(dup=_stub("dup", dup), dup2=_stub("dup2", dup2), close=_stub("close"), fdopen=_stub("fdopen"))
+
+
+@pytest.mark.parametrize("descriptor", [5, None], ids=["descriptor-5", "no-descriptor"])
+def test_w12_isolation_moves_nothing_when_stdout_is_not_descriptor_1(
+    descriptor: int | None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #1869 K-FD1: an in-process caller that swapped sys.stdout (test_w7) keeps its own descriptors.
+    calls: list[tuple] = []
+    buffer = _FakeStdoutBuffer(descriptor)
+    monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=buffer))
+    monkeypatch.setattr(worker, "os", _fake_worker_os(calls))  # the module's global name only
+
+    assert worker.isolate_protocol_stream(io.StringIO()) is buffer
+    assert calls == []
+
+
+def test_w13_a_failed_duplication_logs_one_line_and_serves_on_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
+    # #1869 K-FD1: when the duplication fails the worker serves on stdout as before, and a duplicate that was made is
+    # closed: (a) dup fails; (b) dup succeeds (descriptor 99) and dup2 fails.
+    cases = (
+        ("dup fails", OSError(24, "Too many open files"), None, [("dup", (1,))]),
+        ("dup2 fails", 99, OSError(9, "Bad file descriptor"), [("dup", (1,)), ("dup2", (2, 1)), ("close", (99,))]),
+    )
+    for label, dup, dup2, expected_calls in cases:
+        calls: list[tuple] = []
+        log = io.StringIO()
+        buffer = _FakeStdoutBuffer(1)
+        monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=buffer))
+        monkeypatch.setattr(worker, "os", _fake_worker_os(calls, dup=dup, dup2=dup2))
+
+        assert worker.isolate_protocol_stream(log) is buffer, label
+        assert calls == expected_calls, label
+        lines = log.getvalue().splitlines()
+        assert len(lines) == 1, label
+        assert "cannot move native output off the protocol pipe (OSError" in lines[0], label
 
 
 def test_w8_the_worker_imports_only_the_stdlib_and_numpy_at_module_level_and_src_never_imports_the_engine() -> None:
@@ -628,10 +725,75 @@ async def test_b11_a_drive_relative_interpreter_path_is_refused_never_joined_to_
             resolve_executable_path(configured)
 
     svc = _RecordingService()
-    cfg = _installed(tmp_path, monkeypatch, python_path="C:python.exe")
+    # #1869: the config now refuses this when parsed (test_c5); model_copy skips validation, as a config built in code can, so the run-time refusal stays pinned.
+    cfg = _installed(tmp_path, monkeypatch).model_copy(update={"python_path": "C:python.exe"})
 
     assert await KokoroBackend(cfg, service=svc).synthesize("Hi.") is None
     assert svc.calls == []
+
+
+def _ascii_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.levelno == logging.WARNING and "is not ASCII" in r.getMessage()
+    ]
+
+
+@pytest.mark.asyncio
+async def test_b12_a_non_ascii_interpreter_path_warns_on_windows_and_still_speaks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    # #1869 K-ASCII-RUNTIME: espeak-ng inside a venv cannot open its data under a non-ASCII path on Windows (measured
+    # 2026-11-27). The backend names the path in one WARNING and still tries: the limit is one build's measurement.
+    if not str(tmp_path).isascii():
+        pytest.skip("the ASCII control needs an ASCII temp folder")
+    caplog.set_level(logging.WARNING)
+    caplog.set_level(logging.WARNING, logger="probos.audio.tts")
+    monkeypatch.setattr(kokoro_backend.sys, "platform", "win32")
+
+    # (a) an absolute interpreter path with a non-ASCII folder
+    python = tmp_path / "v\u00e9nv" / "python.exe"
+    python.parent.mkdir()
+    python.write_bytes(b"")
+    cfg = _installed(tmp_path, monkeypatch, python_path=str(python))
+    svc = _RecordingService()
+
+    assert await KokoroBackend(cfg, service=svc).synthesize("Hi.") is not None
+    assert len(svc.calls) == 1  # a warning, not a refusal
+    assert len(_ascii_warnings(caplog)) == 1
+
+    # (b) the default relative path under a non-ASCII install root: the check reads the interpreter path, not the config string
+    caplog.clear()
+    root = tmp_path / "r\u00f6\u00f6t"
+    relative = root / "tools" / "kokoro" / "venv" / "Scripts" / "python.exe"
+    relative.parent.mkdir(parents=True)
+    relative.write_bytes(b"")
+    monkeypatch.setattr(piper_backend, "_probos_root", lambda: root)
+    cfg = _installed(tmp_path, monkeypatch, python_path="tools/kokoro/venv/Scripts/python")
+    svc = _RecordingService()
+
+    assert await KokoroBackend(cfg, service=svc).synthesize("Hi.") is not None
+    assert len(svc.calls) == 1
+    assert len(_ascii_warnings(caplog)) == 1
+
+    # (c) an ASCII control: no warning
+    caplog.clear()
+    cfg = _installed(tmp_path, monkeypatch, python_path=sys.executable)
+    svc = _RecordingService()
+
+    assert await KokoroBackend(cfg, service=svc).synthesize("Hi.") is not None
+    assert len(svc.calls) == 1
+    assert _ascii_warnings(caplog) == []
+
+    # (d) a platform control: the same non-ASCII path off Windows warns of nothing
+    caplog.clear()
+    monkeypatch.setattr(kokoro_backend.sys, "platform", "linux")
+    cfg = _installed(tmp_path, monkeypatch, python_path=str(python))
+    svc = _RecordingService()
+
+    assert await KokoroBackend(cfg, service=svc).synthesize("Hi.") is not None
+    assert len(svc.calls) == 1
+    assert _ascii_warnings(caplog) == []
 
 
 # --- config, registry, selection --------------------------------------------------------------
@@ -692,6 +854,23 @@ def test_c4_a_timeout_the_timer_cannot_take_and_a_path_no_file_can_have_are_refu
         for value in ("tools/kokoro/a\x00b", "", "   "):
             with pytest.raises(ValueError):
                 KokoroTTSConfig(**{name: value})
+
+
+def test_c5_a_drive_relative_kokoro_path_is_refused_when_parsed_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    # #1869 K-DRIVE-REL: C:model.onnx is not absolute. Joined to an install root on another drive it keeps its own
+    # drive and drops the root (the file is looked up in that drive's current directory); on the root's own drive it
+    # stays under the root. Either way what it names depends on the host. On POSIX it is a legal relative name.
+    monkeypatch.setattr(experience.sys, "platform", "win32")
+    for name in ("python_path", "model_path", "voices_path"):
+        for value in ("C:model.onnx", "c:tools\\x.bin", "C:"):
+            with pytest.raises(ValueError, match="drive-relative"):
+                KokoroTTSConfig(**{name: value})
+        for value in ("C:\\tools\\kokoro\\x", "C:/tools/x", "\\\\server\\share\\x", "tools/kokoro/x", "/opt/x"):
+            assert getattr(KokoroTTSConfig(**{name: value}), name) == value
+
+    monkeypatch.setattr(experience.sys, "platform", "linux")
+    for name in ("python_path", "model_path", "voices_path"):
+        assert getattr(KokoroTTSConfig(**{name: "C:model.onnx"}), name) == "C:model.onnx"
 
 
 @pytest.mark.asyncio
