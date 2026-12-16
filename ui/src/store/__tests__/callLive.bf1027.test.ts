@@ -7,7 +7,7 @@ import { setMeetingActive } from '../../components/sidebar/threadApi';
 import {
   CALL_LIVE_CHANNEL_NAME, CALL_LIVE_KIND, resetCallLiveChannelForTests,
 } from '../callLiveChannel';
-import { startCallLiveSync } from '../callLiveSync';
+import { applyCallLiveNotice, startCallLiveSync } from '../callLiveSync';
 import { useStore, type AD791aChatThreadView } from '../useStore';
 import { FakeBroadcastChannel } from './fakeBroadcastChannel';
 
@@ -73,11 +73,13 @@ describe('BF-1027 -- a call started or ended in another tab', () => {
     expect(merged?.title).toBe('Crew call');
   });
 
-  // Kills Y-R2 (a notice creating a thread this tab does not hold). A held thread is told too, so the listener is
-  // shown to run.
+  // Kills Y-R2 (the guard for a thread this tab does not hold): without it the listener reads a thread that is not
+  // there and throws, which the posted-message path surfaces only as an unhandled error after the case has passed,
+  // so the case also calls the function directly. A held thread is told too, so the listener is shown to run.
   it('a notice for a thread this tab does not hold changes nothing', async () => {
     const before = useStore.getState().chatThreads;
 
+    expect(() => applyCallLiveNotice({ threadId: 'bf1027-unheld-thread', live: true })).not.toThrow();
     post('bf1027-unheld-thread', true);
     await settle();
 
