@@ -21,6 +21,7 @@ import asyncio
 import logging
 import math
 import time
+from collections.abc import Collection
 from contextlib import asynccontextmanager
 from threading import Lock
 from typing import Any, AsyncIterator
@@ -44,6 +45,64 @@ _LatestFrameCandidate = tuple[str, float]
 
 #: BF-1085 (#1876 E2): the source a forced describe's synthetic intent carries; the frame's capture source is unknown.
 _FORCE_DESCRIBE_SOURCE = "force_describe"
+
+
+def parse_bound_agent_ids(raw: Any) -> frozenset[str] | None:
+    """AD-742c: the uploader's ``bound_agent_ids`` intent param as a set, or ``None`` for no restriction.
+
+    A non-empty list or tuple restricts to its non-empty string members (possibly none, which restricts to nobody);
+    anything else, absent or empty, is no restriction. BF-1086: one parse for the fan-out and the shared frame.
+    """
+    if isinstance(raw, (list, tuple)) and raw:
+        return frozenset(str(aid) for aid in raw if isinstance(aid, str) and aid)
+    return None
+
+
+def source_binding_admits(profile_store: Any, agent_id: str, sources: Collection[str]) -> bool:
+    """AD-746 Layer 2 + BF-1085 for one agent: may ``agent_id`` receive a frame captured from ``sources``.
+
+    No profile store: yes (pre-AD-746). No profile, no ``perception``, or a ``bound_sources`` that is not a
+    non-empty list or tuple holding a string: yes (the default sees every source; MagicMock-shaped test doubles stay
+    green). A forced describe (``sources == {"force_describe"}``, capture source unknown): only when the binding
+    covers every source in ``PERCEPTION_SOURCES``. Otherwise: when the binding meets at least one of ``sources``
+    (a fused camera+screen frame reaches a camera-bound agent). BF-1086: the observer fan-out
+    (``_filter_by_bound_sources``) and the shared frame (``shared_observation_admits``) both use this.
+    ``sources`` is a Collection, not any Iterable: the fan-out passes one list to every agent, so a one-shot
+    iterator would be spent by the first.
+    """
+    if profile_store is None:
+        return True
+    try:
+        profile = profile_store.get(agent_id)
+    except Exception:
+        profile = None
+    if profile is None or getattr(profile, "perception", None) is None:
+        return True
+    bound = getattr(profile.perception, "bound_sources", None)
+    if not isinstance(bound, (list, tuple)) or not bound:
+        return True
+    bound_set = {s for s in bound if isinstance(s, str)}
+    if not bound_set:
+        return True
+    frame_sources = set(sources)
+    if frame_sources == {_FORCE_DESCRIBE_SOURCE}:
+        return bound_set >= PERCEPTION_SOURCES
+    return bool(frame_sources & bound_set)
+
+
+def shared_observation_admits(observation: VisionObservation, agent_id: str, profile_store: Any) -> bool:
+    """BF-1086 (#2171): may ``agent_id`` receive ``observation`` as a room's shared frame (BF-617).
+
+    The same two bindings as the observer fan-out: the uploader's (AD-742c), then the agent's source binding
+    (AD-746, BF-1085). An observation that did not record its sources counts as a forced describe (unknown source);
+    one that did not record an uploader binding is unrestricted. Pure: reads ``profile_store.get`` only.
+    """
+    if observation.bound_agent_ids is not None and agent_id not in observation.bound_agent_ids:
+        return False
+    sources = observation.capture_sources
+    return source_binding_admits(
+        profile_store, agent_id, (_FORCE_DESCRIBE_SOURCE,) if sources is None else sources,
+    )
 
 
 class _ForceDescribeProgress:
@@ -730,6 +789,11 @@ class VisionConsumer:
             subject_identity = await self._resolve_subject_identity(sha)
             self._identity_resolved_sessions.add(session_id)
 
+        # AD-742c: when the uploader bound the frame to specific agents,
+        # restrict fan-out to that set (intersected with registered
+        # observers). When the params key is absent, fall back to legacy
+        # fan-out-to-all behavior (AD-733a default).
+        _bound = parse_bound_agent_ids(msg.params.get("bound_agent_ids"))
         obs = VisionObservation(
             timestamp=time.time(),
             attachment_ref=sha,
@@ -737,19 +801,15 @@ class VisionConsumer:
             novelty_score=novelty_score,
             subject_identity=subject_identity,
             session_id=session_id,
+            # BF-1086 (#2171): the bindings travel with the frame, so its shared copy honours them.
+            capture_sources=tuple(sources_list),
+            bound_agent_ids=tuple(sorted(_bound)) if _bound is not None else None,
         )
         # BF-617: record the latest observation for the shared-meeting fallback
         # (see ``latest_shared_observation``). Set before fan-out so a frame is
-        # shareable even when the fan-out target set is empty.
+        # shareable even when the fan-out target set is empty; BF-1086: each
+        # shared copy is checked with ``shared_observation_admits``.
         self._last_observation = obs
-        # AD-742c: when the uploader bound the frame to specific agents,
-        # restrict fan-out to that set (intersected with registered
-        # observers). When the params key is absent, fall back to legacy
-        # fan-out-to-all behavior (AD-733a default).
-        _bound_raw = msg.params.get("bound_agent_ids")
-        _bound: set[str] | None = None
-        if isinstance(_bound_raw, (list, tuple)) and _bound_raw:
-            _bound = {str(aid) for aid in _bound_raw if isinstance(aid, str) and aid}
         if _bound is not None:
             fan_out_targets = [
                 aid for aid in self._observer_agent_ids if aid in _bound
@@ -1282,46 +1342,19 @@ class VisionConsumer:
 
         Honest-degrade: when no profile_store is available, the filter
         is bypassed (pre-AD-746 behavior preserved).
+        BF-1086: the per-agent rule is ``source_binding_admits``, shared with the room's shared frame.
         """
         profile_store = getattr(self._runtime, "profile_store", None)
         if profile_store is None:
             return list(agent_ids)
-        frame_sources = set(sources_list)
-        # BF-1085 (#1876 E2): a forced describe does not know which source captured its frame, so an agent with a concrete
-        # binding keeps it only when that binding covers every source; a narrower binding is dropped.
-        source_unknown = frame_sources == {_FORCE_DESCRIBE_SOURCE}
-        kept: list[str] = []
-        for aid in agent_ids:
-            try:
-                profile = profile_store.get(aid)
-            except Exception:
-                profile = None
-            if profile is None or getattr(profile, "perception", None) is None:
-                # No profile binding → default = see all sources.
-                kept.append(aid)
-                continue
-            bound = getattr(profile.perception, "bound_sources", None)
-            # Only treat ``bound`` as a real binding when it's a
-            # concrete list/tuple of strings. MagicMock-shaped values
-            # in tests fall through to the legacy "see all" path so
-            # pre-AD-746 fixtures stay green.
-            if not isinstance(bound, (list, tuple)) or not bound:
-                kept.append(aid)
-                continue
-            bound_set = {s for s in bound if isinstance(s, str)}
-            if not bound_set:
-                kept.append(aid)
-                continue
-            if source_unknown:
-                if bound_set >= PERCEPTION_SOURCES:
-                    kept.append(aid)
-            elif frame_sources & bound_set:
-                kept.append(aid)
-        return kept
+        return [aid for aid in agent_ids if source_binding_admits(profile_store, aid, sources_list)]
 
 
 __all__ = [
     "VisionConsumer",
     "get_or_create_working_memory",
+    "parse_bound_agent_ids",
     "reset_working_memories_for_tests",
+    "shared_observation_admits",
+    "source_binding_admits",
 ]

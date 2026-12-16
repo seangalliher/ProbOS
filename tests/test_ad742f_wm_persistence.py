@@ -147,3 +147,108 @@ def test_factory_reset_clears_store_handle(tmp_path: Path) -> None:
     # Subsequent factory call builds WM with store=None.
     wm = get_or_create_working_memory("agent-y", capacity=4)
     assert wm._store is None
+
+
+# BF-1086 (#2171): the observation's two bindings in the ring store.
+
+# The table as it stood before BF-1086 (seven data columns): the file an earlier build left on disk.
+_SCHEMA_BEFORE_BF1086 = """
+CREATE TABLE vision_observations (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id        TEXT NOT NULL,
+    timestamp       REAL NOT NULL,
+    attachment_ref  TEXT NOT NULL,
+    description     TEXT NOT NULL,
+    novelty_score   REAL NOT NULL,
+    subject_identity TEXT NOT NULL DEFAULT 'unknown',
+    session_id      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_vision_observations_agent_ts
+    ON vision_observations (agent_id, timestamp);
+"""
+
+
+def _bf1086_obs(
+    *, ts: float, desc: str, sources: tuple[str, ...] | None, agents: tuple[str, ...] | None,
+) -> VisionObservation:
+    return VisionObservation(
+        timestamp=ts,
+        attachment_ref="deadbeef",
+        description=desc,
+        novelty_score=0.5,
+        subject_identity="captain",
+        session_id="sess-1",
+        capture_sources=sources,
+        bound_agent_ids=agents,
+    )
+
+
+def test_bf1086_the_bindings_round_trip(tmp_path: Path) -> None:
+    store = WorkingMemoryStore(tmp_path / "wm.db")
+    bound = _bf1086_obs(ts=1.0, desc="bound", sources=("screen",), agents=("e1",))
+    unrecorded = _bf1086_obs(ts=2.0, desc="unrecorded", sources=None, agents=None)
+    nobody = _bf1086_obs(ts=3.0, desc="nobody", sources=(), agents=())
+    ring = VisionWorkingMemory(capacity=8, store=store, agent_id="agent-x")
+    for obs in (bound, unrecorded, nobody):
+        ring.append(obs)  # the ring mirrors each append to the store
+
+    loaded = store.load_for_agent("agent-x", capacity=8)
+
+    assert loaded == [bound, unrecorded, nobody]
+    # () and None stay distinct: a binding of nobody is not "not recorded".
+    assert loaded[1].capture_sources is None and loaded[1].bound_agent_ids is None
+    assert loaded[2].capture_sources == () and loaded[2].bound_agent_ids == ()
+    # A restarted process hydrates its ring from the same rows, bindings included (BF-620's source).
+    assert VisionWorkingMemory(capacity=8, store=store, agent_id="agent-x").entries() == [bound, unrecorded, nobody]
+
+
+def test_bf1086_an_existing_database_gains_the_columns_and_its_rows_load_unrecorded(tmp_path: Path) -> None:
+    db_path = tmp_path / "wm.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(_SCHEMA_BEFORE_BF1086)
+        conn.execute(
+            "INSERT INTO vision_observations "
+            "(agent_id, timestamp, attachment_ref, description, novelty_score, subject_identity, session_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("agent-x", 1.0, "deadbeef", "an old row", 0.5, "captain", "sess-1"),
+        )
+        conn.commit()
+
+    WorkingMemoryStore(db_path)
+    store = WorkingMemoryStore(db_path)  # a second start: the migration must be idempotent
+
+    with sqlite3.connect(db_path) as conn:
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(vision_observations)")]
+    assert store.available is True
+    assert columns.count("capture_sources") == 1 and columns.count("bound_agent_ids") == 1
+    loaded = store.load_for_agent("agent-x", capacity=8)
+    assert [o.description for o in loaded] == ["an old row"]
+    assert loaded[0].capture_sources is None and loaded[0].bound_agent_ids is None
+    # The migrated table takes a bound row and returns it with its bindings, beside the old one.
+    store.append("agent-x", _bf1086_obs(ts=2.0, desc="new", sources=("camera",), agents=("e1",)), capacity=8)
+    loaded = store.load_for_agent("agent-x", capacity=8)
+    assert [(o.description, o.capture_sources, o.bound_agent_ids) for o in loaded] == [
+        ("an old row", None, None),
+        ("new", ("camera",), ("e1",)),
+    ]
+
+
+def test_bf1086_a_row_whose_binding_cannot_be_read_is_not_loaded(tmp_path: Path, caplog) -> None:
+    # A binding that cannot be read is skipped, never loaded as an unrestricted frame. Each case gets its own database.
+    unreadable = (("bound_agent_ids", "{oops"), ("bound_agent_ids", "[1]"), ("capture_sources", "{oops"))
+    for index, (column, raw) in enumerate(unreadable):
+        db_path = tmp_path / f"wm-{index}.db"
+        store = WorkingMemoryStore(db_path)
+        store.append("agent-x", _make_obs(ts=1.0, desc="kept"), capacity=8)
+        store.append("agent-x", _make_obs(ts=2.0, desc="unreadable"), capacity=8)
+        with sqlite3.connect(db_path) as conn:
+            conn.execute(f"UPDATE vision_observations SET {column} = ? WHERE description = ?", (raw, "unreadable"))
+            conn.commit()
+        caplog.clear()
+
+        with caplog.at_level(logging.WARNING, logger="probos.perception.wm_store"):
+            loaded = store.load_for_agent("agent-x", capacity=8)
+
+        assert [o.description for o in loaded] == ["kept"], (column, raw)
+        warned = [r for r in caplog.records if r.levelno == logging.WARNING and "unreadable binding" in r.getMessage()]
+        assert len(warned) == 1, (column, raw)
