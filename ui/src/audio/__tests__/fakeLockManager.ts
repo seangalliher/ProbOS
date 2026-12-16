@@ -49,6 +49,12 @@ export function fakeLockManager(): FakeLocks {
   const manager = {
     request(name: string, options: LockOptions, cb: Callback): Promise<unknown> {
       return new Promise((resolve, reject) => {
+        // BF-1027 R1: the option sets the browser refuses, and a signal already aborted (W3C Web Locks, request()).
+        if ((options.steal && options.ifAvailable) || (options.signal && (options.steal || options.ifAvailable))) {
+          reject(new DOMException('The lock request options are not supported together', 'NotSupportedError'));
+          return;
+        }
+        if (options.signal?.aborted) { reject(abortError()); return; }
         const entry: Entry = { name, cb, resolve, reject };
         if (options.steal) {
           const current = held.get(name);

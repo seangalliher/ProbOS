@@ -684,8 +684,9 @@ describe('BF-1027 -- one open HXI plays a live call', () => {
 });
 
 describe('BF-1027 -- without Web Locks', () => {
-  // Kills P-R8 (the region rendered where there is no lock manager). The same query finds the region in the cases
-  // above, so its absence here is not a blind query.
+  // A compatibility pin: it passes on the base by design (without Web Locks nothing changes). Its job is P-R8 (the
+  // region rendered where there is no lock manager). The same query finds the region in the cases above, so its
+  // absence here is not a blind query.
   it('without Web Locks a live call shows no call audio status and speaks as before', async () => {
     expect('locks' in window.navigator).toBe(false);
     seed({ meetingActive: true });

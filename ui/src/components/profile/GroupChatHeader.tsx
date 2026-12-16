@@ -19,9 +19,12 @@ import { useFocusReturnOnClose } from '../ui/overlay';
 
 interface GroupChatHeaderProps {
   threadId: string;
+  /** BF-1027 (#1961, review round 1): called when this header has started the call, after the server answered
+   *  and before the store shows it live, so the view can take the call for this tab, as the 1:1 Start does. */
+  onCallStarted?: (threadId: string) => void;
 }
 
-export function GroupChatHeader({ threadId }: GroupChatHeaderProps): ReactElement | null {
+export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProps): ReactElement | null {
   const thread = useStore((s) => s.chatThreads.get(threadId));
   const agents = useStore((s) => s.agents);
   const setChatThread = useStore((s) => s.setChatThread);
@@ -123,6 +126,8 @@ export function GroupChatHeader({ threadId }: GroupChatHeaderProps): ReactElemen
       });
     }
     const updated = await setMeetingActive(threadId, !meetingActive);
+    // BF-1027 (#1961, review round 1): starting the call here is the Captain choosing this tab to play it.
+    if (updated && !meetingActive && updated.metadata?.meeting_active) onCallStarted?.(threadId);
     if (updated) setChatThread(updated);
   }
 

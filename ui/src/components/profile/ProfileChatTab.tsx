@@ -982,6 +982,24 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     if (callSpeakerRole !== 'elsewhere') return;
     stopSpeakingFor(speechOwner, 'call-played-elsewhere');
   }, [callSpeakerRole, speechOwner]);
+  // BF-1027 (review round 1): a Start press takes the call only for the mount, and the view, that pressed it. Its
+  // continuation runs after the server answers; by then the Captain may have moved this view to another thread,
+  // or this mount may have ended and a newer one taken its seat.
+  const callMountedRef = useRef(false);
+  useEffect(() => {
+    callMountedRef.current = true;
+    return () => { callMountedRef.current = false; };
+  }, []);
+  const claimStartedCall = useCallback((tid: string): void => {
+    if (!callMountedRef.current) return;
+    const state = useStore.getState();
+    const viewThread = resolveProfileThreadId(
+      outputPolicyThreadIdRef.current, state.activeProfileThreadId, state.threadIdByAgent, outputPolicyAgentIdRef.current,
+    );
+    if (viewThread !== tid) return;
+    // Recorded before the caller's store update, which renders the call live and runs the join that consumes it.
+    if (!callSpeaker().takeOver(tid)) callTakeOverRef.current = tid;
+  }, []);
   // AD-1291: the live-call signal, extracted so the send path's speech CLASS
   // and the output-audio policy cannot drift apart. The same reply is a
   // conversational turn during a live call and narration of already-rendered
@@ -1290,9 +1308,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         tid = thread.id;
       }
       const updated = await setMeetingActive(tid, true);
-      // BF-1027: starting the call here is the Captain choosing this tab to play it. Recorded before the store
-      // update, which renders the call live and runs the join that consumes it.
-      if (updated && !callSpeaker().takeOver(tid)) callTakeOverRef.current = tid;
+      // BF-1027: starting the call here is the Captain choosing this tab to play it, while this mount still shows
+      // that thread (review round 1). Before the store update, which renders the call live.
+      if (updated && updated.metadata?.meeting_active) claimStartedCall(tid);
       if (updated) useStore.getState().setChatThread(updated);
       if (video) void startCameraStream();
       // AD-1062: greet once the call surface is live (1:1 only — the CallMenu
@@ -1301,7 +1319,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     } finally {
       setCallBusy(false);
     }
-  }, [activeThreadId, agentId, callBusy, triggerCallGreeting]);
+  }, [activeThreadId, agentId, callBusy, triggerCallGreeting, claimStartedCall]);
   const handleEndCall = useCallback(async () => {
     if (callBusy || !activeThreadId) return;
     setCallBusy(true);
@@ -2540,7 +2558,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       )}
       {/* AD-917: in-chat group controls (rename / participants / add). Renders
           nothing until a thread exists. Mounted above the message list. */}
-      {activeThreadId && <GroupChatHeader key={activeThreadId} threadId={activeThreadId} />}
+      {activeThreadId && <GroupChatHeader key={activeThreadId} threadId={activeThreadId} onCallStarted={claimStartedCall} />}
       <LiveToolProgress
         threadId={activeThreadId ?? null}
         participantIds={progressBinding?.key === progressKey && progressBinding.repairEpoch === liveRepairEpoch

@@ -150,7 +150,8 @@ describe('BF-1027 call speaker election', () => {
     expect(callSpeaker().role(THREAD)).toBe('unsupported');
   });
 
-  // Kills C-R4 (a `claiming` tab that may play): only `elsewhere` and `claiming` are barred.
+  // Only `elsewhere` and `claiming` are barred. Of these rows only `claiming` kills C-R4 (a `claiming` tab that may
+  // play); the others pin the rest of the table.
   it.each<[CallSpeakerRole, boolean]>([
     ['unsupported', true],
     ['none', true],
