@@ -926,8 +926,10 @@ class ProbOSRuntime:
         # apply_divergence_check when auto_correct_enabled and the
         # original result's magnitude exceeded auto_correct_threshold.
         # Cleared at the START of the NEXT DM reply by
-        # DmReplyPipeline.step_1_sanity_gate_retry (NOT at step_7;
-        # TTS reads the slot AFTER the reply returns).
+        # DmReplyPipeline.step_1_sanity_gate_retry. No speech path reads it
+        # (#1910 C): its only reads are apply_divergence_check's per-utterance
+        # budget check and that clear, so a corrected modulation is computed
+        # and stored but never spoken.
         self.divergence_corrections: dict[str, "DivergenceResult"] = {}
 
         # AD-722a-5: per-agent ring buffer of historical divergence entries.

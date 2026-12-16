@@ -224,6 +224,17 @@ describe('AD-722a-7 applyEmotionalModulation intent layering', () => {
     expect(out.volume).toBeCloseTo(1.0, 9);
   });
 
+  // #1910 A: the intent comes from the reply, so a tag such as `constructor` must apply no factor; a plain-object
+  // lookup returned an inherited member and turned pitch, rate and volume into NaN.
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(
+    'an inherited object key is not an intent (%s)',
+    (name) => {
+      const withName = applyEmotionalModulation(baseline(), signals(), name);
+      const withoutIntent = applyEmotionalModulation(baseline(), signals());
+      expect(withName).toEqual(withoutIntent);
+    },
+  );
+
   it('intent param undefined preserves pre-AD-722a-7 behavior', () => {
     const withoutIntent = applyEmotionalModulation(baseline(), signals({ working_state: 'responding' }));
     const explicitUndefined = applyEmotionalModulation(baseline(), signals({ working_state: 'responding' }), undefined);

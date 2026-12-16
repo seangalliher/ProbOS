@@ -25,7 +25,8 @@ _EMOTION_PROSODY_OVERRIDES: Final[dict[str, dict[str, float]]] = {
     "formal":    {"noise_scale": 0.70, "length_scale": 1.0},
     # ``neutral`` is intentionally absent — keep PiperBackend defaults.
     # Future tuning: ``warm`` / ``apologetic`` / ``playful`` / ``reassuring``
-    # may add entries; tracked as forward marker AD-738e-2.
+    # may add entries; tracked as forward marker AD-738e-2-prosody (renumbered
+    # in Wave 159; AD-738e-2 is the Refs-trailer rule, DECISIONS.md).
 }
 
 

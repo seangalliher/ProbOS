@@ -199,6 +199,13 @@ def describe_delivery(
             parts.append(f"The rule's {listed} {verb_phrase}.")
             if any(d in ("pitch", "volume") for d in missing):
                 parts.append(f"{name} has no pitch or volume control.")
+            if "volume" in missing:
+                # #1910 E: ui/src/audio/voice.ts (the route's only client) sets the rule's volume on the
+                # server audio it plays; the server does not see it, so the counts stay the server's.
+                parts.append(
+                    f"The HXI player sets the rule's volume {delivery.rule_value('volume'):.2f} "
+                    "on the audio it plays; the server does not observe it."
+                )
         m, k = len(delivery.requested), len(delivery.delivered)
         noun = "change" if m == 1 else "changes"
         parts.append(
