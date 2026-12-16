@@ -62,6 +62,7 @@ from probos.ward_room.cut_notice import (  # BF-1020 S1 and S3 (#1931)
 )
 
 if TYPE_CHECKING:
+    from probos.cognitive.belief_shadow import BeliefShadowRecorder
     from probos.cognitive.novelty_gate import NoveltyGate
     from probos.cognitive.standing_interests import StandingInterestService
     from probos.config import DutyScheduleConfig, ProactiveCognitiveConfig, WardRoomConfig
@@ -802,6 +803,7 @@ class ProactiveCognitiveLoop:
         # behavior does not extinguish on a silent failure).
         self._gc_coaching: dict[str, str] = {}
         self._standing_interests = None  # AD-1228: set_standing_interests()
+        self._belief_shadow: "BeliefShadowRecorder | None" = None  # AD-1426: set_belief_shadow()
         self._llm_failure_count: int = 0  # BF-069: consecutive proactive failures
         self._llm_status: str = "operational"  # AD-576: "operational" | "degraded" | "offline"
         self._llm_offline_since: float = 0.0   # AD-576: monotonic timestamp of first failure
@@ -828,6 +830,10 @@ class ProactiveCognitiveLoop:
     def set_standing_interests(self, service: "StandingInterestService | None") -> None:
         """AD-1228: attach the notice source (None detaches). Public setter (LoD)."""
         self._standing_interests = service
+
+    def set_belief_shadow(self, recorder: "BeliefShadowRecorder | None") -> None:
+        """AD-1426: attach the belief-revision shadow recorder (None detaches). Public setter (LoD)."""
+        self._belief_shadow = recorder
 
     def set_qualification_config(self, config: Any) -> None:
         """AD-595e: Set qualification enforcement config."""
@@ -3482,7 +3488,7 @@ class ProactiveCognitiveLoop:
                     except Exception:
                         logger.debug("AD-553: Metric collection failed for %s/%s", callsign, topic_slug, exc_info=True)
 
-                await self._runtime._records_store.write_notebook(
+                _notebook_path = await self._runtime._records_store.write_notebook(
                     callsign=callsign,
                     topic_slug=topic_slug,
                     content=notebook_content,
@@ -3592,6 +3598,13 @@ class ProactiveCognitiveLoop:
                             )
 
                         if conv_result.get("divergence_detected"):
+                            # AD-1426: record the change contradict_entry would make for each divergent pair, first,
+                            # so a later failure in this branch cannot drop it. Nothing is applied; the recorder
+                            # raises no Exception. No recorder (belief_revision.enabled off) leaves this branch as before.
+                            if self._belief_shadow is not None:
+                                await self._belief_shadow.record_divergence(
+                                    conv_result, anchor_path=_notebook_path, anchor_holder=callsign,
+                                )
                             # 1. Emit typed event
                             if hasattr(self._runtime, 'emit_event'):
                                 from probos.events import DivergenceDetectedEvent

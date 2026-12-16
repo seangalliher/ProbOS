@@ -46,13 +46,29 @@ class ConfidenceTracker:
             return self._config.default_confidence
         return entry.confidence
 
+    def preview_confirm(self, entry_path: str) -> float:
+        """AD-1426: the confidence ``confirm(entry_path)`` would return. Changes nothing and creates no entry."""
+        if not self._config.enabled:
+            return self._config.default_confidence
+        return min(1.0, self.get_confidence(entry_path) + self._config.confirm_delta)
+
+    def preview_contradict(self, entry_path: str) -> float:
+        """AD-1426: the confidence ``contradict(entry_path)`` would return. Changes nothing and creates no entry."""
+        if not self._config.enabled:
+            return self._config.default_confidence
+        return max(0.0, self.get_confidence(entry_path) - self._config.contradict_delta)
+
+    def would_auto_supersede(self, confidence: float) -> bool:
+        """AD-1426: whether ``confidence`` is below the auto-supersede threshold (the rule of ``auto_supersede_check``)."""
+        return self._config.enabled and confidence < self._config.auto_supersede_threshold
+
     def confirm(self, entry_path: str) -> float:
         """Confirm an entry, increasing confidence up to 1.0."""
         if not self._config.enabled:
             return self._config.default_confidence
         self.initialize_entry(entry_path)
         entry = self._entries[entry_path]
-        entry.confidence = min(1.0, entry.confidence + self._config.confirm_delta)
+        entry.confidence = self.preview_confirm(entry_path)
         entry.confirmations += 1
         entry.last_updated = time.time()
         return entry.confidence
@@ -63,7 +79,7 @@ class ConfidenceTracker:
             return self._config.default_confidence
         self.initialize_entry(entry_path)
         entry = self._entries[entry_path]
-        entry.confidence = max(0.0, entry.confidence - self._config.contradict_delta)
+        entry.confidence = self.preview_contradict(entry_path)
         entry.contradictions += 1
         entry.last_updated = time.time()
         return entry.confidence
@@ -72,7 +88,7 @@ class ConfidenceTracker:
         """Return True when confidence falls below auto-supersede threshold."""
         if not self._config.enabled:
             return False
-        return self.get_confidence(entry_path) < self._config.auto_supersede_threshold
+        return self.would_auto_supersede(self.get_confidence(entry_path))
 
     def get_presentation_tier(self, entry_path: str) -> str:
         """Return the presentation tier for an entry's current confidence."""

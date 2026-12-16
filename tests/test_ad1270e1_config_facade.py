@@ -1534,10 +1534,12 @@ def test_committed_baseline_records_the_measured_surface(
     # own_models 230 -> 231, and the check prints names=313.
     # AD-1378 S2 L4a (#1935) adds the owned model LessonsConfig: public_names 313 -> 314, owned 300 -> 301,
     # own_models 231 -> 232, and the check prints names=314.
-    assert counts["public_names"] == 314  # AD-1378 S2 L4a (#1935): LessonsConfig (313 -> 314)
-    assert counts["owned"] == 301  # AD-1378 S2 L4a (#1935): LessonsConfig is owned (300 -> 301)
+    # AD-1426 S1 (#2074) adds the owned model BeliefRevisionConfig: public_names 314 -> 315, owned 301 -> 302,
+    # own_models 232 -> 233, and the check prints names=315.
+    assert counts["public_names"] == 315  # AD-1426 S1 (#2074): BeliefRevisionConfig (314 -> 315)
+    assert counts["owned"] == 302  # AD-1426 S1 (#2074): BeliefRevisionConfig is owned (301 -> 302)
     assert counts["incidental"] == 13
-    assert counts["own_models"] == 232  # AD-1378 S2 L4a (#1935): LessonsConfig (231 -> 232)
+    assert counts["own_models"] == 233  # AD-1426 S1 (#2074): BeliefRevisionConfig (232 -> 233)
     # AD-1152 adds only the default-False event_correlation_enabled leaf.
     # AD-1190 adds the four default-None delegation_tree_max_* ceilings (1787 -> 1791).
     # AD-1189 adds the default-0 deferred_tool_schema_threshold_bytes (1791 -> 1792).
@@ -1594,14 +1596,16 @@ def test_committed_baseline_records_the_measured_surface(
     # BF-1019 (#1930) adds QualificationConfig's drift_check_settle_seconds and drift_check_auto_run (1909 -> 1911).
     # BF-1040 (#2064) adds EarnedAgencyConfig.initiative_calibration (1911 -> 1912).
     # #2116 G1 (BF-1051) adds DreamingConfig.dream_events_enabled (1912 -> 1913).
-    assert counts["field_definitions"] == 1913  # #2116 G1 (BF-1051): 1912 -> 1913; AD-1206 intentionally adds github_repository.
+    # AD-1426 S1 (#2074) adds BeliefRevisionConfig's two fields and SystemConfig.belief_revision (1913 -> 1916).
+    assert counts["field_definitions"] == 1916  # AD-1426 S1 (#2074): 1913 -> 1916; AD-1206 intentionally adds github_repository.
     assert counts["aliased_fields"] == 1
     # AD-1270 (#1324) slice 4c removes the BootCampPhaseConfig model (names 310 -> 309, models 230 -> 229).
     # AD-1346 M3c (#1604) adds AdmissionConfig (309 -> 310, 229 -> 230).
     # AD-1355 S1 (#1700) removes HolodeckBirthChamberConfig (310 -> 309).
     # AD-738g S1 (#1662) adds KokoroTTSConfig (310 -> 311, 229 -> 230).
-    assert len(baseline["names"]) == 314  # AD-1378 S2 L4a (#1935): LessonsConfig (313 -> 314)
-    assert len(baseline["models"]) == 233  # AD-1378 S2 L4a (#1935): LessonsConfig (232 -> 233)
+    # AD-1426 S1 (#2074) adds BeliefRevisionConfig (314 -> 315, 233 -> 234).
+    assert len(baseline["names"]) == 315  # AD-1426 S1 (#2074): BeliefRevisionConfig (314 -> 315)
+    assert len(baseline["models"]) == 234  # AD-1426 S1 (#2074): BeliefRevisionConfig (233 -> 234)
 
 
 def test_committed_baseline_records_the_awkward_models(
@@ -1842,7 +1846,8 @@ def test_check_is_green_on_the_committed_baseline() -> None:
     # AD-738g S1 (#1662) adds KokoroTTSConfig (names=310 -> names=311).
     # AD-1378 S0 (#1935) adds MusicConfig (names=311 -> names=312).
     # AD-1378 S1 (#1935) adds HearingConfig (names=312 -> names=313).
-    assert "names=314" in proc.stdout  # AD-1378 S2 L4a (#1935): LessonsConfig (names=313 -> names=314)
+    # AD-1378 S2 L4a (#1935) adds LessonsConfig (names=313 -> names=314).
+    assert "names=315" in proc.stdout  # AD-1426 S1 (#2074): BeliefRevisionConfig (names=314 -> names=315)
 
 
 def test_config_facade_runs_between_the_other_two_config_phases() -> None:

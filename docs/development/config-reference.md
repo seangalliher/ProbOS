@@ -724,6 +724,15 @@ AD-444: Knowledge confidence scoring configuration.
 | `auto_apply_threshold` | `float` | `0.8` | — |  |
 | `suppress_threshold` | `float` | `0.5` | — |  |
 
+## `belief_revision`
+
+AD-1426 (#2074): wiring the contradiction and verification hooks that had no caller, shadow-first.
+
+| Field | Type | Default | Bounds | Description |
+|---|---|---|---|---|
+| `enabled` | `bool` | `False` | — | AD-1426: record in belief_shadow.db the confidence change each existing revision hook would make when a contradiction is detected (S1: an AD-554 notebook divergence), without applying it. Off (the default) builds nothing, creates no file and leaves every path as before. Nothing recorded changes a confidence, a recall weight or any agent's trust. |
+| `shadow_retention_days` | `int` | `90` | ≥ 1 | AD-1426: days a shadow record is kept; each write deletes the records older than this. |
+
 ## `lint`
 
 AD-563: Knowledge linting configuration.
