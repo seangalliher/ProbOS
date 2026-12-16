@@ -18,14 +18,22 @@
  * Honest-degrade paths:
  *
  * - ``createVadSession()`` returns ``null`` (runtime or model absent) →
- *   no-op; ``startVoiceActivity()`` resolves cleanly without armed state.
- * - ``getUserMedia`` rejects → no-op; permission denial is a Captain
- *   choice, not an error.
+ *   no-op at a first start (``startVoiceActivity()`` resolves cleanly without armed state); a reopen
+ *   has released the old stream, so it publishes ``failed`` ``unknown`` instead (BF-1022 A1, rule I4).
+ * - ``getUserMedia`` rejects → the loop stays unarmed and the reason is published (BF-1022, ``speechMicDevice.ts``); start resolves false and nothing throws.
  * - Endpoint returns 503 (``vad_engagement_enabled=false``) → loop
  *   stops firing further POSTs for the lifetime of this session.
  */
 import { createVadSession, type VadSession } from './silero-vad';
 import { usePerceptionModeStore } from '../store/usePerceptionModeStore';
+import {
+  audioInputFingerprint,
+  classifyMicError,
+  loadSpeechMicChoice,
+  publishSpeechMicStatus,
+  setSpeechMicReopenHandler,
+  type SpeechMicFailureKind,
+} from './speechMicDevice';
 
 interface VadOptions {
   /** Agent ID to engage; omit for runtime-wide engagement. */
@@ -132,6 +140,8 @@ interface LoopState {
   // AD-1378 S1-H: the guard this loop was armed under, told when the loop stops.
   guard: SpeechMicGuard | null;
   guardOwner: SpeechMicOwner;
+  // BF-1022: removes the open track's 'ended' listener.
+  untrack: (() => void) | null;
 }
 
 let _state: LoopState | null = null;
@@ -289,9 +299,16 @@ export function startVoiceActivity(opts: VadOptions = {}): Promise<boolean> {
   if (_state && _state.active) return Promise.resolve(true);
   // AD-1378 S1-H: a second call while a startup is pending joins it (one getUserMedia).
   if (_pending) return _pending;
+  // BF-1022 (#1955): follow device changes until the matching stop.
+  _ensureFollow(opts);
+  return _beginStartup(opts);
+}
+
+function _beginStartup(opts: VadOptions, reopen = false): Promise<boolean> {
   const generation = ++_generation;
-  const startup: Promise<boolean> = _startup(opts, generation).finally(() => {
+  const startup: Promise<boolean> = _startup(opts, generation, reopen).finally(() => {
     if (_pending === startup) _pending = null;
+    void _recordFingerprint();
   });
   _pending = startup;
   return startup;
@@ -302,7 +319,207 @@ export function startVoiceActivity(opts: VadOptions = {}): Promise<boolean> {
 let _generation = 0;
 let _pending: Promise<boolean> | null = null;
 
-async function _startup(opts: VadOptions, generation: number): Promise<boolean> {
+// BF-1022 (#1955): device follow. The loop reopens on the current device when the open track ends, or
+// when the audio-input list changes while it follows the system default (or a missing choice): read on
+// devicechange and on a focus or visibility return, because Chrome fires no devicechange when the OS
+// default changes. One reopen per burst, never mid-utterance unless the track ended, at most
+// AUTO_REOPEN_LIMIT automatic reopens per window, and the same startup (so the hearing guard runs again).
+const DEVICE_CHANGE_DEBOUNCE_MS = 500;
+const REOPEN_DEFER_POLL_MS = 250;
+const REOPEN_DEFER_MAX_MS = 8000;
+const AUTO_REOPEN_LIMIT = 3;
+const AUTO_REOPEN_WINDOW_MS = 30_000;
+
+type LastOutcome = SpeechMicFailureKind | 'refused' | null;
+
+interface Follow {
+  opts: VadOptions;
+  timer: ReturnType<typeof setTimeout> | null;
+  trackEnded: boolean;
+  sawDeviceChange: boolean;
+  reopenDue: boolean;
+  deferredSince: number | null;
+  attempts: number[];
+  stopped: boolean;
+  fingerprint: string | null;
+  lastFailure: LastOutcome;
+  missingChoiceId: string | null;
+  detach: () => void;
+}
+
+let _follow: Follow | null = null;
+
+function _ensureFollow(opts: VadOptions): void {
+  if (_follow) return;
+  const md = (globalThis as any).navigator?.mediaDevices;
+  const win = (globalThis as any).window;
+  const doc = (globalThis as any).document;
+  const onDeviceChange = (): void => _scheduleReopen('devicechange');
+  const onFocus = (): void => _scheduleReopen('focus');
+  const onVisibility = (): void => {
+    if (doc?.visibilityState === 'visible') _scheduleReopen('focus');
+  };
+  if (md && typeof md.addEventListener === 'function') md.addEventListener('devicechange', onDeviceChange);
+  if (win && typeof win.addEventListener === 'function') win.addEventListener('focus', onFocus);
+  if (doc && typeof doc.addEventListener === 'function') doc.addEventListener('visibilitychange', onVisibility);
+  _follow = {
+    opts, timer: null, trackEnded: false, sawDeviceChange: false, reopenDue: false, deferredSince: null,
+    attempts: [], stopped: false, fingerprint: null, lastFailure: null, missingChoiceId: null,
+    detach: () => {
+      if (md && typeof md.removeEventListener === 'function') md.removeEventListener('devicechange', onDeviceChange);
+      if (win && typeof win.removeEventListener === 'function') win.removeEventListener('focus', onFocus);
+      if (doc && typeof doc.removeEventListener === 'function') doc.removeEventListener('visibilitychange', onVisibility);
+    },
+  };
+  setSpeechMicReopenHandler(() => _reopenNow('captain'));
+}
+
+function _endFollow(): void {
+  const follow = _follow;
+  if (!follow) return;
+  _follow = null;
+  if (follow.timer !== null) clearTimeout(follow.timer);
+  follow.detach();
+  setSpeechMicReopenHandler(null);
+}
+
+function _scheduleReopen(reason: 'devicechange' | 'focus' | 'ended'): void {
+  const follow = _follow;
+  if (!follow) return;
+  if (reason === 'ended') follow.trackEnded = true;
+  if (reason === 'devicechange') follow.sawDeviceChange = true;
+  _setFollowTimer(follow, DEVICE_CHANGE_DEBOUNCE_MS, () => { void _considerReopen(follow); });
+}
+
+/** The follow's one timer, a debounced look or a deferral poll: a new one always replaces the old (A1, I1). */
+function _setFollowTimer(follow: Follow, ms: number, run: () => void): void {
+  if (follow.timer !== null) clearTimeout(follow.timer); // one timer at a time
+  follow.timer = setTimeout(() => { follow.timer = null; run(); }, ms);
+}
+
+async function _recordFingerprint(): Promise<void> {
+  const follow = _follow;
+  if (!follow) return;
+  const fingerprint = await audioInputFingerprint();
+  if (_follow === follow && fingerprint !== null) follow.fingerprint = fingerprint;
+}
+
+function _trackEnded(): boolean {
+  const track = _state?.stream?.getAudioTracks?.()[0];
+  return Boolean(_state?.active) && track?.readyState === 'ended';
+}
+
+/** Whether to reopen: the track ended; or the stream is not open after a retryable failure and the input
+ *  list changed; or the stream follows the default (or a missing choice) and the list changed. */
+function _shouldReopen(state: { ended: boolean; open: boolean; listChanged: boolean; lastFailure: LastOutcome; onChoice: boolean }): boolean {
+  if (state.ended) return true;
+  if (!state.open) return state.listChanged && state.lastFailure !== null && state.lastFailure !== 'denied' && state.lastFailure !== 'unsupported';
+  if (state.onChoice) return false; // on the chosen device: only its end reopens it
+  return state.listChanged;
+}
+
+async function _considerReopen(follow: Follow): Promise<void> {
+  if (_follow !== follow) return;
+  if (_pending) {
+    _scheduleReopen('focus'); // a startup is running: look again after it
+    return;
+  }
+  const ended = follow.trackEnded || _trackEnded();
+  const sawChange = follow.sawDeviceChange;
+  follow.trackEnded = false;
+  follow.sawDeviceChange = false;
+  const fingerprint = await audioInputFingerprint();
+  if (_follow !== follow) return;
+  if (_pending !== null) {
+    // A1 (I2): a startup began during the read (the Captain's reopen, or a start). It opens the current
+    // device, so this look's reasons are answered: look again after it, as before the read.
+    _scheduleReopen('focus');
+    return;
+  }
+  const listChanged = fingerprint === null || follow.fingerprint === null ? sawChange : fingerprint !== follow.fingerprint;
+  if (fingerprint !== null) follow.fingerprint = fingerprint;
+  const onChoice = loadSpeechMicChoice() !== null && follow.missingChoiceId === null;
+  const open = Boolean(_state?.active);
+  if (!follow.reopenDue && !_shouldReopen({ ended, open, listChanged, lastFailure: follow.lastFailure, onChoice })) return;
+  follow.reopenDue = true;
+  _reopenWhenQuiet(follow, ended);
+}
+
+function _reopenWhenQuiet(follow: Follow, ended: boolean): void {
+  if (_follow !== follow) return;
+  if (!ended && _speechActiveForTap) {
+    follow.deferredSince ??= Date.now();
+    if (Date.now() - follow.deferredSince < REOPEN_DEFER_MAX_MS) {
+      _setFollowTimer(follow, REOPEN_DEFER_POLL_MS, () => _reopenWhenQuiet(follow, false));
+      return;
+    }
+  }
+  _reopenNow('auto');
+}
+
+/** An automatic reopen is allowed while fewer than AUTO_REOPEN_LIMIT ran in the window. At the limit a
+ *  working stream stays; a dead or failed one is released and the pause is said. */
+function _allowAutoReopen(follow: Follow): boolean {
+  const now = Date.now();
+  follow.attempts = follow.attempts.filter((at) => now - at < AUTO_REOPEN_WINDOW_MS);
+  if (follow.attempts.length >= AUTO_REOPEN_LIMIT) {
+    follow.stopped = true;
+    if (_state?.active && !_trackEnded()) return false; // a working stream stays: only a dead one is given up
+    _flushSpeechForReopen();
+    _releaseLoop();
+    const kind = follow.lastFailure !== null && follow.lastFailure !== 'refused' ? follow.lastFailure : 'unknown';
+    publishSpeechMicStatus({ state: 'failed', kind, detail: 'it keeps disconnecting', stopped: true });
+    return false;
+  }
+  follow.attempts.push(now);
+  follow.stopped = false;
+  return true;
+}
+
+function _reopenNow(kind: 'auto' | 'captain'): void {
+  const follow = _follow;
+  if (!follow) return;
+  if (follow.timer !== null) {
+    clearTimeout(follow.timer);
+    follow.timer = null;
+  }
+  follow.reopenDue = false;
+  follow.deferredSince = null;
+  follow.trackEnded = false; // the reopen answers the reasons gathered for the old stream
+  follow.sawDeviceChange = false;
+  if (kind === 'captain') {
+    follow.attempts = []; // the Captain's action resets the automatic limit
+    follow.stopped = false;
+  } else if (!_allowAutoReopen(follow)) {
+    return;
+  }
+  _flushSpeechForReopen();
+  _releaseLoop();
+  publishSpeechMicStatus({ state: 'opening' }); // the old stream is released; the new open is pending
+  void _beginStartup(follow.opts, true);
+}
+
+/** Before the stream is replaced, an utterance in flight is closed as captured, the way a pause closes it. */
+function _flushSpeechForReopen(): void {
+  if (!_speechActiveForTap) return;
+  _speechActiveForTap = false;
+  _silenceStartAt = null;
+  const at = Date.now();
+  for (const handler of [..._pcmSubscribers]) {
+    try {
+      handler.onSpeechEnd?.(at); // close the utterance as captured
+    } catch {
+      // Tier-2.
+    }
+  }
+}
+
+function _openFailed(failure: { kind: SpeechMicFailureKind; detail: string }): void {
+  if (_follow) _follow.lastFailure = failure.kind;
+  publishSpeechMicStatus({ state: 'failed', kind: failure.kind, detail: failure.detail, stopped: _follow?.stopped ?? false });
+}
+
+async function _startup(opts: VadOptions, generation: number, reopen: boolean): Promise<boolean> {
   const options = {
     agent: opts.agent,
     minSpeechMs: opts.minSpeechMs ?? 400,
@@ -357,27 +574,41 @@ async function _startup(opts: VadOptions, generation: number): Promise<boolean> 
   };
   session = await createVadSession();
   if (!session) {
+    // BF-1022 A1 (I4): a reopen has already released the old stream, so the failure is said. A first start
+    // without the detector stays the silent honest degrade it was.
+    if (reopen && !cancelled()) _openFailed({ kind: 'unknown', detail: 'the speech detector did not load' });
     return false;
   }
   if (cancelled()) return abandon(false);
+  publishSpeechMicStatus({ state: 'opening' });
+  // BF-1022: the Captain's per-browser choice, by exact id; a missing one falls back to the default and says so.
+  const choice = loadSpeechMicChoice();
+  let missingChoice: string | null = null;
   try {
     const md = (globalThis as any).navigator?.mediaDevices;
     if (!md || typeof md.getUserMedia !== 'function') {
       session.destroy();
+      _openFailed({ kind: 'unsupported', detail: '' });
       return false;
     }
     // AD-760: enable echo cancellation, noise suppression, and AGC on
     // the conversation pipeline's single getUserMedia call. First-line
     // defense against TTS bleed driving false barge-ins.
-    stream = await md.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
-  } catch {
+    const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    try {
+      stream = await md.getUserMedia({ audio: choice !== null ? { ...audio, deviceId: { exact: choice.deviceId } } : audio });
+    } catch (error) {
+      const failure = classifyMicError(error);
+      if (choice !== null && failure.kind === 'no_device' && !cancelled()) {
+        stream = await md.getUserMedia({ audio });
+        missingChoice = choice.label;
+      } else {
+        throw error;
+      }
+    }
+  } catch (error) {
     session.destroy();
+    if (!cancelled()) _openFailed(classifyMicError(error));
     return false;
   }
   if (cancelled()) return abandon(false);
@@ -397,6 +628,8 @@ async function _startup(opts: VadOptions, generation: number): Promise<boolean> 
       } catch {
         // Tier-2: track.stop() throwing on a refused stream is non-actionable.
       }
+      if (_follow) _follow.lastFailure = 'refused';
+      publishSpeechMicStatus({ state: 'refused' });
       session.destroy();
       return false;
     }
@@ -455,6 +688,15 @@ async function _startup(opts: VadOptions, generation: number): Promise<boolean> 
       workletNode = null;
     }
   }
+  // BF-1022: an ended track (unplugged, or the device was taken) reopens on the current device.
+  let untrack: (() => void) | null = null;
+  const opened = stream;
+  const track = opened?.getAudioTracks?.()[0];
+  if (track && typeof track.addEventListener === 'function') {
+    const onEnded = (): void => { if (_state?.stream === opened) _scheduleReopen('ended'); };
+    track.addEventListener('ended', onEnded);
+    untrack = () => track.removeEventListener('ended', onEnded);
+  }
   _state = {
     stream,
     audioCtx,
@@ -468,7 +710,14 @@ async function _startup(opts: VadOptions, generation: number): Promise<boolean> 
     workletNode,
     guard: opts.guard ?? null,
     guardOwner: owner,
+    untrack,
   };
+  if (_follow) {
+    _follow.lastFailure = null;
+    _follow.missingChoiceId = missingChoice !== null && choice !== null ? choice.deviceId : null;
+  }
+  const label = track?.label;
+  publishSpeechMicStatus({ state: 'open', label: typeof label === 'string' ? label : '', missingChoice });
   _scheduleNextTick();
   return true;
 }
@@ -477,11 +726,23 @@ async function _startup(opts: VadOptions, generation: number): Promise<boolean> 
  * Stop the loop and release the mic. Idempotent.
  */
 export function stopVoiceActivity(): void {
+  // BF-1022: an explicit stop ends device following and says the microphone is off.
+  _endFollow();
+  _releaseLoop();
+  publishSpeechMicStatus({ state: 'off' });
+}
+
+function _releaseLoop(): void {
   // AD-1378 S1-H: cancels a pending startup as well as stopping a running loop.
   _generation += 1;
   _pending = null;
   if (!_state) return;
   _state.active = false;
+  try {
+    _state.untrack?.();
+  } catch {
+    // Tier-2.
+  }
   if (_state.pendingTimer) {
     clearTimeout(_state.pendingTimer);
     _state.pendingTimer = null;
