@@ -1,7 +1,8 @@
 # BF-1022 + BF-1025 slice 1 -- the speech mic follows a device change and names a failed open; a call's open mic stays armed through the agent's turn (#1955, #1959)
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-15
-**Status:** ready to build from `origin/main` after BF-1027 (#1961) merges. **Anchors** were read at `722727ae3` (`origin/main` `20678b2ef` + BF-1027's contract, M1 and M2). Under `ui/src`, BF-1027 changes only `ProfileChatTab.tsx`, `test/setup.ts` and its own new files: `git diff --name-only origin/main HEAD -- ui/src` lists `callSpeaker.ts`, `useCallSpeaker.ts`, `ProfileChatTab.tsx`, `test/setup.ts` and three test files. So `voiceActivity.ts`, `conversationController.ts`, `BridgeEnvironment.tsx`, `speechMicGuard.ts`, `App.tsx` and `CompactApp.tsx` are equal on both bases. `ProfileChatTab.tsx` anchors include BF-1027's E7 and the Builder re-checks them on the real base (§16). **Dependencies:** BF-1027 merged. **Tests:** 54 named cases in 7 new files and 5 added cases in one existing file. **Numbers:** BF-1022 and BF-1025 are the issues' own; no new AD or BF.
+**Amended:** A1 (2026-12-16, `claude-architect`): M2 hard-stop triage; §2, §3.4, §3.5, §4, §5, §6, §7, §8, §11, §12.2, §14, §16.
+**Status:** ready to build from `origin/main` after BF-1027 (#1961) merges. **Anchors** were read at `722727ae3` (`origin/main` `20678b2ef` + BF-1027's contract, M1 and M2). Under `ui/src`, BF-1027 changes only `ProfileChatTab.tsx`, `test/setup.ts` and its own new files: `git diff --name-only origin/main HEAD -- ui/src` lists `callSpeaker.ts`, `useCallSpeaker.ts`, `ProfileChatTab.tsx`, `test/setup.ts` and three test files. So `voiceActivity.ts`, `conversationController.ts`, `BridgeEnvironment.tsx`, `speechMicGuard.ts`, `App.tsx` and `CompactApp.tsx` are equal on both bases. `ProfileChatTab.tsx` anchors include BF-1027's E7 and the Builder re-checks them on the real base (§16). **Dependencies:** BF-1027 merged. **Tests:** §4 (its count is stated there only). **Numbers:** BF-1022 and BF-1025 are the issues' own; no new AD or BF.
 
 **License posture.** No new dependency, no copied code.
 
@@ -52,7 +53,7 @@ Verify all changes comply with the Engineering Principles in `.github/copilot-in
   - the open stream's published state;
   - the failure classification;
   - the device list and wording.
-- It is a separate module because 16 test files mock `voiceActivity` with a factory, and a consumer reading a new export from it would fail under all of them.
+- It is a separate module because test files mock `voiceActivity` with a factory, and a consumer reading a new export from it would fail under all of them.
 - `voiceActivity.ts` gains a device-follow block. It is installed by `startVoiceActivity` and removed by `stopVoiceActivity`. A reopen happens when:
   1. the open track ended (event, or `readyState === 'ended'`); or
   2. the stream follows the system default (or a missing choice) and the audio-input list changed. The list is read on `devicechange`, on a window `focus`, or when the page becomes visible again. Chrome fires no `devicechange` on an OS default change (§15).
@@ -64,6 +65,11 @@ Verify all changes comply with the Engineering Principles in `.github/copilot-in
   - reruns the same startup, so the hearing guard checks the new device.
 - At most 3 automatic reopens run per 30 s, and a working stream is never given up for the limit.
 - A denied or unsupported microphone is never retried automatically. The Captain's choice or "Reopen microphone" resets the limit and tries at once.
+- **Follow invariants (A1):**
+  - I1. One timer: the follow holds one timer (a debounced look or a deferral poll); a new one replaces the old.
+  - I2. A look that read the input list checks again for a startup that began during the read, and if so looks again after it.
+  - I3. A reopen answers every reason gathered for the old stream (`trackEnded`, `sawDeviceChange`); the list is re-baselined after the startup.
+  - I4. Every release of the stream publishes: stop `off`; a reopen `opening`; the limit with a dead stream `failed` (stopped); a reopen whose speech detector does not load `failed unknown`. No `open` outlives its stream. A first start without the detector publishes nothing (unchanged).
 
 **Choice and failure (M3).**
 - The choice lives in Bridge, Environment, "Speech microphone": `Field` + `Select`, plus a `Button` "Reopen microphone" that is never disabled and is `pending` while opening.
@@ -295,7 +301,7 @@ function conversationSilenceTimeoutMs(): number {
  * - The state of the speech stream voiceActivity.ts opens (it publishes; the composer and the Bridge read).
  * - Why an open failed, from the error's name, and the words the HXI shows for each state.
  *
- * A separate module, not exports of voiceActivity.ts: 16 test files mock that module with a factory, and a
+ * A separate module, not exports of voiceActivity.ts: test files mock that module with a factory, and a
  * component that read a new name from it would fail under every one of them. */
 import { speechMicName } from './speechMicGuard';
 
@@ -470,6 +476,7 @@ export function speechMicFieldDescription(s: SpeechMicStatus, named: boolean): s
 | same | failed `in_use` | `The microphone could not start; another app may be using it. Close that app, then choose Reopen microphone (Bridge, Environment).` |
 | same | failed `unsupported` | `This page cannot open a microphone: it needs HTTPS or localhost.` |
 | same | failed `unknown` | `The microphone could not be opened ({detail}). To try again, choose Reopen microphone (Bridge, Environment).` |
+| same | failed `unknown`, empty detail | `The microphone could not be opened (no reason given). To try again, choose Reopen microphone (Bridge, Environment).` |
 | same | suffix when `stopped` | ` Retrying paused: 3 tries in 30 seconds.` |
 | same | open, chosen device missing | `Your chosen microphone ({saved}) is not connected. Using the system default: {label}.` |
 | Bridge description | open / opening / refused / failed / off | `Open: {label}` / `Opening the microphone…` / `Not armed on the opened device: see the Hearing panel.` / `Not open.` / `Speech capture is off.` |
@@ -477,12 +484,18 @@ export function speechMicFieldDescription(s: SpeechMicStatus, named: boolean): s
 | Bridge | field label, options, button | `Speech microphone`; `System default`, `{label} (not connected)`; `Reopen microphone` |
 | composer | region name | `Microphone status` |
 | limiter detail | a device that keeps ending | `it keeps disconnecting` |
+| reopen detail | the speech detector did not load at a reopen (I4) | `the speech detector did not load` |
 
 `{label}` goes through `speechMicName` (an empty label reads "an unnamed device").
 
 ### 3.5 M2: `ui/src/audio/voiceActivity.ts` (device follow)
 
-1. **Header comment** `:22-23`. Replace the getUserMedia bullet with:
+1. **Header comment** `:20-23`. Replace the createVadSession bullet (the two lines at `:20-21`) and the getUserMedia bullet (`:22-23`) with:
+   ```
+    * - ``createVadSession()`` returns ``null`` (runtime or model absent) →
+    *   no-op at a first start (``startVoiceActivity()`` resolves cleanly without armed state); a reopen
+    *   has released the old stream, so it publishes ``failed`` ``unknown`` instead (BF-1022 A1, rule I4).
+   ```
    `- ``getUserMedia`` rejects → the loop stays unarmed and the reason is published (BF-1022, ``speechMicDevice.ts``); start resolves false and nothing throws.`
 2. **Import.** After `import { usePerceptionModeStore } from '../store/usePerceptionModeStore';` add:
 ```ts
@@ -507,9 +520,9 @@ export function startVoiceActivity(opts: VadOptions = {}): Promise<boolean> {
   return _beginStartup(opts);
 }
 
-function _beginStartup(opts: VadOptions): Promise<boolean> {
+function _beginStartup(opts: VadOptions, reopen = false): Promise<boolean> {
   const generation = ++_generation;
-  const startup: Promise<boolean> = _startup(opts, generation).finally(() => {
+  const startup: Promise<boolean> = _startup(opts, generation, reopen).finally(() => {
     if (_pending === startup) _pending = null;
     void _recordFingerprint();
   });
@@ -589,8 +602,13 @@ function _scheduleReopen(reason: 'devicechange' | 'focus' | 'ended'): void {
   if (!follow) return;
   if (reason === 'ended') follow.trackEnded = true;
   if (reason === 'devicechange') follow.sawDeviceChange = true;
-  if (follow.timer !== null) clearTimeout(follow.timer);
-  follow.timer = setTimeout(() => { follow.timer = null; void _considerReopen(follow); }, DEVICE_CHANGE_DEBOUNCE_MS);
+  _setFollowTimer(follow, DEVICE_CHANGE_DEBOUNCE_MS, () => { void _considerReopen(follow); });
+}
+
+/** The follow's one timer, a debounced look or a deferral poll: a new one always replaces the old (A1, I1). */
+function _setFollowTimer(follow: Follow, ms: number, run: () => void): void {
+  if (follow.timer !== null) clearTimeout(follow.timer); // one timer at a time
+  follow.timer = setTimeout(() => { follow.timer = null; run(); }, ms);
 }
 
 async function _recordFingerprint(): Promise<void> {
@@ -626,6 +644,12 @@ async function _considerReopen(follow: Follow): Promise<void> {
   follow.sawDeviceChange = false;
   const fingerprint = await audioInputFingerprint();
   if (_follow !== follow) return;
+  if (_pending !== null) {
+    // A1 (I2): a startup began during the read (the Captain's reopen, or a start). It opens the current
+    // device, so this look's reasons are answered: look again after it, as before the read.
+    _scheduleReopen('focus');
+    return;
+  }
   const listChanged = fingerprint === null || follow.fingerprint === null ? sawChange : fingerprint !== follow.fingerprint;
   if (fingerprint !== null) follow.fingerprint = fingerprint;
   const onChoice = loadSpeechMicChoice() !== null && follow.missingChoiceId === null;
@@ -640,7 +664,7 @@ function _reopenWhenQuiet(follow: Follow, ended: boolean): void {
   if (!ended && _speechActiveForTap) {
     follow.deferredSince ??= Date.now();
     if (Date.now() - follow.deferredSince < REOPEN_DEFER_MAX_MS) {
-      follow.timer = setTimeout(() => { follow.timer = null; _reopenWhenQuiet(follow, false); }, REOPEN_DEFER_POLL_MS);
+      _setFollowTimer(follow, REOPEN_DEFER_POLL_MS, () => _reopenWhenQuiet(follow, false));
       return;
     }
   }
@@ -675,6 +699,8 @@ function _reopenNow(kind: 'auto' | 'captain'): void {
   }
   follow.reopenDue = false;
   follow.deferredSince = null;
+  follow.trackEnded = false; // the reopen answers the reasons gathered for the old stream
+  follow.sawDeviceChange = false;
   if (kind === 'captain') {
     follow.attempts = []; // the Captain's action resets the automatic limit
     follow.stopped = false;
@@ -683,7 +709,8 @@ function _reopenNow(kind: 'auto' | 'captain'): void {
   }
   _flushSpeechForReopen();
   _releaseLoop();
-  void _beginStartup(follow.opts);
+  publishSpeechMicStatus({ state: 'opening' }); // the old stream is released; the new open is pending
+  void _beginStartup(follow.opts, true);
 }
 
 /** Before the stream is replaced, an utterance in flight is closed as captured, the way a pause closes it. */
@@ -710,6 +737,9 @@ function _openFailed(failure: { kind: SpeechMicFailureKind; detail: string }): v
 ```ts
   session = await createVadSession();
   if (!session) {
+    // BF-1022 A1 (I4): a reopen has already released the old stream, so the failure is said. A first start
+    // without the detector stays the silent honest degrade it was.
+    if (reopen && !cancelled()) _openFailed({ kind: 'unknown', detail: 'the speech detector did not load' });
     return false;
   }
   if (cancelled()) return abandon(false);
@@ -746,6 +776,7 @@ function _openFailed(failure: { kind: SpeechMicFailureKind; detail: string }): v
   }
 ```
    (With no choice the call's argument still equals `src/__tests__/voiceActivity.test.ts:53-59`.)
+   The signature becomes `async function _startup(opts: VadOptions, generation: number, reopen: boolean): Promise<boolean> {`.
 7. **Guard refusal.** Inside `if (!armed) {` (`:380`), after the track-stop `try`/`catch` and before `session.destroy();`, add:
 ```ts
       if (_follow) _follow.lastFailure = 'refused';
@@ -934,6 +965,8 @@ import { Button } from '../ui/Button';
 - Silero is stubbed with `vi.spyOn(silero, 'createVadSession')` returning scripted scores, as in `voiceActivity.startup.test.ts`.
 - Timers: `vi.useFakeTimers()` (Date included). Use `advanceTimersByTimeAsync` so the enumeration promises settle.
 
+**Count (A1; stated only here):** 60 named cases. 55 are in seven new files (H 5, T 10, X 1, K 5, D 24, S 4, B 6); 5 are added to `ProfileChatTab.audioControl.test.tsx` (R-UI1-5); 2 existing cases change in `voiceActivity.guard.test.ts`.
+
 **M1. `ui/src/audio/__tests__/voiceActivity.hangover.bf1025.test.ts`** (pump `_processFrame(buf, now)` at 30 ms steps):
 - **H1** `a_one_second_pause_does_not_end_speech_when_a_subscriber_asks_1500`. Without the change it ends at 700 ms.
 - **H2** `speech_ends_once_after_the_longest_asked_hangover`.
@@ -976,7 +1009,7 @@ import { Button } from '../ui/Button';
 - **K1** `classify_maps_each_error_name_to_its_kind` (`it.each` over the nine names plus an unnamed error).
 - **K2** `choice_round_trips_and_a_bad_value_reads_as_system_default`.
 - **K3** `listSpeechMics_drops_default_and_communications_and_reports_hidden_names`.
-- **K4** `the_wording_is_exact` (every row of §3.4's table).
+- **K4** `the_wording_is_exact` (every row of §3.4's table, including the `no reason given` row).
 - **K5** `status_publishes_to_subscribers_and_a_throwing_listener_does_not_stop_the_rest`.
 
 **M2. `ui/src/audio/__tests__/voiceActivity.deviceFollow.bf1022.test.ts`:**
@@ -986,19 +1019,24 @@ import { Button } from '../ui/Button';
 - **D4** `an_ended_track_reopens_without_a_devicechange`.
 - **D5** `an_ended_track_mid_utterance_closes_the_utterance_before_reopening`: the probe's `onSpeechEnd` comes before the second `getUserMedia`.
 - **D6** `a_devicechange_mid_utterance_waits_for_the_end_of_speech_then_reopens`, plus the 8 s bound.
-- **D7** `a_rejected_getUserMedia_publishes_its_kind_and_start_resolves_false` (`NotAllowedError`, `NotFoundError`, `NotReadableError`, unnamed, no `mediaDevices`).
-- **D8** `a_failing_device_is_tried_at_most_three_times_in_30_s`.
+- **D7** `a_rejected_getUserMedia_publishes_its_kind_and_start_resolves_false` (`NotAllowedError`, `NotFoundError`, `NotReadableError`, unnamed, no `mediaDevices`): one `it` over the five; each assertion's message names its error.
+- **D8** `a_failing_device_is_tried_at_most_three_times_in_30_s`: the first open plus at most 3 automatic reopens (4 `getUserMedia` calls); a change after the window is tried.
 - **D8b** `the_captain_reopen_resets_the_limit` (`requestSpeechMicReopen()`).
-- **D9** `a_denied_microphone_is_not_retried_on_devicechange`.
+- **D9** `a_denied_microphone_is_not_retried_on_devicechange`: the Captain's reopen still works.
 - **D10** `stop_removes_the_listeners_and_cancels_a_pending_reopen`.
 - **D11** `a_saved_device_opens_with_its_exact_deviceId`.
 - **D12** `a_missing_saved_device_falls_back_to_the_default_and_says_so`.
-- **D13** `on_the_chosen_device_an_input_list_change_does_not_reopen`.
+- **D13** `on_the_chosen_device_an_input_list_change_does_not_reopen`: its own track's end reopens on the exact id.
 - **D14** `the_saved_device_returning_reopens_on_it`.
 - **D15** `a_reopen_runs_the_guard_on_the_new_stream`: a refusing guard gives `refused` and an unarmed loop.
-- **D16** `a_window_focus_with_a_changed_input_list_reopens`.
+- **D16** `a_window_focus_with_a_changed_input_list_reopens` and a visibility return: a hidden page does not look, a visible one does.
 - **D17** `the_speech_line_follows_the_reopen`: real `speechMicGuard` with the `ad1378Routes` helper as in `voiceActivity.startup.test.ts`; `useHearingStore.getState().speech.label` is the new label.
-- **D18** `at_the_limit_a_working_stream_is_kept`.
+- **D18** `at_the_limit_a_working_stream_is_kept`: at the same limit a dead stream is released and `failed` (stopped) is published.
+- **D19** `a_devicechange_during_the_input_list_read_starts_no_second_reopen` (I1). Speech is in flight. A list change and `devicechange` arrive. The look's list read is held, and a second `devicechange` lands 500 ms after the first. The read resolves, then speech ends. `getUserMedia` runs exactly 2 times and is still 2 after 3 s more. Without I1 it runs 3 times (log `gum1,start,end,gum2,gum3`).
+- **D20** `a_captain_reopen_during_the_input_list_read_is_not_replaced` (I2). The track ends and the look's read is held. `requestSpeechMicReopen()` runs with its `getUserMedia` held. The read resolves, then the open. After 2 s, `getUserMedia` has run 2 times and `_peekState()?.stream` is the Captain's stream. Without I2: 3 runs, and the Captain's startup is cancelled.
+- **D21** `a_captain_reopen_inside_the_ended_debounce_is_not_followed_by_another` (I3). The track ends, and `requestSpeechMicReopen()` runs within 100 ms; the stream opens. A window focus follows with the list unchanged, then 1 s. `getUserMedia` has run 2 times. Without I3: 3.
+- **D22** `a_reopen_says_opening_once_the_old_stream_is_released` (I4). The reopen's `createVadSession` is held. While it is held the status equals `{state:'opening'}` and the old track is stopped; after release the status is `open` with the new label. Without I4 it stays `open` with the old label.
+- **D23** `a_reopen_whose_speech_detector_does_not_load_says_so_and_a_first_start_stays_silent` (I4). A first start with a null session resolves false, and the status equals `{state:'off'}`. Then a working start, then a reopen with a null session. The status equals `{state:'failed',kind:'unknown',detail:'the speech detector did not load',stopped:false}`, `speechMicStatusText` gives the exact composer text, and `_peekState()` is null. `requestSpeechMicReopen()` with the detector back opens the stream.
 
 **M3. `ui/src/__tests__/ProfileChatTab.bf1022.test.tsx`** (copies `ProfileChatTab.bf301.test.tsx`'s mocks and render helper):
 - **S1** `a_failed_microphone_shows_its_reason_in_one_named_status_region`.
@@ -1014,7 +1052,7 @@ import { Button } from '../ui/Button';
 - **B5** (seam) `a_denied_open_then_a_device_choice_reopens_and_the_field_says_what_is_open`: real `voiceActivity` with a fake `mediaDevices`.
 - **B6** `without_names_the_field_says_names_appear_once_allowed`.
 
-**Pins checked (none change):**
+**Pins checked (unchanged):**
 - `voicewave.test.tsx:49`: E5 keeps the substring.
 - `voicewave.test.tsx:53`, `:61` and `:72-74`: deps unchanged.
 - `audioControl.test.tsx:1063`: no `callMicEnabled`.
@@ -1023,6 +1061,8 @@ import { Button } from '../ui/Button';
 - `convertedAreas.guard` (shared `Select` and `Button`).
 - `ProfileChatTab.bf301.test.tsx:306-391` (the BF-1011 region when no mic status).
 - `bf1027` M4.
+
+**Pins that change (A1):** `voiceActivity.guard.test.ts` `guard_absent_unchanged`, `options_without_a_guard_are_unchanged_too`. Intent: no guard option, no guard consulted. They asserted `getAudioTracks` not called; BF-1022 now reads the audio track for its `ended` listener and label (§3.5 item 8). They now assert `getSettings` not called (only a guard reads it, `speechMicGuard.ts:100`) and `useHearingStore.getState().speech` null (`:106` writes it whatever the verdict). A default-guard mutant fails both.
 
 ## 5. Enumeration (for the reviewer)
 
@@ -1033,7 +1073,7 @@ import { Button } from '../ui/Button';
 - `_enterSilencePending`: `:409`, `:453`, `:480`.
 
 **Factory mocks** (a new export of these modules would break them):
-- `voiceActivity`: 16 test files. They are unaffected because consumers read only `speechMicDevice`.
+- `voiceActivity`: 17 test files at M1 (`13d71fafd`; M1 added `conversationController.replyHold.bf1025.test.ts`). They are unaffected because consumers read only `speechMicDevice`.
 - `conversationController`: 18 test files. Unaffected because `ArmOptions` is type-only.
 - `speechMicGuard`, `BridgeEnvironment`, `speechMicDevice`: no mocks.
 
@@ -1041,11 +1081,14 @@ import { Button } from '../ui/Button';
 - `ProfileChatTab.tsx`: `ad1075`, `ad1062` (regex), `audioControl` (regex, `:1063-1064`), `a2ui`, `voicewave` (regex), `threadTranscript`, `voice.balancedEnd` (regex).
 - `BridgeEnvironment.tsx`: `convertedAreas.guard` (regex scanner).
 - None for `voiceActivity.ts`, `conversationController.ts` or `speechMicDevice.ts`.
+- `navigation/__tests__/singleEntry.guard.ad1308.test.ts` (`import.meta.glob` `?raw` over all production source; looks only for `openAgentProfile`, `openGroupChatThread`, `openWardRoom`).
 - Before editing, grep each changed line in those tests (BF-1027 amendment A1).
 
-**e2e:** no pin names `bf1011-stt-error`, `speech-mic` or `profile-chat-mic`. The only e2e config fixture has `vad_engagement_enabled: false`, so no spec starts the loop.
+**e2e:** no pin names `bf1011-stt-error`, `speech-mic` or `profile-chat-mic`. The only e2e config fixture has `vad_engagement_enabled: false`, so the config starts no loop. One spec starts it itself (A1): `ui/e2e/meeting-avatars.spec.ts` imports `voiceActivity.ts` in Chromium and calls `startVoiceActivity` (press-to-talk path, no conversation arm); §7 runs it.
 
 ## 6. Mutation table (M4, M5)
+
+**Rows (A1; stated only here):** 43: part B1025 16, part B1022 27.
 
 **Rules (BF-1064 §6):**
 - Count each `old` with `grep -c -F`; each must print 1 in its file.
@@ -1086,7 +1129,7 @@ import { Button } from '../ui/Button';
 | D-R5 | voiceActivity | `if (!state.open) return state.listChanged && state.lastFailure !== null && state.lastFailure !== 'denied' && state.lastFailure !== 'unsupported';` | `if (!state.open) return state.listChanged && state.lastFailure !== null;` | D9 |
 | D-R6 | voiceActivity | `if (choice !== null && failure.kind === 'no_device' && !cancelled()) {` | `if (false) {` | D12 |
 | D-R7 | voiceActivity | `if (state.onChoice) return false; // on the chosen device: only its end reopens it` | (empty) | D13 |
-| D-R8 | voiceActivity | `follow.timer = setTimeout(() => { follow.timer = null; void _considerReopen(follow); }, DEVICE_CHANGE_DEBOUNCE_MS);` | `void _considerReopen(follow);` | D3 |
+| D-R8 | voiceActivity | `_setFollowTimer(follow, DEVICE_CHANGE_DEBOUNCE_MS, () => { void _considerReopen(follow); });` | `void _considerReopen(follow);` | D3 |
 | D-R9 | voiceActivity | `publishSpeechMicStatus({ state: 'failed', kind: failure.kind, detail: failure.detail, stopped: _follow?.stopped ?? false });` | (empty) | D7 |
 | D-R10 | voiceActivity | `  follow.detach();` | (empty) | D10 |
 | D-R11 | voiceActivity | `track.addEventListener('ended', onEnded);` | (empty) | D4 |
@@ -1094,6 +1137,12 @@ import { Button } from '../ui/Button';
 | D-R13 | voiceActivity | `if (state.ended) return true;` | (empty) | D4 |
 | D-R14 | voiceActivity | `if (_state?.active && !_trackEnded()) return false; // a working stream stays: only a dead one is given up` | (empty) | D18 |
 | D-R15 | voiceActivity | `publishSpeechMicStatus({ state: 'refused' });` | (empty) | D15 |
+| D-R16 | voiceActivity | `if (doc?.visibilityState === 'visible') _scheduleReopen('focus');` | `if (false) _scheduleReopen('focus');` | D16 |
+| D-R17 | voiceActivity | `if (follow.timer !== null) clearTimeout(follow.timer); // one timer at a time` | (empty) | D19 |
+| D-R18 | voiceActivity | `if (_pending !== null) {` | `if (false) {` | D20 |
+| D-R19 | voiceActivity | `follow.trackEnded = false; // the reopen answers the reasons gathered for the old stream` | (empty) | D21 |
+| D-R20 | voiceActivity | `publishSpeechMicStatus({ state: 'opening' }); // the old stream is released; the new open is pending` | (empty) | D22 |
+| D-R21 | voiceActivity | `if (reopen && !cancelled()) _openFailed({ kind: 'unknown', detail: 'the speech detector did not load' });` | (empty) | D23 |
 | K-R1 | device | `case 'NotAllowedError': case 'SecurityError': case 'PermissionDeniedError': return { kind: 'denied', detail };` | (empty) | K1 |
 | K-R2 | device | `const inputs = all.filter((d) => d.kind === 'audioinput' && !PSEUDO_IDS.has(d.deviceId));` | `const inputs = all.filter((d) => d.kind === 'audioinput');` | K3 |
 | U-R1 | chat | `{micStatusText !== null && !micMenuOpen ? (` | `{false ? (` | S1 |
@@ -1102,6 +1151,7 @@ import { Button } from '../ui/Button';
 | U-R4 | bridge | `pending={micStatus.state === 'opening'}` | (empty) | B4 |
 
 - D-R10's `old` has two leading spaces and is unique only line-anchored: count it with `grep -c -E "^  follow\.detach\(\);$"`.
+- **Rows D-R16 to D-R21 (A1):** each `old` is unique by construction (trailing comments). `_pending !== null` has no hit in the tree today. `_endFollow`'s uncommented `clearTimeout` line stays separate from D-R17.
 - **Expected survivors:** none. Rerun the uniqueness counts after any repair round.
 
 ## 7. Browser verification
@@ -1111,7 +1161,7 @@ import { Button } from '../ui/Button';
 - A denial spec would need `vad_engagement_enabled` and the Silero model assets served.
 - The seam cases X1, B5 and D17 cover the chain in Vitest.
 - The live device behaviour is the Captain's check (§13).
-- **Regression runs** (M3): `npx playwright test -c playwright.ad1202.config.ts` (the Environment station) and `npx playwright test -c playwright.bf1027.config.ts` (port 5229; the call arm). Before each run, check its port is free with `netstat -ano | findstr :<port>`.
+- **Regression runs** (M3): `npx playwright test -c playwright.ad1202.config.ts` (the Environment station) and `npx playwright test -c playwright.bf1027.config.ts` (port 5229; the call arm). Before each run, check its port is free with `netstat -ano | findstr :<port>`. A third regression run is the orchestrator's, not an M3 command: `ui/e2e/meeting-avatars.spec.ts` is the only browser spec that runs `startVoiceActivity`; it hard-codes port 5173, which another project's dev server holds, so it runs in the Playwright lab on a port variant, never with the default config (that config reuses any server already on the port). The check compares with the base: the same tests pass and the same tests fail with the same failure text (on `origin/main` `20678b2ef` the two `bounds telemetry and recovers asset errors` cases fail on an unrelated title assertion).
 
 ## 8. Milestones (each Builder delegation is bounded at about 150 tool calls)
 
@@ -1120,11 +1170,12 @@ Run from `ui/`.
 | M | Files | Commands | Commit body records |
 |---|---|---|---|
 | M1 | `voiceActivity.ts` (§3.1), `conversationController.ts`, `ProfileChatTab.tsx` (E1-E6), 3 new test files, `ProfileChatTab.audioControl.test.tsx` | `npx tsc -b`; `npx vitest run src/audio/__tests__/voiceActivity src/__tests__/voiceActivity.test.ts src/audio/__tests__/conversationController src/__tests__/BargeInDetector.test.ts src/components/profile/__tests__ src/__tests__/ProfileChatTab src/audio/__tests__/voice.balancedEnd.test.tsx` | cases, the baseline count before and after |
-| M2 | `speechMicDevice.ts` (new), `voiceActivity.ts` (§3.5), 2 new test files | `npx tsc -b`; `npx vitest run src/audio/__tests__/speechMicDevice src/audio/__tests__/voiceActivity src/__tests__/voiceActivity.test.ts src/audio/__tests__/speechMicGuard src/components/perception/__tests__ src/__tests__/CompactApp src/__tests__/App` | the same |
+| M2 | `speechMicDevice.ts` (new), `voiceActivity.ts` (§3.5 with A1), 2 new test files, `voiceActivity.guard.test.ts` (§4, pins that change) | `npx tsc -b`; `npx vitest run src/audio/__tests__/speechMicDevice src/audio/__tests__/voiceActivity src/__tests__/voiceActivity.test.ts src/audio/__tests__/speechMicGuard src/components/perception/__tests__ src/__tests__/CompactApp src/__tests__/App` | the same, plus "A1 applied" and D19–D23 red on the tree before §3.5's A1 edits |
 | M3 | `BridgeEnvironment.tsx`, `ProfileChatTab.tsx` (E7-E9), 2 new test files | `npx tsc -b`; `npx vitest run src/__tests__/ProfileChatTab src/components/profile/__tests__ src/__tests__/BridgeEnvironment.test.tsx src/components/bridge/__tests__ src/components/ui/__tests__/convertedAreas.guard.test.ts src/__tests__/voiceE2E.smoke.test.tsx`; §7's two Playwright runs | the same, plus the Chromium version |
 | M4 | §6 part B1025; documents (§12) | §6 | the campaign of record, part B1025 |
 | M5 | §6 part B1022 | §6 | the campaign of record, part B1022 |
 
+- A1 is applied on M2's uncommitted tree: first run D19-D23 without §3.5's A1 edits (each must fail), then apply them.
 - If a browser spec cannot boot in this work tree (BF-1010's note on the `ui/node_modules` junction), run it in the Playwright lab and say so.
 - **Leftovers (AD-1359):** remove only what this change made unused; nothing is expected. List each judgement you made where this prompt is silent.
 
@@ -1164,7 +1215,7 @@ Run from `ui/`.
 > Contract: `prompts/bf-1022-1025s1-mic-device-and-call-release.md`.
 >
 > **Properties.**
-> 1. Production lines change only in `voiceActivity.ts`, `conversationController.ts`, `speechMicDevice.ts` (new), `ProfileChatTab.tsx` (E1-E9) and `BridgeEnvironment.tsx`. Nothing under `src/` (Python), `tests/`, `App.tsx` or `CompactApp.tsx` changes.
+> 1. Production lines change only in `voiceActivity.ts`, `conversationController.ts`, `speechMicDevice.ts` (new), `ProfileChatTab.tsx` (E1-E9) and `BridgeEnvironment.tsx`. `voiceActivity.guard.test.ts` changes two pins (§4). Nothing under `src/` (Python), `tests/`, `App.tsx` or `CompactApp.tsx` changes.
 > 2. Without `replyActive` the release timer is today's; without a saved choice the `getUserMedia` argument is today's.
 > 3. No component or controller reads a new export of `voiceActivity` or `conversationController`.
 > 4. `replyActive` exists only past BF-1027's `callPlaysElsewhere` guard; the arm effect's deps are unchanged.
@@ -1173,6 +1224,7 @@ Run from `ui/`.
 > 7. "Reopen microphone" is never natively disabled. At most one status region renders in the composer corner, named `Microphone status`.
 > 8. The picker never calls `getUserMedia`.
 > 9. The §4 pins still match; each §6 `old` occurs exactly once.
+> 10. The follow holds one timer, and no published `open` outlives its stream (§2 I1-I4).
 >
 > **Tags.** Severity, reach, regression, size. The Builder's listed judgements are attached.
 >
@@ -1192,7 +1244,7 @@ Run from `ui/`.
    Bullets:
    - Cause (§1);
    - Change (§2; rebuild `ui/dist`, no restart);
-   - Tests (54 named; the two campaigns);
+   - Tests (the named-case count from §4; the two campaigns of record);
    - The Captain sees (§13);
    - Not done (F1, slice 2, §10.3);
    - Contract path.
@@ -1243,15 +1295,15 @@ Run from `ui/`.
 
 ## 14. Acceptance criteria
 
-1. `git diff --name-only origin/main...HEAD` lists exactly 18 files:
+1. `git diff --name-only origin/main...HEAD` lists exactly 19 files:
    - `voiceActivity.ts`, `conversationController.ts`, `speechMicDevice.ts`, `ProfileChatTab.tsx`, `BridgeEnvironment.tsx`;
-   - the 7 new test files and `ProfileChatTab.audioControl.test.tsx`;
+   - the 7 new test files, `ProfileChatTab.audioControl.test.tsx` and `ui/src/audio/__tests__/voiceActivity.guard.test.ts`;
    - this prompt, `PROGRESS.md`, `DECISIONS.md`, `docs/development/ad-ledger-snapshot.json`, `docs/development/open-ads-report.md`.
 2. `grep -c -F "replyActive:" ui/src/components/profile/ProfileChatTab.tsx` prints 1, and the line follows `if (callPlaysElsewhere) {`.
-3. `grep -c "speechMicDevice" ui/src/audio/voiceActivity.ts` prints 1, and no file outside `ui/src/audio/voiceActivity.ts` calls `publishSpeechMicStatus` (`grep -rn "publishSpeechMicStatus(" ui/src --include=*.ts --include=*.tsx`, tests excluded).
+3. `grep -c -F "from './speechMicDevice'" ui/src/audio/voiceActivity.ts` prints 1. Outside `__tests__`, `grep -rn "publishSpeechMicStatus(" ui/src --include=*.ts --include=*.tsx` lists only `ui/src/audio/voiceActivity.ts` lines and the definition `export function publishSpeechMicStatus(` in `ui/src/audio/speechMicDevice.ts`.
 4. Each §6 `old` prints 1 with `grep -c -F` (D-R10 line-anchored).
 5. All M1-M3 commands exit 0; each baseline count rises by that milestone's cases.
-6. The campaigns of record show 37 of 37 rows killed by their named case.
+6. Each §6 row is killed by its named case (§6 states the row count).
 7. `gen_ad_ledger.py --check` exits 0; `grep -c -F "### BF-1022 -- " DECISIONS.md` and `grep -c -F "### BF-1025 slice 1 -- " DECISIONS.md` each print 1.
 8. The broad gate is green with a receipt: `scripts/run_test_gate.py --label bf-1022-1025s1 --receipt logs/gates/bf-1022-1025s1.receipt.json`.
 9. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -1363,7 +1415,7 @@ HOLDS: yes (the reason for speechMicDevice.ts)
 CLAIM: no e2e pin names the changed test ids, and no e2e run starts the loop
 RUN:   Grep "bf1011-stt-error|speech-mic|profile-chat-mic|devicechange" ui/e2e ; Grep vad_engagement_enabled ui
 FOUND: none ; the only e2e fixture has "vad_engagement_enabled":false
-HOLDS: yes
+HOLDS: first half yes; second half no (A1: that search looked at the config fixture only; `ui/e2e/meeting-avatars.spec.ts:302-310` calls `startVoiceActivity`, see the A1 verification below)
 ```
 
 ### Builder verify-first steps (run on the actual base; report any difference before editing)
@@ -1372,3 +1424,21 @@ HOLDS: yes
 2. Each SEARCH anchor of §3 occurs exactly once (`grep -c -F`); E5's `canListen` line and E4's `const armAgentId` line sit inside the block that BF-1027's E7 guard gates.
 3. Re-run the two mock counts and the `?raw` list; a new file in either changes the risk assessment and is reported.
 4. `ui/src/test/setup.ts` (BF-1027's line) does not stub `navigator.mediaDevices`; if it does, the fakes in §4 replace it per test and restore it.
+
+### A1 verification (2026-12-16, M2 tree, voiceActivity.ts blob a208537b)
+
+- `voiceActivity.guard.test.ts:32,181,195` assert `getAudioTracks` not called. The search `getTracks\s*[:=]\s*vi\.fn|getAudioTracks\s*[:=]\s*vi\.fn|getTracks\)|getAudioTracks\)` over `ui/` finds only these three lines.
+- `speechMicGuard.ts:98` calls `getAudioTracks`, `:100` reads `getSettings`, `:106` calls `setSpeech`. `useHearingStore.ts:87` sets `speech: null`.
+- `voiceActivity.ts` on the Builder's tree:
+  - `:391` and `:441` assign timers;
+  - `:417-420` is the `_pending` check before the await;
+  - `:423-427` clears the flags, then awaits the list read;
+  - `:474-475` is the reset in `_reopenNow`;
+  - `:482-484` releases the stream and begins the startup;
+  - `:560-563` is the null-session return;
+  - `:306-308` is `_beginStartup`;
+  - `:507` is the `_startup` signature;
+  - `:359` is the visibility line (one hit).
+- **Absences:** `_pending !== null` has no hit in `voiceActivity.ts`, and neither does `getSettings`.
+- `silero-vad.ts:54-74` holds the null returns of `createVadSession`.
+- `ui/e2e/meeting-avatars.spec.ts:302-310` imports `voiceActivity.ts` and calls `startVoiceActivity`.
