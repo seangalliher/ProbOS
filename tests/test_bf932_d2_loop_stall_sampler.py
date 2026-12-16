@@ -524,3 +524,28 @@ async def test_d2_a_failing_wait_ends_the_thread_at_debug_and_nothing_escapes(
         await _stop(task)
     assert escaped == []
     assert _samplers(before) == []
+
+
+@pytest.mark.asyncio
+async def test_d2_the_runtime_sampler_stops_watching_once_shutdown_begins_while_its_heartbeat_still_runs(
+    bf932_live_loop_stall_sampler: None, tmp_path,
+) -> None:
+    # BF-1085 (#1876 M): kills ``active=None`` at runtime.py's sampler construction. The flag is the one shutdown()
+    # sets first (startup/shutdown.py:1048); the heartbeat is still running, so only ``active`` can end the thread.
+    before = set(threading.enumerate())
+    rt = ProbOSRuntime(
+        config=SystemConfig(system=SystemInfo(loop_stall_warn_seconds=0.2)),
+        data_dir=tmp_path,
+        episodic_memory=MockEpisodicMemory(relevance_threshold=0.3),
+    )
+    await rt.start()
+    try:
+        await _until(lambda: len(_samplers(before)) == 1)
+        heartbeat = next(t for t in rt._background_tasks if t.get_name() == _TASK_NAME)
+        rt._shutdown_started = True
+        await _until(lambda: _samplers(before) == [])
+        assert not heartbeat.done()  # premise: the AD-824 sweep has not run
+    finally:
+        rt._shutdown_started = False  # shutdown() returns at once while the flag is set (shutdown.py:1041)
+        await rt.stop()
+    assert _samplers(before) == []
