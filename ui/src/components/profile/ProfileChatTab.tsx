@@ -46,6 +46,7 @@ import {
 } from '../../audio/transformersSttStatus';
 import { MicIndicator } from './MicIndicator';
 import { subscribePcm } from '../../audio/voiceActivity';
+import { getSpeechMicStatus, speechMicStatusText, subscribeSpeechMicStatus } from '../../audio/speechMicDevice';
 import type {
   AgentProfileMessage,
   ChatAttachment,
@@ -530,6 +531,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // below only to cancel a capture on a worker error.
   const sttStatus = useSyncExternalStore(onTransformersSttStatus, getTransformersSttStatus);
   const sttPct = sttStatus.state === 'loading' ? sttPercent(sttStatus.fraction) : null;
+  // BF-1022 (#1955): the speech microphone's state; a failed open or a missing chosen device is said here.
+  const micStatus = useSyncExternalStore(subscribeSpeechMicStatus, getSpeechMicStatus);
+  const micStatusText = speechMicStatusText(micStatus);
   useEffect(() => {
     const unsub = onTransformersProgress((event) => {
       if (event.status === 'error' && localCaptureReleaseRef.current) {
@@ -3310,7 +3314,31 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
             )}
             {/* BF-1011: a failed local speech model is named, not silent. The popover uses the
                 same corner, so it takes precedence while open. */}
-            {sttStatus.state === 'error' && !micMenuOpen && (
+            {/* BF-1022 (#1955): a microphone that will not open (or a missing chosen one) is said in the
+                same corner, in place of the model error: one status region. */}
+            {micStatusText !== null && !micMenuOpen ? (
+              <div
+                data-testid="bf1022-mic-status"
+                role="status"
+                aria-label="Microphone status"
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  bottom: 'calc(100% + 6px)',
+                  width: 260,
+                  whiteSpace: 'normal',
+                  fontSize: 10,
+                  padding: '2px 6px',
+                  borderRadius: 3,
+                  pointerEvents: 'none',
+                  background: 'rgba(10, 10, 18, 0.96)',
+                  border: '1px solid rgba(240, 176, 96, 0.4)',
+                  color: '#f0b060',
+                }}
+              >
+                {micStatusText}
+              </div>
+            ) : sttStatus.state === 'error' && !micMenuOpen && (
               <div
                 data-testid="bf1011-stt-error"
                 role="status"
