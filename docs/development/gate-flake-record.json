@@ -78,12 +78,14 @@
     },
     {
       "nodeid": "tests/test_ad1198_a2a_peer_gate.py::test_s3b_pinned_peer_calls_a2a_over_real_http_as_itself",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -161,7 +163,7 @@
       "marked": false,
       "repaired_by": [],
       "issue": 1523,
-      "mechanism": "Two causes. (1) Night 20261216-010013, 8 workers: node-1's forward to node-2 went unanswered in its 10 s budget (unknown 1, 10.02 s; node-2 intents_received 0, 0 of 0 inbound frames read), the shape of the m6 cluster-gate entry; the night's bisect ended not-reproduced; cause unknown, gate-load timing family of #1523. (2) Night 20261216-030111, 3 workers: OSError: [Errno 24] Too many open files, the stdio table of #2173. Both passed in the green night 20261216-070017.",
+      "mechanism": "Two causes. (1) Night 20261216-010013, 8 workers: node-1's forward to node-2 went unanswered in its 10 s budget (unknown 1, 10.02 s; node-2 intents_received 0, 0 of 0 inbound frames read), the shape of the m6 cluster-gate entry; the night's bisect ended not-reproduced; cause unknown, gate-load timing family of #1523. (2) Night 20261216-030111, 3 workers: OSError: [Errno 24] Too many open files, the stdio table of #2173. Both passed in the green night 20261216-070017. Cause (2) repaired by BF-1087 (#2173); cause (1) is not, so the entry stays open.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -203,12 +205,14 @@
     },
     {
       "nodeid": "tests/test_ad1198_peer_reset_gate.py::test_s2c_an_operator_reset_over_http_lets_a_re_incepted_peer_back_in_between_two_real_nodes",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -405,12 +409,14 @@
     },
     {
       "nodeid": "tests/test_ad1324_provenance_concurrency.py::test_resolve_route_returns_a_request_local_route_result",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -434,12 +440,14 @@
     },
     {
       "nodeid": "tests/test_ad1343_stop_crossing.py::test_a_captain_stop_crosses_route_store_restart_and_the_sinks",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -463,12 +471,14 @@
     },
     {
       "nodeid": "tests/test_ad1343_stop_crossing.py::test_a_stopped_agent_gets_no_dm_turn_through_the_route",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -492,12 +502,14 @@
     },
     {
       "nodeid": "tests/test_ad1343_stop_crossing.py::test_the_proactive_cycle_offers_a_stopped_agent_nothing",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -521,12 +533,14 @@
     },
     {
       "nodeid": "tests/test_ad1346_admission_shadow_crew.py::test_each_crew_site_hands_the_boots_service_todays_outcome",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -550,12 +564,14 @@
     },
     {
       "nodeid": "tests/test_ad1346_admission_shadow_crew.py::test_with_shadow_off_the_crew_sites_answer_byte_identically",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -672,12 +688,14 @@
     },
     {
       "nodeid": "tests/test_ad719_episodic_writes.py::test_fanout_episode_source_tag_distinct",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -701,12 +719,14 @@
     },
     {
       "nodeid": "tests/test_ad719_episodic_writes.py::test_fanout_skips_episode_for_stub_reply",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -730,12 +750,14 @@
     },
     {
       "nodeid": "tests/test_ad719_episodic_writes.py::test_fanout_writes_one_episode_per_reply",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -791,12 +813,14 @@
     },
     {
       "nodeid": "tests/test_ad823_episodic_backup.py::test_retention_deletes_old_files_keeps_new",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111, on gw2, the worker of all 15 failures of that night. Its message is an AssertionError, not the OSError: [Errno 24] Too many open files of the other 14: the episodic health probe reported the three hnsw files of a freshly built chroma store missing (exit=5). Attributed to #2173 by worker and time, not by message: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable), because SemanticKnowledgeLayer.stop() leaves its chromadb client open and each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111, on gw2, the worker of all 15 failures of that night. Its message is an AssertionError, not the OSError: [Errno 24] Too many open files of the other 14: the episodic health probe reported the three hnsw files of a freshly built chroma store missing (exit=5). Attributed to #2173 by worker and time, not by message: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable), because SemanticKnowledgeLayer.stop() leaves its chromadb client open and each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -1432,12 +1456,14 @@
     },
     {
       "nodeid": "tests/test_office_agents.py::test_read_update_xlsx_round_trip_integrity",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
@@ -1510,12 +1536,14 @@
     },
     {
       "nodeid": "tests/test_trust_reconcile.py::TestTrustReconcileIntegration::test_trust_matches_registry_after_boot",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "C",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1087"
+      ],
       "issue": 2173,
-      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.",
+      "mechanism": "Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017. Repaired by BF-1087 (#2173): SemanticKnowledgeLayer.stop() now releases its chromadb client, which gives the four stdio streams back.",
       "evidence": [
         {
           "tree": "7e03d04a1c20f0c7f8178e2b69c46b477583f82a",
