@@ -15,15 +15,23 @@
 
 export type TransformersSttFailure = 'load-failed' | 'worker-failed' | 'invalid-model' | 'inference-failed';
 
+/** BF-1029 (#1964): why a model loads without the vessel naming it. ``default``: the vessel could not be
+ *  reached and this browser remembers no model, so DEFAULT_MODEL; ``remembered``: the last model the vessel named. */
+export type TransformersSttFallback = 'default' | 'remembered';
+
 export type TransformersSttStatus =
   /** No worker this page (initial, terminated, reset). */
   | { readonly state: 'idle' }
   /** Worker created; the configured model is not known yet. */
   | { readonly state: 'resolving' }
-  /** ``fraction`` is null until a tracked sized file (one with a known total) has reported. */
-  | { readonly state: 'loading'; readonly model: string; readonly fraction: number | null }
+  /** ``fraction`` is null until a tracked sized file (one with a known total) has reported. BF-1029: ``bytes``
+   *  (the sized files' total) is present exactly when ``fraction`` is not null; ``fallback`` only when set. */
+  | {
+    readonly state: 'loading'; readonly model: string; readonly fraction: number | null;
+    readonly bytes?: number; readonly fallback?: TransformersSttFallback;
+  }
   /** Model named by the worker's own ready event. */
-  | { readonly state: 'ready'; readonly model: string }
+  | { readonly state: 'ready'; readonly model: string; readonly fallback?: TransformersSttFallback }
   | { readonly state: 'error'; readonly model: string | null; readonly failure: TransformersSttFailure };
 
 export const IDLE: TransformersSttStatus = Object.freeze({ state: 'idle' as const });
@@ -33,13 +41,16 @@ interface StatusFields {
   model?: string | null;
   fraction?: number | null;
   failure?: string;
+  bytes?: number;
+  fallback?: string;
 }
 
 let _status: TransformersSttStatus = IDLE;
 const _listeners = new Set<() => void>();
 
 function _sameStatus(a: StatusFields, b: StatusFields): boolean {
-  return a.state === b.state && a.model === b.model && a.fraction === b.fraction && a.failure === b.failure;
+  return a.state === b.state && a.model === b.model && a.fraction === b.fraction && a.failure === b.failure &&
+    a.bytes === b.bytes && a.fallback === b.fallback;
 }
 
 /** Stable snapshot: the same object until a field changes. */

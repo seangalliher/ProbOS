@@ -169,6 +169,33 @@ function sttFailureText(status: Extract<TransformersSttStatus, { state: 'error' 
   }
 }
 
+// BF-1029 (#1964): how long "ready" is said after this view saw the model load.
+const STT_READY_NOTICE_MS = 4000;
+
+/** BF-1029: the visible line for a speech model that has not failed. ``text`` is announced; ``detail`` (percent and
+ *  size) is shown but hidden from assistive technology, so the region speaks once per state, not once per percent. */
+function sttNotice(status: TransformersSttStatus, readyModel: string | null): { text: string; detail: string | null } | null {
+  switch (status.state) {
+    case 'resolving':
+      return { text: 'Asking the vessel which speech model to load…', detail: null };
+    case 'loading':
+    case 'ready': {
+      if (status.fallback === 'default') {
+        return { text: `Using ${status.model} for now: the vessel did not say which speech model is configured. Checking again until it answers.`, detail: null };
+      }
+      if (status.fallback === 'remembered') {
+        return { text: `Using ${status.model}, the last speech model the vessel named: the vessel did not answer. Checking again until it answers.`, detail: null };
+      }
+      if (status.state === 'ready') return readyModel === status.model ? { text: `Speech model ${status.model} is ready.`, detail: null } : null;
+      const pct = sttPercent(status.fraction);
+      if (pct === null || status.bytes === undefined) return { text: `Loading speech model ${status.model}…`, detail: null };
+      return { text: `Downloading speech model ${status.model}`, detail: `: ${pct}% of ${Math.max(1, Math.round(status.bytes / 1_000_000))} MB` };
+    }
+    default:
+      return null;
+  }
+}
+
 /** BF-1011: the transformers line of the mic tooltip, from the model the worker confirmed
  *  (never the configured one: the two differ while a model loads or after a failure). */
 function transformersTitle(status: TransformersSttStatus): string {
@@ -531,6 +558,29 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // below only to cancel a capture on a worker error.
   const sttStatus = useSyncExternalStore(onTransformersSttStatus, getTransformersSttStatus);
   const sttPct = sttStatus.state === 'loading' ? sttPercent(sttStatus.fraction) : null;
+  // BF-1029 (#1964): "ready" is said only after this view saw that model load, and only briefly.
+  const [sttReadyModel, setSttReadyModel] = useState<string | null>(null);
+  const sttLoadingSeenRef = useRef<string | null>(null);
+  // The 4 s belong to the load, not to the snapshot: the effect reads only the state and the model, so a change
+  // of the fallback mark alone (the vessel confirming the resident model) neither re-runs it nor ends the window.
+  const sttStatusModel = 'model' in sttStatus ? sttStatus.model : null;
+  useEffect(() => {
+    if (sttStatus.state === 'loading') {
+      sttLoadingSeenRef.current = sttStatus.model;
+      setSttReadyModel(null);
+      return undefined;
+    }
+    const seen = sttLoadingSeenRef.current;
+    sttLoadingSeenRef.current = null;
+    if (sttStatus.state !== 'ready' || seen !== sttStatus.model) {
+      setSttReadyModel(null);
+      return undefined;
+    }
+    setSttReadyModel(sttStatus.model);
+    const timer = setTimeout(() => setSttReadyModel(null), STT_READY_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [sttStatus.state, sttStatusModel]);
+  const sttNoticeLine = sttNotice(sttStatus, sttReadyModel);
   // BF-1022 (#1955): the speech microphone's state; a failed open or a missing chosen device is said here.
   const micStatus = useSyncExternalStore(subscribeSpeechMicStatus, getSpeechMicStatus);
   const micStatusText = speechMicStatusText(micStatus);
@@ -3338,7 +3388,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
               >
                 {micStatusText}
               </div>
-            ) : sttStatus.state === 'error' && !micMenuOpen && (
+            ) : sttStatus.state === 'error' && !micMenuOpen ? (
               <div
                 data-testid="bf1011-stt-error"
                 role="status"
@@ -3357,6 +3407,29 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                 }}
               >
                 {sttFailureText(sttStatus)}
+              </div>
+            ) : sttNoticeLine !== null && !micMenuOpen && (
+              <div
+                data-testid="bf1029-stt-notice"
+                role="status"
+                aria-label="Speech model status"
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  bottom: 'calc(100% + 6px)',
+                  width: 260,
+                  whiteSpace: 'normal',
+                  fontSize: 10,
+                  padding: '2px 6px',
+                  borderRadius: 3,
+                  pointerEvents: 'none',
+                  background: 'rgba(10, 10, 18, 0.96)',
+                  border: '1px solid rgba(240, 176, 96, 0.25)',
+                  color: '#c4c4d4',
+                }}
+              >
+                {sttNoticeLine.text}
+                {sttNoticeLine.detail !== null && <span aria-hidden="true">{sttNoticeLine.detail}</span>}
               </div>
             )}
             {micMenuOpen && (

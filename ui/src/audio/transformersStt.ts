@@ -29,8 +29,21 @@
  *     or retry a model. The worker is never asked to re-initialise.
  *   - The model being loaded or resident, its aggregated download
  *     fraction and any failure live in ``./transformersSttStatus``.
- *   - ``DEFAULT_MODEL`` is used only when the server names no model or
- *     cannot be reached. An invalid configured id loads nothing.
+ *   - ``DEFAULT_MODEL`` is used only when the server names no model, or
+ *     cannot be reached and this browser remembers no model it named.
+ *     An invalid configured id loads nothing.
+ *
+ * BF-1029 (#1964) fallback contract:
+ *   - Every model the vessel names is remembered in this browser
+ *     (``STT_MODEL_MEMORY_KEY``). When the first read cannot reach the
+ *     vessel, the remembered model loads, or ``DEFAULT_MODEL`` when there
+ *     is none; the status carries ``fallback`` so the HXI says so.
+ *   - While a fallback is resident the read is retried (2, 4, 8, 16, 32 s,
+ *     then every 60 s) until the vessel answers. An answer naming the same
+ *     model clears the mark; another model replaces an idle worker; an
+ *     invalid id fails the session as ``invalid-model``.
+ *   - ``loading`` carries ``bytes`` (the sized files' total) whenever it
+ *     carries a fraction.
  *
  * Honest-degrade paths:
  *   - Worker model load fails → one ``{status: 'error'}`` progress event
@@ -50,6 +63,7 @@ import {
   setTransformersSttStatus,
   _resetTransformersSttStatus,
   type TransformersSttFailure,
+  type TransformersSttFallback,
 } from './transformersSttStatus';
 
 const SAMPLE_RATE = 16000;
@@ -69,6 +83,13 @@ const DEFAULT_MODEL = 'Xenova/whisper-tiny.en';
 // BF-1011: bounds for the arm-time configured-model read and the work that
 // waits on it. A slow health answer holds the first init for at most this long.
 const HEALTH_TIMEOUT_MS = 3000;
+// BF-1029 (#1964): while a fallback is resident the read is retried after 2, 4, 8, 16 and 32 s, then every
+// 60 s, until the vessel answers. One pending timer and no count limit, so the HXI's "checking again until
+// it answers" stays true. A mic arm also reads, as before; it joins a read already in flight.
+const HEALTH_RETRY_BASE_MS = 2000;
+const HEALTH_RETRY_MAX_MS = 60_000;
+/** BF-1029: the last model the vessel named, kept in this browser; validated like a health answer on read. */
+export const STT_MODEL_MEMORY_KEY = 'hxi_stt_configured_model';
 const MAX_QUEUED_BEFORE_INIT = 4;
 const MAX_TRACKED_FILES = 64;
 // BF-1011 R1: copied from isValidHfModelId in @huggingface/transformers 3.8.1 (src/utils/hub.js),
@@ -145,6 +166,10 @@ interface WorkerSession {
   queue: Array<{ job: PendingJob; request: TransformersTranscribeRequest }>;
   files: Map<string, { loaded: number; total: number } | 'unsized'>;
   fraction: number | null;
+  // BF-1029: the sized files' total behind ``fraction``; published only with a fraction.
+  bytes: number;
+  // BF-1029: set when the model was chosen without the vessel naming it; cleared when it does.
+  fallback: TransformersSttFallback | null;
 }
 
 type ModelOutcome =
@@ -179,6 +204,9 @@ let _knownModel: string | null = null;
 let _healthSource: HealthSource = _defaultHealthSource;
 let _resolving: Promise<void> | null = null;
 let _resolveEpoch = 0;
+// BF-1029: the one pending fallback retry, and how many have been scheduled in this fallback episode.
+let _retryTimer: ReturnType<typeof setTimeout> | null = null;
+let _retryCount = 0;
 
 /**
  * Test seam — vitest stubs the Worker boundary with a MessageChannel-
@@ -227,6 +255,7 @@ export function _resetTransformersStt(): void {
   _knownModel = null;
   _resolving = null;
   _resolveEpoch += 1;
+  _safely(() => localStorage.removeItem(STT_MODEL_MEMORY_KEY));
   _resetTransformersSttStatus();
 }
 
@@ -361,6 +390,70 @@ function _readHealth(source: HealthSource): Promise<ModelOutcome> {
     .finally(() => clearTimeout(timer));
 }
 
+// BF-1029: a model the vessel named, remembered for a page that opens while the vessel cannot be reached.
+function _rememberedModel(): string | null {
+  try {
+    const value = localStorage.getItem(STT_MODEL_MEMORY_KEY);
+    return _validModelId(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function _rememberModel(model: string): void {
+  try {
+    localStorage.setItem(STT_MODEL_MEMORY_KEY, model);
+  } catch {
+    console.warn('Local STT could not remember the configured speech model; a page opened while the vessel is unreachable uses the default.');
+  }
+}
+
+function _cancelRetry(): void {
+  if (_retryTimer !== null) clearTimeout(_retryTimer);
+  _retryTimer = null;
+}
+
+// BF-1029: one pending retry at a time; the delay doubles from 2 s to at most 60 s. A pending timer
+// implies the current session holds a fallback (every path that clears one cancels it).
+function _scheduleRetry(): void {
+  if (_retryTimer !== null) return;
+  const delay = Math.min(HEALTH_RETRY_BASE_MS * 2 ** _retryCount, HEALTH_RETRY_MAX_MS);
+  _retryCount += 1;
+  _retryTimer = setTimeout(() => {
+    _retryTimer = null;
+    void _resolveConfiguredModel();
+  }, delay);
+}
+
+// BF-1029: the only builders of loading and ready, so fraction, bytes and the fallback mark travel together.
+function _publishLoading(session: WorkerSession, model: string): void {
+  setTransformersSttStatus({
+    state: 'loading', model, fraction: session.fraction,
+    ...(session.fraction === null ? {} : { bytes: session.bytes }),
+    ...(session.fallback === null ? {} : { fallback: session.fallback }),
+  });
+}
+
+function _publishReady(session: WorkerSession, model: string): void {
+  setTransformersSttStatus({ state: 'ready', model, ...(session.fallback === null ? {} : { fallback: session.fallback }) });
+}
+
+function _startFallback(session: WorkerSession): void {
+  const remembered = _rememberedModel();
+  _retryCount = 0; // a new fallback episode starts at 2 s
+  _startInit(session, remembered ?? DEFAULT_MODEL, remembered === null ? 'default' : 'remembered');
+  if (_session === session) _scheduleRetry();
+}
+
+function _confirmFallback(session: WorkerSession): void {
+  session.fallback = null;
+  _cancelRetry(); // confirmed: nothing to retry
+  const model = session.model;
+  if (model === null) return;
+  if (getTransformersSttStatus().state === 'ready') _publishReady(session, model);
+  else _publishLoading(session, model);
+}
+
 function _sessionBusy(session: WorkerSession): boolean {
   for (const job of _jobs.values()) {
     if (job.session === session) return true;
@@ -369,27 +462,46 @@ function _sessionBusy(session: WorkerSession): boolean {
 }
 
 function _applyModelOutcome(outcome: ModelOutcome): void {
-  if (outcome.kind === 'model') _knownModel = outcome.model;
+  if (outcome.kind === 'model') {
+    _knownModel = outcome.model;
+    _rememberModel(outcome.model);
+  }
   const session = _session;
   if (!session) return;
   if (session.model === null) {
-    // Unreachable falls back to DEFAULT_MODEL; an invalid id loads nothing.
-    if (outcome.kind === 'model') _startInit(session, outcome.model);
-    else if (outcome.kind === 'unreachable') _startInit(session, DEFAULT_MODEL);
+    // BF-1029: unreachable loads the remembered model, else DEFAULT_MODEL, marked and retried; an invalid id loads nothing.
+    if (outcome.kind === 'model') _startInit(session, outcome.model, null);
+    else if (outcome.kind === 'unreachable') _startFallback(session);
     else _failWorker(session, 'invalid-model');
     return;
   }
+  if (outcome.kind === 'unreachable') {
+    if (session.fallback !== null) _scheduleRetry(); // still unreachable: try again later
+    return;
+  }
   if (outcome.kind === 'invalid') {
+    if (session.fallback !== null) {
+      _failWorker(session, 'invalid-model'); // the fallback stood in for an id that is not valid
+      return;
+    }
     console.warn('Configured speech model id is not valid; the loaded model stays in use until it is corrected.');
     return;
   }
-  // A busy session keeps its model; the next arm reads again and retries.
-  if (outcome.kind === 'model' && outcome.model !== session.model && !_sessionBusy(session)) {
-    try {
-      _createSession(outcome.model, session);
-    } catch {
-      console.warn('Local STT worker replacement failed; the loaded model stays in use until the next arm.');
-    }
+  if (outcome.model === session.model) {
+    // BF-1029: the vessel named the model already resident: no reload; the mark clears.
+    if (session.fallback !== null) _confirmFallback(session);
+    return;
+  }
+  // A busy session keeps its model; a fallback retries, otherwise the next arm reads again.
+  if (_sessionBusy(session)) {
+    if (session.fallback !== null) _scheduleRetry(); // busy: switch on a later retry
+    return;
+  }
+  try {
+    _createSession(outcome.model, session);
+  } catch {
+    console.warn('Local STT worker replacement failed; the loaded model stays in use until the next arm.');
+    if (session.fallback !== null) _scheduleRetry(); // replacement failed: try again later
   }
 }
 
@@ -424,9 +536,10 @@ function _flushQueue(session: WorkerSession): void {
   }
 }
 
-function _startInit(session: WorkerSession, model: string): void {
+function _startInit(session: WorkerSession, model: string, fallback: TransformersSttFallback | null): void {
   if (_session !== session) return;
   session.model = model;
+  session.fallback = fallback;
   try {
     session.worker.postMessage({ type: 'init', model });
   } catch {
@@ -434,7 +547,7 @@ function _startInit(session: WorkerSession, model: string): void {
     return;
   }
   // BF-1011 R1: publish after init is posted; a synchronous subscriber may re-enter the PCM tap.
-  setTransformersSttStatus({ state: 'loading', model, fraction: null });
+  _publishLoading(session, model);
   _flushQueue(session);
 }
 
@@ -443,16 +556,17 @@ function _createSession(model: string | null, replacing?: WorkerSession): void {
   const worker = (_workerOverride ?? _defaultWorkerFactory)();
   if (replacing) _retireSession(replacing);
   const session: WorkerSession = {
-    worker, detach: () => {}, model: null, queue: [], files: new Map(), fraction: null,
+    worker, detach: () => {}, model: null, queue: [], files: new Map(), fraction: null, bytes: 0, fallback: null,
   };
   _session = session;
   _wireWorker(session);
   if (model === null) setTransformersSttStatus({ state: 'resolving' });
-  else _startInit(session, model);
+  else _startInit(session, model, null);
 }
 
 function _retireSession(session: WorkerSession): void {
   if (_session === session) _session = null;
+  _cancelRetry(); // a retired session's fallback retries end with it
   session.detach();
   const worker = session.worker;
   _safely(() => worker.postMessage({ type: 'shutdown' }));
@@ -580,6 +694,7 @@ function _failWorker(session: WorkerSession, failure: TransformersSttFailure): v
   if (_session !== session) return;
   _session = null;
   session.detach();
+  _cancelRetry(); // a failed session retries nothing
   setTransformersSttStatus({ state: 'error', model: session.model, failure });
   const owners = [..._captures.values()];
   for (const owner of owners) _cancelCapture(owner);
@@ -596,7 +711,7 @@ function _trackLoad(session: WorkerSession, event: TransformersProgressEvent): v
   if (_session !== session || model === null) return;
   if (event.status === 'ready') {
     // The library sends its own ready (no name) before the worker's; only the worker's names the model.
-    if (event.name === model) setTransformersSttStatus({ state: 'ready', model });
+    if (event.name === model) _publishReady(session, model);
     return;
   }
   if (getTransformersSttStatus().state !== 'loading') return;
@@ -625,11 +740,13 @@ function _trackLoad(session: WorkerSession, event: TransformersProgressEvent): v
     sumLoaded += value.loaded;
     sumTotal += value.total;
   }
-  if (sumTotal === 0) return; // no sized file left: keep the last value (null if none yet)
+  if (sumTotal === 0) return; // no sized file left: keep the last values (null and 0 if none yet)
   const next = Math.min(0.99, Math.max(session.fraction ?? 0, Math.floor((sumLoaded / sumTotal) * 100) / 100));
-  if (next === session.fraction) return;
+  // BF-1029: a joining file changes the size even while it stalls the fraction.
+  if (next === session.fraction && sumTotal === session.bytes) return;
   session.fraction = next;
-  setTransformersSttStatus({ state: 'loading', model, fraction: next });
+  session.bytes = sumTotal;
+  _publishLoading(session, model);
 }
 
 function _wireWorker(session: WorkerSession): void {
