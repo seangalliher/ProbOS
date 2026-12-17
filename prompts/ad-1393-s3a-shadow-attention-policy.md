@@ -2,7 +2,8 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (Revision 1, below)
-**Status:** Revision 1, ready for the Builder's delta. **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951`. **Batch:** AD-1393 S2b (`prompts/ad-1393-s2b-crew-attention-conversation.md`), S3a (this), S3b (`prompts/ad-1393-s3b-attention-replay-report.md`); built in that order, one broad gate for the three. **Dependencies:** AD-1393 S1a (`classify_cause`, `CycleCause`), S1b, S2a (merged). Nothing from S2b. S3b reads this slice's table, types and policy. **Size (measured on the built candidate, Revision 1):** about 525 lines of code (policy 297, shadow 113, journal 70, hooks 13, wiring 25, config 7) and about 427 lines of tests (the new file 420, the emergence snapshot 2, the two config pins 5), plus regenerated config docs; about 950 in all, over the 600-line guide (section 0). The three new files alone are 830 lines. **Tests:** 21 functions, 29 cases, in `tests/test_ad1393_s3a_shadow_attention_policy.py`; three existing tests change: `tests/test_ad1270e2h_emergence_models.py` (one dict entry), `tests/test_ad1152_agentic_correlation.py` (one pop line, Section 2a) and `tests/test_ad1270e1_config_facade.py` (one count, Section 2b).
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (Revision 2, below)
+**Status:** Revision 2, ready for the Builder's delta (two hunks in the new test file). **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951`. **Batch:** AD-1393 S2b (`prompts/ad-1393-s2b-crew-attention-conversation.md`), S3a (this), S3b (`prompts/ad-1393-s3b-attention-replay-report.md`); built in that order, one broad gate for the three. **Dependencies:** AD-1393 S1a (`classify_cause`, `CycleCause`), S1b, S2a (merged). Nothing from S2b. S3b reads this slice's table, types and policy. **Size (measured on the built candidate, Revision 1):** about 525 lines of code (policy 297, shadow 113, journal 70, hooks 13, wiring 25, config 7) and about 430 lines of tests (the new file 423 after Revision 2, the emergence snapshot 2, the two config pins 5), plus regenerated config docs; about 950 in all, over the 600-line guide (section 0). The three new files alone are 830 lines. **Tests:** 21 functions, 29 cases, in `tests/test_ad1393_s3a_shadow_attention_policy.py`; three existing tests change: `tests/test_ad1270e2h_emergence_models.py` (one dict entry), `tests/test_ad1152_agentic_correlation.py` (one pop line, Section 2a) and `tests/test_ad1270e1_config_facade.py` (one count, Section 2b).
 **Allocates:** no AD or BF number (AD-1393 is #1973).
 
 ### Revision 1 (2026-12-17)
@@ -21,6 +22,18 @@ Ten findings from the Builder's phase A and the orchestrator's first phase B run
 | 8 | New Sections 2a and 2b: `test_ad1152_agentic_correlation.py` pops `cognitive_journal.crew_attention_shadow` with its default asserted (the golden file stays); `test_ad1270e1_config_facade.py` counts 1917 field definitions, with a comment line. Both files join the focused command and section 15 | the added field moves the default-dump digest and the baseline's field count; those two files are the only tests that pin either (Grep `default_config_sha256\|surface_counts\|field_definitions` in `tests/`: those two and the golden JSON) | AD-1152: probe that pops the field at the top of `_captured_path_representation` and then calls the file's own `test_default_off_matches_pinned_base` and both cases of `test_default_off_golden_pins_only_descriptor_owner_platform`: 3 passed; without the pop the first one raises AssertionError. AD-1270e1: read, not run (the test reads the committed baseline through `_REPO_ROOT`, so a copy outside the camp reads another file): the camp's regenerated baseline has `field_definitions: 1917` (line 51) |
 | 9 | Section 3's expected generator diff is now complete | the baseline changes in five lines and gains one, all from the one field | stdlib diff of the camp's two documents against this base: baseline +6/-5 (lines 50, 51, 56, 1184, 3488 changed; one row after 1189), reference +1 (after 2353). The orchestrator's "+7" is the same diff with the `+++` header counted |
 | 10 | Mutation table: M29 (the setting's default) and a note on `isinstance`; section 10 gains property 9; section 13 matches | the new pin lines guard the default; the type test's reason is now stated | M26 and M27 run against the revised W1 with the camp's `finalize.py` changed in memory: both killed (`[] == ['crew-attention-shadow-flush']`; a shadow built without a journal); M29 is predicted from W1's last line and is not run here |
+
+### Revision 2 (2026-12-17)
+
+The campaign on the Revision 1 candidate killed 25 of 28 rows; M7, M12 and M15 survived: each changed a line no assertion decided. Two hunks in the new test file (section 10); no source block changes. Function and case counts stay 21 and 29; the file grows from 420 to 423 lines. Read-backs ran through `G:\tmp\arch-probe-s3a\rev2\`: `_harness.py` writes the camp's test file with the two hunks applied (each old text found once) to `rev2_tests.py`, and for each mutant a one-line edit of the camp's `crew_attention_policy.py` (old text found once) to `rev2\<id>_src\crew_attention_policy.py`, bound as `probos.cognitive.crew_attention_policy` (with `crew_attention_shadow` re-imported against it) before the tests import. A probe case asserts the module's `__file__` is the mutated copy and that `crew_attention_shadow.AttentionPolicy` is the mutated class. The probe also asserted the camp's test file and policy module are byte-equal to the candidate's in `D:\ProbOS-worktrees\ad1393-b`.
+
+| # | Change | Reason | Executed read-back |
+|---|---|---|---|
+| 1 | P2 decides its four mentions at one instant (0 s) and refills at 3600 s, not at 0 to 3 s and 3603 s | at 0 to 3 s the third mention finds 52,000 plus about 29 tokens of refill, so `<` and `<=` agree (`crew_attention_policy.py:239`). At one instant the third finds exactly its cost (156,000 - 2 x 52,000) and is admitted; the fourth finds 0; an hour later the bucket holds exactly 52,000 (`:182`) and admits | M7 (`<=`): P2 fails at `assert words == ...`, `At index 2 diff: 'priority_bucket' != 'priority_lane'`; the original 29 cases pass under M7 |
+| 2 | P2 asserts `ledger.spent("a1", "priority", 0.0) == 3 * P.priority_cost_tokens` after the four | no test read the ledger after a non-admitted decision (`record`, `:208`). The mutant's second effect, the bucket draw (`:212-214`), never runs for a non-admit: every defer, digest and drop decision is built without a bucket (`:240`, `:258`, `:262`, `:264`, `:266`). So the spend is the one observable value, and P2's refill admits under the mutant too | M15 (`if decision.cls:`): P2 fails with `assert 208000 == (3 * 52000)`; the original 29 pass under M15 |
+| 3 | P5 records a reaction would-be by the agent id `captain` in the thread (at 15 s) before a3 reacts to the Captain's post (at 20 s) | the ledger held no reaction keyed by (`t`, `captain`), so `reacted_within` was False with or without `by_agent` (`:259`). Decision: test it, not record it as equivalent. The shadow takes its agent ids from notice targets, and no supported path makes `captain` a target, so the guard is defence in depth today. But it is the rule written at `:259`: a trigger by the Captain is never a reaction to a reaction, whatever the ledger holds. One line pins it, and it keeps the counted set at 28 | M12: P5 fails at the a3 line, `assert 'digest' == 'admit'`; the original 29 pass under M12 |
+
+Unmutated: the revised file passes 29 of 29 against the camp (30 with the probe case). A stdlib count over it finds 0 of each rejected substring. Grep `^(async )?def test_`: 21. A probe case extracts this contract's section 10 block and finds it equal to `rev2_tests.py`, byte for byte. Each mutant was run in its own session, with the whole revised file and the original file side by side: 1 failed, 58 passed, and the one failure is the named test. Not run: the full 28-row campaign; only these three rows were run.
 
 ## 0. The cut, and why this slice is over the guide
 
@@ -1156,10 +1169,12 @@ def test_the_captain_a_dm_and_a_call_bypass_and_are_charged_to_priority(cause: s
 
 def test_mentions_and_crew_dms_draw_on_a_small_bucket_that_refills() -> None:
     policy, ledger = _fresh()
-    words = [_run(policy, ledger, _wb(float(n), "priority", sub_kind=("mention", "crew_dm")[n % 2])).reason
+    # One instant: the third finds exactly its cost in the bucket (admitted), the fourth none; an hour refills one cost.
+    words = [_run(policy, ledger, _wb(0.0, "priority", sub_kind=("mention", "crew_dm")[n % 2])).reason
              for n in range(4)]
     assert words == ["priority_lane"] * 3 + ["priority_bucket"]
-    assert _run(policy, ledger, _wb(3.0 + 3600.0, "priority", sub_kind="mention")).decision == "admit"
+    assert ledger.spent("a1", "priority", 0.0) == 3 * P.priority_cost_tokens  # the deferred fourth is not charged
+    assert _run(policy, ledger, _wb(3600.0, "priority", sub_kind="mention")).decision == "admit"
 
 
 def test_reactions_draw_on_a_bucket_with_a_burst_of_five_that_refills() -> None:
@@ -1180,6 +1195,7 @@ def test_a_reaction_to_an_agents_reaction_goes_to_digest_and_to_the_captain_does
     policy, ledger = _fresh()
     _run(policy, ledger, _wb(0.0, "reaction", agent="a2", thread="t"))
     assert _run(policy, ledger, _wb(10.0, "reaction", agent="a1", thread="t", author="a2")).reason == "reaction_to_reaction"
+    _run(policy, ledger, _wb(15.0, "reaction", agent="captain", thread="t"))  # a would-be keyed by the Captain's id
     assert _run(policy, ledger, _wb(20.0, "reaction", agent="a3", thread="t", author="captain")).decision == "admit"
     assert _run(policy, ledger, _wb(700.0, "reaction", agent="a4", thread="t", author="a2")).decision == "admit"
 
@@ -1488,15 +1504,15 @@ The campaign of record runs on the frozen candidate. Each mutant is one edit; ea
 | M4 | proactive: after the hook, `return` when the runtime's shadow is not None | D2 (`on`, `drop_all`) |
 | M5 | `observe`: no `except Exception` | S2, D1 (`raising`) |
 | M6 | `observe`: every failure logged at WARNING | S2 |
-| M7 | P rule 1: `<` to `<=` on the priority bucket | P2 |
+| M7 | P rule 1: `<` to `<=` on the priority bucket | P2 (Revision 2: the four mentions at one instant; the third finds exactly its cost) |
 | M8 | P rule 2: `captain` charged to the priority bucket | P1 |
 | M9 | P rule 3: a game is evaluated as free time | P7 |
 | M10 | P rule 4: `<` to `>` in `below` | P7 |
 | M11 | P rule 6: loop signature `>=` to `>` | P6 |
-| M12 | P rule 6: reaction-to-reaction without `by_agent` | P5 |
+| M12 | P rule 6: reaction-to-reaction without `by_agent` | P5 (Revision 2: a reaction would-be by the agent id `captain` precedes a3's reaction to the Captain's post) |
 | M13 | P rule 6: once-per-thread reads `reacted_within` instead of `admitted_within` | P4 (the deferred would-be at 600 s makes the one at 601 s deferred too) |
 | M14 | `bucket_level`: refill per second instead of per hour | P3 |
-| M15 | `record`: charges a non-admitted decision | P2 |
+| M15 | `record`: charges a non-admitted decision | P2 (Revision 2: the priority spend after the deferred fourth mention; no non-admit decision carries a bucket, so the spend is the observable value) |
 | M16 | `_expire`: `<` to `<=` on the horizon | P9 |
 | M17 | `with_overrides`: no int check | P10[`reaction_burst_tokens`] |
 | M18 | `__post_init__`: accepts `free_floor` above 1 | P10[`free_floor`] |
@@ -1513,6 +1529,8 @@ The campaign of record runs on the frozen candidate. Each mutant is one edit; ea
 | M29 | `emergence.py`: `crew_attention_shadow` default `True` (Revision 1) | W1 (each case: its last line asserts the default is False); also Section 2's snapshot and Section 2a's pop |
 
 28 mutants are counted (M1 to M27 and M29); M28 is checked by review property 3. Revision 1 re-runs: M1 to M3 (D1's `_route` changed), M5 and M6 (S2's signature changed), M26 and M27 (W1's spawn changed), and the new M29; the other rows' killing tests are unchanged. Architect's pre-run (not the campaign of record): M1 to M3 against the revised D1 and M26, M27 against the revised W1, each with the camp's source changed in memory: all killed. Not listed: the setting read `is not True` against `not ...`, equivalent for every value a Pydantic `bool` field stores; and `isinstance(journal, CognitiveJournal)` in place of the type test, which survives every test here (it differs only for a mock journal built with `spec=`, and no test hands one to the wiring with the setting on): review property 9 checks it by reading.
+
+Revision 2: the campaign on the Revision 1 candidate killed 25 of 28. The survivors M7, M12 and M15 are now killed by P2, P5 and P2, each run against a mutated copy of the camp's module (see the Revision 2 note): 28 of 28. Rows to re-run on the rebuilt candidate: M7, M12 and M15, the only rows whose named killer (P2 or P5) changed. No source file changed, and every other row's killing test is byte-for-byte unchanged, so their Revision 1 results stand.
 
 ## 9. Phases, focused command and gate
 
@@ -1570,7 +1588,7 @@ S3a -- the shadow attention policy (setting off)
 
 - [ ] Sections 1, 2, 2a, 2b and 3 to 9 applied as written; each SEARCH matched once; the two documents regenerated with exactly Section 3's expected lines and their `--check` runs exit 0.
 - [ ] 21 functions, 29 cases pass in the new file; `tests/test_ad1270e2h_emergence_models.py`, `tests/test_ad1152_agentic_correlation.py` and `tests/test_ad1270e1_config_facade.py` pass; the focused command passes.
-- [ ] 28 of 28 counted mutants killed (M1 to M27, M29), campaign recorded with the base tree and file hashes; review property 3 checked by reading `finalize.py`.
+- [ ] 28 of 28 counted mutants killed (M1 to M27, M29); after Revision 2, M7, M12 and M15 re-run against the rebuilt test file and killed by P2, P5 and P2. Campaign recorded with the base tree and file hashes; review property 3 checked by reading `finalize.py`.
 - [ ] Review properties 1 to 9 hold.
 - [ ] Trackers updated (Section 11).
 - [ ] Build-time checks: grep the built files, the PR text and the tracker text, case-insensitively, for the three substrings the public-text scan rejects; expected none.
@@ -1656,7 +1674,7 @@ grep -n "issubclass(type(journal), CognitiveJournal)" G:/tmp/b1973-camp3a/src/pr
   4500 (this wiring's guard; the function starts at :4488), 4481 (S1b's `_wire_cycle_post_recorder`, the same test)
 grep -n "eligible.append((agent_id, intent))\|if not is_direct_target and self.has_posted_in_round" G:/tmp/b1973-camp3a/src/probos/ward_room_router.py
   786, 755
-line counts (camp): crew_attention_policy.py 297, crew_attention_shadow.py 113, test file 416 (420 after Revision 1)
+line counts (camp): crew_attention_policy.py 297, crew_attention_shadow.py 113, test file 416 (420 after Revision 1, 423 after Revision 2: Grep `^` on the probe's `rev2_tests.py`)
 ```
 
 ## 16. Absence Verified (2026-12-17)
