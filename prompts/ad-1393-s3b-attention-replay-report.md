@@ -2,7 +2,8 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (Revision 1, below)
-**Status:** Revision 1, ready for the Builder. **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951` plus S2b and S3a of this batch. **Batch:** AD-1393 S2b (`prompts/ad-1393-s2b-crew-attention-conversation.md`), S3a (`prompts/ad-1393-s3a-shadow-attention-policy.md`), S3b (this); built in that order, one broad gate for the three. **Dependencies:** S3a (its policy, ledger, `WouldBe`, `would_be_from_row`, `ShadowParams.with_overrides`, the table `crew_attention_shadow` and its writer); S1a and S1b (`cycle_causes`, `cycle_posts`); S2a (`MAX_THREADS`, `MAX_WINDOW_HOURS`). Nothing from S2b: S2b and S3a move the anchors' line numbers (section 7 gives both), not their text. **Size (measured on the oracle build, Revision 1):** about 320 lines of code (replay module 153, journal reads 99, routes and imports 68) plus trackers 10, and 336 lines of tests; about 670 in all. **Tests:** 16 functions, 24 cases, in `tests/test_ad1393_s3b_attention_replay_report.py`; no existing test changes.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (Revision 2, below)
+**Status:** Revision 2, ready for the Builder's delta (one hunk in the new test file; no source block changes). **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951` plus S2b and S3a of this batch. **Batch:** AD-1393 S2b (`prompts/ad-1393-s2b-crew-attention-conversation.md`), S3a (`prompts/ad-1393-s3a-shadow-attention-policy.md`), S3b (this); built in that order, one broad gate for the three. **Dependencies:** S3a (its policy, ledger, `WouldBe`, `would_be_from_row`, `ShadowParams.with_overrides`, the table `crew_attention_shadow` and its writer); S1a and S1b (`cycle_causes`, `cycle_posts`); S2a (`MAX_THREADS`, `MAX_WINDOW_HOURS`). Nothing from S2b: S2b and S3a move the anchors' line numbers (section 7 gives both), not their text. **Size (measured on the oracle build, Revision 1):** about 320 lines of code (replay module 153, journal reads 99, routes and imports 68) plus trackers 10, and 339 lines of tests (Revision 2); about 670 in all. **Tests:** 16 functions, 27 cases, in `tests/test_ad1393_s3b_attention_replay_report.py`; no existing test changes. **Applies to:** the batch tip plus S3a as built from S3a's Revision 3.
 **Allocates:** no AD or BF number (AD-1393 is #1973).
 
 ### Revision 1 (2026-12-17)
@@ -19,6 +20,17 @@ The orchestrator's oracle call: section 7 was applied with Edit and Write, exact
 | 6 | The route docstring says ``cycles`` is "the ``cycle_causes`` rows AD-1393 S1a records", not "every recorded cycle since AD-1393 S1a"; the PR and DECISIONS texts likewise say the window's rows | the route reads only the window and its warm-up (`since - WARMUP_SECONDS`), at most 50,000 rows | the oracle router edited the same way; the file still passes (24 passed after the edit) |
 | 7 | Section 15's wardroom grep no longer quotes the router's keyword argument that holds a rejected substring | the contract is committed with the batch, and the public-text scan reads it | Grep of the three rejected substrings, case-insensitive, on this file after the revision: 0 |
 | 8 | Focused command adds `test_layer_boundaries.py`, `test_ad1270a_startup_receipts.py`, `test_ad1343_stop_seam_inventory.py`, `test_ad1343_agent_stop.py`, `test_ad1346_admission_effect_census.py` and `test_bf940_s3_route_serialisation.py` | a new module and two new routes are what those censuses read | all run on the oracle tree, green (section 15, Revision 1 additions); no new section is needed: no test outside this file changes |
+
+### Revision 2 (2026-12-17)
+
+S3a's Revision 3 tightens `ShadowParams` (S3a's D3 and section 5): every value is an int or a float from 0 to `MAX_PARAMETER` (10^12), so NaN and infinity, which `json.loads` reads from `NaN`, `Infinity` and `1e309`, and an int past a float's range are refused. Before it, this slice's route answered 200 for those, replayed with the value and echoed a non-finite parameter, and an int such as 10^400 raised `OverflowError` in the ledger once rows existed (the orchestrator's probe). This slice's code does not change: the route already turns a `ValueError` from `with_overrides` into a 422 (section 3). Read-backs ran in the scratch tree `G:\tmp\b1973-oracle3b2` (the batch tip, S3a's candidate with its Revision 3 blocks, this slice's candidate with this revision), with `d:/ProbOS/.venv/Scripts/pytest.exe <files> -o pythonpath=G:/tmp/b1973-oracle3b2/src -o addopts= -n 0 -q -p no:cacheprovider --rootdir G:/tmp/b1973-oracle3b2`; a probe asserted that `probos` and `probos.routers.journal` were imported from that tree.
+
+| # | Change | Reason | Executed read-back |
+|---|---|---|---|
+| 1 | H1 gains three cases at the end of its list: `params` `{"free_floor": NaN}` (`query6`), `{"spend_window_seconds": Infinity}` (`query7`) and `{"reaction_burst_tokens": 1000000000001}` (`query8`), each a 422. `query1` and `query4` keep their ids, so M21 and M22 still name them | the route is the one caller that passes overrides (Grep `with_overrides` in `src`: `routers/journal.py:128`), so its end-to-end cases carry S3a's new refusal; the empty journal of H1 answered 200 for each before S3a's Revision 3 | the file: 27 passed (`--collect-only`: 16 functions, H1 `query0` to `query8`); with S3a's mutants on the oracle's policy line, each restored: the cap removed fails `query7` and `query8`; `value < 0 or value > MAX_PARAMETER` (NaN through) fails `query6`; the cap for ints only (infinity through) fails `query7` (S3a's M30, M31, M32) |
+| 2 | Review property 9, section 12, acceptance, the tracker and PR texts say what the route now holds: every `params` it accepts is replayed and echoed as parsed; every other is a 422 | the review's finding 3, end to end | the probe drove the route over a journal holding shadow and cycle rows inside the window, for 313 `params` texts, each with `source=shadow`, `source=cycles` and `source=cycles&cost=measured` (939 requests): 243 answered 200 and 696 answered 422; none answered 500 or raised. The texts: each of the 13 fields at `0`, `1`, `1000000000000`, `1000000000001`, `-1`, `1.0`, `0.5`, `1e12`, `1e-320`, `-0.0`, `1E-400`, `NaN`, `Infinity`, `-Infinity`, `1e309`, `true`, `false`, `null`, `"5"`, `{}`, `[1]`, `0.1000000000000000055511151231257827` and `1.0000000000000001`; then `{}`, duplicate keys, an escaped key (`free\u005ffloor`), a byte-order mark, `NaN` and `[]` alone, strings of 1,980 and 1,990 characters, 1,000 nested lists, 992 nested lists as a value, 330 nested objects, an int of 1,971 digits, every field at its bound, and the four bucket fields at the bound. Each 200 body held finite numbers only, `available` true and `evaluated` above 0, and its `params` equalled the defaults updated with the parsed request, with the same types. What differs from the request's text is JSON's own parsing: a float below the smallest double (`1E-400`) reads as 0.0, digits past a double's precision are rounded (`0.1000000000000000055511151231257827` echoes 0.1), `1e12` echoes `1000000000000.0`, and of duplicate keys the last is kept |
+
+Unmutated: this file 27 passed; S3a's file, this file and `tests/test_ad1185_config_profiles.py` 179 passed; the 16-file focused command 598 passed (Revision 1's 591, plus these 3 cases and S3a's 4 new ones). A Grep of the three rejected substrings and of `time\.time|ensure_future`, case-insensitive, on the built test file: 0. A probe case (`G:\tmp\arch-probe-s3b2\test_probe_blocks.py`) found section 4's block equal to the oracle's test file, with CRLF line ends read as LF (the Windows checkout writes CRLF; no lone CR).
 
 ## 0. What this slice takes and leaves
 
@@ -50,7 +62,7 @@ Heavier designs not taken:
 - **D7 Multi-turn activities v1** (decision 5 of 2026-11-30), crew-wide only (the epic: free-time metrics are crew-level health signals, never per-agent performance):
   - **Games:** threads named by `free/game` cycles (`move_required`, `cycle_cause.py:130-131`; the thread id comes from the move's params, `activation/dispatcher.py:241-248`, `recreation/turns.py:252`): threads, moves, threads with two or more players. Games the Captain starts (`routers/recreation.py:123`) are counted too: no stored field tells who started a game. Completion and game type are not recorded in a table: `GAME_COMPLETED` is grandfathered as not persisted (`event_persistence.py:268`) and carries no thread id; the report gives `completion: null`.
   - **Conversations:** a thread whose opening `cycle_posts` row was made by its author's own `free` cycle; a crew reply is a post in it by another author made by that author's own cycle (the S2a rule that a post counts for a cycle only when its author is the cycle's agent, `cycle_posts.py:15-17`), which leaves out the Captain's and system posts (they carry no cycle of their author); a return is a post by the opener after the first crew reply. A conversation (decision 5) has at least one crew reply and at least one return. Its kind is `dm` when a crew reply came from a `priority/crew_dm` cycle (a notice in a DM channel, `cycle_cause.py:120-121`), else `thread`.
-- **D8 Failure.** Log-and-degrade, as S2a's D7: each read returns None without a started journal or when a statement raises (logged at DEBUG), and the route answers `available: false` with its window and parameters. A parameter set `ShadowParams` refuses, a `params` that is not a JSON object, or `cost=measured` with `source=shadow` is a 422.
+- **D8 Failure.** Log-and-degrade, as S2a's D7: each read returns None without a started journal or when a statement raises (logged at DEBUG), and the route answers `available: false` with its window and parameters. A parameter set `ShadowParams` refuses (since S3a's Revision 3 that includes a NaN, an infinity and a value above 10^12), a `params` that is not a JSON object, or `cost=measured` with `source=shadow` is a 422. Every `params` the route accepts is replayed and echoed as parsed (Revision 2).
 - **D9 Privacy.** Ids, classes, times and counts; no text. The activity report names no agent; the would-block report names threads and counts agents.
 
 ## 4. Consumers
@@ -86,7 +98,7 @@ Replay body: `{"hours", "window", "source", "cost", "params", "available"}` and,
 
 ## 6. Tests
 
-`tests/test_ad1393_s3b_attention_replay_report.py`: 16 functions, 24 cases.
+`tests/test_ad1393_s3b_attention_replay_report.py`: 16 functions, 27 cases (Revision 2 adds H1's `query6` to `query8`).
 
 | Id | Test | Cases |
 |---|---|---|
@@ -100,7 +112,7 @@ Replay body: `{"hours", "window", "source", "cost", "params", "available"}` and,
 | J2 | `test_the_cycle_rows_read_sums_each_cycles_uncached_tokens` | 1 |
 | J3 | `test_the_activity_read_groups_game_moves_and_finds_conversations_opened_in_free_time` | 1 |
 | J4 | `test_the_reads_unstarted_or_raising_give_none` | 2 |
-| H1 | `test_the_replay_route_refuses_a_bad_parameter_set_source_or_cost` | 6 |
+| H1 | `test_the_replay_route_refuses_a_bad_parameter_set_source_or_cost` | 9 |
 | H2 | `test_the_replay_route_over_cycles_changes_its_decisions_with_an_override` | 1 |
 | H3 | `test_without_a_journal_both_routes_report_unavailable` | 2 |
 | H4 | `test_hours_outside_one_to_168_are_refused_on_both_routes` | 2 |
@@ -766,6 +778,9 @@ async def test_the_reads_unstarted_or_raising_give_none(state: str) -> None:
 @pytest.mark.parametrize("query", [
     {"params": "x"}, {"params": "[1]"}, {"params": '{"nope": 1}'}, {"params": '{"free_floor": 2}'},
     {"source": "shadow", "cost": "measured"}, {"source": "other"},
+    # Revision 2: JSON reads NaN and Infinity as floats; S3a's Revision 3 refuses them and an int above its bound.
+    {"params": '{"free_floor": NaN}'}, {"params": '{"spend_window_seconds": Infinity}'},
+    {"params": '{"reaction_burst_tokens": 1000000000001}'},
 ])
 async def test_the_replay_route_refuses_a_bad_parameter_set_source_or_cost(tmp_path: Path, query: dict[str, str]) -> None:
     async with _journal(tmp_path) as journal, _client(journal) as client:
@@ -856,8 +871,8 @@ Notes for the Builder on this file:
 
 ```markdown
 **AD-1393 S3b (2026-12-NN), #1973 -- the attention policy can be replayed over the shadow rows or over every recorded cycle at any parameter set, with a would-block report by thread; self-initiated multi-turn activities v1 are counted crew-wide.**
-- **The change.** `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}`: S3a's policy and ledger run over the window (warmed on the 24 hours before it); totals by decision and reason; the 20 threads with the most decisions that are not `admit`, each with its `/api/wardroom/threads/{id}` path; for shadow rows, the share of recorded decisions the replay repeats. `source=cycles` replays `cycle_causes` (recorded since 2026-12-09), so it reads without the S3a setting on; `cost=measured` charges each cycle's uncached tokens. `GET /api/journal/crew-attention/activities?hours=N`: game threads (moves, threads with two or more players) and conversations opened in free time (answered; with a reply and a return; DM or thread). New `cognitive/crew_attention_replay.py`; three SELECT reads on the journal.
-- **Not in this change.** Game completion and game type (`GAME_COMPLETED` is not persisted and carries no thread id); notebook-topic returns; a workspace or habituation policy; enforcement. No write; no setting; no UI. Guard `tests/test_ad1393_s3b_attention_replay_report.py` (16 tests, 24 cases). Contract `prompts/ad-1393-s3b-attention-replay-report.md`.
+- **The change.** `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}`: S3a's policy and ledger run over the window (warmed on the 24 hours before it); totals by decision and reason; the 20 threads with the most decisions that are not `admit`, each with its `/api/wardroom/threads/{id}` path; for shadow rows, the share of recorded decisions the replay repeats. `source=cycles` replays `cycle_causes` (recorded since 2026-12-09), so it reads without the S3a setting on; `cost=measured` charges each cycle's uncached tokens. A `params` that S3a's `ShadowParams` refuses (a NaN, an infinity or a value above 10^12 among them) is a 422. `GET /api/journal/crew-attention/activities?hours=N`: game threads (moves, threads with two or more players) and conversations opened in free time (answered; with a reply and a return; DM or thread). New `cognitive/crew_attention_replay.py`; three SELECT reads on the journal.
+- **Not in this change.** Game completion and game type (`GAME_COMPLETED` is not persisted and carries no thread id); notebook-topic returns; a workspace or habituation policy; enforcement. No write; no setting; no UI. Guard `tests/test_ad1393_s3b_attention_replay_report.py` (16 tests, 27 cases). Contract `prompts/ad-1393-s3b-attention-replay-report.md`.
 ```
 
 `DECISIONS.md`, after the AD-1393 S3a block:
@@ -866,7 +881,7 @@ Notes for the Builder on this file:
 ### AD-1393 S3b -- replay, would-block report and multi-turn activities v1 (2026-12-NN, #1973)
 
 - *Scope.* New `cognitive/crew_attention_replay.py`; `cognitive/journal.py` (three reads); `routers/journal.py` (`/crew-attention/replay`, `/crew-attention/activities`). Contract `prompts/ad-1393-s3b-attention-replay-report.md`.
-- *Replay.* One policy, two sources: S3a's shadow rows (with agreement against their recorded decisions) or the window's `cycle_causes` rows (recorded since S1a). Warm-up of 24 hours before the window; at most 50,000 rows, oldest first, `truncated` when cut. Measured cost needs the cycles source and charges a cost known only after the cycle ran. Rejected: a stored replay result, a POST body for the parameters, recording `GAME_COMPLETED` in this slice.
+- *Replay.* One policy, two sources: S3a's shadow rows (with agreement against their recorded decisions) or the window's `cycle_causes` rows (recorded since S1a). Warm-up of 24 hours before the window; at most 50,000 rows, oldest first, `truncated` when cut. Measured cost needs the cycles source and charges a cost known only after the cycle ran. The parameters are validated by S3a's `ShadowParams` alone: a set it refuses (a NaN, an infinity, a value above 10^12) is a 422, and an accepted set is replayed and echoed as parsed. Rejected: a stored replay result, a POST body for the parameters, recording `GAME_COMPLETED` in this slice.
 - *Activities v1.* Crew-wide counts only, no agent named. A conversation is a thread opened by its author's own free cycle with a reply by another author's own cycle and a later post by the opener; DM when a reply came from a crew-DM cycle. Games are threads named by `free/game` cycles; the Captain's games are counted too.
 ```
 
@@ -906,6 +921,8 @@ Not counted: `returns` with `>=` instead of `>` (J3 has no opener post at the fi
 
 Revision 1, run on the oracle tree (`G:\tmp\b1973-oracle3b`, the batch tip plus S3a's candidate plus this section 7), each mutant alone and then restored; the tests each one failed: M1 J1, E1; M2 J1; M3 J2; M4 J2; M5 J3; M6 J3; M7 J3; M8 J3; M9 J3; M11 R1, R5, H2; M12 R1, R5, H2, E1; M13 R2; M14 R2, H2 (written as `key=(blocked, thread_id), reverse=True`); M15 R2; M17 R3, E1; M18 R4; M19 R5; M20 R6; M21 H1[`query4`]; M22 H1[`query1`]; M23 H2; M24 H2; M25 H3[`activities`]. This is not the campaign of record: S3a's files may still change in its review, so the orchestrator reruns every row on the frozen candidate.
 
+Revision 2: no row changes and none is added; 23 counted. H1's new cases `query6` to `query8` test S3a's `ShadowParams` through this route, so they kill S3a's M30 (`query7`, `query8`), M31 (`query6`) and M32 (`query7`), run on the oracle tree with S3a's policy line mutated and restored; S3a's table counts those rows. M21 and M22 still name `query4` and `query1` (the new cases are at the end of the list). Rows to rerun on the rebuilt candidate: all 23, since this test file and S3a's policy module under it changed.
+
 ## 9. Phases, focused command and gate
 
 1. **P0** HEAD holds S3a's commit of this batch; each SEARCH block matches exactly once (`routers/journal.py:89-90` matches once with S2b's route after it).
@@ -920,7 +937,7 @@ Focused command:
 d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1393_s3b_attention_replay_report.py tests/test_ad1393_s3a_shadow_attention_policy.py tests/test_ad1393_s2a_crew_attention_metrics.py tests/test_ad1393_s2b_crew_attention_conversation.py tests/test_ad1393_s1a_cycle_causes.py tests/test_ad1393_s1b_cycle_posts.py tests/test_cognitive_journal.py tests/test_ad1152_agentic_correlation.py tests/test_ad1270e1_config_facade.py tests/test_layer_boundaries.py tests/test_ad1270a_startup_receipts.py tests/test_ad1343_stop_seam_inventory.py tests/test_ad1343_agent_stop.py tests/test_ad1346_admission_effect_census.py tests/test_bf940_s3_route_serialisation.py tests/test_ad1270b_architecture_fitness.py -q -n 0
 ```
 
-On the oracle tree (Revision 1) these ran green, in seven calls: 24 (this file); 192 (S3a, S2a, S2b, S1a, S1b, journal); 174 (the two config pins); 3 (layer boundaries); 73 (startup receipts, the stop seam inventory, `test_ad1343_seam_registry.py` and the effect census); 70 (route serialisation, agent stop); 63 (architecture fitness, about 97 s serial). `test_ad1343_seam_registry.py` was run as well and may be added to the command. The config pins are S3a's; they are here because the oracle tree holds S3a's candidate.
+On the oracle tree (Revision 1) these ran green, in seven calls: 24 (this file); 192 (S3a, S2a, S2b, S1a, S1b, journal); 174 (the two config pins); 3 (layer boundaries); 73 (startup receipts, the stop seam inventory, `test_ad1343_seam_registry.py` and the effect census); 70 (route serialisation, agent stop); 63 (architecture fitness, about 97 s serial). `test_ad1343_seam_registry.py` was run as well and may be added to the command. The config pins are S3a's; they are here because the oracle tree holds S3a's candidate. Revision 2, on `G:\tmp\b1973-oracle3b2` in one serial call: 598 passed.
 
 Broad gate, once for the batch, by the orchestrator (S2b's section 9).
 
@@ -938,28 +955,29 @@ Restart: needed for the new routes (the Captain's). `ui/`: none. Schema: none.
 6. Each public sentence is no wider than the code it cites (the Captain's games are counted; completion is null).
 7. No text the build writes contains the substrings the public-text scan rejects.
 8. No test reads the clock: H2, H5 and E1 pin the router module's `time` with `monkeypatch` (undone at the test's end) and E1 gives the shadow its own `clock` (Revision 1).
+9. (Revision 2) Every `params` the route accepts is replayed and echoed as parsed (`asdict(chosen)` of the `ShadowParams` built from it, finite numbers only); every other ends in a 422: a text that is not a JSON object, a name that is not a parameter, a value `ShadowParams` refuses (a non-number, a bool, a NaN, an infinity, a value outside 0 to 10^12, a float for an int parameter), or a text over 2,000 characters.
 
 ## 11. PR body (this slice's part of the batch PR; see S2b's section 11)
 
 ```markdown
 S3b -- replay, would-block report, multi-turn activities v1 (read-only)
-- `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}`: S3a's policy replayed at any parameter set, warmed on the 24 hours before the window; totals by decision and reason; the 20 threads with the most would-block decisions, each with its `/api/wardroom/threads/{id}` path; for shadow rows, the share of recorded decisions the replay repeats. `source=cycles` replays the window's `cycle_causes` rows (recorded since 2026-12-09), so it reads without the S3a setting on.
+- `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}`: S3a's policy replayed at any parameter set, warmed on the 24 hours before the window; totals by decision and reason; the 20 threads with the most would-block decisions, each with its `/api/wardroom/threads/{id}` path; for shadow rows, the share of recorded decisions the replay repeats. `source=cycles` replays the window's `cycle_causes` rows (recorded since 2026-12-09), so it reads without the S3a setting on. A parameter set S3a refuses (a NaN, an infinity, a value above 10^12, an unknown name) is a 422; an accepted one is echoed as parsed.
 - `GET /api/journal/crew-attention/activities?hours=N`: game threads and conversations opened in free time, crew-wide; no agent named. Game completion is not recorded yet.
 ```
 
 ## 12. What This Does NOT Change
 
-- S3a's policy, ledger, table, hooks and setting; the S1 writers; S2a's and S2b's routes.
+- S3a's policy, ledger, table, hooks and setting; the S1 writers; S2a's and S2b's routes. The `ShadowParams` validation this route relies on is S3a's, as tightened by S3a's Revision 3 (no NaN, no infinity, nothing above 10^12); this slice adds no validation of its own beyond "a JSON object".
 - Any dispatch, admission or trust decision: no code outside the two new routes calls the new functions (AV1).
 - `ui/`, configuration, the event registry. A would-block view for the Captain is the HXI lane's: it would read `/crew-attention/replay` (section 5 shapes) and link each `thread_url` to the HXI's own thread view.
 
 ## 13. Acceptance Criteria
 
 - [ ] Sections 1 to 3 applied as written; each SEARCH matched once.
-- [ ] 16 functions, 24 cases pass in the new file; the focused command passes.
+- [ ] 16 functions, 27 cases pass in the new file; the focused command passes (built on S3a's Revision 3).
 - [ ] 23 of 23 counted mutants killed, campaign recorded with the base tree and file hashes.
 - [ ] No test in the new file reads the clock or calls `asyncio.ensure_future` (Grep `time\.time|ensure_future` on it: none).
-- [ ] Review properties 1 to 8 hold.
+- [ ] Review properties 1 to 9 hold.
 - [ ] Trackers updated (Section 5).
 - [ ] Build-time checks: grep the built files, the PR text and the tracker text, case-insensitively, for the three substrings the public-text scan rejects; expected none.
 - [ ] Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
