@@ -379,6 +379,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *Param name.* `trigger_post_id`, never `post_id`: the agent's reply reads `post_id` as the post it nests under, and nesting does not change here.
 - *Reconciliation cut.* A daily count needs a count of all posts and threads created in a window, which the Ward Room does not have (its one windowed post count, `count_all_posts_by_author`, counts one author's posts); S2 computes recording coverage on demand. Rejected: a `cycle_id` column on Ward Room posts (a migration for data pruned after 7 days), the Ward Room writing the journal (a layer dependency), recording at the 55 post call sites.
 
+### AD-1393 S2a -- the crew attention metrics of a window, read-only on the journal router (2026-12-17, #1973)
+
+- *Scope.* `cognitive/journal.py` (`get_crew_attention_counts`); new `cognitive/crew_attention_metrics.py`; `routers/journal.py` (`GET /api/journal/crew-attention`); new `tests/test_ad1393_s2a_crew_attention_metrics.py`. Contract `prompts/ad-1393-s2a-crew-attention-metrics.md`.
+- *Slicing.* What is left of #1973 goes as S2a (this), S2b (recording coverage, reply share, Captain-reply latency), S3a (the shadow policy, behind a setting that defaults off) and S3b (replay, would-block report, multi-turn activities).
+- *Definitions.* Loop gain is reaction posts over posts in the window, a reaction post being one made by its own agent's `reaction` cycle. Token share is over the window's uncached journal tokens with `untagged` and `unbound` kept in the total. Aggregation is SQL `GROUP BY` on the journal's connection; rejected: aggregating raw rows in Python, a second read connection, a cached metrics table, a UI page.
+- *Names.* `crew_attention`, because the shell's `/attention` command and the agent's context token budget (AD-1028) use those words for other things.
+- *Baseline.* The figures move at two deploys that are not crew behaviour: S1's (2026-12-09) and BF-1048's (#2119, the first boot after 2026-12-10 01:06Z). A reader splits windows at those boots.
+
 ### BF-1030 S3b -- short-bound stall-watchdog tests end their stalls away from every dump; the plugin keeps its re-arm policy (2026-12-09, #1869, #1967)
 
 - **Rule.** A test that arms the stall watchdog with a short bound keeps every planned Python wake in a dumped process (the end of a stall, the controller's 2 s poll in xdist's loop) at least 0.5 s from a whole multiple of the bound after the last arm, and a stall spans one dump and blocks in one C call. Pinned by `test_the_stall_doubles_wake_away_from_every_dump`.

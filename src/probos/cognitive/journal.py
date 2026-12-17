@@ -1088,6 +1088,81 @@ class CognitiveJournal:
             logger.debug("Journal grouped query failed", exc_info=True)
             return []
 
+    async def get_crew_attention_counts(self, since: float, until: float) -> dict[str, Any] | None:
+        """AD-1393 S2a (#1973): grouped counts of the window ``[since, until)`` for the crew attention metrics.
+
+        Four SELECT statements on this journal's connection; ``crew_attention_metrics`` turns the result into the report.
+
+        * ``tokens``: uncached journal rows with ``timestamp`` in the window, by ``agent_id`` and class. The class is
+          the cause of the cycle whose id the row carries as ``correlation_id`` (whenever that cycle started);
+          ``untagged`` when the id has no ``cycle_causes`` row; ``unbound`` when the id is "". Columns ``agent_id``,
+          ``agent_type`` (the group's greatest), ``cls``, ``calls``, ``tokens``, ``estimated_tokens`` (BF-901 rows
+          marked ``estimated``) and ``chains`` (distinct non-empty ids).
+        * ``cycles``: ``cycle_causes`` rows with ``started_at`` in the window, by ``agent_id``, ``cause`` and
+          ``sub_kind``.
+        * ``posts``: ``cycle_posts`` rows with ``created_at`` in the window, by ``thread_id`` and class: the cause of
+          the cycle whose id the row holds when that cycle's agent is the post's author; ``not_author`` when it is
+          another agent's cycle; ``untagged`` and ``unbound`` as above. ``with_trigger`` counts the group's posts made
+          by their own agent's cycle whose row names a trigger post.
+        * ``held_since``: the oldest ``timestamp``, ``started_at`` and ``created_at`` each table holds (None when empty).
+
+        Returns None without a started journal, and None (logged at DEBUG) when a statement raises an Exception.
+        Ids, classes, times and counts only: no text of a post, a prompt or a reply.
+        """
+        if not self._db:
+            return None
+        window = (since, until)
+        try:
+            cursor = await self._db.execute(
+                """SELECT j.agent_id AS agent_id, MAX(j.agent_type) AS agent_type,
+                          CASE WHEN j.correlation_id = '' THEN 'unbound'
+                               WHEN c.cycle_id IS NULL THEN 'untagged'
+                               ELSE c.cause END AS cls,
+                          COUNT(*) AS calls,
+                          COALESCE(SUM(j.total_tokens), 0) AS tokens,
+                          COALESCE(SUM(CASE WHEN j.token_source = 'estimated' THEN j.total_tokens ELSE 0 END), 0)
+                              AS estimated_tokens,
+                          COUNT(DISTINCT NULLIF(j.correlation_id, '')) AS chains
+                   FROM journal j LEFT JOIN cycle_causes c ON c.cycle_id = j.correlation_id
+                   WHERE j.timestamp >= ? AND j.timestamp < ? AND j.cached = 0
+                   GROUP BY j.agent_id, cls""",
+                window,
+            )
+            tokens = [dict(row) for row in await cursor.fetchall()]
+            cursor = await self._db.execute(
+                """SELECT agent_id, cause, sub_kind, COUNT(*) AS cycles
+                   FROM cycle_causes
+                   WHERE started_at >= ? AND started_at < ?
+                   GROUP BY agent_id, cause, sub_kind""",
+                window,
+            )
+            cycles = [dict(row) for row in await cursor.fetchall()]
+            cursor = await self._db.execute(
+                """SELECT p.thread_id AS thread_id,
+                          CASE WHEN p.cycle_id = '' THEN 'unbound'
+                               WHEN c.cycle_id IS NULL THEN 'untagged'
+                               WHEN c.agent_id != p.author_id THEN 'not_author'
+                               ELSE c.cause END AS cls,
+                          COUNT(*) AS posts,
+                          COALESCE(SUM(CASE WHEN c.agent_id = p.author_id AND c.trigger_post_id != ''
+                                            THEN 1 ELSE 0 END), 0) AS with_trigger
+                   FROM cycle_posts p LEFT JOIN cycle_causes c ON c.cycle_id = p.cycle_id
+                   WHERE p.created_at >= ? AND p.created_at < ?
+                   GROUP BY p.thread_id, cls""",
+                window,
+            )
+            posts = [dict(row) for row in await cursor.fetchall()]
+            cursor = await self._db.execute(
+                """SELECT (SELECT MIN(timestamp) FROM journal) AS journal,
+                          (SELECT MIN(started_at) FROM cycle_causes) AS cycle_causes,
+                          (SELECT MIN(created_at) FROM cycle_posts) AS cycle_posts"""
+            )
+            held_since = dict(await cursor.fetchone())
+        except Exception:
+            logger.debug("AD-1393 S2a: crew attention counts query failed", exc_info=True)
+            return None
+        return {"tokens": tokens, "cycles": cycles, "posts": posts, "held_since": held_since}
+
     async def get_decision_points(
         self,
         agent_id: str | None = None,
