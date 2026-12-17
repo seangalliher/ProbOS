@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1087 -- a holder of a chromadb client releases it in stop() (2026-12-16, #2173)
+- **The rule.** Every long-lived holder of a chromadb client calls the client's release method in its stop(), after it has dropped its own references, and logs a failed release as a warning (BF-662). Dropping the reference is not a release: chromadb keeps the system of a path, and its stdio streams, until the last client of that path is released. The semantic knowledge layer was the one holder without it; the episodic memory, the procedure store and the evolution store already release theirs.
+- **Why.** The C runtime's stdio table holds 512 streams (509 usable). A holder that keeps 4 per start exhausts it after about 127 starts in one process, and the calls that then fail are stdio users far from the cause (OpenSSL's CA load, libxml2).
+- **Rejected.** Clearing chromadb's system cache from the tests (it hides a product leak and resets the counts of clients other tests still hold); raising the stdio limit with _setmaxstdio (a mask: the next leak needs about 16 times the growth to show, and the product still runs at 512).
+
 ### AD-1426 S1 -- a detected contradiction is recorded as the change a hook would make before any hook is applied (2026-12-16, #2074)
 - **The rule.** While `belief_revision.enabled` is on, a contradiction check writes the change each existing revision hook would make to the shadow ledger and applies nothing; no confidence, recall weight or trust value moves. A divergence names neither side as wrong, so both directions of each pair are recorded. Off builds nothing and creates no file.
 - **Why.** The hooks were built and never called (rows 4, 7 and 14a of the belief-consistency study). A heuristic penalty could lower a correct minority view, and the crew have held correct figures against a confident correction; a trial must show the effect before anything is applied. Watchman rule 5: no agent gains or loses trust for flagging a contradiction.
