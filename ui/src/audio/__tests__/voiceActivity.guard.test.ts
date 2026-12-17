@@ -28,13 +28,14 @@ interface GuardSpies extends SpeechMicGuard {
 
 function installMic(label = 'Microphone (Brio)', channelCount = 1) {
   const stop = vi.fn();
-  const track = { stop, label, getSettings: () => ({ channelCount }) };
-  const getAudioTracks = vi.fn(() => [track]);
-  const stream = { getTracks: () => [track], getAudioTracks } as unknown as MediaStream;
+  // Only a guard reads the track's settings (speechMicGuard.ts); BF-1022 reads the audio track itself.
+  const getSettings = vi.fn(() => ({ channelCount }));
+  const track = { stop, label, getSettings };
+  const stream = { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
   (globalThis as any).navigator = {
     mediaDevices: { getUserMedia: vi.fn().mockResolvedValue(stream) },
   };
-  return { stream, stop, getAudioTracks };
+  return { stream, stop, getSettings };
 }
 
 function stubVadSession(): Mock<() => void> {
@@ -175,10 +176,12 @@ describe('startVoiceActivity with a guard', () => {
 describe('startVoiceActivity without a guard', () => {
   it('guard_absent_unchanged', async () => {
     stubVadSession();
-    const { stop, getAudioTracks } = installMic();
+    const { stop, getSettings } = installMic();
 
     await expect(startVoiceActivity()).resolves.toBe(true);
-    expect(getAudioTracks).not.toHaveBeenCalled();
+    // No guard was consulted: a guard reads the settings and fills the speech line whatever its verdict.
+    expect(getSettings).not.toHaveBeenCalled();
+    expect(useHearingStore.getState().speech).toBeNull();
     expect(_peekState()?.guard).toBeNull();
     expect(audioContext).toHaveBeenCalledTimes(1);
     expect(stop).not.toHaveBeenCalled();
@@ -190,9 +193,11 @@ describe('startVoiceActivity without a guard', () => {
 
   it('options_without_a_guard_are_unchanged_too', async () => {
     stubVadSession();
-    const { getAudioTracks } = installMic();
+    const { getSettings } = installMic();
     await expect(startVoiceActivity({ minSpeechMs: 100 })).resolves.toBe(true);
-    expect(getAudioTracks).not.toHaveBeenCalled();
+    // No guard was consulted: a guard reads the settings and fills the speech line whatever its verdict.
+    expect(getSettings).not.toHaveBeenCalled();
+    expect(useHearingStore.getState().speech).toBeNull();
     expect(_peekState()?.guard).toBeNull();
   });
 });
