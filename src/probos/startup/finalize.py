@@ -4485,6 +4485,28 @@ def _wire_cycle_post_recorder(*, runtime: Any) -> bool:
     return True
 
 
+def _wire_crew_attention_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
+    """AD-1393 S3a (#1973): the shadow attention policy, when ``cognitive_journal.crew_attention_shadow`` is True.
+
+    Builds a ``CrewAttentionShadow`` on the runtime's journal when ``type(journal)`` is ``CognitiveJournal`` or a
+    subclass of it (a ``MagicMock``, even one built with ``spec=CognitiveJournal``, is not), sets
+    ``runtime.crew_attention_shadow`` (None otherwise, which the proactive loop reads) and spawns its flush loop in the
+    AD-824 background registry. Returns the shadow for the Ward Room router's constructor, or None.
+    """
+    from probos.cognitive.crew_attention_shadow import FLUSH_INTERVAL_SECONDS, CrewAttentionShadow
+    from probos.cognitive.journal import CognitiveJournal
+
+    runtime.crew_attention_shadow = None
+    journal = getattr(runtime, "cognitive_journal", None)
+    if config.cognitive_journal.crew_attention_shadow is not True or not issubclass(type(journal), CognitiveJournal):
+        return None
+    shadow = CrewAttentionShadow(journal=journal)
+    runtime.crew_attention_shadow = shadow
+    runtime._spawn_background(shadow.run(FLUSH_INTERVAL_SECONDS), name="crew-attention-shadow-flush")
+    logger.info("AD-1393 S3a: the shadow attention policy is on; it records decisions and changes no dispatch")
+    return shadow
+
+
 async def finalize_startup(
     *,
     runtime: Any,  # ProbOSRuntime — passed as Any to avoid circular import
@@ -4663,6 +4685,11 @@ async def finalize_startup(
             emit_fn=emit_fn,
         )
         logger.info("BF-246: LLM health probe started (interval=%.0fs)", probe_interval)
+
+    # --- AD-1393 S3a (#1973): the shadow attention policy, before the proactive loop's first cycle and the router ---
+    # The loop's first cycle runs as soon as this function next awaits after its start(), so the proactive seam must
+    # find runtime.crew_attention_shadow already set; the router below takes the same instance.
+    _attention_shadow = _wire_crew_attention_shadow(runtime=runtime, config=config)
 
     # --- Proactive Cognitive Loop (Phase 28b) ---
     if config.proactive_cognitive.enabled and runtime.ward_room:
@@ -5932,6 +5959,7 @@ async def finalize_startup(
             proactive_loop=proactive_loop,
             agent_stops=getattr(runtime, "agent_stops", None),
             admission=getattr(runtime, "admission_service", None),  # AD-1346 M3c: the Ward Room's shadow statement; None shadows nothing
+            attention_shadow=_attention_shadow,  # AD-1393 S3a: None (the default setting) observes nothing
         )
         # AD-637c: Only wire router ref for fallback path (NATS disconnected).
         # When NATS is connected, events flow through JetStream → consumer callback.

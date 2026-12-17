@@ -381,6 +381,13 @@ class CognitiveJournalConfig(BaseModel):
     retention_days: int = 14         # Keep journal entries for N days (0 = keep forever)
     max_rows: int = 500_000          # Hard cap on total rows (0 = no cap)
     prune_interval_seconds: float = 3600.0
+    crew_attention_shadow: bool = Field(
+        default=False,
+        description=(
+            "AD-1393 S3a: evaluate the crew attention policy in shadow at the Ward Room router and the proactive loop, "
+            "and record each decision in this journal's crew_attention_shadow table. Changes no dispatch."
+        ),
+    )
 
 
 class ClinicalTelemetryConfig(BaseModel):

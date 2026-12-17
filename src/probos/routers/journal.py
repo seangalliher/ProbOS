@@ -2,13 +2,30 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
-from typing import Any
+from dataclasses import asdict
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from probos.cognitive.crew_attention_metrics import MAX_WINDOW_HOURS, crew_attention_report
+from probos.cognitive.crew_attention_metrics import (
+    MAX_LATENCY_ROWS,
+    MAX_WINDOW_HOURS,
+    NOT_CREW_AUTHORS,
+    conversation_report,
+    crew_attention_report,
+)
+from probos.cognitive.crew_attention_policy import ShadowParams
+from probos.cognitive.crew_attention_replay import (
+    COST_MEASURED,
+    MAX_ACTIVITY_ROWS,
+    MAX_REPLAY_ROWS,
+    SOURCE_SHADOW,
+    activity_report,
+    replay_report,
+)
 from probos.routers.deps import get_runtime
 
 logger = logging.getLogger(__name__)
@@ -82,3 +99,97 @@ async def journal_crew_attention(
     journal = runtime.cognitive_journal
     counts = await journal.get_crew_attention_counts(since, until) if journal else None
     return {"hours": hours, **crew_attention_report(counts, since=since, until=until)}
+
+
+@router.get("/crew-attention/replay")
+async def journal_crew_attention_replay(
+    hours: int = Query(24, ge=1, le=MAX_WINDOW_HOURS),
+    source: Literal["shadow", "cycles"] = Query("shadow"),
+    cost: Literal["estimated", "measured"] = Query("estimated"),
+    params: str = Query("{}", max_length=2000),
+    runtime: Any = Depends(get_runtime),
+) -> dict[str, Any]:
+    """AD-1393 S3b (#1973): the attention policy replayed over the last ``hours`` at a parameter set, and what it
+    would have blocked, by thread.
+
+    ``source`` is ``shadow`` (the rows AD-1393 S3a's shadow recorded; the report compares its decisions with theirs) or
+    ``cycles`` (the ``cycle_causes`` rows AD-1393 S1a records). ``cost`` is ``estimated`` or, with ``cycles``, ``measured``.
+    ``params`` is a JSON object of ``ShadowParams`` overrides. The replay reads the newest ``MAX_REPLAY_ROWS`` rows
+    before the window's end, of any age the journal keeps (``truncated`` says the read was cut, so older rows were not
+    seen), and runs the ledger from the first (``replay_start``), starting it empty again at each boot the vessel clock
+    recorded (the end of each stasis, BF-1018; ``restarts``, ``first_restart``), as the online shadow's ledger does.
+    From the first restart on, or from ``replay_start`` when that row is its run's first, the shadow's decisions are
+    repeated at its parameters while every boot is recorded, every boot is later than every row of the run before it
+    (a row at a boot's time is replayed on the new ledger), no row of a run is missing before its last and the wall
+    clock never stepped back (rows are replayed in time order). 422 for a parameter set ``ShadowParams`` refuses or
+    ``measured`` with ``shadow``; ``available`` is False without a started journal or when its read raises an
+    Exception. Changes nothing.
+    """
+    if source == SOURCE_SHADOW and cost == COST_MEASURED:
+        raise HTTPException(status_code=422, detail="cost=measured needs source=cycles")
+    try:
+        overrides = json.loads(params)
+        if type(overrides) is not dict:
+            raise ValueError("params must be a JSON object")
+        chosen = ShadowParams().with_overrides(overrides)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    until = time.time()
+    since = until - hours * 3600.0
+    base = {"hours": hours, "window": {"since": since, "until": until}, "source": source, "cost": cost,
+            "params": asdict(chosen)}
+    journal = runtime.cognitive_journal
+    rows = None
+    if journal:
+        read = journal.get_crew_attention_shadow_rows if source == SOURCE_SHADOW else journal.get_crew_attention_cycle_rows
+        rows = await read(until, limit=MAX_REPLAY_ROWS)
+    if rows is None:
+        return {**base, "available": False}
+    clock = runtime.vessel_clock
+    boots = [interval.end_wall for interval in clock.intervals()] if clock else []
+    report = replay_report(rows, chosen, source=source, measured=cost == COST_MEASURED, since=since,
+                           limit=MAX_REPLAY_ROWS, boots=boots)
+    return {**base, "available": True, **report}
+
+
+@router.get("/crew-attention/activities")
+async def journal_crew_attention_activities(
+    hours: int = Query(24, ge=1, le=MAX_WINDOW_HOURS),
+    runtime: Any = Depends(get_runtime),
+) -> dict[str, Any]:
+    """AD-1393 S3b (#1973): self-initiated multi-turn activities of the last ``hours``, crew-wide (games and
+    conversations, v1). ``available`` is False without a started journal or when its read raises an Exception."""
+    until = time.time()
+    since = until - hours * 3600.0
+    journal = runtime.cognitive_journal
+    counts = await journal.get_multi_turn_activity_counts(since, until, limit=MAX_ACTIVITY_ROWS) if journal else None
+    base = {"hours": hours, "window": {"since": since, "until": until}}
+    if counts is None:
+        return {**base, "available": False}
+    return {**base, "available": True, **activity_report(counts)}
+
+
+@router.get("/crew-attention/conversation")
+async def journal_crew_attention_conversation(
+    hours: int = Query(24, ge=1, le=MAX_WINDOW_HOURS),
+    runtime: Any = Depends(get_runtime),
+) -> dict[str, Any]:
+    """AD-1393 S2b (#1973): recording coverage, reply share and latency to the Captain over the last ``hours``.
+
+    Coverage per UTC day (the Ward Room's posts and threads against the journal's ``cycle_posts``, each store counted
+    by its own stamp, so a post made shortly before a UTC midnight can fall on different days in the two; see
+    ``crew_attention_metrics.coverage``), each crew author's share of replies and the top three's, the latency from a
+    post by the author ``captain`` to the first crew reply, and the duration and queue wait of ``direct_message`` cycles
+    (``crew_attention_metrics.conversation_report``). A section is unavailable without its store or when its read
+    raises an Exception.
+    """
+    until = time.time()
+    since = until - hours * 3600.0
+    journal = runtime.cognitive_journal
+    ward_room = runtime.ward_room
+    recorded = await journal.get_conversation_counts(since, until, limit=MAX_LATENCY_ROWS) if journal else None
+    spoken = (
+        await ward_room.get_conversation_counts(since, until, not_crew=NOT_CREW_AUTHORS, limit=MAX_LATENCY_ROWS)
+        if ward_room else None
+    )
+    return {"hours": hours, **conversation_report(spoken, recorded, since=since, until=until)}
