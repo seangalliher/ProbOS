@@ -421,7 +421,7 @@ async function _recordBaseline(generation: number, deviceChanges: number): Promi
   if (!follow || _generation !== generation) return;
   follow.baseline = { state: 'reading' };
   const fingerprint = await audioInputFingerprint();
-  if (_follow !== follow || _generation !== generation) return; // a newer startup or a stop owns the baseline now
+  if (_follow !== follow || _generation !== generation) return; // a newer startup or a release (a stop, or the limit giving up a dead stream) owns the baseline now
   follow.baseline = follow.deviceChanges === deviceChanges && fingerprint !== null ? { state: 'known', list: fingerprint } : { state: 'unknown' };
 }
 
@@ -462,9 +462,9 @@ async function _considerReopen(follow: Follow): Promise<void> {
   const fingerprint = await audioInputFingerprint();
   if (_follow !== follow) return;
   if (_pending !== null || _generation !== generation) {
-    // A1 (I2): a startup began during the read, pending or already finished (the Captain's reopen, or a
-    // start). It supersedes this look's reasons, which were gathered for the old stream: look again once it
-    // has settled, as before the read.
+    // A1 (I2): the generation moved during the read: a startup began, pending or already finished (the
+    // Captain's reopen, or a start), or a release ran (the limit gave up a dead stream). This look's reasons
+    // were gathered for the old stream, so they are dropped: look again later, as before the read.
     _scheduleReopen('focus');
     return;
   }
