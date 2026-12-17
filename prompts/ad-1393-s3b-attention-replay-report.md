@@ -3,7 +3,8 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (Revision 1, below)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (Revision 2, below)
-**Status:** Revision 2, ready for the Builder's delta (one hunk in the new test file; no source block changes). **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951` plus S2b and S3a of this batch. **Batch:** AD-1393 S2b (`prompts/ad-1393-s2b-crew-attention-conversation.md`), S3a (`prompts/ad-1393-s3a-shadow-attention-policy.md`), S3b (this); built in that order, one broad gate for the three. **Dependencies:** S3a (its policy, ledger, `WouldBe`, `would_be_from_row`, `ShadowParams.with_overrides`, the table `crew_attention_shadow` and its writer); S1a and S1b (`cycle_causes`, `cycle_posts`); S2a (`MAX_THREADS`, `MAX_WINDOW_HOURS`). Nothing from S2b: S2b and S3a move the anchors' line numbers (section 7 gives both), not their text. **Size (measured on the oracle build, Revision 1):** about 320 lines of code (replay module 153, journal reads 99, routes and imports 68) plus trackers 10, and 339 lines of tests (Revision 2); about 670 in all. **Tests:** 16 functions, 27 cases, in `tests/test_ad1393_s3b_attention_replay_report.py`; no existing test changes. **Applies to:** the batch tip plus S3a as built from S3a's Revision 3.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (Revision 3, below)
+**Status:** Revision 3, ready for the Builder's delta (journal.py's three reads, the replay module's `replay` and `replay_report`, the route, the test file, the trackers; section 7). **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951` plus S2b and S3a of this batch. **Batch:** AD-1393 S2b (`prompts/ad-1393-s2b-crew-attention-conversation.md`), S3a (`prompts/ad-1393-s3a-shadow-attention-policy.md`), S3b (this); built in that order, one broad gate for the three. **Dependencies:** S3a (its policy, ledger, `WouldBe`, `would_be_from_row`, `ShadowParams.with_overrides`, the table `crew_attention_shadow` and its writer); S1a and S1b (`cycle_causes`, `cycle_posts`); S2a (`MAX_THREADS`, `MAX_WINDOW_HOURS`); BF-1018's vessel clock (`runtime.vessel_clock.intervals()`, read only). Nothing from S2b: S2b and S3a move the anchors' line numbers (section 7 gives both), not their text. **Size (measured on the oracle build, Revision 3):** about 355 lines of code (replay module 169, journal reads 107, routes 67, imports 12) plus trackers 10, and 425 lines of tests; about 790 in all. **Tests:** 18 functions, 31 cases, in `tests/test_ad1393_s3b_attention_replay_report.py`; no existing test changes. **Applies to:** the batch tip with S3a committed (`b7f9ff1e4ec60d786331497cbf31a1555f09ee1e`); S3a's files do not change.
 **Allocates:** no AD or BF number (AD-1393 is #1973).
 
 ### Revision 1 (2026-12-17)
@@ -32,6 +33,25 @@ S3a's Revision 3 tightens `ShadowParams` (S3a's D3 and section 5): every value i
 
 Unmutated: this file 27 passed; S3a's file, this file and `tests/test_ad1185_config_profiles.py` 179 passed; the 16-file focused command 598 passed (Revision 1's 591, plus these 3 cases and S3a's 4 new ones). A Grep of the three rejected substrings and of `time\.time|ensure_future`, case-insensitive, on the built test file: 0. A probe case (`G:\tmp\arch-probe-s3b2\test_probe_blocks.py`) found section 4's block equal to the oracle's test file, with CRLF line ends read as LF (the Windows checkout writes CRLF; no lone CR).
 
+### Revision 3 (2026-12-17)
+
+Round 1 of the Diff Reviewer (`gpt-6.1-sol`) returned NOT READY with two P2 findings, both reproduced: (1) the constant 24-hour warm-up does not reproduce the online ledger: in a saturated regime the token buckets never refill to their burst, so a replay that starts anywhere but where the online ledger started never meets it again (the reviewer's ASGI probe: 138 of 146 with the default route, 0 of 6 recurring; the orchestrator's pure probe: 14 of 147); (2) the conversation query evaluated each opening's first-reply `MIN(...)` once per candidate return post, so its work grew with the square of a thread's posts. Read-backs ran in the scratch tree `G:\tmp\b1973-oracle3b3` (the batch tip with S3a committed, tree of S3a's commit `b7f9ff1e4`, plus this slice's candidate revised as below), with `d:/ProbOS/.venv/Scripts/pytest.exe <files> -o pythonpath=G:/tmp/b1973-oracle3b3/src -o addopts= -n 0 -q -p no:cacheprovider --rootdir G:/tmp/b1973-oracle3b3`; every probe asserted that `probos` was imported from `G:\tmp\b1973-oracle3b3\src`. Probes: `G:\tmp\arch-probe-s3b3\` (`test_probe_sql.py`, `test_probe_mutants.py`, `test_probe_cost.py`, `test_probe_preflight.py`, `test_probe_lines.py`, `test_probe_blocks.py`). S3a's files do not change.
+
+| # | Change | Reason | Executed read-back |
+|---|---|---|---|
+| 1 | The two replay reads lose `since`: `get_crew_attention_shadow_rows(until, *, limit)` and `get_crew_attention_cycle_rows(until, *, limit)` return the newest `limit` rows before `until`, of any age the journal keeps, oldest first (`ORDER BY ... DESC ... LIMIT`, then reversed). The route reads `read(until, limit=MAX_REPLAY_ROWS)`; `WARMUP_SECONDS` is gone | finding 1: the replay starts at the oldest row the journal keeps instead of 24 hours before the window; a read over the limit drops the oldest rows, never the window's end | J1: `limit=2` returns `second, late` (the newest two, oldest first); J2: the 30.0 row at `until` is not read and `limit=2` returns `c1, c2`; plans (`EXPLAIN QUERY PLAN`, SQLite 3.50.4): `SEARCH crew_attention_shadow USING INDEX idx_crew_attention_shadow_at (at<?)`, `SEARCH c USING INDEX idx_cycle_causes_started_at (started_at<?)` |
+| 2 | `replay(..., boots=())` starts a new empty ledger at the first would-be at or after each boot; `replay_report(..., limit=MAX_REPLAY_ROWS, boots=())` reports `replay_start` (the first row's time), `restarts` (boots after the first row and up to the last), `first_restart`, and `truncated` against the `limit` it is given. The route passes `[interval.end_wall for interval in runtime.vessel_clock.intervals()]` (empty without a clock) and its own `MAX_REPLAY_ROWS` | finding 1 across restarts: the online shadow's ledger starts empty at each boot (S3a B3), and the BF-1018 vessel clock records each boot after a stop as a stasis's `end_wall` (`substrate/vessel_clock.py:146-148`, `:219-221`); it starts in phase 4 (`startup/cognitive_services.py:660`), before finalize builds the shadow (`startup/finalize.py:4503`), so every row of a run is after its boot and every row of the run before is before it | E2 (S3a's own `CrewAttentionShadow` in two runs, its writer, then the route over 294 reactions 590 s apart): boot recorded 147 of 147; boot unrecorded 73 of 147; only the newest 200 rows (`MAX_REPLAY_ROWS` patched on the router) `truncated` true, `replay_start` at the 95th row, 144 of 147 (the three window rows before the boot). Before the boots were added, the single-run form of E2 gave 147 of 147 with the whole history and 14 of 147 with the newest 200 rows, matching the orchestrator's 14 of 147 |
+| 3 | The conversation query computes each opening's `replies`, `dm_replies` and first crew reply once in a CTE (`WITH opened AS (...)`, the same opening join, filter, order and limit), and counts `returns` against `opened.first_reply` | finding 2 | `test_probe_sql.py` on the journal's own schema, with this section's SQL: 150 replies and 150 returns, old about 621,000 VM instructions, new about 15,000; 300: 2,457,000 against 30,000; 1,600: 69,268,000 (0.609 s) against 163,000 (0.0021 s); 3,200: 276,777,000 (2.695 s) against 326,000 (0.0039 s); the rows equal in every case. 5,000 openings with three replies and three returns each, through the journal (`test_probe_cost.py`): 0.057 s. Plan: `CO-ROUTINE opened` with its three correlated subqueries, then `SCAN opened` with one correlated subquery for `returns` (Revision 2's plan nests the first-reply subquery under the `returns` one) |
+| 4 | J5 (new): one conversation of 200 replies and 200 returns; SQLite's VM instructions counted with a progress handler every 1,000 (no clock); bound 200 ticks | a deterministic test that fails on the old shape | the new query: 18 ticks; the candidate's `get_multi_turn_activity_counts` swapped in whole: J5 fails (only J5); M35 (the correlated `MIN` put back in `returns`): J5 fails |
+| 5 | No `MATERIALIZED` hint | the hint needs SQLite 3.35; a Linux build may be older, and a syntax error would make every activity read `available: false` | with the hint removed, and with the outer `ORDER BY` also removed (M36), J5 still passes (SQLite 3.50.4 keeps the CTE apart); J5 fails if a SQLite ever merges it |
+| 6 | The other two reads checked for the same pattern | the review's request | plans: the shadow read has no subquery; the cycle read has one correlated `SUM` per cycle row through `idx_journal_correlation_id`, whose work grows with the journal rows of that cycle (linear overall); the games read has none (`GROUP BY` with temporary B-trees) |
+| 7 | Cost at the bound measured | the review's request | `test_probe_cost.py`, 60,000 rows of each source and 180,000 journal rows: the route 0.38 to 0.56 s for `hours` 1 and 168 (it reads the same 50,000 rows), body 792 to 4,991 bytes; the shadow read 0.21 s and the cycle read 0.24 s; `replay_report` 0.25 and 0.27 s; a journal `record` issued during the cycle read waited 0.24 s |
+| 8 | Tests: R5 asserts `replay_start`, `truncated` under a `limit` and boots (two between rows, two outside them); J1, J2 and J4 call the new signatures; H2's warm-up cycle moves to 25 hours before the window and asserts `replay_start` and `truncated`; `_client` takes a clock; `_notice` takes a thread; E2 (new, 3 cases) and J5 (new). 18 functions, 31 cases | items 1 to 4 | the file: 31 passed; Grep of the three rejected substrings and of `time\.time|ensure_future`, case-insensitive, on it: 0 |
+| 9 | Mutation table: M1, M2 and M24 relocated (M24 now bounds the cycle read at the old 25 hours); M33 relocated; new M26 to M35 and M37 to M45; M36 not counted (equivalent on 3.50.4). 42 counted | every new line of logic has a row | `test_probe_mutants.py`: unmutated 31 passed; each of the 43 rows applied, the file run, the file restored (sha256 equal after): 42 killed, M36 survived (section 8) |
+| 10 | D3, D4, D5, D8, sections 2, 4, 5, 6, 9 to 14 and 17, the tracker and PR texts | items 1 to 7; no public sentence is wider than the code | read against the route docstring (`routers/journal.py`, section 3) and the measurements above |
+
+Unmutated on the oracle: this file 31 passed; S3a's file 33 passed; the 16-file focused command 602 passed (598 plus 4 new cases); the 15 config-pin and manifest-reader files of S3a's section 9 2084 passed, 1 skipped; the nine preflight checks of `scripts/run_test_gate.py` `_preflight_specs` (import-origin, config-reference, config-profiles, config-facade, ad-ledger, seam-contracts, architecture-fitness, store-registry, compile) each exit 0. A probe case (`test_probe_blocks.py`) found section 2's and section 4's blocks equal to the oracle's files and sections 1 and 3 applied to S3a's commit equal to the oracle's `journal.py` and `routers/journal.py`, with CRLF read as LF.
+
 ## 0. What this slice takes and leaves
 
 S2b's section 0 holds the batch's cut. This slice takes S3a's interfaces (S3a's section 5) and the S1 tables, and adds two read-only routes. It leaves for later slices: game completion and game type (D7), notebook-topic returns (decision 5 of 2026-11-30 deferred them), the workspace and habituation policy of the #1972 design note (a second `AttentionPolicy` that this replay can run once it exists), and any enforcement (AD-1395 to AD-1398, out of the queue until the shadow week is reviewed).
@@ -42,27 +62,28 @@ S3a records one shadow decision per would-be cycle at two seams, under one provi
 
 ## 2. Solution
 
-- **New `cognitive/crew_attention_replay.py`** (pure): `would_be_from_cycle`, `replay`, `would_block_report`, `replay_report`, `activity_report`.
-- **`cognitive/journal.py`:** three reads: `get_crew_attention_shadow_rows`, `get_crew_attention_cycle_rows` (each cycle with its measured uncached tokens), `get_multi_turn_activity_counts`.
-- **`routers/journal.py`:** `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}` and `GET /api/journal/crew-attention/activities?hours=N`.
+- **New `cognitive/crew_attention_replay.py`** (pure): `would_be_from_cycle`, `replay` (with a new ledger at each boot it is given), `would_block_report`, `replay_report`, `activity_report`.
+- **`cognitive/journal.py`:** three reads: `get_crew_attention_shadow_rows` and `get_crew_attention_cycle_rows` (the newest rows before a time, of any age, each cycle with its measured uncached tokens), `get_multi_turn_activity_counts`.
+- **`routers/journal.py`:** `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}` and `GET /api/journal/crew-attention/activities?hours=N`. The replay route passes the boots the vessel clock recorded.
 
 Heavier designs not taken:
-- **A stored replay result or a background replayer:** the Captain runs a replay a few times while reviewing; a 168-hour replay is one bounded read and dictionary arithmetic.
+- **A stored replay result or a background replayer:** the Captain runs a replay a few times while reviewing; one replay is one bounded read and dictionary arithmetic (D5).
 - **A POST body for the parameters:** the replay changes nothing, and a GET with one JSON query parameter keeps it a read; the parameters are validated by `ShadowParams` itself (S3a).
 - **Recording `GAME_COMPLETED` now** (for game completion): a new listener and table, and the event carries no thread id to join on (`recreation/turns.py:371-377`); deferred (D7).
+- **A ledger checkpoint or a boot column in S3a's table** (Revision 3): would make the replay's start exact without the vessel clock, but changes S3a's committed table and writer; the vessel clock already records each boot. Considered, deferred.
 
 ## 3. Decisions
 
 - **D1 Two sources, one policy.** `source=shadow` replays the rows S3a's shadow wrote (the inputs it saw at the two seams); `source=cycles` replays `cycle_causes` rows (every cycle that ran, from every entry, since S1a's deploy on 2026-12-09), so the would-block report over the baseline already recorded is readable without the S3a setting turned on. Both build `WouldBe` values and run S3a's `AttentionPolicy.evaluate` and `AttentionLedger.record`, in time order (`at, rowid` for shadow rows; `started_at, cycle_id` for cycles).
 - **D2 Cost.** `cost=estimated` (the default) charges S3a's class estimates; `cost=measured` charges each cycle's uncached tokens (`SUM(total_tokens)` over the journal rows carrying its id, `cached = 0`, as S2a's D5 counts them). `measured` needs `source=cycles` (shadow rows hold estimates only) and is refused with 422 otherwise. A measured replay is an oracle: it charges at admission a cost known only after the cycle ran (S3a B4).
-- **D3 Warm-up.** Each replay reads rows from 24 hours before the window (`WARMUP_SECONDS`, the length of S3a's spend window) and evaluates them, reporting only decisions at or after the window's start, so the ledger is warm when the window opens.
-- **D4 Agreement.** For `source=shadow`, the report compares each replayed decision with the decision the row recorded (`agreement`: compared, same, share). With the default parameters and a window that starts at least 24 hours after the shadow's boot, the replay sees the inputs the online ledger saw; a restart inside the warm-up or the window resets the online ledger (S3a B3) and lowers the share. With overrides, `agreement` counts the decisions the new parameters would keep. Adopted from GitLab's Labkit migration, which counts agreement and divergence of a new limiter against the live one ([issue 602804](https://gitlab.com/gitlab-org/gitlab/-/issues/602804)).
-- **D5 Bounds.** `hours` 1 to 168 (S2a's `MAX_WINDOW_HOURS`); at most `MAX_REPLAY_ROWS` (50,000) rows a replay, oldest first, with `truncated` true when the read stopped at the limit (the latest rows are then missing). About 3.1k cycle rows and up to about 5k shadow rows a day (decision 7 of 2026-11-30, estimates), so 192 hours (168 plus the warm-up) of cycles is about 25k rows and of shadow rows about 40k. The cycle read's token sum per row uses `idx_journal_correlation_id` (`journal.py:56`).
+- **D3 History and boots** (Revision 3). Each replay reads the newest `MAX_REPLAY_ROWS` rows before the window's end, of any age the journal keeps (14 days, `config_models/emergence.py:381`), oldest first, and runs one ledger from the first row (`replay_start`), with a new empty ledger from the first row at or after each boot the vessel clock recorded (the `end_wall` of each stasis in `runtime.vessel_clock.intervals()`, BF-1018), as the online shadow's ledger starts empty at each boot (S3a B3). It reports the decisions at or after the window's start. For `source=cycles` the same boots apply: an in-memory policy would start empty at each boot too. Revision 3 replaced a 24-hour warm-up: the token buckets forget their start only when they refill to their burst, and an agent offered more than the refill (52,000 tokens every 590 s against 174,000 an hour) never refills, so no warm-up of any set length converges.
+- **D4 Agreement.** For `source=shadow`, the report compares each replayed decision with the decision the row recorded (`agreement`: compared, same, share), with `replay_start`, `truncated`, `restarts` and `first_restart`. At the shadow's parameters the replay repeats every decision from `first_restart` on, and from `replay_start` when that row is its run's first (`truncated` false and the run's first rows not pruned), as long as every boot is recorded, no row of a run is missing before its last (a row S3a's buffer `dropped`, or a write that failed mid-run; rows still buffered at a stop are a run's last and do not matter) and the wall clock never stepped back (rows are replayed in `at, rowid` order). Measured through S3a's shadow, its writer and the route (E2, two runs of 150 and 144 reactions, 147 in the window): the boot recorded, 147 of 147; unrecorded, 73 of 147; the newest 200 rows only, 144 of 147. With overrides, `agreement` counts the decisions the new parameters would keep. Adopted from GitLab's Labkit migration, which counts agreement and divergence of a new limiter against the live one ([issue 602804](https://gitlab.com/gitlab-org/gitlab/-/issues/602804)).
+- **D5 Bounds and cost.** `hours` 1 to 168 (S2a's `MAX_WINDOW_HOURS`). A replay reads at most `MAX_REPLAY_ROWS` (50,000) rows, newest first and returned oldest first, so a cut drops the oldest rows and never the window's end; `truncated` is true when the read returned the limit. About 3.1k cycle rows and up to about 5k shadow rows a day (decision 7 of 2026-11-30, estimates): 14 days are about 43k cycle rows and up to about 70k shadow rows, so a shadow replay can be cut. Measured (Revision 3, SQLite 3.50.4, 60,000 rows of each source, 180,000 journal rows): the route 0.38 to 0.56 s for any `hours` (it reads the same rows), its body 0.8 to 5.0 KB; the read holds the journal's connection 0.21 s (shadow) or 0.24 s (cycles), and a journal `record` issued during it waited 0.24 s. The cycle read's token sum uses `idx_journal_correlation_id` (`journal.py:56`), so its work grows with the journal rows of each cycle. The activity read finds each opening's first crew reply once, in a CTE, so its work grows with the posts of each thread: a conversation of 3,200 replies and 3,200 returns takes about 326,000 VM instructions (0.004 s), against 277 million (2.7 s) for the correlated form of Revision 2; 5,000 openings of six posts each, 0.057 s. `capped` is true when either activity list returned `MAX_ACTIVITY_ROWS` (5,000).
 - **D6 The would-block report.** Totals by decision and by reason; per thread, the would-bes with that thread id, how many were not `admit` (`blocked`), the decisions and reasons among them, how many agents (a count, not ids), the first and last time, and `thread_url` (`/api/wardroom/threads/{id}`, the existing thread view, `routers/wardroom.py:21`, `:296`). Threads with at least one block, most blocks first (ties by id), at most `MAX_THREADS` (20, S2a); `threads_blocked` counts them all.
 - **D7 Multi-turn activities v1** (decision 5 of 2026-11-30), crew-wide only (the epic: free-time metrics are crew-level health signals, never per-agent performance):
   - **Games:** threads named by `free/game` cycles (`move_required`, `cycle_cause.py:130-131`; the thread id comes from the move's params, `activation/dispatcher.py:241-248`, `recreation/turns.py:252`): threads, moves, threads with two or more players. Games the Captain starts (`routers/recreation.py:123`) are counted too: no stored field tells who started a game. Completion and game type are not recorded in a table: `GAME_COMPLETED` is grandfathered as not persisted (`event_persistence.py:268`) and carries no thread id; the report gives `completion: null`.
   - **Conversations:** a thread whose opening `cycle_posts` row was made by its author's own `free` cycle; a crew reply is a post in it by another author made by that author's own cycle (the S2a rule that a post counts for a cycle only when its author is the cycle's agent, `cycle_posts.py:15-17`), which leaves out the Captain's and system posts (they carry no cycle of their author); a return is a post by the opener after the first crew reply. A conversation (decision 5) has at least one crew reply and at least one return. Its kind is `dm` when a crew reply came from a `priority/crew_dm` cycle (a notice in a DM channel, `cycle_cause.py:120-121`), else `thread`.
-- **D8 Failure.** Log-and-degrade, as S2a's D7: each read returns None without a started journal or when a statement raises (logged at DEBUG), and the route answers `available: false` with its window and parameters. A parameter set `ShadowParams` refuses (since S3a's Revision 3 that includes a NaN, an infinity and a value above 10^12), a `params` that is not a JSON object, or `cost=measured` with `source=shadow` is a 422. Every `params` the route accepts is replayed and echoed as parsed (Revision 2).
+- **D8 Failure.** Log-and-degrade, as S2a's D7: each read returns None without a started journal or when a statement raises (logged at DEBUG), and the route answers `available: false` with its window and parameters. Without a vessel clock (`runtime.vessel_clock` None) the replay has no boots. A parameter set `ShadowParams` refuses (since S3a's Revision 3 that includes a NaN, an infinity and a value above 10^12), a `params` that is not a JSON object, or `cost=measured` with `source=shadow` is a 422. Every `params` the route accepts is replayed and echoed as parsed (Revision 2).
 - **D9 Privacy.** Ids, classes, times and counts; no text. The activity report names no agent; the would-block report names threads and counts agents.
 
 ## 4. Consumers
@@ -71,14 +92,15 @@ Heavier designs not taken:
 |---|---|
 | `GET /api/journal/crew-attention/replay`, `/activities` (new) | the one callers of the new reads and functions (AV1) |
 | S3a's policy and ledger | called, not changed |
+| BF-1018's vessel clock | read through its public `intervals()` (as `cognitive/drill_due_checker.py:104` does), not changed |
 | HXI | none; a would-block view would be the HXI lane's (section 12) |
 
 ## 5. Interface
 
 ```python
 # src/probos/cognitive/journal.py (CognitiveJournal)
-async def get_crew_attention_shadow_rows(self, since: float, until: float, *, limit: int) -> list[dict[str, Any]] | None: ...
-async def get_crew_attention_cycle_rows(self, since: float, until: float, *, limit: int) -> list[dict[str, Any]] | None: ...
+async def get_crew_attention_shadow_rows(self, until: float, *, limit: int) -> list[dict[str, Any]] | None: ...
+async def get_crew_attention_cycle_rows(self, until: float, *, limit: int) -> list[dict[str, Any]] | None: ...
 # -> [{"cycle_id", "agent_id", "cause", "sub_kind", "intent_id", "trigger_thread_id", "trigger_post_id",
 #      "trigger_author_id", "duty_id", "started_at", "tokens"}]
 async def get_multi_turn_activity_counts(self, since: float, until: float, *, limit: int) -> dict[str, Any] | None: ...
@@ -86,19 +108,21 @@ async def get_multi_turn_activity_counts(self, since: float, until: float, *, li
 
 # src/probos/cognitive/crew_attention_replay.py
 SOURCE_SHADOW, SOURCE_CYCLES, COST_ESTIMATED, COST_MEASURED, MAX_REPLAY_ROWS (50_000), MAX_ACTIVITY_ROWS (5_000),
-WARMUP_SECONDS (86_400.0), THREAD_VIEW ("/api/wardroom/threads/{thread_id}")
+THREAD_VIEW ("/api/wardroom/threads/{thread_id}")
 def would_be_from_cycle(row: Mapping[str, Any], *, measured: bool) -> WouldBe: ...
-def replay(would_bes: Iterable[WouldBe], params: ShadowParams, *, since: float) -> list[tuple[WouldBe, Decision]]: ...
+def replay(would_bes: Iterable[WouldBe], params: ShadowParams, *, since: float,
+           boots: Sequence[float] = ()) -> list[tuple[WouldBe, Decision]]: ...
 def would_block_report(pairs: Sequence[tuple[WouldBe, Decision]], *, recorded: Sequence[str] | None = None) -> dict[str, Any]: ...
-def replay_report(rows: Sequence[Mapping[str, Any]], params: ShadowParams, *, source: str, measured: bool, since: float) -> dict[str, Any]: ...
+def replay_report(rows: Sequence[Mapping[str, Any]], params: ShadowParams, *, source: str, measured: bool, since: float,
+                  limit: int = MAX_REPLAY_ROWS, boots: Sequence[float] = ()) -> dict[str, Any]: ...
 def activity_report(counts: Mapping[str, Any]) -> dict[str, Any]: ...
 ```
 
-Replay body: `{"hours", "window", "source", "cost", "params", "available"}` and, when available, `{"rows_read", "truncated", "evaluated", "decisions", "reasons", "threads", "threads_blocked", "agreement"}`. Activities body: `{"hours", "window", "available"}` and, when available, `{"games", "conversations", "capped"}`.
+Replay body: `{"hours", "window", "source", "cost", "params", "available"}` and, when available, `{"rows_read", "truncated", "replay_start", "restarts", "first_restart", "evaluated", "decisions", "reasons", "threads", "threads_blocked", "agreement"}`. Activities body: `{"hours", "window", "available"}` and, when available, `{"games", "conversations", "capped"}`.
 
 ## 6. Tests
 
-`tests/test_ad1393_s3b_attention_replay_report.py`: 16 functions, 27 cases (Revision 2 adds H1's `query6` to `query8`).
+`tests/test_ad1393_s3b_attention_replay_report.py`: 18 functions, 31 cases (Revision 2 adds H1's `query6` to `query8`; Revision 3 adds J5 and E2's three cases).
 
 | Id | Test | Cases |
 |---|---|---|
@@ -111,6 +135,7 @@ Replay body: `{"hours", "window", "source", "cost", "params", "available"}` and,
 | J1 | `test_the_shadow_rows_read_is_windowed_ordered_and_limited` | 1 |
 | J2 | `test_the_cycle_rows_read_sums_each_cycles_uncached_tokens` | 1 |
 | J3 | `test_the_activity_read_groups_game_moves_and_finds_conversations_opened_in_free_time` | 1 |
+| J5 | `test_the_activity_read_finds_each_conversations_first_reply_once` | 1 |
 | J4 | `test_the_reads_unstarted_or_raising_give_none` | 2 |
 | H1 | `test_the_replay_route_refuses_a_bad_parameter_set_source_or_cost` | 9 |
 | H2 | `test_the_replay_route_over_cycles_changes_its_decisions_with_an_override` | 1 |
@@ -118,8 +143,9 @@ Replay body: `{"hours", "window", "source", "cost", "params", "available"}` and,
 | H4 | `test_hours_outside_one_to_168_are_refused_on_both_routes` | 2 |
 | H5 | `test_the_activities_route_reports_the_window` | 1 |
 | E1 | `test_a_replay_of_what_the_online_shadow_recorded_repeats_every_decision` | 1 |
+| E2 | `test_a_saturated_history_longer_than_a_day_is_repeated_from_each_recorded_boot` | 3 |
 
-A real `CognitiveJournal` on `tmp_path`; the routes through httpx's `ASGITransport` in the test's own loop (S2a's H tests). No test reads the clock: H2, H5 and E1 pin the router's clock at `NOW` with `monkeypatch`, and E1 passes the shadow its own `clock`. H2's warm-up cycle, 100 s before the window, is read and not reported. E1 crosses the seam: S3a's own `CrewAttentionShadow.observe` on router-shaped intents (a reaction, a reaction to it, a second reply in the thread, a Captain post), `flush()` through S3a's writer, then this slice's route with `source=shadow` repeats each decision (`agreement.share` 1.0). No LLM runs, nothing sleeps, no live data is read.
+A real `CognitiveJournal` on `tmp_path`; the routes through httpx's `ASGITransport` in the test's own loop (S2a's H tests). No test reads the clock: H2, H5, E1 and E2 pin the router's clock at `NOW` with `monkeypatch`; E1 and E2 pass the shadow its own `clock`, and E2 builds an unpersisted `VesselClock` with its own `wall_fn`. H2's first cycle, 25 hours before the window, is read and not reported. E1 crosses the seam: S3a's own `CrewAttentionShadow.observe` on router-shaped intents (a reaction, a reaction to it, a second reply in the thread, a Captain post), `flush()` through S3a's writer, then this slice's route with `source=shadow` repeats each decision (`agreement.share` 1.0). E2 crosses it over 48 hours in two shadow runs: complete with the boot recorded (147 of 147), with the boot unrecorded, and with the read cut to 200 rows. J5 counts SQLite VM instructions, not time. No LLM runs, nothing sleeps, no live data is read.
 
 ## 7. Implementation
 
@@ -140,10 +166,11 @@ REPLACE:
             return []
 
     async def get_crew_attention_shadow_rows(
-        self, since: float, until: float, *, limit: int,
+        self, until: float, *, limit: int,
     ) -> list[dict[str, Any]] | None:
-        """AD-1393 S3b (#1973): up to ``limit`` ``crew_attention_shadow`` rows with ``at`` in ``[since, until)``, oldest
-        first (ties in write order). One SELECT; None without a started journal or when it raises (logged at DEBUG)."""
+        """AD-1393 S3b (#1973): the newest ``limit`` ``crew_attention_shadow`` rows with ``at`` before ``until``, of any
+        age the journal keeps, returned oldest first (ties in write order). One SELECT; None without a started journal
+        or when it raises (logged at DEBUG)."""
         if not self._db:
             return None
         try:
@@ -151,22 +178,23 @@ REPLACE:
                 """SELECT at, seam, agent_id, cause, sub_kind, intent_id, thread_id, trigger_post_id, trigger_author_id,
                           duty_id, decision, reason, cost_tokens, params
                    FROM crew_attention_shadow
-                   WHERE at >= ? AND at < ?
-                   ORDER BY at, rowid
+                   WHERE at < ?
+                   ORDER BY at DESC, rowid DESC
                    LIMIT ?""",
-                (since, until, limit),
+                (until, limit),
             )
-            return [dict(row) for row in await cursor.fetchall()]
+            return [dict(row) for row in reversed(await cursor.fetchall())]
         except Exception:
             logger.debug("AD-1393 S3b: crew attention shadow rows query failed", exc_info=True)
             return None
 
     async def get_crew_attention_cycle_rows(
-        self, since: float, until: float, *, limit: int,
+        self, until: float, *, limit: int,
     ) -> list[dict[str, Any]] | None:
-        """AD-1393 S3b (#1973): up to ``limit`` ``cycle_causes`` rows with ``started_at`` in ``[since, until)``, oldest
-        first (ties by cycle id), each with ``tokens``: the uncached ``total_tokens`` of the journal rows carrying its id.
-        One SELECT; None without a started journal or when it raises (logged at DEBUG)."""
+        """AD-1393 S3b (#1973): the newest ``limit`` ``cycle_causes`` rows with ``started_at`` before ``until``, of any age
+        the journal keeps, returned oldest first (ties by cycle id), each with ``tokens``: the uncached ``total_tokens``
+        of the journal rows carrying its id. One SELECT; None without a started journal or when it raises (logged at
+        DEBUG)."""
         if not self._db:
             return None
         try:
@@ -176,12 +204,12 @@ REPLACE:
                           COALESCE((SELECT SUM(j.total_tokens) FROM journal j
                                     WHERE j.correlation_id = c.cycle_id AND j.cached = 0), 0) AS tokens
                    FROM cycle_causes c
-                   WHERE c.started_at >= ? AND c.started_at < ?
-                   ORDER BY c.started_at, c.cycle_id
+                   WHERE c.started_at < ?
+                   ORDER BY c.started_at DESC, c.cycle_id DESC
                    LIMIT ?""",
-                (since, until, limit),
+                (until, limit),
             )
-            return [dict(row) for row in await cursor.fetchall()]
+            return [dict(row) for row in reversed(await cursor.fetchall())]
         except Exception:
             logger.debug("AD-1393 S3b: crew attention cycle rows query failed", exc_info=True)
             return None
@@ -196,7 +224,8 @@ REPLACE:
         * ``conversations``: up to ``limit`` threads created in the window whose opening ``cycle_posts`` row was made by
           its author's own ``free`` cycle, oldest first, each with ``replies`` (posts by another author made by that
           author's own cycle), ``dm_replies`` (those made by a ``priority``/``crew_dm`` cycle) and ``returns`` (posts by
-          the opener after the first such reply).
+          the opener after the first such reply). Each opening's first reply is found once, in the CTE, so the work
+          grows with the posts of each thread, not with their square.
 
         Two SELECT statements; None without a started journal or when one raises (logged at DEBUG). Ids, times and
         counts only.
@@ -220,16 +249,21 @@ REPLACE:
             )
             games = [dict(row) for row in await cursor.fetchall()]
             cursor = await self._db.execute(
-                f"""SELECT o.thread_id AS thread_id, o.created_at AS created_at,
-                           (SELECT COUNT(*) {crew_reply}) AS replies,
-                           (SELECT COUNT(*) {crew_reply} AND rc.sub_kind = 'crew_dm') AS dm_replies,
+                f"""WITH opened AS (
+                        SELECT o.thread_id AS thread_id, o.author_id AS author_id, o.created_at AS created_at,
+                               (SELECT COUNT(*) {crew_reply}) AS replies,
+                               (SELECT COUNT(*) {crew_reply} AND rc.sub_kind = 'crew_dm') AS dm_replies,
+                               (SELECT MIN(r.created_at) {crew_reply}) AS first_reply
+                        FROM cycle_posts o JOIN cycle_causes c ON c.cycle_id = o.cycle_id AND c.agent_id = o.author_id
+                        WHERE o.kind = 'thread' AND c.cause = 'free' AND o.created_at >= ? AND o.created_at < ?
+                        ORDER BY o.created_at
+                        LIMIT ?)
+                    SELECT thread_id, created_at, replies, dm_replies,
                            (SELECT COUNT(*) FROM cycle_posts b
-                             WHERE b.thread_id = o.thread_id AND b.kind = 'post' AND b.author_id = o.author_id
-                               AND b.created_at > (SELECT MIN(r.created_at) {crew_reply})) AS returns
-                    FROM cycle_posts o JOIN cycle_causes c ON c.cycle_id = o.cycle_id AND c.agent_id = o.author_id
-                    WHERE o.kind = 'thread' AND c.cause = 'free' AND o.created_at >= ? AND o.created_at < ?
-                    ORDER BY o.created_at
-                    LIMIT ?""",
+                             WHERE b.thread_id = opened.thread_id AND b.kind = 'post' AND b.author_id = opened.author_id
+                               AND b.created_at > opened.first_reply) AS returns
+                    FROM opened
+                    ORDER BY created_at""",
                 (since, until, limit),
             )
             conversations = [dict(row) for row in await cursor.fetchall()]
@@ -241,7 +275,7 @@ REPLACE:
     async def get_stats(self) -> dict[str, Any]:
 ```
 
-The f-string composes constant SQL text only; every value is a bound parameter.
+The f-string composes constant SQL text only; every value is a bound parameter. The CTE needs SQLite 3.8.3 (2014); no `MATERIALIZED` hint (3.35), so an older Linux SQLite reads it too (Revision 3, item 5).
 
 ### Section 2: new `src/probos/cognitive/crew_attention_replay.py`
 
@@ -253,8 +287,11 @@ Pure: the rows and the window are passed in; this module imports no clock and no
 
 * ``would_be_from_cycle`` turns a ``cycle_causes`` row with its measured tokens into a ``WouldBe``;
   ``crew_attention_policy.would_be_from_row`` turns a ``crew_attention_shadow`` row into one.
-* ``replay`` runs AD-1393 S3a's ``AttentionPolicy`` and ``AttentionLedger`` over would-bes in the order given and
-  returns the decisions of those at or after ``since``; earlier ones warm the ledger.
+* ``replay`` runs AD-1393 S3a's ``AttentionPolicy`` and ``AttentionLedger`` over would-bes in the order given, on a
+  ledger that starts empty, and empty again at each boot it is given (the online shadow's ledger starts empty at each
+  boot, AD-1393 S3a), and returns the decisions of those at or after ``since``; earlier ones only fill the ledger.
+  Its decisions equal the online ones only from a point where both ledgers started empty: the token buckets forget
+  their start only once they refill to their burst, which an agent offered more than the refill never does.
 * ``would_block_report`` counts decisions and reasons and lists the threads with the most decisions that are not
   ``admit``, each with the path of the thread's existing API view; with recorded decisions it counts how many the
   replay repeats.
@@ -283,12 +320,10 @@ SOURCE_SHADOW: Final = "shadow"
 SOURCE_CYCLES: Final = "cycles"
 COST_ESTIMATED: Final = "estimated"
 COST_MEASURED: Final = "measured"
-#: The most rows one replay reads, oldest first.
+#: The most rows one replay reads: the newest before the window's end, so a cut drops the oldest.
 MAX_REPLAY_ROWS: Final = 50_000
 #: The most game threads, and the most conversations, one activity read returns.
 MAX_ACTIVITY_ROWS: Final = 5_000
-#: A replay evaluates the rows of this many seconds before its window, to warm the ledger (S3a's spend window).
-WARMUP_SECONDS: Final = 86_400.0
 #: The existing Ward Room API view of one thread.
 THREAD_VIEW: Final = "/api/wardroom/threads/{thread_id}"
 
@@ -303,11 +338,19 @@ def would_be_from_cycle(row: Mapping[str, Any], *, measured: bool) -> WouldBe:
     )
 
 
-def replay(would_bes: Iterable[WouldBe], params: ShadowParams, *, since: float) -> list[tuple[WouldBe, Decision]]:
-    """Evaluate and record each would-be in the order given on a new ledger; the pairs of those at or after ``since``."""
+def replay(
+    would_bes: Iterable[WouldBe], params: ShadowParams, *, since: float, boots: Sequence[float] = (),
+) -> list[tuple[WouldBe, Decision]]:
+    """Evaluate and record each would-be in the order given (oldest first) on a new ledger, and on a new one again from
+    the first would-be at or after each time in ``boots``; the pairs of those at or after ``since``."""
     policy, ledger = AttentionPolicy(params), AttentionLedger(params)
+    pending, passed = sorted(boots), 0
     reported: list[tuple[WouldBe, Decision]] = []
     for would_be in would_bes:
+        if passed < len(pending) and would_be.at >= pending[passed]:
+            ledger = AttentionLedger(params)
+            while passed < len(pending) and would_be.at >= pending[passed]:
+                passed += 1
         decision = policy.evaluate(ledger, would_be)
         ledger.record(would_be, decision)
         if would_be.at >= since:
@@ -366,17 +409,24 @@ def would_block_report(
 
 def replay_report(
     rows: Sequence[Mapping[str, Any]], params: ShadowParams, *, source: str, measured: bool, since: float,
+    limit: int = MAX_REPLAY_ROWS, boots: Sequence[float] = (),
 ) -> dict[str, Any]:
-    """The replay of ``rows`` (shadow rows for ``SOURCE_SHADOW``, else cycle rows) at ``params`` and its report; shadow
-    rows also give the agreement with the decisions they recorded. ``truncated`` is True at ``MAX_REPLAY_ROWS``."""
+    """The replay of ``rows`` (shadow rows for ``SOURCE_SHADOW``, else cycle rows, oldest first, read with ``limit``) at
+    ``params``, with a new ledger at the first row and at each of ``boots`` after it, and its report; shadow rows also
+    give the agreement with the decisions they recorded. ``replay_start`` is the first row's time (None without rows);
+    ``truncated`` is True when ``limit`` rows were read, so older rows the replay did not see may exist; ``restarts``
+    counts the boots after the first row and up to the last, and ``first_restart`` is the earliest of them."""
     if source == SOURCE_SHADOW:
         would_bes = [would_be_from_row(row) for row in rows]
         recorded: list[str] | None = [row["decision"] for row in rows if row["at"] >= since]
     else:
         would_bes = [would_be_from_cycle(row, measured=measured) for row in rows]
         recorded = None
-    report = would_block_report(replay(would_bes, params, since=since), recorded=recorded)
-    return {"rows_read": len(rows), "truncated": len(rows) >= MAX_REPLAY_ROWS, **report}
+    inside = sorted(b for b in boots if would_bes and would_bes[0].at < b <= would_bes[-1].at)
+    report = would_block_report(replay(would_bes, params, since=since, boots=boots), recorded=recorded)
+    return {"rows_read": len(rows), "truncated": len(rows) >= limit,
+            "replay_start": would_bes[0].at if would_bes else None, "restarts": len(inside),
+            "first_restart": inside[0] if inside else None, **report}
 
 
 def activity_report(counts: Mapping[str, Any]) -> dict[str, Any]:
@@ -434,7 +484,6 @@ from probos.cognitive.crew_attention_replay import (
     MAX_ACTIVITY_ROWS,
     MAX_REPLAY_ROWS,
     SOURCE_SHADOW,
-    WARMUP_SECONDS,
     activity_report,
     replay_report,
 )
@@ -465,9 +514,15 @@ async def journal_crew_attention_replay(
 
     ``source`` is ``shadow`` (the rows AD-1393 S3a's shadow recorded; the report compares its decisions with theirs) or
     ``cycles`` (the ``cycle_causes`` rows AD-1393 S1a records). ``cost`` is ``estimated`` or, with ``cycles``, ``measured``.
-    ``params`` is a JSON object of ``ShadowParams`` overrides. The replay reads 24 hours before the window to warm its
-    ledger. 422 for a parameter set ``ShadowParams`` refuses or ``measured`` with ``shadow``; ``available`` is False
-    without a started journal or when its read raises an Exception. Changes nothing.
+    ``params`` is a JSON object of ``ShadowParams`` overrides. The replay reads the newest ``MAX_REPLAY_ROWS`` rows
+    before the window's end, of any age the journal keeps (``truncated`` says the read was cut, so older rows were not
+    seen), and runs the ledger from the first (``replay_start``), starting it empty again at each boot the vessel clock
+    recorded (the end of each stasis, BF-1018; ``restarts``, ``first_restart``), as the online shadow's ledger does.
+    From the first restart on, or from ``replay_start`` when that row is its run's first, the shadow's decisions are
+    repeated at its parameters while every boot is recorded, no row of a run is missing before its last and the wall
+    clock never stepped back (rows are replayed in time order). 422 for a parameter set ``ShadowParams`` refuses or
+    ``measured`` with ``shadow``; ``available`` is False without a started journal or when its read raises an
+    Exception. Changes nothing.
     """
     if source == SOURCE_SHADOW and cost == COST_MEASURED:
         raise HTTPException(status_code=422, detail="cost=measured needs source=cycles")
@@ -486,10 +541,13 @@ async def journal_crew_attention_replay(
     rows = None
     if journal:
         read = journal.get_crew_attention_shadow_rows if source == SOURCE_SHADOW else journal.get_crew_attention_cycle_rows
-        rows = await read(since - WARMUP_SECONDS, until, limit=MAX_REPLAY_ROWS)
+        rows = await read(until, limit=MAX_REPLAY_ROWS)
     if rows is None:
         return {**base, "available": False}
-    report = replay_report(rows, chosen, source=source, measured=cost == COST_MEASURED, since=since)
+    clock = runtime.vessel_clock
+    boots = [interval.end_wall for interval in clock.intervals()] if clock else []
+    report = replay_report(rows, chosen, source=source, measured=cost == COST_MEASURED, since=since,
+                           limit=MAX_REPLAY_ROWS, boots=boots)
     return {**base, "available": True, **report}
 
 
@@ -510,7 +568,7 @@ async def journal_crew_attention_activities(
     return {**base, "available": True, **activity_report(counts)}
 ```
 
-`json.loads` raises `json.JSONDecodeError`, a subclass of ValueError; `ShadowParams` raises ValueError (S3a). `str` input over 2,000 characters is a 422 from FastAPI.
+`json.loads` raises `json.JSONDecodeError`, a subclass of ValueError; `ShadowParams` raises ValueError (S3a). `str` input over 2,000 characters is a 422 from FastAPI. `runtime.vessel_clock` is set at boot (`runtime.py:3082`) and None after shutdown (`startup/shutdown.py:2192`); `VesselClock.intervals()` returns every recorded stasis, oldest first (`substrate/vessel_clock.py:146-148`).
 
 ### Section 4: new `tests/test_ad1393_s3b_attention_replay_report.py`
 
@@ -520,9 +578,9 @@ The file registers no shared pytest state; the journal ends with its own `stop()
 """AD-1393 S3b (#1973): the replay of the attention policy, the would-block report and multi-turn activities v1.
 
 R tests use the pure functions; J tests a real ``CognitiveJournal`` on ``tmp_path``; H and E tests the routes through
-httpx's ASGI transport in the test's own loop. E1 replays what AD-1393 S3a's own shadow recorded. No LLM runs, nothing
-sleeps, no live data is read, and no test reads the clock: a route test that needs rows inside the window pins the
-router's clock at ``NOW`` (and E1 the shadow's).
+httpx's ASGI transport in the test's own loop. E1 and E2 replay what AD-1393 S3a's own shadow recorded. No LLM runs,
+nothing sleeps, no live data is read, and no test reads the clock: a route test that needs rows inside the window pins
+the router's clock at ``NOW`` (and E1 and E2 the shadow's). J5 counts SQLite's VM instructions, not time.
 """
 
 from __future__ import annotations
@@ -551,6 +609,7 @@ from probos.cognitive.cycle_cause import CycleCause
 from probos.cognitive.journal import CognitiveJournal
 from probos.routers import journal as journal_router
 from probos.routers.deps import get_runtime
+from probos.substrate.vessel_clock import VesselClock
 from probos.types import IntentMessage
 
 REPLAY = "/api/journal/crew-attention/replay"
@@ -574,10 +633,12 @@ async def _journal(tmp_path: Path) -> AsyncIterator[CognitiveJournal]:
 
 
 @asynccontextmanager
-async def _client(journal: Any) -> AsyncIterator[AsyncClient]:
+async def _client(journal: Any, clock: VesselClock | None = None) -> AsyncIterator[AsyncClient]:
     app = FastAPI()
     app.include_router(journal_router.router)
-    app.dependency_overrides[get_runtime] = lambda: SimpleNamespace(cognitive_journal=journal, ward_room=None)
+    app.dependency_overrides[get_runtime] = lambda: SimpleNamespace(
+        cognitive_journal=journal, ward_room=None, vessel_clock=clock,
+    )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield client
 
@@ -611,9 +672,9 @@ async def _post(journal: CognitiveJournal, post_id: str, *, kind: str, thread: s
     ))
 
 
-def _notice(agent: str, *, author: str, captain: bool = False) -> IntentMessage:
+def _notice(agent: str, *, author: str, captain: bool = False, thread: str = "t1") -> IntentMessage:
     return IntentMessage(intent="ward_room_notification", target_agent_id=agent, params={
-        "thread_id": "t1", "author_id": author, "is_captain": captain, "was_mentioned": False,
+        "thread_id": thread, "author_id": author, "is_captain": captain, "was_mentioned": False,
         "is_dm_channel": False, "trigger_post_id": "p",
     })
 
@@ -675,7 +736,14 @@ def test_the_replay_report_compares_shadow_rows_and_not_cycle_rows() -> None:
             for at, word in ((5.0, "admit"), (15.0, "admit"), (16.0, "admit"))]
     shadow = replay_report(rows, P, source="shadow", measured=False, since=10.0)
     cycles = replay_report([_cycle_row("c", 15.0, thread="t")], P, source="cycles", measured=False, since=10.0)
-    assert (shadow["rows_read"], shadow["evaluated"], shadow["truncated"]) == (3, 2, False)
+    assert (shadow["rows_read"], shadow["evaluated"], shadow["truncated"], shadow["replay_start"]) == (3, 2, False, 5.0)
+    assert replay_report(rows, P, source="shadow", measured=False, since=10.0, limit=3)["truncated"] is True
+    assert replay_report([], P, source="cycles", measured=False, since=10.0)["replay_start"] is None
+    # Boots at 10.0 and 12.0 fall between the rows at 5.0 and 15.0: one new ledger at 15.0, so 16.0 is a second reply
+    # within 600 s again. The boots at 1.0 and 99.0 are outside the rows and are not counted.
+    booted = replay_report(rows, P, source="shadow", measured=False, since=10.0, boots=(99.0, 12.0, 10.0, 1.0))
+    assert (booted["restarts"], booted["first_restart"]) == (2, 10.0)
+    assert booted["reasons"] == {"once_per_thread": 1, "reaction": 1}
     # The warm-up row at 5.0 is admitted, so 15.0 and 16.0 are second replies in t within 600 s: both deferred,
     # against the two admits the rows recorded.
     assert shadow["agreement"] == {"compared": 2, "same": 0, "share": 0.0}
@@ -707,10 +775,11 @@ async def test_the_shadow_rows_read_is_windowed_ordered_and_limited(tmp_path: Pa
         rows = [shadow_row(_wb(at, agent=agent), Decision("admit", "reaction"), seam="ward_room", params_version="p")
                 for at, agent in ((20.0, "late"), (10.0, "first"), (10.0, "second"), (5.0, "early"), (30.0, "out"))]
         await journal.record_crew_attention_shadow(rows)
-        read = await journal.get_crew_attention_shadow_rows(10.0, 30.0, limit=10)
-        limited = await journal.get_crew_attention_shadow_rows(10.0, 30.0, limit=2)
-    assert [r["agent_id"] for r in read] == ["first", "second", "late"]
-    assert [r["agent_id"] for r in limited] == ["first", "second"]
+        read = await journal.get_crew_attention_shadow_rows(30.0, limit=10)
+        limited = await journal.get_crew_attention_shadow_rows(30.0, limit=2)
+    assert [r["agent_id"] for r in read] == ["early", "first", "second", "late"]
+    # The limit keeps the newest rows, so a cut drops the oldest and never the end of the window.
+    assert [r["agent_id"] for r in limited] == ["second", "late"]
     assert set(read[0]) == set(rows[0])
 
 
@@ -719,12 +788,17 @@ async def test_the_cycle_rows_read_sums_each_cycles_uncached_tokens(tmp_path: Pa
         await _cause(journal, "c2", agent="a2", cause="duty", at=20.0)
         await _cause(journal, "c1", agent="a1", cause="reaction", at=10.0, thread="t1")
         await _cause(journal, "c0", agent="a1", cause="free", at=5.0)
+        await _cause(journal, "c3", agent="a1", cause="duty", at=30.0)  # at the end: not read
         for entry, cycle, tokens, cached in (("e1", "c1", 100, False), ("e2", "c1", 50, False), ("e3", "c1", 999, True),
                                              ("e4", "c0", 7, False)):
             await journal.record(entry_id=entry, timestamp=11.0, agent_id="a1", total_tokens=tokens, cached=cached,
                                  correlation_id=cycle)
-        read = await journal.get_crew_attention_cycle_rows(10.0, 30.0, limit=10)
-    assert [(r["cycle_id"], r["tokens"], r["trigger_thread_id"]) for r in read] == [("c1", 150, "t1"), ("c2", 0, "")]
+        read = await journal.get_crew_attention_cycle_rows(30.0, limit=10)
+        limited = await journal.get_crew_attention_cycle_rows(30.0, limit=2)
+    assert [(r["cycle_id"], r["tokens"], r["trigger_thread_id"]) for r in read] == [
+        ("c0", 7, ""), ("c1", 150, "t1"), ("c2", 0, ""),
+    ]
+    assert [r["cycle_id"] for r in limited] == ["c1", "c2"]
 
 
 async def test_the_activity_read_groups_game_moves_and_finds_conversations_opened_in_free_time(tmp_path: Path) -> None:
@@ -762,13 +836,38 @@ async def test_the_activity_read_groups_game_moves_and_finds_conversations_opene
     ]
 
 
+async def test_the_activity_read_finds_each_conversations_first_reply_once(tmp_path: Path) -> None:
+    # One conversation: 200 crew replies and 200 returns, alternating. SQLite's VM instructions are counted with a
+    # progress handler called every 1,000 of them (no clock): finding the opening's first reply once keeps the read
+    # linear in the thread's posts; finding it again for each candidate return (the shape before Revision 3) does not.
+    async with _journal(tmp_path) as journal:
+        await _cause(journal, "cf", agent="a1", cause="free", at=10.0)
+        await _cause(journal, "rx", agent="a2", cause="reaction", at=10.0)
+        await _post(journal, "T", kind="thread", thread="T", author="a1", cycle_id="cf", at=10.0)
+        for n in range(200):
+            await _post(journal, f"r{n}", kind="post", thread="T", author="a2", cycle_id="rx", at=11.0 + 2 * n)
+            await _post(journal, f"b{n}", kind="post", thread="T", author="a1", cycle_id=f"x{n}", at=12.0 + 2 * n)
+        ticks: list[int] = []
+
+        def tick() -> int:
+            ticks.append(1)
+            return 0
+
+        db = journal._db  # the owning class's own test: count the VM instructions of its statements
+        await db.set_progress_handler(tick, 1000)
+        counts = await journal.get_multi_turn_activity_counts(0.0, 100.0, limit=10)
+        await db.set_progress_handler(None, 0)
+    assert [(c["replies"], c["dm_replies"], c["returns"]) for c in counts["conversations"]] == [(200, 0, 200)]
+    assert len(ticks) < 200, len(ticks)
+
+
 @pytest.mark.parametrize("state", ["unstarted", "raising"])
 async def test_the_reads_unstarted_or_raising_give_none(state: str) -> None:
     journal = CognitiveJournal(db_path=None)
     if state == "raising":
         journal._db = _RaisingDb()  # the owning class's own test: a SELECT that raises
-    assert await journal.get_crew_attention_shadow_rows(0.0, 1.0, limit=1) is None
-    assert await journal.get_crew_attention_cycle_rows(0.0, 1.0, limit=1) is None
+    assert await journal.get_crew_attention_shadow_rows(1.0, limit=1) is None
+    assert await journal.get_crew_attention_cycle_rows(1.0, limit=1) is None
     assert await journal.get_multi_turn_activity_counts(0.0, 1.0, limit=1) is None
 
 
@@ -793,8 +892,9 @@ async def test_the_replay_route_over_cycles_changes_its_decisions_with_an_overri
 ) -> None:
     _pin_clock(monkeypatch)
     async with _journal(tmp_path) as journal:
-        # One cycle 100 s before the hour's window (read to warm the ledger, not reported), then three in it.
-        await _cause(journal, "w", agent="a1", cause="reaction", at=NOW - 3700.0, thread="tw")
+        # One cycle 25 hours before the hour's window (read, since the replay starts at the oldest row it reads, and not
+        # reported), then three in it.
+        await _cause(journal, "w", agent="a1", cause="reaction", at=NOW - 3600.0 - 90_000.0, thread="tw")
         for n in range(3):
             await _cause(journal, f"c{n}", agent="a1", cause="reaction", at=NOW - 300.0 + n, thread=f"t{n}")
         async with _client(journal) as client:
@@ -804,6 +904,7 @@ async def test_the_replay_route_over_cycles_changes_its_decisions_with_an_overri
                 "params": '{"reaction_burst_tokens": 52000, "reaction_tokens_per_hour": 0}',
             })).json()
     assert default["available"] is True and (default["rows_read"], default["evaluated"]) == (4, 3)
+    assert (default["replay_start"], default["truncated"]) == (NOW - 3600.0 - 90_000.0, False)
     assert default["decisions"]["admit"] == 3 and default["params"]["free_floor"] == 0.2
     # The warm-up cycle empties the one-reaction burst, which never refills, so all three in the window are deferred.
     assert tight["decisions"] == {"admit": 0, "defer": 3, "digest": 0, "drop": 0}
@@ -856,14 +957,60 @@ async def test_a_replay_of_what_the_online_shadow_recorded_repeats_every_decisio
     assert body["agreement"] == {"compared": 4, "same": 4, "share": 1.0}
     assert body["decisions"] == {"admit": 2, "defer": 1, "digest": 1, "drop": 0}
     assert body["threads"][0]["thread_id"] == "t1" and body["threads"][0]["blocked"] == 2
+
+
+@pytest.mark.parametrize("history", ["complete", "boot_unrecorded", "cut"])
+async def test_a_saturated_history_longer_than_a_day_is_repeated_from_each_recorded_boot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, history: str,
+) -> None:
+    # 294 reactions of a1, 590 s apart over 48 hours, each in a new thread: 52,000 tokens each against a refill of
+    # 174,000 an hour, so a1's bucket never refills to its burst, and a ledger that starts anywhere but where the
+    # shadow's started never meets the shadow's decisions again. The vessel stops after the 150th (its last heartbeat
+    # 30 s before that row: an unclean stop) and boots 100 s before the 151st, with a new shadow and an empty ledger.
+    _pin_clock(monkeypatch)
+    if history == "cut":
+        monkeypatch.setattr(journal_router, "MAX_REPLAY_ROWS", 200)
+    at = [NOW - 60.0 - 590.0 * (293 - n) for n in range(294)]
+    boot = at[150] - 100.0
+    clock = VesselClock(wall_fn=lambda: boot)
+    await clock.start(previous_shutdown_wall=at[149] - 30.0)
+    times = iter(at)
+    async with _journal(tmp_path) as journal:
+        for first, last in ((0, 150), (150, 294)):
+            shadow = CrewAttentionShadow(journal=journal, clock=times.__next__)
+            for n in range(first, last):
+                shadow.observe(_notice("a1", author="a0", thread=f"t{n}"), seam="ward_room")
+            assert await shadow.flush() == last - first
+        async with _client(journal, None if history == "boot_unrecorded" else clock) as client:
+            body = (await client.get(REPLAY, params={"hours": 24, "source": "shadow"})).json()
+    assert body["evaluated"] == 147
+    if history == "complete":
+        # Both runs are read from their first rows and the boot is recorded: every decision is repeated.
+        assert (body["rows_read"], body["truncated"], body["replay_start"]) == (294, False, at[0])
+        assert (body["restarts"], body["first_restart"]) == (1, boot)
+        assert body["agreement"] == {"compared": 147, "same": 147, "share": 1.0}
+        assert body["reasons"] == {"reaction": 84, "reaction_bucket": 63}
+    elif history == "boot_unrecorded":
+        # No vessel clock: the replay carries the first run's ledger into the second, and they part.
+        assert (body["rows_read"], body["truncated"], body["restarts"], body["first_restart"]) == (294, False, 0, None)
+        assert body["agreement"] == {"compared": 147, "same": 73, "share": 0.4966}
+    else:
+        # The newest 200 rows: the first run is read from its 95th row, so its three rows in the window may part;
+        # from the boot on every decision is repeated.
+        assert (body["rows_read"], body["truncated"], body["replay_start"]) == (200, True, at[94])
+        assert (body["restarts"], body["first_restart"]) == (1, boot)
+        assert body["agreement"] == {"compared": 147, "same": 144, "share": 0.9796}
 ```
 
 Notes for the Builder on this file:
 - R1: five reactions at 52,000 empty the 260,000 burst; ten seconds refill about 480 tokens, so the late one is short (`reaction_bucket`); on a cold ledger it is admitted.
-- R5: the row at 5.0 is before `since` (a warm-up) and is admitted; 15.0 and 16.0 fall within 600 s of it, so both are `once_per_thread`, against the `admit` each row recorded.
+- R5: the row at 5.0 is before `since` and is admitted; 15.0 and 16.0 fall within 600 s of it, so both are `once_per_thread`, against the `admit` each row recorded. With boots at 10.0 and 12.0 (both between 5.0 and 15.0), one new ledger starts at 15.0, which is admitted, and 16.0 is `once_per_thread`; boots at 1.0 and 99.0 lie outside the rows and are not counted. The boots are passed unsorted on purpose.
+- J1, J2: the reads return the newest rows before `until`, oldest first; `limit=2` keeps the newest two.
 - J3 holds three rows that the right query leaves out: `x9` (a free cycle that is not a game move), `p1b` (a post that carries another agent's cycle) and `T6` (an opening post that carries another agent's free cycle).
-- H2: the cycle `w` at `NOW - 3700` is before the hour's window and inside the 24-hour warm-up, so it is read (`rows_read` 4) and not reported (`evaluated` 3). With the default parameters it and the three later cycles are all admitted; with a 52,000 burst and no refill it empties the bucket, so the three in the window are `reaction_bucket`. Without the warm-up offset in the route (M24) the first of the three would be admitted.
-- H2, H5 and E1 pin the router's clock with `monkeypatch.setattr(journal_router, "time", ...)`, the router module's own `time` name (the route calls `time.time()`); E1 passes `clock=` to S3a's shadow, so its four rows sit at `NOW - 60` inside the hour.
+- J5: 18 ticks on the oracle (SQLite 3.50.4); Revision 2's correlated form fails it. `journal._db` is the aiosqlite connection; `set_progress_handler` is aiosqlite's.
+- H2: the cycle `w` 25 hours before the hour's window is read (`rows_read` 4, `replay_start` its time) and not reported (`evaluated` 3). With the default parameters it and the three later cycles are all admitted; with a 52,000 burst and no refill it empties the bucket, so the three in the window are `reaction_bucket`. A read bounded at the old 24-hour warm-up (M24) would admit the first of the three.
+- H2, H5, E1 and E2 pin the router's clock with `monkeypatch.setattr(journal_router, "time", ...)`, the router module's own `time` name (the route calls `time.time()`); E1 passes `clock=` to S3a's shadow, so its four rows sit at `NOW - 60` inside the hour; E2 passes each of its two shadows the next times of one list and builds an unpersisted `VesselClock` whose `wall_fn` returns the boot (no database, no heartbeat task).
+- E2[`cut`] patches the router's `MAX_REPLAY_ROWS` (the route passes it both to the read and to `replay_report`), so `truncated` is true at 200 rows.
 
 ### Section 5: trackers
 
@@ -871,8 +1018,8 @@ Notes for the Builder on this file:
 
 ```markdown
 **AD-1393 S3b (2026-12-NN), #1973 -- the attention policy can be replayed over the shadow rows or over every recorded cycle at any parameter set, with a would-block report by thread; self-initiated multi-turn activities v1 are counted crew-wide.**
-- **The change.** `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}`: S3a's policy and ledger run over the window (warmed on the 24 hours before it); totals by decision and reason; the 20 threads with the most decisions that are not `admit`, each with its `/api/wardroom/threads/{id}` path; for shadow rows, the share of recorded decisions the replay repeats. `source=cycles` replays `cycle_causes` (recorded since 2026-12-09), so it reads without the S3a setting on; `cost=measured` charges each cycle's uncached tokens. A `params` that S3a's `ShadowParams` refuses (a NaN, an infinity or a value above 10^12 among them) is a 422. `GET /api/journal/crew-attention/activities?hours=N`: game threads (moves, threads with two or more players) and conversations opened in free time (answered; with a reply and a return; DM or thread). New `cognitive/crew_attention_replay.py`; three SELECT reads on the journal.
-- **Not in this change.** Game completion and game type (`GAME_COMPLETED` is not persisted and carries no thread id); notebook-topic returns; a workspace or habituation policy; enforcement. No write; no setting; no UI. Guard `tests/test_ad1393_s3b_attention_replay_report.py` (16 tests, 27 cases). Contract `prompts/ad-1393-s3b-attention-replay-report.md`.
+- **The change.** `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}`: S3a's policy and ledger run over the newest 50,000 rows before the window's end, of any age the journal keeps, with the ledger starting empty again at each boot the vessel clock recorded, as the online shadow's does; the report gives where the replay started, whether the read was cut and how many boots it crossed. Totals by decision and reason; the 20 threads with the most decisions that are not `admit`, each with its `/api/wardroom/threads/{id}` path; for shadow rows, the share of recorded decisions the replay repeats (all of them from the first recorded boot in the read on, when no row of a run is missing). `source=cycles` replays `cycle_causes` (recorded since 2026-12-09), so it reads without the S3a setting on; `cost=measured` charges each cycle's uncached tokens. A `params` that S3a's `ShadowParams` refuses (a NaN, an infinity or a value above 10^12 among them) is a 422. `GET /api/journal/crew-attention/activities?hours=N`: game threads (moves, threads with two or more players) and conversations opened in free time (answered; with a reply and a return; DM or thread), each opening's first reply found once. New `cognitive/crew_attention_replay.py`; three SELECT reads on the journal.
+- **Not in this change.** Game completion and game type (`GAME_COMPLETED` is not persisted and carries no thread id); notebook-topic returns; a workspace or habituation policy; enforcement. No write; no setting; no UI. Guard `tests/test_ad1393_s3b_attention_replay_report.py` (18 tests, 31 cases). Contract `prompts/ad-1393-s3b-attention-replay-report.md`.
 ```
 
 `DECISIONS.md`, after the AD-1393 S3a block:
@@ -881,8 +1028,8 @@ Notes for the Builder on this file:
 ### AD-1393 S3b -- replay, would-block report and multi-turn activities v1 (2026-12-NN, #1973)
 
 - *Scope.* New `cognitive/crew_attention_replay.py`; `cognitive/journal.py` (three reads); `routers/journal.py` (`/crew-attention/replay`, `/crew-attention/activities`). Contract `prompts/ad-1393-s3b-attention-replay-report.md`.
-- *Replay.* One policy, two sources: S3a's shadow rows (with agreement against their recorded decisions) or the window's `cycle_causes` rows (recorded since S1a). Warm-up of 24 hours before the window; at most 50,000 rows, oldest first, `truncated` when cut. Measured cost needs the cycles source and charges a cost known only after the cycle ran. The parameters are validated by S3a's `ShadowParams` alone: a set it refuses (a NaN, an infinity, a value above 10^12) is a 422, and an accepted set is replayed and echoed as parsed. Rejected: a stored replay result, a POST body for the parameters, recording `GAME_COMPLETED` in this slice.
-- *Activities v1.* Crew-wide counts only, no agent named. A conversation is a thread opened by its author's own free cycle with a reply by another author's own cycle and a later post by the opener; DM when a reply came from a crew-DM cycle. Games are threads named by `free/game` cycles; the Captain's games are counted too.
+- *Replay.* One policy, two sources: S3a's shadow rows (with agreement against their recorded decisions) or `cycle_causes` rows (recorded since S1a). The replay reads the newest 50,000 rows before the window's end, of any age, and starts its ledger empty at the first row and again at each boot the vessel clock recorded (BF-1018), as the online shadow's ledger starts empty at each boot; a warm-up of set length was rejected because a bucket that never refills to its burst never forgets where it started. Measured cost needs the cycles source and charges a cost known only after the cycle ran. The parameters are validated by S3a's `ShadowParams` alone: a set it refuses (a NaN, an infinity, a value above 10^12) is a 422, and an accepted set is replayed and echoed as parsed. Rejected: a stored replay result, a POST body for the parameters, recording `GAME_COMPLETED` in this slice, a ledger checkpoint or boot column in S3a's table.
+- *Activities v1.* Crew-wide counts only, no agent named. A conversation is a thread opened by its author's own free cycle with a reply by another author's own cycle and a later post by the opener; DM when a reply came from a crew-DM cycle. Games are threads named by `free/game` cycles; the Captain's games are counted too. Each opening's first reply is found once, so the read's work grows with a thread's posts, not their square.
 ```
 
 The Builder writes the merge date for `NN`. No `roadmap.md` row.
@@ -893,42 +1040,61 @@ The campaign of record runs on the frozen candidate. Each mutant is one edit; ea
 
 | Id | Mutant | Killed by |
 |---|---|---|
-| M1 | shadow rows read: `ORDER BY at, rowid` to `ORDER BY at, rowid DESC` | J1 |
+| M1 | shadow rows read: `ORDER BY at DESC, rowid DESC` to `ORDER BY at DESC, rowid` | J1, E1 |
 | M2 | shadow rows read: `at < ?` to `<=` | J1 (`out` at 30.0) |
 | M3 | cycle rows read: drops `AND j.cached = 0` | J2 |
-| M4 | cycle rows read: `COALESCE(..., 0)` dropped (None for a cycle without rows) | J2 |
+| M4 | cycle rows read: `COALESCE(..., 0)` to `COALESCE(..., NULL)` (None for a cycle without rows) | J2 |
 | M5 | games read: `sub_kind = 'game'` replaced by `sub_kind != ''` | J3 (`g9`) |
 | M6 | games read: `COUNT(DISTINCT agent_id)` to `COUNT(agent_id)` | J3 (`g1` players) |
 | M7 | conversations read: drops `AND c.agent_id = o.author_id` in the opening join | J3 (`T6`) |
 | M8 | conversations read: `crew_reply` drops `AND rc.agent_id = r.author_id` | J3 (`p1b`: T1's replies become 2) |
 | M9 | conversations read: the `c.cause = 'free'` filter dropped | J3 (`T3`) |
-| M11 | `replay`: reports every pair (no `since` filter) | R1 |
-| M12 | `replay`: a new ledger per would-be | R1 |
+| M11 | `replay`: reports every pair (no `since` filter) | R1, R5, H2, E2 |
+| M12 | `replay`: a new ledger per would-be | R1, R5, H2, E1, E2 |
 | M13 | `would_block_report`: ranks by `evaluated` instead of `blocked` | R2 (`b` has 3 evaluated, `a` 2) |
-| M14 | `would_block_report`: ties by id descending | R2 |
+| M14 | `would_block_report`: ties by id descending (`key=(blocked, thread_id), reverse=True`) | R2, H2 |
 | M15 | `would_block_report`: no `[:MAX_THREADS]` | R2 |
-| M17 | agreement compares `decision.reason` with the recorded word instead of `decision.decision` | R3 |
+| M17 | agreement compares `decision.reason` with the recorded word instead of `decision.decision` | R3, E1, E2 |
 | M18 | `would_be_from_cycle`: `measured` ignored | R4 |
-| M19 | `replay_report`: `recorded` over every row (no `since` filter) | R5 |
+| M19 | `replay_report`: `recorded` over every row (no `since` filter) | R5, E2 |
 | M20 | `activity_report`: a conversation needs only a reply | R6 |
-| M21 | route: `measured` with `shadow` accepted | H1 |
-| M22 | route: a JSON list accepted as no overrides | H1 (`[1]`) |
-| M23 | route: overrides not applied (`ShadowParams()` used) | H2 |
-| M24 | route: no warm-up (`since` instead of `since - WARMUP_SECONDS`) | H2 (Revision 1: the warm-up cycle `w`) |
+| M21 | route: `measured` with `shadow` accepted | H1[`query4`] |
+| M22 | route: a JSON list accepted as no overrides | H1[`query1`] |
+| M23 | route: overrides not applied (`ShadowParams()` used) | H2, H1[`query2`, `query3`, `query6` to `query8`] |
+| M24 | cycle rows read bounded at the old warm-up for one hour (`WHERE c.started_at < ?1 AND c.started_at >= ?1 - 90000.0`) | H2 (Revision 3: the cycle `w` 25 hours before the window) |
 | M25 | activities route: `if journal else None` dropped | H3[`activities`] |
+| M26 | shadow rows read: returned newest first (no `reversed`) | J1, E1, E2 |
+| M27 | shadow rows read: `ORDER BY at, rowid` (keeps the oldest; the reversal stays) | J1, E1, E2 |
+| M28 | cycle rows read: `ORDER BY c.started_at, c.cycle_id` (keeps the oldest) | J2, H2 |
+| M29 | cycle rows read: returned newest first (no `reversed`) | J2, H2 |
+| M30 | cycle rows read: `c.started_at < ?` to `<=` | J2 (`c3` at 30.0) |
+| M31 | `replay_report`: `truncated` against `MAX_REPLAY_ROWS` instead of `limit` | R5, E2[`cut`] |
+| M32 | `replay_report`: `replay_start` is the last would-be's time | R5, H2, E2 |
+| M33 | route: `limit=MAX_REPLAY_ROWS` not passed to `replay_report` | E2[`cut`] |
+| M34 | shadow rows read bounded at the old warm-up for 24 hours (`WHERE at < ?1 AND at >= ?1 - 172800.0`) | E2[`complete`], E2[`boot_unrecorded`] |
+| M35 | conversations read: `returns` compares with the correlated `MIN(...)` again instead of `opened.first_reply` | J5 |
+| M37 | conversations read: `first_reply` takes `MAX` instead of `MIN` | J5 (returns 1, not 200) |
+| M38 | `replay`: no new ledger at a boot (`ledger = AttentionLedger(params)` inside the loop replaced by `pass`) | R5, E2[`complete`], E2[`cut`] |
+| M39 | `replay`: `while` to `if` (one boot passed per would-be) | R5 (two boots between 5.0 and 15.0) |
+| M40 | `replay`: boots not sorted (`list(boots)`) | R5 (passed unsorted) |
+| M41 | `replay_report`: `restarts` counts every boot (`inside = sorted(boots)`) | R5 |
+| M42 | `replay_report`: `first_restart` is the latest boot inside | R5 |
+| M43 | route: boots from `start_wall` instead of `end_wall` | E2[`complete`], E2[`cut`] (the stasis starts 30 s before the first run's last row) |
+| M44 | route: `boots=boots` not passed to `replay_report` | E2[`complete`], E2[`cut`] |
+| M45 | `replay_report`: `boots` not passed to `replay` | R5, E2[`complete`], E2[`cut`] |
 
-Not counted: `returns` with `>=` instead of `>` (J3 has no opener post at the first reply's exact time; run on the oracle tree: survives), and agents counted over admitted would-bes too (R2's thread `b` gives 2 either way; not run). Counted: M1 to M9, M11 to M15, M17 to M25: 23 mutants (there is no M10 or M16).
+Not counted: M36 (the outer `ORDER BY created_at` dropped from the conversations read; no `MATERIALIZED` hint either way): run, survives: SQLite 3.50.4 keeps the CTE apart without it, and J5 would fail on a SQLite that merged it; `returns` with `>=` instead of `>` (J3 and J5 have no opener post at a first reply's exact time; survives in Revision 1's run, not rerun); agents counted over admitted would-bes too (R2's thread `b` gives 2 either way; not run). Counted: M1 to M9, M11 to M15, M17 to M35, M37 to M45: 42 mutants (there is no M10 or M16).
 
-Revision 1, run on the oracle tree (`G:\tmp\b1973-oracle3b`, the batch tip plus S3a's candidate plus this section 7), each mutant alone and then restored; the tests each one failed: M1 J1, E1; M2 J1; M3 J2; M4 J2; M5 J3; M6 J3; M7 J3; M8 J3; M9 J3; M11 R1, R5, H2; M12 R1, R5, H2, E1; M13 R2; M14 R2, H2 (written as `key=(blocked, thread_id), reverse=True`); M15 R2; M17 R3, E1; M18 R4; M19 R5; M20 R6; M21 H1[`query4`]; M22 H1[`query1`]; M23 H2; M24 H2; M25 H3[`activities`]. This is not the campaign of record: S3a's files may still change in its review, so the orchestrator reruns every row on the frozen candidate.
+Revision 1, run on the oracle tree (`G:\tmp\b1973-oracle3b`), each mutant alone and then restored: the 23 rows of that revision were killed (see Revision 1 note). Revision 2: no row changes.
 
-Revision 2: no row changes and none is added; 23 counted. H1's new cases `query6` to `query8` test S3a's `ShadowParams` through this route, so they kill S3a's M30 (`query7`, `query8`), M31 (`query6`) and M32 (`query7`), run on the oracle tree with S3a's policy line mutated and restored; S3a's table counts those rows. M21 and M22 still name `query4` and `query1` (the new cases are at the end of the list). Rows to rerun on the rebuilt candidate: all 23, since this test file and S3a's policy module under it changed.
+Revision 3, run on `G:\tmp\b1973-oracle3b3` by `G:\tmp\arch-probe-s3b3\test_probe_mutants.py` (each row applied within its function, the file run serially, the file restored; sha256 of the four files equal before and after: journal.py `42847565ea3e...`, replay module `a92b2fb9dc7b...`, routers/journal.py `d60da037be44...`, test file `69236df35387...` at the run; afterwards only the route's docstring changed, and the file was rerun green, 31 passed): the tests each one failed are those listed in the table (killers seen: M1 J1, E1; M2 J1; M3 J2; M4 J2; M5 to M9 J3; M11 R1, R5, H2, E2 x3; M12 R1, R5, H2, E1, E2 x3; M13 R2; M14 R2, H2; M15 R2; M17 R3, E1, E2 x3; M18 R4; M19 R5, E2 x3; M20 R6; M21 H1[`query4`]; M22 H1[`query1`]; M23 H2, H1 x5; M24 H2; M25 H3[`activities`]; M26 J1, E1, E2 x3; M27 J1, E1, E2 x3; M28 J2, H2; M29 J2, H2; M30 J2; M31 R5, E2[`cut`]; M32 R5, H2, E2[`complete`], E2[`cut`]; M33 E2[`cut`]; M34 E2[`complete`], E2[`boot_unrecorded`]; M35 J5; M37 J5; M38 R5, E2[`complete`], E2[`cut`]; M39 R5; M40 R5; M41 R5; M42 R5; M43 E2[`complete`], E2[`cut`]; M44 E2[`complete`], E2[`cut`]; M45 R5, E2[`complete`], E2[`cut`]). Revision 2's whole `get_multi_turn_activity_counts` swapped in fails J5 only. This is not the campaign of record: the orchestrator reruns every row on the frozen candidate. Rows whose locators changed in Revision 3: M1, M2, M24, M33 (and M23's killers grew); every row is to be rerun, since all four files changed.
 
 ## 9. Phases, focused command and gate
 
 1. **P0** HEAD holds S3a's commit of this batch; each SEARCH block matches exactly once (`routers/journal.py:89-90` matches once with S2b's route after it).
-2. **P1** Section 1; run J1 to J4.
+2. **P1** Section 1; run J1 to J5.
 3. **P2** Section 2; run R1 to R6.
-4. **P3** Section 3; run H1 to H5 and E1.
+4. **P3** Section 3; run H1 to H5, E1 and E2.
 5. **P4** Section 5 (trackers).
 6. **P5** Focused command, then the mutation campaign on the frozen files (record the base tree and each file's sha256).
 
@@ -937,7 +1103,7 @@ Focused command:
 d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1393_s3b_attention_replay_report.py tests/test_ad1393_s3a_shadow_attention_policy.py tests/test_ad1393_s2a_crew_attention_metrics.py tests/test_ad1393_s2b_crew_attention_conversation.py tests/test_ad1393_s1a_cycle_causes.py tests/test_ad1393_s1b_cycle_posts.py tests/test_cognitive_journal.py tests/test_ad1152_agentic_correlation.py tests/test_ad1270e1_config_facade.py tests/test_layer_boundaries.py tests/test_ad1270a_startup_receipts.py tests/test_ad1343_stop_seam_inventory.py tests/test_ad1343_agent_stop.py tests/test_ad1346_admission_effect_census.py tests/test_bf940_s3_route_serialisation.py tests/test_ad1270b_architecture_fitness.py -q -n 0
 ```
 
-On the oracle tree (Revision 1) these ran green, in seven calls: 24 (this file); 192 (S3a, S2a, S2b, S1a, S1b, journal); 174 (the two config pins); 3 (layer boundaries); 73 (startup receipts, the stop seam inventory, `test_ad1343_seam_registry.py` and the effect census); 70 (route serialisation, agent stop); 63 (architecture fitness, about 97 s serial). `test_ad1343_seam_registry.py` was run as well and may be added to the command. The config pins are S3a's; they are here because the oracle tree holds S3a's candidate. Revision 2, on `G:\tmp\b1973-oracle3b2` in one serial call: 598 passed.
+On the oracle tree (Revision 1) these ran green, in seven calls: 24 (this file); 192 (S3a, S2a, S2b, S1a, S1b, journal); 174 (the two config pins); 3 (layer boundaries); 73 (startup receipts, the stop seam inventory, `test_ad1343_seam_registry.py` and the effect census); 70 (route serialisation, agent stop); 63 (architecture fitness, about 97 s serial). `test_ad1343_seam_registry.py` was run as well and may be added to the command. Revision 2, on `G:\tmp\b1973-oracle3b2` in one serial call: 598 passed. Revision 3, on `G:\tmp\b1973-oracle3b3` in one serial call: 602 passed (in 142 s). S3a's section 9 config-pin and manifest-reader command (15 files) on the same tree: 2084 passed, 1 skipped; the nine preflight checks exit 0.
 
 Broad gate, once for the batch, by the orchestrator (S2b's section 9).
 
@@ -949,35 +1115,38 @@ Restart: needed for the new routes (the Captain's). `ui/`: none. Schema: none.
 
 1. The three reads are SELECT statements only; the slice adds no write, table, setting or task.
 2. The replay calls S3a's `AttentionPolicy.evaluate` and `AttentionLedger.record` and no other decision code; the pure module imports no clock and no I/O library.
-3. The route reads from `since - WARMUP_SECONDS` and reports from `since`; `measured` with `shadow` and a refused parameter set are 422s.
+3. (Revision 3) The route reads the newest `MAX_REPLAY_ROWS` rows before `until`, with no lower bound, and reports from `since`; it passes the same `MAX_REPLAY_ROWS` to `replay_report` as `limit`, and the `end_wall` of every interval of `runtime.vessel_clock.intervals()` (none without a clock) as `boots`; `measured` with `shadow` and a refused parameter set are 422s.
 4. The activity report names no agent; the would-block report gives agent counts, not ids.
 5. A conversation's replies count only posts made by their author's own cycle (`rc.agent_id = r.author_id`).
-6. Each public sentence is no wider than the code it cites (the Captain's games are counted; completion is null).
+6. Each public sentence is no wider than the code it cites (the Captain's games are counted; completion is null; the replay repeats the shadow's decisions only under D4's conditions, which the route docstring states).
 7. No text the build writes contains the substrings the public-text scan rejects.
-8. No test reads the clock: H2, H5 and E1 pin the router module's `time` with `monkeypatch` (undone at the test's end) and E1 gives the shadow its own `clock` (Revision 1).
+8. No test reads the clock: H2, H5, E1 and E2 pin the router module's `time` with `monkeypatch` (undone at the test's end), E1 and E2 give the shadow its own `clock`, E2's `VesselClock` gets its own `wall_fn`, and J5 counts VM instructions.
 9. (Revision 2) Every `params` the route accepts is replayed and echoed as parsed (`asdict(chosen)` of the `ShadowParams` built from it, finite numbers only); every other ends in a 422: a text that is not a JSON object, a name that is not a parameter, a value `ShadowParams` refuses (a non-number, a bool, a NaN, an infinity, a value outside 0 to 10^12, a float for an int parameter), or a text over 2,000 characters.
+10. (Revision 3) `replay` starts a new empty ledger at the first would-be at or after each boot (sorted), passing every boot at or before that would-be; `replay_report`'s `restarts` and `first_restart` count only boots after the first row and at or before the last.
+11. (Revision 3) The conversation read computes each opening's first crew reply once (the CTE) and counts `returns` against it; `replies`, `dm_replies` and `returns` mean what J3 pins; J5 bounds the read's VM instructions deterministically, and the candidate's correlated form fails it.
 
 ## 11. PR body (this slice's part of the batch PR; see S2b's section 11)
 
 ```markdown
 S3b -- replay, would-block report, multi-turn activities v1 (read-only)
-- `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}`: S3a's policy replayed at any parameter set, warmed on the 24 hours before the window; totals by decision and reason; the 20 threads with the most would-block decisions, each with its `/api/wardroom/threads/{id}` path; for shadow rows, the share of recorded decisions the replay repeats. `source=cycles` replays the window's `cycle_causes` rows (recorded since 2026-12-09), so it reads without the S3a setting on. A parameter set S3a refuses (a NaN, an infinity, a value above 10^12, an unknown name) is a 422; an accepted one is echoed as parsed.
-- `GET /api/journal/crew-attention/activities?hours=N`: game threads and conversations opened in free time, crew-wide; no agent named. Game completion is not recorded yet.
+- `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}`: S3a's policy replayed at any parameter set over the newest 50,000 rows before the window's end, with the ledger starting empty again at each boot the vessel clock recorded, as the online shadow's does (the report says where the replay started, whether the read was cut and how many boots it crossed); totals by decision and reason; the 20 threads with the most would-block decisions, each with its `/api/wardroom/threads/{id}` path; for shadow rows, the share of recorded decisions the replay repeats. `source=cycles` replays `cycle_causes` rows (recorded since 2026-12-09), so it reads without the S3a setting on. A parameter set S3a refuses (a NaN, an infinity, a value above 10^12, an unknown name) is a 422; an accepted one is echoed as parsed.
+- `GET /api/journal/crew-attention/activities?hours=N`: game threads and conversations opened in free time, crew-wide; no agent named. Game completion is not recorded yet. Each opening's first reply is found once, so a long thread costs linear work.
 ```
 
 ## 12. What This Does NOT Change
 
-- S3a's policy, ledger, table, hooks and setting; the S1 writers; S2a's and S2b's routes. The `ShadowParams` validation this route relies on is S3a's, as tightened by S3a's Revision 3 (no NaN, no infinity, nothing above 10^12); this slice adds no validation of its own beyond "a JSON object".
+- S3a's policy, ledger, table, hooks, setting and files; the S1 writers; S2a's and S2b's routes. The `ShadowParams` validation this route relies on is S3a's, as tightened by S3a's Revision 3 (no NaN, no infinity, nothing above 10^12); this slice adds no validation of its own beyond "a JSON object".
+- BF-1018's vessel clock: read through `intervals()`, not changed.
 - Any dispatch, admission or trust decision: no code outside the two new routes calls the new functions (AV1).
 - `ui/`, configuration, the event registry. A would-block view for the Captain is the HXI lane's: it would read `/crew-attention/replay` (section 5 shapes) and link each `thread_url` to the HXI's own thread view.
 
 ## 13. Acceptance Criteria
 
 - [ ] Sections 1 to 3 applied as written; each SEARCH matched once.
-- [ ] 16 functions, 27 cases pass in the new file; the focused command passes (built on S3a's Revision 3).
-- [ ] 23 of 23 counted mutants killed, campaign recorded with the base tree and file hashes.
+- [ ] 18 functions, 31 cases pass in the new file; the focused command passes (built on S3a's commit).
+- [ ] 42 of 42 counted mutants killed, campaign recorded with the base tree and file hashes.
 - [ ] No test in the new file reads the clock or calls `asyncio.ensure_future` (Grep `time\.time|ensure_future` on it: none).
-- [ ] Review properties 1 to 9 hold.
+- [ ] Review properties 1 to 11 hold.
 - [ ] Trackers updated (Section 5).
 - [ ] Build-time checks: grep the built files, the PR text and the tracker text, case-insensitively, for the three substrings the public-text scan rejects; expected none.
 - [ ] Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -986,9 +1155,9 @@ S3b -- replay, would-block report, multi-turn activities v1 (read-only)
 
 1. Deploy and restart.
 2. Without the S3a setting: `curl -s "http://127.0.0.1:18900/api/journal/crew-attention/replay?hours=168&source=cycles"` gives the would-block report over the baseline already recorded; `&cost=measured` charges real tokens. A thread from the 2026-11-28 stasis investigation is older than the journal's 14-day retention (`config_models/emergence.py:381`) and so is not in the replay; the same pattern in a recent long discussion is the test case.
-3. With the S3a setting on for a while: `...&source=shadow` and its `agreement.share` (near 1 for a window that starts at least 24 hours after the boot that turned it on).
+3. With the S3a setting on for a while: `...&source=shadow` and its `agreement.share`, with `restarts` and `first_restart`: the decisions from `first_restart` on are repeated under D4's conditions; a share below 1.0 after it points at a missing row or an unrecorded boot.
 4. `curl -s "http://127.0.0.1:18900/api/journal/crew-attention/activities?hours=168"`.
-5. Time the longest replay: `curl -s -o NUL -w "%{time_total}" ".../replay?hours=168&source=cycles&cost=measured"`.
+5. Time the longest replay: `curl -s -o NUL -w "%{time_total}" ".../replay?hours=168&source=cycles&cost=measured"` (the oracle measured 0.38 to 0.56 s at 50,000 rows, D5).
 
 ## 15. Verified Against Codebase (2026-12-17, `d4fdc705`)
 
@@ -1050,12 +1219,41 @@ pytest (options in the Revision 1 note) tests/test_ad1393_s3b_attention_replay_r
   24 passed (as drafted; and after Revision 1)
 ```
 
+Revision 3 additions (the oracle tree `G:\tmp\b1973-oracle3b3`: the batch tip with S3a committed plus this slice):
+```
+Read src/probos/cognitive/crew_attention_policy.py
+  177-185 bucket_level: full at first, refilled at its hourly rate up to its burst (min(burst, level + rate * dt)); 207-217 record charges an admit
+Read src/probos/cognitive/crew_attention_shadow.py
+  53-56 one AttentionLedger per CrewAttentionShadow; 71-73 a full buffer drops its oldest row ("dropped")
+Read src/probos/startup/finalize.py
+  4503 shadow = CrewAttentionShadow(journal=journal)   (built in finalize, no params: the defaults)
+Read src/probos/substrate/vessel_clock.py
+  15-19 one stasis_interval row per boot that follows a stop; 94-95 start_wall, end_wall; 146-148 intervals(): every recorded stasis, oldest first;
+  186-188 a first boot, or a start at or after now, records nothing; 219-221 the interval ends at the boot's wall time
+Read src/probos/startup/cognitive_services.py
+  660 boot_stasis = await vessel_clock.start(previous_shutdown_wall=_shutdown_wall)   (phase 4, before finalize)
+Grep "self.vessel_clock = VesselClock" src/probos/runtime.py ; Grep "runtime.vessel_clock = None" src/probos/startup/shutdown.py
+  3082 ; 2192
+Grep "clock.intervals()" src/probos
+  cognitive/drill_due_checker.py:104 (an existing reader); routers/journal.py (this slice)
+Grep "async def set_progress_handler" D:/ProbOS/.venv/Lib/site-packages/aiosqlite/core.py
+  322
+Grep "idx_crew_attention_shadow_at|idx_cycle_causes_started_at" src/probos/cognitive/journal.py
+  251, 206
+EXPLAIN QUERY PLAN (SQLite 3.50.4) on the journal's schema
+  shadow read: SEARCH crew_attention_shadow USING INDEX idx_crew_attention_shadow_at (at<?)
+  cycle read: SEARCH c USING INDEX idx_cycle_causes_started_at (started_at<?); CORRELATED SCALAR SUBQUERY: SEARCH j USING INDEX idx_journal_correlation_id
+  conversations (Revision 2): CORRELATED SCALAR SUBQUERY 3 (first reply) nested under 4 (returns)
+  conversations (Revision 3): CO-ROUTINE opened (three correlated subqueries), SCAN opened, one correlated subquery for returns
+```
+
 ## 16. Absence Verified (2026-12-17)
 
 ```
 AV1 CLAIM: the new names are free, and the routes are the one callers of the new reads and functions
     RUN:   Grep "get_crew_attention_shadow_rows|get_crew_attention_cycle_rows|get_multi_turn_activity_counts|crew_attention_replay|crew-attention/replay|crew-attention/activities" src tests ui/src
-    FOUND: none
+    FOUND: none (at d4fdc705). Revision 3, on the oracle: src/probos/cognitive/journal.py (the definitions), src/probos/routers/journal.py
+           (the one caller), tests/test_ad1393_s3b_attention_replay_report.py; nothing in ui/src; WARMUP_SECONDS nowhere
     HOLDS: yes
 AV2 CLAIM: GAME_COMPLETED is not persisted by the event router
     RUN:   Grep "GAME_COMPLETED" src/probos
@@ -1067,17 +1265,28 @@ AV3 CLAIM: no stored field tells a game the Captain started from one the crew st
     RUN:   Grep "game_id|challenger" src/probos/cognitive/cycle_cause.py ; read the cycle_causes schema (journal.py:188-204)
     FOUND: none; the schema has no game or starter column
     HOLDS: yes (D7)
+AV4 CLAIM: S3a's table records no boot or run, so the boots come from the vessel clock (Revision 3)
+    RUN:   Read SHADOW_COLUMNS, src/probos/cognitive/crew_attention_policy.py:56-59; Grep "boot|session|run_id" in it
+    FOUND: at, seam, agent_id, cause, sub_kind, intent_id, thread_id, trigger_post_id, trigger_author_id, duty_id, decision, reason,
+           cost_tokens, params; params holds PARAMS_VERSION ("provisional-1", :49), not a run
+    HOLDS: yes
+AV5 CLAIM: nothing else consumes the changed signatures or the new report keys (Revision 3)
+    RUN:   Grep "WARMUP_SECONDS|replay_report\(|get_crew_attention_(shadow|cycle)_rows|replay_start|first_restart" src ; same in tests, ui/src
+    FOUND: crew_attention_replay.py (definition), journal.py (definitions), routers/journal.py (the one caller); the S3b test file; ui/src none
+    HOLDS: yes
 ```
 
 ## 17. Prior Art and Blind Spots
 
-Internal: decision 6 of 2026-11-30 (replay for any parameter set, by thread, linked to the thread view; the stasis investigation as the test case); decision 5 (multi-turn activities v1: games and conversations; notebook-topic returns deferred); S3a's contract (its interfaces, D2 the counterfactual ledger, B3 the cold ledger, B4 estimated cost); the design note on #1972 (comment 7444769828): a workspace or habituation policy is a second `AttentionPolicy` this replay can run over the same rows, measured against the flat rules here before either is enforced; considered, deferred to the slice that builds it.
+Internal: decision 6 of 2026-11-30 (replay for any parameter set, by thread, linked to the thread view; the stasis investigation as the test case); decision 5 (multi-turn activities v1: games and conversations; notebook-topic returns deferred); S3a's contract (its interfaces, D2 the counterfactual ledger, B3 the cold ledger, B4 estimated cost); BF-1018's vessel clock (each boot after a stop recorded as a stasis), which gives the replay its known empty states; the design note on #1972 (comment 7444769828): a workspace or habituation policy is a second `AttentionPolicy` this replay can run over the same rows, measured against the flat rules here before either is enforced; considered, deferred to the slice that builds it.
 
-External: GitLab Labkit's agreement and divergence counters ([issue 602804](https://gitlab.com/gitlab-org/gitlab/-/issues/602804)) adopted as `agreement` (D4); recorded with the batch's searches in S3a's section 17. No further search: the replay is S3a's policy run over local rows.
+External: GitLab Labkit's agreement and divergence counters ([issue 602804](https://gitlab.com/gitlab-org/gitlab/-/issues/602804)) adopted as `agreement` (D4); recorded with the batch's searches in S3a's section 17. Revision 3 adopts the event-sourcing rule that derived state is rebuilt by replaying events from a known state, the stream's start or a snapshot ([Fowler, Event Sourcing](https://martinfowler.com/eaaDev/EventSourcing.html)): here the known states are the empty ledgers at each boot, since no snapshot is recorded. No further search: the replay is S3a's policy run over local rows.
 
 Blind spots:
 - **B1 The stasis investigation is out of retention.** It was on 2026-11-28; S1a began recording on 2026-12-09 and the journal keeps 14 days, so neither source holds it (section 14, step 2).
 - **B2 Replay inputs differ from the online inputs.** `source=cycles` holds cycles from every entry (DM sweep, drill notices, `move_required`, `direct_message`) that the two hooks do not see, and times at cycle start rather than at the hook; its decisions are not the online shadow's.
-- **B3 Truncation drops the newest rows.** At 50,000 rows the read stops, oldest first; `truncated` says so. A shorter window avoids it.
+- **B3 A cut drops the oldest rows** (Revision 3). At 50,000 rows the read keeps the newest; `truncated` says so and `replay_start` says where it began. The run the cut lands in is replayed from a non-empty state until the next recorded boot (E2[`cut`]: 3 of 147 parted, all before the boot). Retention pruning does the same to the oldest run without `truncated`.
 - **B4 A conversation's reply needs a cycle of its author.** A crew reply whose post event lost its cycle id (`unbound`) is not counted; S2b's coverage shows how often post events are lost.
 - **B5 Measured cost is an oracle** (D2).
+- **B6 An unrecorded boot** (Revision 3). The vessel clock records nothing on a first boot or when the wall clock moved back (`vessel_clock.py:186-188`), and a database failure at its start is logged and degrades (`startup/cognitive_services.py:673`); the replay then carries one run's ledger into the next (E2[`boot_unrecorded`]: 73 of 147).
+- **B7 Missing rows and clock steps** (Revision 3). A row S3a's buffer dropped (`crew_attention_shadow.py:71-73`) or a write that failed mid-run leaves the replay's ledger different from the online one for the rest of that run; rows ordered by `at` differ from the shadow's order if the wall clock stepped back. S3a's `stats()` counts `dropped` and `lost`; the route cannot see them.
