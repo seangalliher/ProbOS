@@ -375,7 +375,7 @@ describe('BF-1088: call speech while the agent turn is pending is held and sent 
     expect(submitTranscript.mock.calls[1][0]).toBe('two');
   });
 
-  // H11 (section 4): with a release time under 4 s, held text goes before the release.
+  // H11 (section 4): with a release time of 1 s, under 4 s, held text goes before the release.
   it('with_a_release_time_under_4_s_held_text_goes_before_the_release', async () => {
     armCall({ replyActive: pending45, silenceTimeoutMs: 1000, onHeldTranscript: onHeld });
     await submitFirstTurn();

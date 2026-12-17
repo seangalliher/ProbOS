@@ -188,7 +188,7 @@ export const REPLY_HOLD_MAX_MS = 180_000;
  *  start or refresh; an echo drop refreshes it). ``replyActive`` is false for
  *  a moment between a reply's arrival and its first audio, and between two crew replies (synthesis; BF-918
  *  aims at about 1.5 s to first audio), and a turn sent in that gap would cut the crew's spoken replies
- *  short. Never longer than the release time, so held speech goes before the mic is released. */
+ *  short. Capped at the release time: with a release time above 0, held speech goes before the release. */
 export const HELD_TURN_QUIET_MS = 4_000;
 
 function _owns(owner: ControllerOwner): boolean {
