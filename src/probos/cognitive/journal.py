@@ -228,6 +228,31 @@ CREATE INDEX IF NOT EXISTS idx_cycle_posts_thread ON cycle_posts(thread_id);
 """
 
 
+# AD-1393 S3a (#1973): the shadow attention policy's decision on each would-be cycle (net-new table). Ids, classes, a
+# decision, a reason and an estimated token cost only; no text of a post, a prompt or a reply.
+_SCHEMA_CREW_ATTENTION_SHADOW = """
+CREATE TABLE IF NOT EXISTS crew_attention_shadow (
+    at                 REAL NOT NULL,
+    seam               TEXT NOT NULL,
+    agent_id           TEXT NOT NULL,
+    cause              TEXT NOT NULL,
+    sub_kind           TEXT NOT NULL DEFAULT '',
+    intent_id          TEXT NOT NULL DEFAULT '',
+    thread_id          TEXT NOT NULL DEFAULT '',
+    trigger_post_id    TEXT NOT NULL DEFAULT '',
+    trigger_author_id  TEXT NOT NULL DEFAULT '',
+    duty_id            TEXT NOT NULL DEFAULT '',
+    decision           TEXT NOT NULL,
+    reason             TEXT NOT NULL,
+    cost_tokens        INTEGER NOT NULL DEFAULT 0,
+    params             TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_crew_attention_shadow_at ON crew_attention_shadow(at);
+CREATE INDEX IF NOT EXISTS idx_crew_attention_shadow_thread ON crew_attention_shadow(thread_id);
+"""
+
+
 class CognitiveJournal:
     """Append-only SQLite journal for LLM reasoning traces."""
 
@@ -298,6 +323,8 @@ class CognitiveJournal:
         await self._db.executescript(_SCHEMA_CYCLE_CAUSES)
         # AD-1393 S1b: which cycle made each Ward Room post (idempotent CREATE; a journal from before it gains the table).
         await self._db.executescript(_SCHEMA_CYCLE_POSTS)
+        # AD-1393 S3a: the shadow attention policy's decisions (idempotent CREATE; a journal from before it gains the table).
+        await self._db.executescript(_SCHEMA_CREW_ATTENTION_SHADOW)
         await self._db.commit()
 
     async def _migrate_ad700b(self) -> None:
@@ -449,6 +476,25 @@ class CognitiveJournal:
                 cursor = await self._db.execute(
                     "DELETE FROM cycle_causes WHERE rowid IN "
                     "(SELECT rowid FROM cycle_causes ORDER BY started_at ASC LIMIT ?)",
+                    (excess,),
+                )
+                deleted += cursor.rowcount
+
+        # AD-1393 S3a: the same retention and row cap for crew_attention_shadow, oldest first
+        if retention_days > 0:
+            cursor = await self._db.execute(
+                "DELETE FROM crew_attention_shadow WHERE at < ?", (cutoff,)
+            )
+            deleted += cursor.rowcount
+        if max_rows > 0:
+            cursor = await self._db.execute("SELECT COUNT(*) FROM crew_attention_shadow")
+            row = await cursor.fetchone()
+            total_shadow = row[0] if row else 0
+            if total_shadow > max_rows:
+                excess = total_shadow - max_rows
+                cursor = await self._db.execute(
+                    "DELETE FROM crew_attention_shadow WHERE rowid IN "
+                    "(SELECT rowid FROM crew_attention_shadow ORDER BY at ASC LIMIT ?)",
                     (excess,),
                 )
                 deleted += cursor.rowcount
@@ -617,6 +663,30 @@ class CognitiveJournal:
             await self._db.commit()
         except Exception:
             logger.debug("AD-1393 S1b: cycle post record failed", exc_info=True)
+
+    async def record_crew_attention_shadow(self, rows: list[dict[str, Any]]) -> int:
+        """AD-1393 S3a (#1973): append the shadow attention policy's buffered rows; returns how many were written.
+
+        Each row is a dict holding the table's 14 columns (``crew_attention_policy.shadow_row``). One ``executemany`` and
+        one commit. Returns 0 without a started journal or without rows, and 0 (logged at DEBUG) when the write raises an
+        Exception.
+        """
+        if not self._db or not rows:
+            return 0
+        try:
+            await self._db.executemany(
+                """INSERT INTO crew_attention_shadow
+                   (at, seam, agent_id, cause, sub_kind, intent_id, thread_id, trigger_post_id, trigger_author_id,
+                    duty_id, decision, reason, cost_tokens, params)
+                   VALUES (:at, :seam, :agent_id, :cause, :sub_kind, :intent_id, :thread_id, :trigger_post_id,
+                           :trigger_author_id, :duty_id, :decision, :reason, :cost_tokens, :params)""",
+                rows,
+            )
+            await self._db.commit()
+        except Exception:
+            logger.debug("AD-1393 S3a: crew attention shadow record failed", exc_info=True)
+            return 0
+        return len(rows)
 
     async def get_recent_chain_traces(
         self,

@@ -201,7 +201,9 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {   'AgentTierConfig': {   'crew_
     'CognitiveJournalConfig': {   'enabled': True,
                                   'retention_days': 14,
                                   'max_rows': 500000,
-                                  'prune_interval_seconds': 3600.0},
+                                  'prune_interval_seconds': 3600.0,
+                                  # AD-1393 S3a (#1973): added after the move.
+                                  'crew_attention_shadow': False},
     # BF-924 (#1654): enabled, profile_retention_days, alert_on_red and alert_on_yellow had no reader
     # and were removed after the move.
     'CounselorConfig': {   'trust_delta_threshold': 0.15,
