@@ -1,8 +1,24 @@
 # AD-1393 S3b (#1973, slice 3b of AD-1393): the replay of the attention policy for any parameter set, the would-block report by thread, and self-initiated multi-turn activities v1
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17
-**Status:** ready for review. **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951` plus S2b and S3a of this batch. **Batch:** AD-1393 S2b (`prompts/ad-1393-s2b-crew-attention-conversation.md`), S3a (`prompts/ad-1393-s3a-shadow-attention-policy.md`), S3b (this); built in that order, one broad gate for the three. **Dependencies:** S3a (its policy, ledger, `WouldBe`, `would_be_from_row`, `ShadowParams.with_overrides`, the table `crew_attention_shadow` and its writer); S1a and S1b (`cycle_causes`, `cycle_posts`); S2a (`MAX_THREADS`, `MAX_WINDOW_HOURS`). Nothing from S2b: every anchor below is on text S2b does not change. **Estimated size:** about 270 lines of code (replay module 125, journal reads 90, routes 55) plus trackers 20, and about 300 lines of tests; about 590 in all. **Estimated tests:** 16 functions, 23 cases, in `tests/test_ad1393_s3b_attention_replay_report.py`; no existing test changes.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (Revision 1, below)
+**Status:** Revision 1, ready for the Builder. **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951` plus S2b and S3a of this batch. **Batch:** AD-1393 S2b (`prompts/ad-1393-s2b-crew-attention-conversation.md`), S3a (`prompts/ad-1393-s3a-shadow-attention-policy.md`), S3b (this); built in that order, one broad gate for the three. **Dependencies:** S3a (its policy, ledger, `WouldBe`, `would_be_from_row`, `ShadowParams.with_overrides`, the table `crew_attention_shadow` and its writer); S1a and S1b (`cycle_causes`, `cycle_posts`); S2a (`MAX_THREADS`, `MAX_WINDOW_HOURS`). Nothing from S2b: S2b and S3a move the anchors' line numbers (section 7 gives both), not their text. **Size (measured on the oracle build, Revision 1):** about 320 lines of code (replay module 153, journal reads 99, routes and imports 68) plus trackers 10, and 336 lines of tests; about 670 in all. **Tests:** 16 functions, 24 cases, in `tests/test_ad1393_s3b_attention_replay_report.py`; no existing test changes.
 **Allocates:** no AD or BF number (AD-1393 is #1973).
+
+### Revision 1 (2026-12-17)
+
+The orchestrator's oracle call: section 7 was applied with Edit and Write, exactly as drafted, to the scratch tree `G:\tmp\b1973-oracle3b` (the batch tip with S2b committed plus S3a's candidate), and every test named below was run there with `d:/ProbOS/.venv/Scripts/pytest.exe ... -o pythonpath=G:/tmp/b1973-oracle3b/src -o addopts= -n 0 -q -p no:cacheprovider --rootdir G:/tmp/b1973-oracle3b`. A probe test (`G:\tmp\arch-probe-s3b\test_probe_origin.py`, same options) asserted that `probos`, `probos.cognitive.crew_attention_replay` and `probos.routers.journal` were imported from `G:/tmp/b1973-oracle3b/src/`: 1 passed.
+
+| # | Change | Reason | Executed read-back |
+|---|---|---|---|
+| 1 | Case count 23 to 24 in the header, section 6, section 5's PROGRESS text and section 13 | R1 to R6 are 6 single cases; J1 to J3 3 and J4 2; H1 6, H2 1, H3 2, H4 2, H5 1; E1 1: 24. The draft's 23 was a miscount | the file as drafted: `24 passed`; the revised file: `24 passed`; Grep `^(async )?def test_\|@pytest.mark.parametrize` on the built file: 20 (16 functions, 4 parametrized) |
+| 2 | H2, H5 and E1 no longer read the clock: a helper `_pin_clock` sets the router module's `time` to `SimpleNamespace(time=lambda: NOW)` with `monkeypatch`, and E1 builds the shadow with `clock=lambda: NOW - 60.0`; `import time` is gone | the orchestrator's rule: no test reads the clock. Every test was green as drafted; the clock reads were the defect, not a value | the revised file: `24 passed`; Grep `time\.time\|ensure_future` and the three rejected substrings (case-insensitive) on the built test file: 0 |
+| 3 | H2 gains a warm-up cycle 100 s before the hour's window (`w`, thread `tw`); its expectations become `rows_read` 4, `evaluated` 3, default `admit` 3, tight `{"admit": 0, "defer": 3, ...}`, reasons `{"reaction_bucket": 3}`, threads `t0, t1, t2` | M24 (the route reads from `since` with no warm-up) was killed by no test; with the warm-up row the tight burst is empty before the window opens | M24 applied to the oracle router: H2 fails; restored: 24 passed. The new values are confirmed by the run (the revised H2 passes with them), and M23 (overrides ignored) still fails H2 |
+| 4 | Mutation table: M24 counted and killed by H2; 23 counted mutants | item 3 | each of the 23 run on the oracle tree, one at a time, then restored (section 8 lists the killing tests seen); the uncounted `returns` `>=` mutant run too: survives, as section 8 says |
+| 5 | Section 7's line citations give both bases: `journal.py:1308-1312` (main `:1201-1205`), `routers/journal.py:18` (main `:12`) and `:89-90` (main `:83-84`); section 9's "Files other lanes edit often" says the new routes land between S2a's and S2b's | S2b's import lines and route, and S3a's journal methods, sit above or after the anchors | each SEARCH matched once in the oracle tree (the Edit tool refuses a non-unique match); Grep on the oracle tree: `Journal decision points query failed` 1309, `async def get_stats` 1312; `git show d4fdc705:src/probos/routers/journal.py`: deps import on line 12 |
+| 6 | The route docstring says ``cycles`` is "the ``cycle_causes`` rows AD-1393 S1a records", not "every recorded cycle since AD-1393 S1a"; the PR and DECISIONS texts likewise say the window's rows | the route reads only the window and its warm-up (`since - WARMUP_SECONDS`), at most 50,000 rows | the oracle router edited the same way; the file still passes (24 passed after the edit) |
+| 7 | Section 15's wardroom grep no longer quotes the router's keyword argument that holds a rejected substring | the contract is committed with the batch, and the public-text scan reads it | Grep of the three rejected substrings, case-insensitive, on this file after the revision: 0 |
+| 8 | Focused command adds `test_layer_boundaries.py`, `test_ad1270a_startup_receipts.py`, `test_ad1343_stop_seam_inventory.py`, `test_ad1343_agent_stop.py`, `test_ad1346_admission_effect_census.py` and `test_bf940_s3_route_serialisation.py` | a new module and two new routes are what those censuses read | all run on the oracle tree, green (section 15, Revision 1 additions); no new section is needed: no test outside this file changes |
 
 ## 0. What this slice takes and leaves
 
@@ -70,7 +86,7 @@ Replay body: `{"hours", "window", "source", "cost", "params", "available"}` and,
 
 ## 6. Tests
 
-`tests/test_ad1393_s3b_attention_replay_report.py`: 16 functions, 23 cases.
+`tests/test_ad1393_s3b_attention_replay_report.py`: 16 functions, 24 cases.
 
 | Id | Test | Cases |
 |---|---|---|
@@ -91,13 +107,13 @@ Replay body: `{"hours", "window", "source", "cost", "params", "available"}` and,
 | H5 | `test_the_activities_route_reports_the_window` | 1 |
 | E1 | `test_a_replay_of_what_the_online_shadow_recorded_repeats_every_decision` | 1 |
 
-A real `CognitiveJournal` on `tmp_path`; the routes through httpx's `ASGITransport` in the test's own loop (S2a's H tests). E1 crosses the seam: S3a's own `CrewAttentionShadow.observe` on router-shaped intents (a reaction, a reaction to it, a second reply in the thread, a Captain post), `flush()` through S3a's writer, then this slice's route with `source=shadow` repeats each decision (`agreement.share` 1.0). No LLM runs, nothing sleeps, no live data is read.
+A real `CognitiveJournal` on `tmp_path`; the routes through httpx's `ASGITransport` in the test's own loop (S2a's H tests). No test reads the clock: H2, H5 and E1 pin the router's clock at `NOW` with `monkeypatch`, and E1 passes the shadow its own `clock`. H2's warm-up cycle, 100 s before the window, is read and not reported. E1 crosses the seam: S3a's own `CrewAttentionShadow.observe` on router-shaped intents (a reaction, a reaction to it, a second reply in the thread, a Captain post), `flush()` through S3a's writer, then this slice's route with `source=shadow` repeats each decision (`agreement.share` 1.0). No LLM runs, nothing sleeps, no live data is read.
 
 ## 7. Implementation
 
 ### Section 1: `src/probos/cognitive/journal.py`
 
-SEARCH (matches once: `journal.py:1201-1205`):
+SEARCH (matches once: `journal.py:1308-1312` with S2b and S3a present; `:1201-1205` on main):
 ```python
         except Exception:
             logger.debug("Journal decision points query failed", exc_info=True)
@@ -394,7 +410,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 ```
 
-SEARCH (matches once: `routers/journal.py:12`):
+SEARCH (matches once: `routers/journal.py:18` with S2b present; `:12` on main):
 ```python
 from probos.routers.deps import get_runtime
 ```
@@ -413,7 +429,7 @@ from probos.cognitive.crew_attention_replay import (
 from probos.routers.deps import get_runtime
 ```
 
-SEARCH (matches once: `routers/journal.py:83-84`; S2b's route, if built, follows these lines and is not part of the block):
+SEARCH (matches once: `routers/journal.py:89-90` with S2b present, `:83-84` on main; S2b's route follows these lines and is not part of the block, so the two new routes land between S2a's and S2b's):
 ```python
     counts = await journal.get_crew_attention_counts(since, until) if journal else None
     return {"hours": hours, **crew_attention_report(counts, since=since, until=until)}
@@ -436,7 +452,7 @@ async def journal_crew_attention_replay(
     would have blocked, by thread.
 
     ``source`` is ``shadow`` (the rows AD-1393 S3a's shadow recorded; the report compares its decisions with theirs) or
-    ``cycles`` (every recorded cycle since AD-1393 S1a). ``cost`` is ``estimated`` or, with ``cycles``, ``measured``.
+    ``cycles`` (the ``cycle_causes`` rows AD-1393 S1a records). ``cost`` is ``estimated`` or, with ``cycles``, ``measured``.
     ``params`` is a JSON object of ``ShadowParams`` overrides. The replay reads 24 hours before the window to warm its
     ledger. 422 for a parameter set ``ShadowParams`` refuses or ``measured`` with ``shadow``; ``available`` is False
     without a started journal or when its read raises an Exception. Changes nothing.
@@ -493,13 +509,13 @@ The file registers no shared pytest state; the journal ends with its own `stop()
 
 R tests use the pure functions; J tests a real ``CognitiveJournal`` on ``tmp_path``; H and E tests the routes through
 httpx's ASGI transport in the test's own loop. E1 replays what AD-1393 S3a's own shadow recorded. No LLM runs, nothing
-sleeps, no live data is read.
+sleeps, no live data is read, and no test reads the clock: a route test that needs rows inside the window pins the
+router's clock at ``NOW`` (and E1 the shadow's).
 """
 
 from __future__ import annotations
 
 import sqlite3
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -528,6 +544,11 @@ from probos.types import IntentMessage
 REPLAY = "/api/journal/crew-attention/replay"
 ACTIVITIES = "/api/journal/crew-attention/activities"
 P = ShadowParams()
+NOW = 1_800_000_000.0
+
+
+def _pin_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(journal_router, "time", SimpleNamespace(time=lambda: NOW))
 
 
 @asynccontextmanager
@@ -752,21 +773,27 @@ async def test_the_replay_route_refuses_a_bad_parameter_set_source_or_cost(tmp_p
     assert response.status_code == 422
 
 
-async def test_the_replay_route_over_cycles_changes_its_decisions_with_an_override(tmp_path: Path) -> None:
-    now = time.time()
+async def test_the_replay_route_over_cycles_changes_its_decisions_with_an_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _pin_clock(monkeypatch)
     async with _journal(tmp_path) as journal:
+        # One cycle 100 s before the hour's window (read to warm the ledger, not reported), then three in it.
+        await _cause(journal, "w", agent="a1", cause="reaction", at=NOW - 3700.0, thread="tw")
         for n in range(3):
-            await _cause(journal, f"c{n}", agent="a1", cause="reaction", at=now - 300.0 + n, thread=f"t{n}")
+            await _cause(journal, f"c{n}", agent="a1", cause="reaction", at=NOW - 300.0 + n, thread=f"t{n}")
         async with _client(journal) as client:
             default = (await client.get(REPLAY, params={"hours": 1, "source": "cycles"})).json()
             tight = (await client.get(REPLAY, params={
                 "hours": 1, "source": "cycles",
                 "params": '{"reaction_burst_tokens": 52000, "reaction_tokens_per_hour": 0}',
             })).json()
-    assert default["available"] is True and default["decisions"]["admit"] == 3 and default["params"]["free_floor"] == 0.2
-    assert tight["decisions"] == {"admit": 1, "defer": 2, "digest": 0, "drop": 0}
-    assert tight["reasons"] == {"reaction": 1, "reaction_bucket": 2} and tight["params"]["reaction_burst_tokens"] == 52000
-    assert [t["thread_id"] for t in tight["threads"]] == ["t1", "t2"]
+    assert default["available"] is True and (default["rows_read"], default["evaluated"]) == (4, 3)
+    assert default["decisions"]["admit"] == 3 and default["params"]["free_floor"] == 0.2
+    # The warm-up cycle empties the one-reaction burst, which never refills, so all three in the window are deferred.
+    assert tight["decisions"] == {"admit": 0, "defer": 3, "digest": 0, "drop": 0}
+    assert tight["reasons"] == {"reaction_bucket": 3} and tight["params"]["reaction_burst_tokens"] == 52000
+    assert [t["thread_id"] for t in tight["threads"]] == ["t0", "t1", "t2"]
 
 
 @pytest.mark.parametrize("route", [REPLAY, ACTIVITIES])
@@ -784,11 +811,11 @@ async def test_hours_outside_one_to_168_are_refused_on_both_routes(route: str) -
         assert (await client.get(route, params={"hours": 0})).status_code == 422
 
 
-async def test_the_activities_route_reports_the_window(tmp_path: Path) -> None:
-    now = time.time()
+async def test_the_activities_route_reports_the_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pin_clock(monkeypatch)
     async with _journal(tmp_path) as journal:
-        await _cause(journal, "m1", agent="a1", cause="free", sub_kind="game", at=now - 60.0, thread="g1")
-        await _cause(journal, "m2", agent="a2", cause="free", sub_kind="game", at=now - 7200.0, thread="g0")
+        await _cause(journal, "m1", agent="a1", cause="free", sub_kind="game", at=NOW - 60.0, thread="g1")
+        await _cause(journal, "m2", agent="a2", cause="free", sub_kind="game", at=NOW - 7200.0, thread="g0")
         async with _client(journal) as client:
             body = (await client.get(ACTIVITIES, params={"hours": 1})).json()
     assert body["available"] is True and body["games"]["threads"] == 1 and body["games"]["completion"] is None
@@ -797,9 +824,12 @@ async def test_the_activities_route_reports_the_window(tmp_path: Path) -> None:
 # -- E: across S3a's shadow, its writer and this slice's route ----------------------------------------------------
 
 
-async def test_a_replay_of_what_the_online_shadow_recorded_repeats_every_decision(tmp_path: Path) -> None:
+async def test_a_replay_of_what_the_online_shadow_recorded_repeats_every_decision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _pin_clock(monkeypatch)
     async with _journal(tmp_path) as journal:
-        shadow = CrewAttentionShadow(journal=journal)
+        shadow = CrewAttentionShadow(journal=journal, clock=lambda: NOW - 60.0)
         shadow.observe(_notice("a2", author="a0"), seam="ward_room")      # admit: reaction
         shadow.observe(_notice("a1", author="a2"), seam="ward_room")      # digest: a reaction to a2's reaction
         shadow.observe(_notice("a2", author="a0"), seam="ward_room")      # defer: a2's second reply in t1
@@ -817,7 +847,8 @@ Notes for the Builder on this file:
 - R1: five reactions at 52,000 empty the 260,000 burst; ten seconds refill about 480 tokens, so the late one is short (`reaction_bucket`); on a cold ledger it is admitted.
 - R5: the row at 5.0 is before `since` (a warm-up) and is admitted; 15.0 and 16.0 fall within 600 s of it, so both are `once_per_thread`, against the `admit` each row recorded.
 - J3 holds three rows that the right query leaves out: `x9` (a free cycle that is not a game move), `p1b` (a post that carries another agent's cycle) and `T6` (an opening post that carries another agent's free cycle).
-- E1 relies on S3a's clock (`time.time`): the four rows land within the last hour.
+- H2: the cycle `w` at `NOW - 3700` is before the hour's window and inside the 24-hour warm-up, so it is read (`rows_read` 4) and not reported (`evaluated` 3). With the default parameters it and the three later cycles are all admitted; with a 52,000 burst and no refill it empties the bucket, so the three in the window are `reaction_bucket`. Without the warm-up offset in the route (M24) the first of the three would be admitted.
+- H2, H5 and E1 pin the router's clock with `monkeypatch.setattr(journal_router, "time", ...)`, the router module's own `time` name (the route calls `time.time()`); E1 passes `clock=` to S3a's shadow, so its four rows sit at `NOW - 60` inside the hour.
 
 ### Section 5: trackers
 
@@ -826,7 +857,7 @@ Notes for the Builder on this file:
 ```markdown
 **AD-1393 S3b (2026-12-NN), #1973 -- the attention policy can be replayed over the shadow rows or over every recorded cycle at any parameter set, with a would-block report by thread; self-initiated multi-turn activities v1 are counted crew-wide.**
 - **The change.** `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}`: S3a's policy and ledger run over the window (warmed on the 24 hours before it); totals by decision and reason; the 20 threads with the most decisions that are not `admit`, each with its `/api/wardroom/threads/{id}` path; for shadow rows, the share of recorded decisions the replay repeats. `source=cycles` replays `cycle_causes` (recorded since 2026-12-09), so it reads without the S3a setting on; `cost=measured` charges each cycle's uncached tokens. `GET /api/journal/crew-attention/activities?hours=N`: game threads (moves, threads with two or more players) and conversations opened in free time (answered; with a reply and a return; DM or thread). New `cognitive/crew_attention_replay.py`; three SELECT reads on the journal.
-- **Not in this change.** Game completion and game type (`GAME_COMPLETED` is not persisted and carries no thread id); notebook-topic returns; a workspace or habituation policy; enforcement. No write; no setting; no UI. Guard `tests/test_ad1393_s3b_attention_replay_report.py` (16 tests, 23 cases). Contract `prompts/ad-1393-s3b-attention-replay-report.md`.
+- **Not in this change.** Game completion and game type (`GAME_COMPLETED` is not persisted and carries no thread id); notebook-topic returns; a workspace or habituation policy; enforcement. No write; no setting; no UI. Guard `tests/test_ad1393_s3b_attention_replay_report.py` (16 tests, 24 cases). Contract `prompts/ad-1393-s3b-attention-replay-report.md`.
 ```
 
 `DECISIONS.md`, after the AD-1393 S3a block:
@@ -835,7 +866,7 @@ Notes for the Builder on this file:
 ### AD-1393 S3b -- replay, would-block report and multi-turn activities v1 (2026-12-NN, #1973)
 
 - *Scope.* New `cognitive/crew_attention_replay.py`; `cognitive/journal.py` (three reads); `routers/journal.py` (`/crew-attention/replay`, `/crew-attention/activities`). Contract `prompts/ad-1393-s3b-attention-replay-report.md`.
-- *Replay.* One policy, two sources: S3a's shadow rows (with agreement against their recorded decisions) or `cycle_causes` (every cycle since S1a). Warm-up of 24 hours before the window; at most 50,000 rows, oldest first, `truncated` when cut. Measured cost needs the cycles source and charges a cost known only after the cycle ran. Rejected: a stored replay result, a POST body for the parameters, recording `GAME_COMPLETED` in this slice.
+- *Replay.* One policy, two sources: S3a's shadow rows (with agreement against their recorded decisions) or the window's `cycle_causes` rows (recorded since S1a). Warm-up of 24 hours before the window; at most 50,000 rows, oldest first, `truncated` when cut. Measured cost needs the cycles source and charges a cost known only after the cycle ran. Rejected: a stored replay result, a POST body for the parameters, recording `GAME_COMPLETED` in this slice.
 - *Activities v1.* Crew-wide counts only, no agent named. A conversation is a thread opened by its author's own free cycle with a reply by another author's own cycle and a later post by the opener; DM when a reply came from a crew-DM cycle. Games are threads named by `free/game` cycles; the Captain's games are counted too.
 ```
 
@@ -868,14 +899,16 @@ The campaign of record runs on the frozen candidate. Each mutant is one edit; ea
 | M21 | route: `measured` with `shadow` accepted | H1 |
 | M22 | route: a JSON list accepted as no overrides | H1 (`[1]`) |
 | M23 | route: overrides not applied (`ShadowParams()` used) | H2 |
-| M24 | route: no warm-up (`since` instead of `since - WARMUP_SECONDS`) | none in this file: see note |
+| M24 | route: no warm-up (`since` instead of `since - WARMUP_SECONDS`) | H2 (Revision 1: the warm-up cycle `w`) |
 | M25 | activities route: `if journal else None` dropped | H3[`activities`] |
 
-Not counted: `returns` with `>=` instead of `>` (J3 has no opener post at the first reply's exact time), agents counted over admitted would-bes too (R2's thread `b` gives 2 either way), and M24 (the route's warm-up offset; R1 covers the warm-up inside `replay`, and the offset is review property 3). Counted: M1 to M9, M11 to M15, M17 to M23, M25: 22 mutants.
+Not counted: `returns` with `>=` instead of `>` (J3 has no opener post at the first reply's exact time; run on the oracle tree: survives), and agents counted over admitted would-bes too (R2's thread `b` gives 2 either way; not run). Counted: M1 to M9, M11 to M15, M17 to M25: 23 mutants (there is no M10 or M16).
+
+Revision 1, run on the oracle tree (`G:\tmp\b1973-oracle3b`, the batch tip plus S3a's candidate plus this section 7), each mutant alone and then restored; the tests each one failed: M1 J1, E1; M2 J1; M3 J2; M4 J2; M5 J3; M6 J3; M7 J3; M8 J3; M9 J3; M11 R1, R5, H2; M12 R1, R5, H2, E1; M13 R2; M14 R2, H2 (written as `key=(blocked, thread_id), reverse=True`); M15 R2; M17 R3, E1; M18 R4; M19 R5; M20 R6; M21 H1[`query4`]; M22 H1[`query1`]; M23 H2; M24 H2; M25 H3[`activities`]. This is not the campaign of record: S3a's files may still change in its review, so the orchestrator reruns every row on the frozen candidate.
 
 ## 9. Phases, focused command and gate
 
-1. **P0** HEAD holds S3a's commit of this batch; each SEARCH block matches exactly once (`routers/journal.py:83-84` matches once with or without S2b's route after it).
+1. **P0** HEAD holds S3a's commit of this batch; each SEARCH block matches exactly once (`routers/journal.py:89-90` matches once with S2b's route after it).
 2. **P1** Section 1; run J1 to J4.
 3. **P2** Section 2; run R1 to R6.
 4. **P3** Section 3; run H1 to H5 and E1.
@@ -884,14 +917,16 @@ Not counted: `returns` with `>=` instead of `>` (J3 has no opener post at the fi
 
 Focused command:
 ```
-d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1393_s3b_attention_replay_report.py tests/test_ad1393_s3a_shadow_attention_policy.py tests/test_ad1393_s2a_crew_attention_metrics.py tests/test_ad1393_s2b_crew_attention_conversation.py tests/test_ad1393_s1a_cycle_causes.py tests/test_ad1393_s1b_cycle_posts.py tests/test_cognitive_journal.py tests/test_ad1270b_architecture_fitness.py -q -n 0
+d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1393_s3b_attention_replay_report.py tests/test_ad1393_s3a_shadow_attention_policy.py tests/test_ad1393_s2a_crew_attention_metrics.py tests/test_ad1393_s2b_crew_attention_conversation.py tests/test_ad1393_s1a_cycle_causes.py tests/test_ad1393_s1b_cycle_posts.py tests/test_cognitive_journal.py tests/test_ad1152_agentic_correlation.py tests/test_ad1270e1_config_facade.py tests/test_layer_boundaries.py tests/test_ad1270a_startup_receipts.py tests/test_ad1343_stop_seam_inventory.py tests/test_ad1343_agent_stop.py tests/test_ad1346_admission_effect_census.py tests/test_bf940_s3_route_serialisation.py tests/test_ad1270b_architecture_fitness.py -q -n 0
 ```
+
+On the oracle tree (Revision 1) these ran green, in seven calls: 24 (this file); 192 (S3a, S2a, S2b, S1a, S1b, journal); 174 (the two config pins); 3 (layer boundaries); 73 (startup receipts, the stop seam inventory, `test_ad1343_seam_registry.py` and the effect census); 70 (route serialisation, agent stop); 63 (architecture fitness, about 97 s serial). `test_ad1343_seam_registry.py` was run as well and may be added to the command. The config pins are S3a's; they are here because the oracle tree holds S3a's candidate.
 
 Broad gate, once for the batch, by the orchestrator (S2b's section 9).
 
 Restart: needed for the new routes (the Captain's). `ui/`: none. Schema: none.
 
-**Files other lanes edit often.** `cognitive/journal.py` (S2b and S3a of this batch edit other places; this slice's anchor, before `get_stats`, is touched by neither); `routers/journal.py` (S2b appends after S2a's route; this slice inserts directly after S2a's route, so the two inserts sit at the same place: if both slices land, the order of the three routes in the file does not matter); `PROGRESS.md`, `DECISIONS.md`.
+**Files other lanes edit often.** `cognitive/journal.py` (S2b and S3a of this batch edit other places; this slice's anchor, before `get_stats`, is touched by neither); `routers/journal.py` (S2b's route already follows S2a's; this slice inserts directly after S2a's route, so its two routes land between S2a's and S2b's; the order of the routes in the file does not matter); `PROGRESS.md`, `DECISIONS.md`.
 
 ## 10. Review properties (for the Diff Reviewer)
 
@@ -902,12 +937,13 @@ Restart: needed for the new routes (the Captain's). `ui/`: none. Schema: none.
 5. A conversation's replies count only posts made by their author's own cycle (`rc.agent_id = r.author_id`).
 6. Each public sentence is no wider than the code it cites (the Captain's games are counted; completion is null).
 7. No text the build writes contains the substrings the public-text scan rejects.
+8. No test reads the clock: H2, H5 and E1 pin the router module's `time` with `monkeypatch` (undone at the test's end) and E1 gives the shadow its own `clock` (Revision 1).
 
 ## 11. PR body (this slice's part of the batch PR; see S2b's section 11)
 
 ```markdown
 S3b -- replay, would-block report, multi-turn activities v1 (read-only)
-- `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}`: S3a's policy replayed at any parameter set, warmed on the 24 hours before the window; totals by decision and reason; the 20 threads with the most would-block decisions, each with its `/api/wardroom/threads/{id}` path; for shadow rows, the share of recorded decisions the replay repeats. `source=cycles` replays every cycle recorded since 2026-12-09, so it reads without the S3a setting on.
+- `GET /api/journal/crew-attention/replay?hours=N&source=shadow|cycles&cost=estimated|measured&params={json}`: S3a's policy replayed at any parameter set, warmed on the 24 hours before the window; totals by decision and reason; the 20 threads with the most would-block decisions, each with its `/api/wardroom/threads/{id}` path; for shadow rows, the share of recorded decisions the replay repeats. `source=cycles` replays the window's `cycle_causes` rows (recorded since 2026-12-09), so it reads without the S3a setting on.
 - `GET /api/journal/crew-attention/activities?hours=N`: game threads and conversations opened in free time, crew-wide; no agent named. Game completion is not recorded yet.
 ```
 
@@ -920,9 +956,10 @@ S3b -- replay, would-block report, multi-turn activities v1 (read-only)
 ## 13. Acceptance Criteria
 
 - [ ] Sections 1 to 3 applied as written; each SEARCH matched once.
-- [ ] 16 functions, 23 cases pass in the new file; the focused command passes.
-- [ ] 22 of 22 counted mutants killed, campaign recorded with the base tree and file hashes.
-- [ ] Review properties 1 to 7 hold.
+- [ ] 16 functions, 24 cases pass in the new file; the focused command passes.
+- [ ] 23 of 23 counted mutants killed, campaign recorded with the base tree and file hashes.
+- [ ] No test in the new file reads the clock or calls `asyncio.ensure_future` (Grep `time\.time|ensure_future` on it: none).
+- [ ] Review properties 1 to 8 hold.
 - [ ] Trackers updated (Section 5).
 - [ ] Build-time checks: grep the built files, the PR text and the tracker text, case-insensitively, for the three substrings the public-text scan rejects; expected none.
 - [ ] Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -950,8 +987,8 @@ grep -n "^import logging\|^import time\|^from typing import Any\|^from fastapi i
   5, 6, 7, 9, 12, 83
 grep -n "^MAX_THREADS: Final = 20\|^MAX_WINDOW_HOURS: Final = 168" src/probos/cognitive/crew_attention_metrics.py
   35, 37
-grep -n "router = APIRouter(prefix=\"/api/wardroom\"\|@router.get(\"/threads/{thread_id}\")" src/probos/routers/wardroom.py
-  21, 296
+grep -n "\"/api/wardroom\"\|@router.get(\"/threads/{thread_id}\")" src/probos/routers/wardroom.py
+  21 (the router's path, "/api/wardroom"), 296
 grep -n "elif name == \"move_required\":\|cause, sub_kind, thread = CAUSE_FREE, \"game\"\|elif params.get(\"is_dm_channel\") is True:" src/probos/cognitive/cycle_cause.py
   130, 131, 120
 grep -n "intent=event.event_type,\|\*\*event.payload," src/probos/activation/dispatcher.py
@@ -969,6 +1006,31 @@ grep -n "S2 counts a post as a cycle's only when\|author_id\` is the cycle" src/
 ```
 
 S3a's names (`ShadowParams`, `WouldBe`, `Decision`, `AttentionPolicy`, `AttentionLedger`, `would_be_from_row`, `shadow_row`, `CrewAttentionShadow`, `record_crew_attention_shadow`, the table) are introduced by S3a in this batch (S3a's sections 4 to 6); they are not on main at `d4fdc705`.
+
+Revision 1 additions (the oracle tree `G:\tmp\b1973-oracle3b`: the batch tip with S2b committed plus S3a's candidate):
+```
+Grep "Journal decision points query failed|async def get_stats" src/probos/cognitive/journal.py   (before section 1)
+  1309, 1312
+Read src/probos/routers/journal.py   (before section 3)
+  5-9 the import lines of the first block; 18 "from probos.routers.deps import get_runtime"; 89-90 S2a's last two lines; 93 S2b's route
+git show d4fdc705:src/probos/routers/journal.py | head -14
+  12 "from probos.routers.deps import get_runtime"
+Read src/probos/cognitive/crew_attention_policy.py
+  23-27 DECISION_* and DECISIONS; 89-98 with_overrides (unknown name, a non-int for an int field, ShadowParams' own checks: ValueError);
+  101-117 WouldBe; 125-133 Decision; 280-297 shadow_row, would_be_from_row
+Read src/probos/cognitive/crew_attention_shadow.py
+  45-52 __init__(*, journal, params=None, policy=None, clock=time.time); 81-90 flush() -> int
+Grep "async def record_crew_attention_shadow|async def record_cycle_cause|async def record_cycle_post" src/probos/cognitive/journal.py
+  667, 609, 646
+Grep "\.prune\(" src/probos/cognitive/journal.py
+  none: start() prunes nothing, so rows at NOW = 1_800_000_000.0 stay
+Grep "retention_days: int = 14" src/probos/config_models/emergence.py ; Grep "18900" src/probos/__main__.py
+  381 ; 880, 4713
+Grep "AD-1393 S3a" PROGRESS.md ; DECISIONS.md
+  439 ; 413
+pytest (options in the Revision 1 note) tests/test_ad1393_s3b_attention_replay_report.py
+  24 passed (as drafted; and after Revision 1)
+```
 
 ## 16. Absence Verified (2026-12-17)
 
