@@ -41,7 +41,11 @@ MAX_LINES = 500
 # the lookup grounding wiring takes it to 507 (the trigger is more than 500); the architecture checker requires the
 # row and its pin to follow in the same commit. The pin before BF-1020 S2 was
 # 200a0198ed357a207c5ad3161cb6b67f01d760a464c1886110cb6e84aec0c7e9.
-ARCHITECTURE_BASELINE_SHA256 = "a315e2f411ea4f03b978bb1d651292df2e945db9fbb498616cec9a0891ee69ef"
+# AD-1433 (#1991) deleted the EventType srp-size row: its members moved into per-domain declaration classes under
+# probos.event_registry, the largest about 135 lines, and EventType is composed in events.py; the architecture
+# checker requires the row and its pin to follow in the same commit. The pin before AD-1433 was
+# a315e2f411ea4f03b978bb1d651292df2e945db9fbb498616cec9a0891ee69ef.
+ARCHITECTURE_BASELINE_SHA256 = "fa27f3e1f0458da07b5d1c8b0ace8c3a9a2f67355fe2b1115bf92fba36746d77"
 
 TARGETS = [
     ("swe_harness/agentic_loop.py", "AgenticLoop", 13),

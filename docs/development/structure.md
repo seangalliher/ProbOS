@@ -28,7 +28,7 @@ ProbOS/
 | `config.py`, `config_models/` | Pydantic configuration models |
 | `types.py` | Core dataclasses (`IntentMessage`, `IntentResult`, `TaskDAG`, `IntentDescriptor`, …) |
 | `api.py`, `routers/` | FastAPI application and its 67 router modules |
-| `events.py`, `ws_event_stream.py` | Typed event registry and the HXI `/ws/events` stream |
+| `events.py`, `event_registry/`, `ws_event_stream.py` | Typed event registry (`EventType`, composed in `events.py` from the per-domain member declarations in `event_registry/`) and the HXI `/ws/events` stream |
 | `proactive.py` | Proactive cognitive loop — periodic idle-think for crew agents |
 | `workforce.py`, `work_item_steps.py` | Workforce scheduling engine — work items, assignment and durable steps |
 | `identity.py`, `identity_keys.py`, `identity_key_binding.py` | DIDs, birth certificates, the identity ledger, Ed25519 keys |
