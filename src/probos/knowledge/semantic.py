@@ -237,9 +237,28 @@ class SemanticKnowledgeLayer:
                 logger.debug("AD-584: Collection migration check failed for '%s'", collection_name, exc_info=True)
 
     async def stop(self) -> None:
-        """Clean up ChromaDB client."""
-        self._collections.clear()
+        """Release the ChromaDB client (BF-1087, #2173).
+
+        The layer drops its client reference and its collections first, then calls the client's ``close()``, so no
+        method of this layer can reach a collection of a closed client and a failed ``close()`` leaves no stale client
+        behind. ``close()`` gives back chromadb's shared system for this path when this was its last client; dropping
+        the reference alone does not (an open client holds four C-runtime stdio streams, and a garbage collection does
+        not free them). Idempotent: a second call, or a call before ``start()``, has no client to close. A ``close()``
+        that raises is logged as a warning and shutdown continues (BF-662's rule for the procedure store's client).
+        """
+        client = self._client
         self._client = None
+        self._collections.clear()
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                logger.warning(
+                    "BF-1087: failed to close the semantic knowledge layer's Chroma client at %s; "
+                    "its references are cleared and shutdown continues",
+                    self._db_path,
+                    exc_info=True,
+                )
 
     # ------------------------------------------------------------------
     # Indexing methods — one per knowledge type
