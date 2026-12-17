@@ -3143,6 +3143,12 @@ class ProbOSRuntime:
             )
         self._activation_tracker = cog.activation_tracker  # AD-567d
         self._social_verification = cog.social_verification  # AD-567f
+        # AD-1426 (#2074): the belief-revision shadow ledger. belief_revision.enabled off (the default) builds
+        # nothing and creates no file; finalize_startup hands this value to the proactive loop.
+        from probos.cognitive.belief_shadow import build_belief_shadow
+        self.belief_shadow = await build_belief_shadow(
+            self.config.belief_revision, data_dir=self._data_dir, records_store=self._records_store,
+        )
         self._orientation_service = cog.orientation_service  # AD-567g
         self._oracle_service = cog.oracle_service  # AD-462e
         self.oracle = cog.oracle_service  # AD-686 (public alias; same instance)

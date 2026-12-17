@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1912
-  field_definitions: 1913
+  canonical_dump_leaves: 1914
+  field_definitions: 1916
   incidental: 13
-  own_models: 232
-  owned: 301
-  public_names: 314
-canonical_dump_sha256: 5f0fea951f2fc4cf8705d1428066bd2abeb8168a26fe5dc42d05756f20d0c74d
+  own_models: 233
+  owned: 302
+  public_names: 315
+canonical_dump_sha256: 0ecb2a58fd1722dc9b58ce996992b7cf53c5df18499bd25b9c489824459bfdad
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -163,6 +163,7 @@ names:
   BaseModel: {kind: model, removable_in: e3, tier: incidental}
   BaselineVRMManifest: {kind: model, tier: owned}
   BehavioralMetricsConfig: {kind: model, tier: owned}
+  BeliefRevisionConfig: {kind: model, tier: owned}
   BillConfig: {kind: model, tier: owned}
   BootCampConfig: {kind: model, tier: owned}
   BridgeAlertConfig: {kind: model, tier: owned}
@@ -818,6 +819,15 @@ models:
     - {default: '2', name: convergence_min_agreeing}
     - {default: '3', name: anchor_independence_min_episodes}
     - {default: '100', name: max_snapshots}
+  BeliefRevisionConfig:
+    qualname: BeliefRevisionConfig
+    bases:
+    - BaseModel
+    - object
+    schema_sha256: 3299d9497caa9069ee1bee1473e4950ff7c5dbf2892510c1d747c9b7dc2419e3
+    fields:
+    - {default: 'False', name: enabled}
+    - {default: '90', name: shadow_retention_days}
   BillConfig:
     qualname: BillConfig
     bases:
@@ -3475,7 +3485,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: f1908fcf6adf80e41f58238178da4b594d503e825d7a109b75aa77b582ac5846
+    schema_sha256: dda6dfa2b48a50f91cf767e2812d59911a74acf7f91d890eefa909fed864af71
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
@@ -3506,6 +3516,7 @@ models:
     - {default: TelemetryConfig(...), name: telemetry}
     - {default: PostBudgetTelemetryConfig(...), name: post_budget_telemetry}
     - {default: ConfidenceConfig(...), name: confidence}
+    - {default: BeliefRevisionConfig(...), name: belief_revision}
     - {default: LintConfig(...), name: lint}
     - {default: QualityTriggerConfig(...), name: quality_trigger}
     - {default: QualityRouterConfig(...), name: quality_router}

@@ -945,6 +945,18 @@ class RecordsStore:
             return self._confidence_tracker.contradict(entry_path)
         return None
 
+    def preview_confidence_change(self, entry_path: str, *, contradict: bool) -> tuple[float, float, bool] | None:
+        """AD-1426: what ``contradict_entry`` (``contradict=True``) or ``confirm_entry`` would do. Changes nothing.
+
+        Returns ``(current confidence, confidence after one call, whether that is below the auto-supersede
+        threshold)``, or None when no confidence tracker is bound, the case in which both hooks return None.
+        """
+        tracker = self._confidence_tracker
+        if tracker is None:
+            return None
+        after = tracker.preview_contradict(entry_path) if contradict else tracker.preview_confirm(entry_path)
+        return tracker.get_confidence(entry_path), after, tracker.would_auto_supersede(after)
+
     async def seed_manuals(self, source_dir: Path) -> int:
         """Seed manuals from source directory into ship-records/manuals/.
 

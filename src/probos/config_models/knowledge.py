@@ -421,6 +421,25 @@ class SocialVerificationConfig(BaseModel):
     expose_episode_content: bool = False  # MUST stay False — privacy boundary
 
 
+class BeliefRevisionConfig(BaseModel):
+    """AD-1426 (#2074): wiring the contradiction and verification hooks that had no caller, shadow-first."""
+
+    enabled: bool = Field(
+        default=False,
+        description=(
+            "AD-1426: record in belief_shadow.db the confidence change each existing revision hook would make "
+            "when a contradiction is detected (S1: an AD-554 notebook divergence), without applying it. Off (the "
+            "default) builds nothing, creates no file and leaves every path as before. Nothing recorded changes "
+            "a confidence, a recall weight or any agent's trust."
+        ),
+    )
+    shadow_retention_days: int = Field(
+        default=90,
+        ge=1,
+        description="AD-1426: days a shadow record is kept; each write deletes the records older than this.",
+    )
+
+
 class SourceTracingConfig(BaseModel):
     """AD-583g: Ward Room echo detection and source tracing."""
 

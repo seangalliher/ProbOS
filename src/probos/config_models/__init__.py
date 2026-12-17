@@ -101,6 +101,7 @@ from probos.config_models.operations import (
 )
 from probos.config_models.knowledge import (
     ArchiveConfig,
+    BeliefRevisionConfig,
     CausalReasoningConfig,
     ChainOptimizerConfig,
     ChainOptimizerCounselorConfig,
@@ -218,6 +219,7 @@ __all__ = [
     "AutonomyBoundariesConfig",
     "BaselineVRMManifest",
     "BehavioralMetricsConfig",
+    "BeliefRevisionConfig",
     "BillConfig",
     "BootCampConfig",
     "BridgeAlertConfig",
