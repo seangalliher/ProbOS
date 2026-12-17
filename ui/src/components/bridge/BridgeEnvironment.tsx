@@ -7,10 +7,15 @@
  * IntentSurface.tsx (AD-705) — this toggle only flips wakeWordEnabled. Stroke-SVG
  * glyphs only, no emoji (HXI Principle #3). */
 
-import { useState, useEffect, useId, useMemo } from 'react';
+import { useState, useEffect, useId, useMemo, useSyncExternalStore } from 'react';
 import { useStore } from '../../store/useStore';
 import { soundEngine } from '../../audio/soundEngine';
 import { getAvailableVoices, setPreferredVoiceName, getCurrentVoiceName, speakResponse } from '../../audio/voice';
+import {
+  getSpeechMicStatus, listSpeechMics, loadSpeechMicChoice, requestSpeechMicReopen, saveSpeechMicChoice,
+  speechMicFieldDescription, speechMicStatusText, subscribeSpeechMicStatus, type SpeechMicDevice,
+} from '../../audio/speechMicDevice';
+import { Button } from '../ui/Button';
 import { Field, FIELD_SELECT_STYLE } from '../ui/Field';
 import { Range } from '../ui/Range';
 import { Select } from '../ui/Select';
@@ -50,6 +55,30 @@ export function BridgeEnvironment() {
   }, []);
 
   const noVoices = voices.length === 0;
+  // BF-1022 (#1955): the speech microphone, chosen per browser.
+  const micStatus = useSyncExternalStore(subscribeSpeechMicStatus, getSpeechMicStatus);
+  const [micChoice, setMicChoice] = useState(() => loadSpeechMicChoice());
+  const [mics, setMics] = useState<{ devices: SpeechMicDevice[]; named: boolean }>({ devices: [], named: true });
+  useEffect(() => {
+    let live = true;
+    const refresh = (): void => {
+      void listSpeechMics().then((list) => { if (live) setMics(list); });
+    };
+    refresh();
+    const md = (globalThis as any).navigator?.mediaDevices;
+    if (md && typeof md.addEventListener === 'function') md.addEventListener('devicechange', refresh);
+    return () => {
+      live = false;
+      if (md && typeof md.removeEventListener === 'function') md.removeEventListener('devicechange', refresh);
+    };
+  }, [micStatus.state]); // re-list on each state change: names appear once the microphone is allowed
+  const micOptions = useMemo(() => {
+    const options = [{ value: '', label: 'System default' }, ...mics.devices.map((d) => ({ value: d.deviceId, label: d.label }))];
+    if (micChoice !== null && !mics.devices.some((d) => d.deviceId === micChoice.deviceId)) {
+      options.push({ value: micChoice.deviceId, label: mics.named ? `${micChoice.label} (not connected)` : micChoice.label });
+    }
+    return options;
+  }, [mics, micChoice]);
   // The browser's voice for browser speech (findPreferredVoice). Server voices (Piper, Kokoro) are chosen per crew member in the profile (AD-738f S2 D9).
   const voiceOptions = useMemo(() => {
     if (noVoices) return [{ value: '', label: 'No browser voices' }];
@@ -182,6 +211,45 @@ export function BridgeEnvironment() {
                 <option key={option.value} value={option.value}>{option.label}</option>
               ))}
             </Select>
+          )}
+        </Field>
+
+        {/* BF-1022 (#1955): the speech microphone for this browser. "System default" follows the OS. The
+            picker never calls getUserMedia; Reopen is never natively disabled (pending while opening). */}
+        <Field
+          label="Speech microphone"
+          description={speechMicFieldDescription(micStatus, mics.named)}
+          error={speechMicStatusText(micStatus) ?? undefined}
+          style={{ marginBottom: 8 }}
+        >
+          {(micControl) => (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Select {...micControl}
+                value={micChoice?.deviceId ?? ''}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const device = mics.devices.find((d) => d.deviceId === id);
+                  const choice = id === '' ? null : { deviceId: id, label: device?.label ?? micChoice?.label ?? '' };
+                  saveSpeechMicChoice(choice);
+                  setMicChoice(choice);
+                  requestSpeechMicReopen(); // the choice applies now
+                }}
+                style={FIELD_SELECT_STYLE}
+              >
+                {micOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </Select>
+              {micStatus.state !== 'off' && (
+                <Button
+                  pending={micStatus.state === 'opening'}
+                  onClick={() => { requestSpeechMicReopen(); }}
+                  style={btnStyle(false)}
+                >
+                  Reopen microphone
+                </Button>
+              )}
+            </div>
           )}
         </Field>
 

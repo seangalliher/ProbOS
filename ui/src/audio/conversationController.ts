@@ -30,6 +30,7 @@
  *     → 30s expiry          ⇒ inactive   (lease released; wake-word
  *                                          resumes via BF-318 onReleased)
  *     → user speech         ⇒ listening
+ *   (call path, ``replyActive`` given: the 30s counts only quiet after the agent's turn; BF-1025 S1)
  *
  * Press-to-talk preempts the conversation through the standard
  * BF-318 priority order. ``onPreempted`` triggers a clean disarm; the
@@ -99,6 +100,12 @@ export interface ArmOptions {
    *  session alive). When omitted, all transcripts are accepted (the 1:1 path,
    *  which has its own BF-300 host-filtered guard). */
   canListen?: () => boolean;
+  /** BF-1025 S1 (#1959): the call path's "the agent's turn is not over" signal (a reply is pending or
+   *  speech is playing). When given, the release timer counts only quiet time: it disarms after
+   *  ``silenceTimeoutMs`` with this false, and trusts it for at most REPLY_HOLD_MAX_MS after the
+   *  Captain's last utterance. When omitted (the 1:1 path, which starts the timer at TTS end through
+   *  ``markAgentReplyComplete``), the timer is unchanged. */
+  replyActive?: () => boolean;
   /** Defaults; tests override. */
   silenceTimeoutMs?: number;
   bargeInEnabled?: boolean;
@@ -121,6 +128,8 @@ let _whisperUnsubArmed: (() => void) | null = null;
 let _transcriptUnsub: (() => void) | null = null;
 let _vadUnsub: (() => void) | null = null;
 let _silenceTimer: ReturnType<typeof setTimeout> | null = null;
+let _replyHoldSince = 0; // BF-1025 S1: Date.now() of the Captain's last submitted turn (call path)
+let _idleSince = 0; // BF-1025 S1: Date.now() when the call last had a pending reply or speech
 let _opts: ArmOptions | null = null;
 let _bargeInDisarm: (() => void) | null = null;
 let _ownershipGeneration = 0;
@@ -154,6 +163,16 @@ const _stateListeners: Set<(s: ConversationState) => void> = new Set();
 // frame per 30 ms (480 samples @ 16 kHz). Keep in sync with
 // ``voiceActivity.FRAME_SAMPLES``.
 const _FRAME_MS = 30;
+
+/** BF-1025 S1 (#1959): conversation mode ends the Captain's turn after this much silence (BF-316's
+ *  700 ms stays for press-to-talk). Thinking pauses run 1 to 2 s; 1.5 s is the issue's upper value. */
+export const CONVERSATION_SPEECH_END_HANGOVER_MS = 1500;
+/** BF-1025 S1: how often a call's release timer reads ``replyActive``. */
+const REPLY_POLL_MS = 1000;
+/** BF-1025 S1: ``replyActive`` keeps a call's open mic for at most this long after the Captain's last
+ *  utterance: a turn start of up to 60 s (#1959; BF-932 measured 19-41 s) plus up to 120 s of spoken
+ *  reply. A signal stuck true cannot keep the mic open longer than this plus the release time. */
+export const REPLY_HOLD_MAX_MS = 180_000;
 
 function _owns(owner: ControllerOwner): boolean {
   return (
@@ -337,6 +356,8 @@ function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
     // already taps it. We only care about VAD events.
     onFrame: () => undefined,
     onSpeechStart: () => _onVadSpeechStart(owner),
+    // BF-1025 S1: conversation mode waits 1.5 s of silence before ending the Captain's turn.
+    speechEndHangoverMs: CONVERSATION_SPEECH_END_HANGOVER_MS,
     // onSpeechEnd not required — whisperStt's transcription pipeline
     // fires onTranscript when the utterance closes.
   };
@@ -453,22 +474,51 @@ export function markAgentReplyComplete(): void {
   _enterSilencePending(owner);
 }
 
-/** Enter ``silence_pending`` and start the 30s release timer. Shared by the
- *  1:1 reply-complete path (markAgentReplyComplete) and the AD-985 group path
- *  (after a fan-out submit). On expiry the controller disarms; the BF-318
- *  ``onReleased`` then lets wake-word resume. */
-function _enterSilencePending(owner: ControllerOwner): void {
+/** Enter ``silence_pending`` and start the release timer. Shared by the 1:1 reply-complete path
+ *  (markAgentReplyComplete) and the AD-985 call path (after a submit). On expiry the controller
+ *  disarms; the BF-318 ``onReleased`` then lets wake-word resume. ``refresh`` (a dropped echo) keeps
+ *  the call path's hold bound. */
+function _enterSilencePending(owner: ControllerOwner, refresh = false): void {
   if (!_owns(owner)) return;
   if (!_setState(owner, 'silence_pending')) return;
   if (!_owns(owner)) return;
   _cancelSilenceTimer(owner);
   if (!_owns(owner)) return;
   const timeoutMs = owner.opts.silenceTimeoutMs ?? 30000;
-  _silenceTimer = setTimeout(() => {
+  const replyActive = owner.opts.replyActive;
+  if (replyActive === undefined) {
+    _silenceTimer = setTimeout(() => {
+      if (!_owns(owner)) return;
+      _silenceTimer = null;
+      if (_state === 'silence_pending') _disarmOwned(owner);
+    }, timeoutMs);
+    return;
+  }
+  // BF-1025 S1 (#1959): in a call the release timer counts only quiet after the agent's turn: a
+  // pending reply or speech resets the quiet clock, for at most REPLY_HOLD_MAX_MS after the turn.
+  const enteredAt = Date.now();
+  if (!refresh) _replyHoldSince = enteredAt;
+  _idleSince = enteredAt;
+  const tick = (): void => {
     if (!_owns(owner)) return;
     _silenceTimer = null;
-    if (_state === 'silence_pending') _disarmOwned(owner);
-  }, timeoutMs);
+    if (_state !== 'silence_pending') return;
+    const now = Date.now();
+    let active = false;
+    try {
+      active = now - _replyHoldSince < REPLY_HOLD_MAX_MS && replyActive() === true;
+    } catch {
+      active = false; // Tier-2: a predicate that throws cannot keep the mic open
+    }
+    if (!_owns(owner)) return;
+    if (active) _idleSince = now;
+    if (now - _idleSince >= timeoutMs) {
+      _disarmOwned(owner);
+      return;
+    }
+    _silenceTimer = setTimeout(tick, REPLY_POLL_MS); // next look
+  };
+  _silenceTimer = setTimeout(tick, REPLY_POLL_MS); // first look
 }
 
 /** AD-985: restart the silence timer if (and only if) one is pending, so room
@@ -477,7 +527,7 @@ function _enterSilencePending(owner: ControllerOwner): void {
  *  refresh and the controller is already live. */
 function _refreshSilenceTimer(owner: ControllerOwner): void {
   if (!_owns(owner) || _state !== 'silence_pending' || _silenceTimer === null) return;
-  _enterSilencePending(owner);
+  _enterSilencePending(owner, true);
 }
 
 function _cancelSilenceTimer(owner?: ControllerOwner): void {

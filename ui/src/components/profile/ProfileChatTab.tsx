@@ -46,6 +46,7 @@ import {
 } from '../../audio/transformersSttStatus';
 import { MicIndicator } from './MicIndicator';
 import { subscribePcm } from '../../audio/voiceActivity';
+import { getSpeechMicStatus, speechMicStatusText, subscribeSpeechMicStatus } from '../../audio/speechMicDevice';
 import type {
   AgentProfileMessage,
   ChatAttachment,
@@ -137,6 +138,14 @@ function loadMicMode(agentId: string): MicMode {
   return localStorage.getItem(getMicModeKey(agentId)) === 'conversation'
     ? 'conversation'
     : 'ptt';
+}
+
+/** BF-1025 S1 (#1959): the Captain's `cognitive.conversation_silence_timeout_ms` (1000..300000, the
+ *  config.py bounds); 30000 when the snapshot has not loaded or the value is out of range. Read when the
+ *  controller is armed, so a change applies at the next arm. */
+function conversationSilenceTimeoutMs(): number {
+  const value = useSettingsStore.getState().snapshot?.config?.cognitive?.conversation_silence_timeout_ms;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1000 && value <= 300000 ? value : 30000;
 }
 
 // BF-1011 (#1898): fractions arrive on a 1% grid and are at most 0.99, so Math.round
@@ -497,6 +506,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // callback an effect dependency.
   const speakingAgentIdRef = useRef<string | null>(null);
   const sendTextRef = useRef<((text: string) => void | Promise<void>) | null>(null);
+  const sendingRef = useRef(false); // BF-1025 S1: a reply is pending (the call's open mic holds through it)
   // AD-826 — fetch voice-health on mount. The health endpoint is cheap
   // (filesystem stat); we refetch when the agent changes so a swap to
   // a tab with different STT settings honors the new config.
@@ -521,6 +531,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // below only to cancel a capture on a worker error.
   const sttStatus = useSyncExternalStore(onTransformersSttStatus, getTransformersSttStatus);
   const sttPct = sttStatus.state === 'loading' ? sttPercent(sttStatus.fraction) : null;
+  // BF-1022 (#1955): the speech microphone's state; a failed open or a missing chosen device is said here.
+  const micStatus = useSyncExternalStore(subscribeSpeechMicStatus, getSpeechMicStatus);
+  const micStatusText = speechMicStatusText(micStatus);
   useEffect(() => {
     const unsub = onTransformersProgress((event) => {
       if (event.status === 'error' && localCaptureReleaseRef.current) {
@@ -1220,6 +1233,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   useEffect(() => {
     speakingAgentIdRef.current = speakingAgentId;
   }, [speakingAgentId]);
+  useEffect(() => {
+    sendingRef.current = sending;
+  }, [sending]);
   // AD-1058: Teams-style call control. The CallMenu (top of a 1:1 crew chat)
   // starts a call straight from a fresh chat — no message needed.
   // ``handleStartCall`` ensures the canonical 1:1 thread (get-or-create: the SAME
@@ -2206,6 +2222,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   useEffect(() => {
     const mode = loadMicMode(agentId);
     const armAgentId = agentId;
+    const silenceTimeoutMs = conversationSilenceTimeoutMs(); // BF-1025 S1: the Captain's release time
     if (mode !== 'conversation') {
       disarmConversationMode();
       return;
@@ -2240,7 +2257,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         // AD-922 meeting-wide echo gate: never transcribe while ANY crew member
         // is mid-TTS (not BF-300's host-filtered ref, which misses non-host
         // speakers — the exact AD-922 lesson).
-        canListen: () => speakingAgentIdRef.current == null,
+        // BF-1025 S1 (#1959): in a 1:1 call the reply is spoken by speakResponse, which never sets
+        // speakingAgentId, so this agent's own TTS (ttsActiveRef, BF-300) is echo too.
+        canListen: () => speakingAgentIdRef.current == null && !ttsActiveRef.current,
+        // BF-1025 S1: the release timer counts only quiet after the turn: a pending reply or speech holds it.
+        replyActive: () => sendingRef.current || ttsActiveRef.current || speakingAgentIdRef.current != null,
+        silenceTimeoutMs,
         // Route the utterance through the live group send path (DRY): sendText
         // self-routes to the AD-914 fan-out and useMeetingVoice speaks the
         // crew replies. Fire-and-forget — the controller only awaits the
@@ -2284,6 +2306,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     let replyTurn = 0;
     const armOpts: ArmOptions = {
       agentId: armAgentId,
+      silenceTimeoutMs,
       historyProvider: () => {
         const conv = useStore.getState().agentConversations.get(armAgentId);
         const msgs = conv?.messages ?? [];
@@ -3291,7 +3314,31 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
             )}
             {/* BF-1011: a failed local speech model is named, not silent. The popover uses the
                 same corner, so it takes precedence while open. */}
-            {sttStatus.state === 'error' && !micMenuOpen && (
+            {/* BF-1022 (#1955): a microphone that will not open (or a missing chosen one) is said in the
+                same corner, in place of the model error: one status region. */}
+            {micStatusText !== null && !micMenuOpen ? (
+              <div
+                data-testid="bf1022-mic-status"
+                role="status"
+                aria-label="Microphone status"
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  bottom: 'calc(100% + 6px)',
+                  width: 260,
+                  whiteSpace: 'normal',
+                  fontSize: 10,
+                  padding: '2px 6px',
+                  borderRadius: 3,
+                  pointerEvents: 'none',
+                  background: 'rgba(10, 10, 18, 0.96)',
+                  border: '1px solid rgba(240, 176, 96, 0.4)',
+                  color: '#f0b060',
+                }}
+              >
+                {micStatusText}
+              </div>
+            ) : sttStatus.state === 'error' && !micMenuOpen && (
               <div
                 data-testid="bf1011-stt-error"
                 role="status"

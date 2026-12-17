@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1022 -- the speech mic follows a device change, keeps a per-browser choice, and says why it will not open (2026-12-16, #1955)
+- **The rule.** The speech stream reopens with the same constraints when its track ends, or when the audio-input list changes while it follows the system default (checked on devicechange, focus and visibility). It waits for the end of an utterance (at most 8 s) unless the track ended (then the utterance is closed as captured), tries at most three automatic reopens per 30 s, never retries a denied microphone by itself, and runs the hearing guard on every new stream. A per-browser choice (Bridge, Environment, Speech microphone; `hxi_speech_mic_device`) opens a device by exact id; a missing one falls back to the default and says so. A failed open is named in the composer's one status region and in the Bridge field.
+- **Why.** An ended track never resumes by itself, and Chrome fires no devicechange when the OS default changes (mediacapture-main #1058). The explicit choice is the path that does not depend on the browser noticing.
+- **Not covered.** An OS default change in Chrome without a list change; the wake-word and camera paths; the AD-1378 music input.
+- **Rejected.** Swapping the source node in the old AudioContext (skips the guard); reopening on every devicechange (output changes would cut the mic); a picker in the per-agent mic menu.
+
+### BF-1025 slice 1 -- conversation mode waits 1.5 s before ending the Captain's turn; a call's open mic counts only the quiet after the agent's turn (2026-12-16, #1959)
+- **The rule.** The PCM tap ends speech after the longest hangover a subscriber asks (at least 700 ms, at most 5 s). The conversation controller asks 1500 ms; press-to-talk keeps 700 ms. In a call the release timer counts only time with no pending reply and no speech (`replyActive`), trusts that signal for at most 180 s after the Captain's last utterance, and uses the Captain's `cognitive.conversation_silence_timeout_ms`. In a 1:1 call the agent's own speech is echo for the open mic, as in a group meeting.
+- **Why.** A turn takes 15-60 s to start plus its speech, so a 30 s timer started at submit released the mic before the agent finished. Each activity source is self-bounded, and the 180 s bound covers a stuck one.
+- **Not covered.** Slice 2 (section 10.2).
+- **Rejected.** Awaiting the whole reply in the submit (sendText refuses a second send); caller edge refreshes only; a global hangover setter.
+
 ### BF-1087 -- a holder of a chromadb client releases it in stop() (2026-12-16, #2173)
 - **The rule.** Every long-lived holder of a chromadb client calls the client's release method in its stop(), after it has dropped its own references, and logs a failed release as a warning (BF-662). Dropping the reference is not a release: chromadb keeps the system of a path, and its stdio streams, until the last client of that path is released. The semantic knowledge layer was the one holder without it; the episodic memory, the procedure store and the evolution store already release theirs.
 - **Why.** The C runtime's stdio table holds 512 streams (509 usable). A holder that keeps 4 per start exhausts it after about 127 starts in one process, and the calls that then fail are stdio users far from the cause (OpenSSL's CA load, libxml2).
