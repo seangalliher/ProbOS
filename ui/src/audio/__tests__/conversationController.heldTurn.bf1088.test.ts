@@ -1,7 +1,8 @@
 /**
  * BF-1088 (#2183): in a call, what the Captain says while the agent's turn is pending is held and sent
  * as his next turn at the first look that finds the turn over, once min(HELD_TURN_QUIET_MS, release time)
- * has passed since the turn was last seen pending or speech was last held; it is never dropped.
+ * has passed since the quiet clock last restarted (a look that found the turn pending, a hold, or the
+ * release timer's start or refresh); it is never dropped.
  *
  * ``replyActive`` is the turn-pending signal. The release timer looks at it every second, on whole
  * seconds after it was entered. Times below are seconds after the Captain's first turn was submitted
@@ -468,5 +469,66 @@ describe('BF-1088: call speech while the agent turn is pending is held and sent 
     expect(submit).toHaveBeenCalledTimes(2);
     expect(submit.mock.calls[1][0]).toBe('again');
     expect(getConversationState()).toBe('silence_pending');
+  });
+
+  // H15 (section 4): a state observer that throws when the first turn's submit completes does not leave the call without the looks that send held speech.
+  it('a_throwing_state_observer_cannot_strand_held_speech', async () => {
+    let observerThrew = false;
+    const onStateChange = (state: string): void => {
+      if (state !== 'silence_pending' || observerThrew) return;
+      observerThrew = true;
+      throw new Error('the state observer failed');
+    };
+    armCall({ replyActive: pending45, onHeldTranscript: onHeld, onStateChange });
+    await submitFirstTurn();
+    expect(observerThrew).toBe(true); // H15 premise: the observer threw on entering silence_pending
+
+    await runTo(20);
+    await captainSpeaks('two');
+    expect(submitTranscript).toHaveBeenCalledTimes(1);
+    expect(onHeld.mock.calls).toEqual([['two']]);
+    expectArmed();
+
+    await runTo(47);
+    expect(submitTranscript).toHaveBeenCalledTimes(1);
+
+    await runTo(48);
+    expect(submitTranscript).toHaveBeenCalledTimes(2);
+    expect(submitTranscript.mock.calls[1][0]).toBe('two');
+    expect(onHeld.mock.calls).toEqual([['two'], [null]]);
+    expectArmed();
+  });
+
+  // H16 (section 4): a transcript observer that throws loses no utterance and does not leave the call without the looks that send speech held later.
+  it('a_throwing_transcript_observer_cannot_strand_later_held_speech', async () => {
+    let pending = false;
+    const onTranscript = (text: string): void => {
+      if (text === 'two') throw new Error('the transcript preview failed');
+    };
+    armCall({ replyActive: () => pending, onTranscript, onHeldTranscript: onHeld });
+    await submitFirstTurn();
+
+    await runTo(10);
+    await captainSpeaks('two');
+    expect(submitTranscript).toHaveBeenCalledTimes(2);
+    expect(submitTranscript.mock.calls[1][0]).toBe('two');
+    expectArmed();
+    pending = true; // H16 premise: a send is pending again
+
+    await runTo(20);
+    await captainSpeaks('three');
+    expect(submitTranscript).toHaveBeenCalledTimes(2);
+    expect(onHeld.mock.calls).toEqual([['three']]);
+
+    await runTo(30);
+    pending = false;
+    await runTo(33);
+    expect(submitTranscript).toHaveBeenCalledTimes(2);
+
+    await runTo(34);
+    expect(submitTranscript).toHaveBeenCalledTimes(3);
+    expect(submitTranscript.mock.calls[2][0]).toBe('three');
+    expect(onHeld.mock.calls).toEqual([['three'], [null]]);
+    expectArmed();
   });
 });
