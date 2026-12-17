@@ -3,6 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (M1 hard stop: the harness's reply signal before the first turn; §2, §4, §5, §6, §8, §9, §11, §15, §16)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (review round 1: F1 a rejected submit stranded held speech, F2 the latency statements; §2, §3.1 E2 E4 E8, §3.4 E13, §4, §5, §6, §8, §9, §10, §11, §12, §13, §15, §16)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (review round 2: R2-1 a throwing observer stranded held speech, R2-2 the quiet clock's timer start and refresh; §2, §3.5 E14 to E18, §4, §5, §6, §8, §9, §10, §11, §12, §15, §16)
 **Status:** ready to build on `origin/main` `efbc202d3` (tree `0d80c17a`). **Dependencies (merged):** BF-1025 slice 1 (`replyActive`, `REPLY_HOLD_MAX_MS`), BF-1027, BF-1029 slice 1. **Tests:** §4, Counts. **Numbers:** BF-1088 is the issue's own number; no new AD or BF. **#2183 closes** with this change. **Refs #1959** (slice 2 inherits §2's rule).
 
 **License posture.** No new dependency and no copied code.
@@ -58,14 +59,14 @@ Verify all changes comply with the Engineering Principles in `.github/copilot-in
   - the quiet clock is set to now;
   - `onHeldTranscript(text)` is called.
 - **When held text is sent.**
-  - The release timer looks every `REPLY_POLL_MS` (1 s). The held text goes at the first look that finds the turn over and at least W since the later of two times: the last look that found it pending, and the last hold. W = `min(HELD_TURN_QUIET_MS, release time)`, and `HELD_TURN_QUIET_MS` = 4 s.
-  - At the default release time (any release time of 4 s or more) held speech goes 3 to 5 s after the turn ends, and with a release time r under 4 s at least r - 1 s and less than r + 1 s after it, provided no more speech is held after the turn ends; each utterance held after the turn ends restarts the quiet clock, and the speech then goes at least W and less than W + 1 s after the last of them, W being min(4 s, release time).
-  - An echo drop restarts the looks. In `ProfileChatTab` an echo drop happens only while speech plays, which is inside the turn.
+  - The release timer looks every `REPLY_POLL_MS` (1 s), counted from its last start or refresh. The quiet clock restarts at each look that finds the turn pending, at each hold, and at each start or refresh of the release timer: entering `silence_pending` (after a submit completes, or at a hold from another state) and an echo drop's refresh. The held text goes at the first look that finds the turn over and at least W after the quiet clock last restarted, which is at least W and less than W + 1 s after that restart, whatever the options. W = `min(HELD_TURN_QUIET_MS, release time)`, and `HELD_TURN_QUIET_MS` = 4 s.
+  - At the default release time (any release time of 4 s or more) held speech goes 3 to 5 s after the turn ends, and with a release time r under 4 s at least r - 1 s and less than r + 1 s after it, provided nothing restarts the quiet clock after the turn ends. In the call arm, within the bound, only more held speech can: each utterance held after the turn ends restarts the clock, and the speech then goes at least W and less than W + 1 s after the last of them. There an echo drop needs the turn pending (`canListen` false implies `replyActive` true, `ProfileChatTab.tsx:2312`, `:2314`) and the submit completes at once, so neither comes after the turn ends. With other options an echo drop after the turn ends, or an earlier submit that completes after it, restarts the clock in the same way (review round 2, R2-2); past the bound, see below.
   - The send check comes before the release check, so the mic is never released with speech held.
 - **How it is sent.** Through the same submit path as a fresh utterance, without the echo gate again (it passed that gate when it was heard). `onHeldTranscript(null)` is called first.
 - **When a submit fails.** If an earlier submit rejects while speech is held, the controller stays in `silence_pending` and the looks send the held text (E13, H13; review round 1, F1). With nothing held, a rejected submit returns to `listening` as before (H14). A held send that rejects is lost, as any rejected submit is: restoring it would retry every W, and since each retry restarts the quiet clock the mic would never be released. The call arm's submit never rejects today (`ProfileChatTab.tsx:2321-2324`).
+- **When an observer throws (review round 2, R2-1).** `onStateChange` (E14) and `onTranscript` (E15) are Tier-2 observers, as the state listeners and `onHeldTranscript` already were: a throw is caught, and the transition or the turn completes; the ownership checks after each observer stay. Before, a throwing `onStateChange` left the state changed with the rest undone (after a submit, `silence_pending` with no looks, so a later hold skipped the entry and its text waited for the arm's end), and a throwing `onTranscript`, which runs after the timer is cancelled, did the same from `silence_pending` and lost the utterance. This holds for every arm; no production observer throws (candidate `ProfileChatTab.tsx:2327-2330`, `:2375-2377`, `:2514-2520`), so behaviour is unchanged there (H15, H16). So every hold leaves the looks running, which E13 relies on.
 - **When the arm ends.** Disarm, a newer arm, pre-emption or reset drops held text (teardown). `onHeldTranscript` is not called then.
-- **Past the bound.** After `REPLY_HOLD_MAX_MS` the signal is no longer trusted, so held text goes W after the later of the last look that trusted it and the last hold (H4: 179 s and 181 s, sent at 185 s). If the send path is still busy then, the stuck-signal case the bound exists for, it drops the text as it does today.
+- **Past the bound.** After `REPLY_HOLD_MAX_MS` the signal is no longer trusted, so held text goes at the first look at least W after the quiet clock last restarted: the last look that trusted the signal, the last hold, or the last start or refresh of the release timer (H4: 179 s and 181 s, sent at 185 s). In the call arm a signal stuck on speech also makes every utterance an echo drop, and each refresh restarts the clock. If the send path is still busy then, the stuck-signal case the bound exists for, it drops the text as it does today.
 
 **Chat (`ProfileChatTab.tsx`):**
 - `heldUtterance` state.
@@ -421,13 +422,85 @@ REPLACE
 ```
 E2, E4 and E8 (§3.1) were amended in place in review round 1, comments only.
 
+### 3.5 Review round 2 (2026-12-17)
+
+E14 to E18 apply after E13, in order; their SEARCH text is the candidate's (`5b6a0fdbf`). E16 to E18 supersede the comment text that E2, E4 and E8 give.
+
+**E14.** SEARCH
+```ts
+  if (!_owns(owner)) return false;
+  owner.opts.onStateChange?.(next);
+  if (!_owns(owner)) return false;
+```
+REPLACE
+```ts
+  if (!_owns(owner)) return false;
+  // BF-1088 (#2183): an observer that throws must not leave the transition half done; in a call it left
+  // silence_pending with no release-timer looks, and held speech waited for the arm's end.
+  try { owner.opts.onStateChange?.(next); } catch { /* Tier-2 */ }
+  if (!_owns(owner)) return false;
+```
+
+**E15.** SEARCH
+```ts
+  if (!_owns(owner)) return;
+  owner.opts.onTranscript?.(trimmed);
+  if (!_owns(owner)) return;
+```
+REPLACE
+```ts
+  if (!_owns(owner)) return;
+  // BF-1088 (#2183): a preview observer that throws must not lose the turn. It runs after the release timer is
+  // cancelled, so a throw also left silence_pending with no looks for speech held later.
+  try { owner.opts.onTranscript?.(trimmed); } catch { /* Tier-2 */ }
+  if (!_owns(owner)) return;
+```
+
+**E16.** SEARCH
+```ts
+   *  least min(HELD_TURN_QUIET_MS, release time) after the quiet clock last restarted: a look that found
+   *  the turn pending, a hold, or the timer's start. This
+   *  hears the held text (the utterances so far, joined by one space) on each hold, and ``null`` when
+```
+REPLACE
+```ts
+   *  least min(HELD_TURN_QUIET_MS, release time) after the quiet clock last restarted: a look that found
+   *  the turn pending, a hold, or the release timer's start or refresh (an echo drop refreshes it). This
+   *  hears the held text (the utterances so far, joined by one space) on each hold, and ``null`` when
+```
+
+**E17.** SEARCH
+```ts
+ *  this long after the quiet clock last restarted (a look that found the turn pending, a hold, or the timer's
+ *  start). ``replyActive`` is false for
+```
+REPLACE
+```ts
+ *  this long after the quiet clock last restarted (a look that found the turn pending, a hold, or the timer's
+ *  start or refresh; an echo drop refreshes it). ``replyActive`` is false for
+```
+
+**E18.** SEARCH
+```ts
+    // BF-1088 (#2183): held speech goes before the release check, at a look that finds the turn over once
+    // min(HELD_TURN_QUIET_MS, timeoutMs) has passed since _idleSince (the last pending look, hold or timer start).
+    if (!active && _heldTranscript !== null && now - _idleSince >= Math.min(HELD_TURN_QUIET_MS, timeoutMs)) {
+```
+REPLACE
+```ts
+    // BF-1088 (#2183): held speech goes before the release check, at a look that finds the turn over once
+    // min(HELD_TURN_QUIET_MS, timeoutMs) has passed since _idleSince (the last pending look, hold, or timer
+    // start or refresh).
+    if (!active && _heldTranscript !== null && now - _idleSince >= Math.min(HELD_TURN_QUIET_MS, timeoutMs)) {
+```
+
 ## 4. Tests
 
 **Counts (stated once; other sections refer here):**
-- **New named cases: 19.** File 1 has 14 (H1 to H14), File 2 has 4 (X1 to X4), and Q1 is added to an existing file. Each is one runtime test.
+- **New named cases: 21.** File 1 has 16 (H1 to H16), File 2 has 4 (X1 to X4), and Q1 is added to an existing file. Each is one runtime test.
 - **Existing test amended: 1** (T8, File 3). File 3's shared helpers `armCall` and `submitFirstTurn` also change (§4 File 3); no other existing case's steps or assertions change.
-- **Red first: 16** (H1 to H6, H9 to H13, T8, X1 to X4). **Green guards: 4** (H7, H8, H14, Q1).
-- **Mutation rows: 18** (§6). **Browser cases: 0** (§7).
+- **Red first: 18** (H1 to H6, H9 to H13, H15, H16, T8, X1 to X4). **Green guards: 4** (H7, H8, H14, Q1).
+- **Mutation rows: 20** (§6). **Browser cases: 0** (§7).
 - **Files changed: 11.** Production 2, Vitest 4 (2 new, 2 amended), documents 5 (this prompt's Build notes, `PROGRESS.md`, `DECISIONS.md`, `docs/development/open-ads-report.md`, `docs/development/ad-ledger-snapshot.json`).
 
 **Comment rule.** A test comment gives the case id and its premise only. It never names a mutation row, and never says "kills" or "guard".
@@ -471,6 +544,8 @@ function submitRejectingFirst() {
 | H12 | `a_hold_marks_the_turn_pending_even_between_looks`: `let pending = false`; first turn; at 10.2 `pending = true`; at 10.4 speak `two`; at 10.6 `pending = false`. At 14: 1; at 15: 2, `two` | submitted at 10.4 |
 | H13 | `speech_held_during_a_submit_that_fails_is_still_sent`: `submitRejectingFirst()`; `let pending = true`; arm with `replyActive: () => pending`, its submit and the spy; `t0 = Date.now()`; speak `one`; set `replySignalLive = true`; 1 submit, state `submitted`. At 10 speak `two`: 1 submit, spy calls `[['two']]`, armed. At 20 set `pending = false`, reject the first submit, flush: 1 submit, armed. At 23: 1; at 24: 2, second call `two`, spy calls `[['two'], [null]]`, armed | base: `two` is submitted at 10 (2); candidate `a8e20bb3b`: the state is `listening` after the rejection |
 | H14 | `a_failed_submit_with_nothing_held_returns_to_listening`: `submitRejectingFirst()`; arm with `replyActive: () => false`, its submit and the spy; `t0 = Date.now()`; speak `one`: 1 submit, state `submitted`. At 5 reject it, flush: state `listening`, mic armed, spy never called. Speak `again`: 2, second call `again`, state `silence_pending` | (green guard) |
+| H15 | `a_throwing_state_observer_cannot_strand_held_speech`: `onStateChange` throws the first time it hears `silence_pending` (when the first turn's submit completes), and the case records that it threw; `pending45`, the spy. First turn: the observer threw. At 20 speak `two`: 1 submit, spy calls `[['two']]`, armed. At 47: 1; at 48: 2, second call `two`, spy calls `[['two'], [null]]`, armed | base: `two` is submitted at 20 (2); candidate `5b6a0fdbf`: the throw left no looks, so at 48 still 1 |
+| H16 | `a_throwing_transcript_observer_cannot_strand_later_held_speech`: `let pending = false`; `onTranscript` throws for `two` only; arm with `replyActive: () => pending`, it and the spy. First turn. At 10 speak `two`: 2, second call `two`, armed; set `pending = true`. At 20 speak `three`: still 2, spy calls `[['three']]`. At 30 set `pending = false`. At 33: 2; at 34: 3, third call `three`, spy calls `[['three'], [null]]`, armed | base and candidate `5b6a0fdbf`: the throw rejects `two` before its submit (1 at 10) |
 
 **File 2, new: `ui/src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx`.** The real `ProfileChatTab` and the real controller and arbiter. Doubles only at the edges:
 - Copy `ProfileChatTab.audioControl.test.tsx:19-79` except its controller mock (`:47-51`), and add `stopSpeaking: vi.fn()` to the `voice` mock.
@@ -572,6 +647,7 @@ async function submitFirstTurn(): Promise<void> {
   - In File 2 the voice and `useMeetingVoice` doubles never raise `ttsActiveRef` or `speakingAgentId` (`audioControl:20-21`, `:61-66`), so the signal there is `sendingRef` alone. It is false at each case's first utterance and true at `two`.
   - `audioControl` mocks the controller (`:47-51`).
   - `bf918` arms the real controller without `replyActive` (`:811`).
+  - `conversationController.test.ts` arms the real controller with `onStateChange` observers that record, disarm or re-arm (`:690`, `:754-768`, `:772`, `:782-846`, `:854`, `:1018`, `:1040`) and `onTranscript` observers that record (`:201-297`, `:537`, `:962`); none throws (its throws are from `onAgentReply`, `:452`, `:855`). E14 and E15 keep the ownership checks after each observer, so those cases read the same.
 - **Files that mock the controller:** they receive a new option and read no new export, so they are unaffected.
 - **`?raw` scanners:**
   - There is no scanner of `conversationController.ts`.
@@ -579,7 +655,7 @@ async function submitFirstTurn(): Promise<void> {
   - `voicewave:53`'s regex (`submitTranscript … sendTextRef.current`) and `:72-74` (the dependency array) still match.
 - **Exact `Uploading attachments...` queries:** `crewSession.test.tsx:276`, `room-attachments.spec.ts:108`. The held line has different text and renders only in a call.
 - **The cleanup's `setHeldUtterance(null)`** is the backstop for BF-918's R21 (a coalesced `'inactive'`). No case drives R21 (BF-918 recorded the same), so it has no mutation row.
-- **Held text and `_state` (review round 1).** Text is held only after a hold, and every hold leaves the state `silence_pending` with the looks running (`:509`). Held text leaves that state only through a look that sends it (the text is taken first) or through teardown (which drops it), and, before E13, through a rejected earlier submit's return to `listening` (F1). Barge-in leaves only `agent_speaking`, which the call path never enters. A fresh utterance reaches the submit path only when nothing is held. §16, Review round 1, has the enumeration.
+- **Held text and `_state` (review round 1).** Text is held only after a hold, and every hold leaves the state `silence_pending` with the looks running (`:509`). Held text leaves that state only through a look that sends it (the text is taken first) or through teardown (which drops it), and, before E13, through a rejected earlier submit's return to `listening` (F1). Barge-in leaves only `agent_speaking`, which the call path never enters. A fresh utterance reaches the submit path only when nothing is held. §16, Review round 1, has the enumeration. Review round 2: "every hold leaves the looks running" also assumed that nothing between a state change and the timer's creation throws. A throwing `onStateChange`, or from `silence_pending` a throwing `onTranscript`, broke it; E14 and E15 catch both, and §16, Review round 2, enumerates every other call.
 
 ## 6. Mutation table (M3)
 
@@ -612,10 +688,14 @@ async function submitFirstTurn(): Promise<void> {
 | K15 | chat | `          if (state === 'inactive') setHeldUtterance(null); // BF-1088: the arm's held text ends with it` | (empty) | X4 |
 | K17 | ctl | `      if (_heldTranscript !== null) return;` | (empty) | H13 |
 | K18 | ctl | K17's `old` | `      if (true) return;` | H14 |
+| K19 | ctl | `  try { owner.opts.onStateChange?.(next); } catch { /* Tier-2 */ }` | `  owner.opts.onStateChange?.(next);` | H15 |
+| K20 | ctl | `  try { owner.opts.onTranscript?.(trimmed); } catch { /* Tier-2 */ }` | `  owner.opts.onTranscript?.(trimmed);` | H16 |
 
 (`ctl` = `ui/src/audio/conversationController.ts`; `chat` = `ui/src/components/profile/ProfileChatTab.tsx`. The `\|` in K1, K2 and K16 is a table escape: the file holds a plain `||`.) A mutant may fail more cases than its named one; record the named one.
 
 **Review round 1 (2026-12-17).** K17 and K18 are new. E13 and the comment edits change `conversationController.ts`, so the campaign of record is rerun on the repaired tree for K1 to K13 and K16 to K18. K14 and K15 carry over when the sha256 of `ProfileChatTab.tsx` and of File 2 equal the round-0 record; otherwise rerun them. The H2 rename changes the name recorded for K3, K4 and K13, not the case.
+
+**Review round 2 (2026-12-17).** K19 and K20 are new. E14 to E18 change `conversationController.ts` and W2 adds H15 and H16 to File 1, so the campaign of record is rerun on the repaired tree for every `ctl` row (K1 to K13, K16 to K20); the baseline is 30 passed. K14 and K15 carry over when the sha256 of `ProfileChatTab.tsx` and of File 2 equal the round-1 record; otherwise rerun them. The K19 and K20 mutants turn their case's observer error into an unhandled rejection; a kill still counts only through the named case's failing assertion.
 
 ## 7. No browser spec
 
@@ -632,6 +712,7 @@ Run from `ui/`.
 | M3 | none | the §6 campaign | the campaign of record |
 | M4 | Build notes, `PROGRESS.md`, `DECISIONS.md`, ledger pair | §12; `gen_ad_ledger.py --check` | the tracking |
 | R1 | `conversationController.ts`, File 1 (T1 to T5), File 3 (T6) | First, File 1 on the base controller (+ the bare constant): H13 red at the count after `two`, H14 green. Then on the candidate controller `a8e20bb3b`: H13 red at the `expectArmed()` after the rejection, H14 and the other 12 green. Then E13 and P2 to P4; `npx tsc -b`; `npx vitest run src/audio/__tests__ src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx`; then §6's rerun. Documents: §12 as amended, `check_decisions_entry_bf1088.py`, `gen_ad_ledger.py --check` | each case's red or green on each controller; the sha256 of the base, candidate and repaired controller; the campaign of record |
+| R2 | `conversationController.ts`, File 1 (W1, W2) | First, File 1 on the base controller (+ the bare constant): H15 red at the count after `two` (2), H16 red at the count after `two` (1). Then on the candidate controller (`939da19cf`): H15 red at the count at 48 (1), H16 red at the count after `two` (1), the other 14 green. Each red run also reports the observer's error as an unhandled rejection: expected. Then E14 to E18; `npx tsc -b`; `npx vitest run src/audio/__tests__ src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx`, which must report no unhandled error; then §6's rerun. Documents: §12 as amended, `check_decisions_entry_bf1088.py`, `gen_ad_ledger.py --check` | each case's red or green on each controller, and the unhandled rejections the red runs report; the sha256 of the candidate and the repaired controller; the campaign of record |
 
 - **Fake timers.** If `shouldAdvanceTime` fake timers do not work with RTL's `waitFor` in File 2, use real timers with a 20 s per-case timeout and real waits of the same lengths. Record that as a departure.
 - **Resuming M1 after the 2026-12-17 hard stop.** The tree holds E1 to E9, File 1 and the amended T8. Apply File 3's two helper edits to both files, and H6's `replySignalLive = true`. Rerun the base step against the base controller: save the tree's `conversationController.ts`, put `efbc202d3`'s in place, run File 1 and File 3, restore the tree's file and confirm its sha256 is unchanged. Then run on the tree: 22 of 22 green. No `git stash`.
@@ -641,7 +722,7 @@ Run from `ui/`.
 ## 9. What does not change
 
 - `sendText` and every path inside it.
-- The non-call 1:1 arm.
+- The non-call 1:1 arm. E14 and E15 change only what a throwing `onStateChange` or `onTranscript` does (it is caught, and the transition or the turn completes); no production observer throws, so its behaviour is unchanged (§2, When an observer throws).
 - `replyActive`, `canListen`, the release time and its bound.
 - `useMeetingVoice`.
 - The echo gate and barge-in.
@@ -660,15 +741,16 @@ Run from `ui/`.
 **Considered, deferred:**
 - A cancel button on the held line.
 - Restoring held text whose send is rejected: it would retry every W and never let the mic release (§2, When a submit fails).
-- A throwing `historyProvider` or `onTranscript` rejects `_onTranscript` before its submit and leaves no timer: today's behaviour for every utterance, held or not (injected only; the call arm sets no `onTranscript`, and its `historyProvider` reads the store).
+- A throwing `historyProvider` rejects `_onTranscript` before its submit, loses that utterance and leaves the state `transcribing` with no timer: today's behaviour for every utterance, held or not (injected only; the call arm's `historyProvider` reads the store). It cannot strand held speech: a later hold enters `silence_pending` from `transcribing` and starts the looks. `onTranscript` is now caught (E15).
+- The two `'inactive'` notifications (`_notifyInactive`, the pre-emption microtask) still call `onStateChange` without a catch, as at the base. Teardown has already dropped held text and stopped the timer, so a throw there cannot strand speech.
 - The non-call conversation arm posting a second utterance concurrently (`conversationController.ts:433-438`). Both turns are delivered, so it is not a drop.
 
 ## 11. Review brief (paste to the Diff Reviewer)
 
-> **Change.** BF-1088 (#2183), UI only. In a call, speech that arrives while the agent's turn is pending was dropped by `sendText`'s busy guard. The conversation controller now holds it and joins later utterances to it. `ProfileChatTab` shows `Held until the reply ends, then sent: "<text>"`. The controller sends the text as the Captain's next turn at the first release-timer look that finds the turn over and at least min(4 s, release time) since the later of the last look that found it pending and the last hold. When the arm ends, the held text is dropped. Contract: `prompts/bf-1088-held-call-speech.md`.
+> **Change.** BF-1088 (#2183), UI only. In a call, speech that arrives while the agent's turn is pending was dropped by `sendText`'s busy guard. The conversation controller now holds it and joins later utterances to it. `ProfileChatTab` shows `Held until the reply ends, then sent: "<text>"`. The controller sends the text as the Captain's next turn at the first release-timer look that finds the turn over and at least min(4 s, release time) since the quiet clock last restarted (a look that found the turn pending, a hold, or a start or refresh of the release timer). When the arm ends, the held text is dropped. An `onStateChange` or `onTranscript` observer that throws is caught (review round 2). Contract: `prompts/bf-1088-held-call-speech.md`.
 >
 > **Properties.**
-> 1. Production lines change only in `conversationController.ts` and `ProfileChatTab.tsx` (E1 to E13).
+> 1. Production lines change only in `conversationController.ts` and `ProfileChatTab.tsx` (E1 to E18).
 > 2. With no `submitTranscript`, or no `replyActive` and nothing held, every transcript takes today's path.
 > 3. The echo gate runs before the hold, so an echo is never held. Held speech is not gated again when sent.
 > 4. Held speech is sent once, in order, as one turn. It is never sent while the signal says pending within the bound.
@@ -681,6 +763,7 @@ Run from `ui/`.
 > 11. The hold applies in every state, including `listening` before the arm's first turn (a typed send pending; an arm re-created mid-turn). Past the echo gate the signal is true only while a send is pending, and the send path would drop the turn. The hold enters `silence_pending`, so the 180 s bound runs from it.
 > 12. In both controller test files, `armCall`'s `replyActive` reads false until `submitFirstTurn` has submitted the first turn (only H6 sets it earlier). T1 to T7, T9 and T10 keep their steps and assertions.
 > 13. A submit that rejects while speech is held leaves the state `silence_pending` and the looks running, so the held text is still sent (E13, H13). With nothing held it returns to `listening` as before (H14). A held send that rejects is lost, as any rejected submit is.
+> 14. A throwing `onStateChange` or `onTranscript` is caught (E14, E15), so a transition or a turn always completes and every hold leaves the looks running; the ownership checks after each observer are kept (H15, H16). No production observer throws, so the non-call 1:1 arm behaves as before.
 >
 > **Ask the reviewer to:**
 > - check a hold that lands while an earlier submit is in flight (`transcribing` or `submitted`);
@@ -691,7 +774,7 @@ Run from `ui/`.
 >
 > **Tags.** Severity, reach, regression and size, as before.
 >
-> **Consumers.** Both arms of `ProfileChatTab`; the 1:1 and group send paths; the controller test files (§5); `ProfileChatTab.bf918.test.tsx` (real controller, non-call arm).
+> **Consumers.** Both arms of `ProfileChatTab`; the 1:1 and group send paths; the controller test files (§5); `ProfileChatTab.bf918.test.tsx` (real controller, non-call arm); `conversationController.test.ts`, whose `onStateChange` observers disarm or re-arm inside the call.
 >
 > **Live probes.** None.
 
@@ -710,7 +793,7 @@ Run from `ui/`.
 3. **`DECISIONS.md`:** directly under `## Era V — Civilization (Phases 31-36)` (`:11`), above BF-1029 slice 1. ASCII:
 
    ### BF-1088 -- in a call, the Captain's speech while a reply is pending is held, shown and sent as his next turn after a quiet window (<date>, #2183)
-   - **The rule.** In a call, an utterance heard while the agent's turn is pending (a reply on its way or being spoken, trusted for at most 180 s after his last turn), or while earlier speech is held, is held by the conversation controller, joined in order, and shown above the composer. It goes as the Captain's next turn at the first look that finds the turn over and at least min(4 s, release time) since the turn was last seen pending or speech was last held. At the default release time (any release time of 4 s or more) held speech goes 3 to 5 s after the turn ends, and with a release time r under 4 s at least r - 1 s and less than r + 1 s after it, provided no more speech is held after the turn ends; each utterance held after the turn ends restarts the quiet clock, and the speech then goes at least W and less than W + 1 s after the last of them, W being min(4 s, release time). It goes before the mic can be released, and a failed earlier send leaves it held. Ending the call, another tab taking it, switching agent or press-to-talk drops it. While a reply plays, speech stays echo-gated until barge-in (#1959 slice 2), which inherits this rule.
+   - **The rule.** In a call, an utterance heard while the agent's turn is pending (a reply on its way or being spoken, trusted for at most 180 s after his last turn), or while earlier speech is held, is held by the conversation controller, joined in order, and shown above the composer. It goes as the Captain's next turn at the first look that finds the turn over and at least min(4 s, release time) since the quiet clock last restarted (a look that found the turn pending, a hold, or a start or refresh of the release timer). At the default release time (any release time of 4 s or more) held speech goes 3 to 5 s after the turn ends, and with a release time r under 4 s at least r - 1 s and less than r + 1 s after it, provided nothing restarts the quiet clock after the turn ends; in a call, within the 180 s bound, only more held speech can, and each utterance held after the turn ends restarts the clock, so the speech then goes at least W and less than W + 1 s after the last of them, W being min(4 s, release time). It goes before the mic can be released, and neither a failed earlier send nor a state or transcript callback that throws can strand it. Ending the call, another tab taking it, switching agent or press-to-talk drops it. While a reply plays, speech stays echo-gated until barge-in (#1959 slice 2), which inherits this rule.
    - **Why.** The send path drops a turn while a reply is pending, and since BF-1025 slice 1 the mic stays open through the 19 to 41 s turn start, so the Captain's words were lost with no sign. The quiet window is needed because the turn signal reads false during speech synthesis, and a new turn sent then cuts the crew's spoken replies short.
    - **Not covered.** A cancel for held speech; a gapless turn signal (slice 2 of #1959); held speech past the 180 s bound while the send path is still busy is dropped as before; a held send that the send path rejects is lost, as any rejected send is (the call arm's send never rejects today).
    - **Rejected.** Folding into the pending turn (needs a server-side cancel of the in-flight turn); dropping with a "not sent" note (he repeats himself); sending when the reply arrives (cuts the crew's speech short); a queue in the chat component keyed on its busy flag; handing dropped speech to the composer.
@@ -786,7 +869,8 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 7. Text the Captain types while speech is held: a typed send that lands inside the window goes first, and the held speech follows its reply. Send order is kept and nothing is lost.
 8. The test harness's reply signal before the first turn (found at the M1 hard stop, 2026-12-17). T1, T3, T5 part 2, T8 and T9 of the BF-1025 file armed with the signal already true, which an idle call never shows, so E6 held their first turn. Settled in the harness, not the product (§4 File 3).
 9. A submit that rejects while speech is held (review round 1, F1). Before E13 the rejection returned the call to `listening`, the looks stopped, and the held text waited for another event or the arm's end. E13 leaves the looks running (H13). A rejected held send is lost, as any rejected submit is (§2).
-10. Latency statements on the wrong clock (review round 1, F2). The quiet clock restarts at each look that finds the turn pending, at each hold and when the release timer starts, so speech held after the turn ends moves the send later. §2's statement carries that proviso, and every copy uses it.
+10. Latency statements on the wrong clock (review round 1, F2; review round 2, R2-2). The quiet clock restarts at each look that finds the turn pending, at each hold, and at each start or refresh of the release timer (entering `silence_pending` after a submit completes or at a hold, and an echo drop's refresh), so anything that restarts it after the turn ends moves the send later. In the call arm, within the bound, only more held speech can. §2's statement carries that proviso and every technical copy uses it; the Captain-facing copies (§12 item 2, §13) describe the call arm, where they are exact.
+11. An observer that throws (review round 2, R2-1). A throwing `onStateChange` left the state changed and the rest undone: after a submit, `silence_pending` with no looks, so a later hold, which starts the looks only from another state, left its text waiting for the arm's end. A throwing `onTranscript` did the same from `silence_pending`. Both are now caught (E14, E15; H15, H16). §16, Review round 2, enumerates every other call between a state change and the timer, and between taking held text and its submit.
 
 ## 16. Verified Against Codebase (2026-12-17, `efbc202d3`, tree `0d80c17a`; the work tree's HEAD tree is the same)
 
@@ -924,10 +1008,43 @@ RUN:   Grep 'mockRejected|reject\(|Promise.reject|rejects' ui/src/audio/__tests_
 FOUND: conversationController.test.ts:435 (fetch), :578/:607/:668 (stale fetch), :693 (stale submit: returns at !_owns before E13's line); group: none
 HOLDS: yes
 
+### Review round 2 (2026-12-17, candidate `5b6a0fdbf`, code `939da19cf`)
+
+```
+conversationController.ts (candidate)
+  :241-267  _setState: _state = next (:245); :255 owner.opts.onStateChange?.(next), no catch; :257-265 listeners in try/catch
+  :435-437  _cancelSilenceTimer(owner); ...; owner.opts.onTranscript?.(trimmed), no catch
+  :512-520  _holdTranscript: if (_state !== 'silence_pending') _enterSilencePending(owner)
+  :552-594  _enterSilencePending: _setState (:554) before _cancelSilenceTimer (:556) and the timer (:561, :593); _idleSince = enteredAt (:572)
+  :578-580  tick: active = _turnPending(...); if (active) _idleSince = now
+  :600-603  _refreshSilenceTimer -> _enterSilencePending(owner, true)
+ProfileChatTab.tsx (candidate) :2313 canListen; :2315 replyActive; :2321-2324 submit; :2327-2330, :2514-2520 onStateChange; :2375-2377 onTranscript
+```
+
+CLAIM: on the call path only `onStateChange` (in `_setState`) and `onTranscript` can throw between a state change and the timer's creation, or between taking held text and its submit, and leave `silence_pending` with no looks
+RUN:   Grep `opts\??\.[a-zA-Z]+(\?\.)?\(|_attachBargeInDetector\(|_stopSpeaking\(|_arbiter\w+\(|armWhisperStt\(|_subscribePcm\(|_onWhisperTranscript\(|replyActive\(\)|l\(next\)|listener\('inactive'\)` conversationController.ts
+FOUND: :215 (agent_speaking only), :255, :260 (caught), :306/:319/:363/:365/:381 (before any subscription), :394 (caught), :420 (before any change), :437, :441 (leaves `transcribing`), :447 (in try), :484 (fetch path), :505 (caught), :534 (caught), :642/:669 (after teardown), :646/:679/:711 (caught), :727 (after teardown)
+HOLDS: yes
+
+CLAIM: the quiet clock (`_idleSince`) restarts only at a hold, a start or refresh of the release timer, and a look that found the turn pending
+RUN:   Grep `_idleSince`, `_enterSilencePending` conversationController.ts
+FOUND: writes :518 (hold), :572 (entry; callers :458 submit completes, :516 hold, :545 markAgentReplyComplete (agent_speaking only, never on the call path), :602 echo refresh), :580 (pending look)
+HOLDS: yes
+
+CLAIM: no test or production observer passes a throwing `onStateChange` or `onTranscript`
+RUN:   Grep `onStateChange` ui/src; Grep `throw|toThrow|rejects` conversationController.test.ts; Grep `throw|onStateChange|onTranscript` in the group, hangover, bf918 and bf1088 files
+FOUND: conversationController.test.ts throws only from onAgentReply (:452, :855); group and hangover 0; bf918 only the arm at :811; bf1088 only a fixture guard (:264); production at the lines above
+HOLDS: yes
+
+CLAIM: no `?raw` scanner reads conversationController.ts
+RUN:   Grep `conversationController(\.ts)?\?raw` ui/src
+FOUND: 0
+HOLDS: yes
+
 ### Builder verify-first steps (run on the actual base; report any difference before editing)
 
 1. `git rev-parse HEAD^{tree}` prints `0d80c17a…`, or report the base.
-2. Each SEARCH block of §3 occurs once in its file. Applying them to the base must give the files byte for byte.
+2. Applied in order (E14 to E18 after E13), each SEARCH block of §3 occurs once in its file. Applying them to the base must give the files byte for byte.
 3. `grep -n "it('a_captain_utterance_during_the_hold_submits_and_restarts_the_hold'" ui/src/audio/__tests__/conversationController.replyHold.bf1025.test.ts` prints `281`.
 
 ## Build notes
@@ -948,6 +1065,8 @@ At `2716f654c`, `git log --oneline efbc202d3..HEAD` lists these four. M3 is the 
 The production files (`conversationController.ts` and `ProfileChatTab.tsx`) are the blocks of section 3 byte for byte: the orchestrator applied every SEARCH and REPLACE block to the base and got the Builders' two files exactly. Git blobs at `2716f654c`, first 12 hex digits: `conversationController.ts` `059bc37ab93e`, File 1 `eb0b42f8015f`, `conversationController.replyHold.bf1025.test.ts` `6108a5feb8b5`, `ProfileChatTab.tsx` `ee7506cdd909`, File 2 `43b1cb68bce8`, `ProfileChatTab.audioControl.test.tsx` `bef69b2a67e3`.
 
 Review round 1 repair commits: `939da19cf` (the code and tests: E13, the comment corrections, H13 and H14) and the documents commit above it (the one that carries these notes; a commit cannot name its own hash).
+
+Review round 2 repair commits: `01b7243bc` (the code and tests: E14 to E18, W1 and W2 with the cases H15 and H16) and the documents commit above it (the one that carries these notes; a commit cannot name its own hash).
 
 ### Red first
 
@@ -1002,13 +1121,14 @@ The orchestrator's run on the M2 tree (`2716f654c`) in this work tree, `npx vite
 
 ### Departures
 
-Five departures from this prompt, numbered; each names what it amends. The Architect's revision `ae4d33665` already amended section 4 and section 6 for the hard stop (departure 1); departure 4 corrects three sentences of sections 4, 5 and 15 at M4.
+Six departures from this prompt, numbered; each names what it amends. The Architect's revision `ae4d33665` already amended section 4 and section 6 for the hard stop (departure 1); departure 4 corrects three sentences of sections 4, 5 and 15 at M4.
 
 1. **The M1 hard stop: the harness's reply signal before the first turn.** The M1 Builder applied E1 to E9 as written and returned a finding: E6 holds an arm's first utterance when the reply signal already reads true, and the old harness armed with the signal true before any turn, so 14 of 22 cases were red at the first submit (File 1: H1 to H5 and H8 to H11; the BF-1025 file: T1, T3, T5 part 2, T9 and the amended T8). The orchestrator reproduced it, and the Architect ruled that the hold stands in every state and that the harness was the defect; the 2026-12-17 "Amendment" in section 16 is the record and is not restated here. There is no production change: `armCall`'s reply signal reads false until `submitFirstTurn` has submitted the first turn (the `replySignalLive` flag; H6 sets it itself), in the BF-1025 file and in File 1's copy of the helpers, and row K16 pins the ruling. File 3 is therefore the two helpers and T8, not T8 only. The prompt was already revised, by the commit `ae4d33665`: the header `Revised by` line and sections 2 (the new bullet: the hold applies in every state), 4 (the Counts bullets, File 1's harness bullet, row H6 and File 3's helper text), 5, 6 (row K16 and the table note), 8 (the M1 row and "Resuming M1"), 9, 11 (properties 11 and 12 and the last reviewer ask), 15 (blind spots 3 and 8) and 16 (the test anchors, the `replyActive` row of "Absence Verified" and the Amendment). Amends: sections 2, 4, 5, 6, 8, 9, 11, 15 and 16, in that commit; nothing further at M4.
 2. **The base step of "Resuming M1" (section 8).** Section 8 says to save the tree's `conversationController.ts`, put `efbc202d3`'s in place, run File 1 and File 3, and restore the tree's file with its sha256 unchanged. The orchestrator ran the base step on a scratch export (see Red first) instead of by a swap of the tree's controller. Amends: nothing.
 3. **The whole-suite run is the orchestrator's, after M2.** Section 8's M2 row and section 14 item 3 put the whole UI suite and its count at M2 and ask the Builder to report it. The lane's rule is that a Builder does not run it (a 900 s run on a shared host), so the orchestrator ran it on the M2 tree after M2's commit; the measurement is under "The whole UI suite" above. Amends: nothing.
 4. **Three sentences of sections 4, 5 and 15 are corrected.** Section 4's helper paragraph (File 3), section 5's first bullet under "Tests that run the real controller with `replyActive`" and section 15's blind spot 8 said that every case of the BF-1025 file (or the file's helpers) armed with the signal already true before its first turn. Only T1 (`Date.now() - t0 <= 75_000`), T3, T5 part 2, T8 and T9 did: T2, T5 part 1 and T10 arm with `() => false`, T6's predicate throws, and T4 and T7 pass none. That is the list the hard stop's 14 red cases and the Amendment in section 16 already give, and the three sentences now name those five. Amends: section 4 (File 3, the helper paragraph), section 5 and section 15.
 5. **Review round 1.** The Architect revised the contract again after the whole-candidate review of `a8e20bb3b`; the revision is recorded in the header's `Revised by` line and in section 16's "Review round 1" block. Two sentences of sections 0 and 2 that said "once the turn has been over for a quiet window" (found by the documents Builder; the Architect's blocks do not name them) now point to the statement of the quiet clock in section 2: the orchestrator made that pointer edit and no other. Amends: sections 0, 2, 3.1 (E2, E4 and E8), 3.4 (E13), 4, 5, 6, 8, 9, 10, 11, 12, 13, 15 and 16.
+6. **Review round 2.** The Architect revised the contract again after the delta review of `939da19cf` (candidate `5b6a0fdbf`); the revision is recorded in the header's `Revised by` line for review round 2 and in section 16's "Review round 2" block. Amends: sections 2, 3.5 (E14 to E18), 4, 5, 6, 8, 9, 10, 11, 12, 15 and 16.
 
 Nothing else departs from a section 4 case or a section 6 row.
 
@@ -1040,37 +1160,39 @@ M2 (File 2, Q1 and `ProfileChatTab.tsx`):
 
 ### Campaign of record
 
-The orchestrator's campaign of record (section 6's rules), rerun in full after review round 1's repair on the final code: **18 of 18 rows killed by the case each row names; 0 restore failures.**
+The orchestrator's campaign of record (section 6's rules), rerun in full after review round 2's repair on the final code: **20 of 20 rows killed by the case each row names; 0 restore failures.**
 
-- **Candidate.** `939da19cf8c43c27f270910abd94784bcd4543ef` (tree `d9d4641695c410f2c71f1d42672cc1b1dcff6526`), the repair's code commit, exported by `git archive` of `ui/` to a scratch directory (1,049 files; `node_modules` a junction into the build work tree's install), run through the capped runner one command at a time. The commit that carries these notes changes no `ui` file, so this is the final code.
-- **Command (section 6, Part B1088).** `npx vitest run --maxWorkers=2 --cache=false` on `conversationController.heldTurn.bf1088.test.ts`, `conversationController.replyHold.bf1025.test.ts` and `ProfileChatTab.bf1088.test.tsx`. Baseline (no edit): 28 passed (File 1's 14, the BF-1025 file's 10 and File 2's 4), 15.0 s.
+- **Candidate.** `01b7243bce3af0ed14db5b65763d3d694b7b4dea` (tree `6a977470bf5540af97be45d37acc5f8eae4ef348`; `ui` tree `c72542b018b4fc385789f416bebca3132460b7c2`), the round 2 repair's code commit, exported by `git archive` of `ui/` to a scratch directory (1,049 files; `node_modules` a junction into the build work tree's install), run through the capped runner one command at a time. The commit that carries these notes changes no `ui` file, so this is the final code.
+- **Command (section 6, Part B1088).** `npx vitest run --maxWorkers=2 --cache=false` on `conversationController.heldTurn.bf1088.test.ts`, `conversationController.replyHold.bf1025.test.ts` and `ProfileChatTab.bf1088.test.tsx`. Baseline (no edit): 30 passed (File 1's 16, the BF-1025 file's 10 and File 2's 4), 8.3 s.
 - **Rows.** Each `old` occurs exactly once in its file's blob at the candidate (the spec generator checked that, and that each named case has its name in its test source at the candidate, before it wrote the spec; K2 reuses K1's `old`, K4 and K5 reuse K3's, K16 reuses K1's and K18 reuses K17's). Each row applied its edit to the export, ran the command, and restored the file; the restored bytes hash equal to the candidate's blob (0 restore failures).
-- **sha256 of the two mutated production files in the export** (working-tree line endings): `conversationController.ts` `c8568a10c8b790b61d77e1ab0fd910d22f77f5dec76430c44248dce909c3dd7d` (blob `7f7eff333851`) and `ProfileChatTab.tsx` `88353f2c063688861e7390cf4e8070dd545f6c8eb10b533e3bd97d7856f663ee` (blob `ee7506cdd909`, unchanged since the first campaign).
-- **Before the repair (the first campaign).** The same campaign on `2716f654c` (tree `dfa990a57dcf4840eab7568f9c8ad55e42bf3ba8`): 16 of 16 rows (K1 to K16) killed by the case each names, baseline 26 passed, controller sha256 `d74c99eb7f4981a0852204a4c6e156e357cc8a377b8f371e7b900e5ceb193b64` (blob `059bc37ab93e`). It was rerun in full because the repair changes the controller.
+- **sha256 of the two mutated production files in the export** (working-tree line endings): `conversationController.ts` `51c6f718f846cc17bb0afffd26b6e856403e0a4054034e64e66a31e4a18670af` (blob `d5c65bfc6c0e`) and `ProfileChatTab.tsx` `88353f2c063688861e7390cf4e8070dd545f6c8eb10b533e3bd97d7856f663ee` (blob `ee7506cdd909`, unchanged since the first campaign). File 2 (`ProfileChatTab.bf1088.test.tsx`) is also unchanged since round 1 (sha256 `859afed5337372fceb73096f36e5bbff91a3a9005de5453de33362e718b2c790`), so K14 and K15 could have carried over; they were rerun with the rest.
+- **Earlier campaigns.** The same campaign on `2716f654c` (tree `dfa990a57dcf4840eab7568f9c8ad55e42bf3ba8`): 16 of 16 rows (K1 to K16) killed by the case each names, baseline 26 passed, controller sha256 `d74c99eb7f4981a0852204a4c6e156e357cc8a377b8f371e7b900e5ceb193b64` (blob `059bc37ab93e`). After review round 1's repair, on `939da19cf` (tree `d9d4641695c410f2c71f1d42672cc1b1dcff6526`): 18 of 18 rows (K1 to K18) killed by the case each names, baseline 28 passed, controller sha256 `c8568a10c8b790b61d77e1ab0fd910d22f77f5dec76430c44248dce909c3dd7d` (blob `7f7eff333851`). Each was rerun in full because the next repair changes the controller.
 - **How a row is read.** The harness lists at most 12 failing titles per row in its JSON; the table is built from each row's full log, and a row counts as killed only when its named case is among the failing titles. A mutant may fail more cases than its named one (the last column).
 
 | Row | File | Named case | Result of its command | Other cases that also failed |
 |---|---|---|---|---|
-| K1 | conversationController.ts | H1 | 16 failed, 12 passed | 15 |
-| K2 | conversationController.ts | H4 | 1 failed, 27 passed | 0 |
-| K3 | conversationController.ts | H2 | 10 failed, 18 passed | 9 |
-| K4 | conversationController.ts | H2 | 7 failed, 21 passed | 6 |
-| K5 | conversationController.ts | H11 | 1 failed, 27 passed | 0 |
-| K6 | conversationController.ts | H3 | 2 failed, 26 passed | 1 |
-| K7 | conversationController.ts | H6 | 2 failed, 26 passed | 1 |
-| K8 | conversationController.ts | H12 | 2 failed, 26 passed | 1 |
-| K9 | conversationController.ts | H5 | 14 failed, 14 passed | 13 |
-| K10 | conversationController.ts | H4 | 4 failed, 24 passed | 3 |
-| K11 | conversationController.ts | H10 | 1 failed, 27 passed | 0 |
-| K12 | conversationController.ts | H9 | 1 failed, 27 passed | 0 |
-| K13 | conversationController.ts | H2 | 3 failed, 25 passed | 2 |
-| K16 | conversationController.ts | H6 | 2 failed, 26 passed | 1 |
-| K14 | ProfileChatTab.tsx | X1 | 4 failed, 24 passed | 3 |
-| K15 | ProfileChatTab.tsx | X4 | 1 failed, 27 passed | 0 |
-| K17 | conversationController.ts | H13 | 1 failed, 27 passed | 0 |
-| K18 | conversationController.ts | H14 | 1 failed, 27 passed | 0 |
+| K1 | conversationController.ts | H1 | 18 failed, 12 passed | 17 |
+| K2 | conversationController.ts | H4 | 1 failed, 29 passed | 0 |
+| K3 | conversationController.ts | H2 | 12 failed, 18 passed | 11 |
+| K4 | conversationController.ts | H2 | 9 failed, 21 passed | 8 |
+| K5 | conversationController.ts | H11 | 1 failed, 29 passed | 0 |
+| K6 | conversationController.ts | H3 | 2 failed, 28 passed | 1 |
+| K7 | conversationController.ts | H6 | 2 failed, 28 passed | 1 |
+| K8 | conversationController.ts | H12 | 2 failed, 28 passed | 1 |
+| K9 | conversationController.ts | H5 | 16 failed, 14 passed | 15 |
+| K10 | conversationController.ts | H4 | 4 failed, 26 passed | 3 |
+| K11 | conversationController.ts | H10 | 1 failed, 29 passed | 0 |
+| K12 | conversationController.ts | H9 | 1 failed, 29 passed | 0 |
+| K13 | conversationController.ts | H2 | 3 failed, 27 passed | 2 |
+| K16 | conversationController.ts | H6 | 2 failed, 28 passed | 1 |
+| K14 | ProfileChatTab.tsx | X1 | 4 failed, 26 passed | 3 |
+| K15 | ProfileChatTab.tsx | X4 | 1 failed, 29 passed | 0 |
+| K17 | conversationController.ts | H13 | 1 failed, 29 passed | 0 |
+| K18 | conversationController.ts | H14 | 1 failed, 29 passed | 0 |
+| K19 | conversationController.ts | H15 | 1 failed, 29 passed | 0 |
+| K20 | conversationController.ts | H16 | 1 failed, 29 passed | 0 |
 
-Rows per mutated file: `conversationController.ts` 16 (K1 to K13, K16, K17 and K18) and `ProfileChatTab.tsx` 2 (K14 and K15).
+Rows per mutated file: `conversationController.ts` 18 (K1 to K13 and K16 to K20) and `ProfileChatTab.tsx` 2 (K14 and K15).
 
 ### Findings recorded
 
@@ -1094,7 +1216,26 @@ The whole-candidate review of the candidate `refs/review/bf1088-c1` (`a8e20bb3b`
 - Red first: H13 and H14, the orchestrator's runs on a scratch export of the candidate with the repaired File 1 and BF-1025 file copied in. On the candidate controller (`a8e20bb3b`): 23 of 24 cases green; H13 red (`expected 'listening' to be 'silence_pending'` at `expectArmed`, called right after the first submit's rejection: the state is `listening`), H14 green. On the base controller (`efbc202d3`) with only the bare constant `HELD_TURN_QUIET_MS` added: 12 red (H1 to H6, H9 to H13 and T8; H13: `expected vi.fn() to be called 1 times, but got 2 times`, because the base submits `two` at once) and 12 green (H7, H8, H14, T1 to T7, T9 and T10). On the repaired tree: 24 of 24 green.
 - sha256 of the candidate and the repaired controller: the candidate `a8e20bb3b`: `d74c99eb7f4981a0852204a4c6e156e357cc8a377b8f371e7b900e5ceb193b64` (blob `059bc37ab93e`); repaired, `939da19cf`: `c8568a10c8b790b61d77e1ab0fd910d22f77f5dec76430c44248dce909c3dd7d` (blob `7f7eff333851`), both with working-tree line endings.
 - Counts: on the repaired tree (`939da19cf`), the code Builder's runs (`bf1088-r1c`): `npx tsc -b` exit 0; `npx vitest run --maxWorkers=2 --cache=false src/audio/__tests__ src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx` 53 files and 732 tests passed (the same command at the candidate: 53 files and 730 tests; the difference is H13 and H14); the two controller files 24 of 24; File 2 4 of 4.
-- Campaign of record: 18 of 18 rows killed by the case each row names, 0 restore failures, on the repaired code (`939da19cf`): see "Campaign of record" above.
+- Campaign of record: 18 of 18 rows killed by the case each row names, 0 restore failures, on the repaired code (`939da19cf`); it is the second of the earlier campaigns listed under "Campaign of record" above, which review round 2's rerun supersedes.
 - The whole UI suite after the repair: the orchestrator's run on the repaired tree (`939da19cf`, `ui` tree `6d7996e304cd3e0a8c27365ee06f4e00fd0532dc`), `npx vitest run --maxWorkers=2 --cache=false` through the capped runner, 579 s: 548 files passed; 6,503 tests: 6,502 passed and 1 skipped (exit 0). The one test that timed out under load in the first run passed.
+- The DECISIONS check, run after the documents were edited (`python -B check_decisions_entry_bf1088.py DECISIONS.md prompts/bf-1088-held-call-speech.md 2026-12-17`): `OK: equal to prompt section 12 item 3, directly under Era V, above ### BF-1029 slice 1 --; CRLF only`.
+- `gen_ad_ledger.py --check` (`d:/ProbOS/.venv/Scripts/python.exe -B scripts/gen_ad_ledger.py --check`), run after the documents were edited: `AD/BF ledger is current`.
+
+### Review round 2
+
+The delta review of the candidate `refs/review/bf1088-c2` (`5b6a0fdbf`) was a fresh GPT-6.1 Sol review of the delta of the round-1 repair. It confirmed the round-1 repairs and returned NOT READY on two new findings, with `Size findings: 0`. The review's brief and report are not in the repository. The Architect ruled on both findings and revised the contract; departure 6 names what the revision amends.
+
+- **R2-1 (P2, reached only by injected faults, a regression of this change).** A throwing `onStateChange` observer (called in `_setState` after the state is written) left `silence_pending` with no release-timer looks, so a later hold, which starts the looks only from another state, left its text waiting for the arm's end; a throwing `onTranscript` observer did the same from `silence_pending` and lost the utterance. Fixed by E14 and E15.
+- **R2-2 (P3, wording).** No statement of the quiet clock named every restart (a start or a refresh of the release timer restarts it too), so the statements were not exact for every option. The algorithm stays; section 2 now carries the canonical clock and a proviso that is exact for the call arm, and the technical copies use it.
+
+**The ruling and its reason.** R2-1 is a regression of this change against the base, and the convergence rule lets a finding be recorded only when it is P2 or lower, reached only by injected faults and not a regression, so it is fixed here. At the base, after a throw in the first turn's `_enterSilencePending`, the next utterance goes straight to submit, and its completion re-enters `silence_pending` and starts a timer, so the base recovers; at the candidate the next utterance is held, `_holdTranscript` sees `_state === 'silence_pending'` and skips the entry, and nothing ever sends it. The Architect enumerated every callback and call of `conversationController.ts` on the call path (section 16, Review round 2). Two can throw between a state change and the release timer's creation, or between taking held text and its submit, and leave `silence_pending` with no looks: `onStateChange` in `_setState` and `onTranscript`. Every other call is already caught, throws before any change of state, timer or held text or at the grant before anything can be held, runs only after teardown or on a path the call never takes, or (`historyProvider`, recorded in section 10) leaves `transcribing`, from which a later hold starts the looks. He chose (a+): catch `onStateChange` (E14) and `onTranscript` (E15) at their call sites, the Tier-2 handling that the neighbouring listener loop and `_notifyHeld` already have, which closes both rows at their source. He did not choose (b), a heal at the hold (`|| _silenceTimer === null`): it cannot save a hold whose own entry throws, after (a+) no input reaches it, so its row would be an equivalent mutant that no case can kill, and a heal at an existing `silence_pending` restarts the 180 s bound, one more clock event to describe. What a throwing observer does, at the base and after: `onStateChange` at the base leaves the state written and skips the listeners, the caller and the timer (at arm the grant callback throws, at `transcribing` the utterance is lost and the state is stuck, at `silence_pending` there is no release timer, and in a call held speech is stranded); after E14 it is caught, the listeners are told, and the transition and its caller complete, with the ownership checks after the observer kept. `onTranscript` at the base loses the utterance, and from `silence_pending` the timer has already been cancelled; after E15 it is caught and the turn is submitted. No production observer throws. R2-2 is fixed in the wording only; the algorithm stays.
+
+**The repair.** E14 to E18 (section 3.5): the two catches (E14 for `onStateChange`, E15 for `onTranscript`) and the comment text of the controller's statement of the quiet clock (E16 to E18, which supersede the comment text that E2, E4 and E8 give); the Architect's test edits W1 and W2 in File 1 (its header comment, and the new cases H15 and H16); rows K19 and K20 (section 6); and the contract's amendments D1 to D16, with the same latency statement in `PROGRESS.md` and `DECISIONS.md`. The counts of cases and rows are section 4's and section 6's.
+
+- Red first: H15 and H16, the orchestrator's runs on scratch exports with the new File 1 copied in. On the round 1 controller (`939da19cf`): 14 of File 1's 16 cases green; H15 red at the count at 48 s (`expected vi.fn() to be called 2 times, but got 1 times`: the throw left no release-timer looks, so the held text was not sent) and H16 red at the count right after `two` (`expected vi.fn() to be called 2 times, but got 1 times`: the throw rejected `two` before its submit); each red run also reports the observer's error as an unhandled rejection, as the Architect's record says (`_onTranscript` is `void`-ed). On the base controller (`efbc202d3`) with only the bare constant `HELD_TURN_QUIET_MS` added: 13 of File 1's 16 cases red (H1 to H6, H9 to H13, H15 and H16) and 3 green (H7, H8 and H14), and with the BF-1025 file (T8 red, its nine other cases green) 14 of the 26 controller cases red and 12 green; H15: `expected vi.fn() to be called 1 times, but got 2 times`, because the base submits `two` at once; H16: `expected vi.fn() to be called 2 times, but got 1 times`, the same throw as above. The code Builder's own run of File 1 and the BF-1025 file before it touched the controller agreed (24 of 26 green, H15 and H16 red). On the repaired tree (`01b7243bc`): the two controller files 26 of 26 green, with no unhandled error.
+- sha256 of the round 1 and the repaired controller: round 1, `939da19cf`: `c8568a10c8b790b61d77e1ab0fd910d22f77f5dec76430c44248dce909c3dd7d` (blob `7f7eff333851`); repaired, `01b7243bc`: `51c6f718f846cc17bb0afffd26b6e856403e0a4054034e64e66a31e4a18670af` (blob `d5c65bfc6c0e`), both with working-tree line endings. File 1 at `01b7243bc`: sha256 `e8c52ee94cb4d68bcad74f401e7d053038d9b8957d009c8f2b2fa95a2cadaaca` (blob `42ec6655aee8`).
+- Counts: on the repaired tree (`01b7243bc`), the code Builder's runs (`bf1088-r2c`): `npx tsc -b` exit 0; `npx vitest run --maxWorkers=2 --cache=false src/audio/__tests__ src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx` 54 files and 762 tests passed, with no unhandled error (the same command before the edit: 54 files and 760 tests; the difference is H15 and H16); the two controller files 26 of 26; `conversationController.test.ts` 59 of 59 and `ProfileChatTab.bf918.test.tsx` 28 of 28. The orchestrator's `npx tsc -b` in this work tree (17.6 s): exit 0, no output. The orchestrator's three-file command (the campaign's baseline) passed 30 tests: File 1's 16, the BF-1025 file's 10 and File 2's 4.
+- Campaign of record: 20 of 20 rows killed by the case each row names, 0 restore failures, baseline 30 passed, on the repaired code (`01b7243bc`): see "Campaign of record" above.
+- The whole UI suite after the repair: the orchestrator's run on the repaired tree (`01b7243bc`, `ui` tree `c72542b018b4fc385789f416bebca3132460b7c2`) in this work tree, `npx vitest run --maxWorkers=2 --cache=false` through the capped runner, 498 s: 548 files passed; 6,505 tests: 6,504 passed and 1 skipped (exit 0). Round 1's run had 6,502 passed and 1 skipped; the difference is H15 and H16. A measurement of this work tree, not the broad gate.
 - The DECISIONS check, run after the documents were edited (`python -B check_decisions_entry_bf1088.py DECISIONS.md prompts/bf-1088-held-call-speech.md 2026-12-17`): `OK: equal to prompt section 12 item 3, directly under Era V, above ### BF-1029 slice 1 --; CRLF only`.
 - `gen_ad_ledger.py --check` (`d:/ProbOS/.venv/Scripts/python.exe -B scripts/gen_ad_ledger.py --check`), run after the documents were edited: `AD/BF ledger is current`.
