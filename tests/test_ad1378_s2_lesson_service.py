@@ -1731,7 +1731,8 @@ def test_single_emission_owner() -> None:
     found: dict[str, list[ast.AST]] = {}
     for path in sorted(SRC.rglob("*.py")):
         rel = path.relative_to(SRC).as_posix()
-        if rel in ("events.py", "event_persistence.py"):  # the declarations: the enum member and its DURABLE row
+        # AD-1433 (#1991): the member lines moved from events.py into event_registry/; they are declarations, not routes
+        if rel in ("events.py", "event_persistence.py") or rel.startswith("event_registry/"):  # the enum member and its DURABLE row
             continue
         trees[rel] = ast.parse(path.read_text(encoding="utf-8"))
         if hits := _members(trees[rel], names, values):
