@@ -1309,6 +1309,113 @@ class CognitiveJournal:
             logger.debug("Journal decision points query failed", exc_info=True)
             return []
 
+    async def get_crew_attention_shadow_rows(
+        self, until: float, *, limit: int,
+    ) -> list[dict[str, Any]] | None:
+        """AD-1393 S3b (#1973): the newest ``limit`` ``crew_attention_shadow`` rows with ``at`` before ``until``, of any
+        age the journal keeps, returned oldest first (ties in write order). One SELECT; None without a started journal
+        or when it raises (logged at DEBUG)."""
+        if not self._db:
+            return None
+        try:
+            cursor = await self._db.execute(
+                """SELECT at, seam, agent_id, cause, sub_kind, intent_id, thread_id, trigger_post_id, trigger_author_id,
+                          duty_id, decision, reason, cost_tokens, params
+                   FROM crew_attention_shadow
+                   WHERE at < ?
+                   ORDER BY at DESC, rowid DESC
+                   LIMIT ?""",
+                (until, limit),
+            )
+            return [dict(row) for row in reversed(await cursor.fetchall())]
+        except Exception:
+            logger.debug("AD-1393 S3b: crew attention shadow rows query failed", exc_info=True)
+            return None
+
+    async def get_crew_attention_cycle_rows(
+        self, until: float, *, limit: int,
+    ) -> list[dict[str, Any]] | None:
+        """AD-1393 S3b (#1973): the newest ``limit`` ``cycle_causes`` rows with ``started_at`` before ``until``, of any age
+        the journal keeps, returned oldest first (ties by cycle id), each with ``tokens``: the uncached ``total_tokens``
+        of the journal rows carrying its id. One SELECT; None without a started journal or when it raises (logged at
+        DEBUG)."""
+        if not self._db:
+            return None
+        try:
+            cursor = await self._db.execute(
+                """SELECT c.cycle_id, c.agent_id, c.cause, c.sub_kind, c.intent_id, c.trigger_thread_id,
+                          c.trigger_post_id, c.trigger_author_id, c.duty_id, c.started_at,
+                          COALESCE((SELECT SUM(j.total_tokens) FROM journal j
+                                    WHERE j.correlation_id = c.cycle_id AND j.cached = 0), 0) AS tokens
+                   FROM cycle_causes c
+                   WHERE c.started_at < ?
+                   ORDER BY c.started_at DESC, c.cycle_id DESC
+                   LIMIT ?""",
+                (until, limit),
+            )
+            return [dict(row) for row in reversed(await cursor.fetchall())]
+        except Exception:
+            logger.debug("AD-1393 S3b: crew attention cycle rows query failed", exc_info=True)
+            return None
+
+    async def get_multi_turn_activity_counts(
+        self, since: float, until: float, *, limit: int,
+    ) -> dict[str, Any] | None:
+        """AD-1393 S3b (#1973): the window's self-initiated multi-turn activities, v1 (games and conversations).
+
+        * ``games``: up to ``limit`` threads named by ``free``/``game`` cycles started in ``[since, until)``, by first
+          move: moves and distinct players.
+        * ``conversations``: up to ``limit`` threads created in the window whose opening ``cycle_posts`` row was made by
+          its author's own ``free`` cycle, oldest first, each with ``replies`` (posts by another author made by that
+          author's own cycle), ``dm_replies`` (those made by a ``priority``/``crew_dm`` cycle) and ``returns`` (posts by
+          the opener after the first such reply). Each opening's first reply is found once, in the CTE, so the work
+          grows with the posts of each thread, not with their square.
+
+        Two SELECT statements; None without a started journal or when one raises (logged at DEBUG). Ids, times and
+        counts only.
+        """
+        if not self._db:
+            return None
+        crew_reply = (
+            "FROM cycle_posts r JOIN cycle_causes rc ON rc.cycle_id = r.cycle_id AND rc.agent_id = r.author_id "
+            "WHERE r.thread_id = o.thread_id AND r.kind = 'post' AND r.author_id != o.author_id"
+        )
+        try:
+            cursor = await self._db.execute(
+                """SELECT trigger_thread_id AS thread_id, COUNT(*) AS moves, COUNT(DISTINCT agent_id) AS players
+                   FROM cycle_causes
+                   WHERE cause = 'free' AND sub_kind = 'game' AND trigger_thread_id != ''
+                     AND started_at >= ? AND started_at < ?
+                   GROUP BY trigger_thread_id
+                   ORDER BY MIN(started_at)
+                   LIMIT ?""",
+                (since, until, limit),
+            )
+            games = [dict(row) for row in await cursor.fetchall()]
+            cursor = await self._db.execute(
+                f"""WITH opened AS (
+                        SELECT o.thread_id AS thread_id, o.author_id AS author_id, o.created_at AS created_at,
+                               (SELECT COUNT(*) {crew_reply}) AS replies,
+                               (SELECT COUNT(*) {crew_reply} AND rc.sub_kind = 'crew_dm') AS dm_replies,
+                               (SELECT MIN(r.created_at) {crew_reply}) AS first_reply
+                        FROM cycle_posts o JOIN cycle_causes c ON c.cycle_id = o.cycle_id AND c.agent_id = o.author_id
+                        WHERE o.kind = 'thread' AND c.cause = 'free' AND o.created_at >= ? AND o.created_at < ?
+                        ORDER BY o.created_at
+                        LIMIT ?)
+                    SELECT thread_id, created_at, replies, dm_replies,
+                           (SELECT COUNT(*) FROM cycle_posts b
+                             WHERE b.thread_id = opened.thread_id AND b.kind = 'post' AND b.author_id = opened.author_id
+                               AND b.created_at > opened.first_reply) AS returns
+                    FROM opened
+                    ORDER BY created_at""",
+                (since, until, limit),
+            )
+            conversations = [dict(row) for row in await cursor.fetchall()]
+        except Exception:
+            logger.debug("AD-1393 S3b: multi-turn activity query failed", exc_info=True)
+            return None
+        return {"games": games, "conversations": conversations}
+
     async def get_stats(self) -> dict[str, Any]:
         """Overall journal statistics."""
         if not self._db:
