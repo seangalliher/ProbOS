@@ -333,9 +333,9 @@ const AUTO_REOPEN_WINDOW_MS = 30_000;
 
 type LastOutcome = SpeechMicFailureKind | 'refused' | null;
 
-/** A4 (I3): the input list as of the open of the current stream (or of its failed attempt). Only a startup writes it:
+/** A4 (I3): the input list as of the open of the current stream (or of its failed attempt). Only a startup makes it known:
  *  ``unknown`` when it begins, ``reading`` once its getUserMedia attempt settles and its read starts, then ``known`` or
- *  ``unknown`` when the read answers. A look never writes it. */
+ *  ``unknown`` when the read answers; a release turns ``reading`` into ``unknown`` (A5). A look never writes it. */
 type Baseline = { state: 'known'; list: string } | { state: 'reading' } | { state: 'unknown' };
 
 interface Follow {
@@ -412,7 +412,7 @@ function _setFollowTimer(follow: Follow, ms: number, run: () => void): void {
 }
 
 /** A4 (I3): the baseline is the input list as of the open. ``_startup`` starts this read when its getUserMedia attempt
- *  settles (the exact-id call, or the fallback after it; opened or failed); the baseline is ``reading`` until it answers.
+ *  settles (the exact-id call, or the fallback after it; opened or failed); the baseline is ``reading`` until it answers or a release makes it ``unknown`` (A5).
  *  The answer is the known baseline only if the startup is still the current one, the read returned a list and no
  *  devicechange arrived from just before its first getUserMedia call to the answer; otherwise the baseline is unknown.
  *  A stale startup touches nothing. */
@@ -771,6 +771,7 @@ export function stopVoiceActivity(): void {
 function _releaseLoop(): void {
   // AD-1378 S1-H: cancels a pending startup as well as stopping a running loop.
   _generation += 1;
+  if (_follow && _follow.baseline.state === 'reading') _follow.baseline = { state: 'unknown' }; // A5 (I3): the read in flight belongs to a startup this release made stale, so it will never answer
   _pending = null;
   if (!_state) return;
   _state.active = false;

@@ -1445,4 +1445,68 @@ describe('BF-1022: the speech stream follows a device change', () => {
     await focusAndLook();
     expect(md.getUserMedia, 'the reopen\'s read made the baseline known: nothing more').toHaveBeenCalledTimes(2);
   });
+
+  // D42 (section 4): the limit releases a dead stream while the read of the input list at its last open is held; the baseline then reads unknown, and the first look after the window retries the stream.
+  it('the_limit_releasing_a_stream_whose_baseline_read_is_held_leaves_the_baseline_unknown', async () => {
+    md.failure = 'NotReadableError';
+    await expect(startVoiceActivity()).resolves.toBe(false);
+    await settle();
+    for (let n = 1; n <= 2; n += 1) {
+      await listChange(n);
+      expect(md.getUserMedia, `automatic reopen ${n}`).toHaveBeenCalledTimes(1 + n);
+    }
+
+    md.enumerateDevices.mockImplementationOnce(async () => md.list()); // the look of the third reopen reads at once
+    const read = md.holdNextListRead();
+    await listChange(3);
+    expect(md.getUserMedia, 'automatic reopen 3').toHaveBeenCalledTimes(4);
+    expect(getSpeechMicStatus(), 'the third reopen\'s open failed').toEqual({ state: 'failed', kind: 'in_use', detail: 'NotReadableError', stopped: false });
+    expect(read.held(), 'the third reopen\'s open failed and its read of the input list is held').toBe(true);
+
+    plugIn('id-b', 'Headset B');
+    deviceChange();
+    await advance(DEBOUNCE_MS);
+    expect(md.getUserMedia, 'a fourth reopen within 30 s is not tried').toHaveBeenCalledTimes(4);
+    expect(getSpeechMicStatus(), 'the limit released the loop while the read was held').toEqual({ state: 'failed', kind: 'in_use', detail: 'it keeps disconnecting', stopped: true });
+
+    read.release();
+    await settle();
+    await advance(30_000);
+    md.failure = null;
+    await focusAndLook();
+
+    expect(md.getUserMedia, 'after the window the look retries the stream the limit gave up: the read its startup could no longer answer left the baseline unknown').toHaveBeenCalledTimes(5);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
+  });
+
+  // D43 (section 4): the limit releases a dead stream after the read of the input list at its open answered; that list stays the baseline, so a focus retries nothing and a device plugged in after it is a change.
+  it('a_dead_stream_released_at_the_limit_keeps_its_opens_list_as_the_baseline', async () => {
+    await begin();
+    for (let n = 1; n <= 3; n += 1) {
+      plugIn(`id-${n}`, `Microphone ${n}`);
+      deviceChange();
+      await advance(DEBOUNCE_MS);
+      expect(md.getUserMedia, `automatic reopen ${n}`).toHaveBeenCalledTimes(1 + n);
+      await advance(DEBOUNCE_MS);
+    }
+    const third = md.tracks[3];
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone 3', missingChoice: null });
+
+    third.end();
+    expect(third.endedSeen, 'the ended event reached a listener').toBe(1);
+    await advance(DEBOUNCE_MS);
+    expect(md.getUserMedia, 'a fourth open within 30 s is not tried').toHaveBeenCalledTimes(4);
+    expect(_peekState(), 'the dead stream was released').toBeNull();
+    expect(getSpeechMicStatus()).toEqual({ state: 'failed', kind: 'unknown', detail: 'it keeps disconnecting', stopped: true });
+
+    await advance(30_000);
+    await focusAndLook();
+    expect(md.getUserMedia, 'the list has not changed since the dead stream opened: a focus retries nothing').toHaveBeenCalledTimes(4);
+
+    plugIn('id-4', 'Microphone 4');
+    deviceChange();
+    await advance(DEBOUNCE_MS);
+    expect(md.getUserMedia, 'a device plugged in after that is a change from the list of that open').toHaveBeenCalledTimes(5);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone 4', missingChoice: null });
+  });
 });
