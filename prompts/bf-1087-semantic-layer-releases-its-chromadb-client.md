@@ -4,7 +4,7 @@
 
 **Status:** ready to build. **Issue:** #2173 (premise as corrected by the main lane's comment 7786579999, 21:37Z: the limit reached is the C runtime's stdio stream table, `_getmaxstdio()` 512 with 509 usable, not the 8,189 low-level descriptor table). **Base:** origin/main `d6785f9d74d1c1825a03dd44425d12a1d9e48edd` (2026-12-16, the merge of PR #2178, BF-1086).
 **Decision:** option A of the Architect's read-only consult of 2026-12-16 21:35Z (inside the delegated envelope: it repairs a resource leak in the product and weakens no control). Option B (clear chromadb's shared-system cache from the tests) and option C (`_setmaxstdio(8192)`) are rejected; both would hide a product leak (Solution, rejected designs).
-**Dependencies:** none for the code. Section 3 edits 15 entries of `docs/development/gate-flake-record.json` that a separate record-only change adds; it runs only if those entries exist at build time (Section 3, first step).
+**Dependencies:** none for the code. Section 3 edits 14 entries of `docs/development/gate-flake-record.json` (and appends one sentence to a fifteenth) that the record-only commit A of this branch adds first (Revision 1); it runs only if those entries exist at build time (Section 3, first step).
 **Estimated tests:** 6 new test functions in one new file; about 270 changed lines in 5 files (about 25 production, 170 test, 60 flake record, 15 trackers).
 **Severity:** P2. It fails the last tests of a worker that runs the three records-store modules in one process (measured: those three modules in one process take the `fopen` capacity from 509 to 1), which is how a 3-worker night turns red and holds main's merge freeze. Product reach: one layer per runtime start (`startup/structural_services.py:63`), whose four streams stay held until the process ends; this contract does not enumerate in-process runtime restarts.
 **License posture:** no new dependency; standard library only (`ctypes`, `sys`, `logging`).
@@ -15,7 +15,7 @@
 |---|---|---|---|
 | 1 | `stop()` drops its references, then releases the client | `src/probos/knowledge/semantic.py` | about 25 lines: XS |
 | 2 | Regression tests: spy, Windows stdio capacity, restart on one path | `tests/test_bf1087_semantic_layer_release.py` (new) | about 170 lines: S |
-| 3 | The 15 entries of #2173 move to class C | `docs/development/gate-flake-record.json` | 15 entries x 4 fields: S |
+| 3 | The 14 entries of #2173 move to class C; one sentence is appended to the two-cause issue-1523 entry | `docs/development/gate-flake-record.json` | 14 entries x 4 fields and one sentence: S |
 | 4 | Trackers | `PROGRESS.md`, `DECISIONS.md` | about 15 lines: XS |
 
 **One Builder delegation, two phases.**
@@ -275,14 +275,14 @@ Notes for the Builder:
 - The probe leaves the process as it found it: every stream it opened is closed in a `finally`, including when a count stops early.
 - A different figure is a finding, not noise to absorb: the message prints both counts and the difference. A difference of 4 is this leak (one client); any other difference names another stdio user in the window and is triaged, not retried.
 
-## Section 3 -- `docs/development/gate-flake-record.json` (the 15 entries of #2173)
+## Section 3 -- `docs/development/gate-flake-record.json` (the 14 entries of #2173 and one sentence)
 
-**First check (before editing).** Count the entries whose `"issue"` is `2173`: `rg -c "\"issue\": 2173" docs/development/gate-flake-record.json`. On this base the count is 0 (Absence A7); the record-only change is to add 15 (`class: "R"`, `status: "open"`, `issue: 2173`).
-- 15: edit them as below.
+**First check (before editing).** Count the entries whose `"issue"` is `2173`: `rg -c "\"issue\": 2173" docs/development/gate-flake-record.json`. On the base the count is 0 (Absence A7); the record-only commit A adds 14 (`class: "R"`, `status: "open"`, `issue: 2173`), plus the node `test_ad1198_peer_http_gate.py::test_s3_pinned_peer_fetches_an_attachment_over_real_http_with_no_bearer_token` under issue 1523 (two causes).
+- 14: edit them as below, and append to the issue-1523 entry for `test_s3_pinned_peer_fetches_an_attachment_over_real_http_with_no_bearer_token` only the mechanism sentence ` Cause (2) repaired by BF-1087 (#2173); cause (1) is not, so the entry stays open.` (no other field changes).
 - 0: skip this section, say so in the build report; the orchestrator moves them in the record-only change's follow-up once it has merged. Sections 1, 2 and 4 do not depend on it.
 - Any other count: skip this section and report the count and node ids.
 
-**For each of the 15 entries, and only those:**
+**For each of the 14 entries with issue 2173, and only those:**
 
 | Field | From | To | Why |
 |---|---|---|---|
@@ -293,7 +293,7 @@ Notes for the Builder:
 
 `marked` (false), `issue` (2173), `nodeid` and `evidence` are unchanged; no entry is added, removed or reordered. Keep the writer's format: the file must equal `json.dumps(record, indent=2, ensure_ascii=False) + "\n"` (`tests/test_bf1030_flake_record.py:342`). The `watch` object is not edited.
 
-**The `watch` rule after this change** (`gate-flake-record.json:16`). Its window `after_commit` `481c182d` completed at run 20 of 20 on 2026-12-04, so no window is counting; these entries' first pairs are their discovery, not a recurrence. A later failure-and-pass of one of the 15 on one tree is recurrence evidence for #2173 (the entries' issue), which the orchestrator brings to the Architect for classification (`gate-flake-record.json:10`); it does not reopen #1967 while no window is counting.
+**The `watch` rule after this change** (`gate-flake-record.json:16`). Its window `after_commit` `481c182d` completed at run 20 of 20 on 2026-12-04, so no window is counting; these entries' first pairs are their discovery, not a recurrence. A later failure-and-pass of one of the 14 on one tree is recurrence evidence for #2173 (the entries' issue), which the orchestrator brings to the Architect for classification (`gate-flake-record.json:10`); it does not reopen #1967 while no window is counting.
 
 ## Section 4 -- Trackers
 
@@ -386,6 +386,7 @@ Run each against its named killer and record the result in the build report. If 
 2. **A start that fails after the client exists.** If `start()` raises after `semantic.py:183` (a non-conflict `ValueError` at `:206-207`, or a later error), `_client` stays set and `structural_services.py:69-71` drops the layer without `stop()`, keeping its streams. `evolution_store.py:193-203` releases its client on a degraded start; the same for this layer is a separate change.
 3. **The non-layer census growth:** `test_ad823_episodic_backup.py:21-35` (an unclosed test-side client), `ad601` and `ad567c` (mechanism not examined): a new issue if the verification run shows it.
 4. **`episodic.py:1826-1830` swallows a failed close with `pass`**, where BF-662 logs a warning; a consistency change outside this issue.
+5. **The record's entry `tests/test_ad1198_cluster_gate.py::test_m6_pinned_cluster_does_cross_ship_work_with_signed_provenance` names issue 1876**, which was completed on 2026-12-16 (its G5 item moved to #1523); the record's `issue` field is not validated against an issue's state. Re-point it when #1523 is next touched; not this slice's scope.
 
 ## Tracking (exact text; ASCII; insert at the top of `PROGRESS.md`, above whatever entry is first at build time, and at the top of `DECISIONS.md` Era V, above its first `###` entry)
 
@@ -395,7 +396,7 @@ Run each against its named killer and record the result in the build report. If 
 - `SemanticKnowledgeLayer.stop()` dropped its client reference without the client's release call. A chromadb 1.5.8 persistent client with a queried collection holds 4 C-runtime stdio streams until it is released; dropping the reference or a garbage collection gives none back. The stdio table holds 512 streams (509 usable), and three records-store test modules in one process took it from 509 to 1; OpenSSL's CA-file load and libxml2's file writes use stdio, which is the kind of call that failed late in the 3-worker night of 2026-12-16.
 - `stop()` now drops the reference and the collections, then calls the client's release method; a failed release is one warning and shutdown continues (BF-662's rule). A start after a stop on the same path builds a new chromadb system.
 - Not changed: a start that fails after the client exists still drops the layer without releasing it; the growth measured in three modules that do not build this layer is not addressed here.
-- Tests: 6 new functions; mutation: 11 rows, each killed by its named case. Flake record: the 15 entries of #2173 move to class C, repaired by this slice. Contract `prompts/bf-1087-semantic-layer-releases-its-chromadb-client.md`.
+- Tests: 6 new functions; mutation: 11 rows, each killed by its named case. Flake record: the 14 entries of #2173 move to class C, repaired by this slice; the two-cause node `test_s3_pinned_peer_fetches_an_attachment_over_real_http_with_no_bearer_token` stays open under #1523 (its 10 s forward timeout is not repaired). Contract `prompts/bf-1087-semantic-layer-releases-its-chromadb-client.md`.
 ```
 
 `DECISIONS.md` (Era V):
@@ -411,6 +412,7 @@ Section 3's mechanism sentence is record text and is given verbatim there. The s
 AD ledger: regenerated, not hand-edited. `scripts/gen_ad_ledger.py` reads BF numbers (`gen_ad_ledger.py:574`, `for series in ("AD", "BF")`; the gate runs its `--check`, `run_test_gate.py:1240`), and these entries introduce BF-1087, so after the tracker commit the orchestrator regenerates `docs/development/ad-ledger-snapshot.json` and `docs/development/open-ads-report.md` with `scripts/gen_ad_ledger.py` and commits the pair as the stack's fourth commit (as for BF-1086, `ef4e79fc3`); `gen_ad_ledger.py --check` exits 0. The Builder does not touch the pair. `scripts/ad_ceiling.py` on this tree: CEILING AD-1432, NEXT AD-1433 (from GitHub issue titles); this contract allocates no AD. BF-1087 is the number in #2173's title.
 
 Commit subjects (the repository form, as the `#2171:` commits; no AD or BF token; tracker, commit and PR text scan clean for the substrings fix, clos, resolv and the ledger's status words, `gen_ad_ledger.py:126-131`):
+0. `#2173: the flake record's 15 nodes from the nights of 2026-12-16 (Refs #2173)` (Revision 1: the record-only commit A of this branch, made by the orchestrator before the Builder starts: `scripts/gate_flake_record.py --write`, the 15 entries classified, `tests/test_bf1030_flake_record.py` passing at that commit)
 1. `#2173: the build prompt of the semantic layer's client release (Refs #2173)`
 2. `#2173: the semantic knowledge layer releases its chromadb client when it stops (Refs #2173)` (Sections 1 and 2)
 3. `#2173: the tracker entries and flake record of the semantic layer's client release (Refs #2173)` (Sections 3 and 4)
@@ -421,7 +423,7 @@ Commit subjects (the repository form, as the `#2171:` commits; no AD or BF token
 - [ ] The red-on-base check recorded: S1, S2, S4 red and S3, R1 green on the base; C1 red on Windows (output in the build report).
 - [ ] S1 to S4, C1 (on Windows) and R1 pass after Section 1.
 - [ ] `rg -n "\.close\(\)" src/probos/knowledge/semantic.py` lists the one call in `stop()`.
-- [ ] Section 3: either the 15 entries moved exactly as specified and `tests/test_bf1030_flake_record.py` passes, or the build report says why the section was skipped (count 0 or other).
+- [ ] Section 3: either the 14 issue-2173 entries moved exactly as specified and the issue-1523 two-cause entry gained only its one sentence, and `tests/test_bf1030_flake_record.py` passes; or the build report says why the section was skipped (count 0 or other).
 - [ ] The focused command passes at `-n 0`.
 - [ ] The verification run recorded with both figures, its drop classified per the rules above.
 - [ ] Every mutant in the table run against its named killer, result recorded. A precondition of the commit: the tracker's "11 rows, each killed by its named case" is true only after this campaign; if a row survives, that line changes (to the count killed and the survivor named) before the commit.
@@ -434,7 +436,7 @@ Commit subjects (the repository form, as the `#2171:` commits; no AD or BF token
 2. A `close()` that raises is caught as `Exception`, logged once at WARNING on `probos.knowledge.semantic` with `exc_info=True` and the `BF-1087` prefix, and `stop()` returns normally; nothing else in `stop()` can raise.
 3. `stop()` stays `async`, keeps its signature, and nothing else in `semantic.py` changes.
 4. The new tests: S1 to S4 start no chromadb; C1 is skipped off Windows, loads `ucrtbase` only inside its probe, closes every stream it opened in a `finally`, and compares the two counts with no slack; R1 restarts the same instance on the same path and asserts the indexed id.
-5. The flake record (if edited): only the 15 entries with `issue` 2173 change, only in `class`, `status`, `repaired_by` and `mechanism`; the file stays in the writer's format; `watch` is untouched.
+5. The flake record: commit A adds exactly the 15 nodes that `gate_flake_record.py --check` lists on tree `7e03d04a` (16 pairs), in the writer's format and with the texts given in Revision 1; the Builder's commit changes only the 14 issue-2173 entries, only in `class`, `status`, `repaired_by` and `mechanism`, appends one sentence to the issue-1523 two-cause entry, and leaves `watch` untouched.
 6. Tracker text matches Tracking verbatim; commit subjects follow the given form.
 7. No file outside `semantic.py`, the new test file, the flake record, `PROGRESS.md` and `DECISIONS.md` changes in the Builder's commits.
 
@@ -556,3 +558,14 @@ A8 CLAIM: the other chromadb clients in src
   2. C1 measures one table in one process; a stdio user on another thread of the test process during the window would move the count. None is known; the message prints both counts so a non-4 difference is visible and triaged.
   3. M9's killer depends on how chromadb treats a stopped cached system; S1 kills it regardless, and the campaign records which test did.
   4. The verification run's lower bound is 0 because the three non-layer modules' growth was measured only at 8 workers in the whole suite, not in one process.
+
+## Revision 1, 2026-12-17 (after the consult of 2026-12-16 23:50Z on the flake-record entries; the decisions are the Architect's, applied by the orchestrator)
+
+- **The record has 15 nodes, not 15 entries of one cause.** `gate_flake_record.py --check` lists 16 pairs on tree `7e03d04a`: 15 distinct nodes. Fourteen failed only in the 3-worker night `20261216-030111` (the stdio exhaustion of #2173). One, `tests/test_ad1198_peer_http_gate.py::test_s3_pinned_peer_fetches_an_attachment_over_real_http_with_no_bearer_token`, failed in two nights for different reasons, so it is one entry under issue 1523 (the gate-load timing family; its sibling m6 entry has the same shape) and stays open after this slice. Section 3, the section-list row, the dependencies, the commit list, the tracker line, the acceptance line and reviewer property 5 are amended in place to 14 entries plus one sentence.
+- **Commit A (the record-only commit), by the orchestrator before the Builder starts:** `scripts/gate_flake_record.py --write --gates-dir <the nightly worktree's logs/gates>` run from this branch's worktree (so that it writes this branch's file), then each of the 15 new entries classified (class R and status open as written; `issue` and `mechanism` set), `tests/test_bf1030_flake_record.py` run at `-n 0` and recorded. Its subject: `#2173: the flake record's 15 nodes from the nights of 2026-12-16 (Refs #2173)`.
+  - The mechanism of each of the 14 single-cause nodes (`issue` 2173): `Failed at 3 workers in the on-demand night 20261216-030111 with OSError: [Errno 24] Too many open files: the worker ran out of the C runtime's stdio stream table (_getmaxstdio() 512, 509 usable). Cause per #2173: SemanticKnowledgeLayer.stop() leaves its chromadb client open, so each runtime a worker starts and stops keeps four stdio streams. Passed on the same tree in the green night 20261216-070017.`
+  - The mechanism of the two-cause node (`issue` 1523), before this slice: `Two causes. (1) Night 20261216-010013, 8 workers: node-1's forward to node-2 went unanswered in its 10 s budget (unknown 1, 10.02 s; node-2 intents_received 0, 0 of 0 inbound frames read), the shape of the m6 cluster-gate entry; the night's bisect ended not-reproduced; cause unknown, gate-load timing family of #1523. (2) Night 20261216-030111, 3 workers: OSError: [Errno 24] Too many open files, the stdio table of #2173. Both passed in the green night 20261216-070017.`
+- **One branch and one pull request** hold commit A and the slice; one review round covers both; one full gate. Merge it with a merge commit, not a squash, so that commit A stays in history. A same-branch earlier commit satisfies the order requirement (discovery before repair); a second gate would test a tree that never ships.
+- **`--write` writes the file of the worktree where its script lives**: the orchestrator runs the branch's own `scripts/gate_flake_record.py` and checks `git status` shows the record file of this branch changed and the nightly worktree's untouched.
+- Section 3 of the build: 14 entries move to class C with `repaired_by ["BF-1087"]` and the appended sentence; the two-cause entry gains only ` Cause (2) repaired by BF-1087 (#2173); cause (1) is not, so the entry stays open.` The focused command is unchanged (`tests/test_bf1030_flake_record.py` is in it).
+- Recorded, left for later: item 5 (the m6 entry names a completed issue).
