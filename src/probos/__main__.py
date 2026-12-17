@@ -2891,6 +2891,8 @@ RESET_TIERS = {
             "vessel_clock.db",
             # AD-628i: the drill calendar measures due times on that ledger, and its drills are the old crew's
             "drill_calendar.db",
+            # AD-1426: the belief shadow ledger names the old crew's notebooks and holders
+            "belief_shadow.db",
             # AD-1340: archived episodes are nurture; a new crew must not inherit them
             "episode_archive.db",
             # BF-902: the per-episode indexes go with the episodes they index (chroma.sqlite3 above)
@@ -2992,6 +2994,7 @@ def _file_purpose(name: str) -> str:
         "session_last.json": "Session record",
         "vessel_clock.db": "Vessel clock stasis ledger",
         "drill_calendar.db": "Drill calendar change record",
+        "belief_shadow.db": "Belief revision shadow ledger",
         "scheduled_tasks.db": "Scheduled tasks",
         "events.db": "Event log",
         "checkpoints": "DAG checkpoints",

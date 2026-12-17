@@ -107,6 +107,7 @@ from probos.config_models.operations import (
 )
 from probos.config_models.knowledge import (
     ArchiveConfig,
+    BeliefRevisionConfig,
     CausalReasoningConfig,
     ChainOptimizerConfig,
     ChainOptimizerCounselorConfig,
@@ -3958,6 +3959,7 @@ class SystemConfig(BaseModel):
     telemetry: TelemetryConfig = TelemetryConfig()  # AD-461
     post_budget_telemetry: PostBudgetTelemetryConfig = PostBudgetTelemetryConfig()  # BF-238
     confidence: ConfidenceConfig = ConfidenceConfig()  # AD-444
+    belief_revision: BeliefRevisionConfig = BeliefRevisionConfig()  # AD-1426 (default OFF)
     lint: LintConfig = LintConfig()  # AD-563
     quality_trigger: QualityTriggerConfig = QualityTriggerConfig()  # AD-564
     quality_router: QualityRouterConfig = QualityRouterConfig()  # AD-565

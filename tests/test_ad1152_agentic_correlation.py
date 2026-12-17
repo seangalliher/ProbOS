@@ -375,6 +375,9 @@ async def _off_observation(
         "enabled": False, "crew_allowlist": [], "recordings_dir": "lesson-recordings",
         "idle_minutes": 20, "max_minutes": 90, "tts_wait_seconds": 20.0,
     }
+    # AD-1426 S1 (#2074): the belief_revision section was added after this capture too. It is default off, and while off
+    # no shadow recorder is built and no ledger file is created; this agentic-loop observation records nothing.
+    assert config.pop("belief_revision") == {"enabled": False, "shadow_retention_days": 90}
     # BF-932's loop-stall threshold (1.0 s; 0 starts no sampler) was added after this capture too. The sampler is
     # started in ProbOSRuntime.start, which this observation never calls.
     assert config["system"].pop("loop_stall_warn_seconds") == 1.0

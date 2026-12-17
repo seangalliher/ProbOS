@@ -337,4 +337,28 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "missing, so a file from before it gains the table on the next boot."
         ),
     ),
+    StoreDeclaration(
+        id="cognitive.belief-shadow",
+        title="Belief revision shadow ledger: the change each revision hook would make, never applied (AD-1426)",
+        owner_module="probos.cognitive.belief_shadow_store",
+        owner_symbol="BeliefShadowStore",
+        canonical_path="belief_shadow.db",
+        criticality=StoreCriticality.FEATURE_GATED,
+        lifecycle_owner="probos.runtime.ProbOSRuntime.start",
+        retention=StoreRetention.BOUNDED,
+        backup="included",
+        restore="point-in-time",
+        retention_note=(
+            "Append-only: one belief_shadow_event row per would-be change, and no UPDATE. Each append deletes "
+            "the rows older than belief_revision.shadow_retention_days (default 90) in the same transaction. "
+            "A divergent notebook pair gives two rows each time AD-554 reports it."
+        ),
+        notes=(
+            "Built only while belief_revision.enabled is true, by build_belief_shadow in ProbOSRuntime.start. "
+            "Opened through the ConnectionFactory for each call and closed before it returns, so shutdown has "
+            "no step for it. Schema version in PRAGMA user_version; a file of another version, or a "
+            "version-0 file holding schema objects, is never written. Reset tier 2 removes it; a soft reset "
+            "keeps it."
+        ),
+    ),
 )

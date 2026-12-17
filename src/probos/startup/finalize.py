@@ -4740,6 +4740,9 @@ async def finalize_startup(
                          config.novelty_gate.decay_hours)
         # AD-1228: attach standing interests before the loop starts (off: no side effect).
         await _wire_standing_interests(runtime=runtime, config=config, proactive_loop=proactive_loop)
+        # AD-1426: the belief-revision shadow recorder; None while belief_revision.enabled is off. Read with a
+        # default because finalize_startup also runs against test runtimes that are not ProbOSRuntime (as at :4702).
+        proactive_loop.set_belief_shadow(getattr(runtime, "belief_shadow", None))
         await proactive_loop.start()
         logger.info("proactive-cognitive-loop started (interval=%ss)", config.proactive_cognitive.interval_seconds)
 
