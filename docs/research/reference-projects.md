@@ -68,7 +68,7 @@ Projects appear here only as technical design references. Positioning against th
 |---|---|---|---|
 | AgentSkills.io (`SKILL.md`) | 2026-06-06 | passing | `crew-capability-architecture.md`; adopted for T2 skills (AD-596) |
 | MCP Apps | 2026-04-08 | passing | AD-597; `universal-agent-activation-research.md` |
-| AG-UI | never | never | none in the repository |
+| AG-UI | 2026-12-17 | checked | AD-1433 (#1991) Prior Art, `prompts/ad-1433-eventtype-per-domain-declarations.md` (one `EventType` discriminator documented in categories; nothing to adopt) |
 
 ## Isolation and sandboxing (interval: 90 days)
 
