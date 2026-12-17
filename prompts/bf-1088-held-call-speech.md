@@ -1,0 +1,744 @@
+# BF-1088 -- in a call, what the Captain says while a reply is pending is held and sent as his next turn, never dropped (#2183)
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17
+**Status:** ready to build on `origin/main` `efbc202d3` (tree `0d80c17a`). **Dependencies (merged):** BF-1025 slice 1 (`replyActive`, `REPLY_HOLD_MAX_MS`), BF-1027, BF-1029 slice 1. **Tests:** §4, Counts. **Numbers:** BF-1088 is the issue's own number; no new AD or BF. **#2183 closes** with this change. **Refs #1959** (slice 2 inherits §2's rule).
+
+**License posture.** No new dependency and no copied code.
+
+Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 0. Scope
+
+**In scope (UI only):**
+- The conversation controller holds call speech that arrives while the agent's turn is pending, and sends it as the next turn once the turn has been over for a quiet window.
+- `ProfileChatTab` shows the held text above the composer until it is sent or dropped.
+
+**Not in scope.** Changing any of these is a hard stop:
+- Every file under `src/`, `tests/`, `config/`, `scripts/` and `desktop/`.
+- `sendText` and its busy guard (`ProfileChatTab.tsx:1781`), and the `submitTranscript` wrapper's body (`:2320-2323`).
+- The values of `replyActive` and `canListen` (`:2312`, `:2314`).
+- `useMeetingVoice.ts`, `voice.ts`, `voiceActivity.ts`, `transformersStt.ts`, `bargeInDetector.ts`.
+- The 1:1 non-call arm (`:2357-2524`).
+- `REPLY_HOLD_MAX_MS`, `REPLY_POLL_MS`, `CONVERSATION_SPEECH_END_HANGOVER_MS`, the release time.
+- The echo gate and barge-in (#1959 S2).
+- The live vessel's `D:\ProbOS\ui\dist`: never built into.
+
+## 1. Problem (anchors at `efbc202d3`)
+
+1. **The drop.**
+   - The call arm (1:1 call and group call both run `ProfileChatTab.tsx:2285-2329`) passes `submitTranscript`, which calls `sendText` fire-and-forget (`:2320-2323`).
+   - `sendText` returns at once while a reply is pending (`:1781`: `sending || progressSendRef.current`). It shows nothing and keeps nothing: the call arm sets no `onTranscript`, so not even the composer gets the text.
+   - The controller still moves to `silence_pending` as if the turn had been sent (`conversationController.ts:420-431`).
+2. **The window.**
+   - `sending` stays true from `:1796` until the reply arrives: the 1:1 path clears it at `:2256`, the group path at `:1982`. BF-932 measured that turn start at 19-41 s.
+   - BF-1025 S1 keeps the mic armed through it (`replyActive`, `:2314`; `REPLY_HOLD_MAX_MS`, `conversationController.ts:175`).
+   - During playback the echo gate drops speech (`:2312`; `conversationController.ts:400-407`). That is barge-in's domain, not this drop.
+3. **Why "send when `sending` clears" is wrong.**
+   - `replyActive` reads false between a reply's arrival and its first audio, and between two crew replies (speech synthesis; BF-918 aims at about 1.5 s to first audio).
+   - A new send bumps `greetTokenRef` (`:1799`). That ends `ownsSpeech()` (`:2027-2030`), and the group voice batch then stops at its next reply (`:2040`; `useMeetingVoice.ts:141-148`).
+   - So held speech sent on the first false reading would cut the crew's spoken answer short.
+
+## 2. Solution
+
+**The rule (shared with #1959 S2; §10):**
+- The Captain's call speech is never dropped silently.
+- While the agent's turn is pending, speech is held, shown, and sent as his next turn once the turn has been over for a quiet window.
+- While a reply plays, speech stays echo-gated until S2.
+
+**Controller (`conversationController.ts`, the single owner of the held text):**
+- **When speech is held.** On the call path (`submitTranscript` given), an utterance that passed the echo gate is held when either:
+  - `replyActive` says the turn is pending, trusted while `silence_pending` for at most `REPLY_HOLD_MAX_MS` after the Captain's last submitted turn; or
+  - something is already held, so the order is kept.
+- **Joining.** Held utterances join in order with one space.
+- **On each hold:**
+  - the state becomes `silence_pending` if it was not, so the release timer's looks run;
+  - the quiet clock is set to now;
+  - `onHeldTranscript(text)` is called.
+- **When held text is sent.**
+  - The release timer looks every `REPLY_POLL_MS` (1 s). The held text goes at the first look that finds the turn over and at least W since the later of two times: the last look that found it pending, and the last hold. W = `min(HELD_TURN_QUIET_MS, release time)`, and `HELD_TURN_QUIET_MS` = 4 s.
+  - With a release time of 4 s or more, that is at least 3 s and less than 5 s after the turn ends. With a release time r under 4 s, it is at least r - 1 s and less than r + 1 s.
+  - An echo drop restarts the looks. In `ProfileChatTab` an echo drop happens only while speech plays, which is inside the turn.
+  - The send check comes before the release check, so the mic is never released with speech held.
+- **How it is sent.** Through the same submit path as a fresh utterance, without the echo gate again (it passed that gate when it was heard). `onHeldTranscript(null)` is called first.
+- **When the arm ends.** Disarm, a newer arm, pre-emption or reset drops held text (teardown). `onHeldTranscript` is not called then.
+- **Past the bound.** After `REPLY_HOLD_MAX_MS` the signal is no longer trusted, so held text goes W after the last look that trusted it. If the send path is still busy then, the stuck-signal case the bound exists for, it drops the text as it does today.
+
+**Chat (`ProfileChatTab.tsx`):**
+- `heldUtterance` state.
+- The call arm passes `onHeldTranscript` and clears the line on `'inactive'` and in its cleanup. The cleanup covers an `'inactive'` that the controller coalesced (BF-918's R21).
+- A `role="status"` line above the composer: `Held until the reply ends, then sent: "<text>"`.
+
+**Ranked options (the issue's three):**
+1. **Hold, show, send as the next turn after a quiet window. Chosen.** Nothing is lost, the order is kept, and the agent sees turn 1, its reply, then turn 2 (`history`, `:1805-1811`).
+2. Fold into the pending turn. Rejected: it needs a server-side cancel of the in-flight turn (the 1:1 chat POST and the AD-914 group fan-out run to completion; main lane).
+3. Keep dropping and show "not sent". Rejected: the Captain repeats himself in a voice call.
+
+**Rejected heavier designs:**
+- A gapless `replyActive` (a group-batch token in `useMeetingVoice`, the 1:1 in-flight speech key). It would change BF-1025's release contract and R-UI1 (`audioControl.test.tsx:1138-1173`) and 14 `useMeetingVoice` mocks. That belongs to S2 (§10).
+- A queue in `ProfileChatTab` keyed on `sending`. It would send in the synthesis gap (§1 item 3), and a 3,500-line file is the wrong owner.
+- Handing dropped held text back to the composer. Every reachable drop is an action of the Captain's that ends the call (hang-up, switching tab or agent, press-to-talk).
+
+## 3. The change (M1, M2)
+
+### 3.1 `ui/src/audio/conversationController.ts`
+
+**E1.** SEARCH
+```ts
+ *   (call path, ``replyActive`` given: the 30s counts only quiet after the agent's turn; BF-1025 S1)
+ *
+ * Press-to-talk preempts the conversation through the standard
+```
+REPLACE
+```ts
+ *   (call path, ``replyActive`` given: the 30s counts only quiet after the agent's turn; BF-1025 S1)
+ *   (call path: speech while the agent's turn is pending is held and sent as the next turn; BF-1088)
+ *
+ * Press-to-talk preempts the conversation through the standard
+```
+
+**E2.** SEARCH
+```ts
+   *  ``markAgentReplyComplete``), the timer is unchanged. */
+  replyActive?: () => boolean;
+  /** Defaults; tests override. */
+```
+REPLACE
+```ts
+   *  ``markAgentReplyComplete``), the timer is unchanged. */
+  replyActive?: () => boolean;
+  /** BF-1088 (#2183): the call path (``submitTranscript`` given) holds an utterance spoken while
+   *  ``replyActive`` says the agent's turn is pending, or while an earlier one is held, and submits the
+   *  held text as the Captain's next turn once the turn has been over for HELD_TURN_QUIET_MS. This
+   *  hears the held text (the utterances so far, joined by one space) on each hold, and ``null`` when
+   *  it is submitted. A held text is dropped when the arm ends; this is not called then. */
+  onHeldTranscript?: (text: string | null) => void;
+  /** Defaults; tests override. */
+```
+
+**E3.** SEARCH
+```ts
+let _idleSince = 0; // BF-1025 S1: Date.now() when the call last had a pending reply or speech
+let _opts: ArmOptions | null = null;
+```
+REPLACE
+```ts
+let _idleSince = 0; // BF-1025 S1: Date.now() when the call last had a pending reply or speech
+let _heldTranscript: string | null = null; // BF-1088: the Captain's call speech waiting for the agent's turn to end
+let _opts: ArmOptions | null = null;
+```
+
+**E4.** SEARCH
+```ts
+export const REPLY_HOLD_MAX_MS = 180_000;
+
+function _owns(owner: ControllerOwner): boolean {
+```
+REPLACE
+```ts
+export const REPLY_HOLD_MAX_MS = 180_000;
+/** BF-1088 (#2183): held speech goes once the turn has been over this long. ``replyActive`` is false for
+ *  a moment between a reply's arrival and its first audio, and between two crew replies (synthesis; BF-918
+ *  aims at about 1.5 s to first audio), and a turn sent in that gap would cut the crew's spoken replies
+ *  short. Never longer than the release time, so held speech goes before the mic is released. */
+export const HELD_TURN_QUIET_MS = 4_000;
+
+function _owns(owner: ControllerOwner): boolean {
+```
+
+**E5.** SEARCH
+```ts
+async function _onTranscript(owner: ControllerOwner, text: string): Promise<void> {
+  if (!_owns(owner)) return;
+  const trimmed = (text || '').trim();
+  if (!trimmed) return;
+  if (!_owns(owner) || _state === 'inactive') return;
+```
+REPLACE
+```ts
+async function _onTranscript(owner: ControllerOwner, text: string, fromHold = false): Promise<void> {
+  if (!_owns(owner)) return;
+  const trimmed = (text || '').trim();
+  if (!trimmed) return;
+  if (!_owns(owner) || _state === 'inactive') return;
+```
+
+**E6.** SEARCH
+```ts
+  // the mic mid-meeting). The 1:1 path passes no canListen and is unaffected.
+  if (owner.opts.canListen) {
+    if (!_owns(owner)) return;
+    const canListen = owner.opts.canListen();
+    if (!_owns(owner)) return;
+    if (!canListen) {
+      _refreshSilenceTimer(owner);
+      return;
+    }
+  }
+  if (!_owns(owner)) return;
+  _cancelSilenceTimer(owner);
+```
+REPLACE
+```ts
+  // the mic mid-meeting). The 1:1 path passes no canListen and is unaffected.
+  // BF-1088: held speech passed this gate when it was heard, so it is not gated again when it is sent.
+  if (owner.opts.canListen && !fromHold) {
+    if (!_owns(owner)) return;
+    const canListen = owner.opts.canListen();
+    if (!_owns(owner)) return;
+    if (!canListen) {
+      _refreshSilenceTimer(owner);
+      return;
+    }
+  }
+  // BF-1088 (#2183): in a call, speech while the agent's turn is pending, or behind speech already held,
+  // waits and goes as the next turn: the send path drops a turn while a reply is pending.
+  if (!fromHold && owner.opts.submitTranscript !== undefined
+    && (_heldTranscript !== null || _turnPending(owner, Date.now()))) {
+    _holdTranscript(owner, trimmed);
+    return;
+  }
+  if (!_owns(owner)) return;
+  _cancelSilenceTimer(owner);
+```
+
+**E7.** SEARCH
+```ts
+    _setState(owner, 'listening');
+  }
+}
+
+/** Signal that the agent's TTS reply has finished. Starts the
+```
+REPLACE
+```ts
+    _setState(owner, 'listening');
+  }
+}
+
+/** BF-1088 (#2183): the call's "the agent's turn is not over" signal. While the release timer runs it is
+ *  trusted for at most REPLY_HOLD_MAX_MS after the Captain's last submitted turn; a predicate that throws
+ *  counts as over (Tier-2: it cannot hold speech or the mic). */
+function _turnPending(owner: ControllerOwner, now: number): boolean {
+  const replyActive = owner.opts.replyActive;
+  if (replyActive === undefined) return false;
+  if (_state === 'silence_pending' && now - _replyHoldSince >= REPLY_HOLD_MAX_MS) return false;
+  try {
+    return replyActive() === true;
+  } catch {
+    return false;
+  }
+}
+
+/** BF-1088: hold an utterance until the agent's turn is over; the release timer's looks send it. */
+function _holdTranscript(owner: ControllerOwner, text: string): void {
+  if (!_owns(owner)) return;
+  _heldTranscript = _heldTranscript === null ? text : `${_heldTranscript} ${text}`;
+  const held = _heldTranscript;
+  if (_state !== 'silence_pending') _enterSilencePending(owner);
+  if (!_owns(owner)) return;
+  _idleSince = Date.now(); // the held utterance shows the turn is pending now
+  _notifyHeld(owner, held);
+}
+
+/** BF-1088: send the held text as the Captain's next turn. */
+function _sendHeld(owner: ControllerOwner): void {
+  const text = _heldTranscript;
+  if (text === null) return;
+  _heldTranscript = null; // taken: it is sent once
+  _notifyHeld(owner, null);
+  if (!_owns(owner)) return;
+  void _onTranscript(owner, text, true);
+}
+
+function _notifyHeld(owner: ControllerOwner, text: string | null): void {
+  try {
+    owner.opts.onHeldTranscript?.(text);
+  } catch {
+    // Tier-2: a display callback that throws must not lose or block the held turn.
+  }
+}
+
+/** Signal that the agent's TTS reply has finished. Starts the
+```
+
+**E8.** SEARCH
+```ts
+    if (_state !== 'silence_pending') return;
+    const now = Date.now();
+    let active = false;
+    try {
+      active = now - _replyHoldSince < REPLY_HOLD_MAX_MS && replyActive() === true;
+    } catch {
+      active = false; // Tier-2: a predicate that throws cannot keep the mic open
+    }
+    if (!_owns(owner)) return;
+    if (active) _idleSince = now;
+    if (now - _idleSince >= timeoutMs) {
+```
+REPLACE
+```ts
+    if (_state !== 'silence_pending') return;
+    const now = Date.now();
+    const active = _turnPending(owner, now); // BF-1088: the hold uses the same reading
+    if (!_owns(owner)) return;
+    if (active) _idleSince = now;
+    // BF-1088 (#2183): held speech goes before the release check, once the turn has been over long enough.
+    if (!active && _heldTranscript !== null && now - _idleSince >= Math.min(HELD_TURN_QUIET_MS, timeoutMs)) {
+      _sendHeld(owner);
+      return;
+    }
+    if (now - _idleSince >= timeoutMs) {
+```
+Inside the tick, `_turnPending` gives the same value as the old expression: the tick has already returned unless the state is `silence_pending`, the bound short-circuits before the predicate is called, and a throw counts as false. `const replyActive` at `:488` is still read at `:489`.
+
+**E9.** SEARCH
+```ts
+  _opts = null;
+  _agentId = null;
+  _lease = null;
+  _state = 'inactive';
+  if (options.releaseLease && oldLease !== null) {
+```
+REPLACE
+```ts
+  _opts = null;
+  _agentId = null;
+  _lease = null;
+  _heldTranscript = null; // BF-1088: a held utterance belongs to the arm that heard it
+  _state = 'inactive';
+  if (options.releaseLease && oldLease !== null) {
+```
+(The queued path at `:333-336` uses four-space indentation and has no `if (options.releaseLease` after it, so this SEARCH is unique. Every new arm passes through this teardown first, `:276-280`.)
+
+### 3.2 `ui/src/components/profile/ProfileChatTab.tsx`
+
+**E10.** SEARCH
+```tsx
+  const [sending, setSending] = useState(false);
+  const [listening, setListening] = useState(false);
+```
+REPLACE
+```tsx
+  const [sending, setSending] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [heldUtterance, setHeldUtterance] = useState<string | null>(null); // BF-1088 (#2183): call speech held until the reply ends
+```
+
+**E11.** SEARCH
+```tsx
+        submitTranscript: async (text: string) => {
+          const send = sendTextRef.current;
+          if (send) void send(text);
+        },
+        onStateChange: (state) => {
+          console.info(`AD-985: meeting conversation state: ${state}`);
+        },
+      });
+      return disposeConversation;
+    }
+```
+REPLACE
+```tsx
+        submitTranscript: async (text: string) => {
+          const send = sendTextRef.current;
+          if (send) void send(text);
+        },
+        // BF-1088 (#2183): speech while the reply is pending is held by the controller and sent when the turn ends.
+        onHeldTranscript: (text) => setHeldUtterance(text),
+        onStateChange: (state) => {
+          console.info(`AD-985: meeting conversation state: ${state}`);
+          if (state === 'inactive') setHeldUtterance(null); // BF-1088: the arm's held text ends with it
+        },
+      });
+      return () => {
+        setHeldUtterance(null); // BF-1088: also when the controller's 'inactive' was coalesced (BF-918's R21)
+        disposeConversation();
+      };
+    }
+```
+
+**E12.** SEARCH
+```tsx
+      {/* Attachment chips */}
+      {pendingUploads > 0 && (
+        <div role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>Uploading attachments...</div>
+      )}
+```
+REPLACE
+```tsx
+      {/* Attachment chips */}
+      {pendingUploads > 0 && (
+        <div role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>Uploading attachments...</div>
+      )}
+      {/* BF-1088 (#2183): call speech the controller holds until the reply ends, then sends as the next turn. */}
+      {heldUtterance !== null && (
+        <div data-testid="bf1088-held-utterance" role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>
+          {`Held until the reply ends, then sent: "${heldUtterance}"`}
+        </div>
+      )}
+```
+The line sits outside `showTranscript` (`:1418`, which gates only the message list, `:2794`), so it shows even when a call hides the transcript.
+
+### 3.3 The one new string
+
+| Where | Text |
+|---|---|
+| `bf1088-held-utterance` | `Held until the reply ends, then sent: "<held text>"` (ASCII quotes; the voicewave no-emoji scan, `voicewave.test.tsx:81`, stays green) |
+
+## 4. Tests
+
+**Counts (stated once; other sections refer here):**
+- **New named cases: 17.** File 1 has 12 (H1 to H12), File 2 has 4 (X1 to X4), and Q1 is added to an existing file. Each is one runtime test.
+- **Existing test amended: 1** (T8, File 3).
+- **Red first: 15** (H1 to H6, H9 to H12, T8, X1 to X4). **Green guards: 3** (H7, H8, Q1).
+- **Mutation rows: 15** (§6). **Browser cases: 0** (§7).
+- **Files changed: 11.** Production 2, Vitest 4 (2 new, 2 amended), documents 5 (this prompt's Build notes, `PROGRESS.md`, `DECISIONS.md`, `docs/development/open-ads-report.md`, `docs/development/ad-ledger-snapshot.json`).
+
+**Comment rule.** A test comment gives the case id and its premise only. It never names a mutation row, and never says "kills" or "guard".
+
+**File 1, new: `ui/src/audio/__tests__/conversationController.heldTurn.bf1088.test.ts`.**
+- Copy the harness of `conversationController.replyHold.bf1025.test.ts:14-145`: the mocks, `_resetAll`, `submitTranscript`, `t0`, `armCall`, `captainSpeaks`, `submitFirstTurn`, `runToMs`, `runTo`, `expectArmed`, `expectReleased`, and `beforeEach`/`afterEach` with fake timers.
+- Import `HELD_TURN_QUIET_MS`.
+- Times are seconds after `t0`. The release timer looks at whole seconds after it was entered.
+- `pending45` means `() => Date.now() - t0 < 45_000`.
+
+| Case | Name and steps | Red without the change because |
+|---|---|---|
+| H1 | `speech_while_the_reply_is_pending_is_held_not_submitted`: `replyActive: () => true`, `onHeldTranscript` spy. First turn; at 10 speak `and the shields`. Submits 1; spy last called with `and the shields`; armed; at 100 still 1 | it submits at once (2) |
+| H2 | `the_held_text_is_sent_once_the_turn_has_been_over_for_4_s`: `HELD_TURN_QUIET_MS` is 4000; `pending45`; speak `two` at 20. At 47: 1; at 48: 2, second call `two`; spy calls `[['two'], [null]]`; armed; at 60 still 2 | submitted at 20 |
+| H3 | `held_utterances_join_in_order_as_one_turn`: `pending45`; `two` at 20, `three` at 30. Spy calls `['two']`, `['two three']`; at 48: 2, second call `two three`; at 60 still 2 | each submits at once |
+| H4 | `past_the_bound_held_text_goes_and_later_speech_joins_it`: `replyActive: () => true`; `one more` at 100; at 181 speak `late`. At 184: 1; at 185: 2, second call `one more late` | submitted at 100 |
+| H5 | `disarm_drops_held_text_and_a_new_arm_starts_clean`: `() => true`; `old` at 10; `disarmConversationMode()`. Spy calls `[['old']]` (no `null`); re-arm `armCall({ replyActive: () => false })`; speak `fresh`. Submits 2, last call `fresh` | `old` submitted at 10, so the counts differ |
+| H6 | `speech_with_no_turn_yet_and_a_pending_send_is_held`: `let pending = true`; arm with `replyActive: () => pending`; set `t0 = Date.now()`; speak `while typing` right away. State `silence_pending`, mic armed, 0 submits; at 10 set `pending = false`. At 13: 0; at 14: 1, `while typing` | submitted at once |
+| H7 | `without_replyActive_speech_submits_at_once`: `armCall()`; first turn; speak `two`; 2 submits at once | (green guard) |
+| H8 | `an_echo_is_dropped_not_held`: `pending45`, `canListen: () => !echoing`; at 10 `echoing = true`, speak `echo`; spy never called, 1 submit; `echoing = false`; at 60 still 1 | (green guard) |
+| H9 | `a_throwing_onHeldTranscript_does_not_lose_the_turn`: spy throws; `pending45`; `two` at 20; at 48: 2, `two` | submitted at 20 |
+| H10 | `held_text_is_not_gated_again_when_sent`: `let pending = true`, `let echoing = false`; `canListen: () => !echoing`; `two` at 20; at 30 set `pending = false`, `echoing = true`. At 33: 1; at 34: 2, `two` | submitted at 20 |
+| H11 | `with_a_release_time_under_4_s_held_text_goes_before_the_release`: `silenceTimeoutMs: 1000`, `pending45`; `two` at 20. At 45: 2, `two`, armed | submitted at 20 |
+| H12 | `a_hold_marks_the_turn_pending_even_between_looks`: `let pending = false`; first turn; at 10.2 `pending = true`; at 10.4 speak `two`; at 10.6 `pending = false`. At 14: 1; at 15: 2, `two` | submitted at 10.4 |
+
+**File 2, new: `ui/src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx`.** The real `ProfileChatTab` and the real controller and arbiter. Doubles only at the edges:
+- Copy `ProfileChatTab.audioControl.test.tsx:19-79` except its controller mock (`:47-51`), and add `stopSpeaking: vi.fn()` to the `voice` mock.
+- The `transformersStt` mock comes from `ProfileChatTab.bf918.test.tsx:33-42` (it records transcript listeners), and `voiceActivity` from `:44-49`.
+- Helpers from `audioControl`: `renderProfileChat`, `response`, `mkAgent`, `mkThread`, `resetStore`, `seed`, `setMeeting`, `deferred` (`:153-336`).
+- A network double. The first non-trigger `/api/agent/audio-host/chat` POST and the first `/api/threads/<id>/messages` POST each wait for a deferred. Later ones answer at once.
+- `beforeEach`: `_resetConversationControllerForTests()`, `resetMicArbiter()` (`bf918:153-154`), `vi.useFakeTimers({ shouldAdvanceTime: true })`. `afterEach`: the same resets, `vi.useRealTimers()`.
+- Speak with `captainSays` (`bf918:132-134`). Move time with `await act(async () => { await vi.advanceTimersByTimeAsync(ms); })`.
+- Each case first waits for `getConversationState()` to be `listening`.
+- Setup: `seed(thread, { tts: false, callAudio: true, conversation: true })`.
+
+| Case | Name and steps | Red without the change because |
+|---|---|---|
+| X1 | `one_to_one_call_speech_during_a_pending_reply_is_held_shown_and_sent_next`: thread `['captain', AGENT_ID]`, meeting live. Say `one`, then 1 non-trigger chat POST (pending). Say `two`: still 1, and `bf1088-held-utterance` reads `Held until the reply ends, then sent: "two"`. Resolve with `{ response: 'First answer.' }`; advance 6000 ms. 2 POSTs; the second's `message` is `two` and its `history` contains `First answer.`; the line is gone | no line, and no second POST |
+| X2 | `group_call_speech_during_a_pending_reply_is_held_and_sent_next`: thread `['captain', AGENT_ID, PEER_ID]`, meeting live. Say `one`, then 1 group POST (pending). Say `two`: still 1; the line shows `two`. Resolve with one `per_agent_replies` entry; advance 6000 ms. 2 group POSTs, the second's `body` is `two`; the line is gone | no line, and no second POST |
+| X3 | `ending_the_call_drops_held_speech`: X1 up to the line. `setMeeting(thread.id, false)`; the line is gone. Resolve; advance 10000 ms; still 1 non-trigger chat POST | no line to see (the premise step fails) |
+| X4 | `a_newer_arm_clears_the_held_line`: X1 up to the line. `act(() => { armConversationMode({ agentId: 'other-arm' }); })`; the line is gone. Resolve; advance 10000 ms; still 1 non-trigger chat POST | no line to see |
+
+**File 3, amended: `conversationController.replyHold.bf1025.test.ts`, T8 (`:280-298`).** Grep the lines first.
+- Rename it `a_captain_utterance_during_the_hold_is_held_and_sent_after_the_bound`.
+- Comment: `// T8 (section 4), updated by BF-1088 (#2183): an utterance while the reply signal says pending is held, not submitted at once; with the signal stuck true it goes 4 s after the 180 s bound.`
+- Steps: first turn; at 100 speak `and one more thing`, 1 submit, armed. At 182: 1. At 183: 2, second call `and one more thing`. At 250: armed. At 391: armed. At 393: released.
+- Why those times: the hold ends at the bound, the last trusted look is at 179 s, and the text goes at 183 s. The new turn's bound runs to 363 s, its last trusted look is at 362 s, and the release comes at 392 s.
+- Red without the change: it submits at 100.
+
+**File 4, amended: `ProfileChatTab.audioControl.test.tsx`, Q1.** Added inside `describe('BF-1025 S1 …')` after R-UI5 (`:1224`).
+
+| Case | Name and steps | Green guard because |
+|---|---|---|
+| Q1 | `the_call_arm_submit_during_a_pending_send_posts_nothing_and_after_it_posts`: premise of §1 item 1. A 1:1 live call like R-UI1 (`:1139-1146`); `network.chatJson` deferred. `submitTranscript('one')` gives `typedChatPosts()` 1. `submitTranscript('two')` and flush: still 1. Resolve; wait for `replyActive()` false. `submitTranscript('three')`: 2 | the send path is unchanged, and it is why the controller must hold |
+
+## 5. Enumeration (for the reviewer)
+
+- **Arm callers in production:**
+  - `ProfileChatTab.tsx:2297` (call arm; the only one that passes `submitTranscript`) and `:2516` (1:1 non-call; it passes neither `submitTranscript` nor `replyActive`, R-UI5 `audioControl:1216-1224`). With neither option given, the hold condition is false, so that arm's transcripts take today's path unchanged.
+  - The press-to-talk path does not arm the controller.
+- **Tests that run the real controller with `replyActive`:** only `conversationController.replyHold.bf1025.test.ts`.
+  - T8 is the one case that speaks a second time while the signal is true; it is amended.
+  - T5 part 2 speaks only as echo (`canListen` false), which comes before the hold.
+  - `audioControl` mocks the controller (`:47-51`).
+  - `bf918` arms the real controller without `replyActive` (`:811`).
+- **Files that mock the controller:** they receive a new option and read no new export, so they are unaffected.
+- **`?raw` scanners:**
+  - There is no scanner of `conversationController.ts`.
+  - The `ProfileChatTab.tsx` scanners (`voicewave`, `audioControl`, `threadTranscript`, `a2ui`, `ad1062`, `ad1075`, `voice.balancedEnd`) pin none of `return disposeConversation;`, `meeting conversation state` or `Uploading attachments`.
+  - `voicewave:53`'s regex (`submitTranscript … sendTextRef.current`) and `:72-74` (the dependency array) still match.
+- **Exact `Uploading attachments...` queries:** `crewSession.test.tsx:276`, `room-attachments.spec.ts:108`. The held line has different text and renders only in a call.
+- **The cleanup's `setHeldUtterance(null)`** is the backstop for BF-918's R21 (a coalesced `'inactive'`). No case drives R21 (BF-918 recorded the same), so it has no mutation row.
+
+## 6. Mutation table (M3)
+
+**Rules (BF-1064 §6):**
+- Count each `old` with `grep -c -F`; it must print 1 in its file. Two rows may share an `old`.
+- The baseline passes first.
+- Restore the file after every row.
+- A kill counts only when the failing test's name is the row's case.
+- Record the base tree and each file's sha256. This is the campaign of record.
+
+**Part B1088** = `npx vitest run src/audio/__tests__/conversationController.heldTurn.bf1088.test.ts src/audio/__tests__/conversationController.replyHold.bf1025.test.ts src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx`
+
+| Row | File | `old` | `new` | Killed by |
+|---|---|---|---|---|
+| K1 | ctl | `    && (_heldTranscript !== null \|\| _turnPending(owner, Date.now()))) {` | `    && false) {` | H1 |
+| K2 | ctl | K1's `old` | `    && _turnPending(owner, Date.now())) {` | H4 |
+| K3 | ctl | `    if (!active && _heldTranscript !== null && now - _idleSince >= Math.min(HELD_TURN_QUIET_MS, timeoutMs)) {` | `    if (_heldTranscript !== null) {` | H2 |
+| K4 | ctl | K3's `old` | `    if (!active && _heldTranscript !== null) {` | H2 |
+| K5 | ctl | K3's `old` | `    if (!active && _heldTranscript !== null && now - _idleSince >= HELD_TURN_QUIET_MS) {` | H11 |
+| K6 | ctl | `` _heldTranscript = _heldTranscript === null ? text : `${_heldTranscript} ${text}`; `` | `_heldTranscript = text;` | H3 |
+| K7 | ctl | `  if (_state !== 'silence_pending') _enterSilencePending(owner);` | (empty) | H6 |
+| K8 | ctl | `  _idleSince = Date.now(); // the held utterance shows the turn is pending now` | (empty) | H12 |
+| K9 | ctl | `  _heldTranscript = null; // BF-1088: a held utterance belongs to the arm that heard it` | (empty) | H5 |
+| K10 | ctl | `  if (_state === 'silence_pending' && now - _replyHoldSince >= REPLY_HOLD_MAX_MS) return false;` | (empty) | H4 |
+| K11 | ctl | `  if (owner.opts.canListen && !fromHold) {` | `  if (owner.opts.canListen) {` | H10 |
+| K12 | ctl | `  _notifyHeld(owner, null);` | `  owner.opts.onHeldTranscript?.(null);` | H9 |
+| K13 | ctl | `  _heldTranscript = null; // taken: it is sent once` | (empty) | H2 |
+| K14 | chat | `        onHeldTranscript: (text) => setHeldUtterance(text),` | `        onHeldTranscript: () => undefined,` | X1 |
+| K15 | chat | `          if (state === 'inactive') setHeldUtterance(null); // BF-1088: the arm's held text ends with it` | (empty) | X4 |
+
+(`ctl` = `ui/src/audio/conversationController.ts`; `chat` = `ui/src/components/profile/ProfileChatTab.tsx`. The `\|` in K1 and K2 is a table escape: the file holds a plain `||`.) A mutant may fail more cases than its named one; record the named one.
+
+## 7. No browser spec
+
+The cross-seam case (File 2) runs the real component, controller and arbiter, with doubles only at the network, speech-to-text and speech-output edges. A browser run would add nothing that can be checked without a real microphone. Real speech and timing are the Captain's live check (§13).
+
+## 8. Milestones (each Builder delegation at about 150 tool calls or fewer; tests first)
+
+Run from `ui/`.
+
+| M | Files | Commands | Commit body records |
+|---|---|---|---|
+| M1 | `conversationController.ts`, File 1, File 3 (T8) | First File 1 and T8 on the base: each red for its §4 reason, H7 and H8 green. Then E1 to E9; `npx tsc -b`; `npx vitest run src/audio/__tests__` | each case's red or green; the count before and after |
+| M2 | `ProfileChatTab.tsx`, File 2, File 4 (Q1) | Before editing, grep the seven scanners (§5) for the three strings. File 2 red and Q1 green on M1's tree; then E10 to E12; `npx tsc -b`; `npx vitest run src/components/profile/__tests__ src/audio/__tests__ src/__tests__/ProfileChatTab`; then the whole UI suite `npx vitest run --maxWorkers=2` | the same, plus the whole-suite count |
+| M3 | none | the §6 campaign | the campaign of record |
+| M4 | Build notes, `PROGRESS.md`, `DECISIONS.md`, ledger pair | §12; `gen_ad_ledger.py --check` | the tracking |
+
+- **Fake timers.** If `shouldAdvanceTime` fake timers do not work with RTL's `waitFor` in File 2, use real timers with a 20 s per-case timeout and real waits of the same lengths. Record that as a departure.
+- **Leftovers (AD-1359).** Nothing is expected to become unused. List every judgement you made where this prompt is silent.
+- **Departures.** A departure that amends a §4 case or a §6 row amends that row in the same edit.
+
+## 9. What does not change
+
+- `sendText` and every path inside it.
+- The non-call 1:1 arm.
+- `replyActive`, `canListen`, the release time and its bound.
+- `useMeetingVoice`.
+- The echo gate and barge-in.
+- BF-1025's release behaviour: T1 to T7, T9 and T10 run unchanged.
+
+## 10. Follow-ups and inheritance
+
+**#1959 slice 2 inherits §2's rule.**
+1. The "turn over" signal stays `replyActive`. S2 may make it gapless (a group-batch token, the 1:1 in-flight speech key) and then shrink `HELD_TURN_QUIET_MS`, which lives in one place.
+2. `canListen`, `_refreshSilenceTimer`, the barge-in detector and its thresholds, `CONVERSATION_SPEECH_END_HANGOVER_MS`, `REPLY_HOLD_MAX_MS` and the release time are unchanged.
+3. S2 decides whether an utterance that barges in waits out the quiet window or goes at once.
+4. S2's cues may reuse `onHeldTranscript`.
+5. Dropping held speech at the end of an arm is S2's "released" cue to say.
+
+**Considered, deferred:**
+- A cancel button on the held line.
+- The non-call conversation arm posting a second utterance concurrently (`conversationController.ts:433-438`). Both turns are delivered, so it is not a drop.
+
+## 11. Review brief (paste to the Diff Reviewer)
+
+> **Change.** BF-1088 (#2183), UI only. In a call, speech that arrives while the agent's turn is pending was dropped by `sendText`'s busy guard. The conversation controller now holds it and joins later utterances to it. `ProfileChatTab` shows `Held until the reply ends, then sent: "<text>"`. The controller sends the text as the Captain's next turn at the first release-timer look that finds the turn over and at least min(4 s, release time) since the later of the last look that found it pending and the last hold. When the arm ends, the held text is dropped. Contract: `prompts/bf-1088-held-call-speech.md`.
+>
+> **Properties.**
+> 1. Production lines change only in `conversationController.ts` and `ProfileChatTab.tsx` (E1 to E12).
+> 2. With no `submitTranscript`, or no `replyActive` and nothing held, every transcript takes today's path.
+> 3. The echo gate runs before the hold, so an echo is never held. Held speech is not gated again when sent.
+> 4. Held speech is sent once, in order, as one turn. It is never sent while the signal says pending within the bound.
+> 5. The send check comes before the release check, so the mic is never released with speech held, whatever the release time.
+> 6. Every arm end goes through teardown, which drops held text without calling back. The chat clears the line on `'inactive'` and in cleanup.
+> 7. Inside the tick, `_turnPending` equals the replaced expression, so BF-1025's release timing is unchanged.
+> 8. A throwing `onHeldTranscript` cannot lose or block the turn.
+> 9. `ProfileChatTab` reads no new export from the controller.
+> 10. Each §6 `old` occurs exactly once.
+>
+> **Ask the reviewer to:**
+> - check a hold that lands while an earlier submit is in flight (`transcribing` or `submitted`);
+> - check the §2 timing statement against E7 and E8;
+> - check whether a 4 s window covers the gap between a reply's arrival and its first audio, and between two crew replies (`ProfileChatTab.tsx:1982`, `:2037-2057`; `useMeetingVoice.ts:141-175`);
+> - check that the non-call 1:1 arm is untouched.
+>
+> **Tags.** Severity, reach, regression and size, as before.
+>
+> **Consumers.** Both arms of `ProfileChatTab`; the 1:1 and group send paths; the controller test files (§5); `ProfileChatTab.bf918.test.tsx` (real controller, non-call arm).
+>
+> **Live probes.** None.
+
+## 12. Tracking (M4, in this order)
+
+**Verify-first on the base.** `PROGRESS.md:3` starts `**BF-1029 slice 1 (2026-12-17), #1964`, and `grep -c -F "### BF-1029 slice 1 -- " DECISIONS.md` prints 1. If either fails, put the entries at the top and report it.
+
+1. **This prompt:** append `## Build notes` with the campaign of record and any departures.
+2. **`PROGRESS.md`:** a new top entry above BF-1029 slice 1, using the host's local date: `**BF-1088 (<date>), #2183 -- in a call, what the Captain says while a reply is pending is held and sent as his next turn, never dropped.**` Bullets:
+   - Cause (§1);
+   - Change (§2; rebuild `ui/dist`, no restart);
+   - Tests: "§4's counts; the mutation campaign of record";
+   - The Captain sees: `Held until the reply ends, then sent: "..."` above the composer, then his words go 3 to 5 s after the reply ends;
+   - #1959 slice 2 inherits the rule;
+   - Contract path.
+3. **`DECISIONS.md`:** directly under `## Era V — Civilization (Phases 31-36)` (`:11`), above BF-1029 slice 1. ASCII:
+
+   ### BF-1088 -- in a call, the Captain's speech while a reply is pending is held, shown and sent as his next turn after a quiet window (<date>, #2183)
+   - **The rule.** In a call, an utterance heard while the agent's turn is pending (a reply on its way or being spoken, trusted for at most 180 s after his last turn), or while earlier speech is held, is held by the conversation controller, joined in order, and shown above the composer. It goes as the Captain's next turn at the first look that finds the turn over and at least min(4 s, release time) since the turn was last seen pending or speech was last held: 3 to 5 s after the turn ends at the default release time. It goes before the mic can be released. Ending the call, another tab taking it, switching agent or press-to-talk drops it. While a reply plays, speech stays echo-gated until barge-in (#1959 slice 2), which inherits this rule.
+   - **Why.** The send path drops a turn while a reply is pending, and since BF-1025 slice 1 the mic stays open through the 19 to 41 s turn start, so the Captain's words were lost with no sign. The quiet window is needed because the turn signal reads false during speech synthesis, and a new turn sent then cuts the crew's spoken replies short.
+   - **Not covered.** A cancel for held speech; a gapless turn signal (slice 2 of #1959); held speech past the 180 s bound while the send path is still busy is dropped as before.
+   - **Rejected.** Folding into the pending turn (needs a server-side cancel of the in-flight turn); dropping with a "not sent" note (he repeats himself); sending when the reply arrives (cuts the crew's speech short); a queue in the chat component keyed on its busy flag; handing dropped speech to the composer.
+4. **`docs/development/roadmap.md`:** no row. The Bug Tracker table stops at BF-927, and the issue is the record.
+5. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
+6. **One documents commit:** stage by path; never `git add -A`.
+7. **Verify:** `gen_ad_ledger.py --check` exits 0.
+
+## 13. PR text rules
+
+**Subject:**
+- No `AD-` or `BF-`, and none of close, fix or resolve.
+- Example: `HXI calls: speech during a pending reply is held and sent next`.
+
+**Body:**
+- UI only; rebuild `ui/dist`, no vessel restart.
+- Decided by the Architect:
+  - hold, show and send as the next turn;
+  - the 4 s quiet window and why;
+  - an arm end drops held speech;
+  - #1959 slice 2 inherits the rule.
+- Review rounds and `Size findings: <n>`.
+- The broad gate's label `bf-1088`, its kind and its worker count.
+- The live check below.
+- `Refs #1959` appears with no closing word before it.
+- The body ends with exactly `Closes #2183.`
+
+**Commit messages** end with `Refs #2183`.
+
+**Pre-push scan (the orchestrator).** Each must print nothing:
+- `git log origin/main..HEAD --format=%B | grep -n -i -E "(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]:]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+"`
+- the same `grep` over the PR title, and over the PR body file with its final `Closes #2183.` line removed.
+
+**The live check (the Captain's actions, not decisions):**
+1. Rebuild `ui/dist`.
+2. In a call with Ezri in conversation mode, say something. While she is thinking, say a second thing: `Held until the reply ends, then sent: "..."` appears above the composer.
+3. After her reply has been spoken, about 3 to 5 s later, the second thing is sent and she answers it.
+4. Say something while she is thinking and hang up: the line disappears and nothing more is sent.
+
+Before the merge: `scripts/nightly_status.py --check-merge`.
+
+## 14. Acceptance criteria
+
+1. Each §6 `old` prints 1 with `grep -c -F` in its file.
+2. `git diff --name-only origin/main...HEAD` lists exactly the 11 files of §4.
+3. All M1 and M2 commands exit 0, and the cases in §4 pass. Report the whole-suite count measured at M2.
+4. The campaign of record shows every §6 row killed by its named case.
+5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1088 -- " DECISIONS.md` prints 1.
+6. The broad gate is green with a receipt: `scripts/run_test_gate.py --label bf-1088 --receipt logs/gates/bf-1088.receipt.json`.
+7. The §13 scan prints nothing.
+8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 15. Prior Art and Blind Spots
+
+**Prior art:**
+- **External:**
+  - LiveKit Agents handles speech that arrives during a speculative reply by discarding that reply and generating a new one with the new context ([turns](https://docs.livekit.io/agents/logic/turns/), [turn detection](https://docs.livekit.io/agents/build/turn-detection)). That is the "fold" option. Rejected here: ProbOS has no cancel for an in-flight turn (main lane). Considered, deferred.
+  - The external review is limited to one search because this is a bug fix. `docs/research/reference-projects.md` was not reviewed.
+- **Internal:**
+  - AD-985's fire-and-forget submit (`conversationController.ts:82-94`) is the root of the drop.
+  - BF-1025 S1's `replyActive` and its bound are reused unchanged.
+  - BF-918's R21 (coalesced `'inactive'`) explains the cleanup clear.
+  - AD-1062's greet token (`ProfileChatTab.tsx:1799`) is why sending in a synthesis gap cuts speech short.
+  - `docs/research/universal-agent-activation-research.md:305` lists strict turn-taking, which this keeps.
+
+**Blind spots found and settled:**
+1. The synthesis gap in `replyActive`: settled by the quiet window (§1 item 3).
+2. Order inversion when speech arrives past the bound while text is held: settled by joining (H4).
+3. Speech with no turn yet while a typed send is pending: the hold enters `silence_pending` (H6).
+4. A release time under 4 s: the window is capped at the release time (H11).
+5. A turn shorter than one look: the hold itself marks the turn pending (H12).
+6. Two tabs: only the tab that plays the call keeps a mic (BF-1027), so only one tab holds.
+7. Text the Captain types while speech is held: a typed send that lands inside the window goes first, and the held speech follows its reply. Send order is kept and nothing is lost.
+
+## 16. Verified Against Codebase (2026-12-17, `efbc202d3`, tree `0d80c17a`; the work tree's HEAD tree is the same)
+
+```
+conversationController.ts
+  :33   (call path, ``replyActive`` given: the 30s counts only quiet after the agent's turn; BF-1025 S1)
+  :91-94  submitTranscript?: ( text: string, history: ... ) => Promise<void>;
+  :103-110  replyActive doc; replyActive?: () => boolean; /** Defaults; tests override. */
+  :131-133  _replyHoldSince / _idleSince / _opts
+  :171  const REPLY_POLL_MS = 1000;   :175  export const REPLY_HOLD_MAX_MS = 180_000;
+  :226  if (_state === next) return true;
+  :276-280  armConversationMode tears down first   :308-321 onPreempted -> _enqueuePreemptedInactiveNotification
+  :346  _whisperUnsubArmed = armWhisperStt();
+  :390  async function _onTranscript(owner: ControllerOwner, text: string): Promise<void> {
+  :400-408  canListen gate -> _refreshSilenceTimer   :420-431 submitTranscript branch -> _enterSilencePending
+  :454  only _setState(owner, 'agent_speaking') (fetch path)   :465-469 end of _onTranscript, markAgentReplyComplete doc
+  :488-489  const replyActive = owner.opts.replyActive; if (replyActive === undefined) {
+  :502-521  tick: _state check, active expression, idle, release, setTimeout(tick, REPLY_POLL_MS)
+  :528-531  _refreshSilenceTimer no-ops when _silenceTimer === null
+  :649-652  _opts = null; _agentId = null; _lease = null; _state = 'inactive';
+  :656-657  _notifyInactive(oldOpts, ...) when shouldNotifyInactive
+ProfileChatTab.tsx
+  :146-149  conversationSilenceTimeoutMs: 1000..300000 else 30000
+  :410-411  const [sending, setSending] / const [listening, setListening]
+  :536  const sendingRef = useRef(false);   :1286-1288 sendingRef.current = sending
+  :1418  const showTranscript = !(meetingActive && !meetingChatVisible);
+  :1781  if ((!text && pendingAttachments.length === 0) || sending || progressSendRef.current) return;
+  :1796  setSending(true);   :1799 greetTokenRef.current += 1;
+  :1982  setSending(false); (group, before the reveal)   :2027-2030 ownsSpeech   :2040 shouldContinue
+  :2105  message: text || '(attachment)',   :2110 fetch(`/api/agent/${requestAgentId}/chat`
+  :2256  setSending(false); (finally)   :2262 sendTextRef.current = sendText;
+  :2285-2329  meeting arm: canListen :2312, replyActive :2314, submitTranscript :2320-2323, return disposeConversation :2328
+  :2507-2524  1:1 arm onStateChange/'inactive' and cleanup (BF-918 pattern)
+  :2796-2799  Attachment chips / Uploading attachments... status
+useMeetingVoice.ts
+  :141-148  shouldContinue (settles when the hook's shouldContinue is false)   :164-168 onSpeakingChange
+voiceActivity.ts  (C's premise)
+  :528 _flushSpeechForReopen()   :535-546 flush closes an utterance before a reopen   :764-769 stopVoiceActivity has no tap reset
+hearingLink.ts:39  stopVoiceActivity();   git log: 092f87de1 (AD-1378 UH1)
+Tests
+  replyHold.bf1025:280-298 T8   audioControl:47-51 controller mock, :1098-1111 emitSpeech/typedChatPosts, :1138-1173 R-UI1, :1216-1224 R-UI5
+  bf918:33-49 STT/VAD doubles, :132-134 captainSays, :811 direct arm   voicewave:53, :72-74, :81
+```
+
+### Absence Verified (2026-12-17)
+
+```
+CLAIM: only ProfileChatTab arms the controller in production
+RUN:   Grep 'armConversationMode\(' ui (non-test)
+FOUND: ProfileChatTab.tsx:2297, :2516 (definition conversationController.ts:266)
+HOLDS: yes
+
+CLAIM: only the meeting arm passes submitTranscript
+RUN:   Grep 'submitTranscript' ui/src excluding __tests__
+FOUND: conversationController.ts:91 (type), :420-422 (use); ProfileChatTab.tsx:2320
+HOLDS: yes
+
+CLAIM: only replyHold.bf1025 runs the real controller with replyActive
+RUN:   Grep 'replyActive' ui/src/**/__tests__ (count)
+FOUND: replyHold.bf1025 26; audioControl 11 (controller mocked at :47-51)
+HOLDS: yes
+
+CLAIM: no scanner pins conversationController.ts or the changed ProfileChatTab lines
+RUN:   Grep 'conversationController\.ts\?raw' ui/src; Grep 'disposeConversation|meeting conversation state|Uploading attachments' ui
+FOUND: no scanner; only ProfileChatTab.tsx itself, crewSession.test.tsx:276/286, room-attachments.spec.ts:108/112
+HOLDS: yes
+
+CLAIM: the new names do not exist yet
+RUN:   Grep 'HELD_TURN_QUIET_MS|bf1088|BF-1088|onHeldTranscript|heldUtterance' ui
+FOUND: none
+HOLDS: yes
+
+CLAIM: the call path never enters agent_speaking
+RUN:   Grep "'agent_speaking'\)" conversationController.ts
+FOUND: :232/:234 (_setState bookkeeping), :371, :454 (fetch path only), :473
+HOLDS: yes
+
+CLAIM: no browser spec drives conversation mode
+RUN:   Grep 'hxi_chat_mic_mode|conversationController' ui/e2e
+FOUND: meeting-avatars.spec.ts:123, :505 (both 'ptt')
+HOLDS: yes
+```
+
+### Builder verify-first steps (run on the actual base; report any difference before editing)
+
+1. `git rev-parse HEAD^{tree}` prints `0d80c17a…`, or report the base.
+2. Each SEARCH block of §3 occurs once in its file. Applying them to the base must give the files byte for byte.
+3. `grep -n "it('a_captain_utterance_during_the_hold_submits_and_restarts_the_hold'" ui/src/audio/__tests__/conversationController.replyHold.bf1025.test.ts` prints `281`.
