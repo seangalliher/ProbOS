@@ -108,6 +108,8 @@ class FakeTrack extends RecordingTarget {
 class FakeMediaDevices extends RecordingTarget {
   devices: FakeDevice[] = [];
   defaultId = '';
+  /** Chrome lists the system default as a pseudo entry that carries the default's name, so an OS default change shows in the list. */
+  listsPseudoDefault = false;
   failure: string | null = null;
   log: string[] | null = null;
   tracks: FakeTrack[] = [];
@@ -134,7 +136,14 @@ class FakeMediaDevices extends RecordingTarget {
     return stream;
   });
 
-  enumerateDevices = vi.fn(async (): Promise<FakeDevice[]> => this.devices.map((d) => ({ ...d })));
+  enumerateDevices = vi.fn(async (): Promise<FakeDevice[]> => this.list());
+
+  /** The input list as ``enumerateDevices`` answers it now. */
+  list(): FakeDevice[] {
+    const entries = this.devices.map((d) => ({ ...d }));
+    const def = this.listsPseudoDefault ? this.devices.find((d) => d.deviceId === this.defaultId) : undefined;
+    return def === undefined ? entries : [{ ...def, deviceId: 'default', label: `Default - ${def.label}` }, ...entries];
+  }
 
   /** The next open is counted and gets its track and stream, then waits until the returned function is called. */
   holdNextOpen(): () => void {
@@ -151,7 +160,7 @@ class FakeMediaDevices extends RecordingTarget {
       held: () => read.resolve !== null,
       release: () => {
         expect(read.resolve, 'the held read of the input list was started').not.toBeNull();
-        read.resolve?.(this.devices.map((d) => ({ ...d })));
+        read.resolve?.(this.list());
       },
     };
   }
@@ -230,6 +239,14 @@ function focusWindow(): void {
   const before = focusSeen;
   window.dispatchEvent(new Event('focus'));
   expect(focusSeen, 'the focus event reached a listener').toBe(before + 1);
+}
+
+/** A window focus, then the debounce; the look must have read the input list, so a case that expects no reopen cannot pass for want of a look. */
+async function focusAndLook(): Promise<void> {
+  const readsBefore = md.enumerateDevices.mock.calls.length;
+  focusWindow();
+  await advance(DEBOUNCE_MS);
+  expect(md.enumerateDevices.mock.calls.length, 'the input list was read after the focus').toBeGreaterThan(readsBefore);
 }
 
 function setVisibility(state: 'visible' | 'hidden'): void {
@@ -735,7 +752,7 @@ describe('BF-1022: the speech stream follows a device change', () => {
     expect(useHearingStore.getState().speech).toEqual({ label: 'Headset B', channelCount: 1, armed: true, refusal: null });
   });
 
-  // D18 (section 4): at the limit a working stream is kept; a dead one is released and failed (stopped) is published.
+  // D18 (section 4): at the limit a working stream is kept; a dead one is released and failed (stopped) is published; once the window has passed a look retries it.
   it('at_the_limit_a_working_stream_is_kept', async () => {
     await begin();
     for (let n = 1; n <= 3; n += 1) {
@@ -765,6 +782,13 @@ describe('BF-1022: the speech stream follows a device change', () => {
     expect(md.getUserMedia).toHaveBeenCalledTimes(4);
     expect(_peekState(), 'the dead stream was released').toBeNull();
     expect(getSpeechMicStatus()).toEqual({ state: 'failed', kind: 'unknown', detail: 'it keeps disconnecting', stopped: true });
+
+    // The window passes and a focus looks: the list that the limit declined was never answered, so the dead stream is retried.
+    await advance(30_000);
+    focusWindow();
+    await advance(DEBOUNCE_MS);
+    expect(md.getUserMedia, 'after the window a look retries the stream it gave up, because id-4 was never answered').toHaveBeenCalledTimes(5);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone 4', missingChoice: null });
   });
 
   // D19 (section 4): with speech in flight, a devicechange lands while a look reads the input list; one reopen follows.
@@ -876,7 +900,7 @@ describe('BF-1022: the speech stream follows a device change', () => {
     expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
   });
 
-  // D23 (section 4): a reopen whose speech detector does not load says so; a first start without it stays silent.
+  // D23 (section 4): a reopen whose speech detector does not load says so; a first start without it stays silent; with the detector back, a list change retries.
   it('a_reopen_whose_speech_detector_does_not_load_says_so_and_a_first_start_stays_silent', async () => {
     const loadSession = vi.mocked(silero.createVadSession);
 
@@ -907,9 +931,13 @@ describe('BF-1022: the speech stream follows a device change', () => {
       'The microphone could not be opened (the speech detector did not load). To try again, choose Reopen microphone (Bridge, Environment).',
     );
 
-    expect(requestSpeechMicReopen(), 'a loop is wanted').toBe(true);
-    await settle();
-    expect(md.getUserMedia, 'the Captain\'s reopen opened the microphone').toHaveBeenCalledTimes(2);
+    // The detector is back. The reopen that failed made no open attempt, so the list that returns with a devicechange is a change from it.
+    md.devices = [];
+    deviceChange();
+    md.devices = [input('id-a', 'Microphone A')];
+    deviceChange();
+    await advance(DEBOUNCE_MS);
+    expect(md.getUserMedia, 'the list change after the failed reopen is followed').toHaveBeenCalledTimes(2);
     expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone A', missingChoice: null });
     expect(_peekState()?.stream).toBe(md.streams[1]);
   });
@@ -1100,7 +1128,7 @@ describe('BF-1022: the speech stream follows a device change', () => {
   });
 
   // D29 (section 4): a devicechange lands while the baseline read is in flight; the baseline stays unknown.
-  it('a_notification_during_the_baseline_read_leaves_the_baseline_unknown', async () => {
+  it('a_devicechange_during_the_baseline_read_leaves_the_baseline_unknown', async () => {
     await begin();
     const read = md.holdNextListRead();
     const readsBefore = md.enumerateDevices.mock.calls.length;
@@ -1263,7 +1291,7 @@ describe('BF-1022: the speech stream follows a device change', () => {
     expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
   });
 
-  // D35 (section 4): a reopen that fails still reads the input list at its open; a device plugged in after that is a change from it.
+  // D35 (section 4): a reopen that fails still reads the input list at its open: a focus with that list retries nothing, and a device plugged in after that is a change from it.
   it('a_failed_reopens_list_is_the_baseline', async () => {
     await begin();
     md.devices = [];
@@ -1274,6 +1302,9 @@ describe('BF-1022: the speech stream follows a device change', () => {
     await settle();
     expect(md.getUserMedia, 'the Captain\'s open was tried').toHaveBeenCalledTimes(2);
     expect(getSpeechMicStatus(), 'no microphone is connected').toEqual({ state: 'failed', kind: 'no_device', detail: 'NotFoundError', stopped: false });
+
+    await focusAndLook();
+    expect(md.getUserMedia, 'the failed open\'s list is the baseline: a focus with that list retries nothing').toHaveBeenCalledTimes(2);
 
     plugIn('id-a', 'Microphone A');
     deviceChange();
@@ -1314,5 +1345,104 @@ describe('BF-1022: the speech stream follows a device change', () => {
 
     expect(md.getUserMedia, 'the default that flipped back is followed').toHaveBeenCalledTimes(3);
     expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone A', missingChoice: null });
+  });
+
+  // D38 (section 4): a devicechange arrives during a look's read while the baseline read is still held; the look does not absorb it.
+  it('an_announced_change_during_a_look_while_the_baseline_is_read_is_followed', async () => {
+    await begin();
+    const baseline = md.holdNextListRead();
+    expect(requestSpeechMicReopen(), 'a loop is wanted').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the Captain\'s open ran').toHaveBeenCalledTimes(2);
+    expect(_peekState()?.stream, 'its startup is over: its stream is the open one').toBe(md.streams[1]);
+    expect(baseline.held(), 'its open started a read of the input list, and it is held').toBe(true);
+
+    const look = md.holdNextListRead();
+    const readsBefore = md.enumerateDevices.mock.calls.length;
+    focusWindow();
+    await advance(DEBOUNCE_MS);
+    expect(md.enumerateDevices.mock.calls.length - readsBefore, 'the focus started one look, which read the input list').toBe(1);
+    expect(look.held(), 'the look\'s read is held').toBe(true);
+
+    plugIn('id-b', 'Headset B');
+    deviceChange();
+    look.release();
+    await settle();
+    expect(md.getUserMedia, 'the look went by what was announced before its read: nothing').toHaveBeenCalledTimes(2);
+
+    baseline.release();
+    await settle();
+    await advance(DEBOUNCE_MS);
+
+    expect(md.getUserMedia, 'the change announced during the look is followed').toHaveBeenCalledTimes(3);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
+  });
+
+  // D39 (section 4): a focus arrives while the first start's baseline read is held; the OS default then changes with no event, and the look follows it.
+  it('a_silent_default_change_after_a_focus_during_the_baseline_read_is_followed', async () => {
+    md.listsPseudoDefault = true;
+    md.devices.push(input('id-d', 'Webcam D'));
+    const read = md.holdNextListRead();
+    await begin();
+    expect(read.held(), 'the first open started a read of the input list, and it is held').toBe(true);
+
+    focusWindow();
+    read.release();
+    await settle();
+
+    md.defaultId = 'id-d';
+    expect(md.devicechangeSeen, 'the OS default changed without an event').toBe(0);
+    await advance(DEBOUNCE_MS);
+
+    expect(md.getUserMedia, 'the default that changed after the focus is followed').toHaveBeenCalledTimes(2);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Webcam D', missingChoice: null });
+  });
+
+  // D40 (section 4): a focus while the baseline is read reopens nothing and leaves the baseline known; a later silent default change is followed.
+  it('a_focus_while_the_baseline_is_read_reopens_nothing_and_keeps_the_baseline', async () => {
+    md.listsPseudoDefault = true;
+    md.devices.push(input('id-d', 'Webcam D'));
+    await begin();
+    const read = md.holdNextListRead();
+    expect(requestSpeechMicReopen(), 'a loop is wanted').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the Captain\'s open ran').toHaveBeenCalledTimes(2);
+    expect(read.held(), 'its open started a read of the input list, and it is held').toBe(true);
+
+    await focusAndLook();
+    expect(md.getUserMedia, 'while the baseline is read a focus goes by the flag: nothing').toHaveBeenCalledTimes(2);
+
+    read.release();
+    await settle();
+    await advance(DEBOUNCE_MS);
+    expect(md.getUserMedia, 'the answered baseline reopens nothing').toHaveBeenCalledTimes(2);
+
+    await focusAndLook();
+    expect(md.getUserMedia, 'the focus left the baseline known').toHaveBeenCalledTimes(2);
+
+    md.defaultId = 'id-d';
+    expect(md.devicechangeSeen, 'the OS default changed without an event').toBe(0);
+    await focusAndLook();
+
+    expect(md.getUserMedia, 'the default that changed is followed').toHaveBeenCalledTimes(3);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Webcam D', missingChoice: null });
+  });
+
+  // D41 (section 4): the first start's baseline read rejects, so the baseline is unknown; the OS default then changes with no event, and one reopen reconciles it.
+  it('an_unknown_baseline_after_a_failed_read_is_reconciled_by_one_reopen', async () => {
+    md.listsPseudoDefault = true;
+    md.devices.push(input('id-d', 'Webcam D'));
+    md.enumerateDevices.mockImplementationOnce(async () => { throw new DOMException('', 'AbortError'); });
+    await begin();
+    expect(md.enumerateDevices, 'the first open tried to read the input list, and the read rejected').toHaveBeenCalledTimes(1);
+
+    md.defaultId = 'id-d';
+    expect(md.devicechangeSeen, 'the OS default changed without an event').toBe(0);
+    await focusAndLook();
+    expect(md.getUserMedia, 'the unknown baseline is reconciled by one reopen').toHaveBeenCalledTimes(2);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Webcam D', missingChoice: null });
+
+    await focusAndLook();
+    expect(md.getUserMedia, 'the reopen\'s read made the baseline known: nothing more').toHaveBeenCalledTimes(2);
   });
 });

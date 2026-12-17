@@ -306,6 +306,7 @@ export function startVoiceActivity(opts: VadOptions = {}): Promise<boolean> {
 
 function _beginStartup(opts: VadOptions, reopen = false): Promise<boolean> {
   const generation = ++_generation;
+  if (_follow) _follow.baseline = { state: 'unknown' }; // A4 (I3): the departed stream's list describes no stream now
   const startup: Promise<boolean> = _startup(opts, generation, reopen).finally(() => {
     if (_pending === startup) _pending = null;
   });
@@ -332,17 +333,22 @@ const AUTO_REOPEN_WINDOW_MS = 30_000;
 
 type LastOutcome = SpeechMicFailureKind | 'refused' | null;
 
+/** A4 (I3): the input list as of the open of the current stream (or of its failed attempt). Only a startup writes it:
+ *  ``unknown`` when it begins, ``reading`` once its getUserMedia attempt settles and its read starts, then ``known`` or
+ *  ``unknown`` when the read answers. A look never writes it. */
+type Baseline = { state: 'known'; list: string } | { state: 'reading' } | { state: 'unknown' };
+
 interface Follow {
   opts: VadOptions;
   timer: ReturnType<typeof setTimeout> | null;
   trackEnded: boolean;
   sawDeviceChange: boolean;
-  notices: number; // A2 (I3): every notification and look-again request, counted
+  deviceChanges: number; // A4 (I3): devicechange events, counted; focus, visibility, ended and look-agains are not
   reopenDue: boolean;
   deferredSince: number | null;
   attempts: number[];
   stopped: boolean;
-  fingerprint: string | null;
+  baseline: Baseline;
   lastFailure: LastOutcome;
   missingChoiceId: string | null;
   detach: () => void;
@@ -364,8 +370,8 @@ function _ensureFollow(opts: VadOptions): void {
   if (win && typeof win.addEventListener === 'function') win.addEventListener('focus', onFocus);
   if (doc && typeof doc.addEventListener === 'function') doc.addEventListener('visibilitychange', onVisibility);
   _follow = {
-    opts, timer: null, trackEnded: false, sawDeviceChange: false, notices: 0, reopenDue: false, deferredSince: null,
-    attempts: [], stopped: false, fingerprint: null, lastFailure: null, missingChoiceId: null,
+    opts, timer: null, trackEnded: false, sawDeviceChange: false, deviceChanges: 0, reopenDue: false, deferredSince: null,
+    attempts: [], stopped: false, baseline: { state: 'unknown' }, lastFailure: null, missingChoiceId: null,
     detach: () => {
       if (md && typeof md.removeEventListener === 'function') md.removeEventListener('devicechange', onDeviceChange);
       if (win && typeof win.removeEventListener === 'function') win.removeEventListener('focus', onFocus);
@@ -387,9 +393,11 @@ function _endFollow(): void {
 function _scheduleReopen(reason: 'devicechange' | 'focus' | 'ended'): void {
   const follow = _follow;
   if (!follow) return;
-  follow.notices += 1; // A2 (I3): a startup running now did not answer it
   if (reason === 'ended') follow.trackEnded = true;
-  if (reason === 'devicechange') follow.sawDeviceChange = true;
+  if (reason === 'devicechange') {
+    follow.sawDeviceChange = true;
+    follow.deviceChanges += 1; // A4 (I3): a list change the open in progress may not have answered
+  }
   // A reopen is already due and its deferral poll keeps the 8 s limit: a new debounce would restart the
   // wait. The flags stay recorded and the reopen answers them. A track that ended still replaces the poll:
   // its look reopens at once, without waiting for the end of speech.
@@ -403,17 +411,27 @@ function _setFollowTimer(follow: Follow, ms: number, run: () => void): void {
   follow.timer = setTimeout(() => { follow.timer = null; run(); }, ms);
 }
 
-/** A3 (I3): the baseline is the input list as of the open. ``_startup`` starts this read when its getUserMedia attempt
- *  settles (the exact-id call, or the fallback after it; opened or failed). From then until the answer the baseline is
- *  unknown, so a look in between trusts the notification flags. The answer becomes the baseline only if the startup
- *  is still the current one and no notification or look-again request arrived from its first getUserMedia call to the
- *  answer; otherwise the baseline stays unknown (or what a look has written since). A stale startup touches nothing. */
-async function _recordFingerprint(generation: number, notices: number): Promise<void> {
+/** A4 (I3): the baseline is the input list as of the open. ``_startup`` starts this read when its getUserMedia attempt
+ *  settles (the exact-id call, or the fallback after it; opened or failed); the baseline is ``reading`` until it answers.
+ *  The answer is the known baseline only if the startup is still the current one, the read returned a list and no
+ *  devicechange arrived from just before its first getUserMedia call to the answer; otherwise the baseline is unknown.
+ *  A stale startup touches nothing. */
+async function _recordBaseline(generation: number, deviceChanges: number): Promise<void> {
   const follow = _follow;
   if (!follow || _generation !== generation) return;
-  follow.fingerprint = null; // A3 (I3): the old stream's list no longer describes this one
+  follow.baseline = { state: 'reading' };
   const fingerprint = await audioInputFingerprint();
-  if (_follow === follow && _generation === generation && follow.notices === notices && fingerprint !== null) follow.fingerprint = fingerprint;
+  if (_follow !== follow || _generation !== generation) return; // a newer startup or a stop owns the baseline now
+  follow.baseline = follow.deviceChanges === deviceChanges && fingerprint !== null ? { state: 'known', list: fingerprint } : { state: 'unknown' };
+}
+
+/** A4 (I3): whether the input list changed since the open. A known baseline is compared with the look's own read; while
+ *  the baseline is being read, or when the look could not read the list, only a devicechange counts; an unknown baseline
+ *  counts as a change, so a look certifies a stream only by a known baseline equal to the current list. */
+function _listChanged(baseline: Baseline, fingerprint: string | null, sawChange: boolean): boolean {
+  if (fingerprint === null || baseline.state === 'reading') return sawChange;
+  if (baseline.state === 'unknown') return true; // fail-closed: at most one reopen, under the limit
+  return fingerprint !== baseline.list;
 }
 
 function _trackEnded(): boolean {
@@ -450,8 +468,7 @@ async function _considerReopen(follow: Follow): Promise<void> {
     _scheduleReopen('focus');
     return;
   }
-  const listChanged = fingerprint === null || follow.fingerprint === null ? sawChange : fingerprint !== follow.fingerprint;
-  if (fingerprint !== null) follow.fingerprint = fingerprint;
+  const listChanged = _listChanged(follow.baseline, fingerprint, sawChange); // A4 (I3): a look never writes the baseline
   const onChoice = loadSpeechMicChoice() !== null && follow.missingChoiceId === null;
   const open = Boolean(_state?.active);
   if (!follow.reopenDue && !_shouldReopen({ ended, open, listChanged, lastFailure: follow.lastFailure, onChoice })) return;
@@ -481,6 +498,7 @@ function _allowAutoReopen(follow: Follow): boolean {
     if (_state?.active && !_trackEnded()) return false; // a working stream stays: only a dead one is given up
     _flushSpeechForReopen();
     _releaseLoop();
+    follow.lastFailure ??= 'unknown'; // A4: the dead stream it releases is a retryable failure (section 2: a list change retries)
     const kind = follow.lastFailure !== null && follow.lastFailure !== 'refused' ? follow.lastFailure : 'unknown';
     publishSpeechMicStatus({ state: 'failed', kind, detail: 'it keeps disconnecting', stopped: true });
     return false;
@@ -598,7 +616,7 @@ async function _startup(opts: VadOptions, generation: number, reopen: boolean): 
   // BF-1022: the Captain's per-browser choice, by exact id; a missing one falls back to the default and says so.
   const choice = loadSpeechMicChoice();
   let missingChoice: string | null = null;
-  const noticesAtOpen = _follow?.notices ?? 0; // A3 (I3): a notification from here on may postdate the open
+  const changesAtOpen = _follow?.deviceChanges ?? 0; // A4 (I3): a devicechange from here on may postdate the open
   try {
     const md = (globalThis as any).navigator?.mediaDevices;
     if (!md || typeof md.getUserMedia !== 'function') {
@@ -621,7 +639,7 @@ async function _startup(opts: VadOptions, generation: number, reopen: boolean): 
         throw error;
       }
     } finally {
-      void _recordFingerprint(generation, noticesAtOpen); // A3 (I3): the list as of the open, opened or failed
+      void _recordBaseline(generation, changesAtOpen); // A4 (I3): the list as of the open, opened or failed
     }
   } catch (error) {
     session.destroy();
