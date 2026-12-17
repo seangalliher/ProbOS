@@ -1,8 +1,28 @@
 # AD-1393 S2b (#1973, slice 2b of AD-1393): recording coverage, reply share and the crew's latency to the Captain, read-only on the journal router
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17
-**Status:** ready for review. **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951`. **Batch:** AD-1393 S2b (this), S3a (`prompts/ad-1393-s3a-shadow-attention-policy.md`), S3b (`prompts/ad-1393-s3b-attention-replay-report.md`); one broad gate for the three, each its own Builder milestone, focused check and review round, built in that order. **Dependencies:** AD-1393 S1a, S1b (#2120) and S2a (#2181, merge commit `470eb988`). S3a and S3b take nothing from this slice, and this slice takes nothing from them. **Estimated size:** about 250 lines of code (Ward Room read 55, service 4, journal read 35, pure functions 110, route 25, trackers 20) and about 280 lines of tests. **Estimated tests:** 17 functions, 22 cases, in `tests/test_ad1393_s2b_crew_attention_conversation.py`; no existing test changes.
+**Status:** Revision 1 (2026-12-17, after review round 1), ready for re-review. **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951`. **Batch:** AD-1393 S2b (this), S3a (`prompts/ad-1393-s3a-shadow-attention-policy.md`), S3b (`prompts/ad-1393-s3b-attention-replay-report.md`); one broad gate for the three, each its own Builder milestone, focused check and review round, built in that order. **Dependencies:** AD-1393 S1a, S1b (#2120) and S2a (#2181, merge commit `470eb988`). S3a and S3b take nothing from this slice, and this slice takes nothing from them. **Estimated size:** about 250 lines of code (Ward Room read 55, service 4, journal read 35, pure functions 110, route 25, trackers 20) and about 300 lines of tests. **Estimated tests:** 18 functions, 24 cases, in `tests/test_ad1393_s2b_crew_attention_conversation.py`; no existing test changes.
 **Allocates:** no AD or BF number (AD-1393 is #1973).
+
+### Revision 1 (2026-12-17)
+
+Review round 1 (gpt-6.1-sol) found one P2: per-day coverage compares two different stamps of the same post, so a post that straddles a UTC midnight counts on one day in the Ward Room and on the next in the journal, and the per-day ratio reads 0 on one side and None (or above 1) on the other, after recording is complete. **Decision: A, keep the reads and state the limit as a tested statement.** The candidate's SQL and functions are unchanged; text and one test change.
+
+| # | Change | Reason | Read-back (executed 2026-12-17 against `d4fdc705` and the candidate in `G:\tmp\b1973-camp`) |
+|---|---|---|---|
+| R1 | New **D11 Two stamps per post**; D1's "Recorded" and "Coverage" rows and D5 point to it | The P2: the contract described per-day coverage without saying which stamps it compares | `ward_room/messages.py:236` `now = time.time()`, `:242-247` the INSERT with `post.created_at`, `:261` `await self._db.commit()`, `:263` `_after_post_commit`, `:280` `self._emit(EventType.WARD_ROOM_POST_CREATED, {`; `ward_room/threads.py:497` `now = time.time()`, `:520` commit, `:535` thread-created emit; `startup/communication.py:470-472` `_ward_room_emit` calls `emit_event_fn`, `:512` passes it to `WardRoomService`; `runtime.py:1983` `"timestamp": time.time()`; `cycle_posts.py:98-99` `created_at` is the event's `timestamp`, else `now()`. The event payloads carry no `created_at` (`messages.py:280-288`, `threads.py:535-543`) |
+| R2 | Docstrings: Section 1 (the deleted-posts parenthetical), Section 3 (`recorded_by_day` names its stamp), Section 4 (`coverage` states the stamps and the straddle), Section 5 (the route says a near-midnight post can fall on different days) | Rule (a): the original "records each at creation" was stronger than the listener (it records from the event, after the commit, and can lose one) | `cycle_posts.py:98-99` as above; the only `DELETE FROM cycle_posts` statements are the journal's prune (AV5) |
+| R3 | New test E2 `test_a_post_whose_two_stamps_straddle_a_utc_midnight_counts_on_each_side` (S1b's real listener, both real stores, chosen stamps 0.01 s either side of the start of UTC day 1001, no clock) | The reviewer: E1 gives both stores one stamp, so no test showed the seam | Executed: the new test block, copied to `G:\tmp\arch-probe-s2b\`, run with `pytest.exe G:/tmp/arch-probe-s2b -c G:/tmp/b1973-camp/pyproject.toml -o pythonpath=G:/tmp/b1973-camp/src -o addopts= -n 0 -q -p no:cacheprovider`: `26 passed` (the file's 24 cases and 2 probe checks, one of them asserting `probos.__file__` is under `G:/tmp/b1973-camp/src/`) |
+| R4 | Counts: 18 functions, 24 cases (header, section 6, the PROGRESS text, section 13); mutants 23 (sections 8, 11, 13) | The original file had 17 functions and 23 cases (its section 6 table sums to 23); the four "22 cases" statements were a miscount. E2 adds one function and one case | The run in R3: 24 cases in the file |
+| R5 | Mutation row M23 (the Ward Room's day number by `ROUND` instead of `CAST`), killed by E2 only; the campaign is 23 mutants | A new behaviour gets a row | Executed stdlib probe in the same run: SQLite gives `CAST(86486399.99 / 86400 AS INTEGER) = 1000`, `ROUND(86486399.99 / 86400) = 1001.0` (E2's Ward Room stamp); W1's five day-number inputs give the same day under both |
+| R6 | Sections 2 (two rejected designs), 6, 9, 10 (property 8), 11, 12, 13, 14 (how to read a day off by one), 15, 16 (AV5), 17 (B6) | Kept true after R1 to R5 | The lines cited in those sections |
+
+**Why A, and why not B or C.** Ranked by correctness: B (match ids) > C (carry the Ward Room's stamp) > A. By size and review surface: A (text and one test) < B < C. By reversibility: A and B add no schema; C changes two shipped event payloads and S1b's listener.
+- **The reviewer's "ordinary reach" is right**: no fault is needed; any post made within its own write time before a UTC midnight does it. The size of the effect is bounded: one post moves across one midnight, so a day of N Ward Room posts is off by one (1/N in its ratio); in the totals the two sides cancel when both stamps are in the window; at the window's start a post can add one recorded row without its Ward Room row. How often it happens is not measured: at the live rate of about 1,700 posts a day (issue #1972) it is about 0.02 posts a second, so the expected number of straddles per midnight is 0.02 times the gap in seconds (about 0.001 for a 50 ms gap, about 0.02 for a 1 s gap); the gap itself is not measured.
+- **A documented, tested limit is enough here** because the number's one reader is the Captain through this route (AV1), its purpose is to show a listener that loses posts (live check 1: a value well under 1 over the window), and an off-by-one at a midnight does not look like that on any day that holds more than a few posts. A day with few posts (the window's first or last partial day) can read low or above 1 from one straddle; D11, the `coverage` docstring and live check 1 say so.
+- **B loses** on size and on a new limit of its own: both reads would return id lists instead of counts (about 12,000 posts in a 168-hour window at the live rate), with a row cap whose overflow makes coverage partial, and, by my reading, tests A2, A3, W1, J1, H1 and E1 and mutation rows M1, M2, M12, M14 and M15 would change; it is the right design if a later slice needs exact per-day coverage, and it needs no migration then.
+- **C loses** on scope: it changes the payloads of the post-created and thread-created events (`messages.py:280`, `threads.py:535`) and S1b's shipped listener, three files outside this slice, and the journal keeps 14 days of rows with the old stamp.
+- E2 holds the limit as a statement, not as a requirement; its comment says a read that matched ids would change it.
 
 ## 0. The cut of this batch
 
@@ -36,6 +56,8 @@ Heavier designs not taken:
 - **A `cycle_id` column on Ward Room posts** (rejected by S1b, `DECISIONS.md:397`): a migration for rows pruned after 7 days.
 - **Joining the two databases** (`ATTACH`): one connection would hold both files' locks; two reads and a join in Python on per-day counts is enough.
 - **Streaming latencies into a histogram table:** a writer for a number read a few times a day; the Captain's posts are about 30 a day (`issue-1972`, "1,700 Ward Room posts, 30 of them the Captain's").
+- **Matching post ids across the two stores** (Revision 1, option B): both reads would return id lists with a row cap of their own, for a one-post shift at a UTC midnight (D11).
+- **Carrying the Ward Room's stamp in the post-created and thread-created events** (Revision 1, option C): changes two event payloads and S1b's listener, outside this slice.
 
 ## 3. Decisions
 
@@ -44,8 +66,8 @@ Heavier designs not taken:
 | Number | Source | Excludes |
 |---|---|---|
 | Ward Room posts, threads per UTC day | `posts`, `threads` by `created_at` (deleted posts included: `cycle_posts` records each at creation) | rows the Ward Room pruned (D5) |
-| Recorded posts, threads per UTC day | `cycle_posts` by `created_at` and `kind` (`post`, `thread`; `cycle_posts.py:35-36`) | rows the journal pruned |
-| Coverage | recorded / Ward Room, per day and over the window | days where the Ward Room count is 0 (ratio None) |
+| Recorded posts, threads per UTC day | `cycle_posts` by `created_at` (the event's stamp, after the Ward Room's commit, D11) and `kind` (`post`, `thread`; `cycle_posts.py:35-36`) | rows the journal pruned |
+| Coverage | recorded / Ward Room, per day and over the window, each side by its own stamp (D11); ids are not matched | days where the Ward Room count is 0 (ratio None) |
 | Reply share | `posts` not deleted, by `author_id` | authors in `NOT_CREW_AUTHORS`; thread openings (they are in `threads`) |
 | Captain post latency | posts and threads with author `captain`; the first post in the thread after it, not deleted, author not in `NOT_CREW_AUTHORS` | Captain posts past `MAX_LATENCY_ROWS` (reported as `capped`) |
 | First endorsed reply | as above, and the Captain voted the reply `up` (`endorsements.voter_id = 'captain'`, as the HXI sends it, `ui/src/components/wardroom/WardRoomEndorsement.tsx:19`) | the same |
@@ -54,12 +76,13 @@ Heavier designs not taken:
 - **D2 What the author `captain` holds.** Besides the Captain's own posts, code posts under that id: the bridge alert threads (`ward_room_router.py:1323`, `:1387`), the recreation service's game threads (`recreation/service.py:201`) and shell commands (`experience/commands/commands_procedure.py:337`). They are counted as Captain posts; an alert that draws no reply shows as `unanswered`. The cycle registry records an HXI post's entry kind in memory only (`cycle_trace.py:192-205`), so no stored field tells the Captain's posts apart; the report says so in its docstring.
 - **D3 What `priority/dm` holds.** `classify_cause` gives it to every `direct_message` intent (`cycle_cause.py:132-133`); the Captain's chat route builds one (`routers/agents.py:3692-3698`), and 14 other `src` lines build one too (AV2). The section is named `direct_messages`, not "the Captain's DMs".
 - **D4 `NOT_CREW_AUTHORS = ("captain", "system", "")`.** The literal authors `src` passes for posts are `captain` and `system` (AV3); the empty string is the absence of an author. The Ward Room read takes the tuple as a parameter (the route passes the constant), so the Ward Room imports nothing from the metrics module and the list has one home.
-- **D5 Window.** 1 to 168 hours, as S2a (`MAX_WINDOW_HOURS`). The Ward Room prunes a thread when its `last_activity` is older than `retention_days` (default 7, `ward_room/threads.py:1000-1007`), and a thread's `last_activity` is at least the time of its latest post, so a post younger than the retention is kept with its thread when the retention is the default; the coverage of a window longer than a configured retention reads low. Day numbers are `created_at // 86400` (UTC); the report gives each day's start time, not a date string, so the module needs no calendar.
+- **D5 Window.** 1 to 168 hours, as S2a (`MAX_WINDOW_HOURS`). The Ward Room prunes a thread when its `last_activity` is older than `retention_days` (default 7, `ward_room/threads.py:1000-1007`), and a thread's `last_activity` is at least the time of its latest post, so a post younger than the retention is kept with its thread when the retention is the default; the coverage of a window longer than a configured retention reads low. Day numbers are `created_at // 86400` (UTC), each store by its own `created_at` (D11); the report gives each day's start time, not a date string, so the module needs no calendar.
 - **D6 Percentiles.** Nearest rank: the median is the value at rank `ceil(0.5 n)`, the 90th percentile at `ceil(0.9 n)`; seconds rounded to 3 places.
 - **D7 Failure.** Log-and-degrade per store, as S2a's D7: each read returns None without its store or when a statement raises an Exception (logged at DEBUG); a section that needs a missing store is `{"available": false}`; the route has no `try`.
 - **D8 Cost.** The Ward Room has no index on `posts.created_at` alone (`ward_room/models.py:183-189`), so the two per-day counts and the replies count scan the `posts` table, which holds the retained threads (7 days by default, plus Captain and endorsed threads, `ward_room/threads.py:1011-1014`). The two first-reply subqueries use `idx_posts_thread_created` (`models.py:189`). The journal reads use `idx_cycle_posts_created_at` and `idx_cycle_causes_started_at` (`journal.py:226`, `:206`).
 - **D9 Privacy.** Ids, times and counts: no title, body or prompt leaves either store.
 - **D10 No setting.** On demand, read-only; the route answers `available: false` per section when the runtime has no journal (`cognitive_journal.enabled`) or no Ward Room.
+- **D11 Two stamps per post (Revision 1).** The Ward Room stamps a post's `created_at` before its INSERT (`ward_room/messages.py:236-247`; a thread at `ward_room/threads.py:497`); the runtime stamps the post-created or thread-created event when it is emitted, after the commit (`messages.py:261-280`, `threads.py:520-535`, `runtime.py:1983`); S1b stores that event stamp as `cycle_posts.created_at` (`cycle_posts.py:98-99`). Coverage counts each store by its own stamp and matches no ids. The journal's stamp is later than the Ward Room's by the time from the stamp to the emit (three statements and a commit on the Ward Room's one connection, longer when that connection is busy; not measured). Hence: a post or thread made within that gap before a UTC midnight counts on the earlier day in the Ward Room and on the later day in the journal; each of those days is off by one, so a day's ratio can read low or above 1; when both stamps are in the window, the totals count it once on each side. One made within that gap before the window's start counts in the journal's totals only. E2 holds this as a stated limit (Revision 1 gives the reasons for keeping it).
 
 ## 4. Consumers
 
@@ -97,7 +120,7 @@ The route's body: `{"hours", "window": {"since", "until"}, "coverage", "replies"
 
 ## 6. Tests
 
-`tests/test_ad1393_s2b_crew_attention_conversation.py`: 17 functions, 22 cases.
+`tests/test_ad1393_s2b_crew_attention_conversation.py`: 18 functions, 24 cases.
 
 | Id | Test | Cases |
 |---|---|---|
@@ -118,8 +141,9 @@ The route's body: `{"hours", "window": {"since", "until"}, "coverage", "replies"
 | H2 | `test_hours_outside_one_to_168_are_refused` | 3 |
 | H3 | `test_without_either_store_each_section_is_unavailable` | 1 |
 | E1 | `test_a_post_the_s1b_listener_did_not_record_lowers_coverage_below_one` | 1 |
+| E2 | `test_a_post_whose_two_stamps_straddle_a_utc_midnight_counts_on_each_side` (Revision 1) | 1 |
 
-A real `WardRoomService` and a real `CognitiveJournal` on `tmp_path`; Ward Room rows with chosen times are written by the test through a second connection (`aiosqlite.connect` as an async context manager), because the service stamps `created_at` with the clock (`ward_room/messages.py:242-246`). The route runs through httpx's `ASGITransport` in the test's own loop, as S2a's H tests do. E1 crosses the seam: a Ward Room post's event is recorded by S1b's own listener (`cycle_post_listener`), a second post's event is not, and the route's coverage for that day reads 0.5. No LLM runs, nothing sleeps, no live data is read.
+A real `WardRoomService` and a real `CognitiveJournal` on `tmp_path`; Ward Room rows with chosen times are written by the test through a second connection (`aiosqlite.connect` as an async context manager), because the service stamps `created_at` with the clock (`ward_room/messages.py:242-246`). The route runs through httpx's `ASGITransport` in the test's own loop, as S2a's H tests do. E1 crosses the seam: a Ward Room post's event is recorded by S1b's own listener (`cycle_post_listener`), a second post's event is not, and the route's coverage for that day reads 0.5. E2 crosses the same seam with the two stamps a real post has (D11): the Ward Room's 0.01 s before the start of UTC day 1001, the event's 0.01 s after, recorded by S1b's listener; it reads both stores over two days and over a window that starts at that midnight, and asserts the per-day split, the totals and the window-start case. No LLM runs, nothing sleeps, no live data is read.
 
 ## 7. Implementation
 
@@ -149,7 +173,7 @@ REPLACE:
         """AD-1393 S2b (#1973): what the Ward Room holds for the window ``[since, until)``, for the crew attention metrics.
 
         * ``posts_by_day`` and ``threads_by_day``: posts and threads created in the window, by UTC day number
-          (``created_at`` // 86400), deleted posts included (the journal's ``cycle_posts`` records each at creation).
+          (``created_at`` // 86400), deleted posts included (deleting a post leaves its ``cycle_posts`` row).
         * ``replies_by_author``: the window's posts that are not deleted, by author.
         * ``captain_posts``: up to ``limit`` posts and threads whose author is ``captain``, oldest first, each with the
           time of the first post in its thread after it that is not deleted and whose author is not in ``not_crew``
@@ -264,8 +288,9 @@ REPLACE:
     async def get_conversation_counts(self, since: float, until: float, *, limit: int) -> dict[str, Any] | None:
         """AD-1393 S2b (#1973): what this journal recorded for the window ``[since, until)``, for the crew attention metrics.
 
-        * ``recorded_by_day``: ``cycle_posts`` rows created in the window, by UTC day number (``created_at`` // 86400)
-          and ``kind``.
+        * ``recorded_by_day``: ``cycle_posts`` rows whose ``created_at`` is in the window, by UTC day number
+          (``created_at`` // 86400) and ``kind``. That ``created_at`` is the stamp of the post-created or thread-created
+          event, taken after the Ward Room's commit (``cycle_posts.cycle_post_row``), not the Ward Room's own.
         * ``dm_cycles``: up to ``limit`` ``cycle_causes`` rows of cause ``priority`` and sub-kind ``dm`` (the class
           ``cycle_cause.classify_cause`` gives a ``direct_message`` intent) started in the window, oldest first.
 
@@ -381,6 +406,13 @@ def coverage(spoken: dict[str, Any] | None, recorded: dict[str, Any] | None) -> 
 
     A coverage ratio is recorded over the Ward Room's count, None when that count is 0. Unavailable unless both counts
     are given. A ``cycle_posts`` kind other than post or thread is counted under ``recorded_other``.
+
+    The counts do not match ids: each store's rows are counted by that store's own stamp. The Ward Room's is taken
+    before the post's write; the journal's is the post-created or thread-created event's, taken after the commit. A
+    post or thread made within that gap before a UTC midnight counts on the earlier day in the Ward Room and on the
+    later day in the journal, so each of those days is off by one and a day's ratio can read low or above 1; when both
+    stamps are in the window, the totals count it once on each side. One made within that gap before the window's
+    start counts in the journal's totals only.
     """
     if spoken is None or recorded is None:
         return {"available": False}
@@ -519,10 +551,12 @@ async def journal_crew_attention_conversation(
 ) -> dict[str, Any]:
     """AD-1393 S2b (#1973): recording coverage, reply share and latency to the Captain over the last ``hours``.
 
-    Coverage per UTC day (the Ward Room's posts and threads against the journal's ``cycle_posts``), each crew author's
-    share of replies and the top three's, the latency from a post by the author ``captain`` to the first crew reply, and
-    the duration and queue wait of ``direct_message`` cycles (``crew_attention_metrics.conversation_report``). A section
-    is unavailable without its store or when its read raises an Exception.
+    Coverage per UTC day (the Ward Room's posts and threads against the journal's ``cycle_posts``, each store counted
+    by its own stamp, so a post made shortly before a UTC midnight can fall on different days in the two; see
+    ``crew_attention_metrics.coverage``), each crew author's share of replies and the top three's, the latency from a
+    post by the author ``captain`` to the first crew reply, and the duration and queue wait of ``direct_message`` cycles
+    (``crew_attention_metrics.conversation_report``). A section is unavailable without its store or when its read
+    raises an Exception.
     """
     until = time.time()
     since = until - hours * 3600.0
@@ -860,9 +894,29 @@ async def test_a_post_the_s1b_listener_did_not_record_lowers_coverage_below_one(
             body = (await client.get(ROUTE, params={"hours": 1})).json()
     totals = body["coverage"]["totals"]
     assert (totals["ward_room_posts"], totals["recorded_posts"], totals["post_coverage"]) == (2, 1, 0.5)
+
+
+async def test_a_post_whose_two_stamps_straddle_a_utc_midnight_counts_on_each_side(tmp_path: Path) -> None:
+    # The limit the contract states as D11, held here as a statement, not as a requirement: the Ward Room stamps a post
+    # before its write, the runtime stamps the post's event after the commit, and each store is counted by its own
+    # stamp. A read that matched post ids would change this test.
+    midnight = BASE + DAY_SECONDS
+    later = BASE + 2 * DAY_SECONDS
+    async with _ward_room(tmp_path) as ward_room, _journal(tmp_path) as journal:
+        await _write(tmp_path, POST, [("p", "T", "a1", midnight - 0.01, 0)])
+        event = {"type": EventType.WARD_ROOM_POST_CREATED.value, "timestamp": midnight + 0.01,
+                 "data": {"post_id": "p", "thread_id": "T", "author_id": "a1"}}
+        await cycle_post_listener(journal)(event)
+        whole = coverage(await _spoken(ward_room), await journal.get_conversation_counts(BASE, later, limit=10))
+        edge = coverage(await _spoken(ward_room, midnight), await journal.get_conversation_counts(midnight, later, limit=10))
+    day_keys = ("day_start", "ward_room_posts", "recorded_posts", "post_coverage")
+    assert [tuple(day[k] for k in day_keys) for day in whole["days"]] == [(BASE, 1, 0, 0.0), (midnight, 0, 1, None)]
+    total_keys = ("ward_room_posts", "recorded_posts", "post_coverage")
+    assert tuple(whole["totals"][k] for k in total_keys) == (1, 1, 1.0)
+    assert tuple(edge["totals"][k] for k in total_keys) == (0, 1, None)
 ```
 
-The UTC day of `now - 120.0` and `now - 60.0` can differ when the test runs within two minutes after 00:00 UTC; E1 and H1 assert on `totals`, which do not depend on the day split.
+The UTC day of `now - 120.0` and `now - 60.0` can differ when the test runs within two minutes after 00:00 UTC; E1 and H1 assert on `totals`, which do not depend on the day split. E2 reads no clock: its two stamps are chosen, 0.01 s either side of the start of UTC day 1001.
 
 ### Section 7: trackers
 
@@ -870,8 +924,8 @@ The UTC day of `now - 120.0` and `now - 60.0` can differ when the test runs with
 
 ```markdown
 **AD-1393 S2b (2026-12-NN), #1973 -- recording coverage, reply share and the crew's latency to the Captain are served read-only at `GET /api/journal/crew-attention/conversation?hours=N`.**
-- **The change.** `ThreadManager.get_conversation_counts` (with a `WardRoomService` delegate): four SELECT statements on the Ward Room (posts and threads per UTC day, replies by author, posts by the author `captain` with the time of the first crew reply after each and of the first one the Captain voted up). `CognitiveJournal.get_conversation_counts`: `cycle_posts` per day and kind, and the `priority/dm` cycles. Pure functions in `cognitive/crew_attention_metrics.py` give coverage (recorded over the Ward Room's count, per day), each crew author's reply share and the top three's, and median, 90th percentile and maximum latencies. Authors `captain`, `system` and "" are not crew; code also posts as `captain` (bridge alerts, game threads), and those posts count as the Captain's.
-- **Not in this change.** The shadow policy (S3a); the replay, would-block report and multi-turn activities (S3b). No setting; no write; no UI. Guard `tests/test_ad1393_s2b_crew_attention_conversation.py` (17 tests, 22 cases). Contract `prompts/ad-1393-s2b-crew-attention-conversation.md`.
+- **The change.** `ThreadManager.get_conversation_counts` (with a `WardRoomService` delegate): four SELECT statements on the Ward Room (posts and threads per UTC day, replies by author, posts by the author `captain` with the time of the first crew reply after each and of the first one the Captain voted up). `CognitiveJournal.get_conversation_counts`: `cycle_posts` per day and kind, and the `priority/dm` cycles. Pure functions in `cognitive/crew_attention_metrics.py` give coverage (recorded over the Ward Room's count, per day; each store is counted by its own stamp and no ids are matched, so a post made shortly before a UTC midnight can count on different days in the two and a day's ratio can then read low or above 1), each crew author's reply share and the top three's, and median, 90th percentile and maximum latencies. Authors `captain`, `system` and "" are not crew; code also posts as `captain` (bridge alerts, game threads), and those posts count as the Captain's.
+- **Not in this change.** The shadow policy (S3a); the replay, would-block report and multi-turn activities (S3b). No setting; no write; no UI. Guard `tests/test_ad1393_s2b_crew_attention_conversation.py` (18 tests, 24 cases). Contract `prompts/ad-1393-s2b-crew-attention-conversation.md`.
 ```
 
 `DECISIONS.md`, after the AD-1393 S2a block (`DECISIONS.md:399-405`):
@@ -880,8 +934,8 @@ The UTC day of `now - 120.0` and `now - 60.0` can differ when the test runs with
 ### AD-1393 S2b -- recording coverage, reply share and the crew's latency to the Captain (2026-12-NN, #1973)
 
 - *Scope.* `ward_room/threads.py` and `ward_room/service.py` (`get_conversation_counts`); `cognitive/journal.py` (`get_conversation_counts`); `cognitive/crew_attention_metrics.py` (S2b functions); `routers/journal.py` (`GET /api/journal/crew-attention/conversation`). Contract `prompts/ad-1393-s2b-crew-attention-conversation.md`.
-- *Definitions.* Coverage is `cycle_posts` rows over Ward Room rows per UTC day, deleted posts included. A crew reply is a post not deleted whose author is not `captain`, `system` or "". The Captain-post latency runs from a post or thread by the author `captain` to the first crew reply in its thread after it; the secondary measure is the first reply the Captain voted up. The direct-message latency is the `priority/dm` cycles' duration and their queue wait from `intent_created_at`; that class holds every `direct_message` intent, the Captain's chat among them.
-- *Own route.* S2a's unavailable body has a pinned key set, and the Ward Room is a second store whose failure is reported per section. Rejected: an `ATTACH` join of the two databases, a stored latency histogram.
+- *Definitions.* Coverage is `cycle_posts` rows over Ward Room rows per UTC day, deleted posts included. Each store is counted by its own stamp: the Ward Room's `created_at`, taken before the post's write, and the `cycle_posts` row's, the post-created or thread-created event's, taken after the commit; ids are not matched, so a post made in that gap before a UTC midnight counts on different days in the two (the slice's test E2 holds this as a stated limit). A crew reply is a post not deleted whose author is not `captain`, `system` or "". The Captain-post latency runs from a post or thread by the author `captain` to the first crew reply in its thread after it; the secondary measure is the first reply the Captain voted up. The direct-message latency is the `priority/dm` cycles' duration and their queue wait from `intent_created_at`; that class holds every `direct_message` intent, the Captain's chat among them.
+- *Own route.* S2a's unavailable body has a pinned key set, and the Ward Room is a second store whose failure is reported per section. Rejected: an `ATTACH` join of the two databases, a stored latency histogram, matching post ids across the two stores (id lists with a row cap of their own), and carrying the Ward Room's stamp in the two events (a change to S1b's listener and the event payloads).
 ```
 
 The Builder writes the merge date for `NN`. No `roadmap.md` row (not a BF).
@@ -914,8 +968,9 @@ The campaign of record runs on the frozen candidate. Each mutant is one edit; ea
 | M20 | `capped`: `>` instead of `>=` | A7 |
 | M21 | route: `ward_room` read skipped (`spoken = None`) | H1 |
 | M22 | route: no `le=MAX_WINDOW_HOURS` | H2[169] |
+| M23 | Ward Room `posts_by_day`: `CAST(created_at / 86400 AS INTEGER)` to `ROUND(created_at / 86400)` (Revision 1) | E2 (its Ward Room stamp, 0.01 s before a midnight, rounds to the later day; W1's day-number inputs give the same day under both, executed probe in Revision 1 R5) |
 
-An `ORDER BY started_at` mutant of the DM read is not listed: the window's range predicate can make SQLite read `idx_cycle_causes_started_at` in order, so the mutant may be equivalent.
+The same `ROUND` mutant of the journal's day number is not listed: E2's journal stamp (0.01 s after a midnight) and J1's stamps inside its window lie in the first half of their day, where `ROUND` and `CAST` agree, and H1 and E1 assert on totals only, so no test kills it (a gap of the original contract, not of Revision 1). An `ORDER BY started_at` mutant of the DM read is not listed: the window's range predicate can make SQLite read `idx_cycle_causes_started_at` in order, so the mutant may be equivalent.
 
 ## 9. Phases, focused command and gate
 
@@ -923,7 +978,7 @@ An `ORDER BY started_at` mutant of the DM read is not listed: the window's range
 2. **P1** Sections 1 and 2; run W1 to W4.
 3. **P2** Section 3; run J1, J2.
 4. **P3** Section 4; run A1 to A7.
-5. **P4** Section 5; run H1 to H3 and E1.
+5. **P4** Section 5; run H1 to H3, E1 and E2.
 6. **P5** Section 7 (trackers).
 7. **P6** Focused command, then the mutation campaign on the frozen files (record the base tree and each file's sha256).
 
@@ -947,6 +1002,7 @@ Restart: needed for the new route (the Captain's). `ui/`: none. Schema: none.
 5. The Ward Room module imports nothing from `crew_attention_metrics`; the route passes `NOT_CREW_AUTHORS`.
 6. Each sentence of the docstrings, the PR body and the tracker text is no wider than the line or test it cites; the Captain-post and direct-message sections say what their class holds (D2, D3).
 7. No text the build writes contains the substrings the public-text scan rejects.
+8. (Revision 1) The coverage text (the docstrings of Sections 1, 3, 4 and 5, the tracker text, the PR body) says each store is counted by its own stamp and what a post made near a UTC midnight does (D11), and E2 holds it with chosen stamps and no clock.
 
 ## 11. PR body (one PR for the batch; this slice's part)
 
@@ -956,14 +1012,14 @@ AD-1393 S2b, S3a, S3b: conversation metrics, the shadow attention policy, and it
 Part of #1973 (the issue stays open: its "Done when" needs a week of shadow data and a review).
 
 S2b -- conversation metrics (read-only)
-- `GET /api/journal/crew-attention/conversation?hours=N` (1 to 168): recording coverage per UTC day (Ward Room posts and threads against the journal's `cycle_posts`), each crew author's reply share and the top three's, the latency from a post by the author `captain` to the first crew reply (and to the first reply the Captain voted up), and the duration and queue wait of `direct_message` cycles.
+- `GET /api/journal/crew-attention/conversation?hours=N` (1 to 168): recording coverage per UTC day (Ward Room posts and threads against the journal's `cycle_posts`, each counted by its own store's stamp, so a post made shortly before a UTC midnight can count on different days in the two), each crew author's reply share and the top three's, the latency from a post by the author `captain` to the first crew reply (and to the first reply the Captain voted up), and the duration and queue wait of `direct_message` cycles.
 - New reads: `ThreadManager.get_conversation_counts` (with a `WardRoomService` delegate) and `CognitiveJournal.get_conversation_counts`; SELECT statements only.
 - Code also posts as `captain` (bridge alerts, game threads); those posts count as the Captain's.
 
 <S3a and S3b parts: see their contracts' section 11.>
 
 Evidence
-- Focused commands: <S2b result>, <S3a result>, <S3b result>. Mutation campaigns: <killed>/22, <killed>/<n>, <killed>/<n>. Broad gate: <receipt and counts>.
+- Focused commands: <S2b result>, <S3a result>, <S3b result>. Mutation campaigns: <killed>/23, <killed>/<n>, <killed>/<n>. Broad gate: <receipt and counts>.
 - Reviews: <rounds per slice>.
 
 After merge (the Captain's): deploy and restart, then the live checks in section 14 of each contract.
@@ -974,14 +1030,15 @@ After merge (the Captain's): deploy and restart, then the live checks in section
 ## 12. What This Does NOT Change
 
 - S2a's route, functions and tests; the S1 writers; the journal's schema and prune; the Ward Room's schema, writers and prune.
+- S1b's listener and the post-created and thread-created event payloads (Revision 1 rejects carrying the Ward Room's stamp in them).
 - Any admission, routing, scheduling or trust decision: no code outside the new route calls the new functions (AV1).
 - `ui/`, configuration, the architecture baseline. A panel for these numbers is the HXI lane's: it would read the new route's body (section 5) and add no backend call.
 
 ## 13. Acceptance Criteria
 
 - [ ] Sections 1 to 5 applied as written; each SEARCH matched once.
-- [ ] 17 functions, 22 cases pass in the new file; the focused command passes.
-- [ ] 22 of 22 mutants killed, campaign recorded with the base tree and file hashes.
+- [ ] 18 functions, 24 cases pass in the new file; the focused command passes.
+- [ ] 23 of 23 mutants killed, campaign recorded with the base tree and file hashes.
 - [ ] Review properties 1 to 7 hold.
 - [ ] Trackers updated (Section 7).
 - [ ] Build-time checks: grep the built files, the PR body and the tracker text, case-insensitively, for the three substrings the public-text scan rejects (rule (b) of the drafting call); expected none. The SQLite of the venv accepts the correlated subqueries (W2 proves it).
@@ -990,7 +1047,7 @@ After merge (the Captain's): deploy and restart, then the live checks in section
 ## 14. Live check (the Captain's, after deploy and restart)
 
 Read-only, on the serve port (default 18900):
-1. `curl -s "http://127.0.0.1:18900/api/journal/crew-attention/conversation?hours=24"`: each section `available` true; `coverage.totals.post_coverage` near 1 (a value well under 1 means the S1b listener misses posts: that is the reconciliation S1b's D7 asked for); `captain_posts.unanswered` counts alerts and game threads posted as `captain` too (D2).
+1. `curl -s "http://127.0.0.1:18900/api/journal/crew-attention/conversation?hours=24"`: each section `available` true; `coverage.totals.post_coverage` near 1 (a value well under 1 means the S1b listener misses posts: that is the reconciliation S1b's D7 asked for; a day off by one post, a total a little above 1, or a partial first or last day that reads low or above 1 can be the two stamps of D11, not a loss); `captain_posts.unanswered` counts alerts and game threads posted as `captain` too (D2).
 2. `curl -s -o NUL -w "%{time_total}" "http://127.0.0.1:18900/api/journal/crew-attention/conversation?hours=168"`: the time of the longest window (B1).
 
 ## 15. Verified Against Codebase (2026-12-17, `d4fdc705`)
@@ -1044,6 +1101,24 @@ grep -n "Reconciliation cut" DECISIONS.md
   397
 grep -n "AD-1393 S2a (2026-12-17)" PROGRESS.md ; grep -n "### AD-1393 S2a" DECISIONS.md
   431 ; 399
+
+Revision 1 (2026-12-17, same base):
+Read src/probos/ward_room/messages.py:236-288
+  236 now = time.time() ; 242-247 INSERT INTO posts (... created_at ...) with post.created_at ; 261 await self._db.commit()
+  263 await self._after_post_commit(...) ; 280 self._emit(EventType.WARD_ROOM_POST_CREATED, { ; 281-287 the payload: no created_at
+grep -n "now = time.time()\|await self._db.commit()\|self._emit(EventType.WARD_ROOM_THREAD_CREATED" src/probos/ward_room/threads.py
+  497, 520, 535 (payload 536-543: no created_at)
+Read src/probos/runtime.py:1982-1985
+  1983 event = {"type": event_type.value, "data": data or {}, "timestamp": time.time()}
+grep -n "_ward_room_emit" src/probos/startup/communication.py
+  470 def _ward_room_emit(event_type: str, data: dict) -> None: ; 472 emit_event_fn(event_type, data) ; 512 emit_event=_ward_room_emit,
+Read src/probos/cognitive/cycle_posts.py:98-99
+  98 seconds = _seconds(event.get("timestamp")) ; 99 created_at = now() if seconds is None else seconds
+Read G:\tmp\b1973-camp\src\probos\... (the candidate): threads.py:326, journal.py:1169-1170, crew_attention_metrics.py:188-192,
+  routers/journal.py:100-103, tests/...:309-319 (E1 the last function), PROGRESS.md:435-437, DECISIONS.md:407-411
+Run (E2 and the M23 day numbers): pytest.exe G:/tmp/arch-probe-s2b -c G:/tmp/b1973-camp/pyproject.toml
+  -o pythonpath=G:/tmp/b1973-camp/src -o addopts= -n 0 -q -p no:cacheprovider -s
+  {86486399.99: (1000, 1001.0), 86486400.01: (1001, 1001.0), 86400010.0: (1000, 1000.0), ...} ; 26 passed in 1.16s
 ```
 
 ## 16. Absence Verified (2026-12-17)
@@ -1069,6 +1144,15 @@ AV4 CLAIM: the Ward Room has no windowed count of all posts or threads
     FOUND: count_endorsements_by_voter, count_endorsements_for_author, get_stats, count_threads (per channel),
            count_posts_by_author (per thread), count_all_posts_by_author (per author), count_pruneable
     HOLDS: yes
+AV5 CLAIM (Revision 1): deleting a Ward Room post leaves its cycle_posts row; the journal deletes those rows only in its prune
+    RUN:   Grep "DELETE FROM cycle_posts|cycle_posts WHERE" src
+    FOUND: cognitive/journal.py:402 (retention, created_at < cutoff), :412 (row cap, oldest first); both in the prune
+    HOLDS: yes
+AV6 CLAIM (Revision 1): neither creation event carries the Ward Room's created_at
+    RUN:   Read ward_room/messages.py:280-288 ; Grep -A 8 "WARD_ROOM_THREAD_CREATED, \{" src/probos/ward_room
+    FOUND: post payload post_id, thread_id, author_id, parent_id, author_callsign, mentions, cycle_id ;
+           thread payload thread_id, channel_id, author_id, title, author_callsign, thread_mode, max_responders, mentions
+    HOLDS: yes (the journal has only the event's stamp: option C would change these payloads)
 ```
 
 ## 17. Prior Art and Blind Spots
@@ -1083,3 +1167,4 @@ Blind spots:
 - **B3 The author `captain` is mixed** (D2). Unanswered alerts lower the answered share without any change in the crew.
 - **B4 Retention.** A Ward Room `retention_days` below 7 lowers coverage for the older days of a 168-hour window (D5); the journal keeps 14 days.
 - **B5 Edges.** A Captain post near the window's end has had less time to draw a reply; it counts as unanswered in that window.
+- **B6 Two stamps per post (Revision 1, found by review round 1).** D11: the Ward Room's stamp precedes the event's by the post's write and commit, and coverage counts each store by its own stamp, so a post or thread made in that gap before a UTC midnight counts on different days in the two stores, and one made in that gap before the window's start counts in the journal's totals only; a post whose event is not yet recorded when the route reads the journal (the route reads the journal, then the Ward Room) counts in the Ward Room only, until a later read. E2 holds the midnight and window-start cases. The gap is not measured; a later slice that needs exact per-day coverage would match ids (option B), with no migration.
