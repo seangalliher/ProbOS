@@ -1,6 +1,7 @@
 /**
  * BF-1088 (#2183): in a call, what the Captain says while the agent's turn is pending is held and sent
- * as his next turn once the turn has been over for HELD_TURN_QUIET_MS; it is never dropped.
+ * as his next turn at the first look that finds the turn over, once min(HELD_TURN_QUIET_MS, release time)
+ * has passed since the turn was last seen pending or speech was last held; it is never dropped.
  *
  * ``replyActive`` is the turn-pending signal. The release timer looks at it every second, on whole
  * seconds after it was entered. Times below are seconds after the Captain's first turn was submitted
@@ -85,6 +86,20 @@ const submitTranscript = vi.fn(
 );
 
 const onHeld = vi.fn((_text: string | null): void => undefined);
+
+/** BF-1088: a submit whose first call stays in flight until the case rejects it; later calls resolve at once. */
+function submitRejectingFirst() {
+  let rejectFirst: (error: Error) => void = () => undefined;
+  let calls = 0;
+  const submit = vi.fn(
+    (_text: string, _history: Array<{ role: string; content: string }>): Promise<void> => {
+      calls += 1;
+      if (calls > 1) return Promise.resolve();
+      return new Promise<void>((_resolve, reject) => { rejectFirst = reject; });
+    },
+  );
+  return { submit, rejectFirst: (error: Error): void => rejectFirst(error) };
+}
 
 /** Date.now() when the Captain's first turn was submitted: the release timer starts there. */
 let t0 = 0;
@@ -173,8 +188,8 @@ describe('BF-1088: call speech while the agent turn is pending is held and sent 
     expectArmed();
   });
 
-  // H2 (section 4): held text is sent once the turn has been over for 4 s.
-  it('the_held_text_is_sent_once_the_turn_has_been_over_for_4_s', async () => {
+  // H2 (section 4): held text is sent at the first look that finds the turn over, 4 s after the last look that found it pending (44 s).
+  it('the_held_text_is_sent_4_s_after_the_turn_was_last_seen_pending', async () => {
     expect(HELD_TURN_QUIET_MS).toBe(4000);
     armCall({ replyActive: pending45, onHeldTranscript: onHeld });
     await submitFirstTurn();
@@ -218,7 +233,7 @@ describe('BF-1088: call speech while the agent turn is pending is held and sent 
     expect(submitTranscript).toHaveBeenCalledTimes(2);
   });
 
-  // H4 (section 4): past the 180 s bound the held text goes 4 s after the last trusted look, and later speech joins it.
+  // H4 (section 4): past the 180 s bound the held text goes 4 s after the later of the last trusted look (179 s) and the last hold (181 s), and later speech joins it.
   it('past_the_bound_held_text_goes_and_later_speech_joins_it', async () => {
     expect(REPLY_HOLD_MAX_MS).toBe(180_000);
     armCall({ replyActive: () => true, onHeldTranscript: onHeld });
@@ -397,5 +412,61 @@ describe('BF-1088: call speech while the agent turn is pending is held and sent 
     await runTo(15);
     expect(submitTranscript).toHaveBeenCalledTimes(2);
     expect(submitTranscript.mock.calls[1][0]).toBe('two');
+  });
+
+  // H13 (section 4): speech held while an earlier submit is in flight is still sent when that submit fails.
+  it('speech_held_during_a_submit_that_fails_is_still_sent', async () => {
+    const { submit, rejectFirst } = submitRejectingFirst();
+    let pending = true;
+    armCall({ replyActive: () => pending, submitTranscript: submit, onHeldTranscript: onHeld });
+    t0 = Date.now();
+    await captainSpeaks('one');
+    replySignalLive = true; // the first turn's send is pending
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(getConversationState()).toBe('submitted'); // the first submit is still in flight
+
+    await runTo(10);
+    await captainSpeaks('two');
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(onHeld.mock.calls).toEqual([['two']]);
+    expectArmed();
+
+    await runTo(20);
+    pending = false; // the failed send is no longer pending
+    rejectFirst(new Error('the first send failed'));
+    await vi.advanceTimersByTimeAsync(0); // lets the rejection settle without moving the clock
+    expect(submit).toHaveBeenCalledTimes(1);
+    expectArmed();
+
+    await runTo(23);
+    expect(submit).toHaveBeenCalledTimes(1);
+
+    await runTo(24);
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(submit.mock.calls[1][0]).toBe('two');
+    expect(onHeld.mock.calls).toEqual([['two'], [null]]);
+    expectArmed();
+  });
+
+  // H14 (section 4): a submit that fails with nothing held returns the call to listening, as before.
+  it('a_failed_submit_with_nothing_held_returns_to_listening', async () => {
+    const { submit, rejectFirst } = submitRejectingFirst();
+    armCall({ replyActive: () => false, submitTranscript: submit, onHeldTranscript: onHeld });
+    t0 = Date.now();
+    await captainSpeaks('one');
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(getConversationState()).toBe('submitted'); // the submit is still in flight
+
+    await runTo(5);
+    rejectFirst(new Error('the send failed'));
+    await vi.advanceTimersByTimeAsync(0); // lets the rejection settle without moving the clock
+    expect(getConversationState()).toBe('listening');
+    expect(_whisperState.armed).toBe(true);
+    expect(onHeld).not.toHaveBeenCalled();
+
+    await captainSpeaks('again');
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(submit.mock.calls[1][0]).toBe('again');
+    expect(getConversationState()).toBe('silence_pending');
   });
 });

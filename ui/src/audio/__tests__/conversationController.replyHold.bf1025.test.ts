@@ -287,7 +287,7 @@ describe('BF-1025 S1: the call release timer counts only quiet after the agent t
     expect(_vadState.handler?.speechEndHangoverMs).toBe(CONVERSATION_SPEECH_END_HANGOVER_MS);
   });
 
-  // T8 (section 4), updated by BF-1088 (#2183): an utterance while the reply signal says pending is held, not submitted at once; with the signal stuck true it goes 4 s after the 180 s bound.
+  // T8 (section 4), updated by BF-1088 (#2183): an utterance while the reply signal says pending is held, not submitted at once; with the signal stuck true it goes 4 s after the last trusted look (179 s), 3 s after the 180 s bound.
   it('a_captain_utterance_during_the_hold_is_held_and_sent_after_the_bound', async () => {
     armCall({ replyActive: () => true });
     await submitFirstTurn();

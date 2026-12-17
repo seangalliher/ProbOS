@@ -109,7 +109,9 @@ export interface ArmOptions {
   replyActive?: () => boolean;
   /** BF-1088 (#2183): the call path (``submitTranscript`` given) holds an utterance spoken while
    *  ``replyActive`` says the agent's turn is pending, or while an earlier one is held, and submits the
-   *  held text as the Captain's next turn once the turn has been over for HELD_TURN_QUIET_MS. This
+   *  held text as the Captain's next turn at the first release-timer look that finds the turn over and at
+   *  least min(HELD_TURN_QUIET_MS, release time) after the quiet clock last restarted: a look that found
+   *  the turn pending, a hold, or the timer's start. This
    *  hears the held text (the utterances so far, joined by one space) on each hold, and ``null`` when
    *  it is submitted. A held text is dropped when the arm ends; this is not called then. */
   onHeldTranscript?: (text: string | null) => void;
@@ -181,7 +183,9 @@ const REPLY_POLL_MS = 1000;
  *  utterance: a turn start of up to 60 s (#1959; BF-932 measured 19-41 s) plus up to 120 s of spoken
  *  reply. A signal stuck true cannot keep the mic open longer than this plus the release time. */
 export const REPLY_HOLD_MAX_MS = 180_000;
-/** BF-1088 (#2183): held speech goes once the turn has been over this long. ``replyActive`` is false for
+/** BF-1088 (#2183): held speech goes at the first release-timer look that finds the turn over and at least
+ *  this long after the quiet clock last restarted (a look that found the turn pending, a hold, or the timer's
+ *  start). ``replyActive`` is false for
  *  a moment between a reply's arrival and its first audio, and between two crew replies (synthesis; BF-918
  *  aims at about 1.5 s to first audio), and a turn sent in that gap would cut the crew's spoken replies
  *  short. Never longer than the release time, so held speech goes before the mic is released. */
@@ -444,6 +448,9 @@ async function _onTranscript(owner: ControllerOwner, text: string, fromHold = fa
       if (!_owns(owner)) return;
     } catch {
       if (!_owns(owner)) return;
+      // BF-1088: speech held while this submit was in flight has already started the release timer's looks,
+      // which send it; returning to listening would stop them and strand it.
+      if (_heldTranscript !== null) return;
       _setState(owner, 'listening');
       return;
     }
@@ -571,7 +578,8 @@ function _enterSilencePending(owner: ControllerOwner, refresh = false): void {
     const active = _turnPending(owner, now); // BF-1088: the hold uses the same reading
     if (!_owns(owner)) return;
     if (active) _idleSince = now;
-    // BF-1088 (#2183): held speech goes before the release check, once the turn has been over long enough.
+    // BF-1088 (#2183): held speech goes before the release check, at a look that finds the turn over once
+    // min(HELD_TURN_QUIET_MS, timeoutMs) has passed since _idleSince (the last pending look, hold or timer start).
     if (!active && _heldTranscript !== null && now - _idleSince >= Math.min(HELD_TURN_QUIET_MS, timeoutMs)) {
       _sendHeld(owner);
       return;
