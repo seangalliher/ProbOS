@@ -20,9 +20,10 @@
 | 5 | Baseline row deleted, both pins moved, in the commit of Sections 2 to 4 | `docs/development/architecture-baseline.yaml`, `tests/test_ad1324_srp_layout.py`, `tests/test_ad1270b_architecture_fitness.py` | about 20 lines: XS |
 | 6 | Structure map row | `docs/development/structure.md` | 1 line: XS |
 | 7 | Trackers | `PROGRESS.md`, `DECISIONS.md` | about 15 lines: XS |
+| 8 | Reference-projects row (Revision 1) | `docs/research/reference-projects.md` | 1 line: XS |
 
 **One Builder delegation, two phases.**
-- **Phase A (the Builder):** Section 1 first, on the untouched tree (record `git rev-parse HEAD` as BASE). Then Sections 2 to 7 as written, then the two comparisons of Section 1 (`compare` and `move_check.py BASE`); both must print their OK line. Stop and report if an anchor of Section 2 is missing or not unique on the tree, if `--update-baseline` changes anything in the yaml other than deleting the one row, or if either comparison fails.
+- **Phase A (the Builder):** Section 1 first, on the untouched tree (record `git rev-parse HEAD` as BASE). Then Sections 2 to 8 as written, then the two comparisons of Section 1 (`compare` and `move_check.py BASE`); both must print their OK line. Stop and report if an anchor of Section 2 is missing or not unique on the tree, if `--update-baseline` changes anything in the yaml other than deleting the one row, or if either comparison fails.
 - **Phase B (the orchestrator):** the red-on-base check, the focused command, the mutation campaign, the Diff Reviewer, the AD ledger pair (Tracking), the broad gate.
 
 **Red-on-base check (phase B, first).** In a scratch worktree at BASE (never the shared stash), copy in the two new test files and the generated pin only. Expected: `tests/test_ad1433_eventtype_preserved.py` all green (it pins what the move must keep, so it holds on the base); `tests/test_ad1433_eventtype_declarations.py` a collection error, `ModuleNotFoundError: No module named 'probos.event_registry'`. If the preserved file is red on the base, stop: its premise does not hold on this tree.
@@ -645,6 +646,17 @@ REPLACE:
 
 Exact text in Tracking below.
 
+## Section 8 -- `docs/research/reference-projects.md` (Revision 1)
+
+The prior-art review examined AG-UI (the repository's rule: the caller applies the row update in its next docs change; `docs/research/reference-projects.md`, How to use it). SEARCH:
+```
+| AG-UI | never | never | none in the repository |
+```
+REPLACE:
+```
+| AG-UI | 2026-12-17 | checked | AD-1433 (#1991) Prior Art, `prompts/ad-1433-eventtype-per-domain-declarations.md` (one `EventType` discriminator documented in categories; nothing to adopt) |
+```
+
 ---
 
 ## Tests
@@ -715,7 +727,7 @@ Run each against its named killer (M1, M2, M6: the named test and the import err
 ## What the Captain sees
 
 - Nothing at runtime: the same event names, values and order reach the HXI WebSocket, events.db and every consumer (the comparisons and P1 to P4).
-- In an editor: an IDE or type checker that found `EventType.X` by reading the class statement may not find it in the composed class (not measured here; no type checker runs in CI, Absence A5).
+- In an editor: an IDE or type checker that found `EventType.X` by reading the class statement does not find it in the composed class. Measured on a probe of the same composition (Revision 1; pyright 1.1.414): in standard mode each `EventType.X` is reported as an unknown attribute (`reportAttributeAccessIssue`, an error) and has the type Unknown; in off mode nothing is reported and the type is Any; an annotation `event_type: EventType` still resolves. Completion, hover and go-to-definition for members are lost. No type checker runs in CI (Absence A5).
 - A lane that adds an event writes the member line in an `event_registry` module instead of `events.py`.
 
 ## What This Does NOT Change
@@ -727,7 +739,7 @@ Run each against its named killer (M1, M2, M6: the named test and the import err
 
 ## Recorded, left for later
 
-1. **Static analysis of the composed enum:** a generated stub (`events.pyi`) or a `TYPE_CHECKING` mirror pinned against the runtime members, if an editor's loss of member resolution proves costly. Not in this slice.
+1. **Static analysis of the composed enum:** the loss is measured (What the Captain sees). A probe of one shape restored member resolution (pyright 1.1.414, standard mode: `EventType.X` is `Literal[EventType.X]`, one `reportMissingModuleSource` warning): `events.py` imports `EventType` from a generated stub module under `if TYPE_CHECKING:` and builds the enum in the `else:` branch, with a test that pins the stub's pairs against the runtime members. Not in this slice; it is the follow-up if the loss proves costly.
 2. **A re-sort of members by domain:** it changes member order, which this slice keeps; it needs a decision that the order is not a contract (no reader of the order was found: `ROUTED_VALUES` is a frozenset, the AD-1195 tests sort), and a regenerated pin.
 3. **Moving each member's AD-1195 row next to its declaration:** a different file and test contract.
 
@@ -739,7 +751,7 @@ Run each against its named killer (M1, M2, M6: the named test and the import err
 - `probos.events.EventType` was one class statement spanning 508 lines on the base, above the 500-line SRP review trigger (`scripts/check_architecture_principles.py:187`), held as owned debt since AD-1378 S1 H4.
 - Its member lines moved unchanged into seven declaration classes under `src/probos/event_registry/`, each one contiguous run of the former class body, and `probos.events` composes them in that order with the Enum functional API (`type=str`, `module` and `qualname` set). The build compared the ordered list of (name, value) pairs before and after and checked each moved line against its base line; tests pin the base pairs and their order, the class identity, how a member prints, pickling, and the import boundary of the new package.
 - The `srp-size` row for `probos.events::EventType` is deleted; the count is back to 92 and the baseline sha pin moved with it.
-- Not changed: the call sites of `EventType`, `probos.event_persistence`, the routing code and the HXI. An editor that found members by reading the class statement may not find them in the composed class (not measured; no type checker runs in CI).
+- Not changed: the call sites of `EventType`, `probos.event_persistence`, the routing code and the HXI. An editor or type checker that found members by reading the class statement does not find them in the composed class (pyright 1.1.414, standard mode, reports each `EventType.X` as an unknown attribute; no type checker runs in CI).
 - Tests: 9 new functions in two files and a generated pin of the base pairs; mutation: 15 rows, each killed by its named case. Contract `prompts/ad-1433-eventtype-per-domain-declarations.md`.
 ```
 
@@ -763,6 +775,8 @@ PR title: `#1991: EventType's members are declared per domain and composed into 
 
 PR body:
 ```
+Refs #1991
+
 EventType's member lines move, unchanged, from one 508-line class statement in src/probos/events.py into seven declaration classes under src/probos/event_registry/, each one contiguous run of the former class body. probos.events composes them in that order with the Enum functional API (type=str, module and qualname set), so EventType.X, the string values, the member order, the bases (str, Enum), pickling and the AD-1195 import check read one composed class.
 
 Evidence of a move: the ordered list of (name, value) pairs is identical before and after (build aid, output in the build report), and each moved line is byte-identical to its base line (`git diff --color-moved` shows them as moved). tests/test_ad1433_eventtype_preserved.py holds on the base and after; tests/test_ad1433_eventtype_declarations.py pins the composition and the import boundary of the new package.
@@ -771,11 +785,11 @@ The srp-size row for probos.events::EventType is deleted; the srp-size count goe
 
 For other lanes: a new event member now goes into the event_registry module whose groups it joins (and its AD-1195 row into event_persistence.py, as before). A branch that inserted a member into the old class body conflicts in events.py; move the line into the matching module.
 
-Not changed: call sites, event_persistence, durable routing, the HXI. An editor that found members by reading the class statement may not find them in the composed class (not measured; no type checker runs in CI).
+Not changed: call sites, event_persistence, durable routing, the HXI. An editor or type checker that found members by reading the class statement does not find them in the composed class (pyright 1.1.414, standard mode, reports each EventType.X as an unknown attribute; no type checker runs in CI).
 
-Contract: prompts/ad-1433-eventtype-per-domain-declarations.md (AD-1433). Refs #1991
+Contract: prompts/ad-1433-eventtype-per-domain-declarations.md (AD-1433).
 
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
+Size findings: <n> (filled in by the orchestrator from the review; `0` too)
 ```
 
 ## Acceptance Criteria
@@ -787,6 +801,7 @@ Contract: prompts/ad-1433-eventtype-per-domain-declarations.md (AD-1433). Refs #
 - [ ] The focused command passes at `-n 0`.
 - [ ] Each mutant run against its named killer, result recorded. The tracker's "15 rows, each killed by its named case" is true only after this campaign; if a row survives, that line changes before the commit.
 - [ ] Tracker text as given, ASCII, inserted above the first entry at build time; commit subjects and PR body as given.
+- [ ] The AG-UI row of `docs/research/reference-projects.md` as in Section 8.
 - [ ] Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## Diff Reviewer: properties to verify
@@ -797,7 +812,7 @@ Contract: prompts/ad-1433-eventtype-per-domain-declarations.md (AD-1433). Refs #
 4. The declaration modules import nothing; only `events.py` imports them.
 5. `tests/ad1433_eventtype_members.py` equals the output of `members.py pin` on BASE, byte for byte.
 6. `tests/test_ad1378_s2_lesson_service.py` changes only the exclusion at `:1734` and its inline reason; the yaml loses only the one row; the two pins change only as Section 5 states.
-7. No file outside Sections 2 to 7's list changes in the Builder's commits.
+7. No file outside Sections 2 to 8's list changes in the Builder's commits.
 
 ## Verified Against Codebase (2026-12-17, tree `470eb988`)
 
@@ -920,9 +935,17 @@ External (date used: 2026-12-17):
 - `aenum.extend_enum`: rejected (a new dependency to mutate an enum after creation).
 
 Blind spots named:
-1. Editors: member resolution for `EventType.X` from the class statement is lost (unmeasured; item 1 above).
+1. Editors: member resolution for `EventType.X` from the class statement is lost (measured in Revision 1: What the Captain sees; the follow-up is item 1 above).
 2. Open branches of other lanes that edit the class body conflict (Files other lanes edit often).
 3. A lane may add a declaration module and not compose it: D1 catches it, and the AD-1195 check fails at import if the members have rows.
 4. A member line added to the "wrong" module changes only its own position in the order; the pin tolerates it.
 5. Source scanners that count any `src` file holding an event string: one found and updated (4d); others not read (Facts not verified).
 6. The public-text scan's scope over moved source lines: some moved member names contain the scanned substrings (for example names ending in `_RESOLVED` or `_CLOSED`); they are moved, not written anew, and renaming them would change behaviour. If the scan rejects the commit for them, stop and report; do not rename.
+
+## Revision 1, 2026-12-17 (the orchestrator, before the build; measured facts, one docs row and a text form; no design choice)
+
+- **The editor effect is measured.** The drafting call could not run a type checker, so its text said "not measured". The orchestrator ran pyright 1.1.414 on a probe of the same composition: a functional `Enum(..., type=str)` built from pairs read off a plain class, next to a class-statement reference enum. In standard mode `Composed.X` is reported as `Cannot access attribute "X" for class "type[Composed]"` (`reportAttributeAccessIssue`) and typed Unknown, where the reference gives `Literal[Reference.X]`; in off mode nothing is reported and the type is Any; a parameter annotated with the composed class resolves in both modes. The same probe with `EventType` imported under `if TYPE_CHECKING:` from a stub module (a `.pyi` holding the class statement) and built by the functional call in the `else:` branch gave `Literal[EventType.X]` for each member and one `reportMissingModuleSource` warning, and the runtime path was unchanged. The four places that said "not measured" or "unmeasured" now state this, and item 1 of "Recorded, left for later" names the probed shape. The probe files are not committed.
+- **The composition was run on the real data** before the build (outside the repository, on the 394 base members): the order, the values, `repr`, `str`, `format`, JSON, equality, hash, pickling at every protocol, `copy`, `deepcopy` and the assignment of `__doc__` all match the class statement.
+- **The public-text scan** (blind spot 6) is the orchestrator's check of commit messages, the pull request body, comments and the tracker text for the substrings fix, clos and resolv. It does not read source files, so the moved member names are outside it and nothing is renamed.
+- **Section 8** applies the reference-projects row that the drafting call left to its caller (it was allowed one file).
+- **The PR body** starts with `Refs #1991` and carries a `Size findings:` line, as the pull request check requires; the closing generated-by line is dropped. Nothing else of it changes.
