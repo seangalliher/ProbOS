@@ -557,18 +557,18 @@ REPLACE
 |---|---|---|
 | U1 | `unreachable_with_nothing_remembered_loads_the_default_marked_default` | status is `loading(TINY)` with no `fallback` |
 | U2 | `unreachable_with_a_remembered_model_loads_it_marked_remembered` (key = small.en) | init is tiny |
-| U3 | `an_invalid_remembered_value_is_ignored` (key = `../etc`): init TINY, `fallback: 'default'` | (guard) a mutant loads `../etc` |
+| U3 | `an_invalid_remembered_value_is_ignored` (key = `../etc`): init TINY, `fallback: 'default'` | the status carries no `fallback: 'default'`: red on the unchanged code, so not a guard (Build notes, departure 1); it also kills T3, a mutant that loads `../etc` |
 | U4 | `a_vessel_answer_is_remembered_in_this_browser` | key is null |
 | U5 | `the_fallback_retries_on_the_backoff_schedule`: reads 1; +1999 → 1; +1 → 2; +3999 → 2; +1 → 3; +8000 → 4; +16000 → 5; +32000 → 6; +59999 → 6; +1 → 7; +60000 → 8 | there is no retry |
 | U6 | `an_idle_fallback_switches_when_the_vessel_names_another_and_retries_stop`: worker 0 posts `['init','shutdown']`; worker 1 inits MEDIUM; `toEqual(loading(MEDIUM))`; key MEDIUM; +120000 → reads unchanged | there is no retry |
 | U7 | `a_vessel_confirming_the_remembered_model_clears_the_mark_without_reload`: key small; reject, arm, emit ready → `{ready, small, fallback:'remembered'}`; answer small; `armTransformersStt(Symbol('second'))`; prime → `{state:'ready', model: small}` exactly; one worker; reads 2; +10000 → reads 2 | the mark never clears |
 | U8 | `a_busy_fallback_switches_on_a_later_retry`: speak; answer MEDIUM; +2000 → one worker; finish the job; +4000 → worker 1 inits MEDIUM | there is no retry |
 | U9 | `an_invalid_configured_id_after_a_fallback_fails_as_invalid_model`: +2000 → `{error, model TINY, failure 'invalid-model'}`; worker terminated; +60000 → reads 2 | there is no retry |
-| U10 | `a_resident_vessel_named_model_schedules_nothing_on_unreachable`: `vi.getTimerCount() === 0`; `toEqual(loading(MEDIUM))` | (guard) |
+| U10 | `a_resident_vessel_named_model_schedules_nothing_on_unreachable`: `pendingTimers() === 0` (advance 0 ms, then `vi.getTimerCount()`: jsdom's Storage schedules a 0 ms timer for every write, so a bare `vi.getTimerCount() === 0` fails on correct code; Build notes, departure 2); `toEqual(loading(MEDIUM))` | (guard) |
 | U11 | `terminate_cancels_the_retry_and_a_new_fallback_starts_at_two_seconds`: terminate, +10000 → reads unchanged; arm again (reject), +1999 → unchanged, +1 → +1; set the key, `_resetTransformersStt()` → key null | there is no retry |
 | U12 | `progress_and_ready_keep_the_fallback_mark`: `a.onnx` 50/100 → `{loading, TINY, 0.5, bytes 100, fallback 'default'}`; ready → `{ready, TINY, fallback 'default'}` | no mark |
 | U13 | `bytes_is_the_sized_total_and_present_only_with_a_fraction`: before → `'bytes' in status` false; `a.onnx` 50/100 → bytes 100; `b.onnx` 1/1000 → `{fraction 0.5, bytes 1100}` | there is no `bytes` |
-| U14 | `a_failed_fallback_worker_stops_retrying`: progress `{status:'error'}` → load-failed; +10000 → reads 1 | there is no retry |
+| U14 | `a_failed_fallback_worker_stops_retrying`: a retry timer is pending first (`pendingTimers() === 1`; without that step `reads 1` also passes when nothing retries: Build notes, departure 3); progress `{status:'error'}` → load-failed; +10000 → reads 1 | there is no retry |
 | U15 | `a_failed_replacement_keeps_the_fallback_and_retries`: factory throws on the second create; +2000 → warn and still `fallback: 'default'`; +4000 → read 3; factory works; +8000 → worker 2 inits MEDIUM | there is no retry |
 | S1 | `a_change_in_bytes_or_fallback_alone_notifies` (store) | `_sameStatus` ignores them |
 
@@ -585,7 +585,7 @@ REPLACE
 | P7 | `the_remembered_fallback_is_said` | there is no region |
 | P8 | `the_error_region_takes_precedence_and_the_open_menu_hides_the_notice`: with loading, the notice shows; with error, `bf1011-stt-error` shows, the notice is absent and the corner holds one `[role="status"]`; back to loading with the menu open (right-click the mic), no notice; closed, it is back | there is no notice to hide |
 | P9 | `idle_says_nothing` | (guard) |
-| P10 | `a_microphone_reason_takes_the_place_of_the_notice`: premise, loading alone shows the notice and the corner holds one `[role="status"]`. Then `publish({ state: 'failed', kind: 'no_device', detail: '', stopped: false })`: `bf1022-mic-status` present, `bf1029-stt-notice` absent, the corner still holds one `[role="status"]`. Then `publish({ state: 'open', label: 'Microphone A', missingChoice: null })`: the notice is back | (guard on the batch's precedence; pattern of `ProfileChatTab.bf1022.test.tsx:171-192`) |
+| P10 | `a_microphone_reason_takes_the_place_of_the_notice`: premise, loading alone shows the notice and the corner holds one `[role="status"]`. Then `publish({ state: 'failed', kind: 'no_device', detail: '', stopped: false })`: `bf1022-mic-status` present, `bf1029-stt-notice` absent, the corner still holds one `[role="status"]`. Then `publish({ state: 'open', label: 'Microphone A', missingChoice: null })`: the notice is back | there is no notice: the premise (loading alone shows the notice) fails, so the case is red on the unchanged code and not a guard (Build notes, departure 4); its later steps hold the batch's precedence (pattern of `ProfileChatTab.bf1022.test.tsx:171-192`) |
 
 **Amended existing assertions** (`transformersStt.bf1011.test.tsx`; record the reason inline, never delete):
 - **A1** `:278`: `toEqual({ ...loading(TINY), fallback: 'default' })`, with the comment `// BF-1029: the fallback is marked so the HXI says so`.
@@ -713,7 +713,7 @@ Run commands from `ui/`. Before a browser run, `netstat -ano | findstr :5231` sh
 
 | M | Files | Commands | Commit body records |
 |---|---|---|---|
-| M1 | `transformersSttStatus.ts`, `transformersStt.ts`, File 1, the bf1011 amendments | First File 1 red (each case red for its §4 reason; S1 red, U3/U10 green as guards). Then `npx tsc -b`; `npx vitest run src/__tests__/transformersStt.bf1029.test.tsx src/__tests__/transformersStt.bf1011.test.tsx src/__tests__/transformersStt.bf301.test.tsx src/__tests__/voiceE2E.smoke.test.tsx src/__tests__/IntentSurface.audioRender.test.tsx src/components/perception/__tests__/CameraLiveIndicator.bf1011.test.tsx src/audio/__tests__` | each case's red/green; the baseline count before and after |
+| M1 | `transformersSttStatus.ts`, `transformersStt.ts`, File 1, the bf1011 amendments | First File 1 red (each case red for its §4 reason; S1 red, U10 green as a guard). Then `npx tsc -b`; `npx vitest run src/__tests__/transformersStt.bf1029.test.tsx src/__tests__/transformersStt.bf1011.test.tsx src/__tests__/transformersStt.bf301.test.tsx src/__tests__/voiceE2E.smoke.test.tsx src/__tests__/IntentSurface.audioRender.test.tsx src/components/perception/__tests__/CameraLiveIndicator.bf1011.test.tsx src/audio/__tests__` | each case's red/green; the baseline count before and after |
 | M2 | `ProfileChatTab.tsx`, File 2 | Before editing, grep the seven `?raw` scanners for `sttStatus.state === 'error'` and `sttFailureText(sttStatus)`. Then `npx tsc -b`; `npx vitest run src/__tests__/ProfileChatTab.bf1029.test.tsx src/__tests__/ProfileChatTab src/components/profile/__tests__ src/audio/__tests__/voice.balancedEnd.test.tsx` (the `src/__tests__/ProfileChatTab` filter includes the batch's `ProfileChatTab.bf1022.test.tsx`, the corner's other tests); then the whole UI suite `npx vitest run --maxWorkers=2` | the same, plus the whole-suite count |
 | M3 | spec plus config pair | `npx playwright test -c playwright.bf1029.config.ts`; neighbour check `npx playwright test -c playwright.bf1027.config.ts` | Chromium version, results, report-only values |
 | M4 (documents and campaign) | this prompt's Build notes, `PROGRESS.md`, `DECISIONS.md`, ledger pair | the §6 campaign; `gen_ad_ledger.py --check` | the campaign of record |
@@ -982,3 +982,137 @@ Re-verified on `origin/main` `4e69c1354` (PR #2182 merged; BF-1027's PR #2175 be
 - **Call arm:** the batch's `canListen`, `replyActive` and `silenceTimeoutMs` are untouched. The slice doesn't change when the mic listens, and speech captured during loading is still held (§2).
 
 **Schedule.** #1964's body says "Not assigned to a lane: it is `ui/` work, so the HXI lane, after December 20 with the other HXI items" (filing session, 2026-11-29; the quoted Captain instruction is only "File it"). It routes the issue to a lane; no code or contract depends on that date. The HXI lane holds the claim and has merged the sibling HXI items (BF-1027, the batch). It does not gate S1.
+
+## Build notes
+
+Written at M4 on 2026-12-17 from the tree at `5cb3225cb` (M3's commit, branch `fix/bf-1029-s1-speech-model-loading-20261217`), the Builders' reports and the orchestrator's own runs. The counts of cases, rows and files are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its run.
+
+### What was built
+
+| Commit | Milestone | Content |
+|---|---|---|
+| `5e5315a0b` | this prompt | the Architect's 2026-12-16 draft, re-verified and revised in place against `origin/main` `4e69c1354` on 2026-12-17 (`Design: holds`, no premise failed) |
+| `fa6954763` | M1 (Builder `bf1029-m1`) | `transformersSttStatus.ts`, `transformersStt.ts`, File 1 `ui/src/__tests__/transformersStt.bf1029.test.tsx`, and the amended assertions A1 to A3 of `transformersStt.bf1011.test.tsx` |
+| `9985a1e17` | M2 (Builder `bf1029-m2`) | `ProfileChatTab.tsx` (E1 to E4) and File 2 `ui/src/__tests__/ProfileChatTab.bf1029.test.tsx` |
+| `5cb3225cb` | M3 (Builder `bf1029-m3`) | `ui/e2e/bf1029-speech-model-status.spec.ts`, `ui/playwright.bf1029.config.ts`, `ui/vite.bf1029.config.ts` |
+
+At `5cb3225cb`, `git log --oneline 4e69c1354..HEAD` lists these four. The comment-only commit of departure 8 follows M3. M4 is the documents phase: these Build notes, `PROGRESS.md`, `DECISIONS.md` and the ledger pair.
+
+The production files (`transformersSttStatus.ts`, `transformersStt.ts` and `ProfileChatTab.tsx`) are the blocks of sections 3.1, 3.2 and 3.3 byte for byte: the orchestrator applied every SEARCH and REPLACE block to the base and got the Builders' files exactly.
+
+### Red first
+
+Each new case was run against the unchanged base code before the change: the Builders' runs, then the orchestrator's own on scratch exports of the base with the new file copied in and no stub. Every red case fails on behaviour. After the change every case of both files passes.
+
+**File 1: 15 of its 16 cases are red; U10, a guard, is the one green.**
+
+| Case | On the unchanged code |
+|---|---|
+| U1 | red: the missing `fallback` mark |
+| U2 | red: init is tiny instead of the remembered small.en |
+| U3 | red: the missing `fallback` mark (departure 1) |
+| U4 | red: the key is null |
+| U5 | red: there is no retry |
+| U6 | red: there is no retry |
+| U7 | red: the status stays `loading` |
+| U8 | red: there is no retry |
+| U9 | red: there is no retry |
+| U10 | green: a guard (departure 2) |
+| U11 | red: there is no retry |
+| U12 | red: the missing `bytes` |
+| U13 | red: the missing `bytes` |
+| U14 | red: there is no retry |
+| U15 | red: there is no retry |
+| S1 | red: the missing `bytes` |
+
+**File 2: 8 of its 10 cases are red; P5 and P9, the two guards, are green.** Each red case fails at its first notice assertion with `Unable to find an accessible element with the role "status" and name "Speech model status"`, after its premises passed.
+
+| Case | On the unchanged code |
+|---|---|
+| P1 | red: the region is not found |
+| P2 | red: the region is not found |
+| P3 | red: the region is not found |
+| P4 | red: the region is not found |
+| P5 | green: a guard |
+| P6 | red: the region is not found |
+| P7 | red: the region is not found |
+| P8 | red: the region is not found |
+| P9 | green: a guard |
+| P10 | red: the region is not found (its premise needs the notice; departure 4) |
+
+### Counts on the built tree
+
+Each is the Builder's run at the milestone named, repeated by the orchestrator on the built tree. The baseline is the base `4e69c1354` before the change.
+
+| What | Command (from `ui/`) and tree | Result |
+|---|---|---|
+| types | `npx tsc -b` at `5cb3225cb` | exit 0 |
+| M1 | section 8's M1 command at `fa6954763` | 57 files and 849 tests passed (baseline 56 files and 833 tests, plus File 1's 16) |
+| M2 | section 8's M2 focused command, before its whole-suite step, at `9985a1e17` | 90 files and 1,054 tests passed (baseline 89 files and 1,044, plus File 2's 10) |
+| the seven `?raw` scanners | their seven files by name (section 5), at `9985a1e17` | 7 files and 187 tests passed |
+| `ProfileChatTab.bf1022.test.tsx` | that file by name, at `9985a1e17` | 4 tests passed |
+
+### The whole UI suite
+
+A measurement of this work tree, not of the change. The orchestrator ran `npx vitest run --maxWorkers=2 --cache=false` from `ui/` in `D:\ProbOS-worktrees\speech-hxi-b22` on the built tree (two runs, 573 to 692 s). Result: 546 files and 6,483 tests; 6,477 passed, 1 skipped and 5 failed, all five in one file, `src/__tests__/IntentSurface.bf812.test.tsx` (14 tests). That file's Python bridge (`tests/test_hxi_chat_integration.py:323`) asserts that the product code the venv imports lives under the work tree's own `src`. The venv (`D:\ProbOS\.venv`) is an editable install of `D:\ProbOS`, so in this work tree the assertion fails (run 1: `AssertionError`). With the work tree's `src` on `PYTHONPATH` the bridge starts and the file passes alone (14 of 14, 49 s); in a whole-suite run made while the other lane's gate was running, the bridge was killed by the test's own 50 s `execFile` timeout (run 2: `signal=SIGKILL` at 50,031 ms). `src/` and `tests/` are byte-identical between `4e69c1354` and this branch (`git diff --stat 4e69c1354 HEAD -- src tests` is empty at `5cb3225cb`), so neither failure can come from this change. CI's `ui-tests` job (`.github/workflows/ci.yml:230-274`) runs `npm run test` (`vitest run`, the whole suite) with `PROBOS_TEST_PYTHON` set to a venv installed from the checkout, and it passed on PR #2182, the merge that is this branch's base. Section 14 item 4 ("all M1 to M3 commands exit 0") therefore holds for every command except the whole-suite step of M2, which exits 1 in this work tree for the reason above.
+
+### Browser results
+
+Chromium 148.0.7778.96 (the Builder's runs and the orchestrator's): B1 and B2 pass (2 passed in about 15 s), twice in a row in the Builder's runs and again in the orchestrator's. The neighbour `playwright.bf1027.config.ts` still passes 4 of 4. B2's report-only values: the region's box is x 160.609, y 608.5, width 260, height 30; the mic button's box is x 398.609, y 644.5, width 22, height 25; the viewport is 1440 by 900; the boxes do not overlap and the region's right edge is inside the viewport. B1's reads of `/api/voice/health` were answered, then `connectionrefused`, then answered. `deniedHttp` and `deniedSockets` were empty in every run. The Builder checked its "never rendered" observer twice by adding a `bf1022-mic-status` element inside B2: B2 then failed at `the microphone region never rendered`, and the spec was restored.
+
+### Departures
+
+Eight departures from this prompt, numbered; each names the row it amends. Where one changes a section 4 case, that row was amended in the same edit as this note (section 8, Departures); section 6 needed none.
+
+1. **U3 is red on the unchanged code.** Its scenario asserts `fallback: 'default'`, which the base never sets, so it is not a green guard as the "Fails without the change because" cell said; it kills T3. Amends: the section 4 row U3 (that cell) and section 8's M1 row ("U3/U10 green as guards" now reads "U10 green as a guard").
+2. **U10's timer count.** `vi.getTimerCount() === 0` fails on correct code, because jsdom's `Storage` schedules a 0 ms timer for every `setItem`, `removeItem` and `clear` (`jsdom/lib/jsdom/living/webstorage/Storage-impl.js:74,81,89`) and `_rememberModel` writes on each vessel answer. File 1's helper `pendingTimers()` advances 0 ms and then counts; U10, U7, U11 and U14 use it. Amends: the section 4 row U10 (scenario text).
+3. **U14 as worded is vacuous.** `+10000 -> reads 1` also passes when nothing retries, so U14, U7 and U11 assert a pending retry timer first. Amends: the section 4 row U14 (scenario text). The rows U7 and U11 stay as written: the added assertion does not contradict them.
+4. **P10 is red on the unchanged code.** Its premise, that loading alone shows the notice, needs the notice, so it is not a green guard as the section 4 cell said; only P5 and P9 are. Amends: the section 4 row P10 (that cell).
+5. **Section 6 escapes `||` as `\|\|`** in rows P5 and P10 (a table cell cannot hold a bare pipe), so `grep -c -F` of the cell text as written prints 0; a campaign unescapes the cell first (the orchestrator's did). Amends: nothing.
+6. **File 2 is the 25th file that factory-mocks `transformersStt`.** Sections 2, 5, 10 and 12 (and `DECISIONS.md`, which copies section 12's entry) say 24, the count at the base `4e69c1354`; they stand as the count of that tree. On the built tree the section 17 row 12 command (Grep `vi\.mock\([^)]*transformersStt(Status)?'` in `ui/src`) lists 25 files, File 2 being the new one (M4's own run). Amends: nothing.
+7. **M3 reads section 7 as follows.** (a) B2 step 2 names only the inner progress event, so the spec wraps it as `{type: 'progress', event}` on worker 0, as B1 step 4 does. (b) The spec's `fixtures()` keeps the GET entries and drops the four write entries (synthesis, playback, PATCH, chat POST), because the spec writes nothing. (c) `deniedHttp` is asserted fully empty (the copied harness allowed audio reads). (d) The spec keeps no storage check, so no `hxi_stt_configured_model` exemption was needed. (e) Section 7 says `vad_engagement_enabled` has no match in `ui/e2e`; the only fixture that names it is `ui/e2e/fixtures/ad1312s3-config-snapshot.json`, which sets it to `false` and which only `ad1312s3-settings.spec.ts` uses. The premise that no e2e fixture sets it true holds. Amends: nothing.
+8. **Test comments.** PROMPT section 4 did not say what a case comment holds. M1 and M2 wrote comments that name the section 6 rows a case kills (for example `// U1: kills T1, T14, T17.`), and the comments of U3 and P10 called them guards although both are red on the unchanged code (departures 1 and 4). A comment-only Builder, run by the orchestrator after M3 and committed on its own, rewrote every case comment of File 1 (16) and File 2 (10), the last sentence of File 2's header comment and the second comment line of P10, to the case id and the premise only, as the Architect ruled for the BF-1022 batch (that contract's amendment A1: section 6 alone names rows). Nothing but `//` comment text changed; no code, no assertion. Amends: nothing.
+
+### Readings where this prompt was silent
+
+M1 (File 1 and the code):
+
+- The harness copies only what File 1 uses.
+- `beforeEach` installs fake timers for every case, clears the memory key and zeroes `reads`.
+- Status shapes are asserted with `toStrictEqual` and init payloads with `toEqual` (rows U6 and U10 name `toEqual(loading(MEDIUM))`).
+- U15's "worker 2" is the second worker created; its factory throws at +2 s and +6 s and works at +14 s.
+- A2 and A3 got an inline reason too, and A3 is split over three lines.
+
+M2 (File 2 and `ProfileChatTab.tsx`):
+
+- `afterEach` drops `stopVoiceActivity()`, `_resetPcmSubscribers()` and the device-key removal (no case starts listening or writes the key) and adds `vi.useRealTimers()` and the two resets this prompt names, `_resetTransformersSttStatus()` and `publishSpeechMicStatus({ state: 'off' })`.
+- `renderTab` also asserts that both stores are at rest and that the corner holds no status region.
+- P4 and P6 install fake timers after `renderTab`, because the render waits on a real clock.
+- P6 counts timers (through `pendingTimers()`) and asserts that the 4 s ready timer is armed and then fires.
+- Extra assertions beyond the table: P2 (no hidden span), P3 (a second status checks the 1 MB minimum of section 3.4), P4 (the store stays `ready`), P6 (a loading-with-progress step where the fallback sentence still shows and the bar reads 50), P7 (a `ready` step).
+- P8's order is loading first, then a right-click to open the menu, then a second right-click.
+- P5 and P9 wait for the idle tooltip.
+
+M3 (the browser spec):
+
+- The 1:1 with Ezri opens with no call live (`metadata: {}`), as bf1027's `openChat` does.
+- Three copied GET fixtures are never read in either case: `/api/threads?include_archived=false&limit=100`, `/api/threads/summaries` and `/api/avatars/tts/status`.
+- One module-level `page` is created in `beforeEach` before the isolation.
+- "Absent throughout" is a first hard `toHaveCount(0)` plus a mutation observer over every added node, read at the end of each case.
+- `posted` is compared as exact arrays.
+- "Within 6 s" is `timeout: 6000`.
+- Each case has `test.setTimeout(120_000)`.
+- The ellipsis is written `\u2026` so the file stays ASCII.
+- The attached evidence has a `healthReads` field that is not asserted.
+
+### Campaign of record
+
+Section 6's campaign, run by the orchestrator (the harness and the table tool are the orchestrator's, not in the repository) on an export of `5cb3225cb` (M3's commit; tree `07d808f39872b6f26a1f3fc86d154f4d76c8dc49`) in two parts: B1029A, the 31 Vitest rows, and B1029B, the browser row B1. sha256 of the three mutated files in that export (working-tree line endings; their git blobs are `4b54f743282d`, `535c6f72fe85` and `61ae5b656e9d`): `transformersStt.ts` `7730811b2fdd3e358dd415373422a3d579c9393516040c53ec5e3ce1c3ebe7e4`; `transformersSttStatus.ts` `1007d83997f3049af0eb33d4cc3aed9187c8cf6a2e87345cd2044c3748213881`; `ProfileChatTab.tsx` `c9f66ca616a12c6f2136032ef592708a9015be3dccbfa166996b912bf0b67a21`. **32 of 32 rows killed by the case their row names, 0 restore failures.** Baselines: part B1029A 80 passed (File 1, File 2 and the bf1011 file; 4.3 s) and part B1029B 2 passed (15.7 s). Each row's named case is among the failing titles of its full log (checked by script; the harness keeps at most 12 titles per row, so for T1, T14 and T17, which fail more, the named case U1 shows only in the full log). The commits after M3 change `ui` only in the `//` comments of File 1 and File 2 (departure 8), so the three mutated files are the candidate's.
+
+Per file: `transformersStt.ts` 20 rows (T1 to T19 and B1), `transformersSttStatus.ts` 2 (ST1 and ST2), `ProfileChatTab.tsx` 10 (P1 to P10). A mutant may fail more cases than its named one (section 6): 12 of the 32 rows do (T1, T2, T4, T5, T10, T14 to T18, ST1 and ST2; the largest, T1, fails 19 others, eight of them cases of `transformersStt.bf1011.test.tsx`); the other 20 fail only their named case. B1 is the browser kill of the mutant T14 also names (it drops the `fallback` mark from the published loading status): case B1 fails with `Expected: "Using Xenova/whisper-tiny.en for now: ..."` and `Received: "Loading speech model Xenova/whisper-tiny.en..."` (the received text ends in an ellipsis character; shown here as three dots), and B2 passes. No row survived and none was inconclusive.
+
+### Findings recorded
+
+1. jsdom's `Storage` timers (departure 2) matter to any later case that counts timers while the memory key is written: advance 0 ms first, as `pendingTimers()` does.
+2. `ui/tsconfig.json` includes only `src` (line 21), so the spec and the two configs are outside `npx tsc -b`.
+3. Section 10's F1 is unchanged: `meeting-avatars.spec.ts` is byte-identical to the base (`git diff --stat 4e69c1354 HEAD -- ui/e2e/meeting-avatars.spec.ts` is empty at `5cb3225cb`), so the stale bar-title pins at `:157,168` stand. This slice does not touch that spec; the BF is the orchestrator's follow-up, after a duplicate search.
