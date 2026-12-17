@@ -723,9 +723,12 @@ flags:
     -- armed, a real AD-554 scan behind the proactive notebook path writes both directions of the divergent pair to
     belief_shadow.db and no trust or confidence value moves;
     tests/test_ad1426_s1_belief_shadow.py::test_off_the_same_seam_writes_no_file_and_emits_what_armed_emits
-    -- OFF, nothing is built, no file is created and the path emits what it emits armed. Arming it starts the shadow
-    trial of issue 2074, so no profile arms it; supported cannot (research-treatment). The Captain decides when the
-    trial starts.
+    -- OFF, nothing is built, no file is created and the path emits what it emits armed;
+    tests/test_ad1426_s2_episode_contradictions.py::test_an_armed_dream_links_the_older_episode_writes_one_row_and_moves_no_trust
+    -- armed, a real dream over two contradicting episodes writes the older episode's contradicted_by link and one
+    row, and no trust value moves. Arming it starts the shadow trial of issue 2074 and, from S2, writes
+    contradicted_by links on the vessel's episodes, so no profile arms it; supported cannot (research-treatment).
+    The Captain decides when the trial starts.
   external_dependency: null
   requires: []
   conflicts_with: []

@@ -1,9 +1,10 @@
 """AD-1426 (#2074): the belief-revision shadow ledger, an append-only store.
 
-In shadow mode a detected contradiction is not applied. This store keeps, for each one, the change an existing
-revision hook would have made (AD-444 ``RecordsStore.contradict_entry`` / ``confirm_entry``; AD-871
-``mark_contradicted``), so a trial can show whether applying it would lower a correct minority view before
-anything is applied (#2074, design point 4). One ``belief_shadow_event`` row per would-be change: when, the
+In shadow mode a detected contradiction changes no confidence, recall weight or trust value. This store keeps, for
+each one, the change an existing revision hook would make (AD-444 ``RecordsStore.contradict_entry`` /
+``confirm_entry``) or, for an AD-403 episode pair, the AD-871 ``mark_contradicted`` link AD-1426 S2 writes (a
+metadata key no recall score reads), so a trial can show whether a weight would lower a correct minority view
+before any weight is applied (#2074, design point 4). One ``belief_shadow_event`` row per change: when, the
 trigger, the hook, the target and the agent holding it, the confidence before and after (NULL when no tracker
 gives one), the evidence ids and a detail object of names and numbers. No column holds record or episode content.
 
@@ -74,7 +75,7 @@ _SELECT = (
 
 @dataclass(frozen=True)
 class BeliefShadowRow:
-    """One would-be change, in ``_INSERT``'s column order.
+    """One recorded change (one a hook would make, or the AD-403 link S2 wrote), in ``_INSERT``'s column order.
 
     ``holder`` is the agent whose belief the hook would change: the author's callsign for a Ship's Records path, the
     agent id for an episode. ``evidence_ids`` are record paths, episode ids or Ward Room post ids. ``detail`` holds

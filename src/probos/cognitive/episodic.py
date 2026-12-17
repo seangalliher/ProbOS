@@ -58,6 +58,7 @@ from probos.types import (
     MemorySource,
     RecallScore,
     episode_is_self_contradicted,
+    mark_contradicted,
     resolve_provenance,
 )
 from probos.types import EBBINGHAUS_DEFAULT_STABILITY_SECONDS
@@ -2521,6 +2522,28 @@ class EpisodicMemory:
                 exc_info=True,
             )
             return False
+
+    async def link_contradiction(self, older_id: str, newer_id: str) -> bool:
+        """AD-1426 S2 (#2074): append ``newer_id`` to the older episode's ``contradicted_by`` (AD-871).
+
+        Reads the older episode with the unfiltered ``get_by_ids``, applies ``mark_contradicted`` and writes back the
+        one key ``contradicted_by_json`` through ``update_episode_metadata``: no document is passed, so nothing is
+        re-embedded. Returns True when this call wrote the link. Returns False, writing nothing, when either id is
+        not a non-empty ``str``, the two ids are equal, ``get_by_ids`` returns no episode for ``older_id``, or the
+        link is already present; otherwise returns what ``update_episode_metadata`` returns. ``get_by_ids`` returns
+        [] when its ChromaDB read fails and ``update_episode_metadata`` returns False on any failure.
+        """
+        if not isinstance(older_id, str) or not isinstance(newer_id, str) or not older_id or not newer_id or older_id == newer_id:
+            return False
+        contradicted = await self.get_by_ids([older_id])
+        if not contradicted:
+            return False
+        linked = mark_contradicted(contradicted[0], newer_id)
+        if linked is contradicted[0]:
+            return False
+        return await self.update_episode_metadata(
+            older_id, {"contradicted_by_json": json.dumps(linked.contradicted_by)},
+        )
 
     async def record_recall_access_path(
         self,
