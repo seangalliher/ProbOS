@@ -1,0 +1,1600 @@
+# AD-1393 S3a (#1973, slice 3a of AD-1393): the shadow attention policy at the Ward Room router and the proactive loop, recorded and changing nothing
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17
+**Status:** ready for review. **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951`. **Batch:** AD-1393 S2b (`prompts/ad-1393-s2b-crew-attention-conversation.md`), S3a (this), S3b (`prompts/ad-1393-s3b-attention-replay-report.md`); built in that order, one broad gate for the three. **Dependencies:** AD-1393 S1a (`classify_cause`, `CycleCause`), S1b, S2a (merged). Nothing from S2b. S3b reads this slice's table, types and policy. **Estimated size:** about 360 lines of code (policy 190, shadow 85, journal 55, hooks 12, wiring 30, config 3) and about 300 lines of tests, plus regenerated config docs; about 660 in all, over the 600-line guide (section 0). **Estimated tests:** 21 functions, 30 cases, in `tests/test_ad1393_s3a_shadow_attention_policy.py`; one existing test changes (`tests/test_ad1270e2h_emergence_models.py`, one dict entry).
+**Allocates:** no AD or BF number (AD-1393 is #1973).
+
+## 0. The cut, and why this slice is over the guide
+
+The batch keeps S2a's section 0 cut (S2b's section 0 has the table). This slice is about 660 lines against S2a's estimate of 580, because the tests that prove dispatch is identical (rule (d) of this batch) need a router and a proactive loop built per variant. It stays one slice: the hooks without the table record nothing, and the table without the hooks has no writer; neither half is a change the Captain can use alone. If review finds it too large, the split line is: **S3a-1**, the pure `crew_attention_policy.py` and its P tests (about 330 lines), and **S3a-2**, the table, the shadow, the hooks, the setting and the S, J, D, W, E tests (about 330), built in that order in the same batch.
+
+What this slice gives S3b (the shared interfaces live here): `ShadowParams` (with `with_overrides`), `WouldBe`, `Decision`, `AttentionLedger`, `AttentionPolicy`, `would_be_from_cause`, `shadow_row`, `would_be_from_row`, `PARAMS_VERSION`, the decision and reason words, the table `crew_attention_shadow` and its columns.
+
+## 1. Problem
+
+Issue scope 3 asks for a shadow scheduler: the three-class budget of AD-1395 and the reaction admission rules of AD-1396, evaluated on every would-be cycle, logging `admit` / `defer` / `digest` / `drop` with its reason, and changing nothing. Nothing evaluates such a policy today: the router's loop guards are a thread post cap, a DM exchange limit, a per-agent cooldown, once per round and the BF-236 round dedup (`ward_room_router.py:680-754`), none of which counts tokens; the proactive loop chooses duty or free time and throttles free thinks at three times the cooldown (`proactive.py:1419-1433`). AD-1346's shadow statements sit at the same two seams (`ward_room_router.py:707`, `proactive.py:1178`) and record only the stop's outcome.
+
+## 2. Solution
+
+- **New `cognitive/crew_attention_policy.py`** (pure): `ShadowParams` (provisional, D3), `WouldBe`, `Decision`, `AttentionLedger` (per-agent spend per class over a window, two token buckets, per-thread memory) and `AttentionPolicy.evaluate(ledger, would_be) -> Decision`; `AttentionLedger.record(would_be, decision)`.
+- **New `cognitive/crew_attention_shadow.py`** (online): `CrewAttentionShadow.observe(intent, seam=...)` classifies the intent with S1a's `classify_cause`, evaluates, records in the ledger and buffers one row; `flush()` writes the buffer through the journal; `run()` flushes every 30 s. `observe_attention(shadow, intent, seam=...)` is the statement each seam adds.
+- **`cognitive/journal.py`:** a new table `crew_attention_shadow`, created if missing; `record_crew_attention_shadow(rows)` (one `executemany`); the same retention and row cap in `prune`.
+- **Two hooks:** `ward_room_router.py` just before a notice joins `eligible` (after every guard); `proactive.py` `_think_for_agent` just after the `proactive_think` intent is built (after the duty-or-free choice and the qualification gate).
+- **The setting** `cognitive_journal.crew_attention_shadow: bool = False` (`config_models/emergence.py`), read once by `startup/finalize.py`.
+
+Heavier designs not taken:
+- **Inside `AdmissionService.decide`** (rejected by decision 6 of 2026-11-30): that service reads no configuration, and AD-1346 M5 can host a pure policy as an account policy later.
+- **Charging measured tokens online.** The cost of a cycle is known only after it runs (a journal join, S2a D1); the online ledger charges an estimate at admission, as an enforcing scheduler would. S3b's replay can charge measured cost (D2).
+- **An event per decision** for a listener to write: a new event name in `src/probos/event_registry/` (a file the HXI lane edits), bus overhead per notice, and the HXI's event stream for a number nobody watches live.
+- **Per-agent settings.** The shadow changes nothing, so turning it on for some agents protects nothing; S3b's report filters by thread.
+
+## 3. Decisions
+
+- **D1 Classes.** A would-be cycle takes the cause `classify_cause` gives its intent (`cycle_cause.py:71-146`), so a shadow row and the `cycle_causes` row of the cycle that follows agree on class and S3b can replay either. The policy's ledger classes are `duty`, `free`, `reaction` (AD-1395's three) and `priority` (the lane).
+- **D2 The ledger is counterfactual.** It charges a cycle's cost only when the decision is `admit`: it models the world where the policy enforces. The real cycle runs whatever the decision. A `WouldBe.cost_tokens` of None charges the parameters' estimate (online, always); S3b sets it to a cycle's measured tokens.
+- **D3 Provisional parameters** (`PARAMS_VERSION = "provisional-1"`, stored on each row):
+
+| Parameter | Value | Why |
+|---|---|---|
+| `reaction_cost_tokens` | 52,000 | the epic's mean reaction cycle (`issue-1972`: "A reaction cycle averages about 4.5 calls and 52k tokens") |
+| `priority_cost_tokens` | 52,000 | mentions and DMs reach the agent as the same notification intent |
+| `proactive_cost_tokens` | 23,000 | the epic's mean proactive cycle ("about 1.5 calls and 23k") |
+| `reaction_tokens_per_hour` | 174,000 | half the measured reaction spend per agent (decision 6: "half the agent's trailing reaction spend"): 117M tokens a day over 14 agents is about 348k an hour (`crew-attention-budget-research.md:7`); a fixed value because a trailing value needs history the online shadow does not have at boot (B3) |
+| `reaction_burst_tokens` | 260,000 | five reactions back to back: "may react to a lively thread" (AD-1395, RFC 2697) |
+| `priority_tokens_per_hour` | 52,000 | one mention or crew DM an hour sustained: the "small bucket" of decision 6 and AD-1395 |
+| `priority_burst_tokens` | 156,000 | three back to back |
+| `free_floor` | 0.2 | AD-1395's starting floor ("start near 20%") |
+| `spend_window_seconds` | 86,400 | the floor is a share of a day's spend |
+| `thread_window_seconds` | 600 | AD-1396's "once per thread per window"; 600 s is the router's BF-198 window (`ward_room_router.py:746`) |
+| `chain_window_seconds` | 600 | how recent the trigger author's own reaction must be to make this a reaction to a reaction |
+| `loop_window_seconds` | 300 | the loop signature's window |
+| `loop_max_notices` | 20 | about one and a half rounds of a 14-agent crew in five minutes |
+
+- **D4 The rules,** in order (`AttentionPolicy.evaluate`):
+  1. `priority` with sub-kind `mention` or `crew_dm`: `admit:priority_lane` while the agent's priority bucket holds the cost, else `defer:priority_bucket`.
+  2. Other `priority` (`captain`, `dm`) and `call`: `admit:bypass`, charged to `priority`, no bucket.
+  3. `free` with sub-kind `game`: `admit:bypass`, charged to `free` (the epic: game moves are charged to free time). `move_required` reaches neither hook (B2); S3b's replay sees game cycles.
+  4. Other `free`: `admit:free_floor` when the agent's free spend in the window is below `free_floor` of its total (or the total is 0), else `admit:free_borrow`. Free time is not deferred by this policy (AD-1395: work-conserving; free time is protected, not capped).
+  5. `duty`: `admit:duty` (AD-1395's deadline admission needs a declared cost and deadline, which duties do not carry yet).
+  6. `reaction`, when the thread id is set: `drop:loop_signature` when the thread holds `loop_max_notices` reaction would-bes (any decision) in `loop_window_seconds`; else `digest:reaction_to_reaction` when the trigger's author is an agent (not `captain`, not empty) who had a reaction would-be in this thread within `chain_window_seconds`; else `defer:once_per_thread` when this agent had an admitted reaction in this thread within `thread_window_seconds`. Then, with or without a thread: `defer:reaction_bucket` when the reaction bucket lacks the cost, else `admit:reaction`.
+  7. Anything else (`other`): `admit:unclassed`, charged to nothing.
+- **D5 Hook cost and failure.** With the setting off, each hook is one attribute read (the proactive one through `getattr(..., None)`) and one exact type check (`observe_attention`). With it on: `classify_cause` (about a dozen dict reads, `cycle_cause.py:106-146`), at most five dictionary reads and a float computation in `evaluate`, at most six dictionary or deque writes in `record`, and one dict appended to a deque. No await, no I/O, no lock. `observe` contains every `Exception`: the first is logged at WARNING and later ones at DEBUG, each counted in `failures`; the seam goes on with its own next statement.
+- **D6 Dispatch identical.** `observe_attention` returns None and its result is not read; the two hooks are expression statements. D1 to D3 tests run the same routing and the same think with the shadow absent, on with the real policy, on with a policy that returns `drop` for everything, and on with a policy that raises, and compare what reached `dispatch_async` and `handle_intent`.
+- **D7 The table** `crew_attention_shadow` in the cognitive journal database: `at`, `seam`, `agent_id`, `cause`, `sub_kind`, `intent_id`, `thread_id`, `trigger_post_id`, `trigger_author_id`, `duty_id`, `decision`, `reason`, `cost_tokens`, `params`; indexes on `at` and `thread_id`. No text of a post, a prompt or a reply. Created if missing at journal start; pruned by the journal's prune loop with `retention_days` and `max_rows`, oldest `at` first (`journal.py:345-460`). About 5k rows a day (decision 7 of 2026-11-30, an estimate).
+- **D8 Buffer and flush.** Rows wait in a deque of at most 10,000 (the oldest is dropped past that, counted in `dropped`); `run()` writes them every 30 s through `record_crew_attention_shadow`, which returns how many it wrote (0 when the write raised, counted in `lost`). The flush task is spawned with `runtime._spawn_background` (the AD-824 registry, `runtime.py:4133-4191`, as `finalize.py:1034` does), so the shutdown sweep cancels it; rows buffered at that moment are not written.
+- **D9 The setting** `cognitive_journal.crew_attention_shadow`, default false, in `CognitiveJournalConfig` (`config_models/emergence.py:378-383`), because the shadow writes to that journal and needs it. `_wire_crew_attention_shadow` builds the shadow only when the setting `is True` and the runtime holds an exact `CognitiveJournal` (`cognitive_journal.enabled`); it sets `runtime.crew_attention_shadow` (None otherwise) and hands the shadow to the router's constructor. No per-agent form. Turning it on is the Captain's decision after merge (`config/system.yaml`, restart).
+- **D10 Bounds.** Maps keyed by thread hold at most `MAX_KEYS` (10,000) keys; the key written longest ago goes first. Maps keyed by agent are bounded by the crew. Reads expire entries older than their window, which changes no answer.
+- **D11 Names.** `observe_attention`, not `*_shadow_at`: the AD-1343 seam census records calls by callee name (`tests/fixtures/ad1343_seam_census.py:35-42`, `shadow_at` among them); a new name keeps that census unchanged. No callee in the new modules is in its recorded set (`report`, `decide`, `act`, `stop`, `handle_intent` and the others of `ad1343_seam_registry.py:70-89`).
+
+## 4. Consumers
+
+| Consumer | Effect |
+|---|---|
+| `WardRoomRouter._route_to_agents` | one statement before `eligible.append`; the notice, the cap, the dispatch and the round count are unchanged (D1 test) |
+| `ProactiveCognitiveLoop._think_for_agent` | one statement after the intent is built; the retry, the result handling and the posts are unchanged (D2 test) |
+| `CognitiveJournal.prune` | one more table under the same retention and cap |
+| AD-1393 S3b | reads the table and calls the policy (its own contract) |
+| HXI | none (no route, no event) |
+
+## 5. Interface
+
+```python
+# src/probos/cognitive/crew_attention_policy.py
+DECISION_ADMIT, DECISION_DEFER, DECISION_DIGEST, DECISION_DROP, DECISIONS
+REASON_BYPASS, REASON_DUTY, REASON_FREE_FLOOR, REASON_FREE_BORROW, REASON_REACTION, REASON_PRIORITY_LANE,
+REASON_LOOP_SIGNATURE, REASON_REACTION_TO_REACTION, REASON_ONCE_PER_THREAD, REASON_REACTION_BUCKET,
+REASON_PRIORITY_BUCKET, REASON_UNCLASSED
+BUCKET_REACTION, BUCKET_PRIORITY, PARAMS_VERSION ("provisional-1"), MAX_KEYS (10_000), SHADOW_COLUMNS
+@dataclass(frozen=True) class ShadowParams: ...                       # D3; with_overrides(Mapping[str, object]) -> ShadowParams
+@dataclass(frozen=True) class WouldBe: at, agent_id, cause, sub_kind, intent_id, thread_id, trigger_post_id,
+                                       trigger_author_id, duty_id, cost_tokens: int | None; by_agent (property)
+@dataclass(frozen=True) class Decision: decision, reason, cls, cost_tokens, bucket
+class AttentionLedger: __init__(params); spent; total_spent; bucket_level; thread_notices; reacted_within;
+                       admitted_within; record(would_be, decision) -> None
+class AttentionPolicy: __init__(params); params; evaluate(ledger, would_be) -> Decision
+def would_be_from_cause(cause: Any, *, agent_id: str, at: float) -> WouldBe
+def shadow_row(would_be: WouldBe, decision: Decision, *, seam: str, params_version: str) -> dict[str, Any]
+def would_be_from_row(row: Mapping[str, Any]) -> WouldBe
+
+# src/probos/cognitive/crew_attention_shadow.py
+ATTENTION_SEAM_WARD_ROOM ("ward_room"), ATTENTION_SEAM_PROACTIVE ("proactive"), FLUSH_INTERVAL_SECONDS (30.0), MAX_BUFFERED_ROWS (10_000)
+class CrewAttentionShadow: __init__(*, journal, params=None, policy=None, clock=time.time); observe(intent, *, seam) -> None;
+                           async flush() -> int; async run(interval=FLUSH_INTERVAL_SECONDS) -> None; stats() -> dict[str, int]
+def observe_attention(shadow: object, intent: object, *, seam: str) -> None
+
+# src/probos/cognitive/journal.py
+async def record_crew_attention_shadow(self, rows: list[dict[str, Any]]) -> int
+
+# src/probos/config_models/emergence.py  (CognitiveJournalConfig)
+crew_attention_shadow: bool = False
+```
+
+## 6. Tests
+
+`tests/test_ad1393_s3a_shadow_attention_policy.py`: 21 functions, 30 cases.
+
+| Id | Test | Cases |
+|---|---|---|
+| P1 | `test_the_captain_a_dm_and_a_call_bypass_and_are_charged_to_priority` | 3 |
+| P2 | `test_mentions_and_crew_dms_draw_on_a_small_bucket_that_refills` | 1 |
+| P3 | `test_reactions_draw_on_a_bucket_with_a_burst_of_five_that_refills` | 1 |
+| P4 | `test_a_second_admitted_reaction_in_a_thread_within_the_window_is_deferred` | 1 |
+| P5 | `test_a_reaction_to_an_agents_reaction_goes_to_digest_and_to_the_captain_does_not` | 1 |
+| P6 | `test_a_thread_past_the_loop_signature_drops_reactions` | 1 |
+| P7 | `test_free_time_is_admitted_at_the_floor_or_borrowing_and_a_game_bypasses` | 1 |
+| P8 | `test_duty_is_admitted_and_an_other_cause_is_unclassed_and_uncharged` | 1 |
+| P9 | `test_spend_older_than_the_window_leaves_the_ledger` | 1 |
+| P10 | `test_parameters_refuse_a_bad_value_or_override` | 5 |
+| P11 | `test_a_would_be_from_a_router_notice_round_trips_through_its_row` | 1 |
+| P12 | `test_a_thread_map_drops_its_oldest_key_past_the_bound` | 1 |
+| S1 | `test_observe_buffers_one_row_with_the_decision_and_the_seam` | 1 |
+| S2 | `test_observe_contains_a_raising_policy_and_logs_the_first_failure_at_warning` | 1 |
+| S3 | `test_flush_writes_the_rows_and_a_full_buffer_drops_its_oldest` | 1 |
+| J1 | `test_a_journal_from_before_s3a_gains_the_table_and_keeps_its_rows` | 1 |
+| J2 | `test_prune_applies_retention_and_the_row_cap_to_the_shadow_table` | 1 |
+| D1 | `test_router_dispatch_is_identical_with_the_shadow_absent_on_dropping_or_raising` | 1 |
+| D2 | `test_proactive_think_is_identical_with_the_shadow_absent_on_dropping_or_raising` | 1 |
+| W1 | `test_the_wiring_builds_the_shadow_only_when_the_setting_is_true_and_a_journal_exists` | 3 |
+| E1 | `test_a_captain_post_routed_by_the_router_lands_in_the_shadow_table` | 1 |
+
+P tests use the pure policy and ledger with explicit times. S, J, E tests use a real `CognitiveJournal` on `tmp_path`, read back through a second connection (`aiosqlite.connect` as an async context manager). D1 uses the router built as `tests/test_bf236_dispatch_dedup_gate.py:13-62` builds it, with a recording `dispatch_async`, and a journal whose write never returns (an `asyncio.Event` that is not set), awaited under `asyncio.wait_for(..., 5.0)`: the hook does not await the store. D2 uses the proactive loop as `tests/test_duty_schedule.py:162-199` builds it. E1 crosses the seam: the wiring's own shadow, handed to a router, a Captain post routed, `flush()`, and the row read from the journal file. No LLM runs, nothing sleeps, no live data is read.
+
+## 7. Implementation
+
+### Section 1: `src/probos/config_models/emergence.py`
+
+SEARCH (matches once: `config_models/emergence.py:378-383`):
+```python
+class CognitiveJournalConfig(BaseModel):
+    """Cognitive Journal — append-only LLM reasoning trace store (AD-431)."""
+    enabled: bool = True
+    retention_days: int = 14         # Keep journal entries for N days (0 = keep forever)
+    max_rows: int = 500_000          # Hard cap on total rows (0 = no cap)
+    prune_interval_seconds: float = 3600.0
+```
+REPLACE:
+```python
+class CognitiveJournalConfig(BaseModel):
+    """Cognitive Journal — append-only LLM reasoning trace store (AD-431)."""
+    enabled: bool = True
+    retention_days: int = 14         # Keep journal entries for N days (0 = keep forever)
+    max_rows: int = 500_000          # Hard cap on total rows (0 = no cap)
+    prune_interval_seconds: float = 3600.0
+    crew_attention_shadow: bool = Field(
+        default=False,
+        description=(
+            "AD-1393 S3a: evaluate the crew attention policy in shadow at the Ward Room router and the proactive loop, "
+            "and record each decision in this journal's crew_attention_shadow table. Changes no dispatch."
+        ),
+    )
+```
+
+### Section 2: `tests/test_ad1270e2h_emergence_models.py`
+
+SEARCH (matches once: `tests/test_ad1270e2h_emergence_models.py:201-204`):
+```python
+    'CognitiveJournalConfig': {   'enabled': True,
+                                  'retention_days': 14,
+                                  'max_rows': 500000,
+                                  'prune_interval_seconds': 3600.0},
+```
+REPLACE:
+```python
+    'CognitiveJournalConfig': {   'enabled': True,
+                                  'retention_days': 14,
+                                  'max_rows': 500000,
+                                  'prune_interval_seconds': 3600.0,
+                                  # AD-1393 S3a (#1973): added after the move.
+                                  'crew_attention_shadow': False},
+```
+
+### Section 3: regenerated configuration documents
+
+Run, and commit what they write (the diff is the reviewed artifact; neither file is edited by hand):
+```
+d:/ProbOS/.venv/Scripts/python.exe scripts/gen_config_reference.py
+d:/ProbOS/.venv/Scripts/python.exe scripts/check_config_facade.py --update-baseline
+```
+Expected: `docs/development/config-reference.md` gains one row under `## cognitive_journal` (after `config-reference.md:2353`); `docs/development/config-facade-baseline.yaml` gains `{default: 'False', name: crew_attention_shadow}` under `CognitiveJournalConfig` (after `:1189`) and a new `schema_sha256` at `:1184`. Then `gen_config_reference.py --check` and `check_config_facade.py --check` exit 0. Any other line those commands change is a hard stop (report it; another lane's config change is not this slice's to commit).
+
+### Section 4: `src/probos/cognitive/journal.py`
+
+SEARCH (matches once: `journal.py:225-228`):
+```python
+CREATE INDEX IF NOT EXISTS idx_cycle_posts_cycle ON cycle_posts(cycle_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_posts_created_at ON cycle_posts(created_at);
+CREATE INDEX IF NOT EXISTS idx_cycle_posts_thread ON cycle_posts(thread_id);
+"""
+```
+REPLACE:
+```python
+CREATE INDEX IF NOT EXISTS idx_cycle_posts_cycle ON cycle_posts(cycle_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_posts_created_at ON cycle_posts(created_at);
+CREATE INDEX IF NOT EXISTS idx_cycle_posts_thread ON cycle_posts(thread_id);
+"""
+
+
+# AD-1393 S3a (#1973): the shadow attention policy's decision on each would-be cycle (net-new table). Ids, classes, a
+# decision, a reason and an estimated token cost only; no text of a post, a prompt or a reply.
+_SCHEMA_CREW_ATTENTION_SHADOW = """
+CREATE TABLE IF NOT EXISTS crew_attention_shadow (
+    at                 REAL NOT NULL,
+    seam               TEXT NOT NULL,
+    agent_id           TEXT NOT NULL,
+    cause              TEXT NOT NULL,
+    sub_kind           TEXT NOT NULL DEFAULT '',
+    intent_id          TEXT NOT NULL DEFAULT '',
+    thread_id          TEXT NOT NULL DEFAULT '',
+    trigger_post_id    TEXT NOT NULL DEFAULT '',
+    trigger_author_id  TEXT NOT NULL DEFAULT '',
+    duty_id            TEXT NOT NULL DEFAULT '',
+    decision           TEXT NOT NULL,
+    reason             TEXT NOT NULL,
+    cost_tokens        INTEGER NOT NULL DEFAULT 0,
+    params             TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_crew_attention_shadow_at ON crew_attention_shadow(at);
+CREATE INDEX IF NOT EXISTS idx_crew_attention_shadow_thread ON crew_attention_shadow(thread_id);
+"""
+```
+
+SEARCH (matches once: `journal.py:299-301`):
+```python
+        # AD-1393 S1b: which cycle made each Ward Room post (idempotent CREATE; a journal from before it gains the table).
+        await self._db.executescript(_SCHEMA_CYCLE_POSTS)
+        await self._db.commit()
+```
+REPLACE:
+```python
+        # AD-1393 S1b: which cycle made each Ward Room post (idempotent CREATE; a journal from before it gains the table).
+        await self._db.executescript(_SCHEMA_CYCLE_POSTS)
+        # AD-1393 S3a: the shadow attention policy's decisions (idempotent CREATE; a journal from before it gains the table).
+        await self._db.executescript(_SCHEMA_CREW_ATTENTION_SHADOW)
+        await self._db.commit()
+```
+
+SEARCH (matches once: `journal.py:454-458`):
+```python
+                deleted += cursor.rowcount
+
+        if deleted > 0:
+            await self._db.commit()
+            logger.info("CognitiveJournal pruned: %d entries removed", deleted)
+```
+REPLACE:
+```python
+                deleted += cursor.rowcount
+
+        # AD-1393 S3a: the same retention and row cap for crew_attention_shadow, oldest first
+        if retention_days > 0:
+            cursor = await self._db.execute(
+                "DELETE FROM crew_attention_shadow WHERE at < ?", (cutoff,)
+            )
+            deleted += cursor.rowcount
+        if max_rows > 0:
+            cursor = await self._db.execute("SELECT COUNT(*) FROM crew_attention_shadow")
+            row = await cursor.fetchone()
+            total_shadow = row[0] if row else 0
+            if total_shadow > max_rows:
+                excess = total_shadow - max_rows
+                cursor = await self._db.execute(
+                    "DELETE FROM crew_attention_shadow WHERE rowid IN "
+                    "(SELECT rowid FROM crew_attention_shadow ORDER BY at ASC LIMIT ?)",
+                    (excess,),
+                )
+                deleted += cursor.rowcount
+
+        if deleted > 0:
+            await self._db.commit()
+            logger.info("CognitiveJournal pruned: %d entries removed", deleted)
+```
+
+SEARCH (matches once: `journal.py:617-621`):
+```python
+            await self._db.commit()
+        except Exception:
+            logger.debug("AD-1393 S1b: cycle post record failed", exc_info=True)
+
+    async def get_recent_chain_traces(
+```
+REPLACE:
+```python
+            await self._db.commit()
+        except Exception:
+            logger.debug("AD-1393 S1b: cycle post record failed", exc_info=True)
+
+    async def record_crew_attention_shadow(self, rows: list[dict[str, Any]]) -> int:
+        """AD-1393 S3a (#1973): append the shadow attention policy's buffered rows; returns how many were written.
+
+        Each row is a dict holding the table's 14 columns (``crew_attention_policy.shadow_row``). One ``executemany`` and
+        one commit. Returns 0 without a started journal or without rows, and 0 (logged at DEBUG) when the write raises an
+        Exception.
+        """
+        if not self._db or not rows:
+            return 0
+        try:
+            await self._db.executemany(
+                """INSERT INTO crew_attention_shadow
+                   (at, seam, agent_id, cause, sub_kind, intent_id, thread_id, trigger_post_id, trigger_author_id,
+                    duty_id, decision, reason, cost_tokens, params)
+                   VALUES (:at, :seam, :agent_id, :cause, :sub_kind, :intent_id, :thread_id, :trigger_post_id,
+                           :trigger_author_id, :duty_id, :decision, :reason, :cost_tokens, :params)""",
+                rows,
+            )
+            await self._db.commit()
+        except Exception:
+            logger.debug("AD-1393 S3a: crew attention shadow record failed", exc_info=True)
+            return 0
+        return len(rows)
+
+    async def get_recent_chain_traces(
+```
+
+### Section 5: new `src/probos/cognitive/crew_attention_policy.py`
+
+```python
+"""AD-1393 S3a (#1973): the crew attention policy, evaluated in shadow: what the three-class budget (AD-1395) and the
+reaction admission rules (AD-1396) would decide for one would-be cognitive cycle.
+
+``AttentionPolicy.evaluate(ledger, would_be)`` reads an ``AttentionLedger`` and returns a ``Decision``;
+``AttentionLedger.record(would_be, decision)`` then updates the ledger. Neither does I/O, reads a clock or awaits: the
+time is the would-be cycle's ``at``. The online shadow (``crew_attention_shadow``) and the replay (AD-1393 S3b) make the
+same two calls, so a replay of recorded inputs with the same parameters gives the same decisions.
+
+The ledger is counterfactual: it charges a cycle's cost only when the decision is ``admit``, as an enforcing scheduler
+would; the real cycle runs whatever the decision. The parameters are provisional (``PARAMS_VERSION``), starting points
+for the shadow data to set. Not built here: digest delivery, lag repayment, extensions and ship conditions.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Mapping
+from dataclasses import dataclass, fields, replace
+from typing import Any, Final
+
+from probos.cognitive.cycle_cause import CAUSE_CALL, CAUSE_DUTY, CAUSE_FREE, CAUSE_PRIORITY, CAUSE_REACTION
+
+DECISION_ADMIT: Final = "admit"
+DECISION_DEFER: Final = "defer"
+DECISION_DIGEST: Final = "digest"
+DECISION_DROP: Final = "drop"
+DECISIONS: Final = (DECISION_ADMIT, DECISION_DEFER, DECISION_DIGEST, DECISION_DROP)
+
+REASON_BYPASS: Final = "bypass"
+REASON_DUTY: Final = "duty"
+REASON_FREE_FLOOR: Final = "free_floor"
+REASON_FREE_BORROW: Final = "free_borrow"
+REASON_REACTION: Final = "reaction"
+REASON_PRIORITY_LANE: Final = "priority_lane"
+REASON_LOOP_SIGNATURE: Final = "loop_signature"
+REASON_REACTION_TO_REACTION: Final = "reaction_to_reaction"
+REASON_ONCE_PER_THREAD: Final = "once_per_thread"
+REASON_REACTION_BUCKET: Final = "reaction_bucket"
+REASON_PRIORITY_BUCKET: Final = "priority_bucket"
+REASON_UNCLASSED: Final = "unclassed"
+
+BUCKET_REACTION: Final = "reaction"
+BUCKET_PRIORITY: Final = "priority"
+#: The priority sub-kinds that draw on the small priority bucket; the others bypass.
+PRIORITY_LANE_SUB_KINDS: Final = ("mention", "crew_dm")
+#: The author id of the Captain's posts; a trigger by it, or by no one, is not an agent's.
+CAPTAIN_AUTHOR: Final = "captain"
+#: Stored on each shadow row: the parameter set the decision was made with.
+PARAMS_VERSION: Final = "provisional-1"
+#: A map keyed by thread holds at most this many keys; the key written longest ago is dropped first.
+MAX_KEYS: Final = 10_000
+#: The columns of a ``crew_attention_shadow`` row, in table order.
+SHADOW_COLUMNS: Final = (
+    "at", "seam", "agent_id", "cause", "sub_kind", "intent_id", "thread_id", "trigger_post_id", "trigger_author_id",
+    "duty_id", "decision", "reason", "cost_tokens", "params",
+)
+
+
+@dataclass(frozen=True)
+class ShadowParams:
+    """The policy's parameters; provisional values (see the AD-1393 S3a contract, D3). Raises ValueError for a value
+    that is not an int or a float (a bool is neither), a negative value, a ``free_floor`` above 1 or a
+    ``loop_max_notices`` below 1."""
+
+    reaction_cost_tokens: int = 52_000
+    priority_cost_tokens: int = 52_000
+    proactive_cost_tokens: int = 23_000
+    reaction_tokens_per_hour: int = 174_000
+    reaction_burst_tokens: int = 260_000
+    priority_tokens_per_hour: int = 52_000
+    priority_burst_tokens: int = 156_000
+    free_floor: float = 0.2
+    spend_window_seconds: float = 86_400.0
+    thread_window_seconds: float = 600.0
+    chain_window_seconds: float = 600.0
+    loop_window_seconds: float = 300.0
+    loop_max_notices: int = 20
+
+    def __post_init__(self) -> None:
+        for item in fields(self):
+            value = getattr(self, item.name)
+            if type(value) not in (int, float) or value < 0:
+                raise ValueError(f"{item.name} must be a number of at least 0, not {value!r}")
+        if self.free_floor > 1.0:
+            raise ValueError("free_floor must be at most 1")
+        if self.loop_max_notices < 1:
+            raise ValueError("loop_max_notices must be at least 1")
+
+    def with_overrides(self, overrides: Mapping[str, object]) -> ShadowParams:
+        """These parameters with ``overrides`` applied. Raises ValueError for a name that is not a parameter, a value
+        for an int parameter that is not exactly an int, or a value the parameters refuse."""
+        kinds = {item.name: item.type for item in fields(self)}
+        for name, value in overrides.items():
+            if name not in kinds:
+                raise ValueError(f"unknown parameter {name!r}")
+            if kinds[name] == "int" and type(value) is not int:
+                raise ValueError(f"{name} must be an int, not {value!r}")
+        return replace(self, **dict(overrides))
+
+
+@dataclass(frozen=True)
+class WouldBe:
+    """One would-be cycle: who, when, its cause (``classify_cause``'s) and the ids of what set it off.
+
+    ``cost_tokens`` None charges the parameters' estimate for the class; a replay may set a measured cost.
+    """
+
+    at: float
+    agent_id: str
+    cause: str
+    sub_kind: str = ""
+    intent_id: str = ""
+    thread_id: str = ""
+    trigger_post_id: str = ""
+    trigger_author_id: str = ""
+    duty_id: str = ""
+    cost_tokens: int | None = None
+
+    @property
+    def by_agent(self) -> bool:
+        """True when the trigger's author is an agent: neither the Captain nor no one."""
+        return self.trigger_author_id not in ("", CAPTAIN_AUTHOR)
+
+
+@dataclass(frozen=True)
+class Decision:
+    """The policy's word and reason; an ``admit`` charges ``cost_tokens`` to ``cls`` and draws them from ``bucket``."""
+
+    decision: str
+    reason: str
+    cls: str = ""
+    cost_tokens: int = 0
+    bucket: str = ""
+
+
+def _put(store: dict[Any, Any], key: Any, value: Any) -> None:
+    store.pop(key, None)
+    store[key] = value
+    if len(store) > MAX_KEYS:
+        del store[next(iter(store))]
+
+
+class AttentionLedger:
+    """What the policy reads. Per agent: admitted spend by class over ``spend_window_seconds`` and two token buckets.
+    Per thread: reaction would-bes of any decision over ``loop_window_seconds``, and per (thread, agent) the time of the
+    latest reaction would-be and of the latest admitted reaction. Reads expire old entries and change no answer."""
+
+    def __init__(self, params: ShadowParams) -> None:
+        self._params = params
+        self._spend: dict[str, deque[tuple[float, str, int]]] = {}
+        self._sums: dict[str, dict[str, int]] = {}
+        self._buckets: dict[tuple[str, str], tuple[float, float]] = {}
+        self._thread_notices: dict[str, deque[float]] = {}
+        self._last_reaction: dict[tuple[str, str], float] = {}
+        self._last_admitted: dict[tuple[str, str], float] = {}
+
+    def _expire(self, agent_id: str, now: float) -> dict[str, int]:
+        spend = self._spend.setdefault(agent_id, deque())
+        sums = self._sums.setdefault(agent_id, {})
+        horizon = now - self._params.spend_window_seconds
+        while spend and spend[0][0] < horizon:
+            _, cls, tokens = spend.popleft()
+            sums[cls] -= tokens
+        return sums
+
+    def spent(self, agent_id: str, cls: str, now: float) -> int:
+        """The agent's admitted tokens of ``cls`` in the window ending at ``now``."""
+        return self._expire(agent_id, now).get(cls, 0)
+
+    def total_spent(self, agent_id: str, now: float) -> int:
+        """The agent's admitted tokens of every class in the window ending at ``now``."""
+        return sum(self._expire(agent_id, now).values())
+
+    def bucket_level(self, agent_id: str, bucket: str, now: float) -> float:
+        """The tokens in the agent's ``bucket`` at ``now``: full at first, refilled at its hourly rate up to its burst."""
+        p = self._params
+        rate, burst = (
+            (p.priority_tokens_per_hour, p.priority_burst_tokens) if bucket == BUCKET_PRIORITY
+            else (p.reaction_tokens_per_hour, p.reaction_burst_tokens)
+        )
+        level, at = self._buckets.get((agent_id, bucket), (float(burst), now))
+        return min(float(burst), level + rate * max(0.0, now - at) / 3600.0)
+
+    def thread_notices(self, thread_id: str, now: float) -> int:
+        """The thread's reaction would-bes, of any decision, in the loop window ending at ``now``."""
+        notices = self._thread_notices.get(thread_id)
+        if notices is None:
+            return 0
+        horizon = now - self._params.loop_window_seconds
+        while notices and notices[0] < horizon:
+            notices.popleft()
+        return len(notices)
+
+    def reacted_within(self, thread_id: str, agent_id: str, now: float, seconds: float) -> bool:
+        """Whether the agent had a reaction would-be, of any decision, in the thread within ``seconds`` before ``now``."""
+        at = self._last_reaction.get((thread_id, agent_id))
+        return at is not None and now - at <= seconds
+
+    def admitted_within(self, thread_id: str, agent_id: str, now: float, seconds: float) -> bool:
+        """Whether the agent had an admitted reaction in the thread within ``seconds`` before ``now``."""
+        at = self._last_admitted.get((thread_id, agent_id))
+        return at is not None and now - at <= seconds
+
+    def record(self, would_be: WouldBe, decision: Decision) -> None:
+        """Charge an admitted decision and remember a reaction would-be."""
+        now, agent_id = would_be.at, would_be.agent_id
+        admitted = decision.decision == DECISION_ADMIT
+        if admitted and decision.cls:
+            sums = self._expire(agent_id, now)
+            self._spend[agent_id].append((now, decision.cls, decision.cost_tokens))
+            sums[decision.cls] = sums.get(decision.cls, 0) + decision.cost_tokens
+            if decision.bucket:
+                level = self.bucket_level(agent_id, decision.bucket, now)
+                self._buckets[(agent_id, decision.bucket)] = (level - decision.cost_tokens, now)
+        if would_be.cause == CAUSE_REACTION and would_be.thread_id:
+            key = (would_be.thread_id, agent_id)
+            notices = self._thread_notices.get(would_be.thread_id) or deque()
+            notices.append(now)
+            _put(self._thread_notices, would_be.thread_id, notices)
+            _put(self._last_reaction, key, now)
+            if admitted:
+                _put(self._last_admitted, key, now)
+
+
+class AttentionPolicy:
+    """The rules of the AD-1393 S3a contract (D4), in order, at ``params``."""
+
+    def __init__(self, params: ShadowParams) -> None:
+        self.params = params
+
+    def _cost(self, would_be: WouldBe, estimate: int) -> int:
+        return estimate if would_be.cost_tokens is None else would_be.cost_tokens
+
+    def evaluate(self, ledger: AttentionLedger, would_be: WouldBe) -> Decision:
+        """The decision on ``would_be`` given ``ledger``; reads the ledger and changes nothing."""
+        p, cause, now, agent = self.params, would_be.cause, would_be.at, would_be.agent_id
+        if cause == CAUSE_PRIORITY and would_be.sub_kind in PRIORITY_LANE_SUB_KINDS:
+            cost = self._cost(would_be, p.priority_cost_tokens)
+            if ledger.bucket_level(agent, BUCKET_PRIORITY, now) < cost:
+                return Decision(DECISION_DEFER, REASON_PRIORITY_BUCKET, CAUSE_PRIORITY, cost)
+            return Decision(DECISION_ADMIT, REASON_PRIORITY_LANE, CAUSE_PRIORITY, cost, BUCKET_PRIORITY)
+        if cause in (CAUSE_PRIORITY, CAUSE_CALL):
+            return Decision(DECISION_ADMIT, REASON_BYPASS, CAUSE_PRIORITY, self._cost(would_be, p.priority_cost_tokens))
+        if cause == CAUSE_FREE:
+            cost = self._cost(would_be, p.proactive_cost_tokens)
+            if would_be.sub_kind == "game":
+                return Decision(DECISION_ADMIT, REASON_BYPASS, CAUSE_FREE, cost)
+            total = ledger.total_spent(agent, now)
+            below = total == 0 or ledger.spent(agent, CAUSE_FREE, now) < p.free_floor * total
+            return Decision(DECISION_ADMIT, REASON_FREE_FLOOR if below else REASON_FREE_BORROW, CAUSE_FREE, cost)
+        if cause == CAUSE_DUTY:
+            return Decision(DECISION_ADMIT, REASON_DUTY, CAUSE_DUTY, self._cost(would_be, p.proactive_cost_tokens))
+        if cause == CAUSE_REACTION:
+            cost = self._cost(would_be, p.reaction_cost_tokens)
+            thread = would_be.thread_id
+            if thread:
+                if ledger.thread_notices(thread, now) >= p.loop_max_notices:
+                    return Decision(DECISION_DROP, REASON_LOOP_SIGNATURE, CAUSE_REACTION, cost)
+                if would_be.by_agent and ledger.reacted_within(
+                    thread, would_be.trigger_author_id, now, p.chain_window_seconds,
+                ):
+                    return Decision(DECISION_DIGEST, REASON_REACTION_TO_REACTION, CAUSE_REACTION, cost)
+                if ledger.admitted_within(thread, agent, now, p.thread_window_seconds):
+                    return Decision(DECISION_DEFER, REASON_ONCE_PER_THREAD, CAUSE_REACTION, cost)
+            if ledger.bucket_level(agent, BUCKET_REACTION, now) < cost:
+                return Decision(DECISION_DEFER, REASON_REACTION_BUCKET, CAUSE_REACTION, cost)
+            return Decision(DECISION_ADMIT, REASON_REACTION, CAUSE_REACTION, cost, BUCKET_REACTION)
+        return Decision(DECISION_ADMIT, REASON_UNCLASSED)
+
+
+def would_be_from_cause(cause: Any, *, agent_id: str, at: float) -> WouldBe:
+    """The would-be cycle of ``agent_id`` at ``at`` whose cause is ``cause`` (a ``cycle_cause.CycleCause``)."""
+    return WouldBe(
+        at=at, agent_id=agent_id, cause=cause.cause, sub_kind=cause.sub_kind, intent_id=cause.intent_id,
+        thread_id=cause.trigger_thread_id, trigger_post_id=cause.trigger_post_id,
+        trigger_author_id=cause.trigger_author_id, duty_id=cause.duty_id,
+    )
+
+
+def shadow_row(would_be: WouldBe, decision: Decision, *, seam: str, params_version: str) -> dict[str, Any]:
+    """The ``crew_attention_shadow`` row of one decision (``SHADOW_COLUMNS``)."""
+    return {
+        "at": would_be.at, "seam": seam, "agent_id": would_be.agent_id, "cause": would_be.cause,
+        "sub_kind": would_be.sub_kind, "intent_id": would_be.intent_id, "thread_id": would_be.thread_id,
+        "trigger_post_id": would_be.trigger_post_id, "trigger_author_id": would_be.trigger_author_id,
+        "duty_id": would_be.duty_id, "decision": decision.decision, "reason": decision.reason,
+        "cost_tokens": decision.cost_tokens, "params": params_version,
+    }
+
+
+def would_be_from_row(row: Mapping[str, Any]) -> WouldBe:
+    """The would-be cycle a ``crew_attention_shadow`` row records (its estimate is charged again on replay)."""
+    return WouldBe(
+        at=row["at"], agent_id=row["agent_id"], cause=row["cause"], sub_kind=row["sub_kind"],
+        intent_id=row["intent_id"], thread_id=row["thread_id"], trigger_post_id=row["trigger_post_id"],
+        trigger_author_id=row["trigger_author_id"], duty_id=row["duty_id"],
+    )
+```
+
+### Section 6: new `src/probos/cognitive/crew_attention_shadow.py`
+
+```python
+"""AD-1393 S3a (#1973): the crew attention policy online, in shadow: one decision per would-be cycle at two seams,
+recorded in the cognitive journal and changing nothing.
+
+``observe_attention(shadow, intent, seam=...)`` is the statement the Ward Room router and the proactive loop add: for an
+exact ``CrewAttentionShadow`` it calls ``observe``; for None or any other object it does nothing. ``observe`` classifies
+the intent with ``cycle_cause.classify_cause``, evaluates ``AttentionPolicy`` on the ledger, records the decision in the
+ledger and appends one row to a bounded buffer. It awaits nothing, does no I/O and returns None, so the seam has no
+result to act on. It contains every ``Exception``: each is counted in ``failures``, the first logged at WARNING and later
+ones at DEBUG. ``run`` writes the buffer through the journal every ``FLUSH_INTERVAL_SECONDS``; a write the journal does
+not complete is counted in ``lost``, and rows still buffered when the task is cancelled at shutdown are not written.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections import deque
+from collections.abc import Callable
+from typing import Any, Final
+
+from probos.cognitive.crew_attention_policy import (
+    PARAMS_VERSION,
+    AttentionLedger,
+    AttentionPolicy,
+    ShadowParams,
+    shadow_row,
+    would_be_from_cause,
+)
+from probos.cognitive.cycle_cause import classify_cause
+from probos.cognitive.journal import CognitiveJournal
+
+logger = logging.getLogger(__name__)
+
+ATTENTION_SEAM_WARD_ROOM: Final = "ward_room"
+ATTENTION_SEAM_PROACTIVE: Final = "proactive"
+FLUSH_INTERVAL_SECONDS: Final = 30.0
+#: Rows waiting for the next flush; past this the oldest is dropped (counted in ``dropped``).
+MAX_BUFFERED_ROWS: Final = 10_000
+
+
+class CrewAttentionShadow:
+    """The shadow policy's state: its parameters, policy, ledger and the rows waiting to be written."""
+
+    def __init__(
+        self,
+        *,
+        journal: CognitiveJournal,
+        params: ShadowParams | None = None,
+        policy: AttentionPolicy | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._journal = journal
+        self._params = params or ShadowParams()
+        self._policy = policy or AttentionPolicy(self._params)
+        self._ledger = AttentionLedger(self._params)
+        self._clock = clock
+        self._buffer: deque[dict[str, Any]] = deque()
+        self._counts = {"observed": 0, "dropped": 0, "failures": 0, "written": 0, "lost": 0}
+
+    def observe(self, intent: object, *, seam: str) -> None:
+        """Evaluate and buffer the would-be cycle ``intent`` starts for its target agent; an intent without a str
+        target agent is passed over. Returns None; contains every Exception."""
+        try:
+            agent_id = getattr(intent, "target_agent_id", None)
+            if type(agent_id) is not str or not agent_id:
+                return
+            would_be = would_be_from_cause(classify_cause(intent), agent_id=agent_id, at=self._clock())
+            decision = self._policy.evaluate(self._ledger, would_be)
+            self._ledger.record(would_be, decision)
+            if len(self._buffer) >= MAX_BUFFERED_ROWS:
+                self._buffer.popleft()
+                self._counts["dropped"] += 1
+            self._buffer.append(shadow_row(would_be, decision, seam=seam, params_version=PARAMS_VERSION))
+            self._counts["observed"] += 1
+        except Exception:
+            self._counts["failures"] += 1
+            log = logger.warning if self._counts["failures"] == 1 else logger.debug
+            log("AD-1393 S3a: the shadow attention policy failed on a would-be cycle; dispatch goes on", exc_info=True)
+
+    async def flush(self) -> int:
+        """Write the buffered rows through the journal; returns how many it wrote."""
+        if not self._buffer:
+            return 0
+        rows = list(self._buffer)
+        self._buffer.clear()
+        written = await self._journal.record_crew_attention_shadow(rows)
+        self._counts["written"] += written
+        self._counts["lost"] += len(rows) - written
+        return written
+
+    async def run(self, interval: float = FLUSH_INTERVAL_SECONDS) -> None:
+        """Flush every ``interval`` seconds until cancelled (AD-824: the shutdown sweep cancels it)."""
+        try:
+            while True:
+                await asyncio.sleep(interval)
+                try:
+                    await self.flush()
+                except Exception:
+                    logger.debug("AD-1393 S3a: crew attention shadow flush failed", exc_info=True)
+        except asyncio.CancelledError:
+            logger.debug("AD-1393 S3a: crew attention shadow flush loop cancelled")
+            raise
+
+    def stats(self) -> dict[str, int]:
+        """Counts since start: observed, dropped, failures, written, lost, and the rows buffered now."""
+        return {**self._counts, "buffered": len(self._buffer)}
+
+
+def observe_attention(shadow: object, intent: object, *, seam: str) -> None:
+    """The statement a seam adds: ``shadow.observe`` for an exact ``CrewAttentionShadow``, else nothing. Returns None."""
+    if type(shadow) is CrewAttentionShadow:
+        shadow.observe(intent, seam=seam)
+```
+
+### Section 7: `src/probos/ward_room_router.py`
+
+SEARCH (matches once: `ward_room_router.py:16-19`):
+```python
+from probos.admission.seam import shadow_at  # AD-1346 M3c
+from probos.agent_stop import SEAM_WARD_ROOM, active_stop
+from probos.crew_utils import is_crew_agent
+from probos.mesh.intent import IntentAuthorizationDenied
+```
+REPLACE:
+```python
+from probos.admission.seam import shadow_at  # AD-1346 M3c
+from probos.agent_stop import SEAM_WARD_ROOM, active_stop
+from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_WARD_ROOM, observe_attention  # AD-1393 S3a
+from probos.crew_utils import is_crew_agent
+from probos.mesh.intent import IntentAuthorizationDenied
+```
+
+SEARCH (matches once: `ward_room_router.py:21-23`):
+```python
+if TYPE_CHECKING:
+    from probos.admission import AdmissionService
+    from probos.agent_stop import AgentStopService, StopRecord
+```
+REPLACE:
+```python
+if TYPE_CHECKING:
+    from probos.admission import AdmissionService
+    from probos.agent_stop import AgentStopService, StopRecord
+    from probos.cognitive.crew_attention_shadow import CrewAttentionShadow
+```
+
+SEARCH (matches once: `ward_room_router.py:75-76`):
+```python
+    # AD-1346 M3c: the shadow admission service, handed in beside the stop; None (the class default) shadows nothing.
+    _admission: "AdmissionService | None" = None
+```
+REPLACE:
+```python
+    # AD-1346 M3c: the shadow admission service, handed in beside the stop; None (the class default) shadows nothing.
+    _admission: "AdmissionService | None" = None
+    # AD-1393 S3a (#1973): the shadow attention policy; None (the class default) observes nothing.
+    _attention_shadow: "CrewAttentionShadow | None" = None
+```
+
+SEARCH (matches once: `ward_room_router.py:93-95`):
+```python
+        agent_stops: "AgentStopService | None" = None,
+        admission: "AdmissionService | None" = None,
+    ) -> None:
+```
+REPLACE:
+```python
+        agent_stops: "AgentStopService | None" = None,
+        admission: "AdmissionService | None" = None,
+        attention_shadow: "CrewAttentionShadow | None" = None,
+    ) -> None:
+```
+
+SEARCH (matches once: `ward_room_router.py:108-109`):
+```python
+        self._agent_stops = agent_stops
+        self._admission = admission
+```
+REPLACE:
+```python
+        self._agent_stops = agent_stops
+        self._admission = admission
+        self._attention_shadow = attention_shadow
+```
+
+SEARCH (matches once: `ward_room_router.py:775-777`):
+```python
+                ttl_seconds=120.0 if is_captain else 30.0,
+            )
+            eligible.append((agent_id, intent))
+```
+REPLACE:
+```python
+                ttl_seconds=120.0 if is_captain else 30.0,
+            )
+            # AD-1393 S3a (#1973): the shadow attention policy's decision on this notice; it awaits nothing and its
+            # result is not read, so the notice below is the same with the shadow on or off.
+            observe_attention(self._attention_shadow, intent, seam=ATTENTION_SEAM_WARD_ROOM)
+            eligible.append((agent_id, intent))
+```
+
+### Section 8: `src/probos/proactive.py`
+
+SEARCH (matches once: `proactive.py:32-33`):
+```python
+from probos.admission.seam import shadow_at  # AD-1346 M3c
+from probos.agent_stop import SEAM_PROACTIVE, active_stop
+```
+REPLACE:
+```python
+from probos.admission.seam import shadow_at  # AD-1346 M3c
+from probos.agent_stop import SEAM_PROACTIVE, active_stop
+from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_PROACTIVE, observe_attention  # AD-1393 S3a
+```
+
+SEARCH (matches once: `proactive.py:1467-1472`):
+```python
+                    } if duty else None,
+                },
+                target_agent_id=agent.id,
+            )
+
+            # AD-576b: tight in-cycle retry on transient LLM errors before
+```
+REPLACE:
+```python
+                    } if duty else None,
+                },
+                target_agent_id=agent.id,
+            )
+            # AD-1393 S3a (#1973): the shadow attention policy's decision on this think (duty or free time); it awaits
+            # nothing and its result is not read, so the think below is the same with the shadow on or off.
+            observe_attention(getattr(rt, "crew_attention_shadow", None), intent, seam=ATTENTION_SEAM_PROACTIVE)
+
+            # AD-576b: tight in-cycle retry on transient LLM errors before
+```
+
+`rt` is `self._runtime`, bound at `proactive.py:1415` and again at `:1441`; the `getattr` default reads None for a runtime built without the attribute (a `MagicMock(spec=ProbOSRuntime)` in tests raises AttributeError for it, which `getattr` turns into None).
+
+### Section 9: `src/probos/startup/finalize.py`
+
+SEARCH (matches once: `finalize.py:4483-4488`):
+```python
+    runtime.add_event_listener(cycle_post_listener(journal), event_types=CYCLE_POST_EVENT_TYPES)
+    logger.info("AD-1393 S1b: Ward Room posts and threads are recorded with the cycle that made them")
+    return True
+
+
+async def finalize_startup(
+```
+REPLACE:
+```python
+    runtime.add_event_listener(cycle_post_listener(journal), event_types=CYCLE_POST_EVENT_TYPES)
+    logger.info("AD-1393 S1b: Ward Room posts and threads are recorded with the cycle that made them")
+    return True
+
+
+def _wire_crew_attention_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
+    """AD-1393 S3a (#1973): the shadow attention policy, when ``cognitive_journal.crew_attention_shadow`` is True.
+
+    Builds a ``CrewAttentionShadow`` on the runtime's ``CognitiveJournal`` (the exact type: a test runtime's mock is not
+    one), sets ``runtime.crew_attention_shadow`` (None otherwise, which the proactive loop reads) and spawns its flush
+    loop in the AD-824 background registry. Returns the shadow for the Ward Room router's constructor, or None.
+    """
+    from probos.cognitive.crew_attention_shadow import FLUSH_INTERVAL_SECONDS, CrewAttentionShadow
+    from probos.cognitive.journal import CognitiveJournal
+
+    runtime.crew_attention_shadow = None
+    journal = getattr(runtime, "cognitive_journal", None)
+    if config.cognitive_journal.crew_attention_shadow is not True or not issubclass(type(journal), CognitiveJournal):
+        return None
+    shadow = CrewAttentionShadow(journal=journal)
+    runtime.crew_attention_shadow = shadow
+    runtime._spawn_background(shadow.run(FLUSH_INTERVAL_SECONDS), name="crew-attention-shadow-flush")
+    logger.info("AD-1393 S3a: the shadow attention policy is on; it records decisions and changes no dispatch")
+    return shadow
+
+
+async def finalize_startup(
+```
+
+SEARCH (matches once: `finalize.py:5913-5916`):
+```python
+    # --- AD-515: Create extracted service instances ---
+    from probos.ward_room_router import WardRoomRouter
+    from probos.self_mod_manager import SelfModManager
+    from probos.dream_adapter import DreamAdapter
+```
+REPLACE:
+```python
+    # --- AD-1393 S3a (#1973): the shadow attention policy, before the router that takes it ---
+    _attention_shadow = _wire_crew_attention_shadow(runtime=runtime, config=config)
+
+    # --- AD-515: Create extracted service instances ---
+    from probos.ward_room_router import WardRoomRouter
+    from probos.self_mod_manager import SelfModManager
+    from probos.dream_adapter import DreamAdapter
+```
+
+SEARCH (matches once: `finalize.py:5933-5935`):
+```python
+            agent_stops=getattr(runtime, "agent_stops", None),
+            admission=getattr(runtime, "admission_service", None),  # AD-1346 M3c: the Ward Room's shadow statement; None shadows nothing
+        )
+```
+REPLACE:
+```python
+            agent_stops=getattr(runtime, "agent_stops", None),
+            admission=getattr(runtime, "admission_service", None),  # AD-1346 M3c: the Ward Room's shadow statement; None shadows nothing
+            attention_shadow=_attention_shadow,  # AD-1393 S3a: None (the default setting) observes nothing
+        )
+```
+
+`_attention_shadow` is bound before the `if runtime.ward_room:` block (`finalize.py:5919`), so it exists whether or not the router is built.
+
+### Section 10: new `tests/test_ad1393_s3a_shadow_attention_policy.py`
+
+The file registers no shared pytest state; the journal ends with its own `stop()`, and second connections are `aiosqlite.connect` async context managers; spawned tasks are cancelled and gathered. The substrings the public-text scan rejects stay out of the file.
+
+```python
+"""AD-1393 S3a (#1973): the shadow attention policy, its table and its two hooks; dispatch is the same on or off.
+
+P tests use the pure policy and ledger with explicit times. A real ``CognitiveJournal`` on ``tmp_path`` is read back
+through a second connection. The router is built as ``tests/test_bf236_dispatch_dedup_gate.py`` builds it and the
+proactive loop as ``tests/test_duty_schedule.py`` does. No LLM runs, nothing sleeps, no live data is read.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import aiosqlite
+import pytest
+
+from probos.cognitive import crew_attention_policy as policy_module
+from probos.cognitive import crew_attention_shadow as shadow_module
+from probos.cognitive.crew_attention_policy import (
+    PARAMS_VERSION,
+    AttentionLedger,
+    AttentionPolicy,
+    Decision,
+    ShadowParams,
+    WouldBe,
+    shadow_row,
+    would_be_from_cause,
+    would_be_from_row,
+)
+from probos.cognitive.crew_attention_shadow import CrewAttentionShadow
+from probos.cognitive.cycle_cause import classify_cause
+from probos.cognitive.journal import CognitiveJournal
+from probos.config import SystemConfig
+from probos.crew_profile import Rank
+from probos.duty_schedule import DutyScheduleTracker
+from probos.proactive import ProactiveCognitiveLoop
+from probos.runtime import ProbOSRuntime
+from probos.startup.finalize import _wire_crew_attention_shadow
+from probos.substrate.agent import BaseAgent
+from probos.types import IntentMessage
+from probos.ward_room_router import WardRoomRouter
+
+P = ShadowParams()
+
+
+def _wb(at: float, cause: str, *, agent: str = "a1", sub_kind: str = "", thread: str = "", author: str = "") -> WouldBe:
+    return WouldBe(at=at, agent_id=agent, cause=cause, sub_kind=sub_kind, thread_id=thread, trigger_author_id=author)
+
+
+def _run(policy: AttentionPolicy, ledger: AttentionLedger, would_be: WouldBe) -> Decision:
+    decision = policy.evaluate(ledger, would_be)
+    ledger.record(would_be, decision)
+    return decision
+
+
+def _fresh(params: ShadowParams = P) -> tuple[AttentionPolicy, AttentionLedger]:
+    return AttentionPolicy(params), AttentionLedger(params)
+
+
+@asynccontextmanager
+async def _journal(tmp_path: Path) -> AsyncIterator[CognitiveJournal]:
+    store = CognitiveJournal(db_path=str(tmp_path / "cognitive_journal.db"))
+    await store.start()
+    try:
+        yield store
+    finally:
+        await store.stop()
+
+
+async def _shadow_rows(tmp_path: Path) -> list[dict[str, Any]]:
+    async with aiosqlite.connect(str(tmp_path / "cognitive_journal.db")) as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute("SELECT * FROM crew_attention_shadow ORDER BY at, rowid")
+        return [dict(row) for row in await cursor.fetchall()]
+
+
+def _notice(agent: str, *, author: str = "a0", captain: bool = False, thread: str = "t1") -> IntentMessage:
+    return IntentMessage(intent="ward_room_notification", target_agent_id=agent, params={
+        "thread_id": thread, "author_id": author, "is_captain": captain, "was_mentioned": False,
+        "is_dm_channel": False, "trigger_post_id": "p1",
+    })
+
+
+class _DropAll(AttentionPolicy):
+    def evaluate(self, ledger: AttentionLedger, would_be: WouldBe) -> Decision:
+        return Decision("drop", "test_drop_all")
+
+
+class _Raising(AttentionPolicy):
+    def evaluate(self, ledger: AttentionLedger, would_be: WouldBe) -> Decision:
+        raise RuntimeError("policy raised")
+
+
+class _StuckJournal(CognitiveJournal):
+    """A journal whose write waits on an event nobody sets."""
+
+    async def record_crew_attention_shadow(self, rows: list[dict[str, Any]]) -> int:
+        await asyncio.Event().wait()
+        return 0
+
+
+def _variants() -> dict[str, Any]:
+    stuck = _StuckJournal(db_path=None)
+    return {
+        "absent": None,
+        "on": CrewAttentionShadow(journal=stuck),
+        "drop_all": CrewAttentionShadow(journal=stuck, policy=_DropAll(P)),
+        "raising": CrewAttentionShadow(journal=stuck, policy=_Raising(P)),
+    }
+
+
+# -- P: the pure policy and ledger -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("cause", "sub_kind"), [("priority", "captain"), ("priority", "dm"), ("call", "")])
+def test_the_captain_a_dm_and_a_call_bypass_and_are_charged_to_priority(cause: str, sub_kind: str) -> None:
+    policy, ledger = _fresh()
+    for n in range(10):
+        decision = _run(policy, ledger, _wb(float(n), cause, sub_kind=sub_kind))
+        assert (decision.decision, decision.reason, decision.cls, decision.bucket) == ("admit", "bypass", "priority", "")
+    assert ledger.spent("a1", "priority", 10.0) == 10 * P.priority_cost_tokens
+
+
+def test_mentions_and_crew_dms_draw_on_a_small_bucket_that_refills() -> None:
+    policy, ledger = _fresh()
+    words = [_run(policy, ledger, _wb(float(n), "priority", sub_kind=("mention", "crew_dm")[n % 2])).reason
+             for n in range(4)]
+    assert words == ["priority_lane"] * 3 + ["priority_bucket"]
+    assert _run(policy, ledger, _wb(3.0 + 3600.0, "priority", sub_kind="mention")).decision == "admit"
+
+
+def test_reactions_draw_on_a_bucket_with_a_burst_of_five_that_refills() -> None:
+    policy, ledger = _fresh()
+    words = [_run(policy, ledger, _wb(float(n), "reaction", thread=f"t{n}")).reason for n in range(6)]
+    assert words == ["reaction"] * 5 + ["reaction_bucket"]
+    assert _run(policy, ledger, _wb(5.0 + 1200.0, "reaction", thread="t9")).decision == "admit"
+
+
+def test_a_second_admitted_reaction_in_a_thread_within_the_window_is_deferred() -> None:
+    policy, ledger = _fresh()
+    assert _run(policy, ledger, _wb(0.0, "reaction", thread="t")).decision == "admit"
+    assert _run(policy, ledger, _wb(600.0, "reaction", thread="t")).reason == "once_per_thread"
+    assert _run(policy, ledger, _wb(601.0, "reaction", thread="t")).decision == "admit"
+
+
+def test_a_reaction_to_an_agents_reaction_goes_to_digest_and_to_the_captain_does_not() -> None:
+    policy, ledger = _fresh()
+    _run(policy, ledger, _wb(0.0, "reaction", agent="a2", thread="t"))
+    assert _run(policy, ledger, _wb(10.0, "reaction", agent="a1", thread="t", author="a2")).reason == "reaction_to_reaction"
+    assert _run(policy, ledger, _wb(20.0, "reaction", agent="a3", thread="t", author="captain")).decision == "admit"
+    assert _run(policy, ledger, _wb(700.0, "reaction", agent="a4", thread="t", author="a2")).decision == "admit"
+
+
+def test_a_thread_past_the_loop_signature_drops_reactions() -> None:
+    policy, ledger = _fresh()
+    for n in range(P.loop_max_notices):
+        _run(policy, ledger, _wb(float(n), "reaction", agent=f"x{n}", thread="loop"))
+    assert _run(policy, ledger, _wb(30.0, "reaction", agent="late", thread="loop")).reason == "loop_signature"
+    assert _run(policy, ledger, _wb(30.0 + P.loop_window_seconds, "reaction", agent="later", thread="loop")).decision != "drop"
+
+
+def test_free_time_is_admitted_at_the_floor_or_borrowing_and_a_game_bypasses() -> None:
+    policy, ledger = _fresh()
+    assert _run(policy, ledger, _wb(0.0, "free")).reason == "free_floor"
+    assert _run(policy, ledger, _wb(1.0, "free")).reason == "free_borrow"
+    for n in range(9):
+        _run(policy, ledger, _wb(2.0 + n, "duty"))
+    assert _run(policy, ledger, _wb(20.0, "free")).reason == "free_floor"
+    game = _run(policy, ledger, _wb(21.0, "free", sub_kind="game"))
+    assert (game.decision, game.reason, game.cls) == ("admit", "bypass", "free")
+
+
+def test_duty_is_admitted_and_an_other_cause_is_unclassed_and_uncharged() -> None:
+    policy, ledger = _fresh()
+    assert _run(policy, ledger, _wb(0.0, "duty")).reason == "duty"
+    other = _run(policy, ledger, _wb(1.0, "other"))
+    assert (other.decision, other.reason, other.cost_tokens) == ("admit", "unclassed", 0)
+    assert ledger.total_spent("a1", 2.0) == P.proactive_cost_tokens
+
+
+def test_spend_older_than_the_window_leaves_the_ledger() -> None:
+    policy, ledger = _fresh()
+    _run(policy, ledger, _wb(0.0, "duty"))
+    assert ledger.spent("a1", "duty", P.spend_window_seconds) == P.proactive_cost_tokens
+    assert ledger.spent("a1", "duty", P.spend_window_seconds + 1.0) == 0
+
+
+@pytest.mark.parametrize("bad", [
+    {"free_floor": 1.5}, {"reaction_cost_tokens": -1}, {"loop_max_notices": 0}, {"nope": 1},
+    {"reaction_burst_tokens": 2.5},
+])
+def test_parameters_refuse_a_bad_value_or_override(bad: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        P.with_overrides(bad)
+    assert P.with_overrides({"free_floor": 0.3}).free_floor == 0.3
+
+
+def test_a_would_be_from_a_router_notice_round_trips_through_its_row() -> None:
+    agent_post = would_be_from_cause(classify_cause(_notice("a1", author="a2")), agent_id="a1", at=5.0)
+    captain_post = would_be_from_cause(classify_cause(_notice("a1", author="captain", captain=True)), agent_id="a1", at=6.0)
+    assert (agent_post.cause, agent_post.thread_id, agent_post.trigger_post_id, agent_post.by_agent) == ("reaction", "t1", "p1", True)
+    assert (captain_post.cause, captain_post.sub_kind, captain_post.by_agent) == ("priority", "captain", False)
+    row = shadow_row(agent_post, Decision("admit", "reaction", "reaction", 7), seam="ward_room", params_version=PARAMS_VERSION)
+    assert tuple(row) == policy_module.SHADOW_COLUMNS and row["params"] == "provisional-1"
+    assert would_be_from_row(row) == agent_post
+
+
+def test_a_thread_map_drops_its_oldest_key_past_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(policy_module, "MAX_KEYS", 2)
+    policy, ledger = _fresh()
+    for n, thread in enumerate(("t1", "t2", "t3")):
+        _run(policy, ledger, _wb(float(n), "reaction", agent=f"a{n}", thread=thread))
+    assert ledger.thread_notices("t1", 3.0) == 0 and ledger.thread_notices("t3", 3.0) == 1
+
+
+# -- S: the online shadow ----------------------------------------------------------------------------------------
+
+
+def test_observe_buffers_one_row_with_the_decision_and_the_seam() -> None:
+    shadow = CrewAttentionShadow(journal=CognitiveJournal(db_path=None), clock=lambda: 42.0)
+    shadow.observe(_notice("a1"), seam="ward_room")
+    shadow.observe(IntentMessage(intent="proactive_think", params={}), seam="proactive")  # no target agent
+    assert shadow.stats() == {"observed": 1, "dropped": 0, "failures": 0, "written": 0, "lost": 0, "buffered": 1}
+
+
+def test_observe_contains_a_raising_policy_and_logs_the_first_failure_at_warning(caplog: pytest.LogCaptureFixture) -> None:
+    shadow = CrewAttentionShadow(journal=CognitiveJournal(db_path=None), policy=_Raising(P))
+    with caplog.at_level(logging.DEBUG, logger=shadow_module.__name__):
+        shadow.observe(_notice("a1"), seam="ward_room")
+        shadow.observe(_notice("a2"), seam="ward_room")
+    assert shadow.stats()["failures"] == 2 and shadow.stats()["buffered"] == 0
+    assert [r.levelno for r in caplog.records if r.name == shadow_module.__name__] == [logging.WARNING, logging.DEBUG]
+
+
+async def test_flush_writes_the_rows_and_a_full_buffer_drops_its_oldest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(shadow_module, "MAX_BUFFERED_ROWS", 2)
+    times = iter([1.0, 2.0, 3.0])
+    async with _journal(tmp_path) as journal:
+        shadow = CrewAttentionShadow(journal=journal, clock=lambda: next(times))
+        for agent in ("a1", "a2", "a3"):
+            shadow.observe(_notice(agent), seam="ward_room")
+        assert await shadow.flush() == 2
+        unstarted = CrewAttentionShadow(journal=CognitiveJournal(db_path=None))
+        unstarted.observe(_notice("a1"), seam="ward_room")
+        await unstarted.flush()
+    rows = await _shadow_rows(tmp_path)
+    assert [(r["agent_id"], r["at"], r["seam"], r["decision"]) for r in rows] == [
+        ("a2", 2.0, "ward_room", "admit"), ("a3", 3.0, "ward_room", "admit"),
+    ]
+    assert shadow.stats()["dropped"] == 1 and shadow.stats()["written"] == 2
+    assert unstarted.stats()["lost"] == 1
+
+
+# -- J: the journal's table ----------------------------------------------------------------------------------------
+
+
+async def test_a_journal_from_before_s3a_gains_the_table_and_keeps_its_rows(tmp_path: Path) -> None:
+    async with _journal(tmp_path) as journal:
+        await journal.record(entry_id="e1", timestamp=1.0, agent_id="a1", total_tokens=5, correlation_id="c1")
+    async with aiosqlite.connect(str(tmp_path / "cognitive_journal.db")) as db:
+        await db.execute("DROP TABLE crew_attention_shadow")
+        await db.commit()
+    for _ in range(2):
+        async with _journal(tmp_path) as journal:
+            row = shadow_row(_wb(9.0, "duty"), Decision("admit", "duty", "duty", 1), seam="proactive", params_version="p")
+            assert await journal.record_crew_attention_shadow([row]) == 1
+            assert await journal.record_crew_attention_shadow([]) == 0
+    async with aiosqlite.connect(str(tmp_path / "cognitive_journal.db")) as db:
+        journal_rows = await (await db.execute("SELECT COUNT(*) FROM journal")).fetchone()
+        shadow_rows = await (await db.execute("SELECT COUNT(*) FROM crew_attention_shadow")).fetchone()
+    assert (journal_rows[0], shadow_rows[0]) == (1, 2)
+    assert await CognitiveJournal(db_path=None).record_crew_attention_shadow([row]) == 0
+
+
+async def test_prune_applies_retention_and_the_row_cap_to_the_shadow_table(tmp_path: Path) -> None:
+    now = time.time()
+    async with _journal(tmp_path) as journal:
+        rows = [shadow_row(_wb(at, "duty"), Decision("admit", "duty"), seam="proactive", params_version="p")
+                for at in (now - 20 * 86400.0, now - 3.0, now - 2.0, now - 1.0)]
+        await journal.record_crew_attention_shadow(rows)
+        await journal.prune(retention_days=14, max_rows=0)
+        after_retention = [r["at"] for r in await _shadow_rows(tmp_path)]
+        await journal.prune(retention_days=0, max_rows=2)
+    assert after_retention == [now - 3.0, now - 2.0, now - 1.0]
+    assert [r["at"] for r in await _shadow_rows(tmp_path)] == [now - 2.0, now - 1.0]
+
+
+# -- D: dispatch is the same with the shadow absent, on, dropping or raising --------------------------------------
+
+
+def _router(shadow: Any) -> WardRoomRouter:
+    config = MagicMock()
+    config.ward_room.event_coalesce_ms = 200
+    config.ward_room.max_thread_posts = 50
+    ontology = MagicMock()
+    ontology.get_agent_department.return_value = None
+    router = WardRoomRouter(
+        ward_room=MagicMock(), registry=MagicMock(), intent_bus=MagicMock(), trust_network=MagicMock(),
+        ontology=ontology, callsign_registry=MagicMock(), episodic_memory=None, event_emitter=MagicMock(),
+        event_log=MagicMock(), config=config, proactive_loop=None, attention_shadow=shadow,
+    )
+    router._intent_bus.dispatch_async = AsyncMock(return_value=None)
+    return router
+
+
+async def _route(router: WardRoomRouter, *, captain: bool) -> list[tuple[Any, ...]]:
+    channel = SimpleNamespace(channel_type="ship", name="general")
+    await asyncio.wait_for(router._route_to_agents(
+        target_agent_ids=["a1", "a2", "a3"], is_captain=captain, is_agent_post=not captain, mentioned_agent_ids={"a3"},
+        channel=channel, thread_id="t1", channel_id="c1", event_type="ward_room_post_created", title="T",
+        author_id="captain" if captain else "a0", data={"post_id": "p1"}, thread_context="ctx", cooldown=0,
+        current_round=0, round_participants=set(),
+    ), timeout=5.0)
+    return [(c.args[0].target_agent_id, c.args[0].intent, c.args[0].params, c.args[0].ttl_seconds, c.args[0].context)
+            for c in router._intent_bus.dispatch_async.call_args_list]
+
+
+async def test_router_dispatch_is_identical_with_the_shadow_absent_on_dropping_or_raising() -> None:
+    seen: dict[str, list[tuple[Any, ...]]] = {}
+    variants = _variants()
+    for name, shadow in variants.items():
+        router = _router(shadow)
+        seen[name] = await _route(router, captain=True) + await _route(router, captain=False)
+    assert len(seen["absent"]) == 6
+    assert seen["on"] == seen["absent"] and seen["drop_all"] == seen["absent"] and seen["raising"] == seen["absent"]
+    assert variants["on"].stats()["observed"] == 6 and variants["drop_all"].stats()["observed"] == 6
+    assert variants["raising"].stats()["failures"] == 6
+
+
+def _loop(shadow: Any) -> tuple[ProactiveCognitiveLoop, MagicMock]:
+    loop = ProactiveCognitiveLoop(interval=120, cooldown=300)
+    loop._duty_tracker = DutyScheduleTracker({})
+    rt = MagicMock(spec=ProbOSRuntime)
+    rt.episodic_memory = None
+    rt.bridge_alerts = None
+    rt.event_log = None
+    rt.ward_room = AsyncMock()
+    rt.ward_room.list_channels = AsyncMock(return_value=[])
+    rt.ward_room.get_recent_activity = AsyncMock(return_value=[])
+    if shadow is not None:
+        rt.crew_attention_shadow = shadow
+    loop._runtime = rt
+    agent = MagicMock(spec=BaseAgent)
+    agent.id = "scout-1"
+    agent.agent_type = "scout"
+    agent.confidence = 0.8
+    agent.handle_intent = AsyncMock(return_value=MagicMock(success=True, result="[NO_RESPONSE]"))
+    return loop, agent
+
+
+async def test_proactive_think_is_identical_with_the_shadow_absent_on_dropping_or_raising() -> None:
+    seen: dict[str, list[tuple[Any, ...]]] = {}
+    variants = _variants()
+    for name, shadow in variants.items():
+        loop, agent = _loop(shadow)
+        await asyncio.wait_for(loop._think_for_agent(agent, Rank.LIEUTENANT, 0.7), timeout=5.0)
+        seen[name] = [(c.args[0].intent, c.args[0].target_agent_id, c.args[0].params["duty"], sorted(c.args[0].params))
+                      for c in agent.handle_intent.call_args_list]
+    assert len(seen["absent"]) == 1
+    assert seen["on"] == seen["absent"] and seen["drop_all"] == seen["absent"] and seen["raising"] == seen["absent"]
+    assert variants["on"].stats()["observed"] == 1 and variants["raising"].stats()["failures"] == 1
+
+
+# -- W and E: the wiring, and across it --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("case", ["off", "on_without_journal", "on"])
+async def test_the_wiring_builds_the_shadow_only_when_the_setting_is_true_and_a_journal_exists(
+    case: str, tmp_path: Path,
+) -> None:
+    config = SystemConfig()
+    config.cognitive_journal.crew_attention_shadow = case != "off"
+    spawned: list[tuple[asyncio.Task[Any], str]] = []
+    async with _journal(tmp_path) as journal:
+        runtime = SimpleNamespace(
+            cognitive_journal=None if case == "on_without_journal" else journal,
+            _spawn_background=lambda coro, name: spawned.append((asyncio.ensure_future(coro), name)),
+        )
+        shadow = _wire_crew_attention_shadow(runtime=runtime, config=config)
+        for task, _ in spawned:
+            task.cancel()
+        await asyncio.gather(*(task for task, _ in spawned), return_exceptions=True)
+    assert runtime.crew_attention_shadow is shadow
+    assert (type(shadow) is CrewAttentionShadow) is (case == "on")
+    assert [name for _, name in spawned] == (["crew-attention-shadow-flush"] if case == "on" else [])
+    assert SystemConfig().cognitive_journal.crew_attention_shadow is False
+
+
+async def test_a_captain_post_routed_by_the_router_lands_in_the_shadow_table(tmp_path: Path) -> None:
+    config = SystemConfig()
+    config.cognitive_journal.crew_attention_shadow = True
+    spawned: list[asyncio.Task[Any]] = []
+    async with _journal(tmp_path) as journal:
+        runtime = SimpleNamespace(cognitive_journal=journal,
+                                  _spawn_background=lambda coro, name: spawned.append(asyncio.ensure_future(coro)))
+        shadow = _wire_crew_attention_shadow(runtime=runtime, config=config)
+        for task in spawned:
+            task.cancel()
+        await asyncio.gather(*spawned, return_exceptions=True)
+        await _route(_router(shadow), captain=True)
+        assert await shadow.flush() == 3
+    rows = await _shadow_rows(tmp_path)
+    assert [(r["agent_id"], r["cause"], r["sub_kind"], r["decision"], r["reason"]) for r in rows] == [
+        ("a1", "priority", "captain", "admit", "bypass"),
+        ("a2", "priority", "captain", "admit", "bypass"),
+        ("a3", "priority", "captain", "admit", "bypass"),
+    ]
+    assert {r["seam"] for r in rows} == {"ward_room"} and {r["thread_id"] for r in rows} == {"t1"}
+```
+
+Notes for the Builder on this file:
+- `_route` mentions `a3`, so `a3` bypasses the cooldown; with `cooldown=0` every target is eligible in both calls. If the router's other guards (the BF-236 round tracker, the round participants) make the second call skip a target, the same skip happens in every variant; the assertion `len(seen["absent"]) == 6` names the expectation, and a different count is a premise to report, not a reason to edit the router.
+- P3's sixth reaction is in a thread of its own, so only the bucket can defer it; the refill at 1,200 s adds 58,000 tokens (174,000 an hour), enough for one more 52,000-token reaction.
+- P7: the first free think is at the floor (no spend yet) and charges 23,000; the second finds free at 100% of the spend (borrow) and charges another 23,000; nine duty cycles take the total to 253,000, where 46,000 is below 20% (50,600), so the third is at the floor again.
+
+### Section 11: trackers
+
+`PROGRESS.md`, after the AD-1393 S2b entry (written by S2b of this batch; if S2b is not built, after the S2a entry at `PROGRESS.md:431-433`):
+
+```markdown
+**AD-1393 S3a (2026-12-NN), #1973 -- a shadow attention policy can evaluate each would-be Ward Room notice and proactive think and record its decision; it changes no dispatch, and its setting is off.**
+- **The change.** New `cognitive/crew_attention_policy.py`: a pure policy (the three classes of AD-1395 and the reaction rules of AD-1396 at provisional parameters, `provisional-1`) over a counterfactual ledger that charges an estimated cost when the decision is `admit`. New `cognitive/crew_attention_shadow.py`: `observe_attention` at two seams (the router just before a notice joins the dispatch list; the proactive loop just after the think's intent is built), a bounded buffer and a 30 s flush. New table `crew_attention_shadow` in the cognitive journal (ids, classes, decision, reason, estimated cost; pruned with the journal). Setting `cognitive_journal.crew_attention_shadow` (default false).
+- **Not in this change.** Enforcement of any kind; digest delivery, lag repayment, extensions, ship conditions (AD-1395 to AD-1397); the replay and the would-block report (S3b). The router and the proactive loop dispatch the same notices and thinks with the setting on or off (tested with a policy that drops everything and one that raises). Guard `tests/test_ad1393_s3a_shadow_attention_policy.py` (21 tests, 30 cases). Contract `prompts/ad-1393-s3a-shadow-attention-policy.md`.
+```
+
+`DECISIONS.md`, after the AD-1393 S2b block (or the S2a block at `DECISIONS.md:399-405` if S2b is not built):
+
+```markdown
+### AD-1393 S3a -- the shadow attention policy, recorded and changing nothing (2026-12-NN, #1973)
+
+- *Scope.* New `cognitive/crew_attention_policy.py` and `cognitive/crew_attention_shadow.py`; `cognitive/journal.py` (table `crew_attention_shadow`, its writer and prune); `ward_room_router.py` and `proactive.py` (one statement each); `startup/finalize.py` (`_wire_crew_attention_shadow`); `config_models/emergence.py` (`cognitive_journal.crew_attention_shadow`, default false). Contract `prompts/ad-1393-s3a-shadow-attention-policy.md`.
+- *Policy.* Captain and direct-message cycles bypass; mentions and crew DMs draw on a small bucket; free time is admitted (at or below its 20% floor, or borrowing) and game moves are charged to free time; duty is admitted; a reaction is dropped past a thread's loop signature, sent to digest when it answers an agent's recent reaction in the thread, deferred on a second admitted reply in the thread within 600 s, and deferred when its token bucket (174k an hour, burst 260k) is short. All values are provisional, for the shadow data to set.
+- *Ledger.* Counterfactual: it charges an estimated cost only on `admit`. Measured cost is known only after a cycle runs; S3b's replay can charge it.
+- *Hot path.* With the setting off, one attribute read and one type check per hook; with it on, dictionary arithmetic and a buffer append, no await. A raising policy is contained (counted, first logged at WARNING). Rejected: hosting it in `AdmissionService.decide` (no configuration there; AD-1346 M5 can host it later), an event per decision, per-agent settings.
+- *Turning it on* is the Captain's decision after merge: `cognitive_journal: crew_attention_shadow: true` in `config/system.yaml`, then a restart.
+```
+
+The Builder writes the merge date for `NN`. No `roadmap.md` row.
+
+## 8. Mutation table
+
+The campaign of record runs on the frozen candidate. Each mutant is one edit; each is killed by the test named.
+
+| Id | Mutant | Killed by |
+|---|---|---|
+| M1 | router: after the hook, `if self._attention_shadow is not None: continue` (the notice is skipped when a shadow is set) | D1 (`on`, `drop_all`) |
+| M2 | router hook calls `self._attention_shadow.observe(...)` directly, without `observe_attention`'s type check | D1 (`absent`: AttributeError out of the routing) |
+| M3 | router hook followed by `await self._attention_shadow.flush()` when the shadow is set | D1 (the stuck journal: `wait_for` times out) |
+| M4 | proactive: after the hook, `return` when the runtime's shadow is not None | D2 (`on`, `drop_all`) |
+| M5 | `observe`: no `except Exception` | S2, D1 (`raising`) |
+| M6 | `observe`: every failure logged at WARNING | S2 |
+| M7 | P rule 1: `<` to `<=` on the priority bucket | P2 |
+| M8 | P rule 2: `captain` charged to the priority bucket | P1 |
+| M9 | P rule 3: a game is evaluated as free time | P7 |
+| M10 | P rule 4: `<` to `>` in `below` | P7 |
+| M11 | P rule 6: loop signature `>=` to `>` | P6 |
+| M12 | P rule 6: reaction-to-reaction without `by_agent` | P5 |
+| M13 | P rule 6: once-per-thread reads `reacted_within` instead of `admitted_within` | P4 (the deferred would-be at 600 s makes the one at 601 s deferred too) |
+| M14 | `bucket_level`: refill per second instead of per hour | P3 |
+| M15 | `record`: charges a non-admitted decision | P2 |
+| M16 | `_expire`: `<` to `<=` on the horizon | P9 |
+| M17 | `with_overrides`: no int check | P10[`reaction_burst_tokens`] |
+| M18 | `__post_init__`: accepts `free_floor` above 1 | P10[`free_floor`] |
+| M19 | `would_be_from_cause`: `thread_id` from `trigger_post_id` | P11 |
+| M20 | `_put`: no bound | P12 |
+| M21 | buffer: drops the newest instead of the oldest | S3 |
+| M22 | `flush`: `lost` not counted | S3 |
+| M23 | journal start: no `executescript(_SCHEMA_CREW_ATTENTION_SHADOW)` | J1 |
+| M24 | prune: shadow retention block removed | J2 |
+| M25 | prune: row cap orders by `at DESC` | J2 |
+| M26 | wiring: no `_spawn_background` | W1[`on`] |
+| M27 | wiring: the journal type check dropped | W1[`on_without_journal`] |
+| M28 | finalize: `attention_shadow=None` passed to the router | review property 3 (a source read); no test |
+
+27 mutants are counted (M1 to M27); M28 is checked by review property 3. Not listed: the setting read `is not True` against `not ...`, equivalent for every value a Pydantic `bool` field stores.
+
+## 9. Phases, focused command and gate
+
+1. **P0** HEAD descends from `d4fdc705` and holds S2b's commit (this batch); each SEARCH block matches exactly once.
+2. **P1** Sections 1 to 3 (setting, snapshot, regenerated docs); run `tests/test_ad1270e2h_emergence_models.py`, `gen_config_reference.py --check`, `check_config_facade.py --check`.
+3. **P2** Section 5; run P1 to P12.
+4. **P3** Section 4; run J1, J2.
+5. **P4** Section 6; run S1 to S3.
+6. **P5** Sections 7 to 9; run D1, D2, W1, E1.
+7. **P6** Section 11 (trackers).
+8. **P7** Focused command, then the mutation campaign on the frozen files (record the base tree and each file's sha256).
+
+Focused command:
+```
+d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1393_s3a_shadow_attention_policy.py tests/test_ad1393_s1a_cycle_causes.py tests/test_ad1393_s1b_cycle_posts.py tests/test_cognitive_journal.py tests/test_database_retention.py tests/test_ad1270e2h_emergence_models.py tests/test_bf236_dispatch_dedup_gate.py tests/test_bf201_thread_post_cap.py tests/test_bf193_parallel_captain_dispatch.py tests/test_bf771_intent_authorization.py tests/test_ad1346_admission_shadow_routing.py tests/test_ad1343_agent_stop.py tests/test_ad1343_stop_seam_inventory.py tests/test_ad1346_admission_effect_census.py tests/test_duty_schedule.py tests/test_proactive.py tests/test_ad1270a_startup_receipts.py tests/test_ad1270b_architecture_fitness.py tests/test_layer_boundaries.py -q -n 0
+```
+
+Broad gate, once for the batch, by the orchestrator (S2b's section 9).
+
+Restart: needed (the Captain's). `ui/`: none. Schema: one additive table, created if missing.
+
+**Files other lanes edit often.** `ward_room_router.py` and `proactive.py` (many lanes add guards and context in the same functions: a conflict is a neighbouring statement at the same anchor; keep both, with the hook staying the statement just before `eligible.append` and just after the think's intent); `startup/finalize.py` (wiring blocks are added often; a conflict at `finalize.py:5913` keeps both blocks, both before the router is built); `config_models/emergence.py` and the two regenerated documents (a conflict there is regenerated, not merged by hand); `PROGRESS.md` and `DECISIONS.md`.
+
+## 10. Review properties (for the Diff Reviewer)
+
+1. Each hook is one expression statement whose value is not read; nothing between the hook and the next statement depends on the shadow. `observe` awaits nothing and does no I/O.
+2. `observe` contains every `Exception`; `observe_attention` passes over anything but an exact `CrewAttentionShadow`.
+3. `finalize_startup` passes the wired shadow to `WardRoomRouter(attention_shadow=...)`, and the wiring runs before the router is built; with the default setting both the router's and the runtime's shadow are None.
+4. The policy module itself imports no clock and no I/O library; its one `probos` import is `cycle_cause`'s cause constants (that module imports `journal`, `cycle_cause.py:29`). The ledger charges only `admit` decisions.
+5. The table holds no text column beyond ids, classes, words and the parameter version.
+6. The new modules call no callee in the AD-1343 census's recorded set (D11), and contain no SQL write string outside `journal.py` (the AD-1346 store census reads SQL text in `src`; `journal.py` is classified as a Ship's Computer file, `tests/fixtures/ad1346_store_census.py:120`).
+7. Each public sentence is no wider than the code it cites; "changes no dispatch" is the D1/D2 property, stated with its test.
+8. No text the build writes contains the substrings the public-text scan rejects.
+
+## 11. PR body (this slice's part of the batch PR; see S2b's section 11)
+
+```markdown
+S3a -- the shadow attention policy (setting off)
+- New `cognitive/crew_attention_policy.py` (pure) and `cognitive/crew_attention_shadow.py` (online): at the Ward Room router (just before a notice joins the dispatch list) and the proactive loop (just after a think's intent is built), the policy evaluates the would-be cycle and buffers one row; a 30 s flush writes `crew_attention_shadow` in the cognitive journal.
+- Provisional parameters (`provisional-1`): reaction bucket 174k tokens an hour with a burst of 260k, a priority bucket for mentions and crew DMs, a 20% free-time floor, once per thread per 600 s, reaction-to-reaction to digest, a loop signature of 20 reactions in 300 s. Captain and direct-message cycles bypass.
+- Setting `cognitive_journal.crew_attention_shadow`, default false. With it on or off, the router and the proactive loop dispatch the same notices and thinks (tested with a policy that drops everything and one that raises).
+- Turning it on is a separate decision after merge.
+```
+
+## 12. What This Does NOT Change
+
+- Any dispatch, admission, cooldown, cap, round count or retry (review property 1, D1, D2).
+- AD-1346's `shadow_at` statements and `AdmissionService`; the AD-1343 stop.
+- The DM sweep's re-routed notices (`proactive.py:1348`), the drill-due notice and `move_required` (they do not pass the two hooks: B2).
+- `ui/`, `config/system.yaml`, the event registry, the architecture baseline.
+
+## 13. Acceptance Criteria
+
+- [ ] Sections 1 to 9 applied as written; each SEARCH matched once; the two documents regenerated and their `--check` runs exit 0.
+- [ ] 21 functions, 30 cases pass in the new file; `tests/test_ad1270e2h_emergence_models.py` passes; the focused command passes.
+- [ ] 27 of 27 counted mutants killed, campaign recorded with the base tree and file hashes; review property 3 checked by reading `finalize.py`.
+- [ ] Review properties 1 to 8 hold.
+- [ ] Trackers updated (Section 11).
+- [ ] Build-time checks: grep the built files, the PR text and the tracker text, case-insensitively, for the three substrings the public-text scan rejects; expected none.
+- [ ] Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 14. After the merge (the Captain's)
+
+1. Deploy and restart: nothing changes (the setting is off); the boot log has no "shadow attention policy is on" line.
+2. To start the week of shadow data: set `cognitive_journal: crew_attention_shadow: true` under `cognitive_journal` in `config/system.yaml` and restart. The boot log then says "AD-1393 S3a: the shadow attention policy is on".
+3. After an hour, a read-only count on the journal (or S3b's report once it is deployed): `sqlite3 "%LOCALAPPDATA%\ProbOS\data\cognitive_journal.db" "SELECT decision, reason, COUNT(*) FROM crew_attention_shadow GROUP BY 1, 2"`. Rows appear about every 30 s.
+4. Let it run a week (#1973's "Done when"), then read S3b's would-block report with the 2026-11-28 stasis investigation as the test case.
+
+## 15. Verified Against Codebase (2026-12-17, `d4fdc705`)
+
+```
+grep -n "class CognitiveJournalConfig\|prune_interval_seconds: float = 3600.0\|^from pydantic import BaseModel, Field" src/probos/config_models/emergence.py
+  378, 383, 12
+grep -n "'CognitiveJournalConfig': {   'enabled': True,\|# BF-1017 S2 (#1909): added after the move." tests/test_ad1270e2h_emergence_models.py
+  201, 189
+grep -n "parser.add_argument(\|--update-baseline\|\"--check\"" scripts/check_config_facade.py scripts/gen_config_reference.py
+  check_config_facade.py:1711, 1716; gen_config_reference.py:200
+grep -n "CognitiveJournalConfig:\|schema_sha256: 013340e9\|name: prune_interval_seconds}" docs/development/config-facade-baseline.yaml
+  1179, 1184, 1189
+grep -n "^## \`cognitive_journal\`" docs/development/config-reference.md
+  2344
+grep -n "idx_cycle_posts_thread\|executescript(_SCHEMA_CYCLE_POSTS)\|if deleted > 0:\|AD-1393 S1b: cycle post record failed\|async def get_recent_chain_traces" src/probos/cognitive/journal.py
+  227, 300, 456, 619, 621
+grep -n "async def prune\|cutoff = _time.time() - (retention_days \* 86400)\|ORDER BY started_at ASC LIMIT ?" src/probos/cognitive/journal.py
+  345, 358, 451
+grep -n "CAUSE_REACTION: Final\|CAUSE_DUTY: Final\|CAUSE_FREE: Final\|CAUSE_PRIORITY: Final\|CAUSE_CALL: Final\|def classify_cause\|trigger_thread_id: str = \"\"\|duty_id: str = \"\"" src/probos/cognitive/cycle_cause.py
+  33, 34, 35, 36, 37, 71, 60, 63
+grep -n "if params.get(\"is_captain\") is True:\|elif name == \"move_required\":" src/probos/cognitive/cycle_cause.py
+  116, 130
+grep -n "from probos.admission.seam import shadow_at\|from probos.agent_stop import SEAM_WARD_ROOM, active_stop\|_admission: \"AdmissionService | None\" = None\|admission: \"AdmissionService | None\" = None,\|self._admission = admission" src/probos/ward_room_router.py
+  16, 17, 76, 94, 109
+grep -n "is_captain = (author_id == \"captain\")\|ttl_seconds=120.0 if is_captain else 30.0,\|eligible.append((agent_id, intent))\|responder_cap > 0 and len(eligible) >= responder_cap\|BF-198's" src/probos/ward_room_router.py
+  457, 775, 777, 779, 746
+grep -n "from probos.admission.seam import shadow_at\|from probos.agent_stop import SEAM_PROACTIVE, active_stop\|async def _think_for_agent\|rt = self._runtime\|target_agent_id=agent.id,\|AD-576b: tight in-cycle retry" src/probos/proactive.py
+  32, 33, 1409, 1415, 1469, 1472
+grep -n "def _wire_cycle_post_recorder\|AD-1393 S1b: Ward Room posts and threads are recorded\|async def finalize_startup\|# --- AD-515: Create extracted service instances ---\|if runtime.ward_room:\|admission=getattr(runtime, \"admission_service\", None)\|runtime.secret_masking_prime_task = runtime._spawn_background(" src/probos/startup/finalize.py
+  4470, 4484, 4488, 5913, 5919, 5934, 1034
+grep -n "def _spawn_background\|registry = self._background_tasks" src/probos/runtime.py
+  4133, 4188
+grep -n "\"id\": intent.id,\|id=data.get(\"id\", \"\")," src/probos/mesh/intent.py
+  2067, 2087   (an intent's id survives the bus's serialization)
+grep -n "target_agent_id: str | None = None" src/probos/types.py
+  68
+grep -n "\"shadow_at\",  # AD-1346 M3c\|^RECORDED = " tests/fixtures/ad1343_seam_census.py
+  39, 35
+grep -n "\"report\": \"within_turn\"\|\"stop\": \"lifecycle\"" tests/fixtures/ad1343_seam_registry.py
+  76, 85
+grep -n "\"src/probos/cognitive/journal.py\": System(SHIP" tests/fixtures/ad1346_store_census.py
+  120
+grep -n "def _make_router\|def _route_args\|cfg.ward_room.max_thread_posts = 50" tests/test_bf236_dispatch_dedup_gate.py
+  20, 39, 16
+grep -n "rt = MagicMock(spec=ProbOSRuntime)\|loop._duty_tracker = DutyScheduleTracker({})" tests/test_duty_schedule.py
+  176, 174
+grep -n "assert begin\[0\] < wirers\[0\]\|assert max(routers) < night\[0\] < finals\[0\]" tests/test_ad1270a_startup_receipts.py
+  396, 399   (the new _wire_ call sits after begin and before the router assignment)
+grep -n "14 agents\|117M tokens over 2,248 cycles" docs/research/crew-attention-budget-research.md
+  7
+```
+
+## 16. Absence Verified (2026-12-17)
+
+```
+AV1 CLAIM: the names crew_attention_shadow, observe_attention, CrewAttentionShadow, crew_attention_policy are free
+    RUN:   Grep "crew_attention_shadow|observe_attention|CrewAttentionShadow|crew_attention_policy|AttentionPolicy|AttentionLedger" src tests config
+    FOUND: none
+    HOLDS: yes
+AV2 CLAIM: nothing outside the two hooks, the wiring and the shadow's own tests calls observe or the policy
+    RUN:   (follows from AV1: new names) ; Grep "observe_attention" in the built tree after P5
+    FOUND: expected: ward_room_router.py (1 import, 1 call), proactive.py (1 import, 1 call), crew_attention_shadow.py (def)
+    HOLDS: to be confirmed by the Builder at P5 and pasted in the build report
+AV3 CLAIM: move_required, the DM sweep's notices and the drill-due notice do not pass either hook
+    RUN:   Grep "ward_room_notification" src/probos/proactive.py ; Grep "move_required" src/probos
+    FOUND: proactive.py builds ward_room_notification in its DM sweep (proactive.py:1348 region), outside _think_for_agent;
+           move_required is built in recreation/turns.py:238 and handled in cognitive_agent.py, neither in the router nor in _think_for_agent
+    HOLDS: yes (B2)
+AV4 CLAIM: no test pins the WardRoomRouter constructor's keyword set or the CognitiveJournalConfig field set other than test_ad1270e2h
+    RUN:   Grep "CognitiveJournalConfig" tests ; Grep "attention_shadow|admission=getattr\(runtime" tests
+    FOUND: test_ad1270e2h_emergence_models.py:62,94,128,201 (the snapshot this slice updates), test_database_retention.py:12,240 (defaults only); none
+    HOLDS: yes (the broad gate remains the check for repository-wide scans)
+```
+
+## 17. Prior Art and Blind Spots
+
+Internal: `docs/research/crew-attention-budget-research.md` (the token buckets, RFC 3834's once-per-window, EEVDF lag, the 20% floor); the bodies of AD-1395 (#1975) and AD-1396 (#1976), whose rules D4 implements at provisional values and whose unbuilt parts (digests, lag repayment, extensions, the breaker's half-open, the speak gate) stay theirs; decision 6 of 2026-11-30 on #1973 (pure policy, two hooks, bypass list, provisional parameters, fail open); the design note on #1972 (comment 7444769828) and its pointer on #1976: a workspace with bidding slots and stimulus-specific habituation, to be measured against a flat cap in this shadow before either is enforced. Considered, deferred to S3b's replay: the replay takes any parameter set, and a habituation or slot policy is a second `AttentionPolicy` subclass the replay can run over the same rows; building it here would widen this slice.
+
+External (searched 2026-12-17, two searches):
+- **Shadow mode in rate limiters.** Fairvisor's shadow policies run the full enforcement logic, never block, mark `would_reject`, and keep counters separate from enforce mode ([docs](https://docs-fairvisor.pages.dev/llm/docs/policy/shadow-mode/index.md)). Adopted: the counterfactual ledger is separate state that only the shadow reads (D2). GitLab's Labkit migration compares a new limiter's decisions against the live one and counts agreement and divergence ([issue 602804](https://gitlab.com/gitlab-org/gitlab/-/issues/602804)). Adopted in S3b: the replay over this table reports its agreement with the recorded decisions.
+- **Turn-taking budgets for multi-agent LLM conversation.** The search found urgency-based turn-taking under a shared token budget (Interruptible Multi-Agent Debate, IJACSA vol. 17 no. 4) and conversation-analysis turn rules ("Who Speaks Next?", [arXiv 2412.04937](https://www.arxiv.org/abs/2412.04937)); neither gives a per-agent budget for a persistent crew, which matches the research report's finding. Considered, nothing to adopt now.
+- `docs/research/reference-projects.md`, judged on 2026-12-17: overdue rows (Hermes Agent and AgentSkills.io, 2026-06-06; MCP Apps, 2026-04-08) are not about attention scheduling: considered, deferred; no row updated.
+
+Blind spots:
+- **B1 Would-be is not delivered.** A notice the bus later refuses (BF-771) or drops (BF-815) still has a shadow row; S3b's replay over `cycle_causes` sees only cycles that ran.
+- **B2 Seams not hooked.** The DM sweep's re-routed notices, the drill-due notice and `move_required` cycles reach the agent without passing either hook (AV3). Their cost is not in the online ledger; S3b's replay over `cycle_causes` includes them.
+- **B3 Cold ledger.** The online ledger starts empty at each boot (full buckets, no spend), so the first hours after a restart admit more than a warm ledger would. S3b's replay warms up on the day before its window.
+- **B4 Estimated cost.** Every admission charges the class mean; a long reaction costs the same as a short one online. S3b's measured replay shows the difference.
+- **B5 The trigger of a reaction to a reaction** is inferred from the trigger author's recent reaction would-be in the thread, not from the trigger post's own cycle (that needs `cycle_posts`, an I/O read); S3b's replay over `cycle_causes` can test the exact definition.
+- **B6 Free-time figures are crew-level signals.** The shadow rows carry agent ids for the replay; no trust or admission code reads them (AV2). A per-agent free-time report would need the Captain (the epic's principle: free time is never scored and never a trust input).
+- **B7 Shutdown loses up to 30 s of rows** (D8).
