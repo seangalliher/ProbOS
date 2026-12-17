@@ -1,12 +1,32 @@
 # AD-1393 S3a (#1973, slice 3a of AD-1393): the shadow attention policy at the Ward Room router and the proactive loop, recorded and changing nothing
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17
-**Status:** ready for review. **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951`. **Batch:** AD-1393 S2b (`prompts/ad-1393-s2b-crew-attention-conversation.md`), S3a (this), S3b (`prompts/ad-1393-s3b-attention-replay-report.md`); built in that order, one broad gate for the three. **Dependencies:** AD-1393 S1a (`classify_cause`, `CycleCause`), S1b, S2a (merged). Nothing from S2b. S3b reads this slice's table, types and policy. **Estimated size:** about 360 lines of code (policy 190, shadow 85, journal 55, hooks 12, wiring 30, config 3) and about 300 lines of tests, plus regenerated config docs; about 660 in all, over the 600-line guide (section 0). **Estimated tests:** 21 functions, 30 cases, in `tests/test_ad1393_s3a_shadow_attention_policy.py`; one existing test changes (`tests/test_ad1270e2h_emergence_models.py`, one dict entry).
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (Revision 1, below)
+**Status:** Revision 1, ready for the Builder's delta. **Base:** origin/main `d4fdc705b144b340a5cef24f31819fcadc9ef951`. **Batch:** AD-1393 S2b (`prompts/ad-1393-s2b-crew-attention-conversation.md`), S3a (this), S3b (`prompts/ad-1393-s3b-attention-replay-report.md`); built in that order, one broad gate for the three. **Dependencies:** AD-1393 S1a (`classify_cause`, `CycleCause`), S1b, S2a (merged). Nothing from S2b. S3b reads this slice's table, types and policy. **Size (measured on the built candidate, Revision 1):** about 525 lines of code (policy 297, shadow 113, journal 70, hooks 13, wiring 25, config 7) and about 427 lines of tests (the new file 420, the emergence snapshot 2, the two config pins 5), plus regenerated config docs; about 950 in all, over the 600-line guide (section 0). The three new files alone are 830 lines. **Tests:** 21 functions, 29 cases, in `tests/test_ad1393_s3a_shadow_attention_policy.py`; three existing tests change: `tests/test_ad1270e2h_emergence_models.py` (one dict entry), `tests/test_ad1152_agentic_correlation.py` (one pop line, Section 2a) and `tests/test_ad1270e1_config_facade.py` (one count, Section 2b).
 **Allocates:** no AD or BF number (AD-1393 is #1973).
+
+### Revision 1 (2026-12-17)
+
+Ten findings from the Builder's phase A and the orchestrator's first phase B runs, all defects of this contract (the orchestrator's audit found the build equal to the blocks). Read-backs were run against the scratch candidate `G:\tmp\b1973-camp3a` through a probe directory `G:\tmp\arch-probe-s3a\` whose `conftest.py` puts the camp's `src` first on `sys.path` and loads the camp's `tests/conftest.py` (the effect of `PYTHONPATH=camp\src`; the bridge refuses a command that starts with an environment assignment). The probe's import of `probos.cognitive.crew_attention_shadow` proves the camp's source was loaded: `D:\ProbOS\src` has no such module.
+
+| # | Change | Reason | Executed read-back |
+|---|---|---|---|
+| 1 | Case count 30 to 29 in the header, section 6, section 9's tracker text and section 13 | P1 3 + P10 5 + W1 3 + 18 single cases = 29 | the candidate file on the camp: `1 failed, 28 passed`; the revised copy: 29 passed (36 with 7 probe cases); Grep `^(async )?def test_` on the revised copy: 21 |
+| 2 | S2's `caplog` annotation (pytest's log-capture class) becomes `caplog: Any` (`Any` is already imported) | the annotation held a rejected substring | S2 passes in the revised copy; a stdlib count over the revised file finds 0 of each rejected substring (the built file: 1) |
+| 3 | The `_wire_crew_attention_shadow` docstring and D9 now say what the code does: the journal's type is `CognitiveJournal` or a subclass (`issubclass(type(journal), CognitiveJournal)`), so a `MagicMock`, even one built with `spec=CognitiveJournal`, is refused. The code is unchanged | a subclass is a real journal (the tests' `_StuckJournal` is one); the type test is there to refuse mocks, which `isinstance` would accept when built with `spec=` | probe: `isinstance(MagicMock(spec=CognitiveJournal), CognitiveJournal)` is True and `issubclass(type(...), CognitiveJournal)` is False, also for `create_autospec(..., instance=True)` and a bare `MagicMock()`; the camp's `_wire_crew_attention_shadow` returns None for a `spec=` mock and builds the shadow for a subclass |
+| 4 | Section 5 lists `PRIORITY_LANE_SUB_KINDS` and `CAPTAIN_AUTHOR` | both are public constants of the module block | Grep on the camp's `crew_attention_policy.py`: lines 45 and 47 |
+| 5 | W1 and E1 spawn with `asyncio.create_task(coro, name=name)` in place of `asyncio.ensure_future(coro)` | `engineering-principles.md:88`: "Never use `asyncio.ensure_future()`". The reference rule (`:87`) was kept: both lambdas append the task to `spawned`, and each test cancels and gathers it | W1 (3 cases) and E1 pass in the revised copy; the stdlib count finds 0 `ensure_future` |
+| 6 | Sizes in the header and section 0 | the estimates were low | line counts of the camp's files: policy 297, shadow 113, test file 416 (420 after this revision) |
+| 7 | `_route` returns only the notices its own call dispatched (`call_args_list[already:]`); D1's expectation of 6 stays | the premise was right and the read was wrong: the mock's `call_args_list` keeps the first call's 3 notices, so the second call returned 6 and D1 summed 3 + 6 = 9. The router's guards pass every target in both calls (a3 is mentioned; `cooldown=0`; an empty `round_participants`; no post recorded for BF-236) | D1 passes in the revised copy, all four variants; mutants run against D1 with the camp's router changed in memory: M1 killed by the equality assertion (`[]` against six notices), M2 by `AttributeError: 'NoneType' object has no attribute 'observe'` (variant `absent`), M3 by `TimeoutError` from `wait_for` (variant `on`, the stuck journal); the unchanged router copy passes |
+| 8 | New Sections 2a and 2b: `test_ad1152_agentic_correlation.py` pops `cognitive_journal.crew_attention_shadow` with its default asserted (the golden file stays); `test_ad1270e1_config_facade.py` counts 1917 field definitions, with a comment line. Both files join the focused command and section 15 | the added field moves the default-dump digest and the baseline's field count; those two files are the only tests that pin either (Grep `default_config_sha256\|surface_counts\|field_definitions` in `tests/`: those two and the golden JSON) | AD-1152: probe that pops the field at the top of `_captured_path_representation` and then calls the file's own `test_default_off_matches_pinned_base` and both cases of `test_default_off_golden_pins_only_descriptor_owner_platform`: 3 passed; without the pop the first one raises AssertionError. AD-1270e1: read, not run (the test reads the committed baseline through `_REPO_ROOT`, so a copy outside the camp reads another file): the camp's regenerated baseline has `field_definitions: 1917` (line 51) |
+| 9 | Section 3's expected generator diff is now complete | the baseline changes in five lines and gains one, all from the one field | stdlib diff of the camp's two documents against this base: baseline +6/-5 (lines 50, 51, 56, 1184, 3488 changed; one row after 1189), reference +1 (after 2353). The orchestrator's "+7" is the same diff with the `+++` header counted |
+| 10 | Mutation table: M29 (the setting's default) and a note on `isinstance`; section 10 gains property 9; section 13 matches | the new pin lines guard the default; the type test's reason is now stated | M26 and M27 run against the revised W1 with the camp's `finalize.py` changed in memory: both killed (`[] == ['crew-attention-shadow-flush']`; a shadow built without a journal); M29 is predicted from W1's last line and is not run here |
 
 ## 0. The cut, and why this slice is over the guide
 
-The batch keeps S2a's section 0 cut (S2b's section 0 has the table). This slice is about 660 lines against S2a's estimate of 580, because the tests that prove dispatch is identical (rule (d) of this batch) need a router and a proactive loop built per variant. It stays one slice: the hooks without the table record nothing, and the table without the hooks has no writer; neither half is a change the Captain can use alone. If review finds it too large, the split line is: **S3a-1**, the pure `crew_attention_policy.py` and its P tests (about 330 lines), and **S3a-2**, the table, the shadow, the hooks, the setting and the S, J, D, W, E tests (about 330), built in that order in the same batch.
+## 0. The cut, and why this slice is over the guide
+
+The batch keeps S2a's section 0 cut (S2b's section 0 has the table). This slice is about 950 lines as built (Revision 1 measurement; the first draft estimated 660) against S2a's estimate of 580, because the policy carries 13 validated parameters and seven rules, and the tests that prove dispatch is identical (rule (d) of this batch) need a router and a proactive loop built per variant. It stays one slice: the hooks without the table record nothing, and the table without the hooks has no writer; neither half is a change the Captain can use alone. If review finds it too large, the split line is: **S3a-1**, the pure `crew_attention_policy.py` and its P tests (about 490 lines), and **S3a-2**, the table, the shadow, the hooks, the setting, the config pins and the S, J, D, W, E tests (about 460), built in that order in the same batch.
 
 What this slice gives S3b (the shared interfaces live here): `ShadowParams` (with `with_overrides`), `WouldBe`, `Decision`, `AttentionLedger`, `AttentionPolicy`, `would_be_from_cause`, `shadow_row`, `would_be_from_row`, `PARAMS_VERSION`, the decision and reason words, the table `crew_attention_shadow` and its columns.
 
@@ -39,7 +59,7 @@ Heavier designs not taken:
 | `reaction_cost_tokens` | 52,000 | the epic's mean reaction cycle (`issue-1972`: "A reaction cycle averages about 4.5 calls and 52k tokens") |
 | `priority_cost_tokens` | 52,000 | mentions and DMs reach the agent as the same notification intent |
 | `proactive_cost_tokens` | 23,000 | the epic's mean proactive cycle ("about 1.5 calls and 23k") |
-| `reaction_tokens_per_hour` | 174,000 | half the measured reaction spend per agent (decision 6: "half the agent's trailing reaction spend"): 117M tokens a day over 14 agents is about 348k an hour (`crew-attention-budget-research.md:7`); a fixed value because a trailing value needs history the online shadow does not have at boot (B3) |
+| `reaction_tokens_per_hour` | 174,000 | half the measured reaction spend per agent (decision 6: "half the agent's trailing reaction spend"): 117M tokens a day over 14 agents is about 348k an hour (`crew-attention-budget-research.md:7`); a constant because a trailing value needs history the online shadow does not have at boot (B3) |
 | `reaction_burst_tokens` | 260,000 | five reactions back to back: "may react to a lively thread" (AD-1395, RFC 2697) |
 | `priority_tokens_per_hour` | 52,000 | one mention or crew DM an hour sustained: the "small bucket" of decision 6 and AD-1395 |
 | `priority_burst_tokens` | 156,000 | three back to back |
@@ -62,7 +82,7 @@ Heavier designs not taken:
 - **D6 Dispatch identical.** `observe_attention` returns None and its result is not read; the two hooks are expression statements. D1 to D3 tests run the same routing and the same think with the shadow absent, on with the real policy, on with a policy that returns `drop` for everything, and on with a policy that raises, and compare what reached `dispatch_async` and `handle_intent`.
 - **D7 The table** `crew_attention_shadow` in the cognitive journal database: `at`, `seam`, `agent_id`, `cause`, `sub_kind`, `intent_id`, `thread_id`, `trigger_post_id`, `trigger_author_id`, `duty_id`, `decision`, `reason`, `cost_tokens`, `params`; indexes on `at` and `thread_id`. No text of a post, a prompt or a reply. Created if missing at journal start; pruned by the journal's prune loop with `retention_days` and `max_rows`, oldest `at` first (`journal.py:345-460`). About 5k rows a day (decision 7 of 2026-11-30, an estimate).
 - **D8 Buffer and flush.** Rows wait in a deque of at most 10,000 (the oldest is dropped past that, counted in `dropped`); `run()` writes them every 30 s through `record_crew_attention_shadow`, which returns how many it wrote (0 when the write raised, counted in `lost`). The flush task is spawned with `runtime._spawn_background` (the AD-824 registry, `runtime.py:4133-4191`, as `finalize.py:1034` does), so the shutdown sweep cancels it; rows buffered at that moment are not written.
-- **D9 The setting** `cognitive_journal.crew_attention_shadow`, default false, in `CognitiveJournalConfig` (`config_models/emergence.py:378-383`), because the shadow writes to that journal and needs it. `_wire_crew_attention_shadow` builds the shadow only when the setting `is True` and the runtime holds an exact `CognitiveJournal` (`cognitive_journal.enabled`); it sets `runtime.crew_attention_shadow` (None otherwise) and hands the shadow to the router's constructor. No per-agent form. Turning it on is the Captain's decision after merge (`config/system.yaml`, restart).
+- **D9 The setting** `cognitive_journal.crew_attention_shadow`, default false, in `CognitiveJournalConfig` (`config_models/emergence.py:378-383`), because the shadow writes to that journal and needs it. `_wire_crew_attention_shadow` builds the shadow only when the setting `is True` and the runtime's `cognitive_journal` (present when `cognitive_journal.enabled`) has the type `CognitiveJournal` or a subclass of it, tested as `issubclass(type(journal), CognitiveJournal)` so that a `MagicMock`, even one built with `spec=CognitiveJournal` (which passes `isinstance`), is refused (Revision 1, item 3); it sets `runtime.crew_attention_shadow` (None otherwise) and hands the shadow to the router's constructor. No per-agent form. Turning it on is the Captain's decision after merge (`config/system.yaml`, restart).
 - **D10 Bounds.** Maps keyed by thread hold at most `MAX_KEYS` (10,000) keys; the key written longest ago goes first. Maps keyed by agent are bounded by the crew. Reads expire entries older than their window, which changes no answer.
 - **D11 Names.** `observe_attention`, not `*_shadow_at`: the AD-1343 seam census records calls by callee name (`tests/fixtures/ad1343_seam_census.py:35-42`, `shadow_at` among them); a new name keeps that census unchanged. No callee in the new modules is in its recorded set (`report`, `decide`, `act`, `stop`, `handle_intent` and the others of `ad1343_seam_registry.py:70-89`).
 
@@ -84,7 +104,8 @@ DECISION_ADMIT, DECISION_DEFER, DECISION_DIGEST, DECISION_DROP, DECISIONS
 REASON_BYPASS, REASON_DUTY, REASON_FREE_FLOOR, REASON_FREE_BORROW, REASON_REACTION, REASON_PRIORITY_LANE,
 REASON_LOOP_SIGNATURE, REASON_REACTION_TO_REACTION, REASON_ONCE_PER_THREAD, REASON_REACTION_BUCKET,
 REASON_PRIORITY_BUCKET, REASON_UNCLASSED
-BUCKET_REACTION, BUCKET_PRIORITY, PARAMS_VERSION ("provisional-1"), MAX_KEYS (10_000), SHADOW_COLUMNS
+BUCKET_REACTION, BUCKET_PRIORITY, PRIORITY_LANE_SUB_KINDS (("mention", "crew_dm")), CAPTAIN_AUTHOR ("captain"),
+PARAMS_VERSION ("provisional-1"), MAX_KEYS (10_000), SHADOW_COLUMNS
 @dataclass(frozen=True) class ShadowParams: ...                       # D3; with_overrides(Mapping[str, object]) -> ShadowParams
 @dataclass(frozen=True) class WouldBe: at, agent_id, cause, sub_kind, intent_id, thread_id, trigger_post_id,
                                        trigger_author_id, duty_id, cost_tokens: int | None; by_agent (property)
@@ -111,7 +132,7 @@ crew_attention_shadow: bool = False
 
 ## 6. Tests
 
-`tests/test_ad1393_s3a_shadow_attention_policy.py`: 21 functions, 30 cases.
+`tests/test_ad1393_s3a_shadow_attention_policy.py`: 21 functions, 29 cases (P1 3, P10 5, W1 3, the other 18 one each). Three existing tests change with the setting: Sections 2, 2a and 2b.
 
 | Id | Test | Cases |
 |---|---|---|
@@ -188,6 +209,42 @@ REPLACE:
                                   'crew_attention_shadow': False},
 ```
 
+### Section 2a: `tests/test_ad1152_agentic_correlation.py` (Revision 1)
+
+The test's own rule for an added field (`_DEFAULT_CONFIG_RULE`, `tests/test_ad1152_agentic_correlation.py:54-62`): pop it in `_off_observation` with its default asserted; the golden file (`tests/fixtures/ad1152_agentic_off_golden.json`) stays unchanged. `_off_observation` calls neither `finalize_startup` nor `_wire_crew_attention_shadow` (Grep: no match in the file).
+
+SEARCH (matches once: `tests/test_ad1152_agentic_correlation.py:394-396`):
+```python
+    # #2116 G1 (BF-1051) adds the dream engine's event flag after this capture. Off, startup hands the dream engine no
+    # emitter; this observation builds no dream engine.
+    assert config["dreaming"].pop("dream_events_enabled") is False
+```
+REPLACE:
+```python
+    # #2116 G1 (BF-1051) adds the dream engine's event flag after this capture. Off, startup hands the dream engine no
+    # emitter; this observation builds no dream engine.
+    assert config["dreaming"].pop("dream_events_enabled") is False
+    # AD-1393 S3a (#1973) adds the shadow attention policy's switch to the cognitive journal section after this capture.
+    # It is off by default, and this observation does not call the startup wiring that reads it.
+    assert config["cognitive_journal"].pop("crew_attention_shadow") is False
+```
+
+### Section 2b: `tests/test_ad1270e1_config_facade.py` (Revision 1)
+
+`test_committed_baseline_records_the_measured_surface` reads the committed baseline (`_BASELINE`, `tests/test_ad1270e1_config_facade.py:47`; `counts = baseline["surface_counts"]`, `:1519`); Section 3's regeneration moves `field_definitions` from 1916 to 1917.
+
+SEARCH (matches once: `tests/test_ad1270e1_config_facade.py:1599-1600`):
+```python
+    # AD-1426 S1 (#2074) adds BeliefRevisionConfig's two fields and SystemConfig.belief_revision (1913 -> 1916).
+    assert counts["field_definitions"] == 1916  # AD-1426 S1 (#2074): 1913 -> 1916; AD-1206 intentionally adds github_repository.
+```
+REPLACE:
+```python
+    # AD-1426 S1 (#2074) adds BeliefRevisionConfig's two fields and SystemConfig.belief_revision (1913 -> 1916).
+    # AD-1393 S3a (#1973) adds CognitiveJournalConfig.crew_attention_shadow (1916 -> 1917).
+    assert counts["field_definitions"] == 1917  # AD-1393 S3a (#1973): 1916 -> 1917; AD-1206 intentionally adds github_repository.
+```
+
 ### Section 3: regenerated configuration documents
 
 Run, and commit what they write (the diff is the reviewed artifact; neither file is edited by hand):
@@ -195,7 +252,17 @@ Run, and commit what they write (the diff is the reviewed artifact; neither file
 d:/ProbOS/.venv/Scripts/python.exe scripts/gen_config_reference.py
 d:/ProbOS/.venv/Scripts/python.exe scripts/check_config_facade.py --update-baseline
 ```
-Expected: `docs/development/config-reference.md` gains one row under `## cognitive_journal` (after `config-reference.md:2353`); `docs/development/config-facade-baseline.yaml` gains `{default: 'False', name: crew_attention_shadow}` under `CognitiveJournalConfig` (after `:1189`) and a new `schema_sha256` at `:1184`. Then `gen_config_reference.py --check` and `check_config_facade.py --check` exit 0. Any other line those commands change is a hard stop (report it; another lane's config change is not this slice's to commit).
+Expected (Revision 1: measured on the built candidate against this base), and nothing else:
+- `docs/development/config-reference.md`, +1/-0: one row under `## cognitive_journal`, after `config-reference.md:2353`: `| \`crew_attention_shadow\` | \`bool\` | \`False\` | ... |` with the field's description.
+- `docs/development/config-facade-baseline.yaml`, +6/-5, all from the one field:
+  - `:50` `surface_counts.canonical_dump_leaves` 1914 to 1915;
+  - `:51` `surface_counts.field_definitions` 1916 to 1917;
+  - `:56` `canonical_dump_sha256` changes;
+  - `:1184` the `schema_sha256` of `CognitiveJournalConfig` changes;
+  - after `:1189`, the new row `- {default: 'False', name: crew_attention_shadow}`;
+  - `:3488` the `schema_sha256` of `SystemConfig` changes.
+
+Then `gen_config_reference.py --check` and `check_config_facade.py --check` exit 0. Any other line those commands change is a hard stop (report it; another lane's config change is not this slice's to commit).
 
 ### Section 4: `src/probos/cognitive/journal.py`
 
@@ -897,9 +964,10 @@ REPLACE:
 def _wire_crew_attention_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
     """AD-1393 S3a (#1973): the shadow attention policy, when ``cognitive_journal.crew_attention_shadow`` is True.
 
-    Builds a ``CrewAttentionShadow`` on the runtime's ``CognitiveJournal`` (the exact type: a test runtime's mock is not
-    one), sets ``runtime.crew_attention_shadow`` (None otherwise, which the proactive loop reads) and spawns its flush
-    loop in the AD-824 background registry. Returns the shadow for the Ward Room router's constructor, or None.
+    Builds a ``CrewAttentionShadow`` on the runtime's journal when ``type(journal)`` is ``CognitiveJournal`` or a
+    subclass of it (a ``MagicMock``, even one built with ``spec=CognitiveJournal``, is not), sets
+    ``runtime.crew_attention_shadow`` (None otherwise, which the proactive loop reads) and spawns its flush loop in the
+    AD-824 background registry. Returns the shadow for the Ward Room router's constructor, or None.
     """
     from probos.cognitive.crew_attention_shadow import FLUSH_INTERVAL_SECONDS, CrewAttentionShadow
     from probos.cognitive.journal import CognitiveJournal
@@ -1188,7 +1256,7 @@ def test_observe_buffers_one_row_with_the_decision_and_the_seam() -> None:
     assert shadow.stats() == {"observed": 1, "dropped": 0, "failures": 0, "written": 0, "lost": 0, "buffered": 1}
 
 
-def test_observe_contains_a_raising_policy_and_logs_the_first_failure_at_warning(caplog: pytest.LogCaptureFixture) -> None:
+def test_observe_contains_a_raising_policy_and_logs_the_first_failure_at_warning(caplog: Any) -> None:
     shadow = CrewAttentionShadow(journal=CognitiveJournal(db_path=None), policy=_Raising(P))
     with caplog.at_level(logging.DEBUG, logger=shadow_module.__name__):
         shadow.observe(_notice("a1"), seam="ward_room")
@@ -1271,6 +1339,8 @@ def _router(shadow: Any) -> WardRoomRouter:
 
 
 async def _route(router: WardRoomRouter, *, captain: bool) -> list[tuple[Any, ...]]:
+    """The notices this call dispatched: the mock's call list keeps the calls of earlier routings, so it is sliced."""
+    already = len(router._intent_bus.dispatch_async.call_args_list)
     channel = SimpleNamespace(channel_type="ship", name="general")
     await asyncio.wait_for(router._route_to_agents(
         target_agent_ids=["a1", "a2", "a3"], is_captain=captain, is_agent_post=not captain, mentioned_agent_ids={"a3"},
@@ -1279,7 +1349,7 @@ async def _route(router: WardRoomRouter, *, captain: bool) -> list[tuple[Any, ..
         current_round=0, round_participants=set(),
     ), timeout=5.0)
     return [(c.args[0].target_agent_id, c.args[0].intent, c.args[0].params, c.args[0].ttl_seconds, c.args[0].context)
-            for c in router._intent_bus.dispatch_async.call_args_list]
+            for c in router._intent_bus.dispatch_async.call_args_list[already:]]
 
 
 async def test_router_dispatch_is_identical_with_the_shadow_absent_on_dropping_or_raising() -> None:
@@ -1341,7 +1411,7 @@ async def test_the_wiring_builds_the_shadow_only_when_the_setting_is_true_and_a_
     async with _journal(tmp_path) as journal:
         runtime = SimpleNamespace(
             cognitive_journal=None if case == "on_without_journal" else journal,
-            _spawn_background=lambda coro, name: spawned.append((asyncio.ensure_future(coro), name)),
+            _spawn_background=lambda coro, name: spawned.append((asyncio.create_task(coro, name=name), name)),
         )
         shadow = _wire_crew_attention_shadow(runtime=runtime, config=config)
         for task, _ in spawned:
@@ -1358,8 +1428,10 @@ async def test_a_captain_post_routed_by_the_router_lands_in_the_shadow_table(tmp
     config.cognitive_journal.crew_attention_shadow = True
     spawned: list[asyncio.Task[Any]] = []
     async with _journal(tmp_path) as journal:
-        runtime = SimpleNamespace(cognitive_journal=journal,
-                                  _spawn_background=lambda coro, name: spawned.append(asyncio.ensure_future(coro)))
+        runtime = SimpleNamespace(
+            cognitive_journal=journal,
+            _spawn_background=lambda coro, name: spawned.append(asyncio.create_task(coro, name=name)),
+        )
         shadow = _wire_crew_attention_shadow(runtime=runtime, config=config)
         for task in spawned:
             task.cancel()
@@ -1376,7 +1448,7 @@ async def test_a_captain_post_routed_by_the_router_lands_in_the_shadow_table(tmp
 ```
 
 Notes for the Builder on this file:
-- `_route` mentions `a3`, so `a3` bypasses the cooldown; with `cooldown=0` every target is eligible in both calls. If the router's other guards (the BF-236 round tracker, the round participants) make the second call skip a target, the same skip happens in every variant; the assertion `len(seen["absent"]) == 6` names the expectation, and a different count is a premise to report, not a reason to edit the router.
+- `_route` mentions `a3`, so `a3` bypasses the cooldown; with `cooldown=0`, an empty `round_participants` and no post recorded for the BF-236 round check, every target is eligible in both calls (3 + 3 = 6). `_route` returns only the notices its own call dispatched: the mock's `call_args_list` keeps earlier calls, and reading it whole summed 3 + 6 = 9 (Revision 1, item 7). A different count is a premise to report, not a reason to edit the router.
 - P3's sixth reaction is in a thread of its own, so only the bucket can defer it; the refill at 1,200 s adds 58,000 tokens (174,000 an hour), enough for one more 52,000-token reaction.
 - P7: the first free think is at the floor (no spend yet) and charges 23,000; the second finds free at 100% of the spend (borrow) and charges another 23,000; nine duty cycles take the total to 253,000, where 46,000 is below 20% (50,600), so the third is at the floor again.
 
@@ -1387,7 +1459,7 @@ Notes for the Builder on this file:
 ```markdown
 **AD-1393 S3a (2026-12-NN), #1973 -- a shadow attention policy can evaluate each would-be Ward Room notice and proactive think and record its decision; it changes no dispatch, and its setting is off.**
 - **The change.** New `cognitive/crew_attention_policy.py`: a pure policy (the three classes of AD-1395 and the reaction rules of AD-1396 at provisional parameters, `provisional-1`) over a counterfactual ledger that charges an estimated cost when the decision is `admit`. New `cognitive/crew_attention_shadow.py`: `observe_attention` at two seams (the router just before a notice joins the dispatch list; the proactive loop just after the think's intent is built), a bounded buffer and a 30 s flush. New table `crew_attention_shadow` in the cognitive journal (ids, classes, decision, reason, estimated cost; pruned with the journal). Setting `cognitive_journal.crew_attention_shadow` (default false).
-- **Not in this change.** Enforcement of any kind; digest delivery, lag repayment, extensions, ship conditions (AD-1395 to AD-1397); the replay and the would-block report (S3b). The router and the proactive loop dispatch the same notices and thinks with the setting on or off (tested with a policy that drops everything and one that raises). Guard `tests/test_ad1393_s3a_shadow_attention_policy.py` (21 tests, 30 cases). Contract `prompts/ad-1393-s3a-shadow-attention-policy.md`.
+- **Not in this change.** Enforcement of any kind; digest delivery, lag repayment, extensions, ship conditions (AD-1395 to AD-1397); the replay and the would-block report (S3b). The router and the proactive loop dispatch the same notices and thinks with the setting on or off (tested with a policy that drops everything and one that raises). Guard `tests/test_ad1393_s3a_shadow_attention_policy.py` (21 tests, 29 cases). Contract `prompts/ad-1393-s3a-shadow-attention-policy.md`.
 ```
 
 `DECISIONS.md`, after the AD-1393 S2b block (or the S2a block at `DECISIONS.md:399-405` if S2b is not built):
@@ -1438,13 +1510,14 @@ The campaign of record runs on the frozen candidate. Each mutant is one edit; ea
 | M26 | wiring: no `_spawn_background` | W1[`on`] |
 | M27 | wiring: the journal type check dropped | W1[`on_without_journal`] |
 | M28 | finalize: `attention_shadow=None` passed to the router | review property 3 (a source read); no test |
+| M29 | `emergence.py`: `crew_attention_shadow` default `True` (Revision 1) | W1 (each case: its last line asserts the default is False); also Section 2's snapshot and Section 2a's pop |
 
-27 mutants are counted (M1 to M27); M28 is checked by review property 3. Not listed: the setting read `is not True` against `not ...`, equivalent for every value a Pydantic `bool` field stores.
+28 mutants are counted (M1 to M27 and M29); M28 is checked by review property 3. Revision 1 re-runs: M1 to M3 (D1's `_route` changed), M5 and M6 (S2's signature changed), M26 and M27 (W1's spawn changed), and the new M29; the other rows' killing tests are unchanged. Architect's pre-run (not the campaign of record): M1 to M3 against the revised D1 and M26, M27 against the revised W1, each with the camp's source changed in memory: all killed. Not listed: the setting read `is not True` against `not ...`, equivalent for every value a Pydantic `bool` field stores; and `isinstance(journal, CognitiveJournal)` in place of the type test, which survives every test here (it differs only for a mock journal built with `spec=`, and no test hands one to the wiring with the setting on): review property 9 checks it by reading.
 
 ## 9. Phases, focused command and gate
 
 1. **P0** HEAD descends from `d4fdc705` and holds S2b's commit (this batch); each SEARCH block matches exactly once.
-2. **P1** Sections 1 to 3 (setting, snapshot, regenerated docs); run `tests/test_ad1270e2h_emergence_models.py`, `gen_config_reference.py --check`, `check_config_facade.py --check`.
+2. **P1** Sections 1 to 3 (setting, snapshot, the two config pins, regenerated docs); run `tests/test_ad1270e2h_emergence_models.py`, `tests/test_ad1152_agentic_correlation.py`, `tests/test_ad1270e1_config_facade.py`, `gen_config_reference.py --check`, `check_config_facade.py --check`.
 3. **P2** Section 5; run P1 to P12.
 4. **P3** Section 4; run J1, J2.
 5. **P4** Section 6; run S1 to S3.
@@ -1454,7 +1527,7 @@ The campaign of record runs on the frozen candidate. Each mutant is one edit; ea
 
 Focused command:
 ```
-d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1393_s3a_shadow_attention_policy.py tests/test_ad1393_s1a_cycle_causes.py tests/test_ad1393_s1b_cycle_posts.py tests/test_cognitive_journal.py tests/test_database_retention.py tests/test_ad1270e2h_emergence_models.py tests/test_bf236_dispatch_dedup_gate.py tests/test_bf201_thread_post_cap.py tests/test_bf193_parallel_captain_dispatch.py tests/test_bf771_intent_authorization.py tests/test_ad1346_admission_shadow_routing.py tests/test_ad1343_agent_stop.py tests/test_ad1343_stop_seam_inventory.py tests/test_ad1346_admission_effect_census.py tests/test_duty_schedule.py tests/test_proactive.py tests/test_ad1270a_startup_receipts.py tests/test_ad1270b_architecture_fitness.py tests/test_layer_boundaries.py -q -n 0
+d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1393_s3a_shadow_attention_policy.py tests/test_ad1393_s1a_cycle_causes.py tests/test_ad1393_s1b_cycle_posts.py tests/test_cognitive_journal.py tests/test_database_retention.py tests/test_ad1270e2h_emergence_models.py tests/test_ad1152_agentic_correlation.py tests/test_ad1270e1_config_facade.py tests/test_bf236_dispatch_dedup_gate.py tests/test_bf201_thread_post_cap.py tests/test_bf193_parallel_captain_dispatch.py tests/test_bf771_intent_authorization.py tests/test_ad1346_admission_shadow_routing.py tests/test_ad1343_agent_stop.py tests/test_ad1343_stop_seam_inventory.py tests/test_ad1346_admission_effect_census.py tests/test_duty_schedule.py tests/test_proactive.py tests/test_ad1270a_startup_receipts.py tests/test_ad1270b_architecture_fitness.py tests/test_layer_boundaries.py -q -n 0
 ```
 
 Broad gate, once for the batch, by the orchestrator (S2b's section 9).
@@ -1473,6 +1546,7 @@ Restart: needed (the Captain's). `ui/`: none. Schema: one additive table, create
 6. The new modules call no callee in the AD-1343 census's recorded set (D11), and contain no SQL write string outside `journal.py` (the AD-1346 store census reads SQL text in `src`; `journal.py` is classified as a Ship's Computer file, `tests/fixtures/ad1346_store_census.py:120`).
 7. Each public sentence is no wider than the code it cites; "changes no dispatch" is the D1/D2 property, stated with its test.
 8. No text the build writes contains the substrings the public-text scan rejects.
+9. `_wire_crew_attention_shadow` tests `issubclass(type(journal), CognitiveJournal)` (not `isinstance`), as its docstring and D9 say: a subclass is taken, a `MagicMock` (with or without `spec=`) is not. The two config pins change only for the new field: Section 2a pops `cognitive_journal.crew_attention_shadow` with `is False` and the golden JSON is unchanged; Section 2b's count moves 1916 to 1917 with its comment line. The tests spawn tasks with `asyncio.create_task` and keep each reference until it is cancelled and gathered.
 
 ## 11. PR body (this slice's part of the batch PR; see S2b's section 11)
 
@@ -1490,13 +1564,14 @@ S3a -- the shadow attention policy (setting off)
 - AD-1346's `shadow_at` statements and `AdmissionService`; the AD-1343 stop.
 - The DM sweep's re-routed notices (`proactive.py:1348`), the drill-due notice and `move_required` (they do not pass the two hooks: B2).
 - `ui/`, `config/system.yaml`, the event registry, the architecture baseline.
+- The AD-1152 golden file `tests/fixtures/ad1152_agentic_off_golden.json` (Section 2a pops the new field instead, per the test's rule).
 
 ## 13. Acceptance Criteria
 
-- [ ] Sections 1 to 9 applied as written; each SEARCH matched once; the two documents regenerated and their `--check` runs exit 0.
-- [ ] 21 functions, 30 cases pass in the new file; `tests/test_ad1270e2h_emergence_models.py` passes; the focused command passes.
-- [ ] 27 of 27 counted mutants killed, campaign recorded with the base tree and file hashes; review property 3 checked by reading `finalize.py`.
-- [ ] Review properties 1 to 8 hold.
+- [ ] Sections 1, 2, 2a, 2b and 3 to 9 applied as written; each SEARCH matched once; the two documents regenerated with exactly Section 3's expected lines and their `--check` runs exit 0.
+- [ ] 21 functions, 29 cases pass in the new file; `tests/test_ad1270e2h_emergence_models.py`, `tests/test_ad1152_agentic_correlation.py` and `tests/test_ad1270e1_config_facade.py` pass; the focused command passes.
+- [ ] 28 of 28 counted mutants killed (M1 to M27, M29), campaign recorded with the base tree and file hashes; review property 3 checked by reading `finalize.py`.
+- [ ] Review properties 1 to 9 hold.
 - [ ] Trackers updated (Section 11).
 - [ ] Build-time checks: grep the built files, the PR text and the tracker text, case-insensitively, for the three substrings the public-text scan rejects; expected none.
 - [ ] Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -1559,6 +1634,31 @@ grep -n "14 agents\|117M tokens over 2,248 cycles" docs/research/crew-attention-
   7
 ```
 
+Revision 1 additions (same base, `d4fdc705`; the camp `G:\tmp\b1973-camp3a` for the built files):
+```
+grep -n "_DEFAULT_CONFIG_RULE = (\|assert config\[\"dreaming\"\].pop(\"dream_events_enabled\") is False\|def _captured_path_representation" tests/test_ad1152_agentic_correlation.py
+  54, 396, 74
+grep -n "finalize_startup\|_wire_crew_attention\|cognitive_journal" tests/test_ad1152_agentic_correlation.py
+  (none)
+grep -n "_BASELINE = \|counts = baseline\[\"surface_counts\"\]\|assert counts\[\"field_definitions\"\] == 1916" tests/test_ad1270e1_config_facade.py
+  47, 1519, 1600   (the comment for 1913 -> 1916 is :1599)
+grep -n "default_config_sha256\|surface_counts\|field_definitions" tests/   (files)
+  test_ad1270e1_config_facade.py, test_ad1152_agentic_correlation.py, fixtures/ad1152_agentic_off_golden.json
+grep -n "canonical_dump_leaves: 1914\|field_definitions: 1916\|^canonical_dump_sha256: \|schema_sha256: 013340e9\|schema_sha256: dda6dfa2" docs/development/config-facade-baseline.yaml
+  50, 51, 56, 1184, 3488
+grep -n "field_definitions: 1917\|name: crew_attention_shadow" G:/tmp/b1973-camp3a/docs/development/config-facade-baseline.yaml
+  51, 1190
+grep -n "Never use .asyncio.ensure_future\|Always hold a reference to tasks" docs/development/engineering-principles.md
+  88, 87
+grep -n "^PRIORITY_LANE_SUB_KINDS\|^CAPTAIN_AUTHOR" G:/tmp/b1973-camp3a/src/probos/cognitive/crew_attention_policy.py
+  45, 47
+grep -n "issubclass(type(journal), CognitiveJournal)" G:/tmp/b1973-camp3a/src/probos/startup/finalize.py
+  4500 (this wiring's guard; the function starts at :4488), 4481 (S1b's `_wire_cycle_post_recorder`, the same test)
+grep -n "eligible.append((agent_id, intent))\|if not is_direct_target and self.has_posted_in_round" G:/tmp/b1973-camp3a/src/probos/ward_room_router.py
+  786, 755
+line counts (camp): crew_attention_policy.py 297, crew_attention_shadow.py 113, test file 416 (420 after Revision 1)
+```
+
 ## 16. Absence Verified (2026-12-17)
 
 ```
@@ -1578,7 +1678,11 @@ AV3 CLAIM: move_required, the DM sweep's notices and the drill-due notice do not
 AV4 CLAIM: no test pins the WardRoomRouter constructor's keyword set or the CognitiveJournalConfig field set other than test_ad1270e2h
     RUN:   Grep "CognitiveJournalConfig" tests ; Grep "attention_shadow|admission=getattr\(runtime" tests
     FOUND: test_ad1270e2h_emergence_models.py:62,94,128,201 (the snapshot this slice updates), test_database_retention.py:12,240 (defaults only); none
-    HOLDS: yes (the broad gate remains the check for repository-wide scans)
+    HOLDS: no, as first drafted. Revision 1: the search was by class name and missed two tests that pin the field set
+           through a digest or a count: test_ad1152_agentic_correlation.py (the default SystemConfig dump's digest) and
+           test_ad1270e1_config_facade.py (the baseline's field_definitions). Re-run as
+           Grep "default_config_sha256|surface_counts|field_definitions" tests/: those two files and the AD-1152 golden JSON,
+           nothing else. Sections 2a and 2b update the two tests.
 ```
 
 ## 17. Prior Art and Blind Spots
