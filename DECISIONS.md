@@ -22,6 +22,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **Not covered.** Slice 2 (section 10.2).
 - **Rejected.** Awaiting the whole reply in the submit (sendText refuses a second send); caller edge refreshes only; a global hangover setter.
 
+### BF-1087 -- a holder of a chromadb client releases it in stop() (2026-12-16, #2173)
+- **The rule.** Every long-lived holder of a chromadb client calls the client's release method in its stop(), after it has dropped its own references, and logs a failed release as a warning (BF-662). Dropping the reference is not a release: chromadb keeps the system of a path, and its stdio streams, until the last client of that path is released. The semantic knowledge layer was the one holder without it; the episodic memory, the procedure store and the evolution store already release theirs.
+- **Why.** The C runtime's stdio table holds 512 streams (509 usable). A holder that keeps 4 per start exhausts it after about 127 starts in one process, and the calls that then fail are stdio users far from the cause (OpenSSL's CA load, libxml2).
+- **Rejected.** Clearing chromadb's system cache from the tests (it hides a product leak and resets the counts of clients other tests still hold); raising the stdio limit with _setmaxstdio (a mask: the next leak needs about 16 times the growth to show, and the product still runs at 512).
+
 ### AD-1426 S1 -- a detected contradiction is recorded as the change a hook would make before any hook is applied (2026-12-16, #2074)
 - **The rule.** While `belief_revision.enabled` is on, a contradiction check writes the change each existing revision hook would make to the shadow ledger and applies nothing; no confidence, recall weight or trust value moves. A divergence names neither side as wrong, so both directions of each pair are recorded. Off builds nothing and creates no file.
 - **Why.** The hooks were built and never called (rows 4, 7 and 14a of the belief-consistency study). A heuristic penalty could lower a correct minority view, and the crew have held correct figures against a confident correction; a trial must show the effect before anything is applied. Watchman rule 5: no agent gains or loses trust for flagging a contradiction.
@@ -385,6 +390,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *Recorded, never guessed.* A row holds the id bound at the Ward Room writer ("" = untagged). A routing task can inherit a poster's context, so S2 counts a post as a cycle's only when its author is the cycle's agent.
 - *Param name.* `trigger_post_id`, never `post_id`: the agent's reply reads `post_id` as the post it nests under, and nesting does not change here.
 - *Reconciliation cut.* A daily count needs a count of all posts and threads created in a window, which the Ward Room does not have (its one windowed post count, `count_all_posts_by_author`, counts one author's posts); S2 computes recording coverage on demand. Rejected: a `cycle_id` column on Ward Room posts (a migration for data pruned after 7 days), the Ward Room writing the journal (a layer dependency), recording at the 55 post call sites.
+
+### AD-1393 S2a -- the crew attention metrics of a window, read-only on the journal router (2026-12-17, #1973)
+
+- *Scope.* `cognitive/journal.py` (`get_crew_attention_counts`); new `cognitive/crew_attention_metrics.py`; `routers/journal.py` (`GET /api/journal/crew-attention`); new `tests/test_ad1393_s2a_crew_attention_metrics.py`. Contract `prompts/ad-1393-s2a-crew-attention-metrics.md`.
+- *Slicing.* What is left of #1973 goes as S2a (this), S2b (recording coverage, reply share, Captain-reply latency), S3a (the shadow policy, behind a setting that defaults off) and S3b (replay, would-block report, multi-turn activities).
+- *Definitions.* Loop gain is reaction posts over posts in the window, a reaction post being one made by its own agent's `reaction` cycle. Token share is over the window's uncached journal tokens with `untagged` and `unbound` kept in the total. Aggregation is SQL `GROUP BY` on the journal's connection; rejected: aggregating raw rows in Python, a second read connection, a cached metrics table, a UI page.
+- *Names.* `crew_attention`, because the shell's `/attention` command and the agent's context token budget (AD-1028) use those words for other things.
+- *Baseline.* The figures move at two deploys that are not crew behaviour: S1's (2026-12-09) and BF-1048's (#2119, the first boot after 2026-12-10 01:06Z). A reader splits windows at those boots.
 
 ### BF-1030 S3b -- short-bound stall-watchdog tests end their stalls away from every dump; the plugin keeps its re-arm policy (2026-12-09, #1869, #1967)
 

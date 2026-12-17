@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
+from probos.cognitive.crew_attention_metrics import MAX_WINDOW_HOURS, crew_attention_report
 from probos.routers.deps import get_runtime
 
 logger = logging.getLogger(__name__)
@@ -62,3 +64,21 @@ async def journal_decision_points(
         limit=min(limit, 100),
     )
     return {"entries": entries}
+
+
+@router.get("/crew-attention")
+async def journal_crew_attention(
+    hours: int = Query(24, ge=1, le=MAX_WINDOW_HOURS),
+    runtime: Any = Depends(get_runtime),
+) -> dict[str, Any]:
+    """AD-1393 S2a (#1973): the crew attention metrics of the last ``hours`` (1 to 168, default 24).
+
+    Cycles by cause, token share by class crew-wide and per agent, posts by the class of the cycle that made them, and
+    loop gain overall and per thread (``crew_attention_metrics``), from ``get_crew_attention_counts``'s SELECT
+    statements. ``available`` is False without a started journal or when a statement raises an Exception.
+    """
+    until = time.time()
+    since = until - hours * 3600.0
+    journal = runtime.cognitive_journal
+    counts = await journal.get_crew_attention_counts(since, until) if journal else None
+    return {"hours": hours, **crew_attention_report(counts, since=since, until=until)}
