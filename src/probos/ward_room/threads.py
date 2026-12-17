@@ -317,6 +317,78 @@ class ThreadManager:
             row = await cursor.fetchone()
             return row[0] if row else 0
 
+    async def get_conversation_counts(
+        self, since: float, until: float, *, not_crew: tuple[str, ...], limit: int,
+    ) -> dict[str, Any] | None:
+        """AD-1393 S2b (#1973): what the Ward Room holds for the window ``[since, until)``, for the crew attention metrics.
+
+        * ``posts_by_day`` and ``threads_by_day``: posts and threads created in the window, by UTC day number
+          (``created_at`` // 86400), deleted posts included (deleting a post leaves its ``cycle_posts`` row).
+        * ``replies_by_author``: the window's posts that are not deleted, by author.
+        * ``captain_posts``: up to ``limit`` posts and threads whose author is ``captain``, oldest first, each with the
+          time of the first post in its thread after it that is not deleted and whose author is not in ``not_crew``
+          (``first_reply_at``) and of the first such post the Captain voted up (``first_endorsed_at``); None when there
+          is none. Code also posts under the author ``captain`` (bridge alerts, game threads); they are counted.
+
+        SELECT statements only. Returns None without a database, and None (logged at DEBUG) when a statement raises an
+        Exception. Ids, times and counts only: no title or body.
+        """
+        if not self._db:
+            return None
+        window = (since, until)
+        marks = ", ".join("?" for _ in not_crew)
+        reply = (
+            "p.thread_id = c.thread_id AND p.created_at > c.created_at AND p.deleted = 0 "
+            f"AND p.author_id NOT IN ({marks})"
+        )
+        try:
+            async with self._db.execute(
+                "SELECT CAST(created_at / 86400 AS INTEGER) AS day, COUNT(*) FROM posts "
+                "WHERE created_at >= ? AND created_at < ? GROUP BY day",
+                window,
+            ) as cursor:
+                posts_by_day = [{"day": row[0], "count": row[1]} for row in await cursor.fetchall()]
+            async with self._db.execute(
+                "SELECT CAST(created_at / 86400 AS INTEGER) AS day, COUNT(*) FROM threads "
+                "WHERE created_at >= ? AND created_at < ? GROUP BY day",
+                window,
+            ) as cursor:
+                threads_by_day = [{"day": row[0], "count": row[1]} for row in await cursor.fetchall()]
+            async with self._db.execute(
+                "SELECT author_id, COUNT(*) FROM posts "
+                "WHERE created_at >= ? AND created_at < ? AND deleted = 0 GROUP BY author_id",
+                window,
+            ) as cursor:
+                replies_by_author = [{"author_id": row[0], "replies": row[1]} for row in await cursor.fetchall()]
+            async with self._db.execute(
+                f"""SELECT c.kind, c.thread_id, c.created_at,
+                           (SELECT MIN(p.created_at) FROM posts p WHERE {reply}) AS first_reply_at,
+                           (SELECT MIN(p.created_at) FROM posts p WHERE {reply}
+                                AND EXISTS (SELECT 1 FROM endorsements e WHERE e.target_id = p.id
+                                            AND e.voter_id = 'captain' AND e.direction = 'up')) AS first_endorsed_at
+                    FROM (SELECT 'post' AS kind, thread_id, created_at FROM posts
+                          WHERE author_id = 'captain' AND created_at >= ? AND created_at < ?
+                          UNION ALL
+                          SELECT 'thread' AS kind, id AS thread_id, created_at FROM threads
+                          WHERE author_id = 'captain' AND created_at >= ? AND created_at < ?) c
+                    ORDER BY c.created_at LIMIT ?""",
+                (*not_crew, *not_crew, *window, *window, limit),
+            ) as cursor:
+                captain_posts = [
+                    {"kind": row[0], "thread_id": row[1], "created_at": row[2], "first_reply_at": row[3],
+                     "first_endorsed_at": row[4]}
+                    for row in await cursor.fetchall()
+                ]
+        except Exception:
+            logger.debug("AD-1393 S2b: Ward Room conversation counts query failed", exc_info=True)
+            return None
+        return {
+            "posts_by_day": posts_by_day,
+            "threads_by_day": threads_by_day,
+            "replies_by_author": replies_by_author,
+            "captain_posts": captain_posts,
+        }
+
     async def browse_threads(
         self,
         agent_id: str,

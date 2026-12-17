@@ -1163,6 +1163,43 @@ class CognitiveJournal:
             return None
         return {"tokens": tokens, "cycles": cycles, "posts": posts, "held_since": held_since}
 
+    async def get_conversation_counts(self, since: float, until: float, *, limit: int) -> dict[str, Any] | None:
+        """AD-1393 S2b (#1973): what this journal recorded for the window ``[since, until)``, for the crew attention metrics.
+
+        * ``recorded_by_day``: ``cycle_posts`` rows whose ``created_at`` is in the window, by UTC day number
+          (``created_at`` // 86400) and ``kind``. That ``created_at`` is the stamp of the post-created or thread-created
+          event, taken after the Ward Room's commit (``cycle_posts.cycle_post_row``), not the Ward Room's own.
+        * ``dm_cycles``: up to ``limit`` ``cycle_causes`` rows of cause ``priority`` and sub-kind ``dm`` (the class
+          ``cycle_cause.classify_cause`` gives a ``direct_message`` intent) started in the window, oldest first.
+
+        Two SELECT statements on this journal's connection. Returns None without a started journal, and None (logged at
+        DEBUG) when a statement raises an Exception. Times and counts only.
+        """
+        if not self._db:
+            return None
+        try:
+            cursor = await self._db.execute(
+                """SELECT CAST(created_at / 86400 AS INTEGER) AS day, kind, COUNT(*) AS count
+                   FROM cycle_posts
+                   WHERE created_at >= ? AND created_at < ?
+                   GROUP BY day, kind""",
+                (since, until),
+            )
+            recorded_by_day = [dict(row) for row in await cursor.fetchall()]
+            cursor = await self._db.execute(
+                """SELECT started_at, ended_at, intent_created_at
+                   FROM cycle_causes
+                   WHERE cause = 'priority' AND sub_kind = 'dm' AND started_at >= ? AND started_at < ?
+                   ORDER BY started_at
+                   LIMIT ?""",
+                (since, until, limit),
+            )
+            dm_cycles = [dict(row) for row in await cursor.fetchall()]
+        except Exception:
+            logger.debug("AD-1393 S2b: conversation counts query failed", exc_info=True)
+            return None
+        return {"recorded_by_day": recorded_by_day, "dm_cycles": dm_cycles}
+
     async def get_decision_points(
         self,
         agent_id: str | None = None,

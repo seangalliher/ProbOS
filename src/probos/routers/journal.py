@@ -8,7 +8,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 
-from probos.cognitive.crew_attention_metrics import MAX_WINDOW_HOURS, crew_attention_report
+from probos.cognitive.crew_attention_metrics import (
+    MAX_LATENCY_ROWS,
+    MAX_WINDOW_HOURS,
+    NOT_CREW_AUTHORS,
+    conversation_report,
+    crew_attention_report,
+)
 from probos.routers.deps import get_runtime
 
 logger = logging.getLogger(__name__)
@@ -82,3 +88,29 @@ async def journal_crew_attention(
     journal = runtime.cognitive_journal
     counts = await journal.get_crew_attention_counts(since, until) if journal else None
     return {"hours": hours, **crew_attention_report(counts, since=since, until=until)}
+
+
+@router.get("/crew-attention/conversation")
+async def journal_crew_attention_conversation(
+    hours: int = Query(24, ge=1, le=MAX_WINDOW_HOURS),
+    runtime: Any = Depends(get_runtime),
+) -> dict[str, Any]:
+    """AD-1393 S2b (#1973): recording coverage, reply share and latency to the Captain over the last ``hours``.
+
+    Coverage per UTC day (the Ward Room's posts and threads against the journal's ``cycle_posts``, each store counted
+    by its own stamp, so a post made shortly before a UTC midnight can fall on different days in the two; see
+    ``crew_attention_metrics.coverage``), each crew author's share of replies and the top three's, the latency from a
+    post by the author ``captain`` to the first crew reply, and the duration and queue wait of ``direct_message`` cycles
+    (``crew_attention_metrics.conversation_report``). A section is unavailable without its store or when its read
+    raises an Exception.
+    """
+    until = time.time()
+    since = until - hours * 3600.0
+    journal = runtime.cognitive_journal
+    ward_room = runtime.ward_room
+    recorded = await journal.get_conversation_counts(since, until, limit=MAX_LATENCY_ROWS) if journal else None
+    spoken = (
+        await ward_room.get_conversation_counts(since, until, not_crew=NOT_CREW_AUTHORS, limit=MAX_LATENCY_ROWS)
+        if ward_room else None
+    )
+    return {"hours": hours, **conversation_report(spoken, recorded, since=since, until=until)}
