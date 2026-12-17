@@ -84,8 +84,8 @@ const DEFAULT_MODEL = 'Xenova/whisper-tiny.en';
 // waits on it. A slow health answer holds the first init for at most this long.
 const HEALTH_TIMEOUT_MS = 3000;
 // BF-1029 (#1964): while a fallback is resident the read is retried after 2, 4, 8, 16 and 32 s, then every
-// 60 s, until the vessel answers. At most one small GET a minute; no count limit, so the HXI's
-// "checking again until it answers" stays true.
+// 60 s, until the vessel answers. One pending timer and no count limit, so the HXI's "checking again until
+// it answers" stays true. A mic arm also reads, as before; it joins a read already in flight.
 const HEALTH_RETRY_BASE_MS = 2000;
 const HEALTH_RETRY_MAX_MS = 60_000;
 /** BF-1029: the last model the vessel named, kept in this browser; validated like a health answer on read. */

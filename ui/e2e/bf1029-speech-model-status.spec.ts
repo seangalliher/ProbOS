@@ -180,8 +180,6 @@ function fixtures(): Map<string, (request: Request) => unknown> {
     [`GET /api/threads/${THREAD}`, answer(dmThread)],
     [`GET /api/artifacts/thread/${THREAD}?limit=1001`, answer({ thread_id: THREAD, artifacts: [] })],
     ['GET /api/wardroom/dms', answer([])],
-    ['GET /api/threads?include_archived=false&limit=100', answer({ threads: [] })],
-    ['GET /api/threads/summaries', answer({ summaries: {} })],
     ['GET /api/system/extensions', answer({ commercial_loaded: false, providers: [], hooks: [], pre_intent_auth_hooks: [] })],
     ['GET /api/perception/budget', answer({
       session_id: 'fixture', calls_this_session: {}, calls_today: {}, total_session: 0, total_today: 0,
@@ -190,7 +188,6 @@ function fixtures(): Map<string, (request: Request) => unknown> {
     [HEALTH, healthAnswer],
     ['GET /api/lessons/status', answer({ enabled: false, agents: [], timeline_id: null, lesson: null })],
     ['GET /api/config', answer(configSnapshot)],
-    ['GET /api/avatars/tts/status', answer({ enabled: true, backend: 'kokoro', sentence_pipelining_enabled: false })],
   ]);
 }
 

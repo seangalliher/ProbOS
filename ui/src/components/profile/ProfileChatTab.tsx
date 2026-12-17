@@ -561,6 +561,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // BF-1029 (#1964): "ready" is said only after this view saw that model load, and only briefly.
   const [sttReadyModel, setSttReadyModel] = useState<string | null>(null);
   const sttLoadingSeenRef = useRef<string | null>(null);
+  // The 4 s belong to the load, not to the snapshot: the effect reads only the state and the model, so a change
+  // of the fallback mark alone (the vessel confirming the resident model) neither re-runs it nor ends the window.
+  const sttStatusModel = 'model' in sttStatus ? sttStatus.model : null;
   useEffect(() => {
     if (sttStatus.state === 'loading') {
       sttLoadingSeenRef.current = sttStatus.model;
@@ -576,7 +579,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     setSttReadyModel(sttStatus.model);
     const timer = setTimeout(() => setSttReadyModel(null), STT_READY_NOTICE_MS);
     return () => clearTimeout(timer);
-  }, [sttStatus]);
+  }, [sttStatus.state, sttStatusModel]);
   const sttNoticeLine = sttNotice(sttStatus, sttReadyModel);
   // BF-1022 (#1955): the speech microphone's state; a failed open or a missing chosen device is said here.
   const micStatus = useSyncExternalStore(subscribeSpeechMicStatus, getSpeechMicStatus);

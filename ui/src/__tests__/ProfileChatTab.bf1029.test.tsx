@@ -387,4 +387,32 @@ describe('BF-1029 the composer says which speech model is loading', () => {
     expect(getRegion().textContent, 'with the microphone open the notice is back').toBe(LOADING_TEXT);
     expect(corner.querySelectorAll('[role="status"]')).toHaveLength(1);
   });
+
+  // P11 (§4): the vessel confirming the model inside the ready window says ready for the rest of the window.
+  // Premises: this view saw the load, the remembered-fallback sentence shows first, and the fake clock moves by what is asked.
+  it('confirming_the_fallback_inside_the_ready_window_says_ready_for_the_rest_of_it', async () => {
+    const micButton = await renderTab();
+    const corner = micButton.parentElement as HTMLElement;
+    vi.useFakeTimers();
+
+    setSttStatus({ state: 'loading', model: SMALL, fraction: null, fallback: 'remembered' });
+    expect(screen.getByTestId('bf301-progress'), 'this view saw the load').toBeTruthy();
+    expect(getRegion().textContent).toBe(REMEMBERED_FALLBACK_TEXT);
+
+    setSttStatus({ state: 'ready', model: SMALL, fallback: 'remembered' });
+    expect(getRegion().textContent, 'the fallback sentence takes the place of ready').toBe(REMEMBERED_FALLBACK_TEXT);
+
+    advance(1000);
+    setSttStatus({ state: 'ready', model: SMALL });
+    expect(getRegion().textContent, 'the vessel confirmed the model inside the window').toBe('Speech model Xenova/whisper-small.en is ready.');
+    expect(corner.querySelectorAll('[role="status"]')).toHaveLength(1);
+
+    advance(2999);
+    expect(getRegion().textContent, '3999 ms after the first ready').toBe('Speech model Xenova/whisper-small.en is ready.');
+
+    advance(1);
+    expect(queryRegion(), '4000 ms after the first ready: the confirmation did not renew the window').toBeNull();
+    expect(corner.querySelectorAll('[role="status"]')).toHaveLength(0);
+    expect(getTransformersSttStatus(), 'the model is still ready: only the notice ended').toEqual({ state: 'ready', model: SMALL });
+  });
 });
