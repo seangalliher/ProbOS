@@ -1163,10 +1163,11 @@ def test_json_report_carries_the_categories_block(tmp_path: Path) -> None:
     # AD-1378 S0 (M3) took it from 90 to 92: the music host's client and its worker state
     # (`MusicHostClient`, `_Worker`) are two new frozen debt rows, owner AD-1378.
     # AD-1378 S1 H4 took it from 92 to 93: EventType re-crossed 500 lines.
+    # AD-1433 (#1991) took it from 93 to 92: EventType's members moved into per-domain declaration classes.
     assert categories["srp-size"] == {
         "mode": "gating",
-        "current": 93,
-        "baseline": 93,
+        "current": 92,
+        "baseline": 92,
     }
     assert categories["layer-import"]["current"] == 0
     assert categories["private-access"]["mode"] == "report-only"
