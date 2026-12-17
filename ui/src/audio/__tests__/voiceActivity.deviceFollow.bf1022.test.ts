@@ -310,6 +310,29 @@ function holdNextSession(): { loading: () => boolean; release: () => void } {
   };
 }
 
+/** A guard that arms every stream; ``holdNextCheck`` makes only the next check wait until the returned function is called. */
+function holdableGuard(): SpeechMicGuard & {
+  check: Mock<(stream: MediaStream) => Promise<boolean>>;
+  released: Mock<() => void>;
+  holdNextCheck: () => () => void;
+} {
+  const next: { gate: Promise<void> | null } = { gate: null };
+  return {
+    check: vi.fn(async (_stream: MediaStream) => {
+      const gate = next.gate;
+      next.gate = null;
+      if (gate !== null) await gate;
+      return true;
+    }),
+    released: vi.fn<() => void>(),
+    holdNextCheck: () => {
+      let release: () => void = () => undefined;
+      next.gate = new Promise<void>((resolve) => { release = resolve; });
+      return release;
+    },
+  };
+}
+
 describe('BF-1022: the speech stream follows a device change', () => {
   // D1 (section 4): a devicechange with a changed input list reopens on the default with the first open's constraints.
   it('a_devicechange_that_changes_the_input_list_reopens_on_the_default_with_the_same_constraints', async () => {
@@ -994,5 +1017,302 @@ describe('BF-1022: the speech stream follows a device change', () => {
     expect(probe.ends, 'the utterance in flight was closed as captured, once').toBe(1);
     expect(log, 'the utterance was closed before the old stream was released').toEqual(['gum1', 'start', 'end', 'stop1', 'gum2']);
     expect(md.getUserMedia, 'no third open').toHaveBeenCalledTimes(2);
+  });
+
+  // D27 (section 4): the saved device returns while the reopen that fell back to the default is held at the guard; it is reopened on it.
+  it('a_saved_device_returning_while_its_fallback_reopen_is_held_reopens_on_it', async () => {
+    const guard = holdableGuard();
+    md.devices.push(input('id-b', 'Headset B'));
+    saveSpeechMicChoice({ deviceId: 'id-b', label: 'Headset B' });
+    await begin({ guard });
+    expect(md.getUserMedia.mock.calls[0][0], 'the saved device is open').toEqual({ audio: { ...AEC, deviceId: { exact: 'id-b' } } });
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
+    expect(guard.check, 'the guard ran on the first stream').toHaveBeenCalledTimes(1);
+
+    // The saved device goes away and its track ends: the reopen falls back to the default and waits at the guard.
+    const release = guard.holdNextCheck();
+    md.devices = md.devices.filter((d) => d.deviceId !== 'id-b');
+    md.tracks[0].end();
+    expect(md.tracks[0].endedSeen, 'the ended event reached a listener').toBe(1);
+    deviceChange();
+    await advance(DEBOUNCE_MS);
+    expect(md.getUserMedia, 'the exact id failed and the default was opened').toHaveBeenCalledTimes(3);
+    expect(md.getUserMedia.mock.calls[1][0]).toEqual({ audio: { ...AEC, deviceId: { exact: 'id-b' } } });
+    expect(md.getUserMedia.mock.calls[2][0], 'the fallback asks for the default').toEqual({ audio: AEC });
+    expect(guard.check, 'the held check began').toHaveBeenCalledTimes(2);
+    expect(getSpeechMicStatus(), 'the reopen is held at the guard').toEqual({ state: 'opening' });
+    expect(_peekState(), 'no loop is armed while the guard holds').toBeNull();
+
+    // The saved device returns while the reopen is held.
+    md.devices.push(input('id-b', 'Headset B'));
+    const readsHeld = md.enumerateDevices.mock.calls.length;
+    deviceChange();
+    await advance(DEBOUNCE_MS);
+    expect(md.enumerateDevices.mock.calls.length, 'the look met the pending startup and read nothing').toBe(readsHeld);
+    expect(md.getUserMedia, 'the reopen is still held').toHaveBeenCalledTimes(3);
+    expect(getSpeechMicStatus()).toEqual({ state: 'opening' });
+
+    release();
+    await settle();
+    expect(md.getUserMedia).toHaveBeenCalledTimes(3);
+    expect(_peekState()?.stream, 'the held reopen is armed on the fallback stream').toBe(md.streams[1]);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone A', missingChoice: 'Headset B' });
+
+    await advance(DEBOUNCE_MS);
+
+    expect(md.getUserMedia, 'the saved device that returned is reopened').toHaveBeenCalledTimes(4);
+    expect(md.getUserMedia.mock.calls[3][0]).toEqual({ audio: { ...AEC, deviceId: { exact: 'id-b' } } });
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
+    expect(md.tracks[1].stop, 'the fallback stream was released').toHaveBeenCalledTimes(1);
+  });
+
+  // D28 (section 4): a startup the Captain's reopen superseded ends after it; it neither clears nor sets the baseline of the input list.
+  it('a_stale_startup_neither_clears_nor_sets_the_baseline', async () => {
+    const read = md.holdNextListRead();
+    await begin();
+    expect(read.held(), 'the first open started a read of the input list, and it is held').toBe(true);
+
+    const finishOpen = md.holdNextOpen();
+    expect(requestSpeechMicReopen(), 'a loop is wanted').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the Captain\'s open is under way').toHaveBeenCalledTimes(2);
+    expect(_peekState(), 'its startup is not over').toBeNull();
+
+    expect(requestSpeechMicReopen(), 'a loop is wanted').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the second Captain\'s open ran').toHaveBeenCalledTimes(3);
+    expect(_peekState()?.stream, 'the second Captain\'s stream is the open one').toBe(md.streams[2]);
+
+    plugIn('id-b', 'Headset B');
+    expect(md.devicechangeSeen, 'the browser fired no devicechange').toBe(0);
+    finishOpen();
+    await settle();
+    expect(md.tracks[1].stop, 'the superseded open released its stream').toHaveBeenCalledTimes(1);
+    expect(_peekState()?.stream, 'the second Captain\'s stream is still the open one').toBe(md.streams[2]);
+    read.release();
+    await settle();
+
+    focusWindow();
+    await advance(DEBOUNCE_MS);
+
+    expect(md.getUserMedia, 'the changed input list is answered').toHaveBeenCalledTimes(4);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
+  });
+
+  // D29 (section 4): a devicechange lands while the baseline read is in flight; the baseline stays unknown.
+  it('a_notification_during_the_baseline_read_leaves_the_baseline_unknown', async () => {
+    await begin();
+    const read = md.holdNextListRead();
+    const readsBefore = md.enumerateDevices.mock.calls.length;
+    expect(requestSpeechMicReopen(), 'a loop is wanted').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the Captain\'s open ran').toHaveBeenCalledTimes(2);
+    expect(_peekState()?.stream, 'its startup is over: its stream is the open one').toBe(md.streams[1]);
+    expect(md.enumerateDevices.mock.calls.length - readsBefore, 'its open started a read of the input list').toBe(1);
+    expect(read.held(), 'that read is held').toBe(true);
+
+    plugIn('id-b', 'Headset B');
+    deviceChange();
+    read.release();
+    await settle();
+    await advance(DEBOUNCE_MS);
+
+    expect(md.getUserMedia, 'the list that changed during the read is answered').toHaveBeenCalledTimes(3);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
+  });
+
+  // D30 (section 4): the new track ends while its startup is still opening; the dead stream is reopened once the startup is over.
+  it('a_track_that_ends_during_the_startup_reopens', async () => {
+    await begin();
+    const finishOpen = md.holdNextOpen();
+    expect(requestSpeechMicReopen(), 'a loop is wanted').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the Captain\'s open is under way').toHaveBeenCalledTimes(2);
+    expect(md.tracks, 'its track exists').toHaveLength(2);
+    expect(_peekState(), 'its startup is not over').toBeNull();
+
+    md.tracks[1].end();
+    expect(md.tracks[1].endedSeen, 'the track ended').toBe(1);
+    expect(md.devicechangeSeen, 'no devicechange was involved').toBe(0);
+    finishOpen();
+    await settle();
+    expect(_peekState()?.stream, 'the startup ended on the dead stream').toBe(md.streams[1]);
+    expect(md.tracks[1].readyState).toBe('ended');
+    expect(md.getUserMedia).toHaveBeenCalledTimes(2);
+
+    await advance(DEBOUNCE_MS);
+
+    expect(md.getUserMedia, 'the dead stream is reopened').toHaveBeenCalledTimes(3);
+    expect(md.tracks[2].readyState, 'the new track is live').toBe('live');
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone A', missingChoice: null });
+  });
+
+  // D31 (section 4): the saved device is unplugged and plugged back while the read after the Captain's reopen is held; the loop follows it back.
+  it('a_flip_back_while_the_baseline_read_is_held_is_followed', async () => {
+    md.devices.push(input('id-b', 'Headset B'));
+    saveSpeechMicChoice({ deviceId: 'id-b', label: 'Headset B' });
+    await begin();
+    expect(getSpeechMicStatus(), 'the saved device is open').toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
+    const read = md.holdNextListRead();
+
+    md.devices = md.devices.filter((d) => d.deviceId !== 'id-b');
+    md.tracks[0].end();
+    expect(md.tracks[0].endedSeen, 'the ended event reached a listener').toBe(1);
+    deviceChange();
+    expect(requestSpeechMicReopen(), 'the Captain reopens at once, before the debounce').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the exact id failed and the default was opened').toHaveBeenCalledTimes(3);
+    expect(getSpeechMicStatus(), 'the fallback is open, B is missing').toEqual({ state: 'open', label: 'Microphone A', missingChoice: 'Headset B' });
+    expect(read.held(), 'the read of the input list after the open is held').toBe(true);
+
+    md.devices.push(input('id-b', 'Headset B'));
+    deviceChange();
+    read.release();
+    await settle();
+    await advance(DEBOUNCE_MS);
+    await advance(DEBOUNCE_MS);
+
+    expect(getSpeechMicStatus(), 'B is back and the loop follows it').toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
+    expect(md.getUserMedia, 'the saved device is reopened').toHaveBeenCalledTimes(4);
+  });
+
+  // D32 (section 4): as D31, but the held read answers the list as it was when the read began.
+  it('a_flip_back_answered_by_a_read_as_of_its_call_is_followed', async () => {
+    md.devices.push(input('id-b', 'Headset B'));
+    saveSpeechMicChoice({ deviceId: 'id-b', label: 'Headset B' });
+    await begin();
+    expect(getSpeechMicStatus(), 'the saved device is open').toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
+    const held: { answer: ((devices: FakeDevice[]) => void) | null; snapshot: FakeDevice[] } = { answer: null, snapshot: [] };
+    md.enumerateDevices.mockImplementationOnce(() => {
+      held.snapshot = md.devices.map((d) => ({ ...d }));
+      return new Promise<FakeDevice[]>((resolve) => { held.answer = resolve; });
+    });
+
+    md.devices = md.devices.filter((d) => d.deviceId !== 'id-b');
+    md.tracks[0].end();
+    expect(md.tracks[0].endedSeen, 'the ended event reached a listener').toBe(1);
+    deviceChange();
+    expect(requestSpeechMicReopen(), 'the Captain reopens at once, before the debounce').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the exact id failed and the default was opened').toHaveBeenCalledTimes(3);
+    expect(getSpeechMicStatus(), 'the fallback is open, B is missing').toEqual({ state: 'open', label: 'Microphone A', missingChoice: 'Headset B' });
+    expect(held.answer, 'the read of the input list after the open is held').not.toBeNull();
+    expect(held.snapshot.map((d) => d.deviceId), 'it took the list while B was away').toEqual(['id-a']);
+
+    md.devices.push(input('id-b', 'Headset B'));
+    deviceChange();
+    held.answer?.(held.snapshot);
+    await settle();
+    await advance(DEBOUNCE_MS);
+    await advance(DEBOUNCE_MS);
+
+    expect(getSpeechMicStatus(), 'B is back and the loop follows it').toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
+    expect(md.getUserMedia, 'the saved device is reopened').toHaveBeenCalledTimes(4);
+  });
+
+  // D33 (section 4): the saved device is unplugged while a reopen waits for the speech detector; the open answers that list, and the device's return is followed.
+  it('an_unplug_during_the_detector_load_is_part_of_the_open_and_its_return_is_followed', async () => {
+    md.devices.push(input('id-b', 'Headset B'));
+    saveSpeechMicChoice({ deviceId: 'id-b', label: 'Headset B' });
+    await begin();
+    const load = holdNextSession();
+    md.tracks[0].end();
+    expect(md.tracks[0].endedSeen, 'the ended event reached a listener').toBe(1);
+    await advance(DEBOUNCE_MS);
+    expect(load.loading(), 'the reopen waits for the speech detector').toBe(true);
+
+    md.devices = md.devices.filter((d) => d.deviceId !== 'id-b');
+    deviceChange();
+    load.release();
+    await settle();
+    expect(md.getUserMedia, 'the exact id failed and the default was opened').toHaveBeenCalledTimes(3);
+    expect(getSpeechMicStatus(), 'the fallback is open, B is missing').toEqual({ state: 'open', label: 'Microphone A', missingChoice: 'Headset B' });
+
+    const readsBefore = md.enumerateDevices.mock.calls.length;
+    await advance(DEBOUNCE_MS);
+    expect(md.enumerateDevices.mock.calls.length, 'the input list was read after the unplug').toBeGreaterThan(readsBefore);
+    expect(md.getUserMedia, 'the unplug the open already answered reopens nothing').toHaveBeenCalledTimes(3);
+
+    md.devices.push(input('id-b', 'Headset B'));
+    deviceChange();
+    await advance(DEBOUNCE_MS);
+    await advance(DEBOUNCE_MS);
+
+    expect(getSpeechMicStatus(), 'B is back and the loop follows it').toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
+    expect(md.getUserMedia, 'the saved device is reopened').toHaveBeenCalledTimes(4);
+  });
+
+  // D34 (section 4): the input list changes while the open is held, after its call chose a device; the open did not answer that change, and the look follows it.
+  it('a_list_change_while_the_open_is_held_is_answered', async () => {
+    await begin();
+    const go = md.holdNextOpen();
+    expect(requestSpeechMicReopen(), 'a loop is wanted').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the Captain\'s open is under way').toHaveBeenCalledTimes(2);
+    expect(_peekState(), 'its startup is not over').toBeNull();
+
+    plugIn('id-b', 'Headset B');
+    deviceChange();
+    go();
+    await settle();
+    expect(getSpeechMicStatus(), 'the open kept the device its call chose').toEqual({ state: 'open', label: 'Microphone A', missingChoice: null });
+
+    await advance(DEBOUNCE_MS);
+
+    expect(md.getUserMedia, 'the change that came after the call is answered').toHaveBeenCalledTimes(3);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Headset B', missingChoice: null });
+  });
+
+  // D35 (section 4): a reopen that fails still reads the input list at its open; a device plugged in after that is a change from it.
+  it('a_failed_reopens_list_is_the_baseline', async () => {
+    await begin();
+    md.devices = [];
+    md.tracks[0].end();
+    expect(md.tracks[0].endedSeen, 'the ended event reached a listener').toBe(1);
+    deviceChange();
+    expect(requestSpeechMicReopen(), 'a loop is wanted').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the Captain\'s open was tried').toHaveBeenCalledTimes(2);
+    expect(getSpeechMicStatus(), 'no microphone is connected').toEqual({ state: 'failed', kind: 'no_device', detail: 'NotFoundError', stopped: false });
+
+    plugIn('id-a', 'Microphone A');
+    deviceChange();
+    await advance(DEBOUNCE_MS);
+
+    expect(md.getUserMedia, 'the microphone that came back is opened').toHaveBeenCalledTimes(3);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone A', missingChoice: null });
+  });
+
+  // D36 (section 4): the OS default changes with no event, a reopen answers that list, and the default flips back; the loop follows it back.
+  it('a_silent_default_change_answered_by_a_startup_then_flipped_back_is_followed', async () => {
+    // Chrome lists the system default as a pseudo entry that carries the default's name; the fake has none of its own.
+    md.enumerateDevices.mockImplementation(async () => {
+      const def = md.devices.find((d) => d.deviceId === md.defaultId);
+      const entries = md.devices.map((d) => ({ ...d }));
+      return def === undefined ? entries : [{ ...def, deviceId: 'default', label: `Default - ${def.label}` }, ...entries];
+    });
+    const guard = holdableGuard();
+    md.devices.push(input('id-d', 'Webcam D'));
+    await begin({ guard });
+    expect(getSpeechMicStatus(), 'the default microphone is open').toEqual({ state: 'open', label: 'Microphone A', missingChoice: null });
+
+    md.defaultId = 'id-d';
+    expect(md.devicechangeSeen, 'the OS default changed without an event').toBe(0);
+    const release = guard.holdNextCheck();
+    expect(requestSpeechMicReopen(), 'a loop is wanted').toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the Captain\'s open ran on the new default').toHaveBeenCalledTimes(2);
+    expect(getSpeechMicStatus(), 'the open is held at the guard').toEqual({ state: 'opening' });
+
+    md.defaultId = 'id-a';
+    deviceChange();
+    release();
+    await settle();
+    expect(getSpeechMicStatus(), 'the open kept the default it found').toEqual({ state: 'open', label: 'Webcam D', missingChoice: null });
+
+    await advance(DEBOUNCE_MS);
+
+    expect(md.getUserMedia, 'the default that flipped back is followed').toHaveBeenCalledTimes(3);
+    expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone A', missingChoice: null });
   });
 });

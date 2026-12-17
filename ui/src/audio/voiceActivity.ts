@@ -308,7 +308,6 @@ function _beginStartup(opts: VadOptions, reopen = false): Promise<boolean> {
   const generation = ++_generation;
   const startup: Promise<boolean> = _startup(opts, generation, reopen).finally(() => {
     if (_pending === startup) _pending = null;
-    void _recordFingerprint();
   });
   _pending = startup;
   return startup;
@@ -338,6 +337,7 @@ interface Follow {
   timer: ReturnType<typeof setTimeout> | null;
   trackEnded: boolean;
   sawDeviceChange: boolean;
+  notices: number; // A2 (I3): every notification and look-again request, counted
   reopenDue: boolean;
   deferredSince: number | null;
   attempts: number[];
@@ -364,7 +364,7 @@ function _ensureFollow(opts: VadOptions): void {
   if (win && typeof win.addEventListener === 'function') win.addEventListener('focus', onFocus);
   if (doc && typeof doc.addEventListener === 'function') doc.addEventListener('visibilitychange', onVisibility);
   _follow = {
-    opts, timer: null, trackEnded: false, sawDeviceChange: false, reopenDue: false, deferredSince: null,
+    opts, timer: null, trackEnded: false, sawDeviceChange: false, notices: 0, reopenDue: false, deferredSince: null,
     attempts: [], stopped: false, fingerprint: null, lastFailure: null, missingChoiceId: null,
     detach: () => {
       if (md && typeof md.removeEventListener === 'function') md.removeEventListener('devicechange', onDeviceChange);
@@ -387,6 +387,7 @@ function _endFollow(): void {
 function _scheduleReopen(reason: 'devicechange' | 'focus' | 'ended'): void {
   const follow = _follow;
   if (!follow) return;
+  follow.notices += 1; // A2 (I3): a startup running now did not answer it
   if (reason === 'ended') follow.trackEnded = true;
   if (reason === 'devicechange') follow.sawDeviceChange = true;
   // A reopen is already due and its deferral poll keeps the 8 s limit: a new debounce would restart the
@@ -402,11 +403,17 @@ function _setFollowTimer(follow: Follow, ms: number, run: () => void): void {
   follow.timer = setTimeout(() => { follow.timer = null; run(); }, ms);
 }
 
-async function _recordFingerprint(): Promise<void> {
+/** A3 (I3): the baseline is the input list as of the open. ``_startup`` starts this read when its getUserMedia attempt
+ *  settles (the exact-id call, or the fallback after it; opened or failed). From then until the answer the baseline is
+ *  unknown, so a look in between trusts the notification flags. The answer becomes the baseline only if the startup
+ *  is still the current one and no notification or look-again request arrived from its first getUserMedia call to the
+ *  answer; otherwise the baseline stays unknown (or what a look has written since). A stale startup touches nothing. */
+async function _recordFingerprint(generation: number, notices: number): Promise<void> {
   const follow = _follow;
-  if (!follow) return;
+  if (!follow || _generation !== generation) return;
+  follow.fingerprint = null; // A3 (I3): the old stream's list no longer describes this one
   const fingerprint = await audioInputFingerprint();
-  if (_follow === follow && fingerprint !== null) follow.fingerprint = fingerprint;
+  if (_follow === follow && _generation === generation && follow.notices === notices && fingerprint !== null) follow.fingerprint = fingerprint;
 }
 
 function _trackEnded(): boolean {
@@ -438,8 +445,8 @@ async function _considerReopen(follow: Follow): Promise<void> {
   if (_follow !== follow) return;
   if (_pending !== null || _generation !== generation) {
     // A1 (I2): a startup began during the read, pending or already finished (the Captain's reopen, or a
-    // start). It opened the current device, so this look's reasons are answered: look again after it, as
-    // before the read.
+    // start). It supersedes this look's reasons, which were gathered for the old stream: look again once it
+    // has settled, as before the read.
     _scheduleReopen('focus');
     return;
   }
@@ -591,6 +598,7 @@ async function _startup(opts: VadOptions, generation: number, reopen: boolean): 
   // BF-1022: the Captain's per-browser choice, by exact id; a missing one falls back to the default and says so.
   const choice = loadSpeechMicChoice();
   let missingChoice: string | null = null;
+  const noticesAtOpen = _follow?.notices ?? 0; // A3 (I3): a notification from here on may postdate the open
   try {
     const md = (globalThis as any).navigator?.mediaDevices;
     if (!md || typeof md.getUserMedia !== 'function') {
@@ -612,6 +620,8 @@ async function _startup(opts: VadOptions, generation: number, reopen: boolean): 
       } else {
         throw error;
       }
+    } finally {
+      void _recordFingerprint(generation, noticesAtOpen); // A3 (I3): the list as of the open, opened or failed
     }
   } catch (error) {
     session.destroy();
@@ -703,6 +713,7 @@ async function _startup(opts: VadOptions, generation: number, reopen: boolean): 
     const onEnded = (): void => { if (_state?.stream === opened) _scheduleReopen('ended'); };
     track.addEventListener('ended', onEnded);
     untrack = () => track.removeEventListener('ended', onEnded);
+    if (track.readyState === 'ended') _scheduleReopen('ended'); // A2 (I3): it ended before its listener existed
   }
   _state = {
     stream,
