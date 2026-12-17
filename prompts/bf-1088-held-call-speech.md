@@ -4,6 +4,7 @@
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (M1 hard stop: the harness's reply signal before the first turn; §2, §4, §5, §6, §8, §9, §11, §15, §16)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (review round 1: F1 a rejected submit stranded held speech, F2 the latency statements; §2, §3.1 E2 E4 E8, §3.4 E13, §4, §5, §6, §8, §9, §10, §11, §12, §13, §15, §16)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (review round 2: R2-1 a throwing observer stranded held speech, R2-2 the quiet clock's timer start and refresh; §2, §3.5 E14 to E18, §4, §5, §6, §8, §9, §10, §11, §12, §15, §16)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (review round 3: R3-1 the period of an unbuilt retry, R3-2 the timing domain; §2, §3.6 E19 and W3, §10, §11, §12, §13, §15, §16)
 **Status:** ready to build on `origin/main` `efbc202d3` (tree `0d80c17a`). **Dependencies (merged):** BF-1025 slice 1 (`replyActive`, `REPLY_HOLD_MAX_MS`), BF-1027, BF-1029 slice 1. **Tests:** §4, Counts. **Numbers:** BF-1088 is the issue's own number; no new AD or BF. **#2183 closes** with this change. **Refs #1959** (slice 2 inherits §2's rule).
 
 **License posture.** No new dependency and no copied code.
@@ -59,11 +60,12 @@ Verify all changes comply with the Engineering Principles in `.github/copilot-in
   - the quiet clock is set to now;
   - `onHeldTranscript(text)` is called.
 - **When held text is sent.**
-  - The release timer looks every `REPLY_POLL_MS` (1 s), counted from its last start or refresh. The quiet clock restarts at each look that finds the turn pending, at each hold, and at each start or refresh of the release timer: entering `silence_pending` (after a submit completes, or at a hold from another state) and an echo drop's refresh. The held text goes at the first look that finds the turn over and at least W after the quiet clock last restarted, which is at least W and less than W + 1 s after that restart, whatever the options. W = `min(HELD_TURN_QUIET_MS, release time)`, and `HELD_TURN_QUIET_MS` = 4 s.
+  - The release timer looks every `REPLY_POLL_MS` (1 s), counted from its last start or refresh. The quiet clock restarts at each look that finds the turn pending, at each hold, and at each start or refresh of the release timer: entering `silence_pending` (after a submit completes, or at a hold from another state) and an echo drop's refresh. The held text goes at the first look that finds the turn over and at least W after the quiet clock last restarted, which is at least W and less than W + 1 s after that restart, in the timing domain below. W = `min(HELD_TURN_QUIET_MS, release time)`, and `HELD_TURN_QUIET_MS` = 4 s.
   - At the default release time (any release time of 4 s or more) held speech goes 3 to 5 s after the turn ends, and with a release time r under 4 s at least r - 1 s and less than r + 1 s after it, provided nothing restarts the quiet clock after the turn ends. In the call arm, within the bound, only more held speech can: each utterance held after the turn ends restarts the clock, and the speech then goes at least W and less than W + 1 s after the last of them. There an echo drop needs the turn pending (`canListen` false implies `replyActive` true, `ProfileChatTab.tsx:2312`, `:2314`) and the submit completes at once, so neither comes after the turn ends. With other options an echo drop after the turn ends, or an earlier submit that completes after it, restarts the clock in the same way (review round 2, R2-2); past the bound, see below.
-  - The send check comes before the release check, so the mic is never released with speech held.
+  - The send check comes before the release check, so with a release time above 0 a look never releases the mic while speech is held.
+- **The timing domain (review round 3, R3-2).** The controller takes the release time r (`silenceTimeoutMs`) unchecked, 30 s when it is absent (`conversationController.ts:562`); the call arm passes a whole number of milliseconds from 1000 to 300000, 30000 when the setting is absent or out of range (`ProfileChatTab.tsx:146-148`, `:2316`). Every statement of this contract, `PROGRESS.md` and `DECISIONS.md` about when held text is sent, or about the order of that send and the release, is made for r above 0, which the call arm always passes; the dated records (the Build notes and section 16) are excepted. The bound "at least W after the quiet clock last restarted" is the controller's own check of `Date.now()` (`conversationController.ts:588`); every other bound also assumes timers that fire on schedule, as the tests' fake clock does. Outside this domain nothing is claimed. For example, at r = 0 the first look, 1 s after the timer starts, comes W + 1 s after a hold that started the timer, and at r of 0 or less a look that finds the turn pending within the bound releases the mic and drops held text (injected options only; §10).
 - **How it is sent.** Through the same submit path as a fresh utterance, without the echo gate again (it passed that gate when it was heard). `onHeldTranscript(null)` is called first.
-- **When a submit fails.** If an earlier submit rejects while speech is held, the controller stays in `silence_pending` and the looks send the held text (E13, H13; review round 1, F1). With nothing held, a rejected submit returns to `listening` as before (H14). A held send that rejects is lost, as any rejected submit is: restoring it would retry every W, and since each retry restarts the quiet clock the mic would never be released. The call arm's submit never rejects today (`ProfileChatTab.tsx:2321-2324`).
+- **When a submit fails.** If an earlier submit rejects while speech is held, the controller stays in `silence_pending` and the looks send the held text (E13, H13; review round 1, F1). With nothing held, a rejected submit returns to `listening` as before (H14). A held send that rejects is lost, as any rejected submit is. Restoring it is not built: it would need a retry policy with its own bound, so that a submit that keeps failing cannot keep the mic from being released (review round 3, R3-1). The call arm's submit never rejects today (`ProfileChatTab.tsx:2321-2324`).
 - **When an observer throws (review round 2, R2-1).** `onStateChange` (E14) and `onTranscript` (E15) are Tier-2 observers, as the state listeners and `onHeldTranscript` already were: a throw is caught, and the transition or the turn completes; the ownership checks after each observer stay. Before, a throwing `onStateChange` left the state changed with the rest undone (after a submit, `silence_pending` with no looks, so a later hold skipped the entry and its text waited for the arm's end), and a throwing `onTranscript`, which runs after the timer is cancelled, did the same from `silence_pending` and lost the utterance. This holds for every arm; no production observer throws (candidate `ProfileChatTab.tsx:2327-2330`, `:2375-2377`, `:2514-2520`), so behaviour is unchanged there (H15, H16). So every hold leaves the looks running, which E13 relies on.
 - **When the arm ends.** Disarm, a newer arm, pre-emption or reset drops held text (teardown). `onHeldTranscript` is not called then.
 - **Past the bound.** After `REPLY_HOLD_MAX_MS` the signal is no longer trusted, so held text goes at the first look at least W after the quiet clock last restarted: the last look that trusted the signal, the last hold, or the last start or refresh of the release timer (H4: 179 s and 181 s, sent at 185 s). In the call arm a signal stuck on speech also makes every utterance an echo drop, and each refresh restarts the clock. If the send path is still busy then, the stuck-signal case the bound exists for, it drops the text as it does today.
@@ -494,6 +496,36 @@ REPLACE
     if (!active && _heldTranscript !== null && now - _idleSince >= Math.min(HELD_TURN_QUIET_MS, timeoutMs)) {
 ```
 
+### 3.6 Review round 3 (2026-12-17)
+
+E19 and W3 apply after E18; their SEARCH text is the candidate's (`9f8b41693`). Both change one comment line and keep the line count. E19 supersedes the last sentence of E4's comment text. No §6 row's `old` contains either line, so every row's `old` still occurs exactly once and no row is rerun.
+
+**E19.** SEARCH
+```ts
+ *  aims at about 1.5 s to first audio), and a turn sent in that gap would cut the crew's spoken replies
+ *  short. Never longer than the release time, so held speech goes before the mic is released. */
+export const HELD_TURN_QUIET_MS = 4_000;
+```
+REPLACE
+```ts
+ *  aims at about 1.5 s to first audio), and a turn sent in that gap would cut the crew's spoken replies
+ *  short. Capped at the release time: with a release time above 0, held speech goes before the release. */
+export const HELD_TURN_QUIET_MS = 4_000;
+```
+
+**W3** (File 1). SEARCH
+```ts
+  // H11 (section 4): with a release time under 4 s, held text goes before the release.
+  it('with_a_release_time_under_4_s_held_text_goes_before_the_release', async () => {
+    armCall({ replyActive: pending45, silenceTimeoutMs: 1000, onHeldTranscript: onHeld });
+```
+REPLACE
+```ts
+  // H11 (section 4): with a release time of 1 s, under 4 s, held text goes before the release.
+  it('with_a_release_time_under_4_s_held_text_goes_before_the_release', async () => {
+    armCall({ replyActive: pending45, silenceTimeoutMs: 1000, onHeldTranscript: onHeld });
+```
+
 ## 4. Tests
 
 **Counts (stated once; other sections refer here):**
@@ -740,7 +772,8 @@ Run from `ui/`.
 
 **Considered, deferred:**
 - A cancel button on the held line.
-- Restoring held text whose send is rejected: it would retry every W and never let the mic release (§2, When a submit fails).
+- Restoring held text whose send is rejected: it would need its own bounded retry policy (§2, When a submit fails; review round 3, R3-1).
+- Checking `silenceTimeoutMs` in the controller: only injected options fall outside the timing domain, and the call arm checks its own (§2, The timing domain; review round 3, R3-2).
 - A throwing `historyProvider` rejects `_onTranscript` before its submit, loses that utterance and leaves the state `transcribing` with no timer: today's behaviour for every utterance, held or not (injected only; the call arm's `historyProvider` reads the store). It cannot strand held speech: a later hold enters `silence_pending` from `transcribing` and starts the looks. `onTranscript` is now caught (E15).
 - The two `'inactive'` notifications (`_notifyInactive`, the pre-emption microtask) still call `onStateChange` without a catch, as at the base. Teardown has already dropped held text and stopped the timer, so a throw there cannot strand speech.
 - The non-call conversation arm posting a second utterance concurrently (`conversationController.ts:433-438`). Both turns are delivered, so it is not a drop.
@@ -750,11 +783,11 @@ Run from `ui/`.
 > **Change.** BF-1088 (#2183), UI only. In a call, speech that arrives while the agent's turn is pending was dropped by `sendText`'s busy guard. The conversation controller now holds it and joins later utterances to it. `ProfileChatTab` shows `Held until the reply ends, then sent: "<text>"`. The controller sends the text as the Captain's next turn at the first release-timer look that finds the turn over and at least min(4 s, release time) since the quiet clock last restarted (a look that found the turn pending, a hold, or a start or refresh of the release timer). When the arm ends, the held text is dropped. An `onStateChange` or `onTranscript` observer that throws is caught (review round 2). Contract: `prompts/bf-1088-held-call-speech.md`.
 >
 > **Properties.**
-> 1. Production lines change only in `conversationController.ts` and `ProfileChatTab.tsx` (E1 to E18).
+> 1. Production lines change only in `conversationController.ts` and `ProfileChatTab.tsx` (E1 to E19).
 > 2. With no `submitTranscript`, or no `replyActive` and nothing held, every transcript takes today's path.
 > 3. The echo gate runs before the hold, so an echo is never held. Held speech is not gated again when sent.
 > 4. Held speech is sent once, in order, as one turn. It is never sent while the signal says pending within the bound.
-> 5. The send check comes before the release check, so the mic is never released with speech held, whatever the release time.
+> 5. The send check comes before the release check, so with a release time above 0 a look never releases the mic while speech is held (§2, The timing domain).
 > 6. Every arm end goes through teardown, which drops held text without calling back. The chat clears the line on `'inactive'` and in cleanup.
 > 7. Inside the tick, `_turnPending` equals the replaced expression, so BF-1025's release timing is unchanged.
 > 8. A throwing `onHeldTranscript` cannot lose or block the turn.
@@ -787,13 +820,13 @@ Run from `ui/`.
    - Cause (§1);
    - Change (§2; rebuild `ui/dist`, no restart);
    - Tests: "§4's counts; the mutation campaign of record";
-   - The Captain sees: `Held until the reply ends, then sent: "..."` above the composer, then his words go 3 to 5 s after the reply ends (at the default release time), provided he says nothing more after it ends; anything more he says then joins the held words and restarts the wait, and they go 4 to 5 s after the last of it is heard;
+   - The Captain sees: `Held until the reply ends, then sent: "..."` above the composer, then, at the default release time, his words go 3 to 5 s after the reply ends, provided he says nothing more after it ends; anything more he says then joins the held words and restarts the wait, and they go 4 to 5 s after the held line last changes;
    - #1959 slice 2 inherits the rule;
    - Contract path.
 3. **`DECISIONS.md`:** directly under `## Era V — Civilization (Phases 31-36)` (`:11`), above BF-1029 slice 1. ASCII:
 
    ### BF-1088 -- in a call, the Captain's speech while a reply is pending is held, shown and sent as his next turn after a quiet window (<date>, #2183)
-   - **The rule.** In a call, an utterance heard while the agent's turn is pending (a reply on its way or being spoken, trusted for at most 180 s after his last turn), or while earlier speech is held, is held by the conversation controller, joined in order, and shown above the composer. It goes as the Captain's next turn at the first look that finds the turn over and at least min(4 s, release time) since the quiet clock last restarted (a look that found the turn pending, a hold, or a start or refresh of the release timer). At the default release time (any release time of 4 s or more) held speech goes 3 to 5 s after the turn ends, and with a release time r under 4 s at least r - 1 s and less than r + 1 s after it, provided nothing restarts the quiet clock after the turn ends; in a call, within the 180 s bound, only more held speech can, and each utterance held after the turn ends restarts the clock, so the speech then goes at least W and less than W + 1 s after the last of them, W being min(4 s, release time). It goes before the mic can be released, and neither a failed earlier send nor a state or transcript callback that throws can strand it. Ending the call, another tab taking it, switching agent or press-to-talk drops it. While a reply plays, speech stays echo-gated until barge-in (#1959 slice 2), which inherits this rule.
+   - **The rule.** In a call, an utterance heard while the agent's turn is pending (a reply on its way or being spoken, trusted for at most 180 s after his last turn), or while earlier speech is held, is held by the conversation controller, joined in order, and shown above the composer. It goes as the Captain's next turn at the first look that finds the turn over and at least min(4 s, release time) since the quiet clock last restarted (a look that found the turn pending, a hold, or a start or refresh of the release timer). The times that follow are for a call's release time (1 to 300 s, as the call checks it) and timers that fire on schedule. At the default release time (any release time of 4 s or more) held speech goes 3 to 5 s after the turn ends, and with a release time r under 4 s at least r - 1 s and less than r + 1 s after it, provided nothing restarts the quiet clock after the turn ends; in a call, within the 180 s bound, only more held speech can, and each utterance held after the turn ends restarts the clock, so the speech then goes at least W and less than W + 1 s after the last of them, W being min(4 s, release time). It goes before the mic can be released, and neither a failed earlier send nor a state or transcript callback that throws can strand it. Ending the call, another tab taking it, switching agent or press-to-talk drops it. While a reply plays, speech stays echo-gated until barge-in (#1959 slice 2), which inherits this rule.
    - **Why.** The send path drops a turn while a reply is pending, and since BF-1025 slice 1 the mic stays open through the 19 to 41 s turn start, so the Captain's words were lost with no sign. The quiet window is needed because the turn signal reads false during speech synthesis, and a new turn sent then cuts the crew's spoken replies short.
    - **Not covered.** A cancel for held speech; a gapless turn signal (slice 2 of #1959); held speech past the 180 s bound while the send path is still busy is dropped as before; a held send that the send path rejects is lost, as any rejected send is (the call arm's send never rejects today).
    - **Rejected.** Folding into the pending turn (needs a server-side cancel of the in-flight turn); dropping with a "not sent" note (he repeats himself); sending when the reply arrives (cuts the crew's speech short); a queue in the chat component keyed on its busy flag; handing dropped speech to the composer.
@@ -830,7 +863,7 @@ Run from `ui/`.
 **The live check (the Captain's actions, not decisions):**
 1. Rebuild `ui/dist`.
 2. In a call with Ezri in conversation mode, say something. While she is thinking, say a second thing: `Held until the reply ends, then sent: "..."` appears above the composer.
-3. After her reply has been spoken, and if he says nothing more, about 3 to 5 s later the second thing is sent and she answers it. Anything more said after her reply joins the held words and restarts the wait: they go 4 to 5 s after the last of it is heard.
+3. With a release time of 4 s or more (the default is 30 s): after her reply has been spoken, and if he says nothing more, about 3 to 5 s later the second thing is sent and she answers it. Anything more said after her reply joins the held words and restarts the wait: they go about 4 to 5 s after the held line last changes.
 4. Say something while she is thinking and hang up: the line disappears and nothing more is sent.
 
 Before the merge: `scripts/nightly_status.py --check-merge`.
@@ -869,7 +902,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 7. Text the Captain types while speech is held: a typed send that lands inside the window goes first, and the held speech follows its reply. Send order is kept and nothing is lost.
 8. The test harness's reply signal before the first turn (found at the M1 hard stop, 2026-12-17). T1, T3, T5 part 2, T8 and T9 of the BF-1025 file armed with the signal already true, which an idle call never shows, so E6 held their first turn. Settled in the harness, not the product (§4 File 3).
 9. A submit that rejects while speech is held (review round 1, F1). Before E13 the rejection returned the call to `listening`, the looks stopped, and the held text waited for another event or the arm's end. E13 leaves the looks running (H13). A rejected held send is lost, as any rejected submit is (§2).
-10. Latency statements on the wrong clock (review round 1, F2; review round 2, R2-2). The quiet clock restarts at each look that finds the turn pending, at each hold, and at each start or refresh of the release timer (entering `silence_pending` after a submit completes or at a hold, and an echo drop's refresh), so anything that restarts it after the turn ends moves the send later. In the call arm, within the bound, only more held speech can. §2's statement carries that proviso and every technical copy uses it; the Captain-facing copies (§12 item 2, §13) describe the call arm, where they are exact.
+10. Latency statements on the wrong clock (review round 1, F2; review round 2, R2-2). The quiet clock restarts at each look that finds the turn pending, at each hold, and at each start or refresh of the release timer (entering `silence_pending` after a submit completes or at a hold, and an echo drop's refresh), so anything that restarts it after the turn ends moves the send later. In the call arm, within the bound, only more held speech can. §2's statement carries that proviso and every technical copy uses it; the Captain-facing copies (§12 item 2, §13) describe the call arm at a release time of 4 s or more, inside the timing domain (§2).
 11. An observer that throws (review round 2, R2-1). A throwing `onStateChange` left the state changed and the rest undone: after a submit, `silence_pending` with no looks, so a later hold, which starts the looks only from another state, left its text waiting for the arm's end. A throwing `onTranscript` did the same from `silence_pending`. Both are now caught (E14, E15; H15, H16). §16, Review round 2, enumerates every other call between a state change and the timer, and between taking held text and its submit.
 
 ## 16. Verified Against Codebase (2026-12-17, `efbc202d3`, tree `0d80c17a`; the work tree's HEAD tree is the same)
@@ -1041,10 +1074,42 @@ RUN:   Grep `conversationController(\.ts)?\?raw` ui/src
 FOUND: 0
 HOLDS: yes
 
+### Review round 3 (2026-12-17, candidate `9f8b41693`, code `01b7243bc`)
+
+```
+grep -n "silenceTimeoutMs ?? 30000" ui/src/audio/conversationController.ts
+  562:  const timeoutMs = owner.opts.silenceTimeoutMs ?? 30000;
+grep -n "if (active) _idleSince = now" ui/src/audio/conversationController.ts
+  584:    if (active) _idleSince = now;
+grep -n "Math.min(HELD_TURN_QUIET_MS, timeoutMs)" ui/src/audio/conversationController.ts
+  588:    if (!active && _heldTranscript !== null && now - _idleSince >= Math.min(HELD_TURN_QUIET_MS, timeoutMs)) {
+grep -n "now - _idleSince >= timeoutMs" ui/src/audio/conversationController.ts
+  592:    if (now - _idleSince >= timeoutMs) {
+grep -n "setTimeout(tick, REPLY_POLL_MS)" ui/src/audio/conversationController.ts
+  596:    _silenceTimer = setTimeout(tick, REPLY_POLL_MS); // next look
+  598:  _silenceTimer = setTimeout(tick, REPLY_POLL_MS); // first look
+grep -n "value >= 1000 && value <= 300000" ui/src/components/profile/ProfileChatTab.tsx
+  148:  return typeof value === 'number' && Number.isInteger(value) && value >= 1000 && value <= 300000 ? value : 30000;
+grep -n "silenceTimeoutMs," ui/src/components/profile/ProfileChatTab.tsx
+  2316:        silenceTimeoutMs,   (the call arm; :2366 is the non-call arm, which passes no replyActive)
+grep -n "conversation_silence_timeout_ms" src/probos/config.py
+  500:    conversation_silence_timeout_ms: int = Field(default=30000, ge=1000, le=300000,
+```
+
+CLAIM: outside the dated records, no BF-1088 statement gives a period, rate or cost of a design that was not built
+RUN:   rg -n -i "every W|retry|retries" on this prompt, PROGRESS.md, DECISIONS.md, conversationController.ts and the BF-1088 and BF-1025 test files
+FOUND (at `9f8b41693`): this prompt :66 and :743 (amended, R3-1) and :1212 (the Review round 1 record); none in the BF-1088 entries of PROGRESS.md or DECISIONS.md; none in ui
+HOLDS: yes after the amendment
+
+CLAIM: at r of 0 or less a pending look within the bound releases the mic with speech held
+RUN:   read the tick at :582-598
+FOUND: active sets _idleSince = now (:584); the send check needs !active (:588); 0 >= r passes (:592); _disarmOwned tears down and drops held text (:729)
+HOLDS: yes; recorded in §2 (The timing domain) and §10, not fixed (the call arm passes 1000 to 300000)
+
 ### Builder verify-first steps (run on the actual base; report any difference before editing)
 
 1. `git rev-parse HEAD^{tree}` prints `0d80c17a…`, or report the base.
-2. Applied in order (E14 to E18 after E13), each SEARCH block of §3 occurs once in its file. Applying them to the base must give the files byte for byte.
+2. Applied in order (E14 to E18 after E13, then E19 and W3), each SEARCH block of §3 occurs once in its file. Applying them to the base must give the files byte for byte.
 3. `grep -n "it('a_captain_utterance_during_the_hold_submits_and_restarts_the_hold'" ui/src/audio/__tests__/conversationController.replyHold.bf1025.test.ts` prints `281`.
 
 ## Build notes
@@ -1067,6 +1132,8 @@ The production files (`conversationController.ts` and `ProfileChatTab.tsx`) are 
 Review round 1 repair commits: `939da19cf` (the code and tests: E13, the comment corrections, H13 and H14) and the documents commit above it (the one that carries these notes; a commit cannot name its own hash).
 
 Review round 2 repair commits: `01b7243bc` (the code and tests: E14 to E18, W1 and W2 with the cases H15 and H16) and the documents commit above it (the one that carries these notes; a commit cannot name its own hash).
+
+Review round 3 repair commits: `33404b4b6` (the code: the two comment lines E19 and W3) and the documents commit above it (the one that carries these notes; a commit cannot name its own hash).
 
 ### Red first
 
@@ -1121,7 +1188,7 @@ The orchestrator's run on the M2 tree (`2716f654c`) in this work tree, `npx vite
 
 ### Departures
 
-Six departures from this prompt, numbered; each names what it amends. The Architect's revision `ae4d33665` already amended section 4 and section 6 for the hard stop (departure 1); departure 4 corrects three sentences of sections 4, 5 and 15 at M4.
+Seven departures from this prompt, numbered; each names what it amends. The Architect's revision `ae4d33665` already amended section 4 and section 6 for the hard stop (departure 1); departure 4 corrects three sentences of sections 4, 5 and 15 at M4.
 
 1. **The M1 hard stop: the harness's reply signal before the first turn.** The M1 Builder applied E1 to E9 as written and returned a finding: E6 holds an arm's first utterance when the reply signal already reads true, and the old harness armed with the signal true before any turn, so 14 of 22 cases were red at the first submit (File 1: H1 to H5 and H8 to H11; the BF-1025 file: T1, T3, T5 part 2, T9 and the amended T8). The orchestrator reproduced it, and the Architect ruled that the hold stands in every state and that the harness was the defect; the 2026-12-17 "Amendment" in section 16 is the record and is not restated here. There is no production change: `armCall`'s reply signal reads false until `submitFirstTurn` has submitted the first turn (the `replySignalLive` flag; H6 sets it itself), in the BF-1025 file and in File 1's copy of the helpers, and row K16 pins the ruling. File 3 is therefore the two helpers and T8, not T8 only. The prompt was already revised, by the commit `ae4d33665`: the header `Revised by` line and sections 2 (the new bullet: the hold applies in every state), 4 (the Counts bullets, File 1's harness bullet, row H6 and File 3's helper text), 5, 6 (row K16 and the table note), 8 (the M1 row and "Resuming M1"), 9, 11 (properties 11 and 12 and the last reviewer ask), 15 (blind spots 3 and 8) and 16 (the test anchors, the `replyActive` row of "Absence Verified" and the Amendment). Amends: sections 2, 4, 5, 6, 8, 9, 11, 15 and 16, in that commit; nothing further at M4.
 2. **The base step of "Resuming M1" (section 8).** Section 8 says to save the tree's `conversationController.ts`, put `efbc202d3`'s in place, run File 1 and File 3, and restore the tree's file with its sha256 unchanged. The orchestrator ran the base step on a scratch export (see Red first) instead of by a swap of the tree's controller. Amends: nothing.
@@ -1129,6 +1196,7 @@ Six departures from this prompt, numbered; each names what it amends. The Archit
 4. **Three sentences of sections 4, 5 and 15 are corrected.** Section 4's helper paragraph (File 3), section 5's first bullet under "Tests that run the real controller with `replyActive`" and section 15's blind spot 8 said that every case of the BF-1025 file (or the file's helpers) armed with the signal already true before its first turn. Only T1 (`Date.now() - t0 <= 75_000`), T3, T5 part 2, T8 and T9 did: T2, T5 part 1 and T10 arm with `() => false`, T6's predicate throws, and T4 and T7 pass none. That is the list the hard stop's 14 red cases and the Amendment in section 16 already give, and the three sentences now name those five. Amends: section 4 (File 3, the helper paragraph), section 5 and section 15.
 5. **Review round 1.** The Architect revised the contract again after the whole-candidate review of `a8e20bb3b`; the revision is recorded in the header's `Revised by` line and in section 16's "Review round 1" block. Two sentences of sections 0 and 2 that said "once the turn has been over for a quiet window" (found by the documents Builder; the Architect's blocks do not name them) now point to the statement of the quiet clock in section 2: the orchestrator made that pointer edit and no other. Amends: sections 0, 2, 3.1 (E2, E4 and E8), 3.4 (E13), 4, 5, 6, 8, 9, 10, 11, 12, 13, 15 and 16.
 6. **Review round 2.** The Architect revised the contract again after the delta review of `939da19cf` (candidate `5b6a0fdbf`); the revision is recorded in the header's `Revised by` line for review round 2 and in section 16's "Review round 2" block. Amends: sections 2, 3.5 (E14 to E18), 4, 5, 6, 8, 9, 10, 11, 12, 15 and 16.
+7. **Review round 3.** The Architect's brake decision after the delta review of `01b7243bc` (candidate `9f8b41693`) was continue, with a repair of documents and two comment lines; the revision is recorded in the header's `Revised by` line for review round 3 and in section 16's "Review round 3" block. Amends: sections 2, 3.6 (E19 and W3), 10, 11, 12, 13, 15 and 16.
 
 Nothing else departs from a section 4 case or a section 6 row.
 
@@ -1160,9 +1228,9 @@ M2 (File 2, Q1 and `ProfileChatTab.tsx`):
 
 ### Campaign of record
 
-The orchestrator's campaign of record (section 6's rules), rerun in full after review round 2's repair on the final code: **20 of 20 rows killed by the case each row names; 0 restore failures.**
+The orchestrator's campaign of record (section 6's rules), rerun in full after review round 2's repair on that repair's code: **20 of 20 rows killed by the case each row names; 0 restore failures.**
 
-- **Candidate.** `01b7243bce3af0ed14db5b65763d3d694b7b4dea` (tree `6a977470bf5540af97be45d37acc5f8eae4ef348`; `ui` tree `c72542b018b4fc385789f416bebca3132460b7c2`), the round 2 repair's code commit, exported by `git archive` of `ui/` to a scratch directory (1,049 files; `node_modules` a junction into the build work tree's install), run through the capped runner one command at a time. The commit that carries these notes changes no `ui` file, so this is the final code.
+- **Candidate.** `01b7243bce3af0ed14db5b65763d3d694b7b4dea` (tree `6a977470bf5540af97be45d37acc5f8eae4ef348`; `ui` tree `c72542b018b4fc385789f416bebca3132460b7c2`), the round 2 repair's code commit, exported by `git archive` of `ui/` to a scratch directory (1,049 files; `node_modules` a junction into the build work tree's install), run through the capped runner one command at a time. The commit that carries these notes changes no `ui` file. Review round 3 then changed two comment lines (E19 in the controller and W3 in File 1: see "Review round 3"), which no row's `old` contains and which change no code, so this campaign stands for the final code.
 - **Command (section 6, Part B1088).** `npx vitest run --maxWorkers=2 --cache=false` on `conversationController.heldTurn.bf1088.test.ts`, `conversationController.replyHold.bf1025.test.ts` and `ProfileChatTab.bf1088.test.tsx`. Baseline (no edit): 30 passed (File 1's 16, the BF-1025 file's 10 and File 2's 4), 8.3 s.
 - **Rows.** Each `old` occurs exactly once in its file's blob at the candidate (the spec generator checked that, and that each named case has its name in its test source at the candidate, before it wrote the spec; K2 reuses K1's `old`, K4 and K5 reuse K3's, K16 reuses K1's and K18 reuses K17's). Each row applied its edit to the export, ran the command, and restored the file; the restored bytes hash equal to the candidate's blob (0 restore failures).
 - **sha256 of the two mutated production files in the export** (working-tree line endings): `conversationController.ts` `51c6f718f846cc17bb0afffd26b6e856403e0a4054034e64e66a31e4a18670af` (blob `d5c65bfc6c0e`) and `ProfileChatTab.tsx` `88353f2c063688861e7390cf4e8070dd545f6c8eb10b533e3bd97d7856f663ee` (blob `ee7506cdd909`, unchanged since the first campaign). File 2 (`ProfileChatTab.bf1088.test.tsx`) is also unchanged since round 1 (sha256 `859afed5337372fceb73096f36e5bbff91a3a9005de5453de33362e718b2c790`), so K14 and K15 could have carried over; they were rerun with the rest.
@@ -1239,3 +1307,19 @@ The delta review of the candidate `refs/review/bf1088-c2` (`5b6a0fdbf`) was a fr
 - The whole UI suite after the repair: the orchestrator's run on the repaired tree (`01b7243bc`, `ui` tree `c72542b018b4fc385789f416bebca3132460b7c2`) in this work tree, `npx vitest run --maxWorkers=2 --cache=false` through the capped runner, 498 s: 548 files passed; 6,505 tests: 6,504 passed and 1 skipped (exit 0). Round 1's run had 6,502 passed and 1 skipped; the difference is H15 and H16. A measurement of this work tree, not the broad gate.
 - The DECISIONS check, run after the documents were edited (`python -B check_decisions_entry_bf1088.py DECISIONS.md prompts/bf-1088-held-call-speech.md 2026-12-17`): `OK: equal to prompt section 12 item 3, directly under Era V, above ### BF-1029 slice 1 --; CRLF only`.
 - `gen_ad_ledger.py --check` (`d:/ProbOS/.venv/Scripts/python.exe -B scripts/gen_ad_ledger.py --check`), run after the documents were edited: `AD/BF ledger is current`.
+
+### Review round 3
+
+The delta review of the candidate `refs/review/bf1088-c3` (`9f8b41693`) was a fresh GPT-6.1 Sol review of the delta of the round-2 repair. It held every runtime property and returned NOT READY on two documentation findings (both P3), with `Size findings: 0`. The review's brief and report are not in the repository. The Convergence rule says to fix both findings, so the round-three brake applied: the orchestrator started no fourth round on its own and asked the Architect for one decision, which was **continue** (a fourth round, a delta review of documents and two comment lines); the decision is recorded on #2183. Departure 7 names what the revision amends.
+
+- **R3-1 (P3, ordinary reach, wording written by the round-1 repair).** The contract said that restoring a rejected held send "would retry every W" (section 2, "When a submit fails", and section 10): the period of a design that was not built, and not exact on the one-second grid of looks.
+- **R3-2 (P3, reached only by injected options, wording written by the round-2 repair).** Section 2's "at least W and less than W + 1 s after that restart, whatever the options" excluded a release time of 0, which the controller accepts unchecked (`silenceTimeoutMs`, `conversationController.ts:562`): a hold that starts the timer is sent at the first look, 1 s later, which is W + 1 s and not less. The call arm passes only a whole number of milliseconds from 1000 to 300000 (`ProfileChatTab.tsx:148`).
+
+**The ruling and its reason.** Both are regressions a repair introduced, so neither moves to a follow-up; R3-1 also has ordinary reach; a split would put text known to be wrong into `DECISIONS.md`. The algorithm stays. Section 2 states the timing domain once (the controller takes the release time unchecked; the call arm passes 1000 to 300000 ms), and every other statement of the class that the Architect enumerated either refers to it, is qualified, is exact, is case-specific or is a dated record. The round-1 sentence about retrying "every W" (in "Review round 1" above) stays as that round's record. The enumeration found one further instance that the review did not report, recorded in section 2's timing domain and, as the deferred check of `silenceTimeoutMs`, in section 10, and not fixed: at a release time of 0 or less, a look that finds the turn pending within the 180 s bound releases the mic and drops the held text (injected options only; not a regression against the base).
+
+**The repair.** The contract's amendments A1 to A12 (the header's `Revised by` line, section 2's timing domain and the corrected statements, section 3.6 with E19 and W3, sections 10 to 13, 15 and 16), `PROGRESS.md`'s P1 to P3, and D1 (= A8: the same sentence in section 12 item 3 and in `DECISIONS.md`); and two comment lines: E19 (the doc comment of `HELD_TURN_QUIET_MS` in `conversationController.ts`) and W3 (the comment of H11 in File 1). No code, case or mutation row changes. Two pointer edits are the orchestrator's, not the Architect's blocks: section 11's property 1 now reads `E1 to E19` and section 16's verify-first item 2 names E19 and W3 after E18, because E19 made both ranges stale; nothing else departs from his blocks.
+
+- Checks: on the repaired tree (`33404b4b6`), the code Builder's runs (`bf1088-r3c`): `npx tsc -b` exit 0; `npx vitest run --maxWorkers=2 --cache=false src/audio/__tests__ src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx` 54 files and 762 tests passed before and after the two edits, with no unhandled error; the two controller files 26 of 26. The orchestrator's runs in this work tree: `npx tsc -b` exit 0 (18.5 s); the three-file command (File 1, the BF-1025 controller file and File 2) 30 tests passed. The orchestrator's spec generator, run against the code commit `33404b4b6`, reports 20 rows, 20 case names and every row's `old` occurring exactly once in the new controller blob. The whole UI suite was not rerun: the commit changes two comment lines under `ui/` (`git diff --stat 01b7243bc 33404b4b6 -- ui`: two files, one line each).
+- Campaign of record: stands, not rerun (the Architect's decision): 20 of 20 rows killed by the case each row names, 0 restore failures, baseline 30 passed, on `01b7243bc` (see "Campaign of record" above). The only controller byte change since is the comment line E19 (blob `d5c65bfc6c0e` to `a79415052485`), which no row's `old` contains (each `old` occurs exactly once at `33404b4b6`); `ProfileChatTab.tsx` (blob `ee7506cdd909`) and File 2 are unchanged.
+- The DECISIONS check, run after the documents were edited (`python -B check_decisions_entry_bf1088.py DECISIONS.md prompts/bf-1088-held-call-speech.md 2026-12-17`): `OK: equal to prompt section 12 item 3, directly under Era V, above ### BF-1029 slice 1 --; CRLF only`
+- `gen_ad_ledger.py --check` (`d:/ProbOS/.venv/Scripts/python.exe -B scripts/gen_ad_ledger.py --check`), run after the documents were edited: `AD/BF ledger is current`
