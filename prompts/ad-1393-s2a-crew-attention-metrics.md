@@ -23,7 +23,7 @@ S1a and S1b record why each cycle ran (`cycle_causes`, `journal.py:188-208`) and
 
 ## 2. Solution
 
-- **`cognitive/journal.py`:** one new read, `get_crew_attention_counts(since, until)`: four SELECT statements on the journal's own connection (no INSERT, UPDATE or DELETE), each a `GROUP BY` or `MIN` over the window `[since, until)`. Returns plain dicts, or None without a started journal or when a statement raises an Exception.
+- **`cognitive/journal.py`:** one new read, `get_crew_attention_counts(since, until)`: four SELECT statements on the journal's own connection (no INSERT, UPDATE or DELETE): three `GROUP BY` statements over the window `[since, until)` and one table-wide `MIN` statement. Returns plain dicts, or None without a started journal or when a statement raises an Exception.
 - **New `cognitive/crew_attention_metrics.py`:** pure functions that turn those counts into the report (shares, loop gain, the thread ranking). The module imports no clock and no I/O library (section 7, Section 2), so S3b's replay report can call them on replayed counts.
 - **`routers/journal.py`:** `GET /api/journal/crew-attention?hours=N` (an int from 1 to 168, default 24) under the existing router (`routers/journal.py:14`).
 
@@ -810,7 +810,7 @@ async def test_a_reaction_to_a_reaction_recorded_by_the_s1_writers_gives_its_loo
 
 ```markdown
 **AD-1393 S2a (2026-12-NN), #1973 -- the crew attention metrics of a window are served read-only at `GET /api/journal/crew-attention?hours=N`: cycles by cause, token share by class crew-wide and per agent, posts by the class of the cycle that made them, and loop gain overall and per thread.**
-- **The change.** `CognitiveJournal.get_crew_attention_counts(since, until)`: four SELECT statements grouped over the window (no write). New `cognitive/crew_attention_metrics.py`: pure functions for the shares, loop gain (reaction posts over posts; a post counts for its cycle's class when its author is that cycle's agent) and the 20 threads with the most reaction posts. A call or post whose id has no cycle row is `untagged`, one with no id `unbound`, and both stay in the token total. `hours` is 1 to 168; `held_since` gives each table's oldest row.
+- **The change.** `CognitiveJournal.get_crew_attention_counts(since, until)`: three windowed GROUP BY statements and one table-wide MIN statement (no write). New `cognitive/crew_attention_metrics.py`: pure functions for the shares, loop gain (reaction posts over posts; a post counts for its cycle's class when its author is that cycle's agent) and the 20 threads with the most reaction posts. A call or post whose id has no cycle row is `untagged`, one with no id `unbound`, and both stay in the token total. `hours` is 1 to 168; `held_since` gives each table's oldest row.
 - **Not in this change.** Recording coverage against the Ward Room, reply share and the Captain-reply latency (S2b); the shadow policy (S3a); the replay and would-block report (S3b). No setting; no UI; the crew sees no change. Guard `tests/test_ad1393_s2a_crew_attention_metrics.py` (17 tests, 21 cases). Contract `prompts/ad-1393-s2a-crew-attention-metrics.md`.
 ```
 
@@ -893,7 +893,7 @@ AD-1393 S2a: the crew attention metrics of a window, read-only on the journal ro
 Part of #1973 (the issue stays open for S2b, S3a and S3b).
 
 What it does
-- `CognitiveJournal.get_crew_attention_counts(since, until)`: four SELECT statements grouped over the window; returns None without a started journal or when a statement raises an Exception.
+- `CognitiveJournal.get_crew_attention_counts(since, until)`: three windowed GROUP BY statements and one table-wide MIN statement; returns None without a started journal or when a statement raises an Exception.
 - New `cognitive/crew_attention_metrics.py`: pure functions for cycles by cause, token share by class (crew-wide and per agent, with `untagged` and `unbound` in the total), posts by the class of the cycle that made them, and loop gain overall and for the 20 threads with the most reaction posts.
 - `GET /api/journal/crew-attention?hours=N` (1 to 168, default 24).
 
@@ -1043,3 +1043,8 @@ Blind spots:
 - **B4 `untagged` is mixed** (D2): HXI entries, work items, consultations, cancelled and running cycles. S2b's coverage helps separate them.
 - **B5 Baseline breaks.** Class counts move at S1's deploy and at BF-1048's (the first boot after 2026-12-10 01:06Z: `crew_dm` and `priority/captain` cycles move between agents). S2a reads no `trigger_author_id`.
 - **B6 Row cap.** At 500,000 journal rows the prune can hold less than 168 hours; `held_since` shows it.
+
+## Revision 1, 2026-12-17 (the orchestrator, after review round 1 of the built candidate; a wording correction, no design choice)
+
+- **R2 (P3, ordinary reach), repaired.** Four sentences said all four SELECT statements are windowed: the fourth (`held_since`) is three `MIN` subqueries over whole tables with no window predicate (a request for `[100, 200)` returned `held_since.cycle_causes = 90.0`, the review's probe). They now say three windowed `GROUP BY` statements and one table-wide `MIN` statement: Section 2's first bullet, Section 5's `PROGRESS.md` text, Section 11's pull request template line, and the built `PROGRESS.md` entry. The code is unchanged.
+- **R1 (P2, injected-only, not a regression), recorded, not repaired.** `get_crew_attention_counts` logs its failure at DEBUG inside the `except` body (`journal.py:1162`); a logging handler whose `emit` raises propagates out of the method and the route instead of giving `available: false` (the review executed it: RuntimeError, where a plain handler returned None). It is the house pattern of the journal's writers and an occurrence of #2116's item AD3 (a logging hook that raises inside an `except` body's `logger.debug`), recorded there in comment 7793718505. A search of `src/probos` on 2026-12-17 for `addFilter|setLogRecordFactory|logging\.Filter|\.filters` finds no line; a separate search for `logging.getLogger(__name__)` finds `journal.py:19`, which controls that the search reads the tree. The one logging handler class that defines `emit` of its own (`__main__.py:112-126`, `_BootWarningCounter`) only increments a counter.
