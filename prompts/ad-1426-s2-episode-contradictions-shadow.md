@@ -1,14 +1,15 @@
 # AD-1426 S2 (#2074): armed, each AD-403 contradiction a dream finds links the older episode to the newer one and is written to the belief shadow ledger
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17
-**Status:** ready to apply. **Owning issue:** #2074 (AD-1426), a slice of epic #2073 (AD-1425). The PR refers to it with `Refs #2074`; S3 and S4 remain, so the issue stays open after this PR (section 12).
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17 (Revision 2: review round 1, findings 1 and 2)
+**Status:** Revision 2, ready to apply; a candidate built from Revision 1 takes the Delta for the Builder at the end. **Owning issue:** #2074 (AD-1426), a slice of epic #2073 (AD-1425). The PR refers to it with `Refs #2074`; S3 and S4 remain, so the issue stays open after this PR (section 12).
 **Base:** origin/main `ccf2eafed2f1571c6c5ce28c1b35b33cd9ca9752` (2026-12-17). Every line anchor below is from that tree. The orchestrator re-verifies every SEARCH at the real base before applying (the HXI lane may move `src/probos/event_registry/` and `ui/`; this slice touches neither).
 **Number:** AD-1426, the Captain's allocation in the title of #2074. No new number; `scripts/ad_ceiling.py` was not run (nothing is allocated).
 **Kind and severity:** new capability, shadow-first. With `belief_revision.enabled` off (the default) the dream runs no new step. Armed, it writes one metadata key on episodes (`contradicted_by_json`) and ledger rows; it changes no confidence, recall score or trust value (section 3 states the conditions once).
 **License posture:** no new dependency; all code is ProbOS's own.
 **Dependencies:** S1 (merged, PR #2179, merge commit `81febddf`).
-**Measured size** (oracle, Revision 1): 138 lines added and 19 removed in 8 source files and 2 data files; 1 line changed in the regenerated `docs/development/config-reference.md`; 2 lines changed in the regenerated `docs/development/config-facade-baseline.yaml`; 459 lines in the one new test file; 11 tracker lines, plus the ledger pair. 600 lines added before the trackers, 611 with them: at the 600-line guide.
-**Estimated tests:** 16 functions, 24 collected cases, in one new file; none removed; no other file's count changes.
+**Measured size** (oracle, Revision 2): 155 lines added and 23 removed in 8 source files and 2 data files; 1 line changed in the regenerated `docs/development/config-reference.md`; 2 lines changed in the regenerated `docs/development/config-facade-baseline.yaml`; 529 lines in the one new test file; 11 tracker lines, plus the ledger pair. 687 lines added before the trackers, 698 with them: 87 over the 600-line guide. The excess is the review round 1 repair: 17 source lines (the loop's turn, the true startup line and three docstrings) and 70 test lines (C17, C18, C14's log assertion and their stand-ins). Revision 1 was 600 and 611.
+**Estimated tests:** 18 functions, 26 collected cases, in one new file; none removed; no other file's count changes.
 **Line endings:** every edited tracked file is `i/lf w/crlf` (`git ls-files --eol`, 13 files listed in section 16). Match after normalising. All new text is ASCII.
 **Scope:** S2 only: the AD-403 trigger and the episode link. One Builder milestone, one review round per the orchestrator's rules, one gate.
 
@@ -36,7 +37,7 @@ From `prompts/ad-1426-s1-belief-shadow-ledger.md`, section 1 ("S2 to S4, named s
 |---|---|
 | Episode link | `EpisodicMemory.link_contradiction(older_id: str, newer_id: str) -> bool` (new, `cognitive/episodic.py`, after `update_episode_metadata`) |
 | Recorder | `BeliefShadowRecorder.record_episode_contradictions(contradictions: Sequence[Contradiction], *, episodic_memory: EpisodicMemory) -> int` (new); `_episode_row` (private); module function `_finite(value) -> float \| None` |
-| Constants | `HOOK_MARK_CONTRADICTED = "episode.mark_contradicted"`, `TARGET_EPISODE = "episode"` (`cognitive/belief_shadow.py`) |
+| Constants | `HOOK_MARK_CONTRADICTED = "episode.mark_contradicted"`, `TARGET_EPISODE = "episode"`, `_LINKS_PER_YIELD = 4` (`cognitive/belief_shadow.py`; the last is the recorder's BF-932 `LoopYield` budget, Revision 2) |
 | Engine | `DreamingEngine(..., belief_shadow: BeliefShadowRecorder \| None = None)`; class default `_belief_shadow = None`; Step 3.5 awaits the recorder when `contradictions` is non-empty and the recorder is not None |
 | Startup | `init_dreaming(..., belief_shadow: BeliefShadowRecorder \| None = None)` passes it to `DreamingEngine(...)`; `ProbOSRuntime.start` passes `belief_shadow=self.belief_shadow` |
 | Settings | none new. The description of `belief_revision.enabled` now names the S2 effect; the config reference is regenerated |
@@ -66,7 +67,7 @@ From `prompts/ad-1426-s1-belief-shadow-ledger.md`, section 1 ("S2 to S4, named s
 ## 3. Solution (the decision; the conditions are stated here and in the docstrings only)
 
 - **Link.** `link_contradiction(older_id, newer_id)` returns False, writing nothing, when either id is not a non-empty `str`, the ids are equal, `get_by_ids([older_id])` returns no episode, or `mark_contradicted` returns the same episode (the id is already present). Otherwise it writes the one key `contradicted_by_json` through `update_episode_metadata` and returns what that returns. It never passes a document, so nothing is re-embedded. Writing a link twice writes it once (the second call reads it back and returns False).
-- **Recorder.** `record_episode_contradictions` skips a `Contradiction` whose two ids are not two different non-empty strings, groups the rest by `Contradiction.id` in the given order, calls `link_contradiction` once per group, and appends one row per call that returned True, all in one `append`. A pair already linked or not found gives no row. It raises no `Exception`: a failure is a warning and gives 0. A link written before a failure, or before an `append` that fails (it logs and returns 0), stays without its row, and a later dream does not record it again because the link is then present.
+- **Recorder.** `record_episode_contradictions` skips a `Contradiction` whose two ids are not two different non-empty strings, groups the rest by `Contradiction.id` in the given order, calls `link_contradiction` once per group, and appends one row per call that returned True, all in one `append`. A pair already linked or not found gives no row. It raises no `Exception`: a failure is a warning and gives 0. After every `_LINKS_PER_YIELD`-th link (4) it awaits `asyncio.sleep(0)` (BF-932's `LoopYield`), between two links and never inside one, so each link's read and write stay together and the event loop gets a turn (section 16, "Event-loop gap"). A link written before a failure, before an `append` that fails (it logs and returns 0), or before a cancellation at that `await` (`CancelledError` is not an `Exception`, so it propagates) stays without its row, and a later dream does not record it again because the link is then present.
 - **Engine.** Step 3.5 keeps the callback exactly as it is and then, when `contradictions` is non-empty and `self._belief_shadow is not None`, awaits the recorder. `_belief_shadow` is None by default and when startup passes None: `belief_revision.enabled` off, or the ledger refused to start (`build_belief_shadow`, `belief_shadow.py:114-119`).
 - **Wiring.** `ProbOSRuntime.start` builds the recorder (`runtime.py:3149`) before it calls `init_dreaming` (`:3307`); `init_dreaming` passes it to the `DreamingEngine` constructor (`startup/dreaming.py:178-208`) before the scheduler starts (`:217`).
 - **Trust.** No new code calls a trust method. The engine's own trust writes are the consolidation's (`dreaming.py:2759`, `:2780`), unchanged. Case C10 runs a real dream with a real `TrustNetwork` and asserts the raw scores and the event count do not move; mutant D2 adds a trust write beside the recorder call and C10 must kill it.
@@ -76,7 +77,8 @@ Heavier designs rejected:
 - **S1's hook in `DreamAdapter`**: section 0.
 - **A separate flag for the link**: the link changes no weight, and one flag keeps one trial; S1 decided it.
 - **One row per detection**: a pair stays in the dream's 50-episode window (`config_models/cognition.py:102`) for many dreams, and a repeat changes nothing; one row per link written is one row per change.
-- **One batched read for all pairs**: S1 set the per-pair API; a dream finds few pairs and the cost is linear (case C3 counts it at 6 and 24 pairs).
+- **One batched read for all pairs**: S1 set the per-pair API, and the cost is linear (case C3 counts it at 6 and 24 pairs). A default 50-episode window can give 625 pairs (about 6 s of synchronous ChromaDB work, section 16); the loop's turn every 4 links keeps that from holding the event loop, at no measured cost in time.
+- **A thread for the ChromaDB calls** (`asyncio.to_thread`, which `episodic.py` uses for its paged migration reads and writes, `:404`, `:575`, `:965`, `:2652`): it would free the loop for the whole call, but each link's read and write would then run on worker threads beside the loop's own calls on the same collection, a change to `get_by_ids` and `update_episode_metadata` that S2 does not need. BF-932's count-based turn (`episodic.py:2684`, `dreaming.py:974-975`) keeps every call on the loop.
 - **A recorder read of the older episode's confidence for `confidence_before`**: no hook computes a figure for a link; the trial can read the episode by id.
 
 ## 4. Operation order and commits
@@ -234,6 +236,7 @@ if TYPE_CHECKING:
 REPLACE:
 
 ```python
+import asyncio
 import logging
 import math
 import time
@@ -248,6 +251,7 @@ from probos.cognitive.belief_shadow_store import (
     BeliefShadowRow,
     BeliefShadowStore,
 )
+from probos.utils.loop_yield import LoopYield  # BF-932
 
 if TYPE_CHECKING:
     from probos.cognitive.contradiction_detector import Contradiction
@@ -274,6 +278,10 @@ HOOK_MARK_CONTRADICTED = "episode.mark_contradicted"
 
 TARGET_EPISODE = "episode"
 """``target_kind`` of an episode id."""
+
+# AD-1426 S2: each link is synchronous ChromaDB work (two reads and one write), so ``record_episode_contradictions``
+# gives the event loop a turn after every this many links (a count, not a time; BF-932's LoopYield).
+_LINKS_PER_YIELD = 4
 
 
 def _finite(value: Any) -> float | None:
@@ -313,8 +321,10 @@ REPLACE:
         grouped by ``Contradiction.id`` in the order given (one pair of episodes gives one per shared intent and
         agent). For each group ``episodic_memory.link_contradiction(older, newer)`` is called once, and one row is
         written for each call that returned True, all in one ``append``. Returns the rows written. Raises no
-        ``Exception``: a failure is logged as a warning and gives 0. A link written before a failure, or before an
-        ``append`` that fails (it logs and returns 0), stays without its row.
+        ``Exception``: a failure is logged as a warning and gives 0. After every ``_LINKS_PER_YIELD``-th link the
+        loop awaits ``asyncio.sleep(0)``: between two links, never inside one. A link written before a failure,
+        before an ``append`` that fails (it logs and returns 0), or before a cancellation at that ``await``
+        (``CancelledError`` is not an ``Exception``, so it propagates) stays without its row.
         """
         try:
             now = self._wall_fn()
@@ -325,10 +335,13 @@ REPLACE:
                     continue
                 pairs.setdefault(item.id, []).append(item)
             rows: list[BeliefShadowRow] = []
+            pacer = LoopYield(_LINKS_PER_YIELD)
             for group in pairs.values():
                 first = group[0]
                 if await episodic_memory.link_contradiction(first.older_episode_id, first.newer_episode_id):
                     rows.append(self._episode_row(now, group))
+                if pacer.due():
+                    await asyncio.sleep(0)  # between two links, never inside one
             return await self._store.append(rows)
         except Exception:
             logger.warning(
@@ -363,6 +376,44 @@ async def build_belief_shadow(
 
 `BeliefShadowRecorder` then has 5 methods (`__init__`, `record_divergence`, `_contradict_row`, `record_episode_contradictions`, `_episode_row`).
 
+**P-R5, the startup line** (Revision 2, review finding 2: armed, a dream now writes links, so "nothing it records is applied" is untrue). SEARCH:
+
+```python
+    if not await store.start():
+        return None
+    logger.info("AD-1426: the belief shadow ledger records at %s; nothing it records is applied", path)
+    return BeliefShadowRecorder(store=store, records_store=records_store)
+```
+
+REPLACE:
+
+```python
+    if not await store.start():
+        return None
+    logger.info(
+        "AD-1426: the belief shadow ledger records at %s; no confidence, recall weight or trust value is changed", path,
+    )
+    return BeliefShadowRecorder(store=store, records_store=records_store)
+```
+
+**P-R6, the class docstring** (Revision 2, the same claim family: an AD-403 row records a link that was written, not a would-be change). SEARCH:
+
+```python
+class BeliefShadowRecorder:
+    """Writes would-be changes to the shadow ledger (module docstring). Holds no trust network; changes no confidence."""
+
+    def __init__(
+```
+
+REPLACE:
+
+```python
+class BeliefShadowRecorder:
+    """Writes ledger rows and AD-403 episode links (module docstring). Holds no trust network; changes no confidence."""
+
+    def __init__(
+```
+
 ### Section 3: the ledger's docstring (`src/probos/cognitive/belief_shadow_store.py`)
 
 **P-L1.** SEARCH:
@@ -382,6 +433,22 @@ each one, the change an existing revision hook would make (AD-444 ``RecordsStore
 ``confirm_entry``) or, for an AD-403 episode pair, the AD-871 ``mark_contradicted`` link AD-1426 S2 writes (a
 metadata key no recall score reads), so a trial can show whether a weight would lower a correct minority view
 before any weight is applied (#2074, design point 4). One ``belief_shadow_event`` row per change: when, the
+```
+
+**P-L2, the row's docstring** (Revision 2, the claim family of review finding 2). SEARCH:
+
+```python
+@dataclass(frozen=True)
+class BeliefShadowRow:
+    """One would-be change, in ``_INSERT``'s column order.
+```
+
+REPLACE:
+
+```python
+@dataclass(frozen=True)
+class BeliefShadowRow:
+    """One recorded change (one a hook would make, or the AD-403 link S2 wrote), in ``_INSERT``'s column order.
 ```
 
 ### Section 4: the engine (`src/probos/cognitive/dreaming.py`)
@@ -588,15 +655,19 @@ REPLACE:
         title="Belief revision shadow ledger: the change each revision hook would make (AD-1426)",
 ```
 
-**P-S2** (`:354`). SEARCH:
+**P-S2** (`:352-354`; Revision 2 adds line 352, whose "would-be change" an AD-403 row is not). SEARCH:
 
 ```python
+            "Append-only: one belief_shadow_event row per would-be change, and no UPDATE. Each append deletes "
+            "the rows older than belief_revision.shadow_retention_days (default 90) in the same transaction. "
             "A divergent notebook pair gives two rows each time AD-554 reports it."
 ```
 
 REPLACE:
 
 ```python
+            "Append-only: one belief_shadow_event row per recorded change, and no UPDATE. Each append deletes "
+            "the rows older than belief_revision.shadow_retention_days (default 90) in the same transaction. "
             "A divergent notebook pair gives two rows each time AD-554 reports it; an AD-403 episode pair gives "
             "one row when a dream first links it."
 ```
@@ -649,10 +720,10 @@ REPLACE (substitute `YYYY-MM-DD`):
 # ProbOS Progress
 
 **AD-1426 S2 (YYYY-MM-DD), #2074 -- armed, each AD-403 contradiction a dream finds links the older episode to the newer one and is written to the belief shadow ledger; S3 and S4 remain.**
-- **Change.** New `EpisodicMemory.link_contradiction` appends an episode id to another episode's `contradicted_by` (AD-871's `mark_contradicted`, written as one metadata key through `update_episode_metadata`; no document is passed, so nothing is re-embedded). New `BeliefShadowRecorder.record_episode_contradictions` links each distinct pair of one dream's AD-403 result and writes one ledger row per link it wrote: trigger `ad403_episode_contradiction`, hook `episode.mark_contradicted`, target the older episode, holder an agent id, evidence the newer episode, and the intents, agents, outcomes and similarity; no episode text. `ProbOSRuntime.start` passes the recorder to `init_dreaming`, which gives it to the dreaming engine at construction, before the dream scheduler starts. The setting's description names the link. Conditions: the contract's section 3 and the two methods' docstrings. Contract `prompts/ad-1426-s2-episode-contradictions-shadow.md`.
+- **Change.** New `EpisodicMemory.link_contradiction` appends an episode id to another episode's `contradicted_by` (AD-871's `mark_contradicted`, written as one metadata key through `update_episode_metadata`; no document is passed, so nothing is re-embedded). New `BeliefShadowRecorder.record_episode_contradictions` links each distinct pair of one dream's AD-403 result and writes one ledger row per link it wrote: trigger `ad403_episode_contradiction`, hook `episode.mark_contradicted`, target the older episode, holder an agent id, evidence the newer episode, and the intents, agents, outcomes and similarity; no episode text. It gives the event loop a turn every 4 links. `ProbOSRuntime.start` passes the recorder to `init_dreaming`, which gives it to the dreaming engine at construction, before the dream scheduler starts. The setting's description names the link. Conditions: the contract's section 3 and the two methods' docstrings. Contract `prompts/ad-1426-s2-episode-contradictions-shadow.md`.
 - **The Captain sees.** Nothing while `belief_revision.enabled` is off (the default). Armed, after a dream that logs `Memory contradiction:`, the ledger holds one `ad403_episode_contradiction` row per newly linked pair and the older episode's `contradicted_by` holds the newer episode's id; no recall score reads the link (contract section 17, A2).
 - **Remaining on #2074.** S3 (the AD-583f observable-state mismatch) and S4 (the corroboration tool). Applying any weight is a separate, flagged step after a trial.
-- Tests `tests/test_ad1426_s2_episode_contradictions.py` (16 functions, 24 cases, new).
+- Tests `tests/test_ad1426_s2_episode_contradictions.py` (18 functions, 26 cases, new).
 
 ```
 
@@ -671,13 +742,13 @@ REPLACE (substitute `YYYY-MM-DD`):
 ### AD-1426 S2 -- an AD-403 episode contradiction is written as a link that nothing weighs yet (YYYY-MM-DD, #2074)
 - **The rule.** Armed, each distinct pair a dream's AD-403 check finds is linked (the older episode's `contradicted_by` gains the newer episode's id) and one ledger row is written per link written. The link moves no confidence, recall score or trust value. Conditions: the contract's section 3, and the docstrings of `EpisodicMemory.link_contradiction` and `BeliefShadowRecorder.record_episode_contradictions`.
 - **Why.** Design point 3 of #2074 asks for the links instead of a log line, and S1 decided the link is written under the same flag because it is a link, not a weight. One row per link written, not per detection: a pair stays in the dream's window for many dreams, and a repeat changes nothing.
-- **Rejected.** S1's planned hook in `DreamAdapter.on_contradictions` (the adapter is built in `finalize_startup`, after the dream scheduler has started, so a dream in between would record nothing); a separate flag for the link (it writes no weight; one trial, one flag); one batched read for all pairs (S1's per-pair API; a dream finds few pairs and the cost is linear, counted by the slice's tests).
+- **Rejected.** S1's planned hook in `DreamAdapter.on_contradictions` (the adapter is built in `finalize_startup`, after the dream scheduler has started, so a dream in between would record nothing); a separate flag for the link (it writes no weight; one trial, one flag); one batched read for all pairs (S1's per-pair API; the cost is linear, counted by the slice's tests, and the recorder gives the event loop a turn every 4 links, so a 50-episode window's 625 pairs do not hold it for seconds).
 
 ```
 
 ## 7. Tests (new file, full text)
 
-`tests/test_ad1426_s2_episode_contradictions.py`. Case numbers C1 to C16 in comments are the mutation table's.
+`tests/test_ad1426_s2_episode_contradictions.py`. Case numbers C1 to C18 in comments are the mutation table's. C17 and C18, `_LoggedStore`, `_Turns`, `_Links`'s `log` and C14's log assertion are Revision 2.
 
 ```python
 """AD-1426 S2 (#2074): an AD-403 contradiction a dream finds links the older episode and is written to the ledger.
@@ -702,6 +773,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+import probos.cognitive.belief_shadow as belief_shadow_module
 import probos.cognitive.episodic as episodic_module
 from probos.cognitive.belief_shadow import BeliefShadowRecorder
 from probos.cognitive.belief_shadow_store import BELIEF_SHADOW_DB, BeliefShadowStore
@@ -777,18 +849,53 @@ def _engine(memory: EpisodicMemory, trust: TrustNetwork, recorder: BeliefShadowR
 
 
 class _Links:
-    """Stands in for ``EpisodicMemory.link_contradiction``: records each call, then answers ``answer`` or raises ``error``."""
+    """Stands in for ``EpisodicMemory.link_contradiction``: records each call (and logs it in ``log`` when given), then
+    answers ``answer`` or raises ``error``."""
 
-    def __init__(self, answer: bool = True, error: Exception | None = None) -> None:
+    def __init__(self, answer: bool = True, error: Exception | None = None, log: list[tuple[str, Any]] | None = None) -> None:
         self.calls: list[tuple[Any, Any]] = []
         self._answer = answer
         self._error = error
+        self._log = log
 
     async def link_contradiction(self, older_id: Any, newer_id: Any) -> bool:
         self.calls.append((older_id, newer_id))
+        if self._log is not None:
+            self._log.append(("link", older_id))
         if self._error is not None:
             raise self._error
         return self._answer
+
+
+class _LoggedStore:
+    """Stands in for ``BeliefShadowStore``: logs each ``append`` with its number of rows."""
+
+    def __init__(self, log: list[tuple[str, Any]]) -> None:
+        self._log = log
+
+    async def append(self, rows: Any) -> int:
+        self._log.append(("append", len(rows)))
+        return len(rows)
+
+
+class _Turns:
+    """Stands in for ``belief_shadow``'s ``asyncio`` (as tests/test_bf932_d1_dream_yields.py does for dreaming's): logs
+    each ``sleep`` as a turn, and raises ``CancelledError`` at turn ``cancel_at`` when it is set."""
+
+    def __init__(self, log: list[tuple[str, Any]], cancel_at: int | None = None) -> None:
+        self._log = log
+        self._cancel_at = cancel_at
+        self.turns = 0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(asyncio, name)
+
+    async def sleep(self, delay: float, result: Any = None) -> Any:
+        self.turns += 1
+        self._log.append(("turn", delay))
+        if self.turns == self._cancel_at:
+            raise asyncio.CancelledError
+        return await asyncio.sleep(delay, result)
 
 
 class _Counting:
@@ -993,6 +1100,37 @@ async def test_a_failure_is_logged_and_gives_zero_and_is_not_raised(tmp_path: Pa
     assert caplog.text.count("the AD-403 contradictions of this dream were not recorded") == 2
 
 
+async def test_the_recorder_gives_the_loop_a_turn_after_every_fourth_link_and_appends_once(monkeypatch: pytest.MonkeyPatch) -> None:  # C17
+    log: list[tuple[str, Any]] = []
+    monkeypatch.setattr(belief_shadow_module, "asyncio", _Turns(log))
+    recorder = BeliefShadowRecorder(store=_LoggedStore(log), records_store=None, wall_fn=lambda: _NOW)  # type: ignore[arg-type]
+    found = [_c(f"ep-{k}a", f"ep-{k}b") for k in range(1, 11)]
+    assert await recorder.record_episode_contradictions(found, episodic_memory=_Links(log=log)) == 10  # type: ignore[arg-type]
+    links = [("link", f"ep-{k}a") for k in range(1, 11)]
+    # a turn only between two links (each link's read and write stay together); one append after the last link
+    assert log == [*links[:4], ("turn", 0), *links[4:8], ("turn", 0), *links[8:], ("append", 10)]
+
+
+async def test_a_cancellation_at_a_turn_propagates_and_leaves_the_links_written_before_it_without_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: Any,
+) -> None:  # C18
+    async with _Memory(tmp_path / "memory") as memory:
+        await memory.seed([_episode(f"ep-{i}", success=i % 2 == 0, timestamp=1_000.0 + i, text=f"pair{i // 2} probe") for i in range(10)])
+        recorder, store = await _recorder(tmp_path)
+        found = [_c(f"ep-{2 * k}", f"ep-{2 * k + 1}") for k in range(5)]
+        log: list[tuple[str, Any]] = []
+        monkeypatch.setattr(belief_shadow_module, "asyncio", _Turns(log, cancel_at=1))
+        with caplog.at_level(logging.WARNING, logger="probos.cognitive.belief_shadow"), pytest.raises(asyncio.CancelledError):
+            await recorder.record_episode_contradictions(found, episodic_memory=memory)
+        assert log == [("turn", 0)]  # the first turn, after the fourth link
+        assert [await _links_of(memory, f"ep-{2 * k}") for k in range(5)] == [*[[f"ep-{2 * k + 1}"] for k in range(4)], []]
+        assert await store.read() == []  # the four links stay without their rows (contract section 3)
+        assert "the AD-403 contradictions of this dream were not recorded" not in caplog.text  # not an Exception
+        monkeypatch.undo()
+        assert await recorder.record_episode_contradictions(found, episodic_memory=memory) == 1  # only the fifth is new
+        assert [row.target_id for row in await store.read()] == ["ep-8"]
+
+
 # --- the dream (the seam: detector -> engine -> recorder -> link and ledger) --------------------------------------
 
 
@@ -1104,7 +1242,7 @@ async def test_init_dreaming_gives_the_engine_the_recorder_before_its_scheduler_
     assert seen == [recorder, None]
 
 
-async def test_an_armed_boot_hands_the_dream_engine_the_runtime_recorder(tmp_path: Path) -> None:  # C14
+async def test_an_armed_boot_hands_the_dream_engine_the_runtime_recorder(tmp_path: Path, caplog: Any) -> None:  # C14
     memory = MagicMock(spec=EpisodicMemory)
     memory.start = AsyncMock()
     memory.stop = AsyncMock()
@@ -1113,11 +1251,14 @@ async def test_an_armed_boot_hands_the_dream_engine_the_runtime_recorder(tmp_pat
     memory.get_stats = AsyncMock(return_value={})
     config = SystemConfig(belief_revision=BeliefRevisionConfig(enabled=True))
     rt = ProbOSRuntime(config=config, data_dir=tmp_path / "data", llm_client=MockLLMClient(), episodic_memory=memory)
-    await rt.start()
+    with caplog.at_level(logging.INFO, logger="probos.cognitive.belief_shadow"):
+        await rt.start()
     try:
         assert isinstance(rt.belief_shadow, BeliefShadowRecorder)
         assert rt.dream_scheduler is not None
         assert rt.dream_scheduler.engine._belief_shadow is rt.belief_shadow
+        # the startup line says what holds once a dream writes links: no confidence, recall weight or trust value moves
+        assert "no confidence, recall weight or trust value is changed" in caplog.text
     finally:
         await rt.stop()
 
@@ -1157,9 +1298,9 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1426_s2_episode_contradictions.p
 
 **Preflight:** `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --preflight-only --label ad-1426-s2` (the nine checks: import origin, config reference, config profiles, config facade, AD ledger, seam contracts, architecture fitness, store registry, compile). Expected: config reference green after the regeneration; config facade green after `--update-baseline`, whose diff is the two digest lines of section 5 (Revision 1); architecture fitness no new row (`EpisodicMemory`, `DreamingEngine`, `ProbOSRuntime.start` and `init_dreaming` rows carry no magnitudes, `architecture-baseline.yaml:1-6`; no `create_task`, no `aiosqlite.connect`); store registry unchanged (no new store).
 
-**Collected cases:** new file 24 (16 functions; C3 has 2 cases, C8 has 8); every other file unchanged.
+**Collected cases:** new file 26 (18 functions; C3 has 2 cases, C8 has 8); every other file unchanged.
 
-**B1, red on base** (the new test file applied to the base source): collection succeeds; every case that calls `link_contradiction`, `record_episode_contradictions`, `belief_shadow=` or `_belief_shadow` fails (AttributeError or TypeError). C11 fails at `engine._belief_shadow`. All 24 are expected red. Measured (Revision 1, the oracle's test file run against the base `src`): 23 red, and C15 green only because that harness parsed the oracle's source through `__file__`; on a base tree C15's unpacking finds no `link_contradiction` and fails.
+**B1, red on base** (the new test file applied to the base source): collection succeeds; every case that calls `link_contradiction`, `record_episode_contradictions`, `belief_shadow=` or `_belief_shadow` fails (AttributeError or TypeError). C11 fails at `engine._belief_shadow`. All 26 are expected red (C17 and C18 call `record_episode_contradictions`). Measured (Revision 1, the oracle's test file run against the base `src`): 23 red, and C15 green only because that harness parsed the oracle's source through `__file__`; on a base tree C15's unpacking finds no `link_contradiction` and fails.
 
 **Mutation table.** This is the campaign of record. Each mutant replaces a single line in place (after normalising CRLF) with a `.mutbak` sibling, restored in `finally`. K1: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1426_s2_episode_contradictions.py -q -n 0 -p no:randomly`. Run the unmutated baseline first. An anchor not found is INERT.
 
@@ -1178,9 +1319,12 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1426_s2_episode_contradictions.p
 | R7 | belief_shadow.py | `            holder=min(str(c.agent_id) for c in group),` | `            holder=str(first.agent_id),` | the holder is set the same way for any order | C5 |
 | R8 | belief_shadow.py | `    return number if math.isfinite(number) else None` | `    return number` | NaN and infinity stored as null | C8 |
 | R9 | belief_shadow.py | `    except (TypeError, ValueError, OverflowError):` | `    except (TypeError, ValueError):` | a huge integer stored as null | C8 |
-| R10 | belief_shadow.py | `            return 0` (3rd occurrence: the new method's `except`; the 1st and 2nd are `record_divergence`'s) | `            raise` | the recorder raises nothing | C9 |
+| R10 | belief_shadow.py | `            return 0` (3rd occurrence: the new method's `except`; the 1st and 2nd are `record_divergence`'s) | `            raise` | the recorder raises no `Exception` | C9 |
 | R11 | belief_shadow.py | `HOOK_MARK_CONTRADICTED = "episode.mark_contradicted"` | `HOOK_MARK_CONTRADICTED = "records.contradict_entry"` | the hook named | C5 |
 | R12 | belief_shadow.py | `            trigger_kind=TRIGGER_AD403_CONTRADICTION,` | `            trigger_kind=TRIGGER_AD554_DIVERGENCE,` | the trigger named | C5 |
+| R13 | belief_shadow.py | `        "AD-1426: the belief shadow ledger records at %s; no confidence, recall weight or trust value is changed", path,` | `        "AD-1426: the belief shadow ledger records at %s; nothing it records is applied", path,` | the startup line is true (Revision 2) | C14 |
+| Y1 | belief_shadow.py | `                if pacer.due():` | `                if False:` | **the event loop gets a turn between links** (Revision 2) | C17, C18 |
+| Y2 | belief_shadow.py | `_LINKS_PER_YIELD = 4` | `_LINKS_PER_YIELD = 10**9` | the turn comes every 4 links, not once per call (Revision 2) | C17, C18 |
 | D1 | dreaming.py | `        if contradictions and self._belief_shadow is not None:` | `        if False:` | the dream records | C10 |
 | D2 | dreaming.py | `            await self._belief_shadow.record_episode_contradictions(contradictions, episodic_memory=self.episodic_memory)` | the same line followed by `; self.trust_network.record_outcome(contradictions[0].agent_id, success=False, source="ad1426_mutant")` | **A4: no trust moves** | C10 |
 | D3 | dreaming.py | `        self._belief_shadow = belief_shadow  # AD-1426 S2: Step 3.5's recorder; None, the default, runs none` | `        self._belief_shadow = None` | the constructor keeps it | C10, C13 |
@@ -1191,16 +1335,16 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1426_s2_episode_contradictions.p
 
 In the D4 row the `\|` is a table escape; the anchor has a plain `|`. Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing case.
 
-**Under D3 and W2 the pytest process may not exit** (Revision 1, measured twice): the summary line printed (D3: 3 failed in 21.65 s; W2: 1 failed in 20.24 s) and the process was still alive 300 s and 200 s later. Unmutated, C14 alone exits (1 passed, 21.23 s), and so does the whole file. Give each mutant run a timeout and classify it from the summary line; a run that prints its failures and then stays alive is KILLED, not a timeout.
+**Under D3, W2 and R13 the pytest process may not exit** (Revision 1, measured twice; R13 in Revision 2): the summary line printed (D3: 3 failed in 21.65 s; W2: 1 failed in 20.24 s; R13: 1 failed in 16.22 s) and the process was still alive 300 s and 200 s later (R13: still alive at the 300 s timeout). Unmutated, C14 alone exits (1 passed, 21.23 s), and so does the whole file. Give each mutant run a timeout and classify it from the summary line; a run that prints its failures and then stays alive is KILLED, not a timeout.
 
-**Operation counts and growth (rules f and g).** The counts are asserted, not estimated: C3 runs at 6 pairs (above what a 50-episode window gives in practice) and at 24 (4x), and asserts reads `2n` and writes `n` for new links, then reads `n` and writes 0 for the repeat, through a counting wrapper on the real collection; the ledger gets one `append` per call. The growth is linear in distinct pairs. The detector's own pair loop (`contradiction_detector.py:84-123`, quadratic in the window of `replay_episode_count` = 50) is unchanged.
+**Operation counts and growth (rules f and g).** The counts are asserted, not estimated: C3 runs at 6 pairs and at 24 (4x), and asserts reads `2n` and writes `n` for new links, then reads `n` and writes 0 for the repeat, through a counting wrapper on the real collection; the ledger gets one `append` per call (C17). The growth is linear in distinct pairs. A default 50-episode window can give 625 distinct pairs (the review's probe, section 16: about 6 s of synchronous ChromaDB work); C17 pins one turn of the event loop after every 4th link and none inside a link, and section 16 gives the measured gaps. The detector's own pair loop (`contradiction_detector.py:84-123`, quadratic in the window of `replay_episode_count` = 50) is unchanged.
 
 ## 9. Phases (the orchestrator; checkpoint after each)
 
 1. **Preconditions.** `git rev-parse HEAD`; `git diff --stat HEAD` shows only this contract. Each SEARCH of sections 6 and 7 matches exactly once. A Glob for `tests/test_ad1426_s2*` returns nothing; a Grep for `link_contradiction|record_episode_contradictions` in `src` returns nothing.
-2. **Apply.** Checkpoints: `BeliefShadowRecorder` has 5 methods; `pytest --collect-only -q tests/test_ad1426_s2_episode_contradictions.py` lists 24; `gen_config_reference.py` then `--check` passes; `check_config_facade.py --update-baseline` changes exactly the two digest lines of section 5, then `--check` passes.
+2. **Apply.** Checkpoints: `BeliefShadowRecorder` has 5 methods; `pytest --collect-only -q tests/test_ad1426_s2_episode_contradictions.py` lists 26; `gen_config_reference.py` then `--check` passes; `check_config_facade.py --update-baseline` changes exactly the two digest lines of section 5, then `--check` passes.
 3. **Focused command and preflight** (section 8).
-4. **Mutation campaign** E1 to E4, R1 to R12, D1 to D5, W1, W2. Restore every file and confirm with `git diff --stat` that the tree matches the end of step 2.
+4. **Mutation campaign** E1 to E4, R1 to R13, Y1, Y2, D1 to D5, W1, W2 (26 rows). Restore every file and confirm with `git diff --stat` that the tree matches the end of step 2.
 5. **Trackers.** Substitute `YYYY-MM-DD` in P-T1 and P-T2; run `gen_ad_ledger.py`, then `--check`, then `git diff --check`.
 6. **Stage** the section 4 paths by name. Checkpoint: `git diff --cached --stat` lists exactly 17 files (13 code, data and generated; 4 trackers), none with more than 200 deletions.
 
@@ -1221,6 +1365,8 @@ Brief the Diff Reviewer with properties to verify:
 - `link_contradiction` writes only the key `contradicted_by_json`, passes no document, and returns False with no write for each case its docstring names; a second call with the same ids writes nothing.
 - `record_episode_contradictions` raises no `Exception`, calls `link_contradiction` once per distinct `Contradiction.id`, writes one row per call that returned True, in one `append`, and reads no episode text (`user_input`, `reflection`, `description` are never read).
 - The row's columns are those of section 1; `detail` holds names and numbers only, and a non-finite or non-numeric similarity is null.
+- Responsiveness (Revision 2): `record_episode_contradictions` awaits `asyncio.sleep(0)` after every 4th link and nowhere else; the turn falls between two `link_contradiction` calls, never inside one (`link_contradiction` makes no call but those C15 lists), and the rows are still written in one `append` after the last link. A cancellation at the turn propagates and leaves the links already written without rows (section 3). C17 and C18 pin it; section 16 gives the measured gaps.
+- The startup line of `build_belief_shadow` and every docstring, comment and description S2 touches claim no more than the code does: an armed dream writes `contradicted_by` links and changes no confidence, recall weight or trust value (Revision 2, list of places).
 - The engine receives the recorder at construction: `ProbOSRuntime.start` builds it (`runtime.py:3149`) before `init_dreaming` (`:3307`), which passes it to `DreamingEngine(...)` before `dream_scheduler.start()`.
 - No new code calls a trust method or a confidence writer; the recorder's only episodic call is `link_contradiction`.
 - No recall score reads `contradicted_by` (section 17, A2); C4 pins recall order and scores.
@@ -1230,7 +1376,7 @@ Brief the Diff Reviewer with properties to verify:
 
 ## 12. PR body
 
-> AD-1426 S2 (`Refs #2074`; #2074 stays open for S3 and S4). Armed (`belief_revision.enabled`, default false), each AD-403 contradiction a dream finds is linked on its older episode (`EpisodicMemory.link_contradiction`: AD-871's `contradicted_by` gains the newer episode's id, one metadata key, no re-embedding) and written to the belief shadow ledger as one `ad403_episode_contradiction` row per link written (target the older episode, holder an agent id, evidence the newer episode; no episode text). The recorder reaches the dreaming engine at construction, before the dream scheduler starts. The conditions are in the contract's section 3 (`prompts/ad-1426-s2-episode-contradictions-shadow.md`) and the two methods' docstrings. Off, the dream runs no new step. No confidence, recall score or trust value moves; a test runs a real dream with a real trust network and checks it, and another pins recall order and scores before and after a link. Tests: `tests/test_ad1426_s2_episode_contradictions.py` (16 functions, 24 cases). Review: <rounds and outcome>. Gate: `ad-1426-s2`, <full | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/ad-1426-s2.receipt.json`. **The flag stays off after the merge. Arming it on the vessel starts the shadow trial and, from this slice, also writes `contradicted_by` links on the vessel's episodes; that remains the Captain's decision.** Live checks once armed and restarted: L3, after a dream whose log shows `Memory contradiction:`, `SELECT trigger_kind, target_id, holder, evidence_ids FROM belief_shadow_event WHERE trigger_kind = 'ad403_episode_contradiction'` (read-only) shows one row per newly linked pair. Remaining on #2074: S3 (AD-583f), S4 (the corroboration tool).
+> AD-1426 S2 (`Refs #2074`; S3 and S4 of #2074 follow). Armed (`belief_revision.enabled`, default false), each AD-403 contradiction a dream finds is linked on its older episode (`EpisodicMemory.link_contradiction`: AD-871's `contradicted_by` gains the newer episode's id, one metadata key, no re-embedding) and written to the belief shadow ledger as one `ad403_episode_contradiction` row per link written (target the older episode, holder an agent id, evidence the newer episode; no episode text). The recorder gives the event loop a turn every 4 links, so a 50-episode window's hundreds of pairs do not hold it for seconds. The recorder reaches the dreaming engine at construction, before the dream scheduler starts. The conditions are in the contract's section 3 (`prompts/ad-1426-s2-episode-contradictions-shadow.md`) and the two methods' docstrings. Off, the dream runs no new step. No confidence, recall score or trust value moves; a test runs a real dream with a real trust network and checks it, and another pins recall order and scores before and after a link. Tests: `tests/test_ad1426_s2_episode_contradictions.py` (18 functions, 26 cases). Review: <rounds and outcome>. Gate: `ad-1426-s2`, <full | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/ad-1426-s2.receipt.json`. **The flag stays off after the merge. Arming it on the vessel starts the shadow trial and, from this slice, also writes `contradicted_by` links on the vessel's episodes; that remains the Captain's decision.** Live checks once armed and restarted: L3, after a dream whose log shows `Memory contradiction:`, `SELECT trigger_kind, target_id, holder, evidence_ids FROM belief_shadow_event WHERE trigger_kind = 'ad403_episode_contradiction'` (read-only) shows one row per newly linked pair. Remaining on #2074: S3 (AD-583f), S4 (the corroboration tool).
 
 ## 13. What this does not change
 
@@ -1248,13 +1394,14 @@ Brief the Diff Reviewer with properties to verify:
 
 ## 15. Acceptance criteria
 
-- The 24 new cases pass and every focused file stays green.
+- The 26 new cases pass and every focused file stays green.
+- **Responsiveness (Revision 2):** the recorder gives the event loop a turn after every 4th link and never inside one, with one `append` (C17, Y1 and Y2 killed); a cancellation at the turn propagates and leaves the written links without rows (C18); the startup line claims only what holds (C14, R13 killed).
 - **A1 (S2's surface):** off, a dream finds the contradiction and writes no link and no file (C11, D5); `init_dreaming` without the argument gives the engine None (C13).
 - **A2 (AD-403):** armed, each new link is recorded with trigger, hook, target, holder, evidence id and time, through a real dream (C5, C10); a repeat dream adds no row (C10).
 - **A4 (AD-403):** a real dream over a real `TrustNetwork` moves no raw score and adds no trust event (C10, D2 killed), and the new functions call no trust or confidence writer (C15).
 - **Design point 3:** the link is written once, as one metadata key, with no re-embedding (C1), and recall order and scores are unchanged by it (C4).
 - The preflight is green; the facade baseline changes in the two digest lines of section 5 and nowhere else.
-- E1 to E4, R1 to R12, D1 to D5, W1 and W2 KILLED.
+- E1 to E4, R1 to R13, Y1, Y2, D1 to D5, W1 and W2 KILLED.
 - No file outside section 4 changed.
 - Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
@@ -1285,6 +1432,23 @@ Brief the Diff Reviewer with properties to verify:
 | Architecture baseline holds no magnitudes; the rows | `docs/development/architecture-baseline.yaml:1-6`, `:535-561` |
 | Line endings | `git ls-files --eol`: `DECISIONS.md`, `PROGRESS.md`, `docs/development/config-profiles.yaml`, `docs/development/config-reference.md`, `src/probos/cognitive/belief_shadow.py`, `src/probos/cognitive/belief_shadow_store.py`, `src/probos/cognitive/dreaming.py`, `src/probos/cognitive/episodic.py`, `src/probos/cognitive/storage_declarations.py`, `src/probos/config_models/knowledge.py`, `src/probos/runtime.py`, `src/probos/startup/dreaming.py`, `tests/fixtures/ad1346_store_census.py`: all `i/lf w/crlf` (13) |
 | Reference projects | `docs/research/reference-projects.md:20`, `:48`, `:50`, `:58-63` |
+| BF-932's turn (Revision 2) | `utils/loop_yield.py:12-29` (`LoopYield(every).due()`); its uses `episodic.py:65`, `:70` (`_DECAY_EPISODES_PER_YIELD = 8`), `:2684-2687`; `dreaming.py:59`, `:68-69`, `:974-975`; `knowledge/records_store.py:307`, `:1629`; the module-`asyncio` stand-in precedent `tests/test_bf932_d1_dream_yields.py:285-296` |
+| `to_thread` in `episodic.py` (Revision 2, section 3) | `:404`, `:575`, `:965`, `:2652` (paged migration reads and writes) |
+| The startup line and the docstrings of finding 2 (base) | `belief_shadow.py:42` (class), `:120` (`logger.info`); `belief_shadow_store.py:77` (row); `storage_declarations.py:352` |
+
+**Event-loop gap (Revision 2, review finding 1).** `G:\tmp\arch-probe-2074\test_probe_loop_gap.py`, a pytest port of the reviewer's `stored_window_probe.py` (python.exe is outside the bridge): 50 episodes stored through the public `store()`, 625 AD-403 pairs, a 2 ms heartbeat; "dream gap" is the largest gap over the whole dream, "recorder gap" the largest gap clipped to the recorder's call. One session, the oracle's `src`, `every` set by monkeypatching `_LINKS_PER_YIELD`:
+
+| `every` | dream s | dream gap s | recorder s | recorder gap s |
+|---|---|---|---|---|
+| off (no recorder) | 2.59 | 0.765 (the session's first dream: model warm-up) | - | - |
+| 1 | 7.00 | 0.157 | 6.35 | 0.044 |
+| **4 (chosen)** | 6.29 | 0.155 | 5.66 | **0.095** |
+| 8 | 6.27 | 0.189 | 5.67 | 0.167 |
+| 16 | 6.14 | 0.333 | 5.57 | 0.333 |
+| 32 | 6.50 | 0.791 | 5.88 | 0.791 |
+| 10**9 (Revision 1's behaviour) | 6.75 | 6.098 | 6.08 | 6.070 |
+
+The reviewer's and the orchestrator's runs of the Revision 1 candidate: off 0.640 s and 0.646 s with largest gaps 0.195 s and 0.206 s; on 6.350 s and 6.406 s with 5.814 s and 5.822 s. **Choice:** 4. The dream's own steps already give gaps of 0.155 to 0.206 s; at 4 the recorder's gap (0.095 s) stays below them, and at 8 (0.167 s) it is level with them, with no margin for a slower host (the second dream of each session ran about 5x slower: 31 to 41 s for the recorder). The cost: 156 turns for 625 links; the recorder's time did not rise measurably (5.66 s at 4, 5.67 s at 8, 6.08 s with none). What a turn can let in: another coroutine runs between two links; each link's read and write stay together, so a concurrent link to the same episode is not lost by the turn (section 18). The second dream of each session (41.2 s on the candidate, 31.3 s at 8) is a warm-up outlier, recorded and not used.
 
 **Conditions, as the code checks them:**
 
@@ -1296,6 +1460,8 @@ Brief the Diff Reviewer with properties to verify:
 | the link's result | what `update_episode_metadata` returns |
 | the recorder skips a pair | `not isinstance(older, str) or not isinstance(newer, str) or not older or not newer or older == newer` |
 | the recorder writes a row | `await episodic_memory.link_contradiction(...)` is truthy |
+| the recorder gives the loop a turn | `pacer.due()` after a link: every `_LINKS_PER_YIELD` (4) links; `await asyncio.sleep(0)` (Revision 2) |
+| the startup line | logged after `store.start()` returned True, the recorder about to be built |
 | a similarity is null | `float(value)` raises `TypeError`, `ValueError` or `OverflowError`, or the float is not finite |
 | the engine records | `contradictions` is non-empty and `self._belief_shadow is not None` |
 | the engine's recorder is None | the constructor's default, or `init_dreaming`'s default, or `runtime.belief_shadow` None (`build_belief_shadow`: `config.enabled is not True` or `not await store.start()`) |
@@ -1326,7 +1492,7 @@ Brief the Diff Reviewer with properties to verify:
 - **Blind spots.**
   - **The heuristic.** AD-403 calls two episodes contradictory when their inputs overlap by word Jaccard and an outcome disagrees for the same intent and agent; a flaky tool or a changed environment gives a "contradiction" in which the older memory was right at its time. The link says "contradicted by", not "wrong", and nothing weighs it; the trial must read the rows with that in mind.
   - **Repeats.** A pair stays in the 50-episode window across dreams; the link makes repeats free (one read each, no row). A row lost to a failed `append` is not recorded again (section 3).
-  - **Concurrent dreams** (not established): an interleaved read and write on one older episode could keep one of two new ids. A later dream re-links the missing one while the pair is in the window.
+  - **Concurrent dreams** (not established): an interleaved read and write on one older episode could keep one of two new ids. A later dream re-links the missing one while the pair is in the window. Revision 2's turn adds points where another coroutine runs between two links, and none inside a link's read and write, so it does not open that window. The review's overlap probe (two cycles of one engine; a dream beside recall) kept both links and two rows on the Revision 1 candidate; it was not re-run on Revision 2.
   - **Rebuilds** (not established): the link lives in ChromaDB metadata; a rebuild of the vector store from files that predate the link would drop it.
   - **Dangling ids.** The newer episode may later be evicted; the older keeps its id. Nothing looks these ids up today.
   - **Plan-mode episodes** never reach the detector (`dreaming.py:89-101`), so they are never linked.
@@ -1393,3 +1559,117 @@ The whole focused command was not re-run after the baseline change; the one file
 7. **Two prose words** of this contract are reworded to avoid the three substrings (section 3, "S1 set the per-pair API"; section 18, "Nothing looks these ids up today").
 
 Unchanged: the code of sections 1 to 6, every other line of the test file, the 24 cases, the mutation table's rows and killers (each named killer failed), and the design (`Design: holds`).
+
+## Revision 2, 2026-12-17 (review round 1, `gpt-6.1-sol`: findings 1 and 2 repaired, 3 and 4 recorded; the decisions are the Architect's)
+
+1. **Finding 1 (P2, ordinary reach): the recorder held the event loop for seconds.** At a default 50-episode window of 625 pairs every link is synchronous ChromaDB work, so the loop got no turn for about 6 s. Repair: BF-932's `LoopYield` in `record_episode_contradictions`, a turn (`await asyncio.sleep(0)`) after every 4th link, never inside a link; the one `append` after the last link is kept. `every` = 4 is chosen from the measured gap (section 16, "Event-loop gap": the recorder's gap is 6.070 s without the turn, 0.095 s at 4 and 0.167 s at 8, against the dream's own 0.155 to 0.206 s). The cancellation consequence is stated once, in the docstring and section 3. Changed: P-R2 (`import asyncio`, the `LoopYield` import), P-R3 (`_LINKS_PER_YIELD = 4`), P-R4 (the docstring's last sentences and the loop); section 1 (the constant); section 3 (the recorder bullet; the batched-read rejection no longer says "a dream finds few pairs"; a `to_thread` rejection added); section 8 (the counts paragraph no longer says 6 pairs is above a window's yield; rows Y1, Y2); section 11; section 12; section 15; section 16; section 18 (concurrent dreams); P-T1 (one sentence); P-T2 (the batched-read rejection). Tests: C17 pins the order link x4, turn, link x4, turn, link x2, one append (stand-ins for the links, the store and the module's `asyncio`, as `tests/test_bf932_d1_dream_yields.py:285-296` does); C18 cancels at the first turn with a real `EpisodicMemory` and the real ledger: `CancelledError` propagates, no warning is logged, the four links written stay without rows, and a second call writes one row, for the fifth pair only. "Never inside one" is pinned by C17's order for the recorder and by C15's exact call set for `link_contradiction` (no `sleep`).
+2. **Finding 2 (P3, ordinary reach): the startup line said "nothing it records is applied".** P-R5 replaces it with "no confidence, recall weight or trust value is changed"; C14 now asserts the line (R13 kills the old text). The claim-family sweep, a closed list:
+   - **Patterns:** `applied`, `[Nn]othing`, `[Nn]ever`, `\b[Oo]nly\b`, plus `would-be` (the same claim: a row describes a change not made). Case-sensitive Grep, as written.
+   - **Places searched:** this contract (all sections, P-T1, P-T2, section 12); the candidate's `belief_shadow.py` and `belief_shadow_store.py` (whole); `config_models/knowledge.py:424-441` (the setting); `storage_declarations.py:340-364` (the declaration); `tests/fixtures/ad1346_store_census.py:115`; `docs/development/config-profiles.yaml:719-731`; `PROGRESS.md`, `DECISIONS.md` and `config-reference.md` for `AD-1426.*(applied|[Nn]othing|[Nn]ever)`.
+   - **Changed (5):** `belief_shadow.py:120` (base) the startup line (P-R5); `belief_shadow.py:42` (base) the class docstring "Writes would-be changes" (P-R6); `belief_shadow_store.py:77` (base) the row docstring "One would-be change" (P-L2); `storage_declarations.py:352` "one ... row per would-be change" (P-S2, now three lines); this contract's R10 property "the recorder raises nothing" (now "no `Exception`": a `CancelledError` can now propagate).
+   - **Kept, each true at its line:** `belief_shadow.py` P-R1 ("`record_divergence` (S1) ... applies nothing": S1's path writes rows only), `:12` ("never sums rows"), `build_belief_shadow`'s docstring ("building nothing", "nothing is recorded": the recorder is None); `belief_shadow_store.py:3-9` (P-L1: "no confidence, recall weight or trust value", "before any weight is applied"), `:12`, `:15`, `:82` ("never content": S2's `detail` holds intents, agent ids, outcomes and a similarity), `:156`, `:164`, `:173`, `:181`, `:188` ("nothing is recorded": a store that does not start gives no recorder, so no link either), `:201`; the setting's description (P-C1: S1 "recorded and not applied"; off "writes no link"); `storage_declarations.py:358` ("Built only while"), `:361` ("never written": S1's version check); `config-profiles.yaml:726` (S1's notebook-seam case: "OFF, nothing is built ... the path emits what it emits armed", true of that path); P-D5's and P-W5's comments; P-T1 ("nothing is re-embedded", "Nothing while ... off"); P-T2 ("a link that nothing weighs yet", "a repeat changes nothing"); section 12 (no hit stronger than the code); S1's dated entries `PROGRESS.md:43`, `DECISIONS.md:61` and the base `config-reference.md:733` (S1's record; the reference row is regenerated from P-C1). The contract's other hits are base facts (sections 0, 2, 17) or process text.
+3. **Recorded, not repaired (for S3, the next slice that touches the recorder):**
+   - **Finding 3 (P3, injected only):** the docstring's "a failure is logged as a warning and gives 0" does not cover the real `EpisodicMemory`, which turns a storage exception into False with a DEBUG line (`episodic.py:2467-2469` for `get_by_ids`; `update_episode_metadata` likewise): that pair gives no row and no warning. Reach: an injected collection failure; the docstring sentence is unchanged (P-R4 keeps it word for word).
+   - **Finding 4 (P3, injected only):** `_finite` stores a numeric string or numeric bytes (`"0.875"`) as its number, so "a non-number ... is stored as null" (section 3, Inputs) is stronger than "a value `float()` refuses". Reach: the production detector passes floats (`contradiction_detector.py:100-123`). No sentence changed.
+4. **Size** (the header): 687 lines added before the trackers, 698 with them, 87 over the 600-line guide; the repair's own lines are the excess (17 source, 70 test).
+5. **PR text** (section 12, rewritten here for the counts): its first line held the status word `open`, which section 4 rejects in PR text; it now reads "S3 and S4 of #2074 follow". Found by a Grep of section 4's status words over this contract, not by the review.
+6. **Counts:** 18 functions, 26 cases (C17, C18 new); 26 mutation rows (R13, Y1, Y2 new); 27 labelled blocks (P-R5, P-R6, P-L2 new); the focused command is unchanged (34 files); the code commit's 13 paths and the staging checkpoint's 17 files are unchanged.
+
+**Executed read-back (oracle `G:\tmp\arch-oracle-2074`, the Revision 1 candidate plus this delta; the invocation of section 19):**
+
+| Step | Result |
+|---|---|
+| Audit probe `test_probe_contract_audit.py` (its block count raised from 24 to 27) | 4 passed, 0.14 s: each of the 27 SEARCH blocks occurs once in the base and once at its turn; each applied file equals the oracle's; the new file equals section 7's block (529 lines); no added line holds the three substrings or a non-ASCII character. Numstat: +166 -23 with the trackers. |
+| New file | 26 passed, 18.86 s (C14 9.79 s, C1 5.80 s). |
+| Focused command (34 files) plus `tests/test_bf932_d1_dream_yields.py` (the `LoopYield` tests) | 1081 passed, 0 failed, 284.43 s. Revision 1's 34 files gave 1057 at the build; +2 new cases; the added file gives the rest. It includes `test_ad1426_s1_belief_shadow.py`, `test_dreaming.py`, the store registry and the AD-1346 censuses (the declaration's text changed) and `test_layer_boundaries.py` (the new `probos.utils` import). |
+| Loop-gap probe `test_probe_loop_gap.py` | Before, on the Revision 1 candidate: recorder gap 41.23 s (the session's second dream, slowed about 5x by warm-up; off 1.103 s), so Revision 1's warm figure is taken at `every` = 10**9 in the after-session: 6.070 s, which matches the review's 5.814 s and 5.822 s. After: 0.095 s at 4 (chosen), 0.167 s at 8; the full table is in section 16. 8 passed, 101.21 s. |
+| Y1 `if False:` | KILLED: C17 (order differs at index 4), C18 (`DID NOT RAISE CancelledError`); 2 failed, 6.87 s |
+| Y2 `_LINKS_PER_YIELD = 10**9` | KILLED: C17, C18; 2 failed, 6.74 s |
+| R13 the old startup text | KILLED: C14 (`assert 'no confidence, recall weight or trust value is changed' in ...`); 1 failed, 16.22 s; the process stayed alive after the summary (section 8) |
+
+Each mutant was an exact-line Edit restored by an Edit; the audit probe, run after the three, proves the restoration. Not run (bridge): `run_test_gate.py --preflight-only`, the generators, `git diff --check`, `git diff --numstat` on the oracle; the review's other probes (`consumer_probes.py`, `concurrency_probe.py`, `startup_probe.py`) were not re-run.
+
+**Delta for the Builder** (to the Revision 1 candidate; CRLF working tree, match after normalising):
+
+- `src/probos/cognitive/belief_shadow.py`, five edits:
+  1. SEARCH
+     ```python
+     from __future__ import annotations
+
+     import logging
+     ```
+     REPLACE
+     ```python
+     from __future__ import annotations
+
+     import asyncio
+     import logging
+     ```
+  2. SEARCH
+     ```python
+         BeliefShadowRow,
+         BeliefShadowStore,
+     )
+
+     if TYPE_CHECKING:
+     ```
+     REPLACE
+     ```python
+         BeliefShadowRow,
+         BeliefShadowStore,
+     )
+     from probos.utils.loop_yield import LoopYield  # BF-932
+
+     if TYPE_CHECKING:
+     ```
+  3. SEARCH
+     ```python
+     TARGET_EPISODE = "episode"
+     """``target_kind`` of an episode id."""
+     ```
+     REPLACE: the same two lines, then a blank line and the three lines `# AD-1426 S2: each link ...`, `# gives the event loop ...`, `_LINKS_PER_YIELD = 4` exactly as in P-R3's REPLACE.
+  4. In `record_episode_contradictions`: the docstring's last three lines and the loop, Revision 1's text (the SEARCH) to P-R4's REPLACE text for the same lines: SEARCH
+     ```python
+             ``Exception``: a failure is logged as a warning and gives 0. A link written before a failure, or before an
+             ``append`` that fails (it logs and returns 0), stays without its row.
+             """
+     ```
+     REPLACE
+     ```python
+             ``Exception``: a failure is logged as a warning and gives 0. After every ``_LINKS_PER_YIELD``-th link the
+             loop awaits ``asyncio.sleep(0)``: between two links, never inside one. A link written before a failure,
+             before an ``append`` that fails (it logs and returns 0), or before a cancellation at that ``await``
+             (``CancelledError`` is not an ``Exception``, so it propagates) stays without its row.
+             """
+     ```
+     and SEARCH
+     ```python
+                 rows: list[BeliefShadowRow] = []
+                 for group in pairs.values():
+                     first = group[0]
+                     if await episodic_memory.link_contradiction(first.older_episode_id, first.newer_episode_id):
+                         rows.append(self._episode_row(now, group))
+                 return await self._store.append(rows)
+     ```
+     REPLACE
+     ```python
+                 rows: list[BeliefShadowRow] = []
+                 pacer = LoopYield(_LINKS_PER_YIELD)
+                 for group in pairs.values():
+                     first = group[0]
+                     if await episodic_memory.link_contradiction(first.older_episode_id, first.newer_episode_id):
+                         rows.append(self._episode_row(now, group))
+                     if pacer.due():
+                         await asyncio.sleep(0)  # between two links, never inside one
+                 return await self._store.append(rows)
+     ```
+  5. P-R5 and P-R6 as written in section 6 (their SEARCH text is unchanged by Revision 1).
+- `src/probos/cognitive/belief_shadow_store.py`: P-L2 as written.
+- `src/probos/cognitive/storage_declarations.py`: SEARCH `            "Append-only: one belief_shadow_event row per would-be change, and no UPDATE. Each append deletes "` REPLACE `            "Append-only: one belief_shadow_event row per recorded change, and no UPDATE. Each append deletes "` (one line; Revision 1's two lines of P-S2 are already in place).
+- `tests/test_ad1426_s2_episode_contradictions.py`: **replaced whole** by section 7's block (529 lines).
+- Trackers: P-T1 and P-T2 as now written (if already applied: P-T1's Change bullet gains `It gives the event loop a turn every 4 links.` after `no episode text.`, and its Tests line reads `18 functions, 26 cases`; P-T2's Rejected bullet's batched-read clause reads as now written); then `gen_ad_ledger.py` and `--check`.
+- No other file changes: the setting's description, the config reference and the facade baseline are unchanged from Revision 1 (no `schema_sha256` moves).
+
+Then: `pytest --collect-only` lists 26; run the focused command; run the whole 26-row campaign (R13, Y1 and Y2 are new; the 23 Revision 1 rows' anchors are unchanged, but the test file that killed them is replaced and `belief_shadow.py` differs, so the earlier campaign does not carry over).
+
+Design: holds. The repair adds a turn inside the recorder's loop and changes no interface, trigger, row, wiring or flag; S1's API and the 5-method count stand.
