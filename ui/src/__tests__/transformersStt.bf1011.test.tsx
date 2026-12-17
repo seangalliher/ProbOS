@@ -275,7 +275,8 @@ describe('BF-1011 health fallbacks and classification', () => {
       await afterArm?.(worker);
       await _primeTransformersModel();
       expect(worker.posted[0]).toEqual({ type: 'init', model: TINY });
-      expect(getTransformersSttStatus()).toEqual(loading(TINY));
+      // BF-1029: the fallback is marked so the HXI says so
+      expect(getTransformersSttStatus()).toEqual({ ...loading(TINY), fallback: 'default' });
       // The fallback is not remembered as the configured model: the next arm reads again.
       terminateTransformersStt();
       armTransformersStt();
@@ -521,7 +522,8 @@ describe('BF-1011 status and progress', () => {
     }
     expect(Math.max(...fractions)).toBeLessThanOrEqual(0.99);
     // Session creation: the library's ready (no name) arrives with every byte in, before the worker's.
-    expect(states[last - 1]).toEqual(loading(RECORDED_MODEL, 0.99));
+    // BF-1029: a loading status carries the sized files' total whenever it carries a fraction
+    expect(states[last - 1]).toEqual({ ...loading(RECORDED_MODEL, 0.99), bytes: sumTotal });
     expect(states[last]).toEqual({ state: 'ready', model: RECORDED_MODEL });
   });
 
@@ -546,7 +548,9 @@ describe('BF-1011 status and progress', () => {
     const worker = FakeWorker.instances[0];
     events.forEach((event, index) => {
       progress(worker, { name: MEDIUM, ...event });
-      expect(getTransformersSttStatus()).toEqual(loading(MEDIUM, fractions[index]));
+      // BF-1029: a fraction carries the sized files' total (100 in each row that reaches one)
+      expect(getTransformersSttStatus()).toEqual(
+        fractions[index] === null ? loading(MEDIUM, null) : { ...loading(MEDIUM, fractions[index]), bytes: 100 });
     });
     if (_label === 'warm load') {
       progress(worker, { status: 'ready', task: 'automatic-speech-recognition', model: MEDIUM });
