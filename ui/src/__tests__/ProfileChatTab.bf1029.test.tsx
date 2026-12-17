@@ -9,7 +9,7 @@
  * Each case asserts its premise before the assertion that matters: that the tab rendered, that the status
  * reached the store and the tab, and, where a case advances time, that the fake clock moved and fired the timer
  * the case relies on, so a tab that never reads the stores, or a clock that never fires, cannot pass a case by
- * showing nothing. The first line of each case's comment names the section 6 mutation rows it kills.
+ * showing nothing. The first line of each case's comment names the case (§4); the second, its premise.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -180,7 +180,7 @@ afterEach(() => {
 });
 
 describe('BF-1029 the composer says which speech model is loading', () => {
-  // P1: kills section 6 row P9 (the "asking the vessel" line returned as nothing).
+  // P1 (§4): the region says the vessel is being asked which model to load.
   // Premise: the region is absent until the status arrives.
   it('resolving_says_it_is_asking_the_vessel', async () => {
     const micButton = await renderTab();
@@ -196,7 +196,7 @@ describe('BF-1029 the composer says which speech model is loading', () => {
     expect(corner.querySelectorAll('[role="status"]')).toHaveLength(1);
   });
 
-  // P2: kills no section 6 row.
+  // P2 (§4): a load with no fraction yet names the model.
   // Premise: the bar rendered with no percentage, so the tab saw a load that has no fraction yet.
   it('loading_without_a_fraction_names_the_model', async () => {
     const micButton = await renderTab();
@@ -211,7 +211,7 @@ describe('BF-1029 the composer says which speech model is loading', () => {
     expect(notice.parentElement).toBe(micButton.parentElement);
   });
 
-  // P3: kills section 6 rows P6 (the percent and size not hidden) and P10 (the "downloading" line never reached).
+  // P3 (§4): a download shows its percent and size, hidden from assistive technology.
   // Premise: the bar, which reads the same status, says 45.
   it('downloading_shows_percent_and_size_and_hides_them_from_assistive_tech', async () => {
     const micButton = await renderTab();
@@ -233,7 +233,7 @@ describe('BF-1029 the composer says which speech model is loading', () => {
     expect(getRegion().textContent).toBe('Downloading speech model Xenova/whisper-medium.en: 50% of 1 MB');
   });
 
-  // P4: kills section 6 rows P3 (ready never said) and P4 (the ready line never ends).
+  // P4 (§4): ready is said for four seconds after a load this view saw.
   // Premises: this view saw the load, and the fake clock moves by what is asked.
   it('ready_is_said_for_four_seconds_after_this_view_saw_the_load', async () => {
     const micButton = await renderTab();
@@ -256,7 +256,7 @@ describe('BF-1029 the composer says which speech model is loading', () => {
     expect(getTransformersSttStatus(), 'the model is still ready: only the notice ended').toEqual({ state: 'ready', model: MEDIUM });
   });
 
-  // P5: kills section 6 row P5 (ready said without a seen load). A guard: it holds on the code before the change.
+  // P5 (§4): ready without a load this view saw says nothing.
   // Premise: the tooltip shows the tab read the ready status.
   it('ready_without_a_seen_load_says_nothing', async () => {
     const micButton = await renderTab();
@@ -271,7 +271,7 @@ describe('BF-1029 the composer says which speech model is loading', () => {
     expect(corner.querySelectorAll('[role="status"]')).toHaveLength(0);
   });
 
-  // P6: kills section 6 row P1 (the default sentence skipped).
+  // P6 (§4): the default fallback is said while loading and while ready, and stays.
   // Premises: this view saw the load, and the 4 s ready timer is armed on the fake clock and then fires.
   it('the_default_fallback_is_said_while_loading_and_while_ready_and_stays', async () => {
     const micButton = await renderTab();
@@ -301,7 +301,7 @@ describe('BF-1029 the composer says which speech model is loading', () => {
     expect(corner.querySelectorAll('[role="status"]')).toHaveLength(1);
   });
 
-  // P7: kills section 6 row P2 (the remembered sentence skipped).
+  // P7 (§4): the remembered fallback is said.
   // Premise: the bar shows the tab saw the load.
   it('the_remembered_fallback_is_said', async () => {
     const micButton = await renderTab();
@@ -317,7 +317,7 @@ describe('BF-1029 the composer says which speech model is loading', () => {
     expect(corner.querySelectorAll('[role="status"]')).toHaveLength(1);
   });
 
-  // P8: kills section 6 rows P7 (the open menu does not hide the notice) and P8 (the error loses its place).
+  // P8 (§4): the error takes the notice's place, and the open mic menu hides the notice.
   // Premises: the notice shows first, and the menu is open before the notice must be absent.
   it('the_error_region_takes_precedence_and_the_open_menu_hides_the_notice', async () => {
     const micButton = await renderTab();
@@ -351,7 +351,7 @@ describe('BF-1029 the composer says which speech model is loading', () => {
     expect(corner.querySelectorAll('[role="status"]')).toHaveLength(1);
   });
 
-  // P9: kills no section 6 row. A guard: it holds on the code before the change.
+  // P9 (§4): idle says nothing.
   // Premise: the tooltip shows the tab read the idle status.
   it('idle_says_nothing', async () => {
     const micButton = await renderTab();
@@ -365,8 +365,8 @@ describe('BF-1029 the composer says which speech model is loading', () => {
     expect(corner.querySelectorAll('[role="status"]')).toHaveLength(0);
   });
 
-  // P10: kills no section 6 row. A guard on the batch's precedence: a microphone reason takes the notice's place.
-  // Premise: loading alone shows the notice, so the case is red on the code before the change, which has no notice.
+  // P10 (§4): a microphone reason takes the notice's place in the corner.
+  // Premise: loading alone shows the notice.
   it('a_microphone_reason_takes_the_place_of_the_notice', async () => {
     const micButton = await renderTab();
     const corner = micButton.parentElement as HTMLElement;

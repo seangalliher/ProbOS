@@ -177,7 +177,7 @@ afterEach(() => {
 });
 
 describe('BF-1029 the model chosen without the vessel', () => {
-  // U1: kills T1, T14, T17.
+  // U1 (§4): the vessel cannot be reached and nothing is remembered: tiny loads, marked default.
   it('unreachable_with_nothing_remembered_loads_the_default_marked_default', async () => {
     expect(localStorage.getItem(STT_MODEL_MEMORY_KEY)).toBeNull();
     const worker = await armUnreachable();
@@ -185,7 +185,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(getTransformersSttStatus()).toStrictEqual({ ...loading(TINY), fallback: 'default' });
   });
 
-  // U2: kills T2.
+  // U2 (§4): the vessel cannot be reached and small.en is remembered: small.en loads, marked remembered.
   it('unreachable_with_a_remembered_model_loads_it_marked_remembered', async () => {
     localStorage.setItem(STT_MODEL_MEMORY_KEY, SMALL);
     const worker = await armUnreachable();
@@ -193,7 +193,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(getTransformersSttStatus()).toStrictEqual({ ...loading(SMALL), fallback: 'remembered' });
   });
 
-  // U3: kills T3. A guard for the validation of the remembered value: the init half holds on the unchanged code.
+  // U3 (§4): a remembered value that is not a model id is ignored: tiny loads, marked default.
   it('an_invalid_remembered_value_is_ignored', async () => {
     localStorage.setItem(STT_MODEL_MEMORY_KEY, '../etc');
     expect(localStorage.getItem(STT_MODEL_MEMORY_KEY)).toBe('../etc');
@@ -202,7 +202,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(getTransformersSttStatus()).toStrictEqual({ ...loading(TINY), fallback: 'default' });
   });
 
-  // U4: kills T4.
+  // U4 (§4): a model the vessel names is remembered in this browser.
   it('a_vessel_answer_is_remembered_in_this_browser', async () => {
     expect(localStorage.getItem(STT_MODEL_MEMORY_KEY)).toBeNull();
     _setTransformersHealthSource(counted(answer(MEDIUM)));
@@ -213,7 +213,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(localStorage.getItem(STT_MODEL_MEMORY_KEY)).toBe(MEDIUM);
   });
 
-  // U5: kills T5, T6.
+  // U5 (§4): the fallback reads again after waits of 2, 4, 8, 16 and 32 s, then every 60 s.
   it('the_fallback_retries_on_the_backoff_schedule', async () => {
     await armUnreachable();
     // [milliseconds to advance, reads expected after it]: 2, 4, 8, 16 and 32 s, then every 60 s.
@@ -226,7 +226,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     }
   });
 
-  // U6: kills none (no §6 row names U6): the idle switch and the end of the retries.
+  // U6 (§4): an idle fallback worker is replaced when the vessel names another model, and the retries stop.
   it('an_idle_fallback_switches_when_the_vessel_names_another_and_retries_stop', async () => {
     const first = await armUnreachable();
     _setTransformersHealthSource(counted(answer(MEDIUM)));
@@ -242,7 +242,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(reads).toBe(2);
   });
 
-  // U7: kills T8, T12.
+  // U7 (§4): the vessel confirming the remembered model clears the fallback mark without a reload.
   it('a_vessel_confirming_the_remembered_model_clears_the_mark_without_reload', async () => {
     localStorage.setItem(STT_MODEL_MEMORY_KEY, SMALL);
     const worker = await armUnreachable();
@@ -261,7 +261,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(reads).toBe(2);
   });
 
-  // U8: kills T7.
+  // U8 (§4): a busy fallback worker is replaced on a later retry, once its job has finished.
   it('a_busy_fallback_switches_on_a_later_retry', async () => {
     const first = await armUnreachable();
     speak(lastTap());
@@ -279,7 +279,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(FakeWorker.instances[1].posted).toEqual([{ type: 'init', model: MEDIUM }]);
   });
 
-  // U9: kills T9.
+  // U9 (§4): a model id the vessel names that is not valid fails as invalid-model, and the retries stop.
   it('an_invalid_configured_id_after_a_fallback_fails_as_invalid_model', async () => {
     const worker = await armUnreachable();
     _setTransformersHealthSource(counted(answer('../etc')));
@@ -291,7 +291,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(reads).toBe(2);
   });
 
-  // U10: kills none: a guard. A model the vessel named stays on today's rule: nothing is retried.
+  // U10 (§4): a model the vessel named stays on today's rule: nothing is retried.
   it('a_resident_vessel_named_model_schedules_nothing_on_unreachable', async () => {
     _setTransformersHealthSource(counted(answer(MEDIUM)));
     armTransformersStt();
@@ -306,7 +306,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(getTransformersSttStatus()).toStrictEqual(loading(MEDIUM));
   });
 
-  // U11: kills T10, T18.
+  // U11 (§4): terminate cancels the retry, and a new fallback starts again at two seconds.
   it('terminate_cancels_the_retry_and_a_new_fallback_starts_at_two_seconds', async () => {
     await armUnreachable();
     expect(await pendingTimers()).toBe(1);
@@ -327,7 +327,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(localStorage.getItem(STT_MODEL_MEMORY_KEY)).toBeNull();
   });
 
-  // U12: kills T15.
+  // U12 (§4): progress and ready keep the fallback mark.
   it('progress_and_ready_keep_the_fallback_mark', async () => {
     const worker = await armUnreachable();
     progress(worker, { status: 'progress', name: TINY, file: 'a.onnx', loaded: 50, total: 100 });
@@ -336,7 +336,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(getTransformersSttStatus()).toStrictEqual({ state: 'ready', model: TINY, fallback: 'default' });
   });
 
-  // U13: kills T13, T16.
+  // U13 (§4): bytes is the sized total, and is present only with a fraction.
   it('bytes_is_the_sized_total_and_present_only_with_a_fraction', async () => {
     _setTransformersHealthSource(counted(answer(MEDIUM)));
     armTransformersStt();
@@ -352,7 +352,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(getTransformersSttStatus()).toStrictEqual({ ...loading(MEDIUM, 0.5), bytes: 1100 });
   });
 
-  // U14: kills T11.
+  // U14 (§4): a fallback worker that fails to load stops the retries.
   it('a_failed_fallback_worker_stops_retrying', async () => {
     const worker = await armUnreachable();
     expect(await pendingTimers()).toBe(1);
@@ -362,7 +362,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
     expect(reads).toBe(1);
   });
 
-  // U15: kills T19.
+  // U15 (§4): a replacement worker that fails to start keeps the fallback and retries.
   it('a_failed_replacement_keeps_the_fallback_and_retries', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     let blocked = false;
@@ -391,7 +391,7 @@ describe('BF-1029 the model chosen without the vessel', () => {
 });
 
 describe('BF-1029 status store', () => {
-  // S1: kills ST1, ST2.
+  // S1 (§4): a change in bytes or in the fallback mark alone notifies the store's listeners.
   it('a_change_in_bytes_or_fallback_alone_notifies', () => {
     let notified = 0;
     const stop = onTransformersSttStatus(() => {
