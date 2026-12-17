@@ -439,7 +439,7 @@ The line sits outside `showTranscript` (`:1418`, which gates only the message li
 
 **File 3, amended: `conversationController.replyHold.bf1025.test.ts`: its shared helpers (`:87-111` at the base) and T8 (`:280-298` at the base).** Grep the lines first.
 
-*The helpers (2026-12-17, M1 hard stop).* Under E6 an utterance is held whenever the signal reads true past the echo gate, the arm's first one included. At the base every case armed with the signal already true before its first turn, which an idle call never shows. So `armCall`'s `replyActive` reads false until `submitFirstTurn` has submitted the first turn. These two edits apply to this file and, word for word, to File 1:
+*The helpers (2026-12-17, M1 hard stop).* Under E6 an utterance is held whenever the signal reads true past the echo gate, the arm's first one included. At the base T1, T3, T5 part 2, T8 and T9 armed with the signal already true before their first turn, which an idle call never shows. So `armCall`'s `replyActive` reads false until `submitFirstTurn` has submitted the first turn. These two edits apply to this file and, word for word, to File 1:
 
 SEARCH
 ```ts
@@ -513,7 +513,7 @@ async function submitFirstTurn(): Promise<void> {
   - `ProfileChatTab.tsx:2297` (call arm; the only one that passes `submitTranscript`) and `:2516` (1:1 non-call; it passes neither `submitTranscript` nor `replyActive`, R-UI5 `audioControl:1216-1224`). With neither option given, the hold condition is false, so that arm's transcripts take today's path unchanged.
   - The press-to-talk path does not arm the controller.
 - **Tests that run the real controller with `replyActive`:** `conversationController.replyHold.bf1025.test.ts` and File 1 (new). Both arm through `armCall`.
-  - At the base, every case of the BF-1025 file armed with the signal already true before its first turn. Under E6 that first utterance is held (M1 hard stop: 14 of 22 red at `submitFirstTurn`). File 3's helper edit makes the signal read false until the first turn is submitted, as an idle call's `sendingRef` does.
+  - At the base, T1, T3, T5 part 2, T8 and T9 of the BF-1025 file armed with the signal already true before their first turn. Under E6 that first utterance is held (M1 hard stop: 14 of 22 red at `submitFirstTurn`). File 3's helper edit makes the signal read false until the first turn is submitted, as an idle call's `sendingRef` does.
   - After the first turn, T8 is the one case that speaks again while the signal is true; it is amended.
   - T5 part 2 speaks again only as echo (`canListen` false), which comes before the hold.
   - H6 is the one case whose first utterance meets a true signal (it sets `replySignalLive` itself).
@@ -722,7 +722,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 5. A turn shorter than one look: the hold itself marks the turn pending (H12).
 6. Two tabs: only the tab that plays the call keeps a mic (BF-1027), so only one tab holds.
 7. Text the Captain types while speech is held: a typed send that lands inside the window goes first, and the held speech follows its reply. Send order is kept and nothing is lost.
-8. The test harness's reply signal before the first turn (found at the M1 hard stop, 2026-12-17). BF-1025's helpers armed with the signal already true, which an idle call never shows, so E6 held every first turn. Settled in the harness, not the product (§4 File 3).
+8. The test harness's reply signal before the first turn (found at the M1 hard stop, 2026-12-17). T1, T3, T5 part 2, T8 and T9 of the BF-1025 file armed with the signal already true, which an idle call never shows, so E6 held their first turn. Settled in the harness, not the product (§4 File 3).
 
 ## 16. Verified Against Codebase (2026-12-17, `efbc202d3`, tree `0d80c17a`; the work tree's HEAD tree is the same)
 
@@ -841,3 +841,147 @@ Arms without `replyActive` take today's path: `_turnPending` returns false (`:49
 1. `git rev-parse HEAD^{tree}` prints `0d80c17a…`, or report the base.
 2. Each SEARCH block of §3 occurs once in its file. Applying them to the base must give the files byte for byte.
 3. `grep -n "it('a_captain_utterance_during_the_hold_submits_and_restarts_the_hold'" ui/src/audio/__tests__/conversationController.replyHold.bf1025.test.ts` prints `281`.
+
+## Build notes
+
+Written at M4 on 2026-12-17 from the tree at `2716f654c` (M2's commit, branch `fix/bf-1088-held-call-speech-20261217`), the Builders' reports and the orchestrator's own runs. The counts of cases, rows and files are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its run.
+
+### What was built
+
+| Commit | Milestone | Content |
+|---|---|---|
+| `faf4b45c0` | this prompt | the Architect's 2026-12-17 draft, written against `origin/main` `efbc202d3` |
+| `ae4d33665` | this prompt, revised | the Architect's revision after M1's hard stop (departure 1); no production change |
+| `31df0c049` | M1 (Builder `bf1088-m1`) | `conversationController.ts` (E1 to E9), File 1 `ui/src/audio/__tests__/conversationController.heldTurn.bf1088.test.ts`, and in `conversationController.replyHold.bf1025.test.ts` the amended T8 and the two shared helpers `armCall` and `submitFirstTurn` |
+| `2716f654c` | M2 (Builder `bf1088-m2`) | `ProfileChatTab.tsx` (E10 to E12), File 2 `ui/src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx`, and Q1 in `ProfileChatTab.audioControl.test.tsx` |
+
+At `2716f654c`, `git log --oneline efbc202d3..HEAD` lists these four. M3 is the orchestrator's mutation campaign and changes no file (section 8); its record is below. M4 is the documents phase: these Build notes, `PROGRESS.md`, `DECISIONS.md` and the ledger pair. `docs/development/roadmap.md` gets no row (section 12 item 4).
+
+The production files (`conversationController.ts` and `ProfileChatTab.tsx`) are the blocks of section 3 byte for byte: the orchestrator applied every SEARCH and REPLACE block to the base and got the Builders' two files exactly. Git blobs at `2716f654c`, first 12 hex digits: `conversationController.ts` `059bc37ab93e`, File 1 `eb0b42f8015f`, `conversationController.replyHold.bf1025.test.ts` `6108a5feb8b5`, `ProfileChatTab.tsx` `ee7506cdd909`, File 2 `43b1cb68bce8`, `ProfileChatTab.audioControl.test.tsx` `bef69b2a67e3`.
+
+### Red first
+
+Each new case was run against the unchanged code before the change: the orchestrator's runs on scratch exports with the new files copied in, which the Builders' runs agreed with. Every red case fails on behaviour, at the assertion named, after its premises held.
+
+**M1: File 1 and the BF-1025 controller file with its helper edit, on a scratch export of the contract commit with the base controller and only the bare constant `HELD_TURN_QUIET_MS` added (File 1 imports it): 11 of the 22 cases red, 11 green.** Each red case fails at the first submit count after its hold, because the base controller submits the speech at once. On the built tree (`31df0c049`): 22 of 22 green.
+
+| Case | On the base controller |
+|---|---|
+| H1 | red: 2 submits after the hold, expected 1 |
+| H2 | red: 2 submits after the hold, expected 1 |
+| H3 | red: 3 submits after the two utterances, expected 1 |
+| H4 | red: 2 submits after the hold, expected 1 |
+| H5 | red: 2 submits after the hold, expected 1 |
+| H6 | red: 1 submit after the first utterance, expected 0 |
+| H7 | green: a guard (without `replyActive` nothing is held) |
+| H8 | green: a guard (an echo is dropped, never held) |
+| H9 | red: 2 submits after the hold, expected 1 |
+| H10 | red: 2 submits after the hold, expected 1 |
+| H11 | red: 2 submits after the hold, expected 1 |
+| H12 | red: 2 submits after the hold, expected 1 |
+| T8 | red: 2 submits after `and one more thing`, expected 1 |
+| T1 to T7, T9 and T10 | green: the existing cases, under the edited helpers (section 9) |
+
+**M2: File 2 and Q1, on a scratch export of M1's commit `31df0c049` with the chat file unchanged: X1 to X4 red (4 failed), Q1 green (`ProfileChatTab.audioControl.test.tsx`: 42 passed).** Each red case fails at `expectHeldLine`'s `getByTestId('bf1088-held-utterance')`, after its premises held: the controller `listening` with one transcript listener, the first POST made, and the second utterance not posted. On the built tree (`2716f654c`): all pass (counts below).
+
+| Case | On M1's tree with the chat file unchanged |
+|---|---|
+| X1 | red: the held line is not found (in `holdSecondUtterance`, the helper X1 starts with) |
+| X2 | red: the held line is not found |
+| X3 | red: the held line is not found (in `holdSecondUtterance`; its own steps are never reached) |
+| X4 | red: the held line is not found (in `holdSecondUtterance`; its own steps are never reached) |
+| Q1 | green: a guard (the send path is unchanged, and it is why the controller must hold) |
+
+### Counts on the built tree
+
+Each is the Builder's run at the milestone named. The baseline is the same command before the new files were added.
+
+| What | Command (from `ui/`) and tree | Result |
+|---|---|---|
+| types | `npx tsc -b` at `31df0c049` (M1) and at `2716f654c` (M2) | exit 0 both times |
+| M1 | `npx vitest run --maxWorkers=2 --cache=false src/audio/__tests__` at `31df0c049` | 52 files and 726 tests passed (baseline 51 files and 714 tests; the difference is File 1's cases, section 4) |
+| M2 | `npx vitest run --maxWorkers=2 --cache=false src/components/profile/__tests__ src/audio/__tests__ src/__tests__/ProfileChatTab` at `2716f654c`, before the whole-suite step | 142 files and 1,776 tests passed (baseline 141 files and 1,771 tests; the difference is File 2's cases and Q1, section 4) |
+| the seven `?raw` scanners of `ProfileChatTab.tsx` | their seven files by name (section 5), at `2716f654c` | pass; tests per file: `voice.balancedEnd` 10, `a2ui` 14, `ad1062` 12, `ad1075` 7, `audioControl` 42, `threadTranscript` 92, `voicewave` 11; none pins `return disposeConversation;`, `meeting conversation state` or `Uploading attachments` |
+| `replyActive` lines per test file, counted again | `grep -c replyActive` per file at `2716f654c` (M4's own count) | `conversationController.replyHold.bf1025.test.ts` 29, File 1 18, `ProfileChatTab.audioControl.test.tsx` 16 |
+
+The `replyActive` figures of section 16's Amendment (26 for the BF-1025 file, 15 for File 1, 11 for `audioControl`) are dated figures taken before the helper edit and before Q1. The helper edit adds three matching lines to each controller file (the BF-1025 file has 26 at `efbc202d3`), and Q1 adds five lines that name `replyActive` to `audioControl` (11 at `efbc202d3`).
+
+### The whole UI suite
+
+The orchestrator's run on the M2 tree (`2716f654c`) in this work tree, `npx vitest run --maxWorkers=2 --cache=false` through the capped runner (a 900 s limit), 631 s: 548 files and 6,501 tests; 547 files passed and 1 failed; 6,499 tests passed, 1 skipped and 1 failed. The one failure is `src/__tests__/IntentSurface.bf812.test.tsx`, "Issue 1378 fixture failure diagnostics > preserves a linked executable selected from the Git common root": `Test timed out in 5000ms` (the test spawns git, in a run that shared the host with other lanes' work). The same file run alone passes, 14 of 14 in 17 s, that test in 243 ms. `src/` and `tests/` (Python) are byte-identical to the base (`git diff --stat efbc202d3 HEAD -- src tests` prints nothing), so the failure cannot come from this change. This is a measurement of this work tree, not the broad gate.
+
+### Departures
+
+Four departures from this prompt, numbered; each names what it amends. The Architect's revision `ae4d33665` already amended section 4 and section 6 for the hard stop (departure 1); departure 4 corrects three sentences of sections 4, 5 and 15 at M4.
+
+1. **The M1 hard stop: the harness's reply signal before the first turn.** The M1 Builder applied E1 to E9 as written and returned a finding: E6 holds an arm's first utterance when the reply signal already reads true, and the old harness armed with the signal true before any turn, so 14 of 22 cases were red at the first submit (File 1: H1 to H5 and H8 to H11; the BF-1025 file: T1, T3, T5 part 2, T9 and the amended T8). The orchestrator reproduced it, and the Architect ruled that the hold stands in every state and that the harness was the defect; the 2026-12-17 "Amendment" in section 16 is the record and is not restated here. There is no production change: `armCall`'s reply signal reads false until `submitFirstTurn` has submitted the first turn (the `replySignalLive` flag; H6 sets it itself), in the BF-1025 file and in File 1's copy of the helpers, and row K16 pins the ruling. File 3 is therefore the two helpers and T8, not T8 only. The prompt was already revised, by the commit `ae4d33665`: the header `Revised by` line and sections 2 (the new bullet: the hold applies in every state), 4 (the Counts bullets, File 1's harness bullet, row H6 and File 3's helper text), 5, 6 (row K16 and the table note), 8 (the M1 row and "Resuming M1"), 9, 11 (properties 11 and 12 and the last reviewer ask), 15 (blind spots 3 and 8) and 16 (the test anchors, the `replyActive` row of "Absence Verified" and the Amendment). Amends: sections 2, 4, 5, 6, 8, 9, 11, 15 and 16, in that commit; nothing further at M4.
+2. **The base step of "Resuming M1" (section 8).** Section 8 says to save the tree's `conversationController.ts`, put `efbc202d3`'s in place, run File 1 and File 3, and restore the tree's file with its sha256 unchanged. The orchestrator ran the base step on a scratch export (see Red first) instead of by a swap of the tree's controller. Amends: nothing.
+3. **The whole-suite run is the orchestrator's, after M2.** Section 8's M2 row and section 14 item 3 put the whole UI suite and its count at M2 and ask the Builder to report it. The lane's rule is that a Builder does not run it (a 900 s run on a shared host), so the orchestrator ran it on the M2 tree after M2's commit; the measurement is under "The whole UI suite" above. Amends: nothing.
+4. **Three sentences of sections 4, 5 and 15 are corrected.** Section 4's helper paragraph (File 3), section 5's first bullet under "Tests that run the real controller with `replyActive`" and section 15's blind spot 8 said that every case of the BF-1025 file (or the file's helpers) armed with the signal already true before its first turn. Only T1 (`Date.now() - t0 <= 75_000`), T3, T5 part 2, T8 and T9 did: T2, T5 part 1 and T10 arm with `() => false`, T6's predicate throws, and T4 and T7 pass none. That is the list the hard stop's 14 red cases and the Amendment in section 16 already give, and the three sentences now name those five. Amends: section 4 (File 3, the helper paragraph), section 5 and section 15.
+
+Nothing else departs from a section 4 case or a section 6 row.
+
+### Readings where this prompt was silent
+
+M1 (File 1, File 3 and the controller):
+
+- File 1 adds premise assertions: a submit count right after each hold, the spy's call lists, `HELD_TURN_QUIET_MS` equal to 4000 and `REPLY_HOLD_MAX_MS` equal to 180000, that the 45 s predicate is false at 47 s, that `canListen` last returned false in H8 and `canListen()` is false in H10, and that the state is `inactive` after the disarm in H5.
+- The module-level `onHeld` spy is cleared in `beforeEach`.
+- File 1 has a `pending45` helper (section 4 gives its meaning) and omits `expectReleased` and `CONVERSATION_SPEECH_END_HANGOVER_MS` from its copy of the harness, because it uses neither.
+- H5's re-arm is `armCall({ replyActive: () => false })` with no callback.
+- H6 runs to 10 s before the signal clears.
+- T8's old in-body timeline comment was removed because it described the superseded times.
+- K6's `old` is read without its leading indent, as Markdown strips one space from both ends of a code span.
+
+M2 (File 2, Q1 and `ProfileChatTab.tsx`):
+
+- File 2 adds premise assertions: `startCall` re-checks `listening` and one transcript listener after a 60-tick flush; `advance` asserts the fake clock moved by at least the requested time; X1 asserts the POST count is still 1 after the resolve and before the advance; `answerFirstChat` asserts the first reply landed in the store; X2 asserts no 1:1 POST; X4 asserts the controller is `listening` after the newer arm; `expectHeldLine` also checks `role="status"`.
+- One shared helper, `holdSecondUtterance`, serves X1, X3 and X4 ("X1 up to the line").
+- X1's history check is `toContainEqual({ role: 'agent', text: 'First answer.' })`.
+- X2's reply is one entry, `{ agent_id, callsign: 'Host', text: 'Group answer.' }`.
+- X3 and X4 use a synchronous `act` for `setMeeting` and `armConversationMode`.
+- The network double answers later 1:1 turns `Second answer.` and later group turns with no replies, has no PATCH route, and its `system_trigger` branch is unreachable here.
+- The copied hoisted mocks drop the controller's three entries and `speakResponse`'s return value, and add `stopSpeaking: vi.fn()` to the `voice` mock.
+- `renderProfileChat` returns void.
+- Q1 mirrors R-UI1's premise lines and uses a local `submit` helper.
+- The describe title and the helper names are the Builder's.
+- The held text reaches the send at the fifth look, about 5 s after the hold, so X1's 6000 ms window leaves about 1 s on the fake clock.
+
+### Campaign of record
+
+The orchestrator's campaign of record (section 6's rules), run after M2 on the final code: **16 of 16 rows killed by the case each row names; 0 restore failures.**
+
+- **Candidate.** `2716f654cbb89063489ec30e528114569416cb06` (tree `dfa990a57dcf4840eab7568f9c8ad55e42bf3ba8`), exported by `git archive` of `ui/` to a scratch directory (1,049 files; `node_modules` a junction into the build work tree's install), run through the capped runner one command at a time.
+- **Command (section 6, Part B1088).** `npx vitest run --maxWorkers=2 --cache=false` on `conversationController.heldTurn.bf1088.test.ts`, `conversationController.replyHold.bf1025.test.ts` and `ProfileChatTab.bf1088.test.tsx`. Baseline (no edit): 26 passed (File 1's 12, the BF-1025 file's 10 and File 2's 4), 5.8 s.
+- **Rows.** Each `old` occurs exactly once in its file's blob at the candidate (the spec generator checked that, and that each named case has its name in its test source at the candidate, before it wrote the spec; K2 reuses K1's `old` and K4 and K5 reuse K3's, and K16 reuses K1's). Each row applied its edit to the export, ran the command, and restored the file; the restored bytes hash equal to the candidate's blob (0 restore failures).
+- **sha256 of the two mutated production files in the export** (working-tree line endings): `conversationController.ts` `d74c99eb7f4981a0852204a4c6e156e357cc8a377b8f371e7b900e5ceb193b64` (blob `059bc37ab93e`) and `ProfileChatTab.tsx` `88353f2c063688861e7390cf4e8070dd545f6c8eb10b533e3bd97d7856f663ee` (blob `ee7506cdd909`).
+- **How a row is read.** The harness lists at most 12 failing titles per row in its JSON; the table is built from each row's full log, and a row counts as killed only when its named case is among the failing titles. A mutant may fail more cases than its named one (the last column).
+
+| Row | File | Named case | Result of its command | Other cases that also failed |
+|---|---|---|---|---|
+| K1 | conversationController.ts | H1 | 15 failed, 11 passed | 14 |
+| K2 | conversationController.ts | H4 | 1 failed, 25 passed | 0 |
+| K3 | conversationController.ts | H2 | 9 failed, 17 passed | 8 |
+| K4 | conversationController.ts | H2 | 6 failed, 20 passed | 5 |
+| K5 | conversationController.ts | H11 | 1 failed, 25 passed | 0 |
+| K6 | conversationController.ts | H3 | 2 failed, 24 passed | 1 |
+| K7 | conversationController.ts | H6 | 1 failed, 25 passed | 0 |
+| K8 | conversationController.ts | H12 | 2 failed, 24 passed | 1 |
+| K9 | conversationController.ts | H5 | 12 failed, 14 passed | 11 |
+| K10 | conversationController.ts | H4 | 4 failed, 22 passed | 3 |
+| K11 | conversationController.ts | H10 | 1 failed, 25 passed | 0 |
+| K12 | conversationController.ts | H9 | 1 failed, 25 passed | 0 |
+| K13 | conversationController.ts | H2 | 3 failed, 23 passed | 2 |
+| K16 | conversationController.ts | H6 | 1 failed, 25 passed | 0 |
+| K14 | ProfileChatTab.tsx | X1 | 4 failed, 22 passed | 3 |
+| K15 | ProfileChatTab.tsx | X4 | 1 failed, 25 passed | 0 |
+
+Rows per mutated file: `conversationController.ts` 14 (K1 to K13 and K16) and `ProfileChatTab.tsx` 2 (K14 and K15).
+
+### Findings recorded
+
+1. `ProfileChatTab.tsx` imports `stopSpeakingFor` from `voice`; neither File 2's nor `audioControl`'s `voice` mock provides it, and it is reached only on the call-played-elsewhere path, which neither file reaches.
+2. X3 would pass without the `'inactive'` clear alone, because the effect's cleanup also clears the line. X4 (a newer arm, no unmount) is the case that needs it, which is why row K15 names X4.
+3. The quiet window (`HELD_TURN_QUIET_MS`, 4 s) is a heuristic for the gap between a reply's arrival and its first audio and between two crew replies. A synthesis gap longer than that would let held speech go mid-sequence and cut the remaining spoken replies short (the greet token, `ProfileChatTab.tsx:1799` at `efbc202d3`, line 1800 on the built tree). A gapless signal is slice 2 of #1959's (section 10): recorded, not a finding.
+4. An utterance heard in the gap between a reply's arrival and its first audio itself (`replyActive` false, `canListen` true) still goes at once, as before this change: recorded, not a finding.
+5. Section 12 item 4 says the Bug Tracker table of `docs/development/roadmap.md` stops at BF-927. It does not: the table (heading at line 1131) holds BF-682 and BF-683 (lines 1143 and 1144), and BF-927 occurs in the roadmap only at line 730, in an AD-753 row. The conclusion stands (no row is added; the issue is the record) and nothing in the roadmap was changed.
