@@ -112,7 +112,7 @@ AGENT_ATTRIBUTED_SCOPES: Final[dict[str, tuple[str, str]]] = {}  # AD-1346 M3e4d
 #: D229: the files of ``STORE_WRITE_SCOPES`` are not rows here).
 STORE_WRITE_FILES: Final[dict[str, Pending | System | OutsideRuntime]] = {
     # System (AD-1346 M3e4c, D239): each reason names what the file records.
-    "src/probos/cognitive/belief_shadow_store.py": System(SHIP, "the belief revision shadow ledger: each change a revision hook would make, never applied (AD-1426)"),
+    "src/probos/cognitive/belief_shadow_store.py": System(SHIP, "the belief revision shadow ledger: each change a revision hook would make (AD-1426)"),
     "src/probos/cognitive/clinical_audit_store.py": System(SHIP, "the clinical audit log"),
     "src/probos/cognitive/counselor.py": System(SHIP, "cognitive profiles and assessments, keyed by the agent assessed (D239)"),
     "src/probos/cognitive/drill_calendar_store.py": System(SHIP, "the drill calendar's change record: each drill scheduled, executed or marked missed (AD-628i)"),

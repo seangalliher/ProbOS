@@ -427,10 +427,11 @@ class BeliefRevisionConfig(BaseModel):
     enabled: bool = Field(
         default=False,
         description=(
-            "AD-1426: record in belief_shadow.db the confidence change each existing revision hook would make "
-            "when a contradiction is detected (S1: an AD-554 notebook divergence), without applying it. Off (the "
-            "default) builds nothing, creates no file and leaves every path as before. Nothing recorded changes "
-            "a confidence, a recall weight or any agent's trust."
+            "AD-1426: record in belief_shadow.db the change an existing revision hook would make when a "
+            "contradiction is detected. An AD-554 notebook divergence (S1) is recorded and not applied. For an "
+            "AD-403 episode contradiction a dream finds (S2), the older episode's contradicted_by link is written "
+            "and one row is recorded for each new link. Off (the default) builds nothing, creates no file, writes "
+            "no link and leaves every path as before. No confidence, recall weight or agent's trust value moves."
         ),
     )
     shadow_retention_days: int = Field(

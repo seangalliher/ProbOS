@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1426 S2 -- an AD-403 episode contradiction is written as a link that nothing weighs yet (2026-12-17, #2074)
+- **The rule.** Armed, each distinct pair a dream's AD-403 check finds is linked (the older episode's `contradicted_by` gains the newer episode's id) and one ledger row is written per link written. The link moves no confidence, recall score or trust value. Conditions: the contract's section 3, and the docstrings of `EpisodicMemory.link_contradiction` and `BeliefShadowRecorder.record_episode_contradictions`.
+- **Why.** Design point 3 of #2074 asks for the links instead of a log line, and S1 decided the link is written under the same flag because it is a link, not a weight. One row per link written, not per detection: a pair stays in the dream's window for many dreams, and a repeat changes nothing.
+- **Rejected.** S1's planned hook in `DreamAdapter.on_contradictions` (the adapter is built in `finalize_startup`, after the dream scheduler has started, so a dream in between would record nothing); a separate flag for the link (it writes no weight; one trial, one flag); one batched read for all pairs (S1's per-pair API; the cost is linear, counted by the slice's tests, and the recorder gives the event loop a turn every 4 links, so a 50-episode window's 625 pairs do not hold it for seconds).
+
 ### AD-1393 S2b -- recording coverage, reply share and the crew's latency to the Captain (2026-12-17, #1973)
 
 - *Scope.* `ward_room/threads.py` and `ward_room/service.py` (`get_conversation_counts`); `cognitive/journal.py` (`get_conversation_counts`); `cognitive/crew_attention_metrics.py` (S2b functions); `routers/journal.py` (`GET /api/journal/crew-attention/conversation`). Contract `prompts/ad-1393-s2b-crew-attention-conversation.md`.

@@ -3144,7 +3144,8 @@ class ProbOSRuntime:
         self._activation_tracker = cog.activation_tracker  # AD-567d
         self._social_verification = cog.social_verification  # AD-567f
         # AD-1426 (#2074): the belief-revision shadow ledger. belief_revision.enabled off (the default) builds
-        # nothing and creates no file; finalize_startup hands this value to the proactive loop.
+        # nothing and creates no file; finalize_startup hands this value to the proactive loop (S1), and
+        # init_dreaming, below, to the dreaming engine (S2).
         from probos.cognitive.belief_shadow import build_belief_shadow
         self.belief_shadow = await build_belief_shadow(
             self.config.belief_revision, data_dir=self._data_dir, records_store=self._records_store,
@@ -3329,6 +3330,7 @@ class ProbOSRuntime:
             expertise_directory=self._expertise_directory,  # AD-600
             lifecycle_state=self._lifecycle_state,  # BF-941: set at Phase 4 from the session record
             vessel_clock=self.vessel_clock,  # AD-1375: AD-541c due practice on vessel-active time
+            belief_shadow=self.belief_shadow,  # AD-1426 S2 (#2074): built above by build_belief_shadow
         )
         self.dream_scheduler = dream_result.dream_scheduler
         self._emergent_detector = dream_result.emergent_detector
