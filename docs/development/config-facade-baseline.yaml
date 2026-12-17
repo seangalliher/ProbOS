@@ -824,7 +824,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 3299d9497caa9069ee1bee1473e4950ff7c5dbf2892510c1d747c9b7dc2419e3
+    schema_sha256: 4ff2e74577bd65372b947e3834c1ee035cea669d7e529fbf3efaa0d09c4817ec
     fields:
     - {default: 'False', name: enabled}
     - {default: '90', name: shadow_retention_days}
@@ -3486,7 +3486,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 76f0e4b41b866df580482bdc1f4d49767e989b5cf620afdb6550e7adb4aa1818
+    schema_sha256: f9a38f623314026bbbdc55570cd9075dd9565bc90b8fb17ea9ad743ec6b868c8
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

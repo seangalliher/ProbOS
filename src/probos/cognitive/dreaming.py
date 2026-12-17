@@ -59,6 +59,7 @@ from probos.types import (
 from probos.utils.loop_yield import LoopYield  # BF-932
 
 if TYPE_CHECKING:
+    from probos.cognitive.belief_shadow import BeliefShadowRecorder
     from probos.cognitive.procedure_challenger import ProcedureChallenger
 
 logger = logging.getLogger(__name__)
@@ -109,6 +110,7 @@ class DreamingEngine:
     _quality_trigger: Any = None
     _quality_router: Any = None
     _continuous_promotion: Any = None  # AD-1341 S5: the Ship's Archive dream step; None, the default, runs none
+    _belief_shadow: BeliefShadowRecorder | None = None  # AD-1426 S2: an engine built with __new__ (tests) has it too
 
     def __init__(
         self,
@@ -143,6 +145,7 @@ class DreamingEngine:
         intent_skill_map: dict[str, str] | None = None,  # AD-428b v1: intent->skill map
         procedure_challenger: ProcedureChallenger | None = None,  # AD-1326: FIX evolution as a challenger
         emit_event_fn: Callable[..., Any] | None = None,  # #2116 G1: the bus, for the three dream events
+        belief_shadow: BeliefShadowRecorder | None = None,  # AD-1426 S2 (#2074): None runs no AD-403 link or row
     ) -> None:
         self.router = router
         self.trust_network = trust_network
@@ -162,6 +165,7 @@ class DreamingEngine:
         # go out through this; None, the default, sends none of them. Startup passes the runtime's emitter only when
         # dreaming.dream_events_enabled is on. Tests may still set it after construction.
         self._emit_event_fn: Callable[..., Any] | None = emit_event_fn
+        self._belief_shadow = belief_shadow  # AD-1426 S2: Step 3.5's recorder; None, the default, runs none
         # AD-428b v1: dream consolidation reinforces skills via record_exercise().
         self._skill_service = skill_service
         self._intent_skill_map: dict[str, str] = dict(intent_skill_map or {})
@@ -528,6 +532,12 @@ class DreamingEngine:
                 self._contradiction_resolve_fn(contradictions)
             except Exception as e:
                 logger.debug("Contradiction resolve callback failed: %s", e)
+
+        # AD-1426 S2 (#2074): armed, each distinct pair is linked on its older episode and recorded in the belief shadow
+        # ledger (BeliefShadowRecorder.record_episode_contradictions raises no Exception). None, the default and what
+        # startup passes when belief_revision.enabled is off or the ledger did not start, runs nothing here.
+        if contradictions and self._belief_shadow is not None:
+            await self._belief_shadow.record_episode_contradictions(contradictions, episodic_memory=self.episodic_memory)
 
         # Step 4: Pre-warm
         pre_warm = self._compute_pre_warm(episodes)

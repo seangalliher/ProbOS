@@ -26,6 +26,7 @@ from probos.startup.crew_start import is_new_crew_start
 from probos.startup.results import DreamingResult
 
 if TYPE_CHECKING:
+    from probos.cognitive.belief_shadow import BeliefShadowRecorder
     from probos.config import SystemConfig
     from probos.consensus.trust import TrustNetwork
     from probos.mesh.routing import HebbianRouter
@@ -61,6 +62,7 @@ async def init_dreaming(
     expertise_directory: Any = None,  # AD-600: transactive memory
     lifecycle_state: str = "",  # BF-941: AD-502's state, the new-crew predicate's first half
     vessel_clock: Any = None,  # AD-1375: the runtime's VesselClock, for AD-541c due practice
+    belief_shadow: BeliefShadowRecorder | None = None,  # AD-1426 S2 (#2074): the runtime's recorder, or None
 ) -> tuple[DreamingResult, bool]:
     """Start dreaming/detection subsystems and detect cold start.
 
@@ -205,6 +207,7 @@ async def init_dreaming(
             # #2116 G1: the engine's convergence_detected, wrong_convergence_detected and retrieval_practice_concern
             # reach the bus only when dreaming.dream_events_enabled is on; off (the default) keeps the vessel as before.
             emit_event_fn=emit_event_fn if dream_cfg.dream_events_enabled else None,
+            belief_shadow=belief_shadow,  # AD-1426 S2: given at construction, before dream_scheduler.start() below
         )
         if reconsolidation_scheduler and hasattr(episodic_memory, "set_reconsolidation_scheduler"):
             episodic_memory.set_reconsolidation_scheduler(reconsolidation_scheduler)
