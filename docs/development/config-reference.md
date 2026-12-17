@@ -2351,6 +2351,7 @@ Cognitive Journal — append-only LLM reasoning trace store (AD-431).
 | `retention_days` | `int` | `14` | — |  |
 | `max_rows` | `int` | `500000` | — |  |
 | `prune_interval_seconds` | `float` | `3600.0` | — |  |
+| `crew_attention_shadow` | `bool` | `False` | — | AD-1393 S3a: evaluate the crew attention policy in shadow at the Ward Room router and the proactive loop, and record each decision in this journal's crew_attention_shadow table. Changes no dispatch. |
 
 ## `knowledge_edges`
 

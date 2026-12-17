@@ -15,12 +15,14 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_WARD_ROOM, active_stop
+from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_WARD_ROOM, observe_attention  # AD-1393 S3a
 from probos.crew_utils import is_crew_agent
 from probos.mesh.intent import IntentAuthorizationDenied
 
 if TYPE_CHECKING:
     from probos.admission import AdmissionService
     from probos.agent_stop import AgentStopService, StopRecord
+    from probos.cognitive.crew_attention_shadow import CrewAttentionShadow
     from probos.cognitive.episodic import EpisodicMemory
     from probos.config import SystemConfig
     from probos.consensus.trust import TrustNetwork
@@ -74,6 +76,8 @@ class WardRoomRouter:
     _agent_stops: "AgentStopService | None" = None
     # AD-1346 M3c: the shadow admission service, handed in beside the stop; None (the class default) shadows nothing.
     _admission: "AdmissionService | None" = None
+    # AD-1393 S3a (#1973): the shadow attention policy; None (the class default) observes nothing.
+    _attention_shadow: "CrewAttentionShadow | None" = None
 
     def __init__(
         self,
@@ -92,6 +96,7 @@ class WardRoomRouter:
         proactive_loop: ProactiveCognitiveLoop | None = None,
         agent_stops: "AgentStopService | None" = None,
         admission: "AdmissionService | None" = None,
+        attention_shadow: "CrewAttentionShadow | None" = None,
     ) -> None:
         self._ward_room = ward_room
         self._registry = registry
@@ -107,6 +112,7 @@ class WardRoomRouter:
         self._proactive_loop = proactive_loop
         self._agent_stops = agent_stops
         self._admission = admission
+        self._attention_shadow = attention_shadow
 
         # State
         self._cooldowns: dict[str, float] = {}  # agent_id -> last_response_timestamp
@@ -774,6 +780,9 @@ class WardRoomRouter:
                 # slot contention when agents are busy with DM/proactive chains.
                 ttl_seconds=120.0 if is_captain else 30.0,
             )
+            # AD-1393 S3a (#1973): the shadow attention policy's decision on this notice; it awaits nothing and its
+            # result is not read, so the notice below is the same with the shadow on or off.
+            observe_attention(self._attention_shadow, intent, seam=ATTENTION_SEAM_WARD_ROOM)
             eligible.append((agent_id, intent))
             # BF-1072 (#2143 C2): the cap counts these notices, so a target the filters above skip takes no slot.
             if responder_cap > 0 and len(eligible) >= responder_cap:

@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1914
-  field_definitions: 1916
+  canonical_dump_leaves: 1915
+  field_definitions: 1917
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: 0ecb2a58fd1722dc9b58ce996992b7cf53c5df18499bd25b9c489824459bfdad
+canonical_dump_sha256: 108410c25112a54b70bbe88cdebe31b5328c250450fd2caa70fbe4d9dac734f2
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -1181,12 +1181,13 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 013340e976a337d154f6c5c7e9a0f389418caf5d2e6ca99aa15fb7adc81639ca
+    schema_sha256: ac0d63599857d3b6a64ccd492e8eeab08912e6095c10327f92032f9a256b75bb
     fields:
     - {default: 'True', name: enabled}
     - {default: '14', name: retention_days}
     - {default: '500000', name: max_rows}
     - {default: '3600.0', name: prune_interval_seconds}
+    - {default: 'False', name: crew_attention_shadow}
   CommandPolicyConfig:
     qualname: CommandPolicyConfig
     bases:
@@ -3485,7 +3486,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: dda6dfa2b48a50f91cf767e2812d59911a74acf7f91d890eefa909fed864af71
+    schema_sha256: 76f0e4b41b866df580482bdc1f4d49767e989b5cf620afdb6550e7adb4aa1818
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

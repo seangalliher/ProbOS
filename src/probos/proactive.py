@@ -31,6 +31,7 @@ def _strip_bracket_markers(text: str) -> str:
 from probos.config import format_trust
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_PROACTIVE, active_stop
+from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_PROACTIVE, observe_attention  # AD-1393 S3a
 from probos.crew_profile import Rank
 from probos.callsign_grammar import CHALLENGE_TAG_PATTERN  # BF-1073 (#2143 F12): the one CHALLENGE tag grammar
 from probos.crew_utils import is_crew_agent
@@ -1468,6 +1469,9 @@ class ProactiveCognitiveLoop:
                 },
                 target_agent_id=agent.id,
             )
+            # AD-1393 S3a (#1973): the shadow attention policy's decision on this think (duty or free time); it awaits
+            # nothing and its result is not read, so the think below is the same with the shadow on or off.
+            observe_attention(getattr(rt, "crew_attention_shadow", None), intent, seam=ATTENTION_SEAM_PROACTIVE)
 
             # AD-576b: tight in-cycle retry on transient LLM errors before
             # incrementing the failure counter. Two attempts at [0.5, 1.5]s

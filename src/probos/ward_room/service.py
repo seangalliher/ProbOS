@@ -367,6 +367,12 @@ class WardRoomService(EventEmitterMixin):
         """AD-614: Count posts by a specific author in a thread."""
         return await self._threads.count_posts_by_author(thread_id, author_id)
 
+    async def get_conversation_counts(
+        self, since: float, until: float, *, not_crew: tuple[str, ...], limit: int,
+    ) -> dict[str, Any] | None:
+        """AD-1393 S2b (#1973): ``ThreadManager.get_conversation_counts`` for the window ``[since, until)``."""
+        return await self._threads.get_conversation_counts(since, until, not_crew=not_crew, limit=limit)
+
     async def get_agent_comm_stats(
         self, agent_id: str, since: float | None = None,
     ) -> dict[str, int | float]:
