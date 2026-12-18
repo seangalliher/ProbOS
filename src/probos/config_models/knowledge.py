@@ -431,7 +431,10 @@ class BeliefRevisionConfig(BaseModel):
             "contradiction is detected. An AD-554 notebook divergence (S1) is recorded and not applied. For an "
             "AD-403 episode contradiction a dream finds (S2), the older episode's contradicted_by link is written "
             "and one row is recorded for each new link. Off (the default) builds nothing, creates no file, writes "
-            "no link and leaves every path as before. No confidence, recall weight or agent's trust value moves."
+            "no link and leaves every path as before. No confidence, recall weight or agent's trust value moves. "
+            "Armed, the crew tool corroboration_query (S4) is also registered for the six crew departments: it says "
+            "whether other crew members' memories corroborate a claim and who holds them, by callsign and department, "
+            "and shows none of their content."
         ),
     )
     shadow_retention_days: int = Field(

@@ -155,6 +155,7 @@ _GATED_TOOL_IDS = frozenset(
         "discover_work_items", "claim_work_item",
         "read_record",  # BF-1015 S1
         "drill_query",  # AD-628i S3
+        "corroboration_query",  # AD-1426 S4
     }
 )
 # AD-1378 S0 and S1: tools offered only by their own block; a persisted grant never adds one. The ids are
@@ -3711,6 +3712,19 @@ class WorkItemAgenticExecutor:
             ):
                 drill_query_ids = ["drill_query"]
 
+        # AD-1426 S4 (#2074): offer the corroboration check when the runtime registered it (belief_revision.enabled).
+        # Permission-checked like drill_query, so an agent outside its departments does not see it.
+        corroboration_ids: list[str] = []
+        if registry is not None and registry.get("corroboration_query") is not None:
+            if registry.check_permission(
+                agent_id,
+                "corroboration_query",
+                ToolPermission.READ,
+                agent_department=department,
+                agent_rank=rank,
+            ):
+                corroboration_ids = ["corroboration_query"]
+
         # AD-1140: offer the commons-write tool when startup registered it
         # (default-OFF via config.agentic_tools). It is the write half of Σ —
         # the agent records a finding into Ship's Records so a different agent
@@ -3830,7 +3844,7 @@ class WorkItemAgenticExecutor:
                 *granted_ids, *mesh_ids, *mcp_ids, *exec_ids, *skill_ids,
                 *status_ids, *owned_steps_ids, *recall_ids, *interest_ids,
                 *search_ids, *delegate_ids, *event_log_ids, *oracle_ids, *read_record_ids,
-                *drill_query_ids,
+                *drill_query_ids, *corroboration_ids,
                 *publish_ids, *work_pull_ids, *browser_ids, *self_query_ids,
                 *receipt_ids,
                 *synth_ids,

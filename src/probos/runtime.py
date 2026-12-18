@@ -3782,6 +3782,19 @@ class ProbOSRuntime:
 
         self.crew_enrollment = await enroll_boot_crew(runtime=self, boot_started_at=self._start_time_wall)
 
+        # AD-1426 S4 (#2074): the crew's corroboration check (register_corroboration_tool's docstring says when it is
+        # registered). Here, before Phase 8 starts the proactive loop, so the loop's first turn can be offered it.
+        from probos.tools.corroboration_tool import register_corroboration_tool
+
+        register_corroboration_tool(
+            self.tool_registry,
+            enabled=self.config.belief_revision.enabled,
+            service=self._social_verification,
+            identity_registry=self.identity_registry,
+            callsign_registry=self.callsign_registry,
+            ontology=self.ontology,
+        )
+
         # Phase 8: Finalization (AD-517)
         from probos.startup.finalize import finalize_startup
 

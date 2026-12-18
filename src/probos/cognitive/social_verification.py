@@ -36,7 +36,7 @@ class CorroborationResult:
     corroboration_score: float  # 0.0–1.0: composite score
     is_corroborated: bool  # corroboration_score >= threshold
     cascade_risk: bool  # High similarity + low anchor independence
-    matching_agents: list[str]  # Callsigns of corroborating agents (not content!)
+    matching_agents: list[str]  # Ids of corroborating agents, not callsigns (AD-1426 S4); never content
     matching_departments: list[str]  # Departments of corroborating agents
     anchor_summary: dict[str, Any]  # Aggregate anchor metadata (no episode content)
 
@@ -314,6 +314,34 @@ def build_provenance_report(
     )
 
 
+def _holder_key(agent_id: str, identity_registry: Any) -> str:
+    """AD-1426 S4: the sovereign id the identity registry maps slot ``agent_id`` to, else ``agent_id`` (BF-963: an
+    episode keeps a slot id when it was stored before the certificate)."""
+    cert = identity_registry.get_by_slot(agent_id) if identity_registry is not None else None
+    return cert.agent_uuid if cert is not None else agent_id
+
+
+def verification_summary(result: CorroborationResult) -> str:
+    """The short verification summary of ``result``: cascade risk, verified or unverified (under 200 chars).
+
+    AD-1426 S4: extracted from ``get_verification_context``, which returns it, so the crew tool gives the same line.
+    """
+    if result.cascade_risk:
+        return (
+            f"[CASCADE RISK: {result.corroborating_agent_count} crew echo this "
+            f"claim but none have independent evidence]"
+        )
+
+    if result.is_corroborated:
+        dept_count = len(result.matching_departments)
+        return (
+            f"[VERIFIED: {result.corroborating_agent_count} crew independently "
+            f"observed this across {dept_count} department{'s' if dept_count != 1 else ''}]"
+        )
+
+    return "[UNVERIFIED: no independent corroboration found — treat as unconfirmed]"
+
+
 class SocialVerificationService:
     """AD-567f: Cross-agent claim verification and cascade detection.
 
@@ -341,15 +369,19 @@ class SocialVerificationService:
         *,
         k: int = 10,
         min_confidence: float | None = None,
+        identity_registry: Any = None,
     ) -> CorroborationResult:
         """Check if a claim is independently corroborated by other agents.
 
         Privacy: returns metadata (who, when, where) but never episode content.
 
-        BF-920: no production caller. Kept, not wired, for the agent-invocable
-        verification tool AD-567f deferred
-        (prompts/archive/ad-567f-social-verification-protocol.md); do not
-        reason from it as a live path.
+        AD-1426 S4 (#2074): the crew tool ``corroboration_query``
+        (``tools/corroboration_tool.py``) calls this; it is registered only
+        while ``belief_revision.enabled`` is true. Given ``identity_registry``,
+        the requester's own episodes are left out under each id BF-963's
+        ``_owner_keys`` gives, and each matching agent is counted once, under
+        ``_holder_key``. Without it, as before: left out under
+        ``requesting_agent_id`` and counted under each id as stored.
         """
         if min_confidence is None:
             min_confidence = self._config.corroboration_min_confidence
@@ -359,10 +391,15 @@ class SocialVerificationService:
         # 1. Global recall — episodes from ALL agents
         episodes = await self._episodic.recall(claim, k=k)
 
-        # 2. Exclude requesting agent's own episodes
+        # 2. Exclude requesting agent's own episodes (AD-1426 S4: under each of its ids, given the registry)
+        own = (
+            frozenset({requesting_agent_id})
+            if identity_registry is None
+            else _owner_keys(requesting_agent_id, identity_registry)
+        )
         other_episodes = [
             ep for ep in episodes
-            if requesting_agent_id not in getattr(ep, "agent_ids", [])
+            if own.isdisjoint(getattr(ep, "agent_ids", []))
         ]
 
         # 3. Filter by anchor confidence gate
@@ -404,7 +441,7 @@ class SocialVerificationService:
 
         for ep in qualified:
             for aid in getattr(ep, "agent_ids", []):
-                agent_set.add(aid)
+                agent_set.add(_holder_key(aid, identity_registry))
             anchors = getattr(ep, "anchors", None)
             if anchors:
                 if getattr(anchors, "department", ""):
@@ -708,25 +745,11 @@ class SocialVerificationService:
         Returns a brief text block (under 200 chars) indicating whether
         the claim is verified, unverified, or at cascade risk.
 
-        BF-920: no production caller; this is the formatter for the deferred
-        verification tool (see ``check_corroboration``). Not a live path.
+        BF-920: no production caller. Its text is ``verification_summary``'s,
+        which the AD-1426 S4 crew tool also gives.
         """
         try:
             result = await self.check_corroboration(agent_id, claim)
         except Exception:
             return "[VERIFICATION UNAVAILABLE]"
-
-        if result.cascade_risk:
-            return (
-                f"[CASCADE RISK: {result.corroborating_agent_count} crew echo this "
-                f"claim but none have independent evidence]"
-            )
-
-        if result.is_corroborated:
-            dept_count = len(result.matching_departments)
-            return (
-                f"[VERIFIED: {result.corroborating_agent_count} crew independently "
-                f"observed this across {dept_count} department{'s' if dept_count != 1 else ''}]"
-            )
-
-        return "[UNVERIFIED: no independent corroboration found — treat as unconfirmed]"
+        return verification_summary(result)
