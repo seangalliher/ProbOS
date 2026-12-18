@@ -192,10 +192,17 @@ class TestProvenanceIntegrity:
         assert reason == "missing_agent_ids"
 
     def test_validate_provenance_unknown_source_fails(self) -> None:
-        ep = make_episode(source="unknown")
+        # BF-1043 (#2072): this used "unknown" as its unrecognised label. "unknown" is now MemorySource.UNKNOWN and is
+        # in KNOWN_MEMORY_SOURCES (the test below), so the unrecognised label here is "forged", as further down.
+        ep = make_episode(source="forged")
         ok, reason = validate_provenance(ep)
         assert ok is False
         assert reason.startswith("unknown_source:")
+
+    def test_validate_provenance_unknown_label_passes(self) -> None:
+        # BF-1043 (#2072): EpisodicMemory stores and reads a source that is not a str, or is empty or only
+        # whitespace, as MemorySource.UNKNOWN ("unknown"); the label is in KNOWN_MEMORY_SOURCES, so it passes.
+        assert validate_provenance(make_episode(source="unknown")) == (True, "")
 
     def test_validate_provenance_direct_no_correlation_passes(self) -> None:
         # BF-938 (#1680): this pinned "fails" (direct_source_missing_correlation_id). The Captain retired that rule on
