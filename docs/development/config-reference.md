@@ -732,6 +732,7 @@ AD-1426 (#2074): wiring the contradiction and verification hooks that had no cal
 |---|---|---|---|---|
 | `enabled` | `bool` | `False` | — | AD-1426: record in belief_shadow.db the change an existing revision hook would make when a contradiction is detected. An AD-554 notebook divergence (S1) is recorded and not applied. For an AD-403 episode contradiction a dream finds (S2), the older episode's contradicted_by link is written and one row is recorded for each new link. Off (the default) builds nothing, creates no file, writes no link and leaves every path as before. No confidence, recall weight or agent's trust value moves. Armed, the crew tool corroboration_query (S4) is also registered for the six crew departments: it says whether other crew members' memories corroborate a claim and who holds them, by callsign and department, and shows none of their content. |
 | `shadow_retention_days` | `int` | `90` | ≥ 1 | AD-1426: days a shadow record is kept; each write deletes the records older than this. |
+| `open_conflicts_enabled` | `bool` | `False` | — | AD-1427 S2a (#2075): when an AD-554 notebook divergence is detected, hold it as a belief conflict in the working memory of the agents of each divergent pair, with both entries' Ship's Records paths as the sources, and show each agent its held conflicts in its working-memory context. Off (the default) holds no new conflict and shows none; conflicts already stored are kept. The conditions are in the module docstring of probos/cognitive/divergence_conflicts.py. |
 
 ## `lint`
 

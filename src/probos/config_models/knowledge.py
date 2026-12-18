@@ -442,6 +442,16 @@ class BeliefRevisionConfig(BaseModel):
         ge=1,
         description="AD-1426: days a shadow record is kept; each write deletes the records older than this.",
     )
+    open_conflicts_enabled: bool = Field(
+        default=False,
+        description=(
+            "AD-1427 S2a (#2075): when an AD-554 notebook divergence is detected, hold it as a belief conflict in "
+            "the working memory of the agents of each divergent pair, with both entries' Ship's Records paths as "
+            "the sources, and show each agent its held conflicts in its working-memory context. Off (the default) "
+            "holds no new conflict and shows none; conflicts already stored are kept. The conditions are in the "
+            "module docstring of probos/cognitive/divergence_conflicts.py."
+        ),
+    )
 
 
 class SourceTracingConfig(BaseModel):
