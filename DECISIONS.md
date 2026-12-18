@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1427 S1 -- a held belief conflict lives in working memory until it is settled (2026-12-18, #2075)
+- **The rule.** A conflict entry holds both claims, their sources as given and what would settle it; its id hashes the agent, the topic and the sorted source ids of both claims, and "unchanged" means the same id and the same two values. A held entry is exempt from the restore's stale prune; at the store's limit of 20 a new entry displaces the entry settled longest ago, or is refused. Conditions: the module docstring of `cognitive/open_conflicts.py`.
+- **Why.** The norm the crew formed on 2026-11-28 (hold both, ask for the source) becomes structure the agent sees each cycle, on any model.
+- **Rejected.** A config field in this slice (nothing creates an entry yet; slice 2 adds the flag with the first opener); evicting a held entry at the limit; validating labels against `MemorySource` (the label stays a free string, so the store does not depend on the enum).
+
 ### BF-1043 slice 2 -- an episode with no source is "unknown", graded as agent inference (2026-12-18, #2072)
 - **Label and grade.** A source that is not a `str`, or is empty or only whitespace, is stored and read as `MemorySource.UNKNOWN` ("unknown"), mapped to `agent_inference`; with no `source_type` and confidence 1.0 the store grades it 0.5. Conditions: the contract's section 3 and the docstrings in `types.py`.
 - **Rejected.** A grade below SECONDHAND (no grade under 0.5 exists and no measurement supports one; stored confidence is read only by the composite rerank, off with no confidence weight by default); the label `secondhand` (it states a peer said it); an empty label (AD-607b reads it as an unknown source and drops it when armed); a migration of stored rows (a read gives "unknown" without writing a source).
