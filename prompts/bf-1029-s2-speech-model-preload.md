@@ -1215,12 +1215,12 @@ describe('BF-1029 S2 a call open loads the speech model (view to worker)', () =>
 
 - `sp` = `ui/src/audio/speechModelPreload.ts`; `ts` = `ui/src/audio/transformersStt.ts`; `pct` = `ui/src/components/profile/ProfileChatTab.tsx`.
 - `\|` is a table escape: the files hold a plain `|`.
-- A mutant may fail more cases than its named one; record the named one. SP2 also fails L1's premise, and TS4 also fails S4 and S6.
+- A mutant may fail more cases than its named one; record the named one. SP2 also fails L1's premise, and TS4 also fails S4.
 - No row covers `|| primary === 'whisper'` (the deprecated alias). No case uses it; the press's existing AD-826 tests own it.
 
 ## 7. No browser spec
 
-- Files 3 and 4 run the real view, registry and speech module, with doubles only at the worker, the tap and the network.
+- File 4 runs the real view, registry and speech module, with doubles only at the worker, the tap, the network and the other audio modules; File 3 runs the real view and registry with a loader written in the test (it mocks the speech module and the call-speaker hook).
 - A browser spec would need a real model download, or the same fake worker the jsdom cases already use.
 - The Captain's live check (§13) is the real-model proof.
 
@@ -1448,10 +1448,137 @@ HOLDS: yes
 3. `grep -n "onLoopStopped" ui/src/audio/transformersStt.ts` shows BF-1032's handler, which T-b does not touch.
 4. `grep -c -F "if (isLocalEngine && whisperHealthy) {" ui/src/components/profile/ProfileChatTab.tsx` prints 1.
 
-----
+## Build notes
 
-I wrote no agent-memory note in this run, and edited no repository file.
+Written at M4 on 2026-12-18 from the tree at `4f6fc747f` (M3's commit, branch `fix/bf-1029-s2-speech-model-preload-20261217`), the Builders' reports and the orchestrator's own runs. The counts of cases, rows and files are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its run.
 
-Sources:
-- [Xenova whisper-speaker-diarization: worker `load` message](https://huggingface.co/spaces/Xenova/whisper-speaker-diarization/discussions/1/files)
-- [candle-whisper worker (load-once guard)](https://huggingface.co/spaces/lmz/candle-whisper/blob/refs%2Fpr%2F1/whisperWorker.js)
+### What was built
+
+| Commit | Milestone | Content |
+|---|---|---|
+| `fe1ea7ee3` | this prompt | the Architect's 2026-12-17 draft (`Design: revised`), written against `52c848b4c` (`origin/main` `3cb726247` plus BF-1032's M1 and M2) |
+| `128117904` | M1 (Builder `bf1029s2-m1`) | `ui/src/audio/speechModelPreload.ts` (section 3.1) and File 2 `ui/src/audio/__tests__/speechModelPreload.bf1029s2.test.ts` |
+| `22f3b78f6` | M2 (Builder `bf1029s2-m2`) | `transformersStt.ts` (T-a and T-b) and File 1 `ui/src/audio/__tests__/transformersStt.preload.bf1029s2.test.ts` |
+| `4f6fc747f` | M3 (Builder `bf1029s2-m3`) | `ProfileChatTab.tsx` (P-a to P-d), File 3 `ui/src/components/profile/__tests__/ProfileChatTab.preload.bf1029s2.test.tsx` and File 4 `ui/src/__tests__/voiceE2E.preload.bf1029s2.test.tsx` |
+
+At `4f6fc747f`, `git log --oneline origin/main..HEAD` lists these four; `origin/main` is `25c1238cc`, the merge of PR #2190 (BF-1032, the previous change of this lane), and is this change's base. The campaign (section 6) and the whole-suite run are the orchestrator's, after M3 and before the documents; their records are below. M4 is the documents phase: these Build notes, `PROGRESS.md`, `DECISIONS.md` and the ledger pair. `docs/development/roadmap.md` gets no row (section 12 item 4; finding 3).
+
+`git diff --name-only origin/main...HEAD` at `4f6fc747f` lists this prompt, `speechModelPreload.ts`, `transformersStt.ts`, `ProfileChatTab.tsx` and the four test files of section 4 (section 14 item 2; the documents commit adds `PROGRESS.md`, `DECISIONS.md` and the ledger pair). `git diff --stat origin/main HEAD -- src tests` prints nothing: `src/` and `tests/` (Python) are byte-identical to `origin/main`. `git diff --numstat origin/main HEAD` over the production files prints `36 0` (the new module), `16 0` (`transformersStt.ts`) and `17 1` (`ProfileChatTab.tsx`; the removed line is the press's old local-branch test, which P-d replaces).
+
+The code and the tests are the blocks of sections 3 and 4 byte for byte: the orchestrator's script `verify_blocks_bf1029s2.py --stage m3` applied T-a and T-b to the base `transformersStt.ts` and P-a to P-d to the base `ProfileChatTab.tsx`, took the module and the four test files from their code blocks, and the results equal the tree's files exactly. Git blobs at `4f6fc747f`, first 12 hex digits: `speechModelPreload.ts` `6644796a83ae`, `transformersStt.ts` `9473c59e3417` (base `cb40bd47ce80`), `ProfileChatTab.tsx` `6b662977fb72` (base `ee7506cdd909`), File 2 `ea19d3609cdd`, File 1 `e1878ea97f91`, File 3 `09252f23b16d`, File 4 `ac2923b5dfc3`.
+
+### Red first
+
+Each file ran first on the tree before its production change, through the capped runner: the orchestrator's runs on a scratch export of the preceding commit with the new test files copied in, which the Builders' runs agreed with (their commit messages hold theirs). File 2's red run is the Builder's, on the base tree. Parts L, S and P are the commands of section 6. The M1 tree is `128117904` and the M2 tree `22f3b78f6`.
+
+| File | Tree it ran on | On that tree | Red, and why | Green there |
+|---|---|---|---|---|
+| File 2 (Part L) | the base | the file failed when it was loaded; no case ran | L1 to L4, for that one reason: the import `../speechModelPreload` cannot be resolved | none |
+| File 1 (Part S) | the M1 tree (the new module present, `transformersStt.ts` unchanged; File 1 copied in) | 5 failed, 1 passed | S1, S2, S3, S4 and S6, each at its first assertion on the worker count after the request (`expected [] to have a length of 1 but got +0`): no loader is registered, so a request starts nothing | S5, a guard: a preload after a failed load does nothing |
+| Files 3 and 4 | the M2 tree (`ProfileChatTab.tsx` unchanged; both files copied in) | 5 failed, 4 passed | P1, P2 and P3 (`expected "vi.fn()" to be called 1 times, but got 0 times`): the view never asks; each had held its premise first. C1 and C2 (`expected [] to have a length of 1 but got +0`): no worker exists after the call opens; C2 fails its own premise of one worker before the press | P4, P5, P6 and P7, guards: a chat with no call, a browser engine, an unhealthy in-browser engine and one without its backend ask for nothing |
+
+Section 4's Counts table holds against these records: File 2 is red on the base, File 1 on the M1 tree, and Files 3 and 4 on the M2 tree, each for the reason that table gives, and the guards it names (S5 and P4 to P7) are green there. After the change each part passes whole: Part L with the module (M1's commit message: 4 of 4), Part S after T-a and T-b (M2's: 6 of 6), Part P with File 4 after P-a to P-d (M3's: 9 of 9), and with Files 1 and 2 the four files together on the M3 tree (M3's: 19 of 19, section 4's Counts).
+
+### Counts on the built tree
+
+Each is the Builder's run at the milestone named (M2's commit message carries its count; M3's records that the folder runs passed, and the timeout below), except `npx tsc -b`, which the orchestrator also ran, with the same result.
+
+| What | Command (from `ui/`) and tree | Result |
+|---|---|---|
+| types | `npx tsc -b` at `128117904` (M1), `22f3b78f6` (M2) and `4f6fc747f` (M3) | exit 0 each time |
+| M2's command | the `npx vitest run` of section 8's M2 row (Parts S and L and the seven existing test files that run the real speech module), at `22f3b78f6` | 9 files and 168 tests passed |
+| M3's command, profile folder | `npx vitest run src/components/profile/__tests__` at `4f6fc747f` | 75 files and 950 tests passed |
+| M3's command, audio folder | `npx vitest run src/audio/__tests__` at `4f6fc747f` | 55 files and 752 tests passed |
+| M3's command, `src/__tests__` | `npx vitest run src/__tests__` at `4f6fc747f`, run as four disjoint parts by ordinal file-name order (183 test files) | 46 + 46 + 46 + 45 files and 451 + 380 + 334 + 561 tests passed |
+| `?raw` scanners | the seven scanner files of section 5 and `voiceE2E.smoke` (the eight files together) at `4f6fc747f` | 202 tests passed |
+| other users of the view | the seven test files outside those folders that mention `ProfileChatTab` or `CompactApp`, at `4f6fc747f` | 51 tests passed |
+
+One unrelated case timed out at 5 s under host load in the first run of the second `src/__tests__` part (`IntentSurface.bf812.test.tsx`, "preserves a linked executable selected from the Git common root", a fixture that spawns git): alone the file passed 14 of 14 (that case 3.2 s), and the identical rerun of the part passed, with the 46 files and 380 tests above (finding 4).
+
+### The whole UI suite
+
+The orchestrator's run in this work tree on the M3 code commit `4f6fc747f`, `npx vitest run --maxWorkers=2 --cache=false`, 719.3 s wall (`peakTreeMB` 1,760; 07:54Z to 08:06Z UTC on 2026-12-18, while another lane's broad gate held the host at about 85% commit charge): 553 files and 6,536 tests: 6,534 passed, 1 skipped, 1 failed (exit 1). The one failure is `src/__tests__/IntentSurface.bf812.test.tsx`, the case `preserves a linked executable selected from the Git common root` (a fixture that spawns git): it timed out at 5,011 ms against its 5,000 ms limit, the same case that timed out once in the M3 Builder's folder run (5,678 ms); the file passes alone (14 of 14, 25.7 s; that case 3.2 s in the Builder's run) and the identical rerun of that folder part passed. Nothing in this change touches that file or its fixture. The previous change measured 549 files and 6,517 tests (6,516 passed, 1 skipped, 0 failed) on this change's base `ui` tree; the difference (4 files and 19 tests) equals section 4's Counts. `src/` and `tests/` (Python) are byte-identical to `origin/main` (`git diff --stat origin/main HEAD -- src tests` prints nothing), so no failure of this suite can come from a Python file. Section 14 item 3 says all M1 to M3 commands exit 0: that holds for every command but this run, whose exit 1 is the one load timeout above (the file passes alone, and the identical rerun of its folder part passed). This is a measurement of this work tree, not the broad gate.
+
+### Departures
+
+Two amendments, each of a sentence; neither changes a case, a row or a block.
+
+1. **A statement of section 6's note that the campaign disproved.** The note under the row table said "SP2 also fails L1's premise, and TS4 also fails S4 and S6." The campaign (below) shows TS4 failing two cases, S1 (its named case) and S4, and S6 passing under TS4: S6 calls `_primeTransformersModel()` after the request, and that function reads the vessel itself, so S6 does not discriminate the preload's own read (S1's and S4's read counts do). The sentence now reads "SP2 also fails L1's premise, and TS4 also fails S4." It is the only amendment of section 6; the table's rows are unchanged. The first half is true but incomplete (SP2 fails all four cases of Part L: the table's last column shows 3 others) and stands as drafted.
+2. **A statement of section 7 that File 3 disproves.** Section 7's first bullet said Files 3 and 4 run the real view, registry and speech module, with doubles only at the worker, the tap and the network. File 4 does (with a mocked `voiceActivity` for the tap, the fake worker, a fetch stub and the other audio modules mocked as in `ProfileChatTab.bf1027.test.tsx`); File 3 runs the real view and the real registry with a loader written in the test and mocks `transformersStt` and `useCallSpeaker` (its header says so). The bullet now says that. No case, row or block depends on it.
+
+Nothing else departs: no case of section 4 and no row of section 6 changed (section 4's Counts stays true), no block of section 3 differs from the tree (see "What was built"), and the Architect's text of every other section stands as drafted; the closing remarks the orchestrator removed from the end of the file are listed under "Readings where this prompt was silent".
+
+### Readings where this prompt was silent
+
+M1 (File 2 and `speechModelPreload.ts`):
+
+- Each new file ends with a single CRLF, which the code blocks do not show.
+- The Builder counted blocks with a Python 3 script (the runner allows only Node).
+- "Non-test" (section 16, "Absence Verified") was read as excluding `__tests__` and `*.test.*` by pathspec.
+- The module's `warn` logs a fixed string and drops the thrown error (L3 pins that single argument).
+
+M2 (File 1 and `transformersStt.ts`):
+
+- The red run's M1 tree was HEAD plus the uncommitted File 1, with `transformersStt.ts` unchanged.
+- File 1 is UTF-8 without a BOM, with CRLF line ends, the section sign and one arrow as in the prompt.
+- `_preloadModel` tests `_session === null` where the arm tests `!_session` (equivalent for `WorkerSession | null`).
+- The registration survives `_resetTransformersStt` (it clears `_knownModel`, `_resolving`, the stored model memory and the status store, not the registry).
+
+M3 (`ProfileChatTab.tsx`, Files 3 and 4):
+
+- The M3 command was run as disjoint folder parts, `src/__tests__` split by ordinal file-name order.
+- The Builder ran the seven test files outside those folders that mention `ProfileChatTab` or `CompactApp` as an extra.
+
+The orchestrator:
+
+- The red-first runs used a scratch export of the preceding commit with the new test files copied in (File 2's red run is the Builder's, on the base tree).
+- The whole-suite run and the campaign are the orchestrator's, after M3 and before the documents (section 8's M3 row lists the whole-suite run among M3's commands).
+- Before this phase the orchestrator removed the Architect's closing remarks from the end of this prompt (the `----` line, one sentence about the Architect's own memory note and a `Sources:` list that repeats section 15's two links; the previous change's contract has no such tail). The documents commit carries that removal with these notes.
+
+### Campaign of record
+
+The orchestrator's campaign of record (section 6's rules), run in full on the built tree: **17 of 17 rows killed by the case each row names; 0 restore failures.**
+
+- **Candidate.** `4f6fc747ff72088fdb409d7996b600e16d4637cd` (tree `c175ff23cd02b373cae92dcd86c139f7da80d6bb`; `ui` tree `76e354b4e5b1375b7da4df95e7f36dce7d025e9c`), M3's commit, exported by `git archive` of `ui/` to a scratch directory (1,055 files; `node_modules` a junction into the build work tree's install), run through the capped runner one command at a time. The change's base is `origin/main` `25c1238cce61fa7f73e07513876a3024defa2b54` (tree `6405b8a1bc1c6ecb042b1a546477a25f989dd6e7`; `ui` tree `9b22752c43f95fbacfda632f19de8439311cad8e`). The commit that carries these notes changes no `ui` file.
+- **Commands (section 6).** Each part is a one-file Vitest command (`--maxWorkers=2 --cache=false`) naming the file section 6 gives: Part L is `speechModelPreload.bf1029s2.test.ts`, Part S is `transformersStt.preload.bf1029s2.test.ts` and Part P is `ProfileChatTab.preload.bf1029s2.test.tsx`. Baselines (no edit): Part L 4 passed (7.4 s), Part S 6 passed (9.6 s) and Part P 7 passed (5.1 s).
+- **Rows.** Each `old` occurs exactly once in its file's blob at the candidate (the spec generator `make_mut_spec_bf1029s2.py` checked that, and that each named case has its name in its test source at the candidate, before it wrote the spec; rows that share an `old`: TAB2 to TAB4, TAB5 and TAB9, TAB6 and TAB7). Each row applied its edit to the export, ran the command and restored the file (0 restore failures). Rows per mutated file: `speechModelPreload.ts` 4, `transformersStt.ts` 4 and `ProfileChatTab.tsx` 9.
+- **sha256 of the three mutated production files in the export** (working-tree line endings; each restored after every row): `speechModelPreload.ts` `bfd66ffcac22211ffbec6df0bf811b29161223ad01c6c9180232a07cef940f26` (blob `6644796a83ae`), `transformersStt.ts` `fa03668e7d60dddfc522b123595ffe234956a9b646281b93d67f4f7e380ba734` (blob `9473c59e3417`) and `ProfileChatTab.tsx` `e1c561b290dbd4a77cf39c442ed7a0e28bf589d5ee20338433a6a60d65eda67c` (blob `6b662977fb72`). The files of this work tree at `4f6fc747f` hash the same (`Get-FileHash`, checked at M4).
+- **How a row is read.** The harness lists at most 12 failing titles per row in its JSON; the table is built from each row's full log, and a row counts as killed only when its named case is among the failing titles; a mutant may fail more cases than its named one (the last column).
+
+| Row | File | Named case | Result of its command | Other cases that also failed |
+|---|---|---|---|---|
+| SP1 | speechModelPreload.ts | L1 | 2 failed, 2 passed | 1 |
+| SP2 | speechModelPreload.ts | L2 | 4 failed, 0 passed | 3 |
+| SP3 | speechModelPreload.ts | L3 | 1 failed, 3 passed | 0 |
+| SP4 | speechModelPreload.ts | L4 | 1 failed, 3 passed | 0 |
+| TS1 | transformersStt.ts | S1 | 5 failed, 1 passed | 4 |
+| TS2 | transformersStt.ts | S5 | 1 failed, 5 passed | 0 |
+| TS3 | transformersStt.ts | S4 | 2 failed, 4 passed | 1 |
+| TS4 | transformersStt.ts | S1 | 2 failed, 4 passed | 1 |
+| TAB1 | ProfileChatTab.tsx | P1 | 3 failed, 4 passed | 2 |
+| TAB2 | ProfileChatTab.tsx | P4 | 2 failed, 5 passed | 1 |
+| TAB3 | ProfileChatTab.tsx | P3 | 1 failed, 6 passed | 0 |
+| TAB4 | ProfileChatTab.tsx | P5 | 4 failed, 3 passed | 3 |
+| TAB5 | ProfileChatTab.tsx | P1 | 1 failed, 6 passed | 0 |
+| TAB6 | ProfileChatTab.tsx | P6 | 1 failed, 6 passed | 0 |
+| TAB7 | ProfileChatTab.tsx | P7 | 1 failed, 6 passed | 0 |
+| TAB8 | ProfileChatTab.tsx | P5 | 1 failed, 6 passed | 0 |
+| TAB9 | ProfileChatTab.tsx | P2 | 1 failed, 6 passed | 0 |
+
+The harness's closing lines for the run:
+
+```
+baselines: L: Tests  4 passed (4) (7.4 s); P: Tests  7 passed (7) (5.1 s); S: Tests  6 passed (6) (9.6 s); rows: 17; restore failures: 0
+rows per mutated file: ProfileChatTab.tsx: 9; speechModelPreload.ts: 4; transformersStt.ts: 4
+```
+
+TS4's one other failure is S4 (S6 passes under it: Departures, item 1), and SP2 fails all four cases of Part L.
+
+### Findings recorded
+
+1. **Anchors and mock counts at the base.** Sections 5 and 16 are dated 2026-12-17 and cite lines of `52c848b4c`. This change's base `origin/main` has the same `ui` tree as that commit (`git rev-parse 52c848b4c:ui` and `git rev-parse origin/main:ui` both print `9b22752c43f95fbacfda632f19de8439311cad8e`), so every anchor holds as written. The factory-mock counts of section 5 (27 test files mock `transformersStt`, 20 mock `voiceActivity`, none mocks `speechModelPreload`) were re-counted at the base with `git grep -l` and hold, as does its "0 hits" for the new names; they are the base's figures. At `4f6fc747f` the same counts are 28 (`transformersStt`), 22 (`voiceActivity`) and, for `useCallSpeaker`, 1 where section 5 says 0: the difference is this change's own test files (File 3 mocks `transformersStt` and `useCallSpeaker`; Files 1 and 4 mock `voiceActivity`); `transformersSttStatus` and `speechModelPreload` stay at 0, and no existing test file changed (`git diff --name-only origin/main...HEAD` lists none). The line numbers that sections 1 to 5 and 16 cite are the base's, and this change's own edits move them (finding 2 gives the built tree's for `ProfileChatTab.tsx`).
+2. **The merged form of the press.** After P-d the press's local branch reads `localSttHealthy(voiceHealth)`; `isLocalEngine` and `whisperHealthy` are still read in the unhealthy branch, so nothing became unused (`git grep -c "whisperHealthy" -- ui/src/components/profile/ProfileChatTab.tsx` prints 2: section 8's leftovers check). `localSttHealthy` is `isLocalEngine && whisperHealthy` term for term. Line numbers of `4f6fc747f`: the helper is at `ProfileChatTab.tsx:219`, the P-c effect at `:1046-1049`, the press's local branch at `:3239` and the unhealthy branch at `:3256`. Section 11 asks the reviewer to check property 5 (the press's local branch behaves exactly as before) against this merged form: recorded here as a point for the review, not a finding.
+3. **Section 12 item 4's Bug Tracker sentence.** Section 12 item 4 says the Bug Tracker table of `docs/development/roadmap.md` stops at BF-927. It does not: under `## Bug Tracker` (line 1131) the table holds only BF-682 and BF-683 (lines 1143 and 1144), and BF-927 occurs in the roadmap only at line 730, in an AD-753 row; the previous change found the same (finding 3 of its Build notes, `prompts/bf-1032-vad-tap-loop-stop.md`). The conclusion stands (no row is added; the issue is the record) and nothing in the roadmap was changed.
+4. **A load timeout, recorded as an observation.** The unrelated timeout of `IntentSurface.bf812.test.tsx` (a fixture that spawns git) in the M3 Builder's folder run, and the same case in the whole-suite run (both described above), is an observation, not a finding about this change: the file passes alone, the identical rerun of the folder part passed, and this change touches neither the file nor its fixture.
+5. **A statement of section 6's note that the campaign disproved.** "TS4 also fails S4 and S6" was wrong: S6 passes under TS4 (Departures, item 1, and the table above). The sentence is amended; no row changed.
+6. **Section 7 and File 3.** Section 7 says Files 3 and 4 run the real view, registry and speech module, with doubles only at the worker, the tap and the network. File 4 runs the real view, registry and speech module with the fake worker and a mocked `voiceActivity`; File 3 (its header says so) runs the real view and the real registry with a loader written in the test, and mocks `transformersStt` and `useCallSpeaker`. Both also mock the other audio and view modules, as `ProfileChatTab.bf1027.test.tsx` does. Recorded and amended (Departures, item 2): the bullet now says what each file runs; no case or row depends on it.

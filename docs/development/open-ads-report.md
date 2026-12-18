@@ -35,7 +35,7 @@ Derived from all four authorities. A tree scan sees only the numbers that reache
 
 | Authority | Availability | Captured | Extent |
 |---|---|---|---|
-| `git log` commit subjects | pinned snapshot | 2026-12-18T03:55:22+00:00 at `eb9c16a92` | 6072 subjects, 1098 numbers |
+| `git log` commit subjects | pinned snapshot | 2026-12-18T08:41:31+00:00 at `4f6fc747f` | 6089 subjects, 1098 numbers |
 | `DECISIONS.md, decisions-era-1-genesis.md, decisions-era-2-emergence.md, decisions-era-3-product.md, decisions-era-4-evolution.md, decisions-era-5-unification.md` | live, every run | at check time | AD/BF entry headings |
 | `PROGRESS.md, progress-era-1-genesis.md, progress-era-2-emergence.md, progress-era-3-product.md, progress-era-4-evolution.md, progress-era-5-unification.md` | live, every run | at check time | AD/BF status head lines |
 | `gh issue list --state all` | pinned snapshot (network) | 2026-10-12T09:12:39+00:00 | 1410 issues, 971 numbers |
@@ -314,14 +314,15 @@ A *collision* below means two issues each **lead** with the identical number. Su
 - `BF-889` — code is in history but [#1515](https://github.com/seangalliher/ProbOS/issues/1515) is still open.
 - `BF-1006` — the trackers disagree: allocated-open, shipped. Resolved as `shipped`.
 - `BF-1013` — the trackers disagree: allocated-open, shipped. Resolved as `shipped`.
+- `BF-1029` — the trackers disagree: allocated-open, shipped. Resolved as `shipped`.
 
 ## Unparseable lines
 
 9 head-shaped lines could not be parsed. A malformed or historical entry is skipped and counted, never fatal — five eras of formatting conventions are represented in these files.
 
 ```
-PROGRESS.md:2841 head-shaped line yielded no AD/BF token
-PROGRESS.md:2847 head-shaped line yielded no AD/BF token
+PROGRESS.md:2849 head-shaped line yielded no AD/BF token
+PROGRESS.md:2855 head-shaped line yielded no AD/BF token
 progress-era-3-product.md:146 head-shaped line yielded no AD/BF token
 progress-era-3-product.md:167 head-shaped line yielded no AD/BF token
 progress-era-3-product.md:190 head-shaped line yielded no AD/BF token
