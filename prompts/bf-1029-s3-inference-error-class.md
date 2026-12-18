@@ -71,7 +71,7 @@ The classifier never throws, because the worker calls it inside a `finally` that
 
 ### 2.3 Conversation mode after a failure (`conversationController.ts`)
 
-- After arming the speech model, the arm watches the **status store**. It does not watch the speech module: 28 test files factory-mock `transformersStt`, and the status store is mocked by none.
+- After arming the speech model, the arm watches the **status store**. It does not watch the speech module: test files factory-mock `transformersStt` (the census is in section 16), and the status store is mocked by none.
 - When the status becomes `error`, the arm marks its capture lost.
 - When the status next leaves `error` for a state with a worker (`resolving`, `loading` or `ready`), which only an explicit arm causes after a failure, the arm calls `armTransformersStt()` once.
   - The call runs in a microtask, because the new worker's status is published from inside the other arm's `_startInit`, before that arm's queue flush and tap (`transformersStt.ts:550-552`, `:855-858`).
@@ -83,7 +83,7 @@ The classifier never throws, because the worker calls it inside a `finally` that
 
 - **Disarm the controller on failure.** Nothing re-arms it until the view's effect re-runs, so the press still would not bring conversation mode back.
 - **Re-arm automatically on the next speech.** It reloads a failing model on every utterance, and BF-1011 says only an explicit arm retries.
-- **A new export from `transformersStt` for the controller.** 28 factory mocks.
+- **A new export from `transformersStt` for the controller.** Every factory mock of it would need the name.
 - **Keep the legacy capture alive through the failure** inside `transformersStt`. A deep change to the capture lifecycle (BF-320, BF-1011).
 - **Post the error text, or the ORT code number, to the main thread.** Breaks A1 for little gain; the class already separates the cases S4 needs.
 - **A server log line.** No route exists (§16); deferred (§10).
@@ -1098,14 +1098,14 @@ ST1 runs against M1's status edit, so it is red on the base.
 
 | Contract | Producer | Consumers (command, §16) |
 |---|---|---|
-| `TransformersSttStatus` `error` and `errorClass`; `TransformersSttErrorClass` | `transformersStt.ts` (single writer) | Production: `ProfileChatTab.tsx` (`sttFailureText`, `transformersTitle`, the region at `:3420`), `CameraLiveIndicator.tsx:85` (reads `state === 'ready'` only), and, new, `conversationController.ts`, `sttErrorClass.ts` (type) and `transformersWorker.ts` (type). Tests: the 10 files that import `transformersSttStatus` (§16) |
+| `TransformersSttStatus` `error` and `errorClass`; `TransformersSttErrorClass` | `transformersStt.ts` (single writer) | Production: `ProfileChatTab.tsx` (`sttFailureText`, `transformersTitle`, the region at `:3420`), `CameraLiveIndicator.tsx:85` (reads `state === 'ready'` only), and, new, `conversationController.ts`, `sttErrorClass.ts` (type) and `transformersWorker.ts` (type). Tests: the test files that import `transformersSttStatus` (`git grep -l "transformersSttStatus'" -- ui/src`) |
 | `TransformersJobEvent` `complete` and `errorClass` | `transformersWorker.ts` | `transformersStt.ts` `_wireWorker` (the only other file naming the type) |
-| `_failWorker(session, failure, errorClass?)` | module-private | callers at `transformersStt.ts:765`, `:777`, `:799`; only `:777` passes a class |
+| `_failWorker(session, failure, errorClass?)` | module-private | every call: `git grep -n "_failWorker(" -- ui/src/audio/transformersStt.ts`; only the `inference-failed` call passes a class |
 | `sttFailureText` output | `ProfileChatTab.tsx` | the `bf1011-stt-error` region and the mic tooltip. Pinned by `ProfileChatTab.bf301.test.tsx:362-366` (P0, exact text, no class) and `voiceE2E.smoke.test.tsx:689` (`toContain('loaded but could not transcribe')`, still a substring) |
-| The controller's status watch | `conversationController.ts` | the two arm sites in `ProfileChatTab.tsx` (`:2314`, `:2539`); `useConversationStore.ts:10` (type only). Seven test files load the real controller with the speech module mocked: the five `conversationController.*.test.ts`, `ProfileChatTab.bf1088.test.tsx` and `ProfileChatTab.bf918.test.tsx`. In each the status stays `idle`, so the watch is inert |
+| The controller's status watch | `conversationController.ts` | the two arm sites in `ProfileChatTab.tsx` (`:2314`, `:2539`); `useConversationStore.ts:10` (type only). The existing test files that load the real controller with the speech module mocked are the five `conversationController.*.test.ts`, `ProfileChatTab.bf1088.test.tsx` and `ProfileChatTab.bf918.test.tsx`. In each the status stays `idle`, so the watch is inert |
 | The legacy (unscoped) capture | `transformersStt.ts` | shared by the controller, `IntentSurface.tsx:305` and `useMeetingMic.ts:69`. The new tap re-creates the shared owner as it was before the failure |
 
-The 28 files that factory-mock `transformersStt` are untouched: no production module imports a new name from it. Seven `?raw` scanners read `ProfileChatTab.tsx`; none pins `sttFailureText` (§16). None reads the three audio files.
+No factory mock of `transformersStt` needs a change: no production module imports a new name from it. Seven `?raw` scanners read `ProfileChatTab.tsx`; none pins `sttFailureText` (§16). None reads the three audio files.
 
 ## 6. Mutation table (M4)
 
@@ -1157,7 +1157,7 @@ The 28 files that factory-mock `transformersStt` are untouched: no production mo
 | CC9 | cc | `  _sttCaptureLost = false; // BF-1029 S3: a failure seen by this arm is not the next arm's` | (empty) | C | C10 |
 
 - `\|` is a table escape: the files hold a plain `|`. PC1's `old` is the whole P-c `const cause` line as written in §3.5. The table splices its backticks only so it can show them; take the line from §3.5.
-- A mutant may fail more cases than its named one; record the named one. CL1 also fails E7's first assertion; WK1 and WK3 also fail W0; CC8 also fails X1.
+- A mutant may fail more cases than its named one; record the named one. The Build notes' table gives, for each row, how many other cases its mutant also fails.
 - **No row**, and why:
   - The `_owns` check at the top of `_onSttStatus`, and teardown's `_sttStatusUnsub()` call. Each makes the other unobservable: a leaked watch returns on `_owns`, and an unsubscribed one is never called. The reviewer checks both by reading (§11, property 5).
   - The alternatives `out of memory`, `allocation failed`, `failed to allocate` and `could not allocate`, and `not implemented` and `unsupported`. E1 and E2 pin them as cases.
@@ -1222,7 +1222,7 @@ Run from `ui/`.
 > 3. `errorClass` appears in the status only with `inference-failed`, and only from `_wireWorker`'s inference branch.
 > 4. After a failure, the controller calls `armTransformersStt` at most once per failure, only after the status reached `resolving`, `loading` or `ready`, never synchronously inside a status notification, and never once its arm has ended.
 > 5. Teardown removes the status watch and clears the mark on every path: disarm, pre-emption, re-arm and the test reset.
-> 6. No production module imports a new name from `transformersStt`, so the 28 factory mocks are untouched.
+> 6. No production module imports a new name from `transformersStt`, so no factory mock of it needs a change.
 > 7. Each §6 `old` occurs exactly once.
 >
 > **Ask the reviewer to:**
@@ -1234,7 +1234,7 @@ Run from `ui/`.
 >
 > **Tags.** Severity, reach, regression and size, as before.
 >
-> **Consumers.** Those named in §5: the status store's three production readers and three new importers, the job event's two files, the `_failWorker` callers, the two arm sites, the seven real-controller test files, the 28 factory-mock files, the seven `?raw` scanners, and the two tests pinning the failure text.
+> **Consumers.** Those named in §5: the status store's production importers (the writer `transformersStt.ts`, `ProfileChatTab.tsx` and `CameraLiveIndicator.tsx`, and the new `conversationController.ts`, `sttErrorClass.ts` and `transformersWorker.ts`), the job event's two files, the `_failWorker` callers, the two arm sites, the existing real-controller test files, the factory-mock files, the `?raw` scanners, and the two tests pinning the failure text.
 >
 > **Live probes.** None.
 
@@ -1259,8 +1259,8 @@ Run from `ui/`.
    - **The rule.** The speech worker classifies a failed pipeline call into one of five words (out-of-memory, unsupported-op, native-exception, backend-error, unknown) and posts only the word; the error's text never leaves the worker. The status keeps a valid word and the HXI says it. A conversation arm whose capture a worker failure cancelled taps the next worker once the status leaves error for a state with a worker; it never starts a worker itself.
    - **Why.** #1964 asked for a diagnosable failure and a mic that recovers. BF-1011 measured medium's failure as a bare native number, so that shape has its own class. A press retried the model but left conversation mode deaf, because a local press takes no arbiter lease and the controller was never told of the failure.
    - **Not covered.** A server log line (deferred, no route exists). Device and dtype per model (S4). A press in conversation mode may also be heard by the conversation arm (a lead, recorded on #1964).
-   - **Rejected.** Disarming the controller on failure (nothing re-arms it); re-arming on the next speech (reloads a failing model unasked); a new export from the speech module (28 mocks); posting the error text or the ORT code number.
-4. **`docs/development/roadmap.md`:** no row (the Bug Tracker table stops at BF-927; the issue is the record).
+   - **Rejected.** Disarming the controller on failure (nothing re-arms it); re-arming on the next speech (reloads a failing model unasked); a new export from the speech module (every factory mock of it to edit); posting the error text or the ORT code number.
+4. **`docs/development/roadmap.md`:** no row. Its Bug Tracker sends bugs to GitHub issues, and its table is headed "Open, filed but deliberately not fixed"; this slice is a fix, and its issue is the record.
 5. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
 6. **One documents commit:** stage by path; never `git add -A`.
 7. **Verify:** `gen_ad_ledger.py --check` exits 0.
@@ -1438,3 +1438,292 @@ HOLDS: yes
 2. Every SEARCH anchor in §3 and §4 occurs exactly once.
 3. `git diff 4f6fc747f -- ui/src/audio/transformersStt.ts ui/src/audio/transformersSttStatus.ts ui/src/audio/transformersWorker.ts ui/src/audio/conversationController.ts ui/src/components/profile/ProfileChatTab.tsx ui/src/__tests__/transformersStt.bf1011.test.tsx ui/src/__tests__/transformersStt.bf301.test.tsx ui/src/__tests__/ProfileChatTab.bf301.test.tsx` prints nothing, or only A's review repairs. If it shows anything else, re-check §16's line numbers and report before editing.
 4. Re-run the mock counts (28, 22) and the `?raw` list (7). Report any new file.
+
+## Build notes
+
+Written at M4 on 2026-12-18 from the tree at `10ea69bb7` (M3's commit, branch `fix/bf-1029-s3-inference-error-class-20261218`), the Builders' reports and the orchestrator's own runs. Counts of cases, rows and files are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree.
+
+### What was built
+
+| Commit | What it is | Tree | `ui` tree |
+|---|---|---|---|
+| `165c296f68ba1a3bb4be18e9b4548ccd66b9caba` | this prompt: the Architect's 2026-12-18 draft (`Drafted by: claude-architect`), written against `4f6fc747f` (slice 2's M3); its SEARCH blocks and mutation rows were re-verified on `origin/main` `1aee7b8ee` before M1 | `5df604613ee2889a80f14374aef43f157d38c314` | the base's |
+| `04c370c14153fa028cc6ed6a35107c04971bece2` | M1 (Builder `bf1029s3-m1`): File 1 `ui/src/audio/__tests__/sttErrorClass.bf1029s3.test.ts`, the new module `ui/src/audio/sttErrorClass.ts` (section 3.2) and `transformersSttStatus.ts` (SS-a to SS-d) | `13476545c1dcf8b4ffa90f79ce22c367df50bdb8` | `450a7c374b5ad017149a905ae41ca86db99e23b1` |
+| `98ab5da59651ab5cee1ce3dede86a4c2b8455253` | M2 (Builder `bf1029s3-m2`): Files 2 and 3 (`ui/src/__tests__/transformersStt.bf1011.test.tsx`, `ui/src/__tests__/transformersStt.bf301.test.tsx`), `transformersWorker.ts` (WK-a to WK-e) and `transformersStt.ts` (TS-a to TS-d) | `7118df5bda3c3197181e26f2c29635bf959d8242` | `c16b9e667d0516aa170e18cc5f20a7537d65ee53` |
+| `10ea69bb7d141c2b52d638f43d2d46b3ddb3439f` | M3 (Builder `bf1029s3-m3`): File 4 (`ui/src/__tests__/ProfileChatTab.bf301.test.tsx`), Files 5 and 6 (`ui/src/audio/__tests__/conversationController.sttRecovery.bf1029s3.test.ts`, `ui/src/__tests__/conversationSttRecovery.bf1029s3.test.ts`), `ProfileChatTab.tsx` (P-a to P-c) and `conversationController.ts` (C-a to C-e) | `6de65f16127c2589928c1feb863b8243797cb208` | `122736a0ac9ee6bebfa3653295cec1c64cb58c0c` |
+
+`origin/main` is `1aee7b8ee3046ecb25cf61c5d86b42aa46cca82d`, the merge of PR #2194 (slice 2 of this lane; tree `696e8f85164d21a38a88671662de123e7446b2ed`, its `ui` tree `3f30380a16af66b9ddfd5cee03d01634d4aa5fcb`), and is this change's base. At `10ea69bb7`, `git log --oneline origin/main..HEAD` prints the commits of the table, newest first:
+
+```
+10ea69bb7 BF-1029 slice 3, M3: the view says the class and the controller taps the next worker (Files 4, 5 and 6 first, then P-a to P-c and C-a to C-e)
+98ab5da59 BF-1029 slice 3, M2: the worker names the class and the speech module keeps it (Files 2 and 3 first, then WK-a to WK-e and TS-a to TS-d)
+04c370c14 BF-1029 slice 3, M1: the inference error class module and the status field (File 1 first, then the module and SS-a to SS-d)
+165c296f6 BF-1029 slice 3: the build prompt (drafted 2026-12-18 against 4f6fc747f; its 26 SEARCH blocks and 30 mutation rows re-verified on origin/main 1aee7b8ee)
+```
+
+M4 is the documents phase: these Build notes, `PROGRESS.md`, `DECISIONS.md` and the ledger pair. `docs/development/roadmap.md` gets no row (section 12 item 4). The red-first runs, the whole-suite run and the mutation campaign are the orchestrator's, run after M3 (Readings).
+
+The code and the tests are the blocks of sections 3 and 4 byte for byte: the orchestrator's script `s3_apply_check2.py` (not in the repository) applied the Architect's SEARCH/REPLACE blocks to the base files, took the new files from their code blocks and compared the results with the tree; every path below reads `ok` at `10ea69bb7`. Git blobs, first 12 hex digits (`git rev-parse HEAD:ui/<path>` and `git rev-parse origin/main:ui/<path>`):
+
+| Path (under `ui/`) | at `10ea69bb7` | at `origin/main` |
+|---|---|---|
+| `src/audio/sttErrorClass.ts` | `553c00dcbdd9` | (new) |
+| `src/audio/transformersSttStatus.ts` | `74e51f3593bb` | `535c6f72fe85` |
+| `src/audio/transformersWorker.ts` | `e803bc179961` | `ac6954ee8e3b` |
+| `src/audio/transformersStt.ts` | `f43d9cb2f28b` | `9473c59e3417` |
+| `src/components/profile/ProfileChatTab.tsx` | `a0502ea52cf9` | `1424ac3578aa` |
+| `src/audio/conversationController.ts` | `76b6d5a92b79` | `a79415052485` |
+| `src/audio/__tests__/sttErrorClass.bf1029s3.test.ts` (File 1) | `a4775865942e` | (new) |
+| `src/__tests__/transformersStt.bf1011.test.tsx` (File 2) | `2c7af43ad8d5` | `82a3f86a4253` |
+| `src/__tests__/transformersStt.bf301.test.tsx` (File 3) | `724e206cf63e` | `de97927a1f39` |
+| `src/__tests__/ProfileChatTab.bf301.test.tsx` (File 4) | `deba7682ac9a` | `69e7258a74dc` |
+| `src/audio/__tests__/conversationController.sttRecovery.bf1029s3.test.ts` (File 5) | `f89b8617fc02` | (new) |
+| `src/__tests__/conversationSttRecovery.bf1029s3.test.ts` (File 6) | `dbc1cc0a2124` | (new) |
+
+`git diff --name-status origin/main HEAD -- ui`, at `10ea69bb7`:
+
+```
+M	ui/src/__tests__/ProfileChatTab.bf301.test.tsx
+A	ui/src/__tests__/conversationSttRecovery.bf1029s3.test.ts
+M	ui/src/__tests__/transformersStt.bf1011.test.tsx
+M	ui/src/__tests__/transformersStt.bf301.test.tsx
+A	ui/src/audio/__tests__/conversationController.sttRecovery.bf1029s3.test.ts
+A	ui/src/audio/__tests__/sttErrorClass.bf1029s3.test.ts
+M	ui/src/audio/conversationController.ts
+A	ui/src/audio/sttErrorClass.ts
+M	ui/src/audio/transformersStt.ts
+M	ui/src/audio/transformersSttStatus.ts
+M	ui/src/audio/transformersWorker.ts
+M	ui/src/components/profile/ProfileChatTab.tsx
+```
+
+`git diff --numstat origin/main HEAD -- ui`, at `10ea69bb7`:
+
+```
+19	0	ui/src/__tests__/ProfileChatTab.bf301.test.tsx
+119	0	ui/src/__tests__/conversationSttRecovery.bf1029s3.test.ts
+21	0	ui/src/__tests__/transformersStt.bf1011.test.tsx
+26	1	ui/src/__tests__/transformersStt.bf301.test.tsx
+173	0	ui/src/audio/__tests__/conversationController.sttRecovery.bf1029s3.test.ts
+107	0	ui/src/audio/__tests__/sttErrorClass.bf1029s3.test.ts
+40	0	ui/src/audio/conversationController.ts
+56	0	ui/src/audio/sttErrorClass.ts
+10	5	ui/src/audio/transformersStt.ts
+10	2	ui/src/audio/transformersSttStatus.ts
+13	6	ui/src/audio/transformersWorker.ts
+15	3	ui/src/components/profile/ProfileChatTab.tsx
+```
+
+### Red first
+
+Each file was run, before the production change of its milestone, on the tree of the preceding commit with the new test file copied in: the orchestrator's runs on scratch exports, through the capped runner (`--maxWorkers=2 --cache=false --reporter=verbose`); the Builders' runs, in their commit messages, agree. The orchestrator's logs are not in the repository. The Parts are section 6's commands.
+
+| File | Tree it ran on | On that tree | Red, and why | Green there |
+|---|---|---|---|---|
+| File 1 (Part E) | the base `ui` (the export of `165c296f6`) | the file failed when it was loaded; `Tests  no tests` | all of its cases, for that one reason: `Failed to resolve import "../sttErrorClass"` (the module does not exist) | none |
+| Files 2 and 3 (Part T) | the M1 tree `04c370c14` | 3 failed, 92 passed | T1 (`expected { state: 'error', ...(2) } to deeply equal { state: 'error', ...(3) }`: the status takes no class); W0, the existing case modified in File 3 (`expected undefined to be 'native-exception'`); W1 (`expected { captureId: '90', jobId: '91', ...(4) } to match object { outcome: 'error', ...(2) }`): the worker's reply has no class | T2, three rows (a class outside the fixed set is dropped: today's behaviour) |
+| File 4 (Part P) | the M2 tree `98ab5da59` | 5 failed, 19 passed | P1, five rows (one per class): `expected 'Speech model Xenova/whisper-medium.en...' to be 'Speech model Xenova/whisper-medium.en...'`: the text has no cause | the 19 others, among them the existing P0 |
+| Files 5 and 6 (Part C) | the M2 tree `98ab5da59` | 7 failed, 5 passed | C1, C2 (two rows), C6, C7 and C9: `expected "vi.fn()" to be called 2 times, but got 1 times` (no tap after a failure); X1: `expected [ ... ] to have a length of 4 but got 3` | C3, C4, C5, C8 and C10 (nothing taps on the base) |
+
+After the change each part passes whole on the M3 tree (the campaign's baselines, below). Section 4's Counts holds: each of its rows names the same red and green cases, at the same milestone and for the same reason, as this table.
+
+### Counts on the built tree
+
+Each is a Builder's run at the milestone named (from their reports and commit messages), except that the orchestrator also ran `npx tsc -b` at M3.
+
+| What | Command (from `ui/`) and tree | Result |
+|---|---|---|
+| types | `npx tsc -b` at `04c370c14` (M1), `98ab5da59` (M2) and `10ea69bb7` (M3) | exit 0 each time (the orchestrator's run at M3 agrees: exit 0) |
+| M1's command | the test files that import `transformersSttStatus` (production importers excluded), at `04c370c14` | 10 files and 164 tests passed |
+| M2's command | the seven files of section 8's M2 row, at `98ab5da59` | 7 files and 158 tests passed |
+| M2, audio folder | `npx vitest run src/audio/__tests__` at `98ab5da59` | 56 files and 778 tests passed |
+| M3, Files 4, 5 and 6 | the three files, at `10ea69bb7` | 3 files and 36 tests passed |
+| M3, profile folder | `npx vitest run src/components/profile/__tests__` at `10ea69bb7` | 75 files and 952 tests passed |
+| M3, audio folder | `npx vitest run src/audio/__tests__` at `10ea69bb7` | 57 files and 789 tests passed |
+| M3, perception folder | `npx vitest run src/components/perception/__tests__` at `10ea69bb7` | 12 files and 180 tests passed |
+| M3, `src/__tests__` | `npx vitest run src/__tests__` at `10ea69bb7`, run as five disjoint parts by the first letter of the file name (184 test files) | 43 + 44 + 36 + 41 + 20 files and 395 + 378 + 317 + 507 + 141 tests passed |
+| named results inside those runs | the seven `?raw` scanner files of section 5 (`voice.balancedEnd` 10, `audioControl` 42, `ad1075` 7, `a2ui` 14, `ad1062` 12, `voicewave` 11, `threadTranscript` 92 tests) and `voiceE2E.smoke` (14); the seven real-controller files (`conversationController.test` 59, `.group` 6, `.hangover.bf1025` 1, `.replyHold.bf1025` 10, `.heldTurn.bf1088` 16, `ProfileChatTab.bf1088` 4, `ProfileChatTab.bf918` 28) | all passed (the first eight files together 202 tests; the seven together 124) |
+
+### The whole UI suite
+
+The orchestrator's run in this work tree on the M3 commit `10ea69bb7`, `npx vitest run --maxWorkers=2` through the capped runner, 2026-12-18 (started 11:51 local): exit 0; 556 test files passed; 6,586 tests passed and 1 skipped (6,587 in all); 538.94 s in Vitest (540.3 s wall; `peakTreeMB` 1,749). The previous change's last measurement, on this change's base `ui` tree (its M5 `523b3c819`, whose `ui` tree is `3f30380a16af66b9ddfd5cee03d01634d4aa5fcb`): 553 files, 6,538 passed and 1 skipped (that change's Build notes, "The whole UI suite"); the difference, 3 files and 48 tests, is section 4's Counts. `src/` and `tests/` (Python) are not part of this suite. This is a measurement of this work tree, not the broad gate.
+
+### Campaign of record
+
+The orchestrator's campaign of record (section 6's rules), run in full on the built tree: **30 of 30 rows killed by the case each row names; 0 restore failures; baselines: Part C 12, Part E 26, Part P 24, Part T 95 passed.**
+
+- **Candidate.** `10ea69bb7d141c2b52d638f43d2d46b3ddb3439f` (tree `6de65f16127c2589928c1feb863b8243797cb208`; `ui` tree `122736a0ac9ee6bebfa3653295cec1c64cb58c0c`), M3's commit, exported by `git archive` of `ui/` to a scratch directory (`node_modules` a junction into the build work tree's install), run through the capped runner one command at a time, each part a Vitest command (`--maxWorkers=2 --cache=false`) naming the files section 6 gives. Part C is `conversationController.sttRecovery.bf1029s3.test.ts` with `conversationSttRecovery.bf1029s3.test.ts`, Part E is `sttErrorClass.bf1029s3.test.ts`, Part P is `ProfileChatTab.bf301.test.tsx` and Part T is `transformersStt.bf1011.test.tsx` with `transformersStt.bf301.test.tsx`. The commit that carries these notes changes no `ui` file.
+- **Rows.** The orchestrator's spec generator (`make_mut_spec_bf1029s3.py`, not in the repository) checked, before it wrote the spec, that each `old` occurs exactly once in its file's blob at the candidate and that each named case's title is in its test file. Each row applied its edit to the export, ran its part's command and restored the file (0 restore failures).
+- **sha256 of the mutated files in the export** (working-tree line endings; each restored after every row; M4 re-ran `Get-FileHash -Algorithm SHA256` on those paths in this work tree at `10ea69bb7` and the values are equal): `sttErrorClass.ts` `748d7c6829acabdee132bcc0cdffff840c41a93aaeecee0a3712a52322eadf48`; `transformersSttStatus.ts` `5f09f08733dd402808180b2b8b30030b8f32aaf9cbf864b2c02ab72133ccf632`; `transformersWorker.ts` `aceb1bfa0ae82508de95e64565f349b123b39a27d8ffde571028e7ace27fab05`; `transformersStt.ts` `f62640ce1d7ca8448ff3ab30ec2fd4344006f16b2e338ef0a1f7d2d60cf4b4e0`; `ProfileChatTab.tsx` `c19cf196198698fe4cbf7942f46afa9a6a902a6edfc4aa3c9bb8270c9fa81b87`; `conversationController.ts` `562506ee782b91d996949156331ca75e6adbab90df210bde3566ddbed1b8de05`.
+- **How a row is read.** A row counts as killed only when its named case is among the failing titles of its own log; a mutant may fail more cases than its named one (the table's last column).
+
+| Row | File | Named case | Result of its command | Other cases that also failed |
+|---|---|---|---|---|
+| CL1 | sttErrorClass.ts | E1 (bad_alloc row) | 4 failed, 22 passed | 3 |
+| CL2 | sttErrorClass.ts | E1 (Emscripten row) | 1 failed, 25 passed | 0 |
+| CL3 | sttErrorClass.ts | E2 (code 9 row) | 1 failed, 25 passed | 0 |
+| CL4 | sttErrorClass.ts | E2 (missing kernel row) | 1 failed, 25 passed | 0 |
+| CL5 | sttErrorClass.ts | E3 (thrown number row) | 1 failed, 25 passed | 0 |
+| CL6 | sttErrorClass.ts | E3 (Error row) | 1 failed, 25 passed | 0 |
+| CL7 | sttErrorClass.ts | E4 (trap row) | 1 failed, 25 passed | 0 |
+| CL8 | sttErrorClass.ts | E4 (ORT row) | 1 failed, 25 passed | 0 |
+| CL9 | sttErrorClass.ts | E7 | 1 failed, 25 passed | 0 |
+| CL10 | sttErrorClass.ts | E8 | 1 failed, 25 passed | 0 |
+| CL11 | sttErrorClass.ts | E5 (getter row) | 1 failed, 25 passed | 0 |
+| SS1 | transformersSttStatus.ts | ST1 | 1 failed, 25 passed | 0 |
+| WK1 | transformersWorker.ts | W1 | 2 failed, 93 passed | 1 |
+| WK2 | transformersWorker.ts | W0 (its init half) | 2 failed, 93 passed | 1 |
+| WK3 | transformersWorker.ts | W1 | 2 failed, 93 passed | 1 |
+| WK4 | transformersWorker.ts | W1 | 2 failed, 93 passed | 1 |
+| TS1 | transformersStt.ts | T2 (`OOM` row) | 3 failed, 92 passed | 2 |
+| TS2 | transformersStt.ts | T1 | 2 failed, 93 passed | 1 |
+| TS3 | transformersStt.ts | T1 | 2 failed, 93 passed | 1 |
+| PC1 | ProfileChatTab.tsx | P1 | 5 failed, 19 passed | 0 |
+| PC2 | ProfileChatTab.tsx | P1 (native-exception row) | 1 failed, 23 passed | 0 |
+| CC1 | conversationController.ts | C1 | 7 failed, 5 passed | 6 |
+| CC2 | conversationController.ts | C4 | 3 failed, 9 passed | 2 |
+| CC3 | conversationController.ts | C6 | 1 failed, 11 passed | 0 |
+| CC4 | conversationController.ts | C7 | 4 failed, 8 passed | 3 |
+| CC5 | conversationController.ts | C8 | 1 failed, 11 passed | 0 |
+| CC6 | conversationController.ts | C9 | 1 failed, 11 passed | 0 |
+| CC7 | conversationController.ts | C3 | 1 failed, 11 passed | 0 |
+| CC8 | conversationController.ts | C1 | 7 failed, 5 passed | 6 |
+| CC9 | conversationController.ts | C10 | 1 failed, 11 passed | 0 |
+
+baselines: C: Tests  12 passed (12) (4.1 s); E: Tests  26 passed (26) (4.0 s); P: Tests  24 passed (24) (5.7 s); T: Tests  95 passed (95) (6.2 s); rows: 30; restore failures: 0
+rows per mutated file: ProfileChatTab.tsx: 2; conversationController.ts: 9; sttErrorClass.ts: 11; transformersStt.ts: 3; transformersSttStatus.ts: 1; transformersWorker.ts: 4
+
+### Departures
+
+None in code, cases, rows or measurements. Statements of the Architect's text that the orchestrator found false, or true of the base and false of the built tree, are amended in this commit (items 1 to 4); each amendment is the orchestrator's (items 1 and 2 were applied by the M4 Builder from the orchestrator's brief, items 3 and 4 by the orchestrator after reading the Builder's report), and nothing else of the Architect's text was changed.
+
+**1. Section 5's `_failWorker` row (the orchestrator's).** The row named the calls by their lines at the base and said which one passes a class. Before:
+
+```
+| `_failWorker(session, failure, errorClass?)` | module-private | callers at `transformersStt.ts:765`, `:777`, `:799`; only `:777` passes a class |
+```
+
+After:
+
+```
+| `_failWorker(session, failure, errorClass?)` | module-private | every call: `git grep -n "_failWorker(" -- ui/src/audio/transformersStt.ts`; only the `inference-failed` call passes a class |
+```
+
+`git grep -n "_failWorker(" -- ui/src/audio/transformersStt.ts`, at `10ea69bb7`:
+
+```
+ui/src/audio/transformersStt.ts:478:    else _failWorker(session, 'invalid-model');
+ui/src/audio/transformersStt.ts:487:      _failWorker(session, 'invalid-model'); // the fallback stood in for an id that is not valid
+ui/src/audio/transformersStt.ts:549:    _failWorker(session, 'worker-failed');
+ui/src/audio/transformersStt.ts:702:function _failWorker(session: WorkerSession, failure: TransformersSttFailure, errorClass?: TransformersSttErrorClass): void {
+ui/src/audio/transformersStt.ts:770:        _failWorker(session, 'load-failed');
+ui/src/audio/transformersStt.ts:782:      _failWorker(session, 'inference-failed', isSttErrorClass(msg.errorClass) ? msg.errorClass : undefined);
+ui/src/audio/transformersStt.ts:804:  const failure = (): void => _failWorker(session, 'worker-failed');
+```
+
+`git grep -n "_failWorker(" origin/main -- ui/src/audio/transformersStt.ts`, at the base:
+
+```
+origin/main:ui/src/audio/transformersStt.ts:476:    else _failWorker(session, 'invalid-model');
+origin/main:ui/src/audio/transformersStt.ts:485:      _failWorker(session, 'invalid-model'); // the fallback stood in for an id that is not valid
+origin/main:ui/src/audio/transformersStt.ts:547:    _failWorker(session, 'worker-failed');
+origin/main:ui/src/audio/transformersStt.ts:700:function _failWorker(session: WorkerSession, failure: TransformersSttFailure): void {
+origin/main:ui/src/audio/transformersStt.ts:765:        _failWorker(session, 'load-failed');
+origin/main:ui/src/audio/transformersStt.ts:777:      _failWorker(session, 'inference-failed');
+origin/main:ui/src/audio/transformersStt.ts:799:  const failure = (): void => _failWorker(session, 'worker-failed');
+```
+
+The old row's lines (`:765`, `:777`, `:799`) are lines of the base, and the printed lines show calls it did not name (the `invalid-model` calls and a `worker-failed` call, all above `:765` at the base). The claim that only the `inference-failed` call passes a class holds: in the first block it is the one call with a third argument.
+
+**2. Section 12 item 4's Bug Tracker sentence (the orchestrator's).** The sentence said the Bug Tracker table stops at BF-927. Before:
+
+```
+4. **`docs/development/roadmap.md`:** no row (the Bug Tracker table stops at BF-927; the issue is the record).
+```
+
+After:
+
+```
+4. **`docs/development/roadmap.md`:** no row. Its Bug Tracker sends bugs to GitHub issues, and its table is headed "Open, filed but deliberately not fixed"; this slice is a fix, and its issue is the record.
+```
+
+At `10ea69bb7` (`git diff --stat origin/main HEAD -- docs/development/roadmap.md` prints nothing, so the base prints the same; the `-o` flag keeps the printed text ASCII, where the plain command prints the whole AD-753 row):
+
+```
+git grep -n -o -E "^\| AD-753|BF-927" -- docs/development/roadmap.md
+docs/development/roadmap.md:730:| AD-753
+docs/development/roadmap.md:730:BF-927
+
+git grep -n -E "^## Bug Tracker|^OSS bugs are tracked as GitHub issues|^\*\*Open, filed but deliberately not fixed" -- docs/development/roadmap.md
+docs/development/roadmap.md:1131:## Bug Tracker
+docs/development/roadmap.md:1133:OSS bugs are tracked as GitHub issues with the `bug` label:
+docs/development/roadmap.md:1139:**Open, filed but deliberately not fixed:**
+```
+
+BF-927 occurs in the roadmap only in an AD-753 row, and the table under `## Bug Tracker` is the one headed "Open, filed but deliberately not fixed". The conclusion stands (no row is added; the issue is the record) and nothing in the roadmap was changed. The previous change's contract had the same false sentence (`prompts/bf-1029-s2-speech-model-preload.md`, section 12 item 4, as repaired there).
+
+**3. Counts of test files that the built tree made false (the orchestrator's).** The Architect's text stated the base's census of test files as present-tense facts: 28 factory mocks of `transformersStt` (sections 2.3, 2.4, 5, 11 and 12 and the copy in `DECISIONS.md`), "the 10 files that import `transformersSttStatus`" and "Seven test files load the real controller" (section 5). On the built tree the first is 29 and the other two grow with this change's own test files (Findings recorded, 2, prints each census at the base and at `10ea69bb7`); and "are untouched" (section 5; section 11, property 6) was false of File 4, a factory-mock file that this change edits (its mock factory needs no change). Each statement is amended to say what it means, with no count: section 2.3 (the census is in section 16) and the rejected option of section 2.4 (every factory mock would need the name); the status row of section 5 (the command that lists the importing test files), its controller row ("The existing test files that load the real controller ...") and the paragraph below its table ("No factory mock of `transformersStt` needs a change"); section 11's property 6 and Consumers paragraph (the status store's importers are named, not counted); and section 12 item 3 with its copy in `DECISIONS.md` ("(28 mocks)" became "(every factory mock of it to edit)", the wording of slice 2's entry). The check script that compares the two copies prints OK. The occurrences of 28 that remain are a comment inside the code of section 3.6 (Findings recorded, 5), section 16's dated census and verify-first step (each labelled with its day and base), and figures of these notes.
+
+**4. Section 6's note on other failing cases (the orchestrator's).** The note under the row table named other cases that some mutants fail ("CL1 also fails E7's first assertion; WK1 and WK3 also fail W0; CC8 also fails X1"). The campaign's logs show CL1 failing four cases (E1 twice, E6 and E7) and CC8 seven (C1, C2 twice, C6, C7, C9 and X1), as the table above says ("4 failed" and "7 failed"), so the sentence was true but incomplete for those two rows. It now refers to that table, whose last column gives the number of other cases each mutant fails.
+
+### Readings where this prompt was silent
+
+M1 (Builder report):
+
+- Each new file ends with a single CRLF after PROMPT's last line, as the existing files of `ui/src/audio` do.
+- The module's header comment holds one non-ASCII character (an em dash), kept as UTF-8.
+- `isSttErrorClass` and `classifyInferenceError` have only test consumers at M1; their production consumers arrive in M2's blocks (not a leftover).
+- SS-a to SS-d were applied one block at a time, in order.
+
+M2 (Builder report):
+
+- The SEARCH/REPLACE blocks were counted in memory in PowerShell on CRLF-normalised text (no Node or `grep -c`).
+- Blob hashes were read with `git hash-object --path=<p> -- <p>`.
+- A supplementary run of `src/audio/__tests__` (Counts on the built tree) was the Builder's addition.
+
+M3 (Builder report):
+
+- `--reporter=verbose` was added to every part except the profile folder, to name the files per case.
+- Applying File 4's Import REPLACE leaves its SEARCH text in the file once, because the SEARCH is a suffix of the REPLACE.
+- The `src/__tests__` folder was run as five parts split by the first letter of the file name (Counts on the built tree).
+
+The orchestrator:
+
+- The red-first runs, the whole-suite run and the mutation campaign are the orchestrator's, run after M3 and before this phase (section 8's M4 row gives the campaign to M4; slice 2 did the same).
+- The three Builders were each given one milestone and the commands of section 8; the Builders did not run the whole suite.
+
+### Findings recorded
+
+**1. Line anchors.** The `file:line` citations of repository files in sections 1 to 16 are lines of `4f6fc747f`, the tree the Architect drafted against (sections 1 and 16 say so). At the base, `git diff --name-status 4f6fc747f origin/main -- ui` prints:
+
+```
+M	ui/src/__tests__/voiceE2E.preload.bf1029s2.test.tsx
+M	ui/src/components/profile/ProfileChatTab.tsx
+M	ui/src/components/profile/__tests__/ProfileChatTab.preload.bf1029s2.test.tsx
+```
+
+Of the paths in section 16's blob table only `ProfileChatTab.tsx` is among them; the other two are slice 2's preload tests. `git log --oneline 4f6fc747f..origin/main -- ui/src/components/profile/ProfileChatTab.tsx` prints `523b3c819` (slice 2's review repair) and no other commit. Between the two trees `git diff --numstat` of the file prints 7 added and 4 deleted lines, and `git diff -U0` has the hunks `@@ -1044,2 +1044,5 @@`, `@@ -1047 +1050 @@` and `@@ -1049 +1052 @@`, so a `ProfileChatTab.tsx` line cited after 1055 is three higher at the base than at `4f6fc747f` (the M1 Builder found it with `git diff 4f6fc747f -- <section 16's paths>`). The SEARCH blocks are anchored on content, so only prose line numbers shift, and the built tree moves the lines after every edit. Find an anchor by its content.
+
+**2. The census at the base and on the built tree.** Section 16's "Absence Verified" commands that count test files, run as `git grep -l -E "<regex>" origin/main -- ui/src` (the base) and `git grep -l -E "<regex>" -- ui/src` (this work tree, `ui` as of `10ea69bb7`); each count is the number of files the command printed. Every file printed at the base is printed at `10ea69bb7`; the last column names the files printed only at `10ea69bb7`.
+
+| What | `<regex>` | at `origin/main` | at `10ea69bb7` | printed only at `10ea69bb7` |
+|---|---|---|---|---|
+| factory mocks of `transformersStt` | `vi\.mock\([^)]*transformersStt'` | 28 | 29 | File 5 |
+| factory mocks of `conversationController` | `vi\.mock\([^)]*conversationController'` | 22 | 22 | none |
+| factory mocks of `transformersSttStatus` | `vi\.mock\([^)]*transformersSttStatus` | 0 | 0 | none |
+| `?raw` scanners | `(conversationController\|transformersWorker\|transformersStt\|transformersSttStatus\|ProfileChatTab)(\.tsx?)?\?raw` | 7 | 7 | none |
+| importers of `conversationController` | `from '[^']*conversationController'` | 9 | 11 | Files 5 and 6 |
+| importers of `transformersSttStatus` | `transformersSttStatus'` | 13 | 19 | Files 1, 5 and 6, and the production files `conversationController.ts`, `sttErrorClass.ts` and `transformersWorker.ts` |
+
+Every file printed only at `10ea69bb7` is listed in the name-status block under "What was built": Files 1, 5 and 6 and `sttErrorClass.ts` are new and `conversationController.ts` and `transformersWorker.ts` are edited; the production files among them are the new importers that section 5 names. The M1 and M3 Builders' step 0 found no difference from section 5 at the base.
+
+**3. A comment the type does not enforce.** SS-b's comment in `transformersSttStatus.ts` says `errorClass` is present "only with `inference-failed`"; neither the union nor the store enforces it (an `error` status of any `failure` may carry the optional field). The writer keeps it so: only the `inference-failed` call of `_failWorker` passes a class (TS-c and TS-d; the first block of Departures item 1). PROMPT's text was kept (the M1 Builder's observation, for the reviewer). `git grep -n "inference-failed" -- ui/src/audio/transformersSttStatus.ts`, at `10ea69bb7`:
+
+```
+ui/src/audio/transformersSttStatus.ts:16:export type TransformersSttFailure = 'load-failed' | 'worker-failed' | 'invalid-model' | 'inference-failed';
+ui/src/audio/transformersSttStatus.ts:38:  /** BF-1029 S3: ``errorClass`` only with ``inference-failed``, and only when the worker named a class of the fixed set. */
+```
+
+**4. Recorded on #1964.** The two scope decisions of this slice (the server log line is deferred; the double-send lead of section 10 is recorded, not changed) are the comment `https://github.com/seangalliher/ProbOS/issues/1964#issuecomment-7849896795`; `DECISIONS.md` cites them as "recorded on #1964".
+
+**5. A count in a code comment.** The Architect's code for `conversationController.ts` carries the comment "the status store, not the speech module, so the 28 factory mocks of that module stay as they are" (section 3.6, and the file at `10ea69bb7`: `git grep -n "28 factory mocks" -- ui/src/audio/conversationController.ts`). The census at the base printed 28, and File 5, a new test file of this change, makes it 29 (finding 2). The comment is code: it equals the contract's block byte for byte, and its file carries the sha256 of the campaign above, so it is not edited here. It is comment-only, and slice 2's comment finding (F244 on #2034) was left the same way.
