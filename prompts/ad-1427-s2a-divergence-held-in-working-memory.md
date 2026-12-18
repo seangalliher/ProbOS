@@ -1,8 +1,9 @@
 # AD-1427 S2a (#2075): when two crew members' notebook entries on one topic diverge, each holds the conflict in working memory and is shown it
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18 (review round 1: the stored key narrowed, one test added; section 18, Revision: review round 1)
 
-**Status:** drafted; **Oracle: executed 2026-12-18** (section 18): B1 red, 49 new cases green, focused set green apart from the three artifact tests the regenerators clear, P1 to P5 measured, M1 to M28 all killed. Revision notes O1 to O4 (section 18) record each correction. What the oracle could not run (the regenerators, the preflight, the ledger after Section 8) is listed in section 18 for the orchestrator. **Owning issue:** #2075 (AD-1427), a slice of epic #2073 (AD-1425). The PR refers to it with `Refs #2075`. **Dependencies:** AD-1427 S1 (`prompts/ad-1427-s1-held-conflicts-working-memory.md`), built first in the same batch: this slice imports S1's `cognitive/open_conflicts.py` and S1's `AgentWorkingMemory.show_held_conflicts`. It does not need BF-1043 slice 2 (#2072): it uses `MemorySource.SHIP_RECORDS`, which the base already has (`types.py:521`). **Base:** BF-1043 slice 2's head `dfa27abda58f652cf16c91d31736d29d0f9d7275` (the tree main will have), plus S1 applied. **Size:** new module about 190 lines, edits about 75 lines in seven source, config and test files, new test file about 440 lines (18 functions, 49 cases). About 700 in all, above the 600-line guide: section 3, "Size". No new AD or BF number: AD-1427 is allocated (#2075).
+**Status:** revised after review round 1; **Oracle of the revision: pending** (section 18, "Revision: review round 1", lists the commands). **Oracle: executed 2026-12-18** for the drafted text (section 18): B1 red, 49 new cases green, focused set green apart from the three artifact tests the regenerators clear, P1 to P5 measured, M1 to M28 all killed. Revision notes O1 to O4 (section 18) record each correction. What the oracle could not run (the regenerators, the preflight, the ledger after Section 8) is listed in section 18 for the orchestrator. **Owning issue:** #2075 (AD-1427), a slice of epic #2073 (AD-1425). The PR refers to it with `Refs #2075`. **Dependencies:** AD-1427 S1 (`prompts/ad-1427-s1-held-conflicts-working-memory.md`), built first in the same batch: this slice imports S1's `cognitive/open_conflicts.py` and S1's `AgentWorkingMemory.show_held_conflicts`. It does not need BF-1043 slice 2 (#2072): it uses `MemorySource.SHIP_RECORDS`, which the base already has (`types.py:521`). **Base:** BF-1043 slice 2's head `dfa27abda58f652cf16c91d31736d29d0f9d7275` (the tree main will have), plus S1 applied. **Size:** new module about 190 lines, edits about 75 lines in seven source, config and test files, new test file about 470 lines (19 functions, 50 cases). About 700 in all, above the 600-line guide: section 3, "Size". No new AD or BF number: AD-1427 is allocated (#2075).
 
 ---
 
@@ -11,7 +12,7 @@
 From the slicing comment 7832751423 on #2075 and S1's sections 0 and 1:
 
 - S2 (about 550 lines, as estimated there) adds a crew tool to hold or settle an entry, a runtime opener for each agent of an AD-554 divergence, the retraction rule (shadow or enforce, `belief_revision.retraction_rule`) and a settlement log that carries the source.
-- A conflict id hashes the agent, the topic and the sorted source ids of both claims. "Unchanged" means the same id and the same claim values. A conflict the runtime holds carries the AD-554 divergence key (S1 section 0).
+- A conflict id hashes the agent, the topic and the sorted source ids of both claims. "Unchanged" means the same id and the same claim values. A conflict the runtime holds carries the AD-554 divergence key (S1 section 0): the key of the scan that added, renewed or changed it, since S1's unchanged hold keeps the stored key (review round 1, section 1).
 - S1 R1: the flag `belief_revision.open_conflicts_enabled` arrives "with the first code that creates an entry". S2 sets `show_held_conflicts` in two places, each proven on the real path: when an agent is wired, and after the stasis restore.
 - S1 R3: states are `held` and `settled`. "Open" appears in code identifiers and in the flag's name only (section 4 says where the flag is named in public text).
 - No EventType is added, so there is no Section 0 of event types.
@@ -19,7 +20,7 @@ From the slicing comment 7832751423 on #2075 and S1's sections 0 and 1:
 **Refinements this contract makes, each with its evidence (the Architect's, inside the envelope):**
 
 - **R1. S2 is cut in two; this contract is S2a.** The census puts the whole of S2 at about 1,100 lines. A crew tool touches seven files (`tools/corroboration_tool.py` is 249 lines; registration `runtime.py:3785-3789`; `agent_mode.py:81`; `agentic_dispatch.py:158`, `:3715-3726`, `:3847`; `effect_tiers.py:32-38`). The retraction rule needs a source classifier and a settlement log. So:
-  - **S2a (this contract):** the runtime holder from an AD-554 divergence, the flag, the two switch sites, and `bridge_alerts.divergence_dedup_key`, which the holder and `check_divergence` share. It stands alone: acceptance line 1 of #2075 through the real notebook path, and the key S3's alert hold matches on.
+  - **S2a (this contract):** the runtime holder from an AD-554 divergence, the flag, the two switch sites, and `bridge_alerts.divergence_dedup_key`, which the holder and `check_divergence` share. It stands alone: acceptance line 1 of #2075 through the real notebook path, and the per-scan report (with the alert's key) S3's alert hold reads.
   - **S2b (named, not drafted):** the crew tool (hold, list, settle), the retraction rule (`belief_revision.retraction_rule`: off, shadow, enforce), the settlement log, and the Captain's direct-message decision. Acceptance line 2 is S2b's. Its interface needs from S2a are in section 1.
   - Why the tool goes with the rule, not with the holder: a tool that holds an entry with no settle action is half a tool, and a settle action without the rule is the failure #2075 exists to prevent.
 - **R2. The holder finds agents through the agent registry, not through `CallsignRegistry`.** `CallsignRegistry`'s lookup method (`crew_profile.py:755`) has a name that holds a substring the build's public-text scan rejects (rule b). The holder reads `AgentRegistry.all()` once per call and matches each agent's `callsign` (`agent.py:39`), which `wire_agent` sets (`agent_onboarding.py:207-210`). The notebook directory of an entry is the author's callsign at write time (`proactive.py:3350`, `:3495-3497`). A callsign that names more than one live agent is counted as unmatched rather than guessed at.
@@ -31,20 +32,20 @@ From the slicing comment 7832751423 on #2075 and S1's sections 0 and 1:
 | Caller (later slice) | Call | Returns | Errors |
 |---|---|---|---|
 | S3 alert hold (to match an alert to its entries) | `probos.bridge_alerts.divergence_dedup_key(divergence_data: Mapping[str, Any]) -> str` | the key `check_divergence` gives the alert, e.g. `"divergence:Bones:Reyes:warp-core"` | none for a mapping; the base's behaviour for odd values (a non-str topic is formatted with `f"{}"`) |
-| S3 alert hold (was the pair unchanged this time?) | `report = holder.hold_from_divergence(conv_result, anchor_path=..., anchor_holder=...)`; `report.unchanged` | `HeldReport(divergence_key, outcomes, skipped, unmatched, refused, past_limit)`; `unchanged` is True when at least one side was held and every outcome is `HoldOutcome.UNCHANGED` | catches `Exception`; returns `HeldReport()` |
+| S3 alert hold (was the pair unchanged this time?) **S3 matches an alert here** | `report = holder.hold_from_divergence(conv_result, anchor_path=..., anchor_holder=...)`; `report.divergence_key`, `report.unchanged` | `HeldReport(divergence_key, outcomes, skipped, unmatched, refused, past_limit)`; `divergence_key` is this scan's key, `divergence_dedup_key(conv_result)`, the key `check_divergence` gives this scan's alert, at full length; `unchanged` is True when at least one side was held and every outcome of this scan is `HoldOutcome.UNCHANGED` | catches `Exception`; returns `HeldReport()` |
 | S3 (the call site) | `ProactiveCognitiveLoop._divergence_conflicts`, set by `set_divergence_conflicts`; None while the flag is off | the holder or None | |
-| S3, S4 (the entries) | `entry.divergence_key`, `entry.own.source_ids == (own path,)`, `entry.other.source_ids == (other path,)`, `entry.own.source_label == "ship_records"` | S1's `OpenConflict` fields | |
+| S3, S4 (the entries) | `entry.own.source_ids == (own path,)`, `entry.other.source_ids == (other path,)`, `entry.own.source_label == "ship_records"`; `entry.divergence_key` | S1's `OpenConflict` fields. The two source ids name the pair and do not depend on which agents a scan found. `divergence_key` is the key of the scan that added, renewed or changed the entry's claims (S1's `hold`; None when that key was over 512 characters); a later scan that holds the entry unchanged leaves it as it is, and that scan's key can differ when its participant set differs. It is not the key of the latest scan | |
 | S2b tool and rule | `apply_held_conflicts_switch(agent, config) -> bool`; `build_divergence_conflicts(config.belief_revision, registry=...)` | S2b adds its own flag reads beside these | |
 
-S3 changes the call site in `proactive.py` to keep the report and pass it on; S2a discards the return value. S2a needs nothing from S1 that S1 does not give: it calls `HeldConflicts.hold`, `ConflictClaim`, `HoldOutcome`, `MAX_DIVERGENCE_KEY_CHARS` and the `show_held_conflicts` attribute (S1's section 1 table). **No S1 amendment.**
+S3 changes the call site in `proactive.py` to keep the report and pass it on; S2a discards the return value. **What S3 matches on (review round 1).** S3 decides an alert from the report of the scan that raised it: `report.divergence_key` equals the alert's `dedup_key` by construction (the same call on the same `conv_result`), and `report.unchanged` says whether this scan's pairs were all held already. S3 does not look an alert up by `entry.divergence_key`: one entry can belong to scans with different participant sets (Bones' scan that finds Ezri and Reyes, a later one that finds only Reyes, Reyes' own scan anchored on Reyes), so no single stored key can be "the current alert's", and refreshing it on every unchanged hold would make it follow whichever scan ran last. A later slice that must find entries from an alert without a report matches the pair by the two source ids. S2a needs nothing from S1 that S1 does not give: it calls `HeldConflicts.hold`, `ConflictClaim`, `HoldOutcome`, `MAX_DIVERGENCE_KEY_CHARS` and the `show_held_conflicts` attribute (S1's section 1 table). **No S1 amendment.**
 
 ## 2. Problem
 
-After S1 an agent's working memory can hold a belief conflict, but nothing in the vessel creates one and nothing sets the switch that shows it (S1 section 3, "Switch off"). The AD-554 notebook path already detects the situation #2075 is about: two crew members in different departments write low-similarity entries under one topic slug (`records_store.py:1419-1426`), and the scan returns the agents, the topic and each matched entry's Ship's Records path (`:1515-1522`). Today that produces a typed event and a bridge alert (`proactive.py:3612-3627`), and the agents themselves are told nothing in their own working memory. #1909 (BF-1017) measured the alert repeating; S3 removes its cause by holding the alert while the agents hold the conflict, and that needs an entry keyed to the alert.
+After S1 an agent's working memory can hold a belief conflict, but nothing in the vessel creates one and nothing sets the switch that shows it (S1 section 3, "Switch off"). The AD-554 notebook path already detects the situation #2075 is about: two crew members in different departments write low-similarity entries under one topic slug (`records_store.py:1419-1426`), and the scan returns the agents, the topic and each matched entry's Ship's Records path (`:1515-1522`). Today that produces a typed event and a bridge alert (`proactive.py:3612-3627`), and the agents themselves are told nothing in their own working memory. #1909 (BF-1017) measured the alert repeating; S3 removes its cause by holding the alert while the agents hold the conflict, and that needs each scan's holds reported under the alert's key.
 
 ## 3. Solution (the decision; its conditions are stated here and in the module docstring only)
 
-- **The holder.** New module `cognitive/divergence_conflicts.py`. `DivergenceConflicts.hold_from_divergence` runs on the proactive notebook path right after the AD-1426 shadow recorder and before the typed event and the alert check (`proactive.py:3608-3627`). For each divergent pair it calls S1's `HeldConflicts.hold` in the working memory of both agents of the pair. Each agent's own claim is its own notebook entry and the other claim the other agent's: value `"notebook entry of <callsign>"`, label `ship_records`, the entry's path as its one source id. `settles_by` is `"checking both entries' sources"`. The entry carries the alert's key.
+- **The holder.** New module `cognitive/divergence_conflicts.py`. `DivergenceConflicts.hold_from_divergence` runs on the proactive notebook path right after the AD-1426 shadow recorder and before the typed event and the alert check (`proactive.py:3608-3627`). For each divergent pair it calls S1's `HeldConflicts.hold` in the working memory of both agents of the pair. Each agent's own claim is its own notebook entry and the other claim the other agent's: value `"notebook entry of <callsign>"`, label `ship_records`, the entry's path as its one source id. `settles_by` is `"checking both entries' sources"`. The holder passes this scan's alert key to `hold`, and the report carries it; S1 stores it on an entry it adds or renews, or whose claims it changes, and an unchanged hold keeps the stored key (section 1, "What S3 matches on").
 - **Its conditions** (pairs, agents, claims, outcomes, failure) are stated once, in the module docstring of `divergence_conflicts.py`. Trackers and PR text point to it.
 - **The key.** `bridge_alerts.divergence_dedup_key` is the formula `check_divergence` used inline (`bridge_alerts.py:888-892`), moved into a module function that both call. The output is the base's for every input (C4 pins the base's literals).
 - **The flag.** `belief_revision.open_conflicts_enabled: bool = False`. Off, `build_divergence_conflicts` returns None and the notebook branch skips the call; `apply_held_conflicts_switch` sets `show_held_conflicts` to False, the value S1's constructor and `from_dict` already give.
@@ -61,7 +62,9 @@ After S1 an agent's working memory can hold a belief conflict, but nothing in th
 - A line in the restore loop (R3).
 - Holding only the anchor's side: the matched agent wrote the other half of the conflict and is equally a holder.
 - Values that include the entry's content digest or `updated` time: every rewrite would be `UPDATED`, and S3 would raise the alert again for a pair the agents already hold.
-- Refusing the hold when the key is too long: the agent would lose the entry over a field S3 uses.
+- Refusing the hold when the key is too long: the agent would lose the entry over a provenance field.
+- Refreshing the stored key on an unchanged hold (review round 1, option A): an S1 change and a fourth S1 review round for a field that cannot name every scan an entry belongs to; S3 reads the report instead.
+- A pair key independent of the participant set (option C): the alert's key names every agent of the detection (BF-1017 D2), so a second key would not match the alert; the two source ids already name the pair.
 - A class-level default for `_divergence_conflicts` (as `dreaming.py:113` has): the AD-1426 attribute read in the same branch has none (`proactive.py:807`, `:3608`), and the proactive test files pass with it.
 
 ## 4. Operation order and commits
@@ -128,8 +131,11 @@ The conditions, stated here once:
 - **Claims.** Each agent's ``own`` claim is its own entry and ``other`` the other agent's: the value
   ``"notebook entry of <callsign>"``, the label ``ship_records`` and the entry's Ship's Records path as its one
   source id. The topic is ``divergence_topic`` and ``settles_by`` is ``SETTLES_BY``. The divergence key is
-  ``bridge_alerts.divergence_dedup_key`` of the scan, the key ``check_divergence`` gives the alert; it is stored on
-  the entry when it has at most ``MAX_DIVERGENCE_KEY_CHARS`` characters and left off otherwise.
+  ``bridge_alerts.divergence_dedup_key`` of the scan, the key ``check_divergence`` gives this scan's alert; the
+  report carries it. It is passed to ``hold`` when it has at most ``MAX_DIVERGENCE_KEY_CHARS`` characters and left
+  off otherwise. ``hold`` stores a passed key on an entry it adds or renews, or whose claims it changes; an
+  unchanged hold keeps the entry's stored key. So an entry's key names the scan that last added, renewed or
+  changed it, which need not be the latest scan: a later scan can find other agents and so have another key.
 - **Outcomes.** The report lists ``hold``'s outcome for each side held, in call order. A ``ValueError`` from building
   a claim or from ``hold`` (a topic that is not a non-empty string, a path longer than S1's source-id limit) stores
   nothing for that side and is counted as refused.
@@ -338,7 +344,7 @@ def divergence_dedup_key(divergence_data: Mapping[str, Any]) -> str:
 
     ``divergence:<agents>:<topic>``: the distinct agents, sorted and joined by ":", when the scan's agent list has
     two or more items, else "unknown"; the topic as given, or "unknown" when the scan has no topic key. The
-    working-memory holder stores it on each conflict it holds (``cognitive/divergence_conflicts.py``).
+    working-memory holder passes it to each hold and reports under it (``cognitive/divergence_conflicts.py``).
     """
     topic = divergence_data.get("divergence_topic", "unknown")
     agents = divergence_data.get("divergence_agents", [])
@@ -755,6 +761,7 @@ from probos.types import AgentState
 _SRC = Path(__file__).absolute().parents[1] / "src" / "probos"  # absolute(): the public-text scan rejects the other method's name
 _ANCHOR = "notebooks/Bones/warp-core.md"
 _PEER = "notebooks/Reyes/warp-core.md"
+_EZRI = "notebooks/Ezri/warp-core.md"
 _NOTE = "Observation.\n[NOTEBOOK warp-core]injector alignment drifted three percent overnight tolerance exceeded[/NOTEBOOK]"
 _KEY = "divergence:Bones:Reyes:warp-core"
 _OUT = object()  # a key left out of a match
@@ -938,6 +945,34 @@ async def test_the_same_scan_again_is_unchanged_for_both_agents_and_the_report_s
     assert (report.skipped, report.unmatched, report.refused, report.past_limit) == (0, 0, 0, 0)
     assert _held(*crew) == [1, 1]
     assert HeldReport().unchanged is False  # nothing held is not "unchanged"
+
+
+async def test_a_later_scan_with_fewer_peers_reports_its_own_key_and_an_unchanged_entry_keeps_the_key_that_added_it() -> None:
+    """Review round 1: S3 reads each scan's report; an entry's key is the key of the scan that added or renewed it."""
+    bones, ezri, reyes = _crew("bones-id", "Bones"), _crew("ezri-id", "Ezri"), _crew("reyes-id", "Reyes")
+    holder = DivergenceConflicts(registry=await _registry(bones, ezri, reyes))
+    wide = "divergence:Bones:Ezri:Reyes:warp-core"
+    first = holder.hold_from_divergence(
+        _divergence(_match(path=_EZRI, callsign="Ezri"), _match(), agents=("Bones", "Ezri", "Reyes")),
+        anchor_path=_ANCHOR, anchor_holder="Bones",
+    )
+    assert first.divergence_key == wide
+    assert [outcome for _, outcome in first.outcomes] == [HoldOutcome.ADDED] * 4
+    # Ezri's entry now agrees with Bones: the next scan finds Reyes only, and its alert has the two-agent key.
+    second = holder.hold_from_divergence(_divergence(_match()), anchor_path=_ANCHOR, anchor_holder="Bones")
+    assert second.divergence_key == _KEY != wide
+    assert second.outcomes == (("bones-id", HoldOutcome.UNCHANGED), ("reyes-id", HoldOutcome.UNCHANGED))
+    assert second.unchanged is True  # what S3 reads for this scan's alert
+    [theirs] = reyes.working_memory.held_conflicts.held()
+    assert theirs.divergence_key == wide  # S1's unchanged hold keeps the stored key
+    assert [entry.divergence_key for entry in bones.working_memory.held_conflicts.held()] == [wide, wide]
+    assert _held(bones, ezri, reyes) == [2, 1, 1]  # this slice lets go of no pair: settling is slice 2b's
+    reyes.working_memory.held_conflicts.settle(theirs.conflict_id, kept="own")
+    third = holder.hold_from_divergence(_divergence(_match()), anchor_path=_ANCHOR, anchor_holder="Bones")
+    assert third.outcomes == (("bones-id", HoldOutcome.UNCHANGED), ("reyes-id", HoldOutcome.RENEWED))
+    assert third.unchanged is False
+    [renewed] = reyes.working_memory.held_conflicts.held()
+    assert renewed.conflict_id == theirs.conflict_id and renewed.divergence_key == _KEY  # renewed: this scan's key
 
 
 # --- the shared key: the base's formula (bridge_alerts.py:884-892) ----------------------------------------------------
@@ -1247,9 +1282,9 @@ REPLACE (substitute `YYYY-MM-DD`):
 # ProbOS Progress
 
 **AD-1427 S2a (YYYY-MM-DD), #2075 -- when two crew members' notebook entries on one topic diverge, each holds the conflict in working memory and is shown it, behind a flag that is off.**
-- **Change.** New module `cognitive/divergence_conflicts.py`: after an AD-554 divergence on the proactive notebook path, and before its bridge alert is checked, `DivergenceConflicts` holds the conflict (S1's `HeldConflicts.hold`) in the working memory of both agents of each divergent pair. Each claim is a notebook entry with its Ship's Records path as the source, and the entry carries the alert's key, which `bridge_alerts.divergence_dedup_key` now computes for `check_divergence` and the holder alike. The onboarding service sets each agent's held-conflict switch from the flag when it wires the agent, and startup sets it again after the stasis restore. Conditions: the module docstring of `cognitive/divergence_conflicts.py`. Contract `prompts/ad-1427-s2a-divergence-held-in-working-memory.md`.
+- **Change.** New module `cognitive/divergence_conflicts.py`: after an AD-554 divergence on the proactive notebook path, and before its bridge alert is checked, `DivergenceConflicts` holds the conflict (S1's `HeldConflicts.hold`) in the working memory of both agents of each divergent pair. Each claim is a notebook entry with its Ship's Records path as the source. Each call reports its outcomes under the scan's alert key, which `bridge_alerts.divergence_dedup_key` now computes for `check_divergence` and the holder alike; an entry stores the key of the scan that added, renewed or changed it, and a later unchanged hold keeps that key. The onboarding service sets each agent's held-conflict switch from the flag when it wires the agent, and startup sets it again after the stasis restore. Conditions: the module docstring of `cognitive/divergence_conflicts.py`. Contract `prompts/ad-1427-s2a-divergence-held-in-working-memory.md`.
 - **The Captain sees.** Nothing while `belief_revision.open_conflicts_enabled` is false (the default). Armed, a crew member's working-memory context shows "Held belief conflicts" after a divergence on one of its entries, and the vessel log has an `AD-1427` line for each divergence that adds or changes an entry. Nothing in this slice settles an entry: the crew tool and the retraction rule are slice 2b.
-- Tests `tests/test_ad1427_s2a_divergence_conflicts.py` (18 functions, 49 cases, new); pins updated in `tests/test_ad1270e1_config_facade.py` (field definitions 1917 to 1918) and `tests/test_ad1152_agentic_correlation.py` (the section's new field).
+- Tests `tests/test_ad1427_s2a_divergence_conflicts.py` (19 functions, 50 cases, new); pins updated in `tests/test_ad1270e1_config_facade.py` (field definitions 1917 to 1918) and `tests/test_ad1152_agentic_correlation.py` (the section's new field).
 
 ```
 
@@ -1266,9 +1301,9 @@ REPLACE (substitute `YYYY-MM-DD`; the heading line keeps the base's em dash):
 ## Era V — Civilization (Phases 31-36)
 
 ### AD-1427 S2a -- an AD-554 divergence is held in both agents' working memory (YYYY-MM-DD, #2075)
-- **The rule.** For each divergent pair, each agent holds its own notebook entry against the other's, both sourced by their Ship's Records paths and keyed by the divergence alert's key. A callsign names the agent when exactly one live agent with a working memory has it. The holder judges no source and settles nothing. Conditions: the module docstring of `cognitive/divergence_conflicts.py`.
-- **Why.** Acceptance line 1 of #2075 through the real notebook path, and the key slice 3's alert hold matches on, before the retraction rule exists.
-- **Rejected.** The crew tool and the retraction rule in this slice (with them the slice is about 1,100 lines; they are slice 2b, with the settlement log); `CallsignRegistry` lookups (its lookup method's name holds a substring the build's text scan rejects; a scan of the registry's live agents by callsign stands in); values that carry the entry's content or time (every rewrite would read as changed).
+- **The rule.** For each divergent pair, each agent holds its own notebook entry against the other's, both sourced by their Ship's Records paths. Each call reports under the scan's alert key; an entry stores the key of the scan that added, renewed or changed it, and an unchanged hold keeps it. A callsign names the agent when exactly one live agent with a working memory has it. The holder judges no source and settles nothing. Conditions: the module docstring of `cognitive/divergence_conflicts.py`.
+- **Why.** Acceptance line 1 of #2075 through the real notebook path, and the per-scan report slice 3's alert hold reads, before the retraction rule exists. A scan can find fewer or other agents than the scan that added an entry, so slice 3 matches an alert by that scan's report, not by a stored key.
+- **Rejected.** Refreshing an entry's key on each unchanged hold (a change to slice 1 for a field that cannot name every scan an entry belongs to); the crew tool and the retraction rule in this slice (with them the slice is about 1,100 lines; they are slice 2b, with the settlement log); `CallsignRegistry` lookups (its lookup method's name holds a substring the build's text scan rejects; a scan of the registry's live agents by callsign stands in); values that carry the entry's content or time (every rewrite would read as changed).
 
 ```
 
@@ -1334,11 +1369,12 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s2a_divergence_conflicts.py
 | M6 | divergence_conflicts.py | `or not isinstance(memory, AgentWorkingMemory)` (in `_agents_by_callsign`) | drop it | an agent needs a working memory | unmatched[no-working-memory] |
 | M7 | divergence_conflicts.py | `except ValueError:` + `refused += 1` | re-raise | a refused side does not stop the call | refused (5 cases) |
 | M8 | divergence_conflicts.py | `stored_key = key if len(key) <= MAX_DIVERGENCE_KEY_CHARS else None` | `stored_key = key` | a long key is left off, not refused | long-key test |
-| M9 | divergence_conflicts.py | `, (peer, path, author, anchor))` | `,)` (anchor side only) | both agents hold | armed seam, unchanged test |
+| M9 | divergence_conflicts.py | `, (peer, path, author, anchor))` | `,)` (anchor side only) | both agents hold | armed seam, unchanged test, later-scan test (R1, Oracle: pending) |
 | M10 | divergence_conflicts.py | `_claim(holder, own_path), _claim(other, other_path),` | swapped | own is the agent's own entry | armed seam |
-| M11 | divergence_conflicts.py | `settles_by=SETTLES_BY, divergence_key=stored_key,` | `divergence_key=None` | the entry carries the alert key | armed seam |
+| M11 | divergence_conflicts.py | `settles_by=SETTLES_BY, divergence_key=stored_key,` | `divergence_key=None` | an entry the call adds or renews stores this scan's key | armed seam, later-scan test (R1, Oracle: pending) |
 | M12 | divergence_conflicts.py | `if not conv_result.get("divergence_detected"):` + `return HeldReport()` | drop both lines | no divergence holds nothing | empty-report[not-detected], [no-flag] |
 | M13 | divergence_conflicts.py | `return bool(self.outcomes) and all(` | `return all(` | nothing held is not unchanged | unchanged test |
+| M29 (R1) | divergence_conflicts.py | `key = divergence_dedup_key(conv_result)` | `key = "divergence:Bones:Ezri:Reyes:warp-core"` | the report carries this scan's key | armed seam, unchanged test, long-key test, later-scan test (Oracle: pending) |
 | M14 | divergence_conflicts.py | `memory.show_held_conflicts = config.belief_revision.open_conflicts_enabled is True` | `= bool(config.belief_revision.open_conflicts_enabled)` | only True arms | switch test (MagicMock config) |
 | M15 | divergence_conflicts.py | `if not isinstance(memory, AgentWorkingMemory):` + `return False` (in `apply_held_conflicts_switch`) | drop both lines | no config read without a working memory | switch test |
 | M16 | agent_onboarding.py | `apply_held_conflicts_switch(agent, self._config)` | `pass` | **the wire site** | wire test [True] |
@@ -1356,6 +1392,7 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s2a_divergence_conflicts.py
 | M28 | divergence_conflicts.py | `found = agents.get(holder.casefold())` | `found = agents.get(holder)` | callsigns match casefolded | armed seam |
 
 Not in the table, with the reason:
+- that an unchanged hold keeps the stored key (R1): the line is S1's (`open_conflicts.py:326-327` in the batch tree), outside this slice's files; the later-scan test pins S2a's reliance on it, and S1's own table owns its mutants;
 - the `isinstance(match, Mapping)` tests: skipped[none], [a-str] and [an-int] reach them, and without them `None.get` raises `AttributeError`, which M25's handler turns into an empty report, so the skipped count assertion fails anyway;
 - the log line: no property rests on its text.
 
@@ -1364,7 +1401,7 @@ Not in the table, with the reason:
 ## 8. Phases (the orchestrator; checkpoint after each)
 
 1. **Preconditions.** S1 is applied and its focused command green. `git rev-parse HEAD`; `git diff --stat HEAD` shows only S1's files, this contract and any batch-mate's files. A Glob for `src/probos/cognitive/divergence_conflicts.py` and `tests/test_ad1427_s2a*` returns nothing. A Grep for `open_conflicts_enabled|divergence_dedup_key|DivergenceConflicts|apply_held_conflicts_switch` in `src`, `tests` and `docs/development` returns nothing (A1).
-2. **Apply** Sections 1 to 7. Checkpoint: `pytest --collect-only -q tests/test_ad1427_s2a_divergence_conflicts.py` lists 49.
+2. **Apply** Sections 1 to 7. Checkpoint: `pytest --collect-only -q tests/test_ad1427_s2a_divergence_conflicts.py` lists 50.
 3. **Regenerate** the config reference and the facade baseline (section 4).
 4. **Focused command and preflight** (section 7).
 5. **Mutation campaign** only for a source file that differs from its block (section 7).
@@ -1389,13 +1426,14 @@ Brief the Diff Reviewer with properties to verify:
 - `hold_from_divergence` catches `Exception` and has no `await`; a failure leaves the typed event and the alert check in place.
 - `apply_held_conflicts_switch` reads no config for an agent whose `working_memory` is not an `AgentWorkingMemory`, and arms only on `is True` (a `MagicMock` config, used by several onboarding tests, gives False).
 - `_apply_held_conflicts_switch` is called once in `finalize_startup`, after every `from_dict` call and before `_start_working_memory_cognition`; the holder is attached before `proactive_loop.start()`.
+- The report's `divergence_key` is this scan's `divergence_dedup_key(conv_result)` at full length; an entry stores the key `hold` was given only when `hold` adds, renews or changes it, and no text claims the stored key is the latest scan's (review round 1).
 - No call of `CallsignRegistry`'s lookup method (R2). No new store, no trust, confidence, event-bus or episodic call.
 - Every condition stated in a docstring, comment, config description, tracker or the PR text is the check the code makes (rules a and m). No "never", "only" or "cannot" without a cited line.
 - The consumers that must accept the change: S1's `HeldConflicts.hold` and render (`open_conflicts.py:295-381`); `check_divergence` and its BF-1017 records (`bridge_alerts.py:878-935`); `_extract_and_execute_actions` and its public wrapper used by the Ward Room post pipeline (`proactive.py:3082-3090`, `ward_room_pipeline.py:293`); `runtime.create_pool` and the pool's recycle path (`runtime.py:2724-2768`); `finalize_startup`'s receipt census (`test_ad1270a_startup_receipts.py:364-399`); the config gates.
 
 ## 11. PR body
 
-> AD-1427 S2a (`Refs #2075`). When the proactive notebook path detects an AD-554 divergence, and before its bridge alert is checked, the new `cognitive/divergence_conflicts.py` holds the conflict in the working memory of both agents of each divergent pair (S1's `HeldConflicts.hold`). Each claim is a notebook entry with its Ship's Records path as the source; the entry carries the alert's key, which `bridge_alerts.divergence_dedup_key` now computes for `check_divergence` and the holder alike, with the base's output. New flag `belief_revision.open_conflicts_enabled`, default false. The onboarding service sets each agent's held-conflict switch from it when it wires the agent, and startup sets it again after the stasis restore. The conditions are in the module docstring. With the flag false nothing is held and the notebook path emits and checks what it does armed; a failure inside the holder is logged and leaves the event and the alert check in place. This slice judges no source and settles nothing: the crew tool, the retraction rule and the settlement log are slice 2b. Tests: `tests/test_ad1427_s2a_divergence_conflicts.py` (18 functions, 49 cases); pins updated in `test_ad1270e1_config_facade.py` and `test_ad1152_agentic_correlation.py`; config reference, facade baseline and profile manifest regenerated or extended. Review: <rounds and outcome>. Gate: `<batch label>`, <full | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/<batch label>.receipt.json`. **The Captain sees nothing after the merge until he arms the flag.**
+> AD-1427 S2a (`Refs #2075`). When the proactive notebook path detects an AD-554 divergence, and before its bridge alert is checked, the new `cognitive/divergence_conflicts.py` holds the conflict in the working memory of both agents of each divergent pair (S1's `HeldConflicts.hold`). Each claim is a notebook entry with its Ship's Records path as the source. Each call reports its outcomes under the scan's alert key, which `bridge_alerts.divergence_dedup_key` now computes for `check_divergence` and the holder alike, with the base's output; an entry stores the key of the scan that added, renewed or changed it, and a later unchanged hold keeps that key (slice 3 reads each scan's report). New flag `belief_revision.open_conflicts_enabled`, default false. The onboarding service sets each agent's held-conflict switch from it when it wires the agent, and startup sets it again after the stasis restore. The conditions are in the module docstring. With the flag false nothing is held and the notebook path emits and checks what it does armed; a failure inside the holder is logged and leaves the event and the alert check in place. This slice judges no source and settles nothing: the crew tool, the retraction rule and the settlement log are slice 2b. Tests: `tests/test_ad1427_s2a_divergence_conflicts.py` (19 functions, 50 cases); pins updated in `test_ad1270e1_config_facade.py` and `test_ad1152_agentic_correlation.py`; config reference, facade baseline and profile manifest regenerated or extended. Review: <rounds and outcome>. Gate: `<batch label>`, <full | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/<batch label>.receipt.json`. **The Captain sees nothing after the merge until he arms the flag.**
 
 ## 12. What this does not change
 
@@ -1414,14 +1452,15 @@ Brief the Diff Reviewer with properties to verify:
 
 ## 14. Acceptance criteria
 
-- The 49 new cases pass and every focused file stays green.
+- The 50 new cases pass and every focused file stays green.
+- **Review round 1:** a later scan with fewer peers reports its own key and `unchanged`, the unchanged entry keeps the key of the scan that added it, and a renewed entry takes the current scan's key (later-scan test; M9, M11, M29 killed: Oracle: pending).
 - **#2075 acceptance line 1, through the real path:** a real AD-554 scan behind the proactive notebook path holds the pair in both agents' working memory before the alert check, and the agent's working-memory render shows the entry (armed seam test; M9, M10, M20, M21 killed).
 - **Rule k:** off, nothing is held and the path emits and checks what it does armed (off seam test; M22 killed); the key is the base's (C4; M23, M24 killed); the switch is False off (wire and restore tests).
 - **Rule d:** the wire site at boot and on a recycled replacement, through a real pool, spawner and onboarding service (M16 killed); the restore site after `from_dict` and before the cognition start, and the holder attached before the loop starts (M17, M19 killed).
 - **Rule e:** every input row of section 7's tests (M2 to M8, M12 killed).
 - **Rules f and g:** one registry read and 64 holds at 240 agents and 40 matches (M1 killed).
 - The preflight is green after the two regenerators.
-- M1 to M28 KILLED.
+- M1 to M29 KILLED.
 - No file outside section 4 changed.
 - Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
@@ -1517,6 +1556,15 @@ S1, in the oracle tree (G:\tmp\arch-oracle-2075s2):
   open_conflicts.py:295-342 hold(agent_id, topic, own, other, *, settles_by="", divergence_key=None) -> HoldResult; ValueError on bad input
   open_conflicts.py:259-267 _render_line format; :366-381 render
   agent_working_memory.py:319-325 show_held_conflicts keyword and attribute; :382-384 held_conflicts property; :1026-1032 from_dict(data, *, stale_threshold_seconds, clock)
+
+Review round 1 (2026-12-18), S1 as committed in the batch tree D:\ProbOS-worktrees\ad1427 (S1 after its round-1 repair):
+  open_conflicts.py:302-311 hold(..., settles_by="", divergence_key=None)
+  open_conflicts.py:325-327 held entry, same own and other values -> return HoldResult(HoldOutcome.UNCHANGED, existing)  (key not touched)
+  open_conflicts.py:328-333 UPDATED: divergence_key=key or existing.divergence_key
+  open_conflicts.py:334-341 RENEWED (a settled id): a new OpenConflict with divergence_key=key and a new opened_at
+  open_conflicts.py:351-371 settle(conflict_id, *, kept: ClaimSide | str, source_ids=()) -> the settled entry or None
+  open_conflicts.py:295-299 held(): HELD entries, oldest opened_at first
+  The orchestrator's probe probe_s2a_key.py (session c0314129): K1 -> added, K1; same claims with K2 -> unchanged, stored K1
 ```
 
 ## 16. Absence Verified (2026-12-18 at `dfa27abda`)
@@ -1584,7 +1632,8 @@ A9 CLAIM: no test builds ProactiveCognitiveLoop with __new__ and reaches the div
   2. Two live agents sharing a callsign (non-crew pools of one type): both are unmatched rather than one chosen.
   3. Without S2b no agent can settle an entry, so an armed vessel accumulates entries to S1's limit of 20 per agent; past it a new divergence returns `FULL` for that agent. The profile row says no profile arms the flag; the Captain arms it for a trial.
   4. The values are constant per pair, so "unchanged" holds while the pair is held, even if the entries are rewritten. This is the intended input to S3; a rewrite that changes the agents' positions is S4's settlement question.
-  5. A key over 512 characters (many agents, a long slug) leaves the entry without a key, so S3 cannot hold that alert.
+  5. A key over 512 characters (many agents, a long slug) leaves the entry without a key; the report still carries the full key, which is what S3 matches (section 1).
+  8. (Review round 1.) The participant set changes between scans: a peer that rewrites its entry to agree drops out of the next scan, whose alert key names fewer agents. The pairs still found are held unchanged and keep their first key; the dropped pair stays held until S2b settles it. S3 matches on the scan's report, and the later-scan test pins all three facts.
   6. A callsign is a directory name in the records repository; it reaches the prompt through the value, which the render cuts to 32 characters (S1).
   7. The holder runs synchronously on the event loop: at most 64 holds per scan, measured by count (rule f); its time at 4x is probe P4.
 
@@ -1692,3 +1741,30 @@ Oracle tree `G:\tmp\arch-oracle-2075s2` (detached at `dfa27abda`, S1 applied), p
 **The orchestrator runs afterwards** (the bridge denies them to the Architect): the two regenerators (section 4), then the fenced focused command (bound 20 minutes; green expected throughout); `run_test_gate.py --preflight-only`; `gen_ad_ledger.py` and `--check` after Section 8, then `tests/test_ad1184_ad_ledger.py`; `git diff --check`; the broad gate for the batch.
 
 **Batch order with S1.** S2a imports S1's module and attribute, so S1 is built and reviewed first. They share no code file; S2a's SEARCH blocks anchor on files S1 does not change. Both insert under the same two tracker anchors (`# ProbOS Progress` + blank line; the Era V heading + blank line); each REPLACE keeps the anchor, so S2a's entries land above S1's. Regenerate the ledger pair once, after both.
+
+### Revision: review round 1 (2026-12-18, decided by the Architect)
+
+**Finding (P2, `gpt-6.1-sol`, by execution; confirmed by the orchestrator's probe on S1's API).** `hold_from_divergence` passes this scan's key to S1's `hold`, but S1 returns early for an unchanged entry (`open_conflicts.py:325-327`), so the entry keeps the key of the scan that first held it. With real notebook writes: Bones' scan finds Ezri and Reyes (key `divergence:Bones:Ezri:Reyes:warp-core`); Ezri rewrites to agree; the next scan finds only Reyes (key `divergence:Bones:Reyes:warp-core`), the outcomes are `unchanged`, and Reyes' entry still stores the first key. The drafted text said the entry "carries the alert's key", which is false for that entry.
+
+**Decision: B, narrow the text and keep S1.** S3 matches an alert on the report of the scan that raised it (`report.divergence_key` is the alert's `dedup_key` by construction, `report.unchanged` covers that scan's pairs), not on a stored key: one entry belongs to scans with different participant sets, so no stored key can be "the current alert's", and refreshing it (option A) would make it follow the last scan, at the cost of an S1 change and a fourth S1 round. Option C (a pair key) would not equal the alert's key, which names every agent of the detection (BF-1017 D2); the entry's two source ids already name the pair. No code line of S2a changes; the module docstring and the text change, and one test is added.
+
+**Changed lines:**
+- Header: `Revised by` line; Status; size (19 functions, 50 cases, about 470 test lines).
+- Section 0, S1's decision bullet: the stored key is the key of the scan that added, renewed or changed the entry.
+- R1 (S2a bullet): "the per-scan report (with the alert's key) S3's alert hold reads".
+- Section 1: the S3 report row names `report.divergence_key` and says S3 matches there; the entries row says what `entry.divergence_key` is and is not; a new paragraph, "What S3 matches on".
+- Section 2, last sentence; section 3, the holder bullet; section 3, Rejected: the long-key line ("a provenance field"), and two new lines (options A and C).
+- Section 6, Section 1: the module docstring's "Claims" bullet (docstring only; every code line is unchanged).
+- Section 6, Section 2, P-B2: the last sentence of `divergence_dedup_key`'s docstring ("passes it to each hold and reports under it"; it said "stores it on each conflict it holds"). Docstring only.
+- Section 6, Section 7: constant `_EZRI`; new test `test_a_later_scan_with_fewer_peers_reports_its_own_key_and_an_unchanged_entry_keeps_the_key_that_added_it`.
+- Section 8: P-T1 "Change" and test counts; P-T2 "The rule", "Why", "Rejected".
+- Section 7 mutation table: M9 and M11 killers add the new test, M11's property is narrowed; new M29; "Not in the table" names S1's unchanged branch.
+- Sections 8 (phases, 50), 10 (a new review property), 11 (PR text and counts), 14 (50 cases, a new line, M1 to M29), 15 (the batch tree's S1 lines), 17 (blind spot 5 narrowed, blind spot 8 added).
+
+**Oracle: pending** (a later call, when the host's test lock is free; the oracle tree `G:\tmp\arch-oracle-2075s2` holds S1 as of the S2a oracle, whose `hold`, `settle` and `held` behave as the batch tree's lines above). Options as above: `-o pythonpath=G:/tmp/arch-oracle-2075s2/src -o addopts= -n 0 -p no:cacheprovider --rootdir G:/tmp/arch-oracle-2075s2 -q`.
+1. Write Section 1's and Section 7's revised blocks into the oracle tree. Grep both files for `fix|clos|resolv` (case-insensitive): none expected.
+2. `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s2a_divergence_conflicts.py --collect-only -q`: 50.
+3. `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s2a_divergence_conflicts.py tests/test_ad1427_s1_held_conflicts.py <options>`: all green (50 new).
+4. Mutants, each alone with K1 and restored: M9, M11 and M29 (the new test must be among the killers of each), and M13 (the new test's `third.unchanged is False`). No other row needs a rerun: in source only two docstrings changed (`divergence_conflicts.py`'s module docstring, `divergence_dedup_key`'s in P-B2), so every mutant anchor and the code around it are as in table O-M. Re-apply P-B2 to `bridge_alerts.py` in the oracle tree (or edit the one docstring line) and run `tests/test_bf1017_divergence_standing.py tests/test_bf1017_alert_persistence.py` once: green expected.
+5. In the build tree, the same file set at `-n 0` with the batch's S1 (the repaired one): the new file and S1's file green.
+6. Write back the counts and each killer; mark this note executed.
