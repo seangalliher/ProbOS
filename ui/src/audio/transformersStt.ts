@@ -669,6 +669,12 @@ function _buildTapHandler(owner: Engaged): PcmTapHandler {
       owner.ringSampleCount = 0;
       _dispatch(owner, buffers);
     },
+    onLoopStopped() {
+      // BF-1032 (#1979): every sample held came from the stopped loop's microphone, so none reaches a job.
+      owner.speaking = false; // the next loop's first speech opens a new utterance
+      owner.ringBuffers = []; owner.ringSampleCount = 0; // an utterance in progress is dropped, not sent
+      owner.preroll = []; owner.prerollCount = 0; // the pre-roll is the stopped microphone's audio too
+    },
   };
 }
 
