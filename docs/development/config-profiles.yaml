@@ -12,17 +12,17 @@ baseline_id: ad-1185-config-profiles-v1
 tracking_issue: 1121
 smoke_test_node_id: tests/test_ad1185_config_profiles.py::test_supported_profile_boots_and_reads_a_file
 census:
-  measured_at_commit: AD-1427 S2a (issue 2075) adds belief_revision.open_conflicts_enabled, default-False and not
-    armed by config/system.yaml, to the counts of AD-1393 S3a (issue 1973); every other count is unchanged (the base
-    measured 454, 234, 220, 86 and 148)
+  measured_at_commit: AD-1427 S2b1 (issue 2075) adds belief_revision.captain_counts_as_source, default-False and not
+    armed by config/system.yaml, to the counts of AD-1427 S2a (issue 2075); every other count is unchanged (S2a
+    measured 455, 235, 220, 86 and 149)
   instrument: scripts/check_config_profiles.py default_false_flags() -- walks the nested Pydantic
     model tree from SystemConfig, each model type visited once per path, cycle-guarded. Armed
     counts compare against config/system.yaml loaded through load_config.
-  boolean_fields_reachable: 455
-  default_false: 235
+  boolean_fields_reachable: 456
+  default_false: 236
   default_true: 220
   default_false_armed_by_system_yaml: 86
-  default_false_never_armed: 149
+  default_false_never_armed: 150
   unattributable_deltas:
   - measure: default-OFF boolean count
     this_manifest: 202
@@ -760,6 +760,18 @@ flags:
     -- the working memories the stasis restore builds take the flag's value. Arming it changes what crew members are
     shown each cycle, and no path in AD-1427 S2a settles an entry (the crew tool and the retraction rule are S2b),
     so no profile arms it; supported cannot (research-treatment). The Captain decides when it is armed.
+  external_dependency: null
+  requires: []
+  conflicts_with: []
+- path: belief_revision.captain_counts_as_source
+  kind: research-treatment
+  profiles: []
+  evidence_to_promote: tests/test_ad1427_s2b1_settle_and_retraction_rule.py::test_a_captain_message_counts_only_while_its_field_is_true
+    -- the agent's own Captain-labelled episode of a direct message or a correction counts as a source under the
+    retraction rule while the field is true and does not count while it is false, and a crew member's direct message
+    and an action episode that names the Captain do not count either way. The label is the runtime's, not an
+    authenticated sender. It answers a question the Captain decides (does a message labelled as his count as a cited
+    source), so no profile arms it.
   external_dependency: null
   requires: []
   conflicts_with: []

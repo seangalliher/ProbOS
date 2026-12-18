@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1916
-  field_definitions: 1918
+  canonical_dump_leaves: 1918
+  field_definitions: 1920
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: 12798006a6add727e546ba3f87e2a4b955df69d0948350defb3bc64dc0276b89
+canonical_dump_sha256: 0b9dca650266754b3aa370e8d7603eeb9e453c6592c1bb65f2bff770cd55b8c7
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -824,11 +824,13 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: d3e27a407e936bc73d3d3532fc231cf941c7ba73ab13f99aca70a02414a2fc94
+    schema_sha256: 7257b35f5b4e075f8b5e7727cdc5c663e8324d3391e25aede5bcd179127ce13c
     fields:
     - {default: 'False', name: enabled}
     - {default: '90', name: shadow_retention_days}
     - {default: 'False', name: open_conflicts_enabled}
+    - {default: '''off''', name: retraction_rule}
+    - {default: 'False', name: captain_counts_as_source}
   BillConfig:
     qualname: BillConfig
     bases:
@@ -3487,7 +3489,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 1b2c5ccb79fe72fc225cd77ff456951366ab6de4c0458d027dadd3100032d4da
+    schema_sha256: d43b38dc52dfe75fed47acf7dbacb347077eec473042d4d1f7296541442a25f4
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
