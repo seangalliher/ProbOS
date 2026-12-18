@@ -5,7 +5,7 @@
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18 (review round 2: section 21, findings R2-1 to R2-5)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18 (review round 3: section 22, findings R3-1 and R3-2)
 
-**Status:** revised after review round 3 (NOT READY, `gpt-6.1-sol`; round four limited to R3-1 and R3-2, delta review); the round-3 repair was run as targeted tests and two mutants in the oracle tree (section 22); **the full oracle of the repaired candidate is pending** (section 22 lists every command, replacing section 21's list). The first oracle (section 18) and the partial round-1 results (section 20) stand for every line the repairs leave unchanged. **Oracle: executed 2026-12-18** (section 18: results, the mutation campaign of record and Revision notes O1 to O5). The drafting call ran nothing; the oracle call ran every test, probe and mutant named here on an oracle tree with S1, S2a and this slice applied. What only the orchestrator can run is listed at the end of section 18. **Owning issue:** #2075 (AD-1427), a slice of epic #2073 (AD-1425). The PR refers to it with `Refs #2075`. **Dependencies:** AD-1427 S1 (`prompts/ad-1427-s1-held-conflicts-working-memory.md`) and S2a (`prompts/ad-1427-s2a-divergence-held-in-working-memory.md`), built first and second in the same batch. This slice imports S1's `cognitive/open_conflicts.py` and S2a's holder (in its tests), and its SEARCH blocks in six files anchor on S1's and S2a's REPLACE text (section 6 says which). It uses `MemorySource.UNKNOWN` and `normalize_episode_source`, which BF-1043 slice 2 (#2072) adds (`types.py:524`, `:790`). **Base:** BF-1043 slice 2's head `dfa27abda58f652cf16c91d31736d29d0f9d7275` (the tree main will have), plus S1 and S2a applied. **Size:** two new modules (374 and 255 lines, measured in the oracle tree after review round 3), the edit blocks of sections 3 to 6a in eight files, a new test file of 787 lines (25 test functions, 60 cases). About 1,480 in all, above the 600-line guide: section 3, "Size". No new AD or BF number: AD-1427 is allocated (#2075).
+**Status:** revised after review round 3 (NOT READY, `gpt-6.1-sol`; round four limited to R3-1 and R3-2, delta review); the round-3 repair was run as targeted tests and two mutants in the oracle tree (section 22); **the full oracle of the repaired candidate was executed on 2026-12-18** (section 23, in two calls, the first stopped by the host's governor after items 1 and 7: collection 60; the new file 59 passed, 1 skipped (no symlink privilege); the mutation campaign of record 48 mutants, 47 killed, M39 survived as equivalent on Windows (killed on POSIX by reasoning, not run); the probes 10 passed; the census sweep 921 passed, 12 skipped; the public-text scan clean; the oracle files equal the committed ones at the end; item 3 was run by the orchestrator on the combined head). The first oracle (section 18) and the partial round-1 results (section 20) stand for every line the repairs leave unchanged. **Oracle: executed 2026-12-18** (section 18: results, the mutation campaign of record and Revision notes O1 to O5). The drafting call ran nothing; the oracle call ran every test, probe and mutant named here on an oracle tree with S1, S2a and this slice applied. What only the orchestrator can run is listed at the end of section 18. **Owning issue:** #2075 (AD-1427), a slice of epic #2073 (AD-1425). The PR refers to it with `Refs #2075`. **Dependencies:** AD-1427 S1 (`prompts/ad-1427-s1-held-conflicts-working-memory.md`) and S2a (`prompts/ad-1427-s2a-divergence-held-in-working-memory.md`), built first and second in the same batch. This slice imports S1's `cognitive/open_conflicts.py` and S2a's holder (in its tests), and its SEARCH blocks in six files anchor on S1's and S2a's REPLACE text (section 6 says which). It uses `MemorySource.UNKNOWN` and `normalize_episode_source`, which BF-1043 slice 2 (#2072) adds (`types.py:524`, `:790`). **Base:** BF-1043 slice 2's head `dfa27abda58f652cf16c91d31736d29d0f9d7275` (the tree main will have), plus S1 and S2a applied. **Size:** two new modules (374 and 255 lines, measured in the oracle tree after review round 3), the edit blocks of sections 3 to 6a in eight files, a new test file of 787 lines (25 test functions, 60 cases). About 1,480 in all, above the 600-line guide: section 3, "Size". No new AD or BF number: AD-1427 is allocated (#2075).
 
 ---
 
@@ -2037,7 +2037,7 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s2b1_settle_and_retraction_
 | M36 | knowledge.py | `captain_counts_as_source: bool = Field(` + `default=False,` | `default=True,` | false by default | fields test |
 | M37 | retraction_rule.py | `if not target.is_relative_to(root) or not target.is_file():` (R1-1) | drop `not target.is_relative_to(root) or ` | a file outside the tree reads nothing | source table (`../outside.md`: `relative_to` raises) |
 | M38 | same line | drop ` or not target.is_file()` | a directory reads nothing | source table (`record:manuals`: the read raises, `lookup_failed`) |
-| M39 | retraction_rule.py | the `try:` around `target = Path(os.path.realpath(root / path))` and its `except (OSError, RuntimeError, ValueError):` + return (R1-1) | keep only the assignment | a name the filesystem refuses reads nothing | source table (the NUL row; Oracle: pending, see section 20 item 5) |
+| M39 | retraction_rule.py | the `try:` around `target = Path(os.path.realpath(root / path))` and its `except (OSError, RuntimeError, ValueError):` + return (R1-1) | keep only the assignment | a name the filesystem refuses reads nothing | source table (the NUL row). Executed in section 23: **survived** on Windows, where it is equivalent (`ntpath.realpath` does not raise for a NUL, and `is_file()` is False); on POSIX `realpath` raises `ValueError` (section 20, 5a), so the NUL row would fail there (reasoned, not run) |
 | M40 | retraction_rule.py | `while shown and _row_bytes(agent_id, detail, data) > MAX_ROW_BYTES:` (R1-4) | `while False:` | **the row reaches the governed query whole** | row test [worst] |
 | M41 | retraction_rule.py | `text = json.dumps(shown, ensure_ascii=False, sort_keys=True, separators=(",", ":"))` (R1-4; R2-3 renamed `row` to `shown`) | `ensure_ascii=True` | the row is measured as the reader measures it | row test [two-byte]. Executed in the round-2 call: killed by [two-byte] alone |
 | M42 | retraction_rule.py | `sources[shown][0] = ""` (R1-4) | `sources[0][0] = ""` | the last texts give way first, every verdict kept | row test [worst] |
@@ -2636,7 +2636,7 @@ Review round 3 (`gpt-6.1-sol`, by execution, on section 21's repair): NOT READY,
 
 Public-text check of the two edited files (`(?i)fix|clos|resolv`, Grep): no match.
 
-### Oracle: pending (after the broad gate; nothing below was run in the round-3 call)
+### Oracle list (round 3; nothing below was run in the round-3 call; items 1, 2 and 4 to 7 executed in section 23; items 3 and 8 are the orchestrator's)
 
 Same oracle tree and command form as above (`d:/ProbOS/.venv/Scripts/pytest.exe <targets> -n 0 -q --timeout=90 -o addopts= -p no:cacheprovider -p no:randomly --rootdir G:/tmp/arch-oracle-2075s2b-r2 -o pythonpath=G:/tmp/arch-oracle-2075s2b-r2/src`), one process at a time:
 
@@ -2648,3 +2648,114 @@ Same oracle tree and command form as above (`d:/ProbOS/.venv/Scripts/pytest.exe 
 6. The census sweep as section 21 item 6.
 7. Public-text scan of the two new modules, the new test file and P-T1, P-T2, section 11 (section 18 item 7).
 8. Then the orchestrator, on the built candidate: apply the new Section 1 and Section 7 fences and the changed tracker blocks (P-T1, P-T2), run `gen_ad_ledger.py` then `--check`, `check_config_profiles.py --check`, the preflight and `git diff --check`. The two config regenerators need no rerun: round 3 changes no config field or description. AD-541's files are not rerun for this round: the reader is not changed.
+
+## 23. Oracle executed (2026-12-18, the full oracle on the repaired text): the first call stopped by the host after items 1 and 7; items 2, 4, 5 and 6 completed in the second call
+
+Oracle tree `G:\tmp\arch-oracle-2075s2b-r2` (S1, S2a and the round-3 text of S2b1; `cognitive_agent.py` equal to the batch head); probe directory `G:\tmp\arch-probe-2075s2b-r4` (`test_probe_s2b1_r4.py`: the file hashes and the item 5 probes, written for this call). Command form of section 22, one pytest process at a time, `-n 0`, `--timeout=90`, targets given by absolute path. Item 3 belongs to the orchestrator (the 40-file focused command on the combined head) and was not run here.
+
+**The files of record** (LF sha256, first 16 hex digits, printed by `test_probe_s2b1_r4.py::test_hashes`, run before item 1 and again after the first runs died; no file was edited in between, and no mutant was applied in this call):
+
+| File | LF sha256 | Equal to the committed file |
+|---|---|---|
+| `src/probos/cognitive/retraction_rule.py` | `aaa11569e709d342` | yes (the prefix the orchestrator gave) |
+| `tests/test_ad1427_s2b1_settle_and_retraction_rule.py` | `49afda53a3dc524a` | yes (the prefix the orchestrator gave) |
+| `src/probos/tools/belief_conflicts_tool.py` | `6eab64d3a0dd7636` | recorded only (no committed prefix was given) |
+| `src/probos/runtime.py` | `ee9e4c6d18730fff` | recorded only |
+
+| Item | Result |
+|---|---|
+| 1. `--collect-only -q` of the new file | **60 tests collected**, 1.8 s (as expected) |
+| 2. The new file | **Not obtained.** Eight runs ended without a summary line, exit 1: six of the whole file (four without `-v` printed nothing; two with `-v -s` stopped inside the first test, `test_an_unsourced_correction_...`, the first that opens `_stores`, a real ChromaDB `EpisodicMemory`), one selected to `test_each_source_is_judged_...` (stopped at `collecting ...`, before any test ran) and one selected to the six description cases (printed nothing). Runs that completed in the same window: the six description cases on the next attempt (6 passed, 2.0 s), `test_absent_notebooks_directory_lets_record_count` (1 passed, 2.1 s) and the hash probe (twice). A run that stops during collection, and a selection that stops once and passes on the next run, are not test failures, so this reads as the host's governor ending pytest runs in `G:\tmp\` trees at its commit-charge limit, not as a defect of the candidate (the bridge gives no process or memory view to confirm it). The runs were repeated as the host rule asks, but the bridge denies `sleep`, so the three-minute wait between attempts was not kept or timed. |
+| 4. Mutation campaign (K1) | **Not run.** K1 is the whole new file, which item 2 could not complete; no mutant was applied, and the four files above are unchanged. No survivor is recorded because no mutant ran. The campaign of record for the round-3 text remains to be run: M1 to M7, M9 to M19 (with M10a and M10b), M37 to M42, M11a, M50, M51, M52 (`retraction_rule.py`); M20 to M29, M43 to M46 (`belief_conflicts_tool.py`); M31 to M34 (`runtime.py`, the runtime test). M51 and M52 stand as executed in the round-3 call (section 22, runs 4 and 5) on the same text |
+| 5. Probes | **Not run.** The alias, stat-refused and hard-link probes open `_stores` (ChromaDB). The probes that do not (the `NoteBooks` tree, the tree with no `notebooks` directory, the four governed-query rows, the `token=` case included) were held back because the host was at its limit |
+| 6. Census sweep (section 21 item 6) | **Not run** (29 files; the round-1 sweep of 34 took 375 s; the host was at its limit) |
+| 7. Public-text scan | Grep `(?i)fix\|clos\|resolv` over the oracle's `retraction_rule.py`, `belief_conflicts_tool.py` and the new test file: **no match** (the same glob finds `AD-1427` in all three, so all three were searched). Grep of P-T1, P-T2 and section 11 (this contract, the blocks at the Section 8 fences and the PR body) for `fix`, `clos`, `resolv` and for the ledger's status words as words (`gen_ad_ledger.py:126-132`: RETIRED, ABANDONED, WITHDRAWN, SUPERSEDED, DEFERRED, POSTPONED, CLOSED, SHIPPED, STAGED, LANDED, OPEN): **no match** in those lines (`open_conflicts_enabled` is not the word `open`: `_` is a word character) |
+
+**Survivors:** none recorded; no mutant ran in this call.
+
+**What could not be run and why.** Items 2, 4, 5 and 6: every run of the whole file, and two shorter selections, ended without a result; the call stopped there under the host rule (stop and report if the host looks unstable). The bridge also denies `sleep`, so the three-minute wait between attempts was not kept. Nothing in this call points at the candidate: collection is green at 60, the short runs passed, and the files are the committed ones.
+
+**Still pending after the first call:** section 22's list, items 2, 4, 5 and 6. Completed in the second call below; item 3 and item 8 are the orchestrator's.
+
+### Second call (2026-12-18, after 21:00Z; the host's governor stopped, no gate running)
+
+Same oracle tree, files and command form (`d:/ProbOS/.venv/Scripts/pytest.exe <targets> -n 0 -q --timeout=90 -o addopts= -p no:cacheprovider -p no:randomly --rootdir G:/tmp/arch-oracle-2075s2b-r2 -o pythonpath=G:/tmp/arch-oracle-2075s2b-r2/src`, targets by absolute path; the working directory was the draft worktree, because the bridge denies `cd G:/... && pytest`). Python 3.12.13. Every run printed its summary and exited; none ended with a memory error.
+
+| Item | Result |
+|---|---|
+| 2. The new file (`-rs`) | **59 passed, 1 skipped**, 47.6 s. The skip: `test_ad1427_s2b1_settle_and_retraction_rule.py:557: this host cannot create a symbolic link` (WinError 1314, no symlink privilege; the junction and hard-link probes of item 5 stand in on this host) |
+| 4. Mutation campaign of record (K1) | **48 mutants run, 47 killed, 1 survived (M39).** Table below |
+| 5. Probes (`G:\tmp\arch-probe-2075s2b-r4\test_probe_s2b1_r4.py`, `-s -o asyncio_mode=auto`, one process) | **10 passed**, 14.5 s. Results below |
+| 6. Census sweep (section 21 item 6: 29 files, section 18's 27 with `test_bf925` as its two families `silent_guards` and `guard_names`, plus `test_ad1270b_architecture_fitness`) | **921 passed, 12 skipped**, 445 s in two processes run one after the other: (1) `test_bf949_notebook_reader_identity`, `test_ad1346_admission_{effect,egress,file_write,store,store_family}_census`, `test_ad680_public_runtime_api`, `test_ad620_clearance_model`, `test_ad1265_backup_coverage`, `test_ad1433_eventtype_declarations`, `test_bf925_silent_guards`, `test_bf925_guard_names`, `test_bf927_boot_claims`, `test_ad1270a_capability_truth`, `test_ad1180_agentic_disposition`: 286 passed, 153.8 s; (2) `test_ad1320_agentic_budget_awareness`, `test_ad1337_executor_seam`, `test_ad1248_slice_b`, `test_ad1248_slice_c_one_shape`, `test_ad1156_plan_mode_learning`, `test_bf938_episode_source_guard`, `test_ad1360_s2b_direct_producer_guard`, `test_bf987_drain_prunes_finished_tasks`, `test_bf781_execution_tool_claims`, `test_bf810_811_consumers`, `test_ad1271_scaffolding_is_not_work`, `test_ad1240_workspace_result_lifecycle`, `test_ad1328_s1_policy_evaluation`, `test_ad1270b_architecture_fitness`: 635 passed, 12 skipped, 291.4 s. The run printed `AD-1240 provenance: 777 ProbOS modules under G:\tmp\arch-oracle-2075s2b-r2\src`, so the whole-`src` censuses read the oracle tree. The 12 skips match round 1's count (AD-1240's static POSIX skips); their reasons were not printed in this run |
+
+**How the mutants were run.** A harness, `G:\tmp\arch-probe-2075s2b-r4\test_mutants_s2b1_r4.py` (standard library only, no ProbOS import), applied each mutant after checking its anchor occurs exactly once, ran K1 as one child pytest (section 22's command form on the new file, plus `--tb=line -rfE`, with `PYTHONDONTWRITEBYTECODE=1`), restored the file's original bytes in `finally` and asserted they were back, then appended the result to `mutants-run2.jsonl`. One test-running pytest at a time; while each mutant ran, the idle harness and its one child were both pytest processes. Repeated runs: the first launch (`mutants.jsonl`) gave every child a collection error (exit 2: `No module named 'probos.cognitive.divergence_conflicts'`), because the harness passed `-o pythonpath=` with backslashes, which pytest splits with `shlex`, so the child imported the main checkout's `probos`; `-k b1_` also matched the module name `..._s2b1_r4`, so all 48 children ran. Each anchor was found once and each file restored byte for byte; no result is taken from that launch. Two diagnostic runs of M4 (the same collection error), then the repaired harness (forward slashes) ran M4 and the six batches.
+
+| # | File | Failed | Killed by (executed) |
+|---|---|---|---|
+| M1 | retraction_rule.py | 1 | fields test |
+| M2 | retraction_rule.py | 1 | source table |
+| M3 | retraction_rule.py | 3 | source table; Captain test [field-false], [field-true] |
+| M4 | retraction_rule.py | 2 | source table; Captain test [field-false] |
+| M5 | retraction_rule.py | 3 | source table; Captain test [field-false], [field-true] |
+| M6 | retraction_rule.py | 1 | source table |
+| M7 | retraction_rule.py | 1 | source table |
+| M9 | retraction_rule.py | 2 | source table; label test |
+| M10 | retraction_rule.py | 1 | source table |
+| M10a | retraction_rule.py | 1 | source table |
+| M10b | retraction_rule.py | 1 | source table (on Windows, as predicted) |
+| M11 | retraction_rule.py | 4 | mixed-case test; identity test 1; identity test 2 [manuals], [notebooks] (the mutant no longer reads an identity, so the refused `stat` is never seen) |
+| M11a | retraction_rule.py | 1 | mixed-case test |
+| M12 | retraction_rule.py | 4 | acceptance test; source table; shadow test; mixed-case test |
+| M13 | retraction_rule.py | 1 | source table |
+| M14 | retraction_rule.py | 1 | source table |
+| M15 | retraction_rule.py | 1 | source table |
+| M16 | retraction_rule.py | 1 | source table |
+| M17 | retraction_rule.py | 1 | lookups test |
+| M18 | retraction_rule.py | 3 | row test [ascii], [worst], [token-like] |
+| M19 | retraction_rule.py | 2 | row-failure test [settled], [refused] |
+| M37 | retraction_rule.py | 1 | source table |
+| M38 | retraction_rule.py | 1 | source table |
+| M39 | retraction_rule.py | 0 | **survived** (59 passed, 1 skipped): see Survivors |
+| M40 | retraction_rule.py | 2 | row test [worst], [token-like] |
+| M41 | retraction_rule.py | 1 | row test [two-byte] |
+| M42 | retraction_rule.py | 2 | row test [worst], [token-like] |
+| M50 | retraction_rule.py | 1 | row test [token-like] |
+| M51 | retraction_rule.py | 1 | identity test 2 [notebooks] (as in the round-3 call) |
+| M52 | retraction_rule.py | 3 | identity test 1; identity test 2 [manuals], [notebooks] (as in the round-3 call) |
+| M20 | belief_conflicts_tool.py | 1 | off test |
+| M21 | belief_conflicts_tool.py | 5 | acceptance test; lookups test; row-failure test [refused]; identity test 1; runtime test [armed] |
+| M22 | belief_conflicts_tool.py | 1 | keep-own test |
+| M23 | belief_conflicts_tool.py | 1 | keep-own test |
+| M24 | belief_conflicts_tool.py | 7 | lookups test; own-memory test; no-agent test [no-working-memory]; judge-raises test; identity test 1; freeze test; runtime test [armed] |
+| M25 | belief_conflicts_tool.py | 1 | keep-own test |
+| M26 | belief_conflicts_tool.py | 2 | inputs test [17-sources], [64-sources] |
+| M27 | belief_conflicts_tool.py | 1 | judge-raises test |
+| M28 | belief_conflicts_tool.py | 2 | runtime test [off]; fields test |
+| M29 | belief_conflicts_tool.py | 6 | description test, all six (mode, field) cases |
+| M43 | belief_conflicts_tool.py | 3 | no-agent test [no-permission], [read-permission]; permission test |
+| M44 | belief_conflicts_tool.py | 14 | acceptance, lookups, shadow, off, keep-own, own-memory, no-agent [no-working-memory], row-failure [settled] and [refused], judge-raises, identity test 1, freeze, executor and runtime [armed] tests |
+| M45 | belief_conflicts_tool.py | 1 | row-failure test [refused] |
+| M46 | belief_conflicts_tool.py | 3 | description test [off-field-true], [shadow-field-true], [enforce-field-true] |
+| M31 | runtime.py | 1 | runtime test [off] |
+| M32 | runtime.py | 1 | runtime test [armed] |
+| M33 | runtime.py | 1 | runtime test [armed] |
+| M34 | runtime.py | 1 | runtime test [armed] |
+
+Test names: source table `test_each_source_is_judged_as_the_module_docstring_states`; Captain test `test_a_captain_message_counts_only_while_its_field_is_true`; fields test `test_the_fields_default_off_refuse_other_values_and_registration_refuses_what_it_should`; label test `test_an_unrecognised_label_does_not_count_and_a_member_label_does`; mixed-case test `test_a_notebook_entry_whose_directory_is_spelled_otherwise_on_disk_reads_notebook`; identity test 1 `test_notebook_identity_lookup_failure_reads_lookup_failed`; identity test 2 `test_an_identity_failure_for_an_ordinary_record_reads_lookup_failed`; acceptance test `test_an_unsourced_correction_leaves_the_entry_held_and_a_sourced_one_settles_it_logged_with_the_source`; shadow test `test_shadow_settles_whatever_the_judgement_and_the_row_records_it`; lookups test `test_unwired_or_raising_lookups_count_nothing_and_enforce_keeps_the_entry_held`; row test `test_the_row_reaches_the_governed_query_whole_and_carries_no_claim_value_or_topic`; row-failure test `test_a_row_that_cannot_be_written_leaves_the_outcome_and_says_only_what_holds`; off test `test_off_settles_nothing_and_reads_no_working_memory`; keep-own test `test_keeping_your_own_claim_is_not_judged_reads_no_store_and_judges_a_repeat_once`; own-memory test `test_an_agent_settles_only_in_its_own_working_memory`; no-agent test `test_a_call_without_an_agent_write_access_or_working_memory_changes_nothing`; judge-raises test `test_a_judgement_that_raises_leaves_the_conflict_as_it_was`; freeze test `test_a_settled_entry_keeps_its_side_and_sources_through_the_freeze_and_restore`; executor test `test_the_executor_offers_the_tool_once_registered_and_hands_its_answer_on`; inputs test `test_a_bad_input_is_refused_before_any_working_memory_is_read`; description test `test_the_description_states_the_mode_and_costs_at_most_260_tokens`; permission test `test_settling_needs_write_access_at_the_call_whatever_was_offered`; runtime test `test_the_runtime_registers_the_tool_before_phase_8_only_when_armed`. Every predicted killer in section 7's table was among the executed killers, except M39's.
+
+**Item 5, the probes** (real `RecordsStore`, real rule, enforce):
+
+| Probe | Result |
+|---|---|
+| Aliases (`_stores`, ChromaDB) | `notebook`: `notebooks/...`, `Notebooks/...`, `NOTEBOOKS/.../WARP-CORE.md`, `NoteBooks/...`, `notebooks./...`, `notebooks /...`, `notebooks\Reyes\warp-core.md`, `.../warp-core.md.`, the 8.3 name `NOTEBO~1/...`, the junction `manuals/nb-junction`. `not_found`: `manuals/a<NUL>b.md`, `manuals/coolant.md::$DATA`, `notebooks/...::$DATA`, a junction to a directory outside the tree. Symlink: not creatable (WinError 1314). Hard link `manuals/peer-hard.md` to the notebook: `counted` (R6, the path is the identity). The manual: `counted`. No notebook spelling counted |
+| Directory created as `NoteBooks`, note written by the real `write_notebook` | `write_notebook` returned `notebooks/Reyes/warp-core.md`; the directory on disk is `NoteBooks`. Same verdicts as the row above: every notebook spelling `notebook` (the first row `notebook`), never `counted`; hard link and manual `counted` |
+| No `notebooks` directory | `manuals/coolant.md` (readable) `counted`; `notebooks/Reyes/warp-core.md` `not_found`; no `notebooks` directory exists after the judgement |
+| `os.stat` of `<root>/notebooks` refused (`PermissionError`, 12 refusals) | Every notebook spelling, the 8.3 name and the junction included, `lookup_failed`, never `counted`. `not_found` for the NUL, the two `::$DATA` rows and the outside junction (refused before any identity is read). The hard link and the manual also read `lookup_failed`: each lies two levels deep, so its notebooks identity is read (identity test 2 [notebooks]). No verdict counted |
+| M39: `os.path.realpath` of `<tmp>/manuals/a<NUL>b.md` | returned the path (no exception); `is_file()` False, `is_relative_to(root)` True; Python 3.12.13 |
+| Rows through the real `EventLogQueryTool` (as `startup/communication.py` builds it; engineering lieutenant, `read`), 16 `not_found` record sources each | worst (`_WORST * 40`): 3,738 bytes, `data` whole, 10/16 texts shown, 16 verdicts, `truncated` false. 91-character U+8A18 paths: 3,904 bytes, whole, 12/16. 91-character U+1F4A1 paths: 3,874 bytes, whole, 9/16. 91-character paths holding `token=""` four times: 3,949 bytes, whole, 13/16, 16 verdicts, `truncated` false. (Bytes: compact `json.dumps(..., ensure_ascii=False)` of the returned row, its envelope included; every row under the 4,096-byte cut section 20 cites) |
+
+**The files at the end** (`test_probe_s2b1_r4.py::test_hashes`, run after the last mutant batch): `retraction_rule.py` `aaa11569e709d342`, the test file `49afda53a3dc524a` (both equal to the committed files), `belief_conflicts_tool.py` `6eab64d3a0dd7636`, `runtime.py` `ee9e4c6d18730fff` (equal to the first call's values). The harness also asserted each file's bytes after every restore. The census sweep, which ran after the hash check, writes no source file.
+
+**Survivors: M39** (`retraction_rule.py`: keep only `target = Path(os.path.realpath(root / path))`, dropping the `try` and `except (OSError, RuntimeError, ValueError): return Reason.NOT_FOUND`). On this host the mutant is equivalent: `ntpath.realpath` does not raise for a NUL (the M39 probe above; section 20, 5a), and `Path.is_file()` is False for that path, so the source table's NUL row reads `not_found` with or without the guard. That row is the test file's one source aimed at the `except` (its only `\x00`, line 269); a link loop needs a symbolic link, which this host cannot create. On POSIX, `posixpath.realpath` raises `ValueError` for a NUL (section 20, 5a, executed on this host), `_record_reason` is called without a handler (`retraction_rule.py:274-275`), so the mutant would make `judge` raise and the source table fail: killed there by reasoning, not run (no POSIX host in this call). Classified with M10b: a host-dependent kill; no code or test was changed.
+
+**What could not be run and why.** Item 3 (the 40-file focused command): the orchestrator ran it on the combined head, so it was skipped as instructed. Item 8: the orchestrator's. M39 on a POSIX host: none available to this call. The symlink case: no symlink privilege on this host. The reasons of the census sweep's 12 skips: not printed (`-rfE`).
