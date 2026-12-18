@@ -6517,6 +6517,9 @@ async def finalize_startup(
                 observable_state_verifier=observable_verifier,
                 bridge_alerts=getattr(runtime, 'bridge_alerts', None),
                 ward_room_router=ward_room_router,
+                # AD-1426 S3 (#2074): the recorder ProbOSRuntime.start built, or None while belief_revision is off;
+                # read with a default, as for the proactive loop's set_belief_shadow above.
+                belief_shadow=getattr(runtime, "belief_shadow", None),
             )
 
         # Store verifier on runtime for behavioral metrics access
