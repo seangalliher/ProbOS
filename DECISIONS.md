@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1427 S2a -- an AD-554 divergence is held in both agents' working memory (2026-12-18, #2075)
+- **The rule.** For each divergent pair, each agent holds its own notebook entry against the other's, both sourced by their Ship's Records paths. Each call reports under the scan's full alert key; the holds receive the key only when it has at most 512 characters, an entry stores a received key when the hold adds, renews or changes it, and an unchanged hold keeps the entry's key. A callsign names the agent when exactly one live agent with a working memory has it. The holder judges no source and settles nothing. Conditions: the module docstring of `cognitive/divergence_conflicts.py`.
+- **Why.** Acceptance line 1 of #2075 through the real notebook path, and the per-scan report slice 3's alert hold reads, before the retraction rule exists. A scan can find fewer or other agents than the scan that added an entry, so slice 3 matches an alert by that scan's report, not by a stored key.
+- **Rejected.** Refreshing an entry's key on each unchanged hold (a change to slice 1 for a field that cannot name every scan an entry belongs to); the crew tool and the retraction rule in this slice (with them the slice is about 1,100 lines; they are slice 2b, with the settlement log); `CallsignRegistry` lookups (its lookup method's name holds a substring the build's text scan rejects; a scan of the registry's live agents by callsign stands in); values that carry the entry's content or time (every rewrite would read as changed).
+
 ### AD-1427 S1 -- a held belief conflict lives in working memory until it is settled (2026-12-18, #2075)
 - **The rule.** A conflict entry holds both claims, their sources as given and what would settle it; its id hashes the agent, the topic and the sorted source ids of both claims, and "unchanged" means the same id and the same two values. A held entry is exempt from the restore's stale prune; at the store's limit of 20 a new entry displaces the entry settled longest ago, or is refused. Conditions: the module docstring of `cognitive/open_conflicts.py`.
 - **Why.** The norm the crew formed on 2026-11-28 (hold both, ask for the source) becomes structure the agent sees each cycle, on any model.
