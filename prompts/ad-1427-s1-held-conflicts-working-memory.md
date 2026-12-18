@@ -2,8 +2,9 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18 (Revision 2: review round 1)
 
-**Status:** drafted; **oracle executed** (section 18): every block applied once, 53 new cases green, the focused command 594 passed, 31 of 31 mutants killed. What the oracle could not run is listed in section 18, "Not run here". Built from this contract; Revision 1 (section 18, end) refreshed the prose for the moved base, with no change to any code, test or tracker block. **Owning issue:** #2075 (AD-1427), a slice of epic #2073 (AD-1425). The PR refers to it with `Refs #2075`. **Dependencies:** none. BF-1043 slice 2 (#2072) is merged at the built base; S1 neither imports nor needs it. **Base:** base at drafting: `59093b6a7c6f1b1650fbcc3e12258cf6bde9d8a9`; built on origin/main `88e0deaaaf6ee1176e75f6edea07212108cd82c3`, whose changes to the files S1 touches are none: `agent_working_memory.py` is identical at both (the same blob, `2a9b1113`), and the two new files do not exist at either. **Size:** new module 426 lines, `agent_working_memory.py` +30, new test file 524 lines (16 functions, 53 cases). Above the 600-line guide: section 3, "Size".
+**Status:** drafted; **oracle executed** (section 18): every block applied once, 64 new cases green, the focused command 605 passed, 42 of 42 mutants killed (M1 to M31 at Revision 0; M12, M19, M22, M31 rerun and M32 to M42 new at Revision 2). What the oracle could not run is listed in section 18, "Not run here". Built from this contract; Revision 1 (section 18, end) refreshed the prose for the moved base, with no change to any code, test or tracker block. Revision 2 (section 18, end) repairs the five findings of review round 1 in Sections 1 and 3 and the counts in Section 4. **Owning issue:** #2075 (AD-1427), a slice of epic #2073 (AD-1425). The PR refers to it with `Refs #2075`. **Dependencies:** none. BF-1043 slice 2 (#2072) is merged at the built base; S1 neither imports nor needs it. **Base:** base at drafting: `59093b6a7c6f1b1650fbcc3e12258cf6bde9d8a9`; built on origin/main `88e0deaaaf6ee1176e75f6edea07212108cd82c3`, whose changes to the files S1 touches are none: `agent_working_memory.py` is identical at both (the same blob, `2a9b1113`), and the two new files do not exist at either. **Size:** new module 433 lines, `agent_working_memory.py` +30, new test file 536 lines (16 functions, 64 cases). Above the 600-line guide: section 3, "Size".
 
 ---
 
@@ -50,14 +51,14 @@ An agent has no structure in which to keep "I believe A (source a); B (source b)
 
 - **The store.** `cognitive/open_conflicts.py` holds the frozen dataclasses `ConflictClaim` and `OpenConflict`, the StrEnums `ConflictState`, `ClaimSide` and `HoldOutcome`, `HoldResult`, `conflict_id()`, and `HeldConflicts`, the store of one agent's working memory.
 - **Its conditions** (identity, unchanged, capacity, leaving, rendering) are stated once, in the module docstring of `open_conflicts.py`. Trackers and PR text point to it.
-- **Bounds** (the module constants): 20 stored entries; 3 rendered; a rendered line cut at 240 characters; topic 200 characters stored; a value 300; settles-by 200; a label 32; agent id 256; 16 distinct source ids per claim, each up to 256 characters; at most 64 items read from one iterable; a divergence key 512; a stored id 64.
+- **Bounds** (the module constants): 20 stored entries; 3 rendered; a rendered line cut at 240 characters; topic 200 characters stored; a value 300; settles-by 200; a label 32; agent id 256; 16 distinct source ids per claim, each up to 256 characters; at most 64 items accepted from one iterable (reading a 65th refuses it, so up to 65 reads); a divergence key 512; a stored id 64. The agent id, the topic, a value, settles-by and a label have their whitespace runs collapsed; a source id and a divergence key are stripped at their ends only.
 - **Rendering.** While `show_held_conflicts` is true, `render_context` adds one section at priority 1, after the active engagements: the header, up to 3 held entries (oldest first) and a "+N more held" line. Measured (P2): worst-case inputs give 195 tokens at 3 entries and 199 at 100. Typical inputs give 146 and 150. Each line's age is vessel-active time when the memory has the clock (BF-1018, `active_age`, `vessel_clock.py:335-345`).
 - **Persistence.** `to_dict` adds the key `held_conflicts` when the store has an entry, whatever the switch is. With none, the dict is the base's, byte for byte (C2, C3). `from_dict` restores through `HeldConflicts.from_records` with its own age function (`agent_working_memory.py:1019-1020`). A held record is kept at any age; a settled one ages out at the stale threshold in vessel-active time.
-- **Stored data.** No migration is needed: a blob written before this change has no key and restores as before (C2). A record this code would not write is skipped and counted in one warning: a missing field, an unknown state, a held record with a settled field, a non-finite timestamp, an id over 64 characters, a key that is not a list (C6, C7).
+- **Stored data.** No migration is needed: a blob written before this change has no key and restores as before (C2). The restore skips a record and counts it in one warning when (C6): a field `to_record` writes is missing from the record or from either claim; a claim's `source_ids` or the record's `settled_source_ids` is not a list; the state is unknown; a held record has a settled time, a kept side or a settled source id; a settled record lacks its settled time or kept side; a timestamp is not a finite number (an int too large for a float included); the id is not a str, is blank or is over 64 characters; or a field fails its constructor's check. Stored entries that are not a list restore nothing, with a warning (C7). A field the reader can normalise (a long topic, value or settles-by is cut; a label is lowered) is normalised, not skipped, and a key `to_record` does not write is ignored.
 - **An older build** reading a blob that holds the key ignores it, because its `from_dict` reads only the keys it knows (`:1035-1085`). The held entries are then lost at that boot. This is accepted, not mitigated: rolling back loses the entries.
 - **Switch off (the default).** Stored entries are kept and frozen. They are not rendered. With the switch off, `render_context`, `render_buffers`, `to_dict` (while no entry is held), `from_dict` (for an old blob) and the prune give the base's output (C2, C3; P1 measured the base).
 - **Not salience or metabolism entries.** `iter_salience_entries` (`:376-395`) and `get_buffers` (`:623-631`) do not include held entries, so AD-668 and AD-670 neither score nor forget them (C4).
-- **Size.** 980 lines in all. 524 of them are the test file, a third of which is base literals and planted records. The contract gives every line as full text or SEARCH/REPLACE, so the build is one milestone. Where to cut if it must be smaller: move the restore-validation cases (C6, C7; about 70 lines) to S4, which owns the crash-safe freeze. Not recommended: S1 is the first writer of the key, and a reader that trusts it is the persisted-data risk of rule j.
+- **Size.** 999 lines in all. 536 of them are the test file, a third of which is base literals and planted records. The contract gives every line as full text or SEARCH/REPLACE, so the build is one milestone. Where to cut if it must be smaller: move the restore-validation cases (C6, C7; about 80 lines) to S4, which owns the crash-safe freeze. Not recommended: S1 is the first writer of the key, and a reader that trusts it is the persisted-data risk of rule j.
 
 **Rejected:**
 - A config field in S1 (R1).
@@ -96,7 +97,7 @@ Commit, tracker and PR text must not contain the substrings fix, clos or resolv 
 
 ## 6. Implementation
 
-### Section 1: the store (`src/probos/cognitive/open_conflicts.py`, new file, full text, 426 lines)
+### Section 1: the store (`src/probos/cognitive/open_conflicts.py`, new file, full text, 433 lines)
 
 ```python
 """AD-1427 S1 (#2075): held belief conflicts, kept in an agent's working memory.
@@ -112,8 +113,9 @@ while the memory's ``show_held_conflicts`` attribute is true; it is false unless
 The conditions, stated here once:
 
 - **Identity.** ``conflict_id`` is the first 12 hex digits of the SHA-256 of the JSON list
-  ``[agent id, topic casefolded, sorted distinct source ids of both claims]``, each text with its
-  whitespace runs collapsed to one space. Swapping the ids between the two claims gives the same id.
+  ``[agent id, topic casefolded, sorted distinct source ids of both claims]``. The agent id and
+  the topic have their whitespace runs collapsed to one space; a source id is stripped at its
+  ends only. Swapping the ids between the two claims gives the same id.
 - **Unchanged.** ``hold`` of an id that is held with the same two claim values returns
   ``HoldOutcome.UNCHANGED`` and changes nothing.
 - **Capacity.** The store keeps at most ``max_entries`` entries (default ``MAX_ENTRIES``). At that
@@ -157,8 +159,7 @@ MAX_SOURCE_IDS = 16
 MAX_SOURCE_ID_CHARS = 256
 MAX_DIVERGENCE_KEY_CHARS = 512
 MAX_CONFLICT_ID_CHARS = 64
-_MAX_RAW_SOURCE_IDS = 64  # items read from one iterable before it is refused: a generator need not end
-_CHARS_PER_TOKEN = 4  # agent_working_memory.CHARS_PER_TOKEN; a test pins the two equal
+_MAX_RAW_SOURCE_IDS = 64  # items accepted from one iterable; reading one more refuses it: a generator need not end
 _RENDER_TOPIC = 32
 _RENDER_VALUE = 32
 _RENDER_LABEL = 12
@@ -276,9 +277,13 @@ class ConflictClaim:
 
     @classmethod
     def from_record(cls, raw: object) -> ConflictClaim:
+        """A claim from its stored form. KeyError for a missing field; ValueError for a non-mapping, a
+        ``source_ids`` that is not a list, or a value the constructor refuses."""
         if not isinstance(raw, dict):
             raise ValueError("a claim record must be a mapping")
-        return cls(raw["value"], raw.get("source_label", "unknown"), raw.get("source_ids", ()))
+        if not isinstance(raw["source_ids"], list):
+            raise ValueError("a claim record's source_ids must be a list")
+        return cls(raw["value"], raw["source_label"], raw["source_ids"])
 
 
 @dataclass(frozen=True)
@@ -322,7 +327,7 @@ class HoldResult:
 
 
 def _entry_from_record(raw: object) -> OpenConflict | None:
-    """A stored record as an entry, or None when a field is missing or not in its stored form."""
+    """A stored record as an entry, or None when a field is missing or fails a check below."""
     if not isinstance(raw, dict):
         return None
     try:
@@ -330,9 +335,12 @@ def _entry_from_record(raw: object) -> OpenConflict | None:
         if not isinstance(cid, str) or not cid.strip() or len(cid) > MAX_CONFLICT_ID_CHARS:
             return None
         state = ConflictState(raw["state"])
-        settled_at = None if raw.get("settled_at") is None else _timestamp(raw["settled_at"])
-        kept = None if raw.get("kept") is None else ClaimSide(raw["kept"])
-        if state is ConflictState.HELD and (settled_at is not None or kept is not None):
+        settled_at = None if raw["settled_at"] is None else _timestamp(raw["settled_at"])
+        kept = None if raw["kept"] is None else ClaimSide(raw["kept"])
+        settled_ids = raw["settled_source_ids"]
+        if not isinstance(settled_ids, list):
+            return None
+        if state is ConflictState.HELD and (settled_at is not None or kept is not None or settled_ids):
             return None
         if state is ConflictState.SETTLED and (settled_at is None or kept is None):
             return None
@@ -341,15 +349,15 @@ def _entry_from_record(raw: object) -> OpenConflict | None:
             topic=_text(raw["topic"], "topic", limit=MAX_TOPIC_CHARS, required=True),
             own=ConflictClaim.from_record(raw["own"]),
             other=ConflictClaim.from_record(raw["other"]),
-            settles_by=_text(raw.get("settles_by", ""), "settles_by", limit=MAX_SETTLES_BY_CHARS, required=False),
+            settles_by=_text(raw["settles_by"], "settles_by", limit=MAX_SETTLES_BY_CHARS, required=False),
             opened_at=_timestamp(raw["opened_at"]),
-            divergence_key=_optional_key(raw.get("divergence_key")),
+            divergence_key=_optional_key(raw["divergence_key"]),
             state=state,
             settled_at=settled_at,
             kept=kept,
-            settled_source_ids=_source_ids(raw.get("settled_source_ids", ()), "settled_source_ids"),
+            settled_source_ids=_source_ids(settled_ids, "settled_source_ids"),
         )
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):  # OverflowError: an int timestamp too large for a float
         return None
 
 
@@ -677,7 +685,7 @@ REPLACE:
         wm._recent_events.append(WorkingMemoryEntry(
 ```
 
-### Section 3: the tests (`tests/test_ad1427_s1_held_conflicts.py`, new file, full text, 524 lines)
+### Section 3: the tests (`tests/test_ad1427_s1_held_conflicts.py`, new file, full text, 536 lines)
 
 The literals `BASE_RENDER`, `BASE_DICT_JSON`, `BASE_KEYS`, `BASE_FRESH_JSON` and the id `38657ca4a176` were measured at the base by probe P1 (section 18). They pin rule k.
 
@@ -982,20 +990,33 @@ async def test_the_restore_keeps_held_entries_at_any_age_and_ages_settled_ones_i
     _broken(state="pending"),
     _broken(state=["held"]),
     _broken(own=_DROP),
-    _broken(own={"value": ""}),
+    _broken(own={"value": "", "source_label": "direct", "source_ids": []}),
+    _broken(own={"value": "14 days", "source_ids": ["ep-1"]}),
+    _broken(own={"value": "14 days", "source_label": "direct"}),
+    _broken(own={"value": "14 days", "source_label": "direct", "source_ids": {"ep-1": 1}}),
     _broken(topic=None),
+    _broken(settles_by=_DROP),
+    _broken(divergence_key=_DROP),
     _broken(opened_at="yesterday"),
     _broken(opened_at=True),
     _broken(opened_at=float("nan")),
+    _broken(opened_at=10**400),
     _broken(conflict_id=""),
     _broken(conflict_id=7),
     _broken(conflict_id="x" * 65),
     _broken(kept="other"),
+    _broken(kept=_DROP),
+    _broken(settled_at=_DROP),
+    _broken(settled_source_ids=_DROP),
+    _broken(settled_source_ids=["ep-9"]),
     _broken(state="settled"),
     _broken(state="settled", settled_at=B0, kept="neither"),
+    _broken(state="settled", settled_at=B0, kept="other", settled_source_ids={"ep-9": 1}),
 ], ids=[
-    "not-a-mapping", "unknown-state", "unhashable-state", "no-own", "empty-value", "topic-none", "opened-text",
-    "opened-bool", "opened-nan", "id-empty", "id-int", "id-long", "held-with-kept", "settled-bare", "kept-unknown",
+    "not-a-mapping", "unknown-state", "unhashable-state", "no-own", "empty-value", "claim-no-label", "claim-no-ids",
+    "claim-ids-mapping", "topic-none", "no-settles-by", "no-divergence-key", "opened-text", "opened-bool", "opened-nan",
+    "opened-huge-int", "id-empty", "id-int", "id-long", "held-with-kept", "no-kept", "no-settled-at", "no-settled-ids",
+    "held-with-settled-ids", "settled-bare", "kept-unknown", "settled-ids-mapping",
 ])
 def test_the_restore_skips_a_record_it_cannot_read_whole_and_keeps_the_rest(raw: Any, caplog: Any) -> None:
     good = _record("good", "held", opened_at=B0 - 40 * DAY)
@@ -1182,7 +1203,6 @@ def test_render_cost_at_zero_three_and_a_hundred_held_entries_stays_within_two_h
         assert result.outcome is HoldOutcome.ADDED
     text = store.render(clock=None, now=B0 + 3650 * DAY, format_age=AgentWorkingMemory._format_age)
     assert len(calls) == lines  # one line formatted per shown entry
-    assert oc._CHARS_PER_TOKEN == CHARS_PER_TOKEN
     if count == 0:
         assert text == ""
         return
@@ -1208,7 +1228,7 @@ def test_a_restored_long_id_is_cut_with_its_line() -> None:
     assert len(text) // CHARS_PER_TOKEN <= 200
 ```
 
-Test map: C1 acceptance; C2 switch off and old blob; C3 fresh memory; C4 salience and metabolism; C5a store round trip; C5b vessel-active prune; C6 unreadable records (15); C7 non-list, repeated id, limit; C8 hold inputs (11); C9 claim inputs (11); C10 normalisation; C11 identity; C12 outcomes; C13 limit; C14 settle; C15 render cost (3); C16 long restored id.
+Test map: C1 acceptance; C2 switch off and old blob; C3 fresh memory; C4 salience and metabolism; C5a store round trip; C5b vessel-active prune; C6 unreadable records (26); C7 non-list, repeated id, limit; C8 hold inputs (11); C9 claim inputs (11); C10 normalisation; C11 identity; C12 outcomes; C13 limit; C14 settle; C15 render cost (3); C16 long restored id.
 
 ### Section 4: trackers (P-T1, P-T2)
 
@@ -1227,7 +1247,7 @@ REPLACE (substitute `YYYY-MM-DD`):
 **AD-1427 S1 (YYYY-MM-DD), #2075 -- an agent's working memory can hold a belief conflict, both claims with their sources, until it is settled.**
 - **Change.** New module `cognitive/open_conflicts.py`: `HeldConflicts` stores an agent's held conflicts (`hold`, `settle`, `held`, `get`), each with two claims, their `MemorySource` labels as given, their source ids and what would settle it; it judges no source. `AgentWorkingMemory` gains `held_conflicts` and the switch `show_held_conflicts` (false by default): while it is true, `render_context` shows up to 3 held entries, measured at most 199 tokens. The freeze adds the key `held_conflicts` when an entry exists; the stasis restore keeps a held entry at any age and drops a settled one at the stale threshold, in vessel-active time. Conditions: the module docstring of `cognitive/open_conflicts.py`. Contract `prompts/ad-1427-s1-held-conflicts-working-memory.md`.
 - **The Captain sees.** Nothing: no code in the vessel creates an entry or sets the switch in this slice. The crew tool, the runtime opener and the config flag that sets the switch are slice 2 of #2075.
-- Tests `tests/test_ad1427_s1_held_conflicts.py` (16 functions, 53 cases, new).
+- Tests `tests/test_ad1427_s1_held_conflicts.py` (16 functions, 64 cases, new).
 
 ```
 
@@ -1252,7 +1272,7 @@ REPLACE (substitute `YYYY-MM-DD`; the heading line keeps the base's em dash):
 
 ## 7. Checks and mutation table
 
-**Focused command** (after applying, and on the frozen candidate as the consolidated focused check; measured 36.20 s in the oracle, 594 passed):
+**Focused command** (after applying, and on the frozen candidate as the consolidated focused check; measured 40.20 s in the Revision 2 oracle, 605 passed; 36.20 s and 594 at Revision 0):
 
 ```
 d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s1_held_conflicts.py tests/test_agent_working_memory.py tests/test_ad1375_s1a_conclusions_and_census.py tests/test_ad1375_s1c_metabolism.py tests/test_bf1018_vessel_clock.py tests/test_ad669_conclusion_sharing.py tests/test_ad579a_pinned_knowledge.py tests/test_ad671_dream_wm_integration.py tests/test_bf127_crew_only_wm_persistence.py tests/test_bf125_working_memory_desync.py tests/test_working_memory_store.py tests/test_ad1270_working_memory_cognition.py tests/test_ad670_memory_metabolism.py tests/test_ad668_salience_filter.py tests/test_ad1030_salience.py tests/test_ad728c_render_self_check.py tests/test_bf239_ward_room_engagement_tracking.py tests/test_ad645_phase3_metacognitive.py tests/test_ad606_think_in_memory.py tests/test_ad588_telemetry_introspection.py tests/test_ad589_introspective_faithfulness.py tests/test_ad575_self_awareness.py tests/test_ad568d_cognitive_proprioception.py tests/test_ad492_cognitive_correlation_ids.py tests/test_layer_boundaries.py tests/test_ad1184_ad_ledger.py -q -n 0 -p no:randomly
@@ -1277,15 +1297,15 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s1_held_conflicts.py tests/
 | config facade | unchanged: no config model or field |
 | AD ledger | green after `gen_ad_ledger.py` (Section 4 adds two entries) |
 | seam contracts | unchanged: nothing under `docs/development/seams` names `working_memory`, `AgentWorkingMemory`, `from_dict` or `render_context` (section 16, A7) |
-| architecture fitness | no new row. `HeldConflicts` has 9 methods and the module 426 lines, under the triggers (`check_architecture_principles.py:187-188`). `AgentWorkingMemory`'s existing row records the triggers `lines` and `methods`, not magnitudes (`architecture-baseline.yaml:356-360`). No `connect`, no `create_task` |
+| architecture fitness | no new row. `HeldConflicts` has 9 methods and the module 433 lines, under the triggers (`check_architecture_principles.py:187-188`). `AgentWorkingMemory`'s existing row records the triggers `lines` and `methods`, not magnitudes (`architecture-baseline.yaml:356-360`). No `connect`, no `create_task` |
 | store registry | unchanged: no new store. The key goes into the existing `working_memory` JSON blob (`working_memory_store.py:87`, `:120`), and `storage_declarations.py` does not name `working_memory` (A8) |
 | compile | green |
 
-**Collected cases:** new file 53 (16 functions; C6 has 15 cases, C8 11, C9 11, C15 3). Every other file unchanged.
+**Collected cases:** new file 64 (16 functions; C6 has 26 cases, C8 11, C9 11, C15 3). Every other file unchanged.
 
 **B1, red on base** (the new test file applied to the base source): collection fails. Executed (section 18): `ImportError: cannot import name 'open_conflicts' from 'probos.cognitive'`, 1 error at collection.
 
-**Mutation table: the campaign of record** (section 18 ran all 31 rows on the oracle tree at base `59093b6a` plus sections 6.1 to 6.3). Each mutant replaces the anchor text in place and is restored before the next. K1: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s1_held_conflicts.py -q -n 0 -p no:randomly --tb=no -rf`. The unmutated baseline is 53 passed. A Builder whose two source files equal sections 6.1 and 6.2 does not repeat the campaign. If either differs, rerun the rows naming that file. The file hashes could not be computed in the oracle (section 18), so the comparison is text equality with the fenced blocks.
+**Mutation table: the campaign of record** (section 18 ran all 31 rows on the oracle tree at base `59093b6a` plus sections 6.1 to 6.3 at Revision 0, then at Revision 2 reran M12, M19, M22 and M31 and ran M32 to M42 on the revised blocks). Each mutant replaces the anchor text in place and is restored before the next. K1: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s1_held_conflicts.py -q -n 0 -p no:randomly --tb=no -rf`. The unmutated baseline is 64 passed. A Builder whose two source files equal sections 6.1 and 6.2 does not repeat the campaign. If either differs, rerun the rows naming that file. The file hashes could not be computed in the oracle (section 18), so the comparison is text equality with the fenced blocks.
 
 | # | File | Anchor (unique) | Mutant | Property | Killed by (measured) |
 |---|---|---|---|---|---|
@@ -1300,17 +1320,17 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s1_held_conflicts.py tests/
 | M9 | open_conflicts.py | `(entry for entry in self._entries.values() if entry.state is ConflictState.HELD),` | no filter | `held()` leaves out settled entries | C5a, C5b, C14 |
 | M10 | open_conflicts.py | `if entry is None or entry.state is not ConflictState.HELD:` | `if entry is None:` | a settled entry is not settled again | C14 |
 | M11 | open_conflicts.py | `if entry.state is ConflictState.SETTLED and entry.settled_at is not None and age(entry.settled_at) >= settled_max_age_seconds:` | `if False:` | a settled entry ages out | C5a, C5b |
-| M12 | open_conflicts.py | same line | `if age(entry.settled_at or entry.opened_at) >= settled_max_age_seconds:` | **a held entry is exempt from the prune** | C5a, C5b, C6 (15) |
+| M12 | open_conflicts.py | same line | `if age(entry.settled_at or entry.opened_at) >= settled_max_age_seconds:` | **a held entry is exempt from the prune** | C5a, C5b, C6 (all 26; rerun at Revision 2) |
 | M13 | agent_working_memory.py | `if len(self._held_conflicts):` | `if True:` | **rule k: no key without an entry** | C2, C3 |
 | M14 | agent_working_memory.py | `state["held_conflicts"] = self._held_conflicts.to_records()` | `pass` | the freeze writes the entries | C2, C5a |
 | M15 | agent_working_memory.py | `data.get("held_conflicts", []),` | `[],` | the restore reads the entries | C5a, C5b |
 | M16 | agent_working_memory.py | `age=_age,` | `age=lambda timestamp: now - timestamp,` | **vessel-active age (BF-1018)** | C5b |
 | M17 | agent_working_memory.py | `if self.show_held_conflicts:` | `if True:` | **rule k: off renders the base text** | C2 |
 | M18 | agent_working_memory.py | `sections.append((1, conflict_text))` | `pass` | on, the entry is rendered | C1, C2 |
-| M19 | open_conflicts.py | `if state is ConflictState.HELD and (settled_at is not None or kept is not None):` | `if False:` | a held record with a settled field is skipped | C6[held-with-kept] |
+| M19 | open_conflicts.py | `if state is ConflictState.HELD and (settled_at is not None or kept is not None or settled_ids):` | `if False:` | a held record with a settled field is skipped | C6[held-with-kept], C6[held-with-settled-ids] (rerun at Revision 2) |
 | M20 | open_conflicts.py | `if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):` | no `bool` test | a bool is no timestamp | C6[opened-bool] |
 | M21 | open_conflicts.py | `if isinstance(value, str) or not isinstance(value, Iterable):` | no `str` test | a bare str is no id list | C9[kwargs5], C14 |
-| M22 | open_conflicts.py | `if index >= _MAX_RAW_SOURCE_IDS:` | `if False:` | the raw-item bound | C9[kwargs10] |
+| M22 | open_conflicts.py | `if index >= _MAX_RAW_SOURCE_IDS:` | `if False:` | the raw-item bound | C9[kwargs10] (rerun at Revision 2) |
 | M23 | open_conflicts.py | `return text or "unknown"` | `return text` | an empty label reads unknown | C10 |
 | M24 | open_conflicts.py | `if entry.conflict_id in store._entries:` | `if False:` | a repeated id keeps the first | C7 |
 | M25 | open_conflicts.py | `if len(store._entries) >= max_entries:` | `if False:` | the restore's limit | C7 |
@@ -1319,7 +1339,18 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s1_held_conflicts.py tests/
 | M28 | open_conflicts.py | `settles_by=settles or existing.settles_by,` | `settles_by=settles,` | an update keeps the stored settles-by | C12 |
 | M29 | open_conflicts.py | `_render_line(entry, max(0.0, active_age(...)), format_age)` | no `max(0.0, ...)` | no negative age | C1 |
 | M30 | agent_working_memory.py | `self.show_held_conflicts = show_held_conflicts` | `= True` | **off by default** | C2, C3 |
-| M31 | open_conflicts.py | `if state is ConflictState.SETTLED and (settled_at is None or kept is None):` | `if False:` | a settled record needs both fields | C6[settled-bare] |
+| M31 | open_conflicts.py | `if state is ConflictState.SETTLED and (settled_at is None or kept is None):` | `if False:` | a settled record needs both fields | C6[settled-bare] (rerun at Revision 2) |
+| M32 | open_conflicts.py | `except (KeyError, TypeError, ValueError, OverflowError):` | no `OverflowError` | **an oversized int timestamp skips one record; the restore goes on** (finding 1) | C6[opened-huge-int] |
+| M33 | open_conflicts.py | `return cls(raw["value"], raw["source_label"], raw["source_ids"])` | `raw.get("source_label", "unknown")` | a claim without its label is skipped (finding 2) | C6[claim-no-label] |
+| M34 | open_conflicts.py | `if not isinstance(raw["source_ids"], list):` | `if False:` | a claim's source ids must be a list (finding 2) | C6[claim-ids-mapping] |
+| M35 | open_conflicts.py | the M34 line and the M33 line | `raw.get("source_ids", [])` at both reads | a claim without its source ids is skipped (finding 2) | C6[claim-no-ids] |
+| M36 | open_conflicts.py | the M19 line | without `or settled_ids` | a held record with settled source ids is skipped (finding 2) | C6[held-with-settled-ids] |
+| M37 | open_conflicts.py | `if not isinstance(settled_ids, list):` | `if False:` | settled source ids must be a list (finding 2) | C6[settled-ids-mapping] |
+| M38 | open_conflicts.py | `settles_by=_text(raw["settles_by"],` | `raw.get("settles_by", "")` | a record without settles-by is skipped (finding 2) | C6[no-settles-by] |
+| M39 | open_conflicts.py | `divergence_key=_optional_key(raw["divergence_key"]),` | `raw.get("divergence_key")` | a record without its divergence key is skipped (finding 2) | C6[no-divergence-key] |
+| M40 | open_conflicts.py | `settled_at = None if raw["settled_at"] is None` | `raw.get("settled_at")` (first read) | a record without settled_at is skipped (finding 2) | C6[no-settled-at] |
+| M41 | open_conflicts.py | `kept = None if raw["kept"] is None` | `raw.get("kept")` (first read) | a record without kept is skipped (finding 2) | C6[no-kept] |
+| M42 | open_conflicts.py | `settled_ids = raw["settled_source_ids"]` | `raw.get("settled_source_ids", [])` | a record without settled source ids is skipped (finding 2) | C6[no-settled-ids] |
 
 Not in the table, with the reason:
 - the `isinstance(own, ConflictClaim)` guard: C8's `own`-dict case covers it, and without the guard the mutant raises `AttributeError`, not `ValueError`, so C8 would still fail;
@@ -1331,7 +1362,7 @@ Not in the table, with the reason:
 ## 8. Phases (the orchestrator; checkpoint after each)
 
 1. **Preconditions.** `git rev-parse HEAD`; `git diff --stat HEAD` shows only this contract and any batch-mate's files. A Glob for `src/probos/cognitive/open_conflicts.py` and `tests/test_ad1427*` returns nothing. A Grep for `held_conflicts|HeldConflicts|OpenConflict|open_conflict` in `src`, `tests`, `config` and `docs/development` returns nothing (A1).
-2. **Apply** Sections 1 to 3. Checkpoint: `pytest --collect-only -q tests/test_ad1427_s1_held_conflicts.py` lists 53.
+2. **Apply** Sections 1 to 3. Checkpoint: `pytest --collect-only -q tests/test_ad1427_s1_held_conflicts.py` lists 64.
 3. **Focused command and preflight** (section 7).
 4. **Mutation campaign** only for a source file that differs from its block (section 7).
 5. **Trackers.** Substitute `YYYY-MM-DD` in P-T1 and P-T2. Run `gen_ad_ledger.py`, then `--check`, then `git diff --check`.
@@ -1353,6 +1384,7 @@ Brief the Diff Reviewer with properties to verify:
 - With `show_held_conflicts` false (the constructor default, and the value `from_dict` builds), `render_context` adds no section. `to_dict` returns the base's keys and values while the store is empty. `from_dict` of a blob without the key gives the base's memory plus an empty store.
 - `to_dict` writes `held_conflicts` whenever the store has an entry, whatever the switch is.
 - `from_records` keeps a held record whatever its age, uses the `age` callable it is given for a settled record, and is passed the restore's `_age` (vessel-active with a clock).
+- `_entry_from_record` reads every field `to_record` writes by key (none by `.get`), skips a record whose claim or settled source ids are not lists or whose held state carries a settlement field, and returns None for an int timestamp too large for a float (`OverflowError` is in its except tuple), so C6 restores the valid record after it.
 - Every input refusal raises `ValueError` before the store changes: `hold`, `settle`, `ConflictClaim`.
 - `HeldConflicts` removes a held entry only by `settle` (state change) and at `from_records` (unreadable, repeated or over-limit records). At the limit, `hold` removes a settled entry or returns `FULL`.
 - The id is `sha256(json.dumps([agent, topic.casefold(), sorted(distinct ids of both claims)], separators=(",", ":")))[:12]` over the normalised texts. C1 and C11 pin `38657ca4a176`.
@@ -1362,7 +1394,7 @@ Brief the Diff Reviewer with properties to verify:
 
 ## 11. PR body
 
-> AD-1427 S1 (`Refs #2075`). An agent's working memory can now hold a belief conflict: both claims, each with its `MemorySource` label as given and its source ids, and what would settle it. It is kept until it is settled. New module `cognitive/open_conflicts.py` (`HeldConflicts`: `hold`, `settle`, `held`, `get`, and `conflict_id`). `AgentWorkingMemory` gains `held_conflicts` and the switch `show_held_conflicts`, false by default; while it is true, `render_context` shows up to 3 held entries, measured at most 199 tokens. The freeze adds `held_conflicts` when an entry exists. The stasis restore keeps a held entry at any age and drops a settled one at the stale threshold, in vessel-active time. A record it cannot read is skipped and counted in one warning. The conditions are in the module docstring. With the switch false, an old blob restores, renders and freezes byte for byte as at the base; the test pins the base's output as literals. This slice judges no source and creates no entry in the vessel: the crew tool, the runtime opener, the retraction rule and the config flag are slice 2. Tests: `tests/test_ad1427_s1_held_conflicts.py` (16 functions, 53 cases). Review: <rounds and outcome>. Gate: `<batch label>`, <full | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/<batch label>.receipt.json`. **The Captain sees nothing after the merge; nothing sets the switch until slice 2.**
+> AD-1427 S1 (`Refs #2075`). An agent's working memory can now hold a belief conflict: both claims, each with its `MemorySource` label as given and its source ids, and what would settle it. It is kept until it is settled. New module `cognitive/open_conflicts.py` (`HeldConflicts`: `hold`, `settle`, `held`, `get`, and `conflict_id`). `AgentWorkingMemory` gains `held_conflicts` and the switch `show_held_conflicts`, false by default; while it is true, `render_context` shows up to 3 held entries, measured at most 199 tokens. The freeze adds `held_conflicts` when an entry exists. The stasis restore keeps a held entry at any age and drops a settled one at the stale threshold, in vessel-active time. A record it cannot read is skipped and counted in one warning. The conditions are in the module docstring. With the switch false, an old blob restores, renders and freezes byte for byte as at the base; the test pins the base's output as literals. This slice judges no source and creates no entry in the vessel: the crew tool, the runtime opener, the retraction rule and the config flag are slice 2. Tests: `tests/test_ad1427_s1_held_conflicts.py` (16 functions, 64 cases). Review: <rounds and outcome>. Gate: `<batch label>`, <full | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/<batch label>.receipt.json`. **The Captain sees nothing after the merge; nothing sets the switch until slice 2.**
 
 ## 12. What this does not change
 
@@ -1382,17 +1414,19 @@ Brief the Diff Reviewer with properties to verify:
 
 ## 14. Acceptance criteria
 
-- The 53 new cases pass and every focused file stays green.
+- The 64 new cases pass and every focused file stays green.
 - **#2075 acceptance line 1:** an agent shown a contradicting figure with a source holds both, and the entry is in its next render through `CognitiveAgent._sensorium_working_memory` (C1; M18 killed).
 - **Rule k:** with the switch false, the old blob's render and freeze equal the base's literals, and a fresh memory's freeze equals the base's (C2, C3; M13, M17, M30 killed).
-- **Rule j:** a held entry survives the real store and the restore at any age; a settled one ages out in vessel-active time; an unreadable record is skipped and counted (C5a, C5b, C6, C7; M11, M12, M15, M16 killed).
+- **Rule j:** a held entry survives the real store and the restore at any age; a settled one ages out in vessel-active time; an unreadable record is skipped and counted, and the valid record after it is restored (C5a, C5b, C6, C7; M11, M12, M15, M16, M19, M31 to M42 killed).
 - **Rule g:** the render is at most 200 tokens at 0, 3 and 100 held entries with worst-case fields (C15, C16; M6 to M8 killed).
 - The preflight is green with no config, facade or profile change.
-- M1 to M31 KILLED.
+- M1 to M42 KILLED.
 - No file outside section 4 changed.
 - Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## 15. Verified Against Codebase (2026-12-18, origin/main `59093b6a`)
+
+Revision 2 changes only S1's own new files (Sections 1 and 3) and the counts in Section 4; no base line cited below moved. The consumer it protects: the AD-573 restore loop calls `from_dict` for each agent inside one catch (Grep of `finalize.py` in this worktree: `6811: try:`, `6817: for agent in runtime.registry.all():`, `6826: restored_wm = AgentWorkingMemory.from_dict(`, `6844: except Exception:`), so a reader exception would end the loop; M32 pins that an oversized int no longer raises.
 
 Re-checked 2026-12-18 at the built base `88e0deaaa` (Revision 1): `git diff --stat 59093b6a 88e0deaaa` lists 13 files, none of them `agent_working_memory.py`, `open_conflicts.py` or the S1 test file; `git ls-tree` gives the same blob `2a9b1113` for `agent_working_memory.py` at both; the `MemorySource` lines below; both tracker anchors (`# ProbOS Progress` + blank line, line 1 of `PROGRESS.md`; the Era V heading + blank line, line 11 of `DECISIONS.md`) still present. The other files cited in this section (`shutdown.py`, `finalize.py`, `cognitive_agent.py`, `dream_wm_bridge.py`, `routers/agents.py`, `working_memory_store.py`, config, `vessel_clock.py`) are not in that diff, so their line numbers hold.
 
@@ -1563,3 +1597,24 @@ No correction was needed after the oracle run.
 - section 18, "Not verified", the BF-1043 prompt bullet: "is not in this tree" becomes "was not, at drafting";
 - section 18, the batch-order paragraph: BF-1043 slice 2 merged first, so it is an order, not a batch.
 Revision call 2 changed two more items: the P-T2 REPLACE block's "Rejected" clause now reads "validating labels against `MemorySource` (the label stays a free string, so the store does not depend on the enum)" instead of "before BF-1043 slice 2 adds its unknown member", and section 18's measured fence spans are now 101-528 and 684-1209 (grep of the fence lines), replacing 101-526 and 684-1207.
+
+**Revision 2 oracle (executed 2026-12-18, same tree and flags, one process at a time).** The Revision 0 results above hold for the blocks they ran. Their counts (53 cases, 594 passed, 426 and 524 lines, 31 mutants) are superseded by these:
+- **Red before the repair.** Section 6.3's revised block applied over the round-1 module: 11 failed, 53 passed. The 11 are exactly the new C6 cases. `opened-huge-int` failed with `OverflowError: int too large to convert to float` raised at `open_conflicts.py:144`; nine restored the bad record as held (`['good', 'bad'] == ['good']`); and `settled-ids-mapping` restored it as settled and failed on the missing warning.
+- **Application.** Both revised blocks were applied to the oracle with exact-match edits. The oracle files have 433 and 536 lines (Grep line counts), equal to the code lines between the fences (contract lines 103-535 and 693-1228, as of this revision). A case-insensitive Grep for `fix|clos|resolv` in both files found none. A Grep for `_CHARS_PER_TOKEN` finds nothing in either file.
+- **New tests.** 64 passed in 1.14 s.
+- **Focused command** (the same 25 files; the ledger test still not run): 605 passed, 3 warnings (the same three, from `test_bf1018_vessel_clock.py`), in 40.20 s. The process exited after its summary.
+- **Mutants.** Rerun: M12 was killed by C5a, C5b and all 26 C6 cases (28 failed); M19 by C6[held-with-kept] and C6[held-with-settled-ids]; M22 by C9[kwargs10]; and M31 by C6[settled-bare]. New: M32 to M42 were each killed by exactly the one C6 case section 7 names (1 failed, 63 passed each). After the last restore, a Grep for `if False`, `.get("<record or claim field>"` and `settled_at or entry.opened_at` in the module found none.
+- **Not run here** (unchanged): the preflight, `gen_ad_ledger.py`, `test_ad1184_ad_ledger.py`, the sha256 of the files, and the broad gate. The other Revision 0 mutants (M1 to M11, M13 to M18, M20, M21, M23 to M30) were not rerun. Their anchor lines are unchanged. The test changes are C6's new and amended cases and C15's deleted equality assertion, which compared two constants and read no line those mutants change.
+
+**Revision 2: review round 1 (2026-12-18).** Five findings were raised by `gpt-6.1-sol` and confirmed by the orchestrator's probe. Findings 1 and 2 are repaired now; this was decided by the Architect. Finding 1 lets one record end every later agent's restore. Finding 2 broke a promise in section 3. Both are small reader changes inside a delta already open for findings 3 to 5.
+1. **F1 (P2, oversized int timestamp).** Section 6.1, `_entry_from_record`'s handler: `except (KeyError, TypeError, ValueError)` becomes `except (KeyError, TypeError, ValueError, OverflowError)`, with a comment. Test: C6[opened-huge-int]. Mutant: M32.
+2. **F2 (P2, stored form not checked).**
+   - `ConflictClaim.from_record` reads `source_label` and `source_ids` by key instead of `.get` with defaults, refuses a `source_ids` that is not a list, and gains a docstring.
+   - `_entry_from_record` reads `settled_at`, `kept`, `settles_by`, `divergence_key` and `settled_source_ids` by key. It skips a non-list `settled_source_ids` and a held record with settled source ids, and its docstring says "fails a check below" instead of "not in its stored form".
+   - Tests: ten new C6 cases. `empty-value` now carries a full claim, so it still exercises the empty value rather than a missing key. Mutants: M33 to M42.
+   - Section 3, "Stored data": the sentence "A record this code would not write is skipped" was wider than the code. It now lists the checks, says a normalisable field is normalised, and says an extra key is ignored. Sections 10 and 14 gain the reader property.
+3. **F3 (P3, docstring wider than the code).** The module docstring's "Identity" now says the agent id and topic are collapsed and a source id is stripped only. Section 3's bounds bullet gains which texts are collapsed and which are stripped. No code change.
+4. **F4 (P3, 64 versus 65 reads).** The comment on `_MAX_RAW_SOURCE_IDS` now reads "items accepted from one iterable; reading one more refuses it". Section 3 now says "64 items accepted ... (reading a 65th refuses it, so up to 65 reads)". The refusal itself is unchanged.
+5. **F5 (P3, size).** The `_CHARS_PER_TOKEN = 4` line is deleted from section 6.1, and C15's `assert oc._CHARS_PER_TOKEN == CHARS_PER_TOKEN` from section 6.3. The rendered-length checks with the consumer's `CHARS_PER_TOKEN` stay.
+
+Counts changed: the module goes from 426 to 433 lines and the tests from 524 to 536. Cases go from 53 to 64 (16 functions; C6 from 15 to 26), and mutants from 31 to 42. These counts appear in the header, sections 3, 6, 7, 8, 11 and 14, and P-T1's test line. Section 2's blocks and P-T2 are unchanged. Persisted-form validation beyond these checks (for example exact-key or extra-key refusal) stays with S4.
