@@ -87,13 +87,22 @@ const submitTranscript = vi.fn(
 /** Date.now() when the Captain's first turn was submitted: the release timer starts there. */
 let t0 = 0;
 
+/** BF-1088 (#2183): whether ``armCall``'s ``replyActive`` reads the case's predicate yet. In ProfileChatTab,
+ *  past the echo gate, the reply signal is the send-pending flag, so a call that is idle when it is armed
+ *  reads false until the Captain's first turn has been sent. Each ``armCall`` clears it and
+ *  ``submitFirstTurn`` sets it; a case whose premise is a send pending before the first turn sets it itself. */
+let replySignalLive = false;
+
 /** Arm the call path (``submitTranscript``), the way ProfileChatTab's meeting branch does. */
 function armCall(options: Partial<ArmOptions> = {}): void {
+  replySignalLive = false;
+  const replyActive = options.replyActive;
   armConversationMode({
     agentId: 'thread-host',
     submitTranscript,
     canListen: () => true,
     ...options,
+    ...(replyActive === undefined ? {} : { replyActive: () => replySignalLive && replyActive() }),
   });
 }
 
@@ -106,6 +115,7 @@ async function captainSpeaks(text: string): Promise<void> {
 async function submitFirstTurn(): Promise<void> {
   t0 = Date.now();
   await captainSpeaks('status report');
+  replySignalLive = true; // the first turn has been sent: from here the reply can be pending
   expect(submitTranscript).toHaveBeenCalledTimes(1);
   expect(getConversationState()).toBe('silence_pending');
 }
@@ -277,23 +287,31 @@ describe('BF-1025 S1: the call release timer counts only quiet after the agent t
     expect(_vadState.handler?.speechEndHangoverMs).toBe(CONVERSATION_SPEECH_END_HANGOVER_MS);
   });
 
-  // T8 (section 4).
-  it('a_captain_utterance_during_the_hold_submits_and_restarts_the_hold', async () => {
+  // T8 (section 4), updated by BF-1088 (#2183): an utterance while the reply signal says pending is held, not submitted at once; with the signal stuck true it goes 4 s after the last trusted look (179 s), 3 s after the 180 s bound.
+  it('a_captain_utterance_during_the_hold_is_held_and_sent_after_the_bound', async () => {
     armCall({ replyActive: () => true });
     await submitFirstTurn();
 
     await runTo(100);
     expectArmed();
     await captainSpeaks('and one more thing');
-    expect(submitTranscript).toHaveBeenCalledTimes(2);
-    expect(submitTranscript.mock.calls[1][0]).toBe('and one more thing');
+    expect(submitTranscript).toHaveBeenCalledTimes(1);
     expectArmed();
 
-    // The first turn's bound ends at 180 s (release at 209 s); the second turn's runs to 280 s (release at 309 s).
+    await runTo(182);
+    expect(submitTranscript).toHaveBeenCalledTimes(1);
+
+    await runTo(183);
+    expect(submitTranscript).toHaveBeenCalledTimes(2);
+    expect(submitTranscript.mock.calls[1][0]).toBe('and one more thing');
+
     await runTo(250);
     expectArmed();
 
-    await runTo(311);
+    await runTo(391);
+    expectArmed();
+
+    await runTo(393);
     expectReleased();
   });
 

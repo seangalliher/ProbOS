@@ -31,6 +31,7 @@
  *                                          resumes via BF-318 onReleased)
  *     → user speech         ⇒ listening
  *   (call path, ``replyActive`` given: the 30s counts only quiet after the agent's turn; BF-1025 S1)
+ *   (call path: speech while the agent's turn is pending is held and sent as the next turn; BF-1088)
  *
  * Press-to-talk preempts the conversation through the standard
  * BF-318 priority order. ``onPreempted`` triggers a clean disarm; the
@@ -106,6 +107,14 @@ export interface ArmOptions {
    *  Captain's last utterance. When omitted (the 1:1 path, which starts the timer at TTS end through
    *  ``markAgentReplyComplete``), the timer is unchanged. */
   replyActive?: () => boolean;
+  /** BF-1088 (#2183): the call path (``submitTranscript`` given) holds an utterance spoken while
+   *  ``replyActive`` says the agent's turn is pending, or while an earlier one is held, and submits the
+   *  held text as the Captain's next turn at the first release-timer look that finds the turn over and at
+   *  least min(HELD_TURN_QUIET_MS, release time) after the quiet clock last restarted: a look that found
+   *  the turn pending, a hold, or the release timer's start or refresh (an echo drop refreshes it). This
+   *  hears the held text (the utterances so far, joined by one space) on each hold, and ``null`` when
+   *  it is submitted. A held text is dropped when the arm ends; this is not called then. */
+  onHeldTranscript?: (text: string | null) => void;
   /** Defaults; tests override. */
   silenceTimeoutMs?: number;
   bargeInEnabled?: boolean;
@@ -130,6 +139,7 @@ let _vadUnsub: (() => void) | null = null;
 let _silenceTimer: ReturnType<typeof setTimeout> | null = null;
 let _replyHoldSince = 0; // BF-1025 S1: Date.now() of the Captain's last submitted turn (call path)
 let _idleSince = 0; // BF-1025 S1: Date.now() when the call last had a pending reply or speech
+let _heldTranscript: string | null = null; // BF-1088: the Captain's call speech waiting for the agent's turn to end
 let _opts: ArmOptions | null = null;
 let _bargeInDisarm: (() => void) | null = null;
 let _ownershipGeneration = 0;
@@ -173,6 +183,13 @@ const REPLY_POLL_MS = 1000;
  *  utterance: a turn start of up to 60 s (#1959; BF-932 measured 19-41 s) plus up to 120 s of spoken
  *  reply. A signal stuck true cannot keep the mic open longer than this plus the release time. */
 export const REPLY_HOLD_MAX_MS = 180_000;
+/** BF-1088 (#2183): held speech goes at the first release-timer look that finds the turn over and at least
+ *  this long after the quiet clock last restarted (a look that found the turn pending, a hold, or the timer's
+ *  start or refresh; an echo drop refreshes it). ``replyActive`` is false for
+ *  a moment between a reply's arrival and its first audio, and between two crew replies (synthesis; BF-918
+ *  aims at about 1.5 s to first audio), and a turn sent in that gap would cut the crew's spoken replies
+ *  short. Capped at the release time: with a release time above 0, held speech goes before the release. */
+export const HELD_TURN_QUIET_MS = 4_000;
 
 function _owns(owner: ControllerOwner): boolean {
   return (
@@ -235,7 +252,9 @@ function _setState(owner: ControllerOwner, next: ConversationState): boolean {
     _detachBargeIn();
   }
   if (!_owns(owner)) return false;
-  owner.opts.onStateChange?.(next);
+  // BF-1088 (#2183): an observer that throws must not leave the transition half done; in a call it left
+  // silence_pending with no release-timer looks, and held speech waited for the arm's end.
+  try { owner.opts.onStateChange?.(next); } catch { /* Tier-2 */ }
   if (!_owns(owner)) return false;
   for (const l of [..._stateListeners]) {
     if (!_owns(owner)) return false;
@@ -387,7 +406,7 @@ function _onVadSpeechStart(owner: ControllerOwner): void {
   // In other states VAD speech_start is informational only.
 }
 
-async function _onTranscript(owner: ControllerOwner, text: string): Promise<void> {
+async function _onTranscript(owner: ControllerOwner, text: string, fromHold = false): Promise<void> {
   if (!_owns(owner)) return;
   const trimmed = (text || '').trim();
   if (!trimmed) return;
@@ -397,7 +416,8 @@ async function _onTranscript(owner: ControllerOwner, text: string): Promise<void
   // ROOM ACTIVITY, so refresh the silence timer to keep the session alive
   // through a long crew turn (otherwise a >30s crew discussion would release
   // the mic mid-meeting). The 1:1 path passes no canListen and is unaffected.
-  if (owner.opts.canListen) {
+  // BF-1088: held speech passed this gate when it was heard, so it is not gated again when it is sent.
+  if (owner.opts.canListen && !fromHold) {
     if (!_owns(owner)) return;
     const canListen = owner.opts.canListen();
     if (!_owns(owner)) return;
@@ -406,10 +426,19 @@ async function _onTranscript(owner: ControllerOwner, text: string): Promise<void
       return;
     }
   }
+  // BF-1088 (#2183): in a call, speech while the agent's turn is pending, or behind speech already held,
+  // waits and goes as the next turn: the send path drops a turn while a reply is pending.
+  if (!fromHold && owner.opts.submitTranscript !== undefined
+    && (_heldTranscript !== null || _turnPending(owner, Date.now()))) {
+    _holdTranscript(owner, trimmed);
+    return;
+  }
   if (!_owns(owner)) return;
   _cancelSilenceTimer(owner);
   if (!_owns(owner)) return;
-  owner.opts.onTranscript?.(trimmed);
+  // BF-1088 (#2183): a preview observer that throws must not lose the turn. It runs after the release timer is
+  // cancelled, so a throw also left silence_pending with no looks for speech held later.
+  try { owner.opts.onTranscript?.(trimmed); } catch { /* Tier-2 */ }
   if (!_owns(owner)) return;
   if (!_setState(owner, 'transcribing')) return;
   if (!_owns(owner)) return;
@@ -423,6 +452,9 @@ async function _onTranscript(owner: ControllerOwner, text: string): Promise<void
       if (!_owns(owner)) return;
     } catch {
       if (!_owns(owner)) return;
+      // BF-1088: speech held while this submit was in flight has already started the release timer's looks,
+      // which send it; returning to listening would stop them and strand it.
+      if (_heldTranscript !== null) return;
       _setState(owner, 'listening');
       return;
     }
@@ -466,6 +498,49 @@ async function _onTranscript(owner: ControllerOwner, text: string): Promise<void
   }
 }
 
+/** BF-1088 (#2183): the call's "the agent's turn is not over" signal. While the release timer runs it is
+ *  trusted for at most REPLY_HOLD_MAX_MS after the Captain's last submitted turn; a predicate that throws
+ *  counts as over (Tier-2: it cannot hold speech or the mic). */
+function _turnPending(owner: ControllerOwner, now: number): boolean {
+  const replyActive = owner.opts.replyActive;
+  if (replyActive === undefined) return false;
+  if (_state === 'silence_pending' && now - _replyHoldSince >= REPLY_HOLD_MAX_MS) return false;
+  try {
+    return replyActive() === true;
+  } catch {
+    return false;
+  }
+}
+
+/** BF-1088: hold an utterance until the agent's turn is over; the release timer's looks send it. */
+function _holdTranscript(owner: ControllerOwner, text: string): void {
+  if (!_owns(owner)) return;
+  _heldTranscript = _heldTranscript === null ? text : `${_heldTranscript} ${text}`;
+  const held = _heldTranscript;
+  if (_state !== 'silence_pending') _enterSilencePending(owner);
+  if (!_owns(owner)) return;
+  _idleSince = Date.now(); // the held utterance shows the turn is pending now
+  _notifyHeld(owner, held);
+}
+
+/** BF-1088: send the held text as the Captain's next turn. */
+function _sendHeld(owner: ControllerOwner): void {
+  const text = _heldTranscript;
+  if (text === null) return;
+  _heldTranscript = null; // taken: it is sent once
+  _notifyHeld(owner, null);
+  if (!_owns(owner)) return;
+  void _onTranscript(owner, text, true);
+}
+
+function _notifyHeld(owner: ControllerOwner, text: string | null): void {
+  try {
+    owner.opts.onHeldTranscript?.(text);
+  } catch {
+    // Tier-2: a display callback that throws must not lose or block the held turn.
+  }
+}
+
 /** Signal that the agent's TTS reply has finished. Starts the
  *  silence-pending timer; expiry disarms the controller. */
 export function markAgentReplyComplete(): void {
@@ -504,14 +579,16 @@ function _enterSilencePending(owner: ControllerOwner, refresh = false): void {
     _silenceTimer = null;
     if (_state !== 'silence_pending') return;
     const now = Date.now();
-    let active = false;
-    try {
-      active = now - _replyHoldSince < REPLY_HOLD_MAX_MS && replyActive() === true;
-    } catch {
-      active = false; // Tier-2: a predicate that throws cannot keep the mic open
-    }
+    const active = _turnPending(owner, now); // BF-1088: the hold uses the same reading
     if (!_owns(owner)) return;
     if (active) _idleSince = now;
+    // BF-1088 (#2183): held speech goes before the release check, at a look that finds the turn over once
+    // min(HELD_TURN_QUIET_MS, timeoutMs) has passed since _idleSince (the last pending look, hold, or timer
+    // start or refresh).
+    if (!active && _heldTranscript !== null && now - _idleSince >= Math.min(HELD_TURN_QUIET_MS, timeoutMs)) {
+      _sendHeld(owner);
+      return;
+    }
     if (now - _idleSince >= timeoutMs) {
       _disarmOwned(owner);
       return;
@@ -649,6 +726,7 @@ function _teardownInvalidatedOwner(options: {
   _opts = null;
   _agentId = null;
   _lease = null;
+  _heldTranscript = null; // BF-1088: a held utterance belongs to the arm that heard it
   _state = 'inactive';
   if (options.releaseLease && oldLease !== null) {
     _arbiterRelease(oldLease);

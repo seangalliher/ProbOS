@@ -409,6 +409,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const speechOwner = speechOwnerRef.current;
   const [sending, setSending] = useState(false);
   const [listening, setListening] = useState(false);
+  const [heldUtterance, setHeldUtterance] = useState<string | null>(null); // BF-1088 (#2183): call speech held until the reply ends
   // BF-294b — real-time amplitude meter for MicIndicator (0..1, smoothed
   // via EMA at RAF cadence). Stays at 0 when the voiceActivity loop
   // isn't armed (App.tsx gates it on perception.vad_engagement_enabled),
@@ -2321,11 +2322,17 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           const send = sendTextRef.current;
           if (send) void send(text);
         },
+        // BF-1088 (#2183): speech while the reply is pending is held by the controller and sent when the turn ends.
+        onHeldTranscript: (text) => setHeldUtterance(text),
         onStateChange: (state) => {
           console.info(`AD-985: meeting conversation state: ${state}`);
+          if (state === 'inactive') setHeldUtterance(null); // BF-1088: the arm's held text ends with it
         },
       });
-      return disposeConversation;
+      return () => {
+        setHeldUtterance(null); // BF-1088: also when the controller's 'inactive' was coalesced (BF-918's R21)
+        disposeConversation();
+      };
     }
 
     // 1:1 path. BF-623: Conversation mode is ITSELF the voice opt-in — arming
@@ -2796,6 +2803,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       {/* Attachment chips */}
       {pendingUploads > 0 && (
         <div role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>Uploading attachments...</div>
+      )}
+      {/* BF-1088 (#2183): call speech the controller holds until the reply ends, then sends as the next turn. */}
+      {heldUtterance !== null && (
+        <div data-testid="bf1088-held-utterance" role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>
+          {`Held until the reply ends, then sent: "${heldUtterance}"`}
+        </div>
       )}
       {(pendingAttachments.length > 0 || attachError) && (
         <div style={{

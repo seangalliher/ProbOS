@@ -1222,4 +1222,43 @@ describe('BF-1025 S1 the call open mic through the agent turn', () => {
     expect(arm.opts.submitTranscript).toBeUndefined();
     expect(arm.opts.replyActive).toBeUndefined();
   });
+
+  // Q1 (section 4): the call arm's submit while a send is pending posts nothing, and posts again once the reply has arrived.
+  it('the_call_arm_submit_during_a_pending_send_posts_nothing_and_after_it_posts', async () => {
+    const pending = deferred<JsonValue>();
+    network.chatJson = pending.promise;
+    const thread = mkThread('dm', ['captain', AGENT_ID], true);
+    seed(thread, { tts: false, callAudio: true, conversation: true });
+    await renderProfileChat({ agentId: AGENT_ID, threadId: thread.id });
+    await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
+    expect(requireCurrentArm().opts.onAgentReply).toBeUndefined();
+    expect(requireCurrentArm().opts.replyActive).toBeTypeOf('function');
+    const replyActive = (): boolean => requireCurrentArm().opts.replyActive!();
+    const submit = async (text: string): Promise<void> => {
+      await act(async () => {
+        await requireCurrentArm().opts.submitTranscript?.(text);
+        await Promise.resolve();
+      });
+    };
+    expect(replyActive()).toBe(false);
+
+    await submit('one');
+    await waitFor(() => expect(typedChatPosts()).toBe(1));
+    expect(replyActive()).toBe(true);
+    await submit('two');
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(typedChatPosts()).toBe(1);
+
+    await act(async () => {
+      pending.resolve({ response: 'Typed response.', thread_id: thread.id });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(replyActive()).toBe(false));
+    await submit('three');
+    await waitFor(() => expect(typedChatPosts()).toBe(2));
+  });
 });
