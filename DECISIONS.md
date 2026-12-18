@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1043 slice 2 -- an episode with no source is "unknown", graded as agent inference (2026-12-18, #2072)
+- **Label and grade.** A source that is not a `str`, or is empty or only whitespace, is stored and read as `MemorySource.UNKNOWN` ("unknown"), mapped to `agent_inference`; with no `source_type` and confidence 1.0 the store grades it 0.5. Conditions: the contract's section 3 and the docstrings in `types.py`.
+- **Rejected.** A grade below SECONDHAND (no grade under 0.5 exists and no measurement supports one; stored confidence is read only by the composite rerank, off with no confidence weight by default); the label `secondhand` (it states a peer said it); an empty label (AD-607b reads it as an unknown source and drops it when armed); a migration of stored rows (a read gives "unknown" without writing a source).
+- **Not regraded.** A label outside `MemorySource`, such as `captain_chat`, keeps its label and its grade; regrading those is one decision per label.
+- **Federation.** The generic intent path names the peer node as the sender of a `direct_message`, as the directed path does, so slice 1's first-hand senders cannot be claimed by a peer.
+
 ### AD-1393 S3c -- the shadow write lands per chunk or not at all; shadow rows carry a run marker (2026-12-18, #1973)
 - **The rule.** The shadow batch goes in chunks of 64 rows, each one INSERT statement and a commit; a failing statement leaves none of its rows, so the shadow's counts agree with the table. Each row carries the run marker of the shadow that wrote it (a new uuid4 per shadow, one shadow per startup), and the replay starts each marker's ledger at its first row, in write order. Conditions: the contract's section 3 and the docstrings of `record_crew_attention_shadow` and `replay_report`.
 - **Why.** Item 1 and item 2 of comment 7813806314 on #1973, merged before the shadow week starts so its rows carry the marker.
