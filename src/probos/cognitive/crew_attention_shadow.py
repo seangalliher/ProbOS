@@ -6,8 +6,10 @@ exact ``CrewAttentionShadow`` it calls ``observe``; for None or any other object
 the intent with ``cycle_cause.classify_cause``, evaluates ``AttentionPolicy`` on the ledger, records the decision in the
 ledger and appends one row to a bounded buffer. It awaits nothing, does no I/O and returns None, so the seam has no
 result to act on. It contains every ``Exception``: each is counted in ``failures``, the first logged at WARNING and later
-ones at DEBUG. ``run`` writes the buffer through the journal every ``FLUSH_INTERVAL_SECONDS``; a write the journal does
-not complete is counted in ``lost``, and rows still buffered when the task is cancelled at shutdown are not written.
+ones at DEBUG. ``run`` writes the buffer through the journal every ``FLUSH_INTERVAL_SECONDS``; rows the journal does not
+report written are counted in ``lost``, and rows still buffered when the task is cancelled at shutdown are not written.
+AD-1393 S3c: each row carries the shadow's ``run_id``, a new ``uuid4`` hex for a shadow built without one, which the
+replay keys on (``crew_attention_replay.replay_report``).
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import uuid
 from collections import deque
 from collections.abc import Callable
 from typing import Any, Final
@@ -37,6 +40,8 @@ ATTENTION_SEAM_PROACTIVE: Final = "proactive"
 FLUSH_INTERVAL_SECONDS: Final = 30.0
 #: Rows waiting for the next flush; past this the oldest is dropped (counted in ``dropped``).
 MAX_BUFFERED_ROWS: Final = 10_000
+#: AD-1393 S3c: the longest run marker a shadow takes; its own is 32 hex digits.
+MAX_RUN_ID_CHARS: Final = 64
 
 
 class CrewAttentionShadow:
@@ -49,7 +54,15 @@ class CrewAttentionShadow:
         params: ShadowParams | None = None,
         policy: AttentionPolicy | None = None,
         clock: Callable[[], float] = time.time,
+        run_id: str | None = None,
     ) -> None:
+        """``run_id`` None takes a new ``uuid.uuid4().hex`` (AD-1393 S3c). Raises ValueError for a ``run_id`` that is
+        not a str of 1 to ``MAX_RUN_ID_CHARS`` characters."""
+        if run_id is None:
+            run_id = uuid.uuid4().hex
+        if type(run_id) is not str or not 0 < len(run_id) <= MAX_RUN_ID_CHARS:
+            raise ValueError(f"run_id must be a str of 1 to {MAX_RUN_ID_CHARS} characters, not {run_id!r:.80}")
+        self._run_id = run_id
         self._journal = journal
         self._params = params or ShadowParams()
         self._policy = policy or AttentionPolicy(self._params)
@@ -71,7 +84,9 @@ class CrewAttentionShadow:
             if len(self._buffer) >= MAX_BUFFERED_ROWS:
                 self._buffer.popleft()
                 self._counts["dropped"] += 1
-            self._buffer.append(shadow_row(would_be, decision, seam=seam, params_version=PARAMS_VERSION))
+            self._buffer.append(
+                shadow_row(would_be, decision, seam=seam, params_version=PARAMS_VERSION, run_id=self._run_id)
+            )
             self._counts["observed"] += 1
         except Exception:
             self._counts["failures"] += 1
@@ -101,6 +116,11 @@ class CrewAttentionShadow:
         except asyncio.CancelledError:
             logger.debug("AD-1393 S3a: crew attention shadow flush loop cancelled")
             raise
+
+    @property
+    def run_id(self) -> str:
+        """The marker on each row this shadow buffers (AD-1393 S3c)."""
+        return self._run_id
 
     def stats(self) -> dict[str, int]:
         """Counts since start: observed, dropped, failures, written, lost, and the rows buffered now."""
