@@ -245,12 +245,26 @@ CREATE TABLE IF NOT EXISTS crew_attention_shadow (
     decision           TEXT NOT NULL,
     reason             TEXT NOT NULL,
     cost_tokens        INTEGER NOT NULL DEFAULT 0,
-    params             TEXT NOT NULL DEFAULT ''
+    params             TEXT NOT NULL DEFAULT '',
+    run_id             TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_crew_attention_shadow_at ON crew_attention_shadow(at);
 CREATE INDEX IF NOT EXISTS idx_crew_attention_shadow_thread ON crew_attention_shadow(thread_id);
 """
+
+# AD-1393 S3c (#1973): run_id, the marker of the shadow that wrote the row ('' on a row written without one). A table
+# AD-1393 S3a created has 14 columns; start() adds this one at the end, where the CREATE above has it.
+_MIGRATION_CREW_ATTENTION_SHADOW_RUN = "ALTER TABLE crew_attention_shadow ADD COLUMN run_id TEXT NOT NULL DEFAULT ''"
+#: AD-1393 S3c: the columns of the shadow write, in table order (``crew_attention_policy.SHADOW_COLUMNS`` names the same).
+_SHADOW_WRITE_COLUMNS = (
+    "at", "seam", "agent_id", "cause", "sub_kind", "intent_id", "thread_id", "trigger_post_id", "trigger_author_id",
+    "duty_id", "decision", "reason", "cost_tokens", "params", "run_id",
+)
+_SHADOW_ROW_PLACEHOLDERS = "(" + ", ".join("?" * len(_SHADOW_WRITE_COLUMNS)) + ")"
+#: AD-1393 S3c: rows in one INSERT statement of the shadow write. 15 bound values a row, 960 a statement: under 999, the
+#: default limit on bound values of SQLite before 3.32.0 (32,766 from 3.32.0).
+SHADOW_ROWS_PER_STATEMENT = 64
 
 
 class CognitiveJournal:
@@ -325,6 +339,14 @@ class CognitiveJournal:
         await self._db.executescript(_SCHEMA_CYCLE_POSTS)
         # AD-1393 S3a: the shadow attention policy's decisions (idempotent CREATE; a journal from before it gains the table).
         await self._db.executescript(_SCHEMA_CREW_ATTENTION_SHADOW)
+        # AD-1393 S3c: the run marker, added to a table S3a created. Log-and-degrade: on a failure the journal goes on
+        # starting, and a table still without the column makes the shadow's writes return 0 and its read None.
+        try:
+            cursor = await self._db.execute("PRAGMA table_info(crew_attention_shadow)")
+            if "run_id" not in {row[1] for row in await cursor.fetchall()}:
+                await self._db.execute(_MIGRATION_CREW_ATTENTION_SHADOW_RUN)
+        except Exception:
+            logger.warning("AD-1393 S3c: adding run_id to crew_attention_shadow failed", exc_info=True)
         await self._db.commit()
 
     async def _migrate_ad700b(self) -> None:
@@ -665,28 +687,38 @@ class CognitiveJournal:
             logger.debug("AD-1393 S1b: cycle post record failed", exc_info=True)
 
     async def record_crew_attention_shadow(self, rows: list[dict[str, Any]]) -> int:
-        """AD-1393 S3a (#1973): append the shadow attention policy's buffered rows; returns how many were written.
+        """AD-1393 S3a (#1973): append the shadow attention policy's buffered rows, in order; returns how many were
+        written.
 
-        Each row is a dict holding the table's 14 columns (``crew_attention_policy.shadow_row``). One ``executemany`` and
-        one commit. Returns 0 without a started journal or without rows, and 0 (logged at DEBUG) when the write raises an
-        Exception.
+        Each row is a dict holding the table's 15 columns (``crew_attention_policy.shadow_row``). AD-1393 S3c: the rows
+        go in chunks of ``SHADOW_ROWS_PER_STATEMENT``, each one INSERT statement and then a commit, and the return
+        counts the rows of the chunks whose INSERT and commit both returned. The first chunk that raises an Exception
+        ends the write (logged at DEBUG); later chunks are not tried. This method issues no ROLLBACK and no SAVEPOINT:
+        other writers share the connection's transaction. SQLite backs out the rows of a statement that fails (its
+        ABORT conflict algorithm; after SQLITE_FULL, SQLITE_IOERR, SQLITE_BUSY or SQLITE_NOMEM it may roll back the
+        whole transaction instead), so a chunk whose INSERT raised leaves none of its rows behind. A chunk whose commit
+        raised leaves its rows in the pending transaction, where a later commit by another writer may publish them,
+        uncounted. A cancellation is not caught; an INSERT already queued on aiosqlite's thread may still run. Returns
+        0 without a started journal or without rows.
         """
         if not self._db or not rows:
             return 0
-        try:
-            await self._db.executemany(
-                """INSERT INTO crew_attention_shadow
-                   (at, seam, agent_id, cause, sub_kind, intent_id, thread_id, trigger_post_id, trigger_author_id,
-                    duty_id, decision, reason, cost_tokens, params)
-                   VALUES (:at, :seam, :agent_id, :cause, :sub_kind, :intent_id, :thread_id, :trigger_post_id,
-                           :trigger_author_id, :duty_id, :decision, :reason, :cost_tokens, :params)""",
-                rows,
-            )
-            await self._db.commit()
-        except Exception:
-            logger.debug("AD-1393 S3a: crew attention shadow record failed", exc_info=True)
-            return 0
-        return len(rows)
+        head = "INSERT INTO crew_attention_shadow (" + ", ".join(_SHADOW_WRITE_COLUMNS) + ") VALUES "
+        written = 0
+        for first in range(0, len(rows), SHADOW_ROWS_PER_STATEMENT):
+            chunk = rows[first:first + SHADOW_ROWS_PER_STATEMENT]
+            try:
+                values = [row[column] for row in chunk for column in _SHADOW_WRITE_COLUMNS]
+                await self._db.execute(head + ", ".join([_SHADOW_ROW_PLACEHOLDERS] * len(chunk)), values)
+                await self._db.commit()
+            except Exception:
+                logger.debug(
+                    "AD-1393 S3c: crew attention shadow record failed after %d of %d rows", written, len(rows),
+                    exc_info=True,
+                )
+                return written
+            written += len(chunk)
+        return written
 
     async def get_recent_chain_traces(
         self,
@@ -1312,22 +1344,23 @@ class CognitiveJournal:
     async def get_crew_attention_shadow_rows(
         self, until: float, *, limit: int,
     ) -> list[dict[str, Any]] | None:
-        """AD-1393 S3b (#1973): the newest ``limit`` ``crew_attention_shadow`` rows with ``at`` before ``until``, of any
-        age the journal keeps, returned oldest first (ties in write order). One SELECT; None without a started journal
-        or when it raises (logged at DEBUG)."""
+        """AD-1393 S3b (#1973): the newest ``limit`` ``crew_attention_shadow`` rows by ``at`` (ties by write order) with
+        ``at`` before ``until``, of any age the journal keeps. AD-1393 S3c: returned in write order (rowid), each with
+        its ``run_id``. One SELECT; None without a started journal or when it raises (logged at DEBUG)."""
         if not self._db:
             return None
         try:
             cursor = await self._db.execute(
                 """SELECT at, seam, agent_id, cause, sub_kind, intent_id, thread_id, trigger_post_id, trigger_author_id,
-                          duty_id, decision, reason, cost_tokens, params
-                   FROM crew_attention_shadow
-                   WHERE at < ?
-                   ORDER BY at DESC, rowid DESC
-                   LIMIT ?""",
+                          duty_id, decision, reason, cost_tokens, params, run_id
+                   FROM (SELECT rowid AS seq, * FROM crew_attention_shadow
+                         WHERE at < ?
+                         ORDER BY at DESC, rowid DESC
+                         LIMIT ?)
+                   ORDER BY seq""",
                 (until, limit),
             )
-            return [dict(row) for row in reversed(await cursor.fetchall())]
+            return [dict(row) for row in await cursor.fetchall()]
         except Exception:
             logger.debug("AD-1393 S3b: crew attention shadow rows query failed", exc_info=True)
             return None

@@ -52,10 +52,10 @@ MAX_KEYS: Final = 10_000
 #: The largest value any ``ShadowParams`` field takes: tokens, tokens an hour, seconds, a share or a count. The
 #: defaults are at most 260,000; at this bound every product the ledger computes stays a finite float.
 MAX_PARAMETER: Final = 10**12
-#: The columns of a ``crew_attention_shadow`` row, in table order.
+#: The columns of a ``crew_attention_shadow`` row, in table order; ``run_id`` is AD-1393 S3c's run marker.
 SHADOW_COLUMNS: Final = (
     "at", "seam", "agent_id", "cause", "sub_kind", "intent_id", "thread_id", "trigger_post_id", "trigger_author_id",
-    "duty_id", "decision", "reason", "cost_tokens", "params",
+    "duty_id", "decision", "reason", "cost_tokens", "params", "run_id",
 )
 
 
@@ -280,14 +280,17 @@ def would_be_from_cause(cause: Any, *, agent_id: str, at: float) -> WouldBe:
     )
 
 
-def shadow_row(would_be: WouldBe, decision: Decision, *, seam: str, params_version: str) -> dict[str, Any]:
-    """The ``crew_attention_shadow`` row of one decision (``SHADOW_COLUMNS``)."""
+def shadow_row(
+    would_be: WouldBe, decision: Decision, *, seam: str, params_version: str, run_id: str = "",
+) -> dict[str, Any]:
+    """The ``crew_attention_shadow`` row of one decision (``SHADOW_COLUMNS``); ``run_id`` is the marker of the shadow
+    that made it (AD-1393 S3c), '' for a row without one."""
     return {
         "at": would_be.at, "seam": seam, "agent_id": would_be.agent_id, "cause": would_be.cause,
         "sub_kind": would_be.sub_kind, "intent_id": would_be.intent_id, "thread_id": would_be.thread_id,
         "trigger_post_id": would_be.trigger_post_id, "trigger_author_id": would_be.trigger_author_id,
         "duty_id": would_be.duty_id, "decision": decision.decision, "reason": decision.reason,
-        "cost_tokens": decision.cost_tokens, "params": params_version,
+        "cost_tokens": decision.cost_tokens, "params": params_version, "run_id": run_id,
     }
 
 

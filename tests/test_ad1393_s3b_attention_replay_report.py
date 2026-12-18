@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import aiosqlite
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -200,9 +201,11 @@ async def test_the_shadow_rows_read_is_windowed_ordered_and_limited(tmp_path: Pa
         await journal.record_crew_attention_shadow(rows)
         read = await journal.get_crew_attention_shadow_rows(30.0, limit=10)
         limited = await journal.get_crew_attention_shadow_rows(30.0, limit=2)
-    assert [r["agent_id"] for r in read] == ["early", "first", "second", "late"]
-    # The limit keeps the newest rows, so a cut drops the oldest and never the end of the window.
-    assert [r["agent_id"] for r in limited] == ["second", "late"]
+    # AD-1393 S3c: rows come back in write order, the order the replay follows within a run; this batch was written
+    # out of time order, as a clock that steps back writes it.
+    assert [r["agent_id"] for r in read] == ["late", "first", "second", "early"]
+    # The limit still keeps the newest rows by time, so a cut drops the oldest and never the end of the window.
+    assert [r["agent_id"] for r in limited] == ["late", "second"]
     assert set(read[0]) == set(rows[0])
 
 
@@ -382,14 +385,16 @@ async def test_a_replay_of_what_the_online_shadow_recorded_repeats_every_decisio
     assert body["threads"][0]["thread_id"] == "t1" and body["threads"][0]["blocked"] == 2
 
 
-@pytest.mark.parametrize("history", ["complete", "boot_unrecorded", "cut"])
-async def test_a_saturated_history_longer_than_a_day_is_repeated_from_each_recorded_boot(
+@pytest.mark.parametrize("history", ["complete", "boot_unrecorded", "cut", "unmarked", "unmarked_boot_unrecorded"])
+async def test_a_saturated_history_longer_than_a_day_is_repeated_from_each_run_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, history: str,
 ) -> None:
     # 294 reactions of a1, 590 s apart over 48 hours, each in a new thread: 52,000 tokens each against a refill of
     # 174,000 an hour, so a1's bucket never refills to its burst, and a ledger that starts anywhere but where the
     # shadow's started never meets the shadow's decisions again. The vessel stops after the 150th (its last heartbeat
     # 30 s before that row: an unclean stop) and boots 100 s before the 151st, with a new shadow and an empty ledger.
+    # AD-1393 S3c: each shadow writes its own run marker; the two "unmarked" cases blank the markers, as a build before
+    # S3c wrote its rows, so those rows are replayed from the boots the vessel clock recorded (S3b's cases).
     _pin_clock(monkeypatch)
     if history == "cut":
         monkeypatch.setattr(journal_router, "MAX_REPLAY_ROWS", 200)
@@ -404,22 +409,34 @@ async def test_a_saturated_history_longer_than_a_day_is_repeated_from_each_recor
             for n in range(first, last):
                 shadow.observe(_notice("a1", author="a0", thread=f"t{n}"), seam="ward_room")
             assert await shadow.flush() == last - first
-        async with _client(journal, None if history == "boot_unrecorded" else clock) as client:
+        if history.startswith("unmarked"):
+            async with aiosqlite.connect(str(tmp_path / "cognitive_journal.db")) as db:
+                await db.execute("UPDATE crew_attention_shadow SET run_id = ''")
+                await db.commit()
+        async with _client(journal, None if history.endswith("boot_unrecorded") else clock) as client:
             body = (await client.get(REPLAY, params={"hours": 24, "source": "shadow"})).json()
     assert body["evaluated"] == 147
-    if history == "complete":
-        # Both runs are read from their first rows and the boot is recorded: every decision is repeated.
+    if history.startswith("unmarked"):
+        assert (body["run_ids"], body["rows_without_run"]) == (0, 294)
+    else:
+        assert (body["run_ids"], body["rows_without_run"], body["restarts"], body["first_restart"]) == (2, 0, 0, None)
+    if history in ("complete", "boot_unrecorded"):
+        # Both runs are read from their first rows and each starts its own ledger there: every decision is repeated,
+        # whether the vessel clock recorded the boot or not.
         assert (body["rows_read"], body["truncated"], body["replay_start"]) == (294, False, at[0])
-        assert (body["restarts"], body["first_restart"]) == (1, boot)
         assert body["agreement"] == {"compared": 147, "same": 147, "share": 1.0}
         assert body["reasons"] == {"reaction": 84, "reaction_bucket": 63}
-    elif history == "boot_unrecorded":
-        # No vessel clock: the replay carries the first run's ledger into the second, and they part.
+    elif history == "unmarked":
+        # Rows without a marker and the boot recorded: every decision is repeated.
+        assert (body["restarts"], body["first_restart"]) == (1, boot)
+        assert body["agreement"] == {"compared": 147, "same": 147, "share": 1.0}
+    elif history == "unmarked_boot_unrecorded":
+        # Rows without a marker and no vessel clock: the replay carries the first run's ledger into the second, and
+        # they part.
         assert (body["rows_read"], body["truncated"], body["restarts"], body["first_restart"]) == (294, False, 0, None)
         assert body["agreement"] == {"compared": 147, "same": 73, "share": 0.4966}
     else:
-        # The newest 200 rows: the first run is read from its 95th row, so its three rows in the window may part;
-        # from the boot on every decision is repeated.
+        # The newest 200 rows: the first run is read from its 95th row, so its three rows in the window may part; the
+        # second run is read from its first row.
         assert (body["rows_read"], body["truncated"], body["replay_start"]) == (200, True, at[94])
-        assert (body["restarts"], body["first_restart"]) == (1, boot)
         assert body["agreement"] == {"compared": 147, "same": 144, "share": 0.9796}

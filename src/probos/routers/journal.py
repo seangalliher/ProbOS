@@ -116,14 +116,11 @@ async def journal_crew_attention_replay(
     ``cycles`` (the ``cycle_causes`` rows AD-1393 S1a records). ``cost`` is ``estimated`` or, with ``cycles``, ``measured``.
     ``params`` is a JSON object of ``ShadowParams`` overrides. The replay reads the newest ``MAX_REPLAY_ROWS`` rows
     before the window's end, of any age the journal keeps (``truncated`` says the read was cut, so older rows were not
-    seen), and runs the ledger from the first (``replay_start``), starting it empty again at each boot the vessel clock
-    recorded (the end of each stasis, BF-1018; ``restarts``, ``first_restart``), as the online shadow's ledger does.
-    From the first restart on, or from ``replay_start`` when that row is its run's first, the shadow's decisions are
-    repeated at its parameters while every boot is recorded, every boot is later than every row of the run before it
-    (a row at a boot's time is replayed on the new ledger), no row of a run is missing before its last and the wall
-    clock never stepped back (rows are replayed in time order). 422 for a parameter set ``ShadowParams`` refuses or
-    ``measured`` with ``shadow``; ``available`` is False without a started journal or when its read raises an
-    Exception. Changes nothing.
+    seen), and ``replay_report`` replays them: shadow rows by run marker (AD-1393 S3c; ``run_ids``,
+    ``rows_without_run``), and rows without one with the boots the vessel clock recorded (the end of each stasis,
+    BF-1018; ``restarts``, ``first_restart``). When the shadow's decisions are repeated is stated in ``replay_report``'s
+    docstring. 422 for a parameter set ``ShadowParams`` refuses or ``measured`` with ``shadow``; ``available`` is False
+    without a started journal or when its read raises an Exception. Changes nothing.
     """
     if source == SOURCE_SHADOW and cost == COST_MEASURED:
         raise HTTPException(status_code=422, detail="cost=measured needs source=cycles")

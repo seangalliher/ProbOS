@@ -125,26 +125,56 @@ def would_block_report(
     }
 
 
+def _run_of(row: Mapping[str, Any]) -> str:
+    """A shadow row's run marker (AD-1393 S3c): its ``run_id`` when that is a str, else '' (a row without one)."""
+    marker = row.get("run_id", "")
+    return marker if type(marker) is str else ""
+
+
 def replay_report(
     rows: Sequence[Mapping[str, Any]], params: ShadowParams, *, source: str, measured: bool, since: float,
     limit: int = MAX_REPLAY_ROWS, boots: Sequence[float] = (),
 ) -> dict[str, Any]:
-    """The replay of ``rows`` (shadow rows for ``SOURCE_SHADOW``, else cycle rows, oldest first, read with ``limit``) at
-    ``params``, with a new ledger at the first row and at each of ``boots`` after it, and its report; shadow rows also
-    give the agreement with the decisions they recorded. ``replay_start`` is the first row's time (None without rows);
-    ``truncated`` is True when ``limit`` rows were read, so older rows the replay did not see may exist; ``restarts``
-    counts the boots after the first row and up to the last, and ``first_restart`` is the earliest of them."""
-    if source == SOURCE_SHADOW:
+    """The replay of ``rows`` (shadow rows for ``SOURCE_SHADOW``, else cycle rows, in the order read, read with
+    ``limit``) at ``params``, and its report; shadow rows also give the agreement with the decisions they recorded.
+
+    AD-1393 S3c: shadow rows are replayed by run marker. The rows of each marker (``run_ids`` counts the markers), in
+    the order given, are replayed on a ledger of their own that starts empty at the first of them; ``boots`` do not
+    apply to them. The rows without one (``rows_without_run``: '' or not a str), and all cycle rows, are replayed on
+    one ledger as S3b did: new at the first such row and again at each of ``boots`` after it. ``restarts`` counts the
+    boots after the first row without a marker and up to the last such row, and ``first_restart`` is the earliest.
+    ``replay_start`` is the first row's time (None without rows); ``truncated`` is True when ``limit`` rows were read,
+    so older rows the replay did not see may exist.
+
+    When the replay repeats the shadow's decisions, at the shadow's parameters. A run's: from its first row, when that
+    row is among the rows read and no row of the run is missing before its last (a buffer drop, a write the shadow
+    counted lost, a prune or the read's cut removes rows). Rows without a marker (S3b's conditions): from the first
+    restart on, or from ``replay_start`` when that row is its run's first, while every boot is recorded, every boot is
+    later than every row of the run before it (a row at a boot's time is replayed on the new ledger), no row of a run
+    is missing before its last and the wall clock never stepped back.
+    """
+    shadow = source == SOURCE_SHADOW
+    groups: dict[str, list[int]] = {}
+    if shadow:
         would_bes = [would_be_from_row(row) for row in rows]
-        recorded: list[str] | None = [row["decision"] for row in rows if row["at"] >= since]
+        for index, row in enumerate(rows):
+            groups.setdefault(_run_of(row), []).append(index)
     else:
         would_bes = [would_be_from_cycle(row, measured=measured) for row in rows]
-        recorded = None
-    inside = sorted(b for b in boots if would_bes and would_bes[0].at < b <= would_bes[-1].at)
-    report = would_block_report(replay(would_bes, params, since=since, boots=boots), recorded=recorded)
+        if rows:
+            groups[""] = list(range(len(rows)))
+    pairs: list[tuple[WouldBe, Decision]] = []
+    recorded: list[str] = []
+    for marker, indexes in groups.items():
+        pairs.extend(replay([would_bes[i] for i in indexes], params, since=since, boots=() if marker else boots))
+        recorded.extend(rows[i]["decision"] for i in indexes if shadow and rows[i]["at"] >= since)
+    unmarked = [would_bes[i] for i in groups.get("", [])]
+    inside = sorted(b for b in boots if unmarked and unmarked[0].at < b <= unmarked[-1].at)
+    report = would_block_report(pairs, recorded=recorded if shadow else None)
     return {"rows_read": len(rows), "truncated": len(rows) >= limit,
-            "replay_start": would_bes[0].at if would_bes else None, "restarts": len(inside),
-            "first_restart": inside[0] if inside else None, **report}
+            "replay_start": would_bes[0].at if would_bes else None,
+            "run_ids": sum(1 for marker in groups if marker), "rows_without_run": len(unmarked),
+            "restarts": len(inside), "first_restart": inside[0] if inside else None, **report}
 
 
 def activity_report(counts: Mapping[str, Any]) -> dict[str, Any]:
