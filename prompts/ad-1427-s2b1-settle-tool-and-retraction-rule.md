@@ -2,8 +2,9 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18 (review round 1: section 20, findings R1-1 to R1-6)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18 (review round 2: section 21, findings R2-1 to R2-5)
 
-**Status:** revised after review round 1 (NOT READY, `gpt-6.1-sol`); **the repair's oracle is pending** (section 20 lists every command; it runs after the batch gate frees the host's test lock). The first oracle (below) stands for every line the repair leaves unchanged. **Oracle: executed 2026-12-18** (section 18: results, the mutation campaign of record and Revision notes O1 to O5). The drafting call ran nothing; the oracle call ran every test, probe and mutant named here on an oracle tree with S1, S2a and this slice applied. What only the orchestrator can run is listed at the end of section 18. **Owning issue:** #2075 (AD-1427), a slice of epic #2073 (AD-1425). The PR refers to it with `Refs #2075`. **Dependencies:** AD-1427 S1 (`prompts/ad-1427-s1-held-conflicts-working-memory.md`) and S2a (`prompts/ad-1427-s2a-divergence-held-in-working-memory.md`), built first and second in the same batch. This slice imports S1's `cognitive/open_conflicts.py` and S2a's holder (in its tests), and its SEARCH blocks in six files anchor on S1's and S2a's REPLACE text (section 6 says which). It uses `MemorySource.UNKNOWN` and `normalize_episode_source`, which BF-1043 slice 2 (#2072) adds (`types.py:524`, `:790`). **Base:** BF-1043 slice 2's head `dfa27abda58f652cf16c91d31736d29d0f9d7275` (the tree main will have), plus S1 and S2a applied. **Size:** two new modules (about 230 and 200 lines), edits of about 95 lines in nine files, a new test file of about 540 lines (23 functions, 57 cases). About 1,065 in all, above the 600-line guide: section 3, "Size". No new AD or BF number: AD-1427 is allocated (#2075).
+**Status:** revised after review round 2 (NOT READY, `gpt-6.1-sol`); the round-2 repairs were run as targeted tests in the oracle tree (section 21); **the full oracle of the repaired candidate is pending** (section 21 lists every command). The first oracle (section 18) and the partial round-1 results (section 20) stand for every line the repairs leave unchanged. **Oracle: executed 2026-12-18** (section 18: results, the mutation campaign of record and Revision notes O1 to O5). The drafting call ran nothing; the oracle call ran every test, probe and mutant named here on an oracle tree with S1, S2a and this slice applied. What only the orchestrator can run is listed at the end of section 18. **Owning issue:** #2075 (AD-1427), a slice of epic #2073 (AD-1425). The PR refers to it with `Refs #2075`. **Dependencies:** AD-1427 S1 (`prompts/ad-1427-s1-held-conflicts-working-memory.md`) and S2a (`prompts/ad-1427-s2a-divergence-held-in-working-memory.md`), built first and second in the same batch. This slice imports S1's `cognitive/open_conflicts.py` and S2a's holder (in its tests), and its SEARCH blocks in six files anchor on S1's and S2a's REPLACE text (section 6 says which). It uses `MemorySource.UNKNOWN` and `normalize_episode_source`, which BF-1043 slice 2 (#2072) adds (`types.py:524`, `:790`). **Base:** BF-1043 slice 2's head `dfa27abda58f652cf16c91d31736d29d0f9d7275` (the tree main will have), plus S1 and S2a applied. **Size:** two new modules (360 and 255 lines, measured in the oracle tree after review round 2), the edit blocks of sections 3 to 6a in eight files, a new test file of 723 lines (22 functions, 56 cases). About 1,400 in all, above the 600-line guide: section 3, "Size". No new AD or BF number: AD-1427 is allocated (#2075).
 
 ---
 
@@ -32,13 +33,13 @@ From the slicing comment 7832751423 on #2075, S1 sections 0 and 1, and S2a secti
 - **R3. One log for settlements, refusals and shadow verdicts: the hash-chained `EventLog`, not the belief shadow ledger.** One row per settle call the tool reaches with a held entry and a mode other than off: category `belief_revision`, event `held_conflict_settle` (module constants), written by `RetractionRule.record` through `EventLog.log(category, event, agent_id, ..., detail=, data=)` (`event_log.py:624-636`). Evidence for the choice:
   - No schema change: the shadow ledger needs a version-2 file (S2a R4); `EventLog` takes a new pair with no migration. Its pair census (`test_ad1195_eventlog_pair_freeze.py:88-123`) takes one new row (section 6, Section 7).
   - Who reads it: the Captain, with `/log belief_revision` in the shell (`commands_introspection.py:95-101`, last 20 rows; `panels.py:476-500` shows the detail cut to 60 characters, so the detail is at most about 40); agents granted `event_log_query`, which is registered for engineering, science and security (`communication.py:63-75`), through governed queries that return the data (`event_log.py:967-1013`); and every agent's proactive context, which lists the category and event of the ten newest rows, not their agent or data (`proactive.py:2337-2349`).
-  - Retention and bound: `EventLogConfig.retention_days = 7` and `max_rows = 100_000` (`config_models/core.py:146-150`), pruned by `runtime.py:4227-4231`. Long enough for a Ship Trial; S4 or a later slice can move rows elsewhere if a longer record is needed. A row carries at most 16 sources cut to 96 characters, and its JSON, measured as the governed query measures a row (`event_log.py:319-327`: UTF-8, no ASCII escaping), is kept at most `MAX_ROW_BYTES` (3,840) by blanking the last source texts first, under the 4,096-byte cut (`event_log.py:36`, `:330-349`) that otherwise replaces the whole data with `{"_truncated": true}` (review round 1, finding 4: characters were bounded, bytes were not). The row test reads it back through `query_governed`.
-  - **Readers that must not take a row as evidence:** AD-541's recall corroboration (`cognitive_agent.py:12523-12545`) took any newer row of the agent as a record that it acted; Section 6b makes it skip settlement rows (review round 1, finding 3).
+  - Retention and bound: `EventLogConfig.retention_days = 7` and `max_rows = 100_000` (`config_models/core.py:146-150`), pruned by `runtime.py:4227-4231`. Long enough for a Ship Trial; S4 or a later slice can move rows elsewhere if a longer record is needed. A row carries at most 16 sources cut to 96 characters, and its JSON, measured as the governed query measures a row (`event_log.py:319-327`: UTF-8, no ASCII escaping), is kept at most `MAX_ROW_BYTES` (3,840) by blanking the last source texts first, under the 4,096-byte cut (`event_log.py:36`, `:330-349`) that otherwise replaces the whole data with `{"_truncated": true}` (review round 1, finding 4: characters were bounded, bytes were not). The measure is of the row as the reader hands it on: each value through the public `bounded_json_payload` (`event_log.py:269-271`), the redaction and 512-character string cap `query_governed` applies to the data before its byte cap (`:1047`, `:285`, `:140-147`, `:1061`) (review round 2, finding 3: redaction can lengthen a text). The row test reads it back through `query_governed`.
+  - **AD-541's recall cross-check is not changed** (review round 2, section 21, R2-D): it marks an episode verified when the agent's newest row lies within 120 s of it, whatever the row records (`cognitive_agent.py:12523-12545`), and every tool call the executor wires writes such rows (`tool_started`, `tool_invoked`, `executor.py:1422-1426`, `:1326-1332`); a settle call adds nothing of a different kind.
   - What a row carries: the agent id (column), the conflict id, the mode, the side kept, the outcome (`settled` or `refused`), the judgement (`counted`, `no_counted_source` or `not_judged`), the count of counted sources, and each source as given (cut), with its kind and reason. **No claim value and no topic**: the readers above include other agents (rule n). The entry itself keeps the full source ids (S1's `settled_source_ids`).
   - A failed write is log-and-degrade: the outcome stands. After a settlement the tool says the row was not written and the entry keeps the sources; after a refusal it says only that the refusal was not written (nothing keeps a refused call's sources).
 - **R4. The Captain's question becomes one boolean, `belief_revision.captain_counts_as_source: bool = False`, read by the rule.** Evidence of how his message is recorded today: a Captain direct message leaves an episode in the agent's own memory, written by the runtime's DM paths with channel `dm`, trigger type `direct_message`, trigger agent `captain` and `source="direct"` (the three sites in R2); a Captain correction leaves one on channel `feedback` (`feedback.py:272-274`). A relayed or attributed correction ("the Captain says ...") is a Ward Room post or another agent's message: its episode's trigger agent is that agent (`ward_room/threads.py:688`, `ward_room/messages.py:377`), so it reads `message` whatever the field says. **The Captain's message is cited as its episode** (`episode:<id>`), not as an event id: the episode is the record the agent holds; no EventLog row is needed. The field is the smallest shape: one value the Captain sets with no code change. The comment's recommendation ("yes, as an event id") is carried as "yes, as the episode of his message" (section 19). **Such an episode is Captain-labelled, not authenticated** (review round 1, finding 5): the runtime writes `trigger_agent="captain"` itself (`reply_pipeline.py:2650-2652`) for whatever reached the chat route, which carries no authentication dependency (section 19, item d). The code, the tool text and the field description say "Captain-labelled" or "labelled as the Captain's", never "from the Captain".
 - **R5. The rule checks kind, existence and the agent's right to read; it does not check relevance.** A cited row or record may say nothing about the claim. The module docstring, the tool text and the trackers say so. S4's independent reader is the place for relevance.
-- **R6. Records under `notebooks/` read `notebook` and do not count.** A notebook entry records what a crew member wrote (the author is the sender); S2a's entries cite both agents' notebook paths (S2a section 3, "Claims"), so without this rule an agent could adopt the other claim by citing the other agent's own note. Other records (manuals, logs, reports, the Captain's log) count when the agent may read them. **The identity judged is the file, not the spelling** (review round 1, finding 1): `RecordsStore` resolves a path through the filesystem (`_safe_path`, `records_store.py:1923-1934`), so on Windows `Notebooks/...`, `notebooks./...` and an 8.3 name reach the same file, and a link can reach it from anywhere in the tree. The rule takes the path itself under the public `RecordsStore.repo_path` (`:724-726`) through `os.path.realpath` (what `Path.resolve` calls; the method name holds a substring section 4 keeps out of new source), following links, and judges the canonical relative path; it then reads the record by that path. No public `RecordsStore` method returns a canonical identity (`read_entry` returns the path as given, `:1567`; Absence A10), and `records_store.py` is outside this slice's files, so a new accessor is rejected for now ("considered, deferred": a `canonical_entry_path` on the store, shared with `_safe_path`).
+- **R6. Records under `notebooks/` read `notebook` and do not count.** A notebook entry records what a crew member wrote (the author is the sender); S2a's entries cite both agents' notebook paths (S2a section 3, "Claims"), so without this rule an agent could adopt the other claim by citing the other agent's own note. Other records (manuals, logs, reports, the Captain's log) count when the agent may read them. **The identity judged is the file, not the spelling** (review round 1, finding 1): `RecordsStore` resolves a path through the filesystem (`_safe_path`, `records_store.py:1923-1934`), so on Windows `Notebooks/...`, `notebooks./...` and an 8.3 name reach the same file, and a link can reach it from anywhere in the tree. The rule takes the path itself under the public `RecordsStore.repo_path` (`:724-726`) through `os.path.realpath` (what `Path.resolve` calls; the method name holds a substring section 4 keeps out of new source), following links; a file whose first directory under the tree is the same directory as `<repo_path>/notebooks` (compared by device and file id, `os.path.samestat`) reads `notebook`, so a directory spelled `NoteBooks` on disk is the notebook directory on a case-folding filesystem and another directory on a case-sensitive one (review round 2, finding 1: `realpath` keeps the spelling on disk, so a string comparison was case-sensitive). It then reads the record by its canonical relative path. The identity is the path: a copy or a hard link of a notebook file under another directory is judged as that file (content provenance is outside R6). No public `RecordsStore` method returns a canonical identity (`read_entry` returns the path as given, `:1567`; Absence A10), and `records_store.py` is outside this slice's files, so a new accessor is rejected for now ("considered, deferred": a `canonical_entry_path` on the store, shared with `_safe_path`).
 - **R7. Where the tool sits in the existing tables.** Not in `PLAN_MODE_TOOL_IDS` (`agent_mode.py:68-86`): it writes, so plan mode withholds it by omission. Not in the effect table (`effect_tiers.py:29-48`): a tool the table does not list is critical (`:51-59`), so agent work does not call it directly. In `_GATED_TOOL_IDS` (`agentic_dispatch.py:152-160`) with its own offer block checked at WRITE, as `publish_finding` is (`:3734-3743`): a raw Captain grant cannot route around the department and rank gate. Registered for the six crew departments with write for every rank. The executor and the registry invoke at READ by default (`executor.py:843`, `registry.py:370`), and `ToolContext.invoke` reaches the tool with no offer (`tools/context.py:131`), so the offer's WRITE check alone would not hold (review round 1, finding 2): the tool itself refuses a call whose stamped `context["permission"]` (`registry.py:500`) is not write or full, as `standing_interest` does (`standing_interest_tool.py:142`, `:159`).
 
 ## 1. Interface (named first): what S2b2, S3 and S4 call, so their contracts need no change to S2b1
@@ -51,7 +52,7 @@ From the slicing comment 7832751423 on #2075, S1 sections 0 and 1, and S2a secti
 | S4 (log its own settlement) | `await rule.record(*, agent_id, conflict_id, kept, outcome, judgement) -> bool` | True when the EventLog returned a row id | catches `Exception`; False |
 | S4, S2b2 (no judgement) | `not_judged(source_ids) -> Judgement` | each source with its kind and `NOT_JUDGED` | |
 | S3 (alert hold) | nothing from S2b1: S3 reads S1's `entry.state` and the report of the scan that raised the alert (S2a's `HeldReport.divergence_key`, that scan's full alert key, and `HeldReport.unchanged`) | | |
-| Readers of the log | category `SETTLEMENT_CATEGORY` (`"belief_revision"`), event `SETTLEMENT_EVENT` (`"held_conflict_settle"`) | row data keys: `conflict_id`, `mode`, `kept`, `outcome`, `judgement`, `counted`, `sources` (a source text `""` did not fit `MAX_ROW_BYTES`; its kind and reason are kept) | a reader that takes rows as evidence of an action skips this category, as AD-541's cross-check does (Section 6b) |
+| Readers of the log | category `SETTLEMENT_CATEGORY` (`"belief_revision"`), event `SETTLEMENT_EVENT` (`"held_conflict_settle"`) | row data keys: `conflict_id`, `mode`, `kept`, `outcome`, `judgement`, `counted`, `sources` (a source text `""` did not fit `MAX_ROW_BYTES`; its kind and reason are kept) | AD-541's cross-check counts these rows as nearby activity, as it counts every tool call's `tool_started` and `tool_invoked` rows (section 21, R2-D) |
 
 **What S2b1 needs from S1 and S2a that they do not give: nothing.** It calls S1's `HeldConflicts.get`, `settle`, `ConflictState`, `ClaimSide`, `MAX_CONFLICT_ID_CHARS`, `MAX_SOURCE_IDS`, `MAX_SOURCE_ID_CHARS` (S1 section 1, module constants `:147-158` of S1's block) and, in tests, S2a's `DivergenceConflicts` (S2a section 1). It amends the text of S2a's field description (section 6, P-C1), which is a SEARCH on S2a's REPLACE, not a change to S2a's contract. **No S1 or S2a amendment.**
 
@@ -66,14 +67,14 @@ After S2a an agent's working memory holds the conflict of each AD-554 divergence
 - **Modes** (`belief_revision.retraction_rule: Literal["off", "shadow", "enforce"] = "off"`, the precedent `emergence.py:188`): off, the tool settles nothing (it reads no working memory); shadow, the settlement applies and the row records the judgement; enforce, adopting the other claim with no counted source is refused and the entry stays held. Keeping one's own claim is not judged.
 - **The Captain field** (`belief_revision.captain_counts_as_source: bool = False`, R4).
 - **Registration.** `runtime.py`, right after the AD-1426 S4 registration and before Phase 8 (`runtime.py:3785-3801`): the tool is registered while `open_conflicts_enabled` is true, with a rule built from the runtime's episodic memory, records store, records reader (`oracle_service.records_reader_for`, `:142-162`) and event log. Start order: the event log starts in `boot_infrastructure` (`runtime.py:2902-2904`, `infrastructure.py:80`), the records store is set at `runtime.py:3119`, the tool registry at `:3503`, the ontology at `:3581`, all before `:3785`. The executor offers the tool from its own block (R7). A call before registration finds no tool: `check_and_invoke` answers "Tool 'belief_conflicts' not found" (T13).
-- **Bounds.** At most 16 sources (S1's `MAX_SOURCE_IDS`), each at most 256 characters, refused above. One `get_by_ids` call for all episode sources; one `read_entry` per record source whose path resolves to a file in the tree outside `notebooks/`; one `get_event_chain(n, max_depth=1)` per well-formed event source (the source table counts them: 1, 2 and 3 for 31 sources; Oracle: pending). The row's JSON is at most `MAX_ROW_BYTES` bytes as the governed query measures it.
-- **Permission.** The tool refuses (`NO_WRITE`) a call whose `context["permission"]` is not write or full, before the off mode and before any working memory is read (R7). The tool text measures at most 198 tokens, under the 260 its test pins (section 18 P1).
+- **Bounds.** At most 16 sources (S1's `MAX_SOURCE_IDS`), each at most 256 characters, refused above. One `get_by_ids` call for all episode sources; one `read_entry` per record source whose path resolves to a file in the tree outside `notebooks/`; one `get_event_chain(n, max_depth=1)` per well-formed event source (the source table counts them: 1, 2 and 3 for 31 sources; Oracle: pending). The row's JSON is at most `MAX_ROW_BYTES` bytes as the governed query shows (redacts) and measures it.
+- **Permission.** The tool refuses (`NO_WRITE`) a call whose `context["permission"]` is not write or full, before the off mode and before any working memory is read (R7). The tool text measures at most 801 characters, 200.25 estimated tokens at `len / 4`, under the 260 its test pins (section 21, probe R2-P1: enforce with the Captain field true).
 - **Failure.** Each lookup is log-and-degrade to "counts nothing". A judgement that raises leaves the entry as it was (`UNAVAILABLE`). A row that cannot be written leaves the outcome, and the notice promises only what holds (R3).
-- **The corroboration reader** (Section 6b): AD-541's recall cross-check skips settlement rows.
+- **The corroboration reader** is not changed (section 21, R2-D; Section 6b records why).
 - **Privacy (rule n).** The agent is `context["agent_id"]`, set by `ToolRegistry.check_and_invoke` (`registry.py:495-501`); the parameters name no agent, and the tool reads the working memory of that agent alone (`self._agents.get(agent_id)`). The tool reads no settlement row. An episode counts only from the agent's own memory (its `agent_ids` hold the agent's slot or sovereign id; another agent's episode reads `not_found`, the same as a missing one). A record counts only when the agent's records reader may read it (`read_entry` and `record_is_readable`, as `read_record` reads, `read_record_tool.py:307-333`); one it may not read reads `not_found`, as a missing one does. The rows are readable by the readers R3 lists.
 - **Persisted data (rule j).** No new stored format and no migration. The settled entry is S1's record in the AD-573 blob (`kept`, `settled_source_ids`; T17). Rows are EventLog rows in a new category; a warm boot leaves them as they are, and an older build reads them as rows of a category it does not write (its `/log` and governed query show them; nothing in it acts on them).
 - **Every flag off (rule k).** `open_conflicts_enabled` false: `register_belief_conflicts_tool` returns False and registers nothing; the dispatch block finds no tool and offers nothing (T13's `before` turn: `tools == []`), so every existing caller is as at the base. The two new fields change no path while the tool is not registered.
-- **Size.** About 1,065 lines, 540 of them the test file (review round 1 added about 170). S2b is already cut (R1). Not cut further after round 1: the corroboration exclusion (Section 6b) alone could go first, but S2b1 without it would ship a tool whose refused calls corroborate the caller's own memories once armed, and the repair is one block; the other repairs sit in the two new modules. The test file carries the stores harness (a real EpisodicMemory, RecordsStore and EventLog), the executor harness of AD-1426 S4 (`test_ad1426_s4_corroboration_tool.py:159-177`) and a real runtime start (as `:247-281`). Where to cut further if it must be smaller: move the `event:` kind to S2b2 (about 30 lines). Not recommended: an event id is one of the decided source kinds, and the shadow trial would then mis-read every event citation as `unclassified`.
+- **Size.** About 1,400 lines: the three new files measure 360, 255 and 723 lines in the oracle tree after review round 2 (the earlier "about 1,065" undercounted them). S2b is already cut (R1). Not cut further after round 2: every repair sits in the two new modules and the new test file, and round 2 removed the one edit outside them that round 1 added (Section 6b). The test file carries the stores harness (a real EpisodicMemory, RecordsStore and EventLog), the executor harness of AD-1426 S4 (`test_ad1426_s4_corroboration_tool.py:159-177`) and a real runtime start (as `:247-281`). Where to cut further if it must be smaller: move the `event:` kind to S2b2 (about 30 lines). Not recommended: an event id is one of the decided source kinds, and the shadow trial would then mis-read every event citation as `unclassified`.
 
 **Rejected:**
 - A settle action without the rule, and hold or list before settle (R1).
@@ -92,12 +93,11 @@ Stage explicit paths only. Before each commit run `git diff --cached --stat` and
 2. **Apply** section 6, Sections 1 to 7, then run section 7's commands.
 3. **Review** (section 10).
 4. **Commits.**
-   - **Code.** Text: `A crew member settles a held belief conflict through a crew tool, under a retraction rule that is off by default`. Paths (14):
+   - **Code.** Text: `A crew member settles a held belief conflict through a crew tool, under a retraction rule that is off by default`. Paths (13):
      - `src/probos/cognitive/retraction_rule.py` (new)
      - `src/probos/tools/belief_conflicts_tool.py` (new)
      - `src/probos/runtime.py`
      - `src/probos/cognitive/agentic_dispatch.py`
-     - `src/probos/cognitive/cognitive_agent.py` (Section 6b; review round 1)
      - `src/probos/config_models/knowledge.py`
      - `docs/development/config-profiles.yaml`
      - `docs/development/config-reference.md` (regenerated: `d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_config_reference.py`)
@@ -116,7 +116,7 @@ Commit, tracker and PR text must not contain the substrings fix, clos or resolv 
 ## 5. Application: may and may not
 
 - **May:** apply the blocks of section 6; run the two regenerators named in section 4, the focused command, the preflight, the mutation reruns of section 7 if a file differs, `gen_ad_ledger.py` (then `--check`), `git diff --check`.
-- **May not:** edit `config/system.yaml`, S1's and S2a's new files (`open_conflicts.py`, `divergence_conflicts.py`), `agent_working_memory.py`, `event_log.py`, `episodic.py`, `records_store.py`, `belief_shadow*.py`, `agent_mode.py`, `effect_tiers.py`, `ui/`, `tests/bf934_world.py` (imported, not changed), any part of `cognitive_agent.py` but P-A1's block, or any file not in section 4. Do not read or write `%LOCALAPPDATA%\ProbOS\data`. Do not arm a flag anywhere. Do not run the broad gate except as section 9 says.
+- **May not:** edit `config/system.yaml`, S1's and S2a's new files (`open_conflicts.py`, `divergence_conflicts.py`), `agent_working_memory.py`, `event_log.py`, `episodic.py`, `records_store.py`, `belief_shadow*.py`, `agent_mode.py`, `effect_tiers.py`, `ui/`, `tests/bf934_world.py` (imported, not changed), `cognitive_agent.py` (round 1's P-A1 is dropped, Section 6b), or any file not in section 4. Do not read or write `%LOCALAPPDATA%\ProbOS\data`. Do not arm a flag anywhere. Do not run the broad gate except as section 9 says.
 - **Hard stops (to the Architect):**
   - a SEARCH that does not match exactly once (six of them anchor on S1's or S2a's REPLACE text: if S2a's oracle revised that text, report the revised text);
   - a focused test red outside the new file;
@@ -157,23 +157,30 @@ The conditions, stated here once:
   any other label ``unrecognised_label``. An episode of another agent reads ``not_found``, as a missing one does.
 - **A record** is judged by the file its path reaches. A path that starts with ``/`` or holds ``:`` (a backslash
   read as ``/``) reads ``not_found``. Otherwise the path is taken under ``RecordsStore.repo_path`` through
-  ``os.path.realpath``, following links, and reads ``not_found`` when it reaches no file or a file outside that tree. The canonical path, relative
-  to the tree, is the identity judged: under ``notebooks/`` it reads ``notebook`` (a notebook entry records what a
-  crew member wrote), whatever spelling the given path used. Otherwise the record counts when
-  ``RecordsStore.read_entry`` returns it, read by its canonical path, to the agent's records reader, and
-  ``record_is_readable`` admits its frontmatter. A record the agent may not read reads ``not_found``, as a missing
-  one does. A reader that cannot be named, or that names the unrestricted reader, reads as the anonymous reader.
+  ``os.path.realpath``, following links, and reads ``not_found`` when it reaches no file or a file outside that
+  tree. A file whose first directory under the tree is the directory ``notebooks`` names there reads ``notebook``
+  (a notebook entry records what a crew member wrote), whatever spelling the given path used: the two directories
+  are compared by device and file id (``os.path.samestat``), so on a case-folding filesystem ``NoteBooks`` is that
+  directory and on a case-sensitive one it is another. The identity is the path, not the content: a copy or a hard
+  link of a notebook file under another directory is judged as that other file. Otherwise the record counts when
+  ``RecordsStore.read_entry`` returns it, read by its canonical path relative to the tree, to the agent's records
+  reader, and ``record_is_readable`` admits its frontmatter. A record the agent may not read reads ``not_found``,
+  as a missing one does. A reader that cannot be named, or that names the unrestricted reader, reads as the
+  anonymous reader.
 - **An event** counts when an EventLog row has that id and the row is not a settlement row (``settlement_row``).
 - **A lookup** that is not wired reads ``lookup_unavailable``; one that raises reads ``lookup_failed`` and is logged
   at WARNING. Neither counts.
 - **The row** (category ``SETTLEMENT_CATEGORY``, event ``SETTLEMENT_EVENT``) carries the agent id, the conflict id,
   the mode, the side kept, the outcome, the judgement, the number of counted sources and each source as given, cut
-  to ``MAX_LOGGED_ID_CHARS`` characters, with its kind and reason. While the row's JSON, measured as the governed
-  query measures a row, exceeds ``MAX_ROW_BYTES``, the text of the last source still shown is replaced by ``""``;
-  every source keeps its kind and reason. It carries no claim value and no topic. A row that cannot be written is
-  logged at WARNING and the outcome stands.
-- **Readers of the row.** ``CognitiveAgent._recall_relevant_memories`` (AD-541) does not take a settlement row as a
-  record that the agent acted: it compares the newest of the agent's 16 newest rows that is not one.
+  to ``MAX_LOGGED_ID_CHARS`` characters, with its kind and reason. It is measured as the governed query hands it
+  on: each value through ``bounded_json_payload`` (that query's redaction and string cap), then as UTF-8 JSON. While
+  that measure exceeds ``MAX_ROW_BYTES``, the text of the last source still shown is replaced by ``""``; every
+  source keeps its kind and reason. It carries no claim value and no topic. A row that cannot be written is logged
+  at WARNING and the outcome stands.
+- **Readers of the row.** AD-541's recall cross-check (``CognitiveAgent._recall_relevant_memories``) marks a
+  recalled episode verified when the agent's newest EventLog row other than an ``intended_actions`` row lies within
+  120 s of it, whatever that row records: this row and the executor's ``tool_started`` and ``tool_invoked`` rows of
+  any tool call alike. This module does not change that reader.
 """
 
 from __future__ import annotations
@@ -188,6 +195,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from probos.knowledge.records_store import record_is_readable
+from probos.substrate.event_log import bounded_json_payload
 from probos.types import MemorySource, normalize_episode_source
 
 if TYPE_CHECKING:
@@ -202,6 +210,7 @@ SETTLEMENT_EVENT = "held_conflict_settle"
 MODES = ("off", "shadow", "enforce")
 MAX_LOGGED_ID_CHARS = 96
 MAX_ROW_BYTES = 3_840  # the governed query keeps a row whole up to 4,096 bytes (event_log.py:36); 256 for the log's columns
+NOTEBOOKS_DIR = "notebooks"  # RecordsStore.write_notebook writes notebooks/{callsign}/{topic_slug}.md
 EPISODE_TAG = "episode:"
 RECORD_TAG = "record:"
 EVENT_TAG = "event:"
@@ -284,11 +293,26 @@ def not_judged(source_ids: Iterable[str]) -> Judgement:
 
 
 def _row_bytes(agent_id: str, detail: str, data: Mapping[str, Any]) -> int:
-    """The UTF-8 bytes of the row's JSON as the governed query measures a row (``event_log.py:319-327``: sorted keys,
-    no ASCII escaping, compact), less the columns the event log adds (id, timestamp and four empty ones)."""
+    """The UTF-8 bytes of the row's JSON as the governed query hands it on: each value through
+    ``bounded_json_payload`` (``event_log.py:269-271``: the redaction and string cap ``query_governed`` applies before
+    its byte cap), then measured as that query measures a row (``event_log.py:319-327``: sorted keys, no ASCII
+    escaping, compact), less the columns the event log adds (id, timestamp and four empty ones)."""
     row = {"agent_id": agent_id, "category": SETTLEMENT_CATEGORY, "data": data, "detail": detail, "event": SETTLEMENT_EVENT}
-    text = json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    shown = {key: bounded_json_payload(value)[0] for key, value in row.items()}
+    text = json.dumps(shown, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return len(text.encode("utf-8", "surrogatepass"))
+
+
+def _in_notebooks(target: Path, root: Path) -> bool:
+    """True when the first directory of ``target`` under ``root`` is the directory ``root / NOTEBOOKS_DIR`` names,
+    compared by device and file id. Both paths are canonical (``realpath``), so no link lies between them."""
+    parts = target.relative_to(root).parts
+    if len(parts) < 2:
+        return False
+    try:
+        return os.path.samestat(os.stat(root / parts[0]), os.stat(root / NOTEBOOKS_DIR))
+    except OSError:  # no notebooks directory under the tree: no file is in it
+        return False
 
 
 def _episode_reason(episode: Any, own_ids: frozenset[str], captain_counts: bool) -> Reason:
@@ -409,9 +433,9 @@ class RetractionRule:
             return Reason.NOT_FOUND
         if not target.is_relative_to(root) or not target.is_file():
             return Reason.NOT_FOUND
-        canonical = target.relative_to(root).as_posix()
-        if canonical.startswith("notebooks/"):
+        if _in_notebooks(target, root):
             return Reason.NOTEBOOK
+        canonical = target.relative_to(root).as_posix()
         reader_id, department = self._reader_for(agent_id)
         try:
             entry = await self._records.read_entry(canonical, reader_id, department)
@@ -1062,46 +1086,9 @@ _WITHHELD = frozenset({
 })
 ```
 
-### Section 6b: the recall corroboration skips settlement rows (`src/probos/cognitive/cognitive_agent.py`, 1 block; this worktree's text, `:12523-12532`; Revision note R1-3)
+### Section 6b: removed in review round 2 (`cognitive_agent.py` is not changed; Revision note R2-D, section 21)
 
-AD-541's cross-check (`cognitive_agent.py:12523-12545`) marks a recalled episode `verified` when the agent's newest EventLog row other than an `intended_actions` row lies within 120 s of it. A settle call writes such a row for the calling agent (refused or not), so one refused settlement turned a slot-owned episode from `[direct | unverified]` to `[direct | verified]` (review round 1, finding 3). The boundary is this consumer: it reads 16 rows instead of 1 and compares the newest that is not a settlement row, so an older legitimate row still corroborates as before; 16 settlement rows in a row leave the episode unverified (the safe side). `event_log.py` stays unchanged (`query` excludes one category, `:878`, `:903-905`). The other readers of the category see the rows as before: `/log belief_revision` (`commands_introspection.py:100`), the proactive context's ten newest rows (`proactive.py:2340`) and `event_log_query` (`event_log_query_tool.py:568`) show them and take none as evidence (Absence A11).
-
-**P-A1.** SEARCH:
-
-```python
-                    # AD-541 Pillar 1: Cross-check against EventLog
-                    mem["verified"] = False
-                    if event_log and ep.timestamp > 0 and ep.agent_ids:
-                        try:
-                            corroborating = await event_log.query(
-                                agent_id=ep.agent_ids[0],
-                                limit=1,
-                                exclude_category=INTENDED_ACTIONS_CATEGORY,  # BF-934: an intention or a drop is no record that an action happened
-                            )
-                            if corroborating:
-```
-
-REPLACE:
-
-```python
-                    # AD-541 Pillar 1: Cross-check against EventLog
-                    mem["verified"] = False
-                    if event_log and ep.timestamp > 0 and ep.agent_ids:
-                        try:
-                            from probos.cognitive.retraction_rule import SETTLEMENT_CATEGORY  # AD-1427 S2b1, at use
-
-                            corroborating = await event_log.query(
-                                agent_id=ep.agent_ids[0],
-                                limit=16,
-                                exclude_category=INTENDED_ACTIONS_CATEGORY,  # BF-934: an intention or a drop is no record that an action happened
-                            )
-                            # AD-1427 S2b1 (#2075): a belief-conflict settlement row records a crew tool call, not the
-                            # remembered event, so the newest of these 16 rows that is not one is compared, as before.
-                            corroborating = [evt for evt in corroborating if evt.get("category") != SETTLEMENT_CATEGORY][:1]
-                            if corroborating:
-```
-
-`CognitiveAgent` is frozen in the architecture baseline by triggers (`lines`, `methods`), not magnitude (`scripts/check_architecture_principles.py:57-59`); this block adds no method and no cross-layer import (`cognitive` to `cognitive`).
+Review round 1 put a filter in AD-541's cross-check (`cognitive_agent.py:12523-12545`) that skipped settlement rows; review round 2 showed it incomplete (the executor's `tool_started` and `tool_invoked` rows of the same call still corroborate) and itself a regression (16 newer excluded rows hid a legitimate one). The cross-check marks a recalled episode verified when the agent's newest row that is not an `intended_actions` row lies within 120 s of it, whatever that row records; the executor writes `tool_started` and `tool_invoked` rows with the agent's id for every tool call it wires (`executor.py:1422-1426`, `:1326-1332`, `:1172-1176`; wired for every tool by `agentic_dispatch.py:3125-3128`). A settle call is therefore no different in kind from any other tool call there, and this slice leaves the reader as it is (the module docstring's "Readers of the row"). Round 1's block (P-A1) is dropped from this contract and must not be applied; a built candidate that holds it reverts `cognitive_agent.py` to the base (`git checkout <base> -- src/probos/cognitive/cognitive_agent.py`). The general allow-list for AD-541 is a follow-up on #2075's list (section 21).
 
 ### Section 7: the tests (`tests/test_ad1427_s2b1_settle_and_retraction_rule.py`, new file, full text)
 
@@ -1112,14 +1099,13 @@ Acceptance line 2 of #2075: an unsourced correction does not settle a held confl
 settlement is logged with its sources. Where a step crosses a store the real one is used: a ChromaDB-backed
 EpisodicMemory, a RecordsStore over files and a started EventLog, all under tmp_path. The conflicts are held by
 AD-1427 S2a's holder, and the tool is reached through ToolRegistry.check_and_invoke and the agentic executor. The row
-is read back through the governed query, and the recall corroboration through a real CognitiveAgent (BF-934's world).
+is read back through the governed query, as the event_log_query tool reads it (redaction included).
 """
 
 from __future__ import annotations
 
 import json
 import os
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -1155,7 +1141,7 @@ from probos.config import BeliefRevisionConfig, SystemConfig
 from probos.knowledge.records_store import RecordsStore
 from probos.protocols import EventLogQuerySpec
 from probos.runtime import ProbOSRuntime
-from probos.substrate.event_log import EventLog
+from probos.substrate.event_log import EventLog, bounded_json_payload
 from probos.substrate.registry import AgentRegistry
 from probos.tools.belief_conflicts_tool import (
     INVALID_ACTION,
@@ -1180,8 +1166,7 @@ from probos.tools.effect_tiers import TIER_CRITICAL, tool_tier
 from probos.tools.permissions import ToolPermissionStore
 from probos.tools.protocol import ToolPermission, is_caller_input_error
 from probos.tools.registry import ToolRegistry
-from probos.types import AnchorFrame, Episode, IntentMessage, LLMResponse, MemorySource
-from tests.bf934_world import crew, obeys_decision, world
+from probos.types import AnchorFrame, Episode, LLMResponse, MemorySource
 from tests.test_ad1139_oracle_query_tool import _NoToolLLM, _agentic_runtime
 
 BONES, BONES_UUID, REYES = "bones-0", "bones-uuid", "reyes-0"
@@ -1617,10 +1602,13 @@ async def test_a_judgement_that_raises_leaves_the_conflict_as_it_was() -> None:
 
 
 _WORST = chr(0x1F4A1) + chr(0xE9) + '"' + chr(0x5C) + chr(0x01)  # 4, 2, 2, 2 and 6 bytes in the governed query's JSON
+_TOKEN_LIKE = 'token=""' * 12  # the governed query's redaction writes each as token="[REDACTED]": the shown text grows
 
 
 @pytest.mark.parametrize(
-    ("text", "shown"), [("x" * 300, 16), (chr(0xE9) * 64, 16), (_WORST * 40, None)], ids=["ascii", "two-byte", "worst"],
+    ("text", "shown"),
+    [("x" * 300, 16), (chr(0xE9) * 64, 16), (_WORST * 40, None), (_TOKEN_LIKE, None)],
+    ids=["ascii", "two-byte", "worst", "token-like"],
 )
 async def test_the_row_reaches_the_governed_query_whole_and_carries_no_claim_value_or_topic(
     tmp_path: Path, text: str, shown: int | None,
@@ -1649,7 +1637,8 @@ async def test_the_row_reaches_the_governed_query_whole_and_carries_no_claim_val
     given = [verdict.source_id[:MAX_LOGGED_ID_CHARS] for verdict in verdicts]
     texts = [source[0] for source in data["sources"]]
     kept = sum(1 for item in texts if item)
-    assert texts == given[:kept] + [""] * (16 - kept)  # the last texts give way first; the rest as given, cut
+    shown_as = [bounded_json_payload(item)[0] for item in given]  # as the governed query shows a text (redacted)
+    assert texts == shown_as[:kept] + [""] * (16 - kept)  # the last texts give way first; the rest as given, cut
     assert kept == shown if shown is not None else 0 < kept < 16
 
 
@@ -1664,64 +1653,27 @@ async def test_a_record_reached_through_a_link_is_judged_as_the_file_it_reaches(
     assert [v.reason for v in judgement.verdicts] == [Reason.NOTEBOOK]
 
 
-# --- a reader of the row: the recall corroboration (AD-541) --------------------------------------------------------
-
-
-@pytest.mark.parametrize("older_row", [False, True], ids=["settlement-only", "older-row-kept"])
-async def test_a_settlement_row_does_not_corroborate_a_recalled_memory_and_an_older_row_still_does(
-    tmp_path: Path, older_row: bool,
-) -> None:
-    async with world(tmp_path, event_log=True) as w:
-        agent, _ = await crew(w, ["proposal"], obeys_decision)
-        if older_row:
-            await w.events.log(category="agent_lifecycle", event="wake", agent_id=agent.id, agent_type="science_officer")
-        rule = RetractionRule(
-            mode="enforce", captain_counts=False, episodic_memory=None, records_store=None, reader=None, event_log=w.events,
-        )
-        assert await rule.record(agent_id=agent.id, conflict_id="c" * 12, kept="other", outcome="refused", judgement=Judgement())
-        assert (await w.events.query(agent_id=agent.id, limit=1))[0]["category"] == SETTLEMENT_CATEGORY  # premise: newest
-        episode = Episode(user_input="What is the coolant flow?", reflection="The coolant flow is 40 units.",
-                          timestamp=time.time(), agent_ids=[agent.id], source="direct")  # a slot-owned episode
-        w.rt.episodic_memory = SimpleNamespace(
-            recall_for_agent=AsyncMock(return_value=[episode]), recall_weighted=AsyncMock(return_value=[]),
-            count_for_agent=AsyncMock(return_value=1))
-        question = {"text": "What is the coolant flow?"}
-        with patch("probos.crew_utils.is_crew_agent", return_value=True):
-            observation = await agent._recall_relevant_memories(
-                IntentMessage(intent="direct_message", params=question, target_agent_id=agent.id),
-                {"intent": "direct_message", "params": question})
-        prompt = await agent._build_user_message(observation)  # what the model is shown
-    assert observation["recent_memories"][0]["verified"] is older_row
-    assert ("[direct | verified]" in prompt) is older_row and ("[direct | unverified]" in prompt) is not older_row
-
-
-async def test_only_the_newest_row_that_is_no_settlement_row_is_compared(tmp_path: Path) -> None:
-    now = time.time()
-
-    def stamp(seconds: float) -> str:
-        return datetime.fromtimestamp(now + seconds, tz=timezone.utc).isoformat()
-
-    rows = [  # newest first, as EventLog.query returns them
-        {"category": SETTLEMENT_CATEGORY, "timestamp": stamp(0)},
-        {"category": "agent_lifecycle", "timestamp": stamp(-3600)},
-        {"category": "agent_lifecycle", "timestamp": stamp(0)},
+async def test_a_notebook_entry_whose_directory_is_spelled_otherwise_on_disk_reads_notebook(tmp_path: Path) -> None:
+    root = tmp_path / "mixed"
+    (root / "NoteBooks").mkdir(parents=True)  # the directory's spelling on disk; the store writes "notebooks/..."
+    _record(root, MANUAL, "Scotty", "ship")
+    cfg = MagicMock()
+    cfg.repo_path = str(root)
+    cfg.auto_commit = False
+    records = RecordsStore(cfg)
+    written = await records.write_notebook("Reyes", "warp-core", "coolant flow figures", department="engineering", classification="ship")
+    folds = os.path.samestat(os.stat(root / "NoteBooks"), os.stat(root / "notebooks"))  # True where the filesystem folds case
+    on_disk = Path(os.path.realpath(root / written)).relative_to(Path(os.path.realpath(root))).parts[0]
+    rule = RetractionRule(
+        mode="enforce", captain_counts=False, episodic_memory=None, records_store=records,
+        reader=lambda _agent: ("Bones", "medical"), event_log=None,
+    )
+    judgement = await rule.judge(BONES, (BONES,), [f"record:{written}", "record:NoteBooks/Reyes/warp-core.md", f"record:{MANUAL}"])
+    assert written == PEER  # premise: the real writer returns the lower-case spelling
+    assert on_disk == ("NoteBooks" if folds else "notebooks")  # premise: realpath keeps the spelling on disk
+    assert [v.reason for v in judgement.verdicts] == [
+        Reason.NOTEBOOK, Reason.NOTEBOOK if folds else Reason.NOT_FOUND, Reason.COUNTED,
     ]
-    async with world(tmp_path) as w:
-        agent, _ = await crew(w, ["proposal"], obeys_decision)
-        w.rt.event_log = SimpleNamespace(query=AsyncMock(return_value=rows))
-        episode = Episode(user_input="What is the coolant flow?", reflection="40 units.", timestamp=now,
-                          agent_ids=[agent.id], source="direct")
-        w.rt.episodic_memory = SimpleNamespace(
-            recall_for_agent=AsyncMock(return_value=[episode]), recall_weighted=AsyncMock(return_value=[]),
-            count_for_agent=AsyncMock(return_value=1))
-        question = {"text": "What is the coolant flow?"}
-        with patch("probos.crew_utils.is_crew_agent", return_value=True):
-            observation = await agent._recall_relevant_memories(
-                IntentMessage(intent="direct_message", params=question, target_agent_id=agent.id),
-                {"intent": "direct_message", "params": question})
-        asked = w.rt.event_log.query.await_args.kwargs
-    assert observation["recent_memories"][0]["verified"] is False  # an hour from the episode; the older row is not read
-    assert (asked["agent_id"], asked["limit"]) == (agent.id, 16)
 
 
 async def test_a_settled_entry_keeps_its_side_and_sources_through_the_freeze_and_restore() -> None:
@@ -1882,9 +1834,9 @@ REPLACE (substitute `YYYY-MM-DD`):
 # ProbOS Progress
 
 **AD-1427 S2b1 (YYYY-MM-DD), #2075 -- a crew member settles a held belief conflict through a crew tool, and adopting the other claim needs a cited source that counts, behind settings that are off.**
-- **Change.** New crew tool `belief_conflicts` (`tools/belief_conflicts_tool.py`), action `settle`, registered while `belief_revision.open_conflicts_enabled` is true and offered to the six crew departments. New module `cognitive/retraction_rule.py`: it judges each cited source (an episode of the agent's own, a Ship's Records path, an event log row), and writes one event log row per settle call (category `belief_revision`, event `held_conflict_settle`) with each source as given and how it was judged. New settings `belief_revision.retraction_rule` (off, shadow, enforce; off by default) and `belief_revision.captain_counts_as_source` (false by default). The rule checks kind, existence and the agent's right to read, not relevance; a record is judged by the file its path reaches, so another spelling of a notebook path still reads as a notebook entry. The tool refuses a call that does not carry write access to it. The row is kept within the governed query's row size. AD-541's recall cross-check (`cognitive_agent.py`) no longer takes a settlement row as a record that the agent acted. Conditions: the module docstrings of both new modules. Contract `prompts/ad-1427-s2b1-settle-tool-and-retraction-rule.md`.
+- **Change.** New crew tool `belief_conflicts` (`tools/belief_conflicts_tool.py`), action `settle`, registered while `belief_revision.open_conflicts_enabled` is true and offered to the six crew departments. New module `cognitive/retraction_rule.py`: it judges each cited source (an episode of the agent's own, a Ship's Records path, an event log row), and writes one event log row per settle call (category `belief_revision`, event `held_conflict_settle`) with each source as given and how it was judged. New settings `belief_revision.retraction_rule` (off, shadow, enforce; off by default) and `belief_revision.captain_counts_as_source` (false by default). The rule checks kind, existence and the agent's right to read, not relevance; a record is judged by the file its path reaches, so another spelling of a notebook path still reads as a notebook entry. The tool refuses a call that does not carry write access to it. The row is kept within the governed query's row size as that query shows it, redaction included. Conditions: the module docstrings of both new modules. Contract `prompts/ad-1427-s2b1-settle-tool-and-retraction-rule.md`.
 - **The Captain sees.** Nothing while `belief_revision.open_conflicts_enabled` is false (the default). Armed with `retraction_rule` at off, crew members are offered the tool and settling is refused. At shadow, settlements apply and `/log belief_revision` in the shell lists their rows, each with a detail such as "settled other no_counted_source 0/1". At enforce, adopting the other claim with no counted source is refused and the conflict stays held. The hold and list actions are slice 2b2.
-- Tests `tests/test_ad1427_s2b1_settle_and_retraction_rule.py` (23 functions, 57 cases, new); pins updated in `tests/test_ad1270e1_config_facade.py` (field definitions 1918 to 1920), `tests/test_ad1152_agentic_correlation.py` (the section's two new fields), `tests/test_ad1195_eventlog_pair_freeze.py` (the new event log pair) and `tests/test_ad1156_plan_execute_mode.py` (the tool is withheld in plan mode).
+- Tests `tests/test_ad1427_s2b1_settle_and_retraction_rule.py` (22 functions, 56 cases, new); pins updated in `tests/test_ad1270e1_config_facade.py` (field definitions 1918 to 1920), `tests/test_ad1152_agentic_correlation.py` (the section's two new fields), `tests/test_ad1195_eventlog_pair_freeze.py` (the new event log pair) and `tests/test_ad1156_plan_execute_mode.py` (the tool is withheld in plan mode).
 
 ```
 
@@ -1903,7 +1855,7 @@ REPLACE (substitute `YYYY-MM-DD`; the heading line keeps the base's em dash):
 ### AD-1427 S2b1 -- settling a held belief conflict needs a cited source that counts (YYYY-MM-DD, #2075)
 - **The rule.** Adopting the other claim of a held conflict needs a cited source that counts; keeping one's own claim is not judged. An episode counts from the agent's own memory when it is not a message and its source label is direct, ship_records, briefing or reflection; a Captain-labelled direct message or correction (the runtime's label, not an authenticated sender) counts only while `belief_revision.captain_counts_as_source` is true. A Ship's Records path counts when the agent may read the file it reaches and that file is not a crew notebook entry. An event log row counts when it exists and is not a settlement row. Modes: off, shadow, enforce. Conditions: the module docstring of `cognitive/retraction_rule.py`.
 - **Why.** Acceptance line 2 of #2075: the 2026-11-28 failure was crew adopting a correction that cited nothing. Who sent a correction is not its source, so messages, Ward Room posts, chat and notebook entries do not count, and every secondhand episode reads secondhand because no episode field records what it cites.
-- **The log.** The hash-chained event log, not the belief shadow ledger (whose trigger check and schema version would need a version-2 file). Rows carry the agent, the conflict id, the mode, the side, the outcome and each source as given with its verdict, and no claim value or topic, because agents granted `event_log_query` can read them. AD-541's recall cross-check skips settlement rows, which record a tool call, not the remembered event.
+- **The log.** The hash-chained event log, not the belief shadow ledger (whose trigger check and schema version would need a version-2 file). Rows carry the agent, the conflict id, the mode, the side, the outcome and each source as given with its verdict, and no claim value or topic, because agents granted `event_log_query` can read them. AD-541's recall cross-check is unchanged: it counts any row of the agent within 120 s of an episode as corroboration, a settlement row as much as the `tool_started` and `tool_invoked` rows of any tool call; an allow-list of action categories for it is a follow-up on #2075.
 - **Rejected.** A settle action without the rule; the belief shadow ledger or a new store as the log; judging relevance; an event id for the Captain's message (his message is recorded as an episode in the agent's own memory); `retraction_rule` defaulting to shadow.
 
 ```
@@ -1913,10 +1865,10 @@ REPLACE (substitute `YYYY-MM-DD`; the heading line keeps the base's em dash):
 **Focused command** (after applying, and on the frozen candidate as the consolidated focused check with S1's and S2a's; executed in the oracle, section 18: 40 files, 2,779 tests in three processes, about 10.5 minutes at `-n 0`; before the two regenerators exactly three tests are red, named in section 18. Run it with a bound of 20 minutes, split in two processes if a tool limit needs it, Revision note O3):
 
 ```
-d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s2b1_settle_and_retraction_rule.py tests/test_ad1427_s2a_divergence_conflicts.py tests/test_ad1427_s1_held_conflicts.py tests/test_ad1426_s1_belief_shadow.py tests/test_ad1426_s2_episode_contradictions.py tests/test_ad1426_s3_observable_mismatch.py tests/test_ad1426_s4_corroboration_tool.py tests/test_ad1139_oracle_query_tool.py tests/test_ad1140_publish_finding.py tests/test_ad1153_browser_agentic_loop.py tests/test_ad628i_drill_query_tool.py tests/test_bf1015_s1_read_record.py tests/test_ad1356_s2_tool_effect_table.py tests/test_ad1156_plan_execute_mode.py tests/test_ad1156_plan_mode_scope.py tests/test_ad1195_eventlog_pair_freeze.py tests/test_ad1195_durable_event_seam.py tests/test_bf984_recall_gate_coverage.py tests/test_ad1270e1_config_facade.py tests/test_ad1185_config_profiles.py tests/test_config_reference_current.py tests/test_ad1270e2f_knowledge_models.py tests/test_ad1152_agentic_correlation.py tests/test_layer_boundaries.py tests/test_ad1375_s1a_conclusions_and_census.py tests/test_ad1184_ad_ledger.py tests/test_ad521_swe_pipeline_separation.py tests/test_ad566e_collective_tests.py tests/test_ad566d_domain_tests.py tests/test_ad722b_5a_federation_telemetry_relay.py tests/test_ad731a_1c_auto_resolve.py tests/test_ad828_startup_incomplete.py tests/test_bf908_crew_scope_token.py tests/test_issue1419_failed_start_rollback.py tests/test_ad1360_s1_cycle_trace.py tests/test_ad1375_s1b_recall_and_practice.py tests/test_bf1019_drift_scheduler_first_check.py tests/test_ad1239_mcp_before_the_browser.py tests/test_ad1279_fault_finds_its_trace.py tests/test_ad1190_delegation_tree_budget.py tests/test_memory_integrity.py tests/test_bf934_s3_intended_actions_ledger.py tests/test_ad584_recall_qa_fix.py tests/test_ad979d_slice2_live_wiring.py tests/test_ad981b_recall_confidence_gating.py tests/test_ad567b_anchor_recall.py -q -n 0 -p no:randomly
+d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s2b1_settle_and_retraction_rule.py tests/test_ad1427_s2a_divergence_conflicts.py tests/test_ad1427_s1_held_conflicts.py tests/test_ad1426_s1_belief_shadow.py tests/test_ad1426_s2_episode_contradictions.py tests/test_ad1426_s3_observable_mismatch.py tests/test_ad1426_s4_corroboration_tool.py tests/test_ad1139_oracle_query_tool.py tests/test_ad1140_publish_finding.py tests/test_ad1153_browser_agentic_loop.py tests/test_ad628i_drill_query_tool.py tests/test_bf1015_s1_read_record.py tests/test_ad1356_s2_tool_effect_table.py tests/test_ad1156_plan_execute_mode.py tests/test_ad1156_plan_mode_scope.py tests/test_ad1195_eventlog_pair_freeze.py tests/test_ad1195_durable_event_seam.py tests/test_bf984_recall_gate_coverage.py tests/test_ad1270e1_config_facade.py tests/test_ad1185_config_profiles.py tests/test_config_reference_current.py tests/test_ad1270e2f_knowledge_models.py tests/test_ad1152_agentic_correlation.py tests/test_layer_boundaries.py tests/test_ad1375_s1a_conclusions_and_census.py tests/test_ad1184_ad_ledger.py tests/test_ad521_swe_pipeline_separation.py tests/test_ad566e_collective_tests.py tests/test_ad566d_domain_tests.py tests/test_ad722b_5a_federation_telemetry_relay.py tests/test_ad731a_1c_auto_resolve.py tests/test_ad828_startup_incomplete.py tests/test_bf908_crew_scope_token.py tests/test_issue1419_failed_start_rollback.py tests/test_ad1360_s1_cycle_trace.py tests/test_ad1375_s1b_recall_and_practice.py tests/test_bf1019_drift_scheduler_first_check.py tests/test_ad1239_mcp_before_the_browser.py tests/test_ad1279_fault_finds_its_trace.py tests/test_ad1190_delegation_tree_budget.py -q -n 0 -p no:randomly
 ```
 
-(Review round 1 adds the last six: the AD-541 corroboration's tests, BF-934's corroboration test and harness, and the three files that read `inspect.getsource(CognitiveAgent._recall_relevant_memories)`, `test_ad584_recall_qa_fix.py:347`, `:367`, `test_ad979d_slice2_live_wiring.py:191`, `test_ad981b_recall_confidence_gating.py:246`; none asserts the changed lines.)
+(Review round 1 added six AD-541 and BF-934 recall files for Section 6b; review round 2 drops them with Section 6b: `cognitive_agent.py` is not changed. The command lists 40 files again.)
 
 **How the set is built** (rules h, i and l):
 - the new file; S1's and S2a's files (the consumers of `settle` and the holder the new tests drive);
@@ -1939,7 +1891,7 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s2b1_settle_and_retraction_
 | default-false boolean census | `config-profiles.yaml` (after S2a) | updated (P-C2), with a row (P-C3) |
 | `_GATED_TOOL_IDS` membership | 5 test files, each a membership or subset assertion (A8) | unchanged; the new file asserts the new member |
 | the offered tool list | tests that assert `tools == []` with nothing registered | unchanged: the new block adds only when the tool is registered |
-| the corroboration query's `limit=1` (P-A1 makes it 16 and filters) | `test_ad1195_durable_event_seam.py:1868-1869` calls `event_log.query(agent_id=..., limit=1)` itself (a premise about the log, not the consumer); `test_memory_integrity.py:175` mocks `query` with rows that have no `category` (kept by `.get`); no test asserts the consumer's call arguments (`Grep "query\.assert|query\.call_args|query\.await_args|limit=1,"` over the AD-541 and BF-934 files: none) | unchanged; the new stub test pins `limit` 16 |
+| `bounded_json_payload` (review round 2: a new caller in `retraction_rule.py`) | `substrate/durable_events.py:39`, `:591` (its one `src` caller before this slice; Grep `bounded_json_payload` over `src`); `tests/test_ad1195_durable_event_seam.py:49`, `:303`, `:878`, `:1691`, `:1829` (direct uses); no test counts its callers | unchanged; the new row test calls it to state what the reader shows |
 | plan-mode and effect-table sets | `agent_mode.py:68-86`, `effect_tiers.py:34-48` and their tests | the two source sets unchanged by design (R7). The plan-mode census `test_ad1156_plan_execute_mode.py:936-950` requires each offered id to be allowed or listed in its `_WITHHELD` (`:81-84`): updated by P-W1 (Section 6a; O1) |
 
 **Census tests that could change their count (rule i):** no test counts modules under `src` or tools in a registry with every flag off (the registration returns False). The EventLog census changes and is updated (P-E1). The `Episode(` censuses (`test_bf938_episode_source_guard.py`, `test_ad1360_s2b_direct_producer_guard.py`) count production constructions; the new source constructs none. `test_bf984_recall_gate_coverage.py:152-196` pins callers of `recall_for_agent_scored` only.
@@ -1976,7 +1928,8 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s2b1_settle_and_retraction_
 | M10 | retraction_rule.py | `if path.startswith("/") or ":" in path:` + return (R1-1) | drop both | an absolute or drive path reads nothing | source table (`manual`, `rooted` count) |
 | M10a | same line | drop `path.startswith("/") or ` | a path rooted without a drive reads nothing | source table (`rooted`, every platform) |
 | M10b | same line | drop ` or ":" in path` | a drive path reads nothing | source table (`manual`; Windows only: elsewhere `manual` starts with `/`) |
-| M11 | retraction_rule.py | `if canonical.startswith("notebooks/"):` (R1-1) | `if path.startswith("notebooks/"):` | **the notebook check judges the file, not the spelling** | source table (`manuals/../notebooks/...` everywhere; `Notebooks/...`, `NOTEBOOKS/...` where case folds); link test |
+| M11 | retraction_rule.py | `if _in_notebooks(target, root):` (R1-1, R2-1) | `if target.relative_to(root).as_posix().startswith("notebooks/"):` (round 1's check) | **the notebook check judges the directory, not its spelling on disk** | mixed-case test (Windows: the directory spelled `NoteBooks` on disk; elsewhere the mutant is equivalent, the store writing a separate `notebooks`). Executed in the round-2 call: killed by that test alone |
+| M11a | retraction_rule.py | `return os.path.samestat(os.stat(root / parts[0]), os.stat(root / NOTEBOOKS_DIR))` (R2-1) | `return parts[0] == NOTEBOOKS_DIR` | the comparison is by file identity, not by name | mixed-case test (Windows) |
 | M12 | retraction_rule.py | same line + `return Reason.NOTEBOOK` | drop both | **a notebook entry does not count** | acceptance test (`notebook` refusal), shadow test, source table |
 | M13 | retraction_rule.py | `not record_is_readable(` clause | drop the clause (keep the dict check) | the frontmatter rule applies | source table (`anonymous`, dept-note) |
 | M14 | retraction_rule.py | `if not (body.isascii() and body.isdigit())` | `if not body.isdigit()` | an ASCII digit id only | source table (`event:²`) |
@@ -1994,7 +1947,7 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s2b1_settle_and_retraction_
 | M26 | belief_conflicts_tool.py | `if type(value) is not list or len(value) > MAX_SOURCE_IDS:` | `if type(value) is not list:` | at most 16 sources | inputs [17-sources], [64-sources] |
 | M27 | belief_conflicts_tool.py | `except Exception:` around `judge` | `except ZeroDivisionError:` | a judgement that raises changes nothing | judge-raises test |
 | M28 | belief_conflicts_tool.py | `if enabled is not True or tool_registry is None or agents is None or rule is None:` | `if tool_registry is None or agents is None or rule is None:` | **registered only while armed** | fields test |
-| M29 | belief_conflicts_tool.py | `if self._rule.captain_counts else "a direct message, the Captain's included"` | swap the arms | the text states the field | description test |
+| M29 | belief_conflicts_tool.py | `if self._rule.captain_counts else "a direct message, one labelled as the Captain's included"` (anchor as R1-5 left it) | swap the arms | the text states the field | description test |
 | M30 | agentic_dispatch.py | the P-D2 block | delete the `if` block, keep `belief_conflict_ids: list[str] = []` | **the executor offers it** | executor test |
 | M31 | runtime.py | `enabled=self.config.belief_revision.open_conflicts_enabled,` | `enabled=True,` | registered only while armed | runtime test [off] |
 | M32 | runtime.py | `mode=self.config.belief_revision.retraction_rule,` | `mode="shadow",` | the mode is the config's | runtime test [armed] |
@@ -2006,15 +1959,14 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s2b1_settle_and_retraction_
 | M38 | same line | drop ` or not target.is_file()` | a directory reads nothing | source table (`record:manuals`: the read raises, `lookup_failed`) |
 | M39 | retraction_rule.py | the `try:` around `target = Path(os.path.realpath(root / path))` and its `except (OSError, RuntimeError, ValueError):` + return (R1-1) | keep only the assignment | a name the filesystem refuses reads nothing | source table (the NUL row; Oracle: pending, see section 20 item 5) |
 | M40 | retraction_rule.py | `while shown and _row_bytes(agent_id, detail, data) > MAX_ROW_BYTES:` (R1-4) | `while False:` | **the row reaches the governed query whole** | row test [worst] |
-| M41 | retraction_rule.py | `text = json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":"))` (R1-4) | `ensure_ascii=True` | the row is measured as the reader measures it | row test [two-byte] |
+| M41 | retraction_rule.py | `text = json.dumps(shown, ensure_ascii=False, sort_keys=True, separators=(",", ":"))` (R1-4; R2-3 renamed `row` to `shown`) | `ensure_ascii=True` | the row is measured as the reader measures it | row test [two-byte]. Executed in the round-2 call: killed by [two-byte] alone |
 | M42 | retraction_rule.py | `sources[shown][0] = ""` (R1-4) | `sources[0][0] = ""` | the last texts give way first, every verdict kept | row test [worst] |
 | M43 | belief_conflicts_tool.py | `if context.get("permission") not in _WRITE_GRANTS:` + return (R1-2) | drop both | **settling needs write access at the call** | permission test; no-agent [no-permission], [read-permission] |
 | M44 | belief_conflicts_tool.py | `_WRITE_GRANTS = frozenset({ToolPermission.WRITE.value, ToolPermission.FULL.value})` | drop `ToolPermission.WRITE.value, ` | write is enough | acceptance test, every test that passes `CTX` |
 | M45 | belief_conflicts_tool.py | `[] if logged else [REFUSAL_NOT_LOGGED]` (R1-6) | `[] if logged else [LOG_NOT_WRITTEN]` | a refusal's notice promises nothing | row-failure [refused] |
 | M46 | belief_conflicts_tool.py | `"a direct message or correction labelled as the Captain's counts; any other direct message"` (R1-5) | `"a direct message or correction from the Captain counts; any other direct message"` | the text says label, not sender | description test [field-true] |
-| M47 | cognitive_agent.py | `corroborating = [evt for evt in corroborating if evt.get("category") != SETTLEMENT_CATEGORY][:1]` (R1-3) | `corroborating = corroborating[:1]` | **a settlement row corroborates nothing** | corroboration test [settlement-only]; stub test |
-| M48 | cognitive_agent.py | `limit=16,` (R1-3) | `limit=1,` | an older row still corroborates | corroboration test [older-row-kept]; stub test |
-| M49 | same filter line | drop `[:1]` | only the newest other row is compared, as before | stub test |
+| M47 to M49 | ~~cognitive_agent.py~~ | retired: Section 6b is dropped in review round 2 (R2-D) | | | |
+| M50 | retraction_rule.py | `shown = {key: bounded_json_payload(value)[0] for key, value in row.items()}` (R2-3) | `shown = row` (round 1's measure) | **the row is measured as the reader shows it, redaction included** | row test [token-like]. Executed in the round-2 call: killed by [token-like] alone, the reader returning `data={'_truncated': True}`, `truncated=True` |
 
 Not in the table, with the reason:
 - `records_store=self._records_store` and `reader=partial(records_reader_for, self)` in `runtime.py`: the runtime test drives an episode source only, and a started test runtime's records store is not seeded. Review property 4 (section 10) covers both.
@@ -2022,19 +1974,19 @@ Not in the table, with the reason:
 - the log lines: no property rests on their text.
 - (R1-1) the `try`/`except Exception` around `Path(os.path.realpath(self._records.repo_path))`: dropping it turns `lookup_failed` into the tool's `UNAVAILABLE` for a store whose tree cannot be located; both leave the entry held and count nothing, and no property rests on the difference. `read_entry(canonical, ...)` rather than the given spelling: equivalent, because `read_entry` resolves the same file (`records_store.py:1541`, `:1928`); the canonical path is passed so the file read is the file judged.
 - (R1-4) the value of `MAX_ROW_BYTES` (3,840): the row test pins that the worst row reaches the reader whole and that ASCII and two-byte rows keep all 16 texts; a mutant that moves the value by a few bytes is not separable without a row tuned to the boundary. `"surrogatepass"` in `_row_bytes`: it keeps a lone surrogate in a source from raising inside `record` (where `except Exception` would catch it and the row would go unwritten); no test supplies one (section 20, item 6).
-- (R1-3) `from probos.cognitive.retraction_rule import SETTLEMENT_CATEGORY` inside P-A1's `try`: dropping it is a `NameError` that the block's own `except Exception: pass` turns into "unverified" for every episode, which the corroboration test [older-row-kept] kills; not listed separately.
+- (R2-1) `if len(parts) < 2: return False` in `_in_notebooks`: equivalent, because a file directly under the tree is not the notebooks directory, so `samestat` is False for it anyway; kept to skip two `stat` calls. `except OSError: return False`: every test tree has a `notebooks` directory; in a tree without one no file can be a notebook entry, and the mutant `return True` would refuse every record there (the refusing direction, never a count); no property of this slice rests on such a tree.
 
 **Operation counts (rule f).** The source table counts one `get_by_ids` call for ten episode sources, two `read_entry` calls (the canonical paths `manuals/coolant.md` and `reports/private-log.md`) and three `get_event_chain` calls for 31 sources; the keep-own test counts none of the three. Inputs past 16 sources (17 and 64, four times the 16 expected) are refused before any read.
 
 ## 8. Phases (the orchestrator; checkpoint after each)
 
 1. **Preconditions.** S1 and S2a are applied and their focused commands green. `git rev-parse HEAD`; `git diff --stat HEAD` shows only S1's and S2a's files, the three contracts and any batch-mate's files. A Glob for `src/probos/cognitive/retraction_rule.py`, `src/probos/tools/belief_conflicts_tool.py` and `tests/test_ad1427_s2b1*` returns nothing. A Grep for `belief_conflicts|retraction_rule|captain_counts_as_source|held_conflict_settle` in `src`, `tests` and `docs/development` returns nothing (A1).
-2. **Apply** Sections 1 to 8. Checkpoint: `pytest --collect-only -q tests/test_ad1427_s2b1_settle_and_retraction_rule.py` lists 57.
+2. **Apply** Sections 1 to 8. Checkpoint: `pytest --collect-only -q tests/test_ad1427_s2b1_settle_and_retraction_rule.py` lists 56.
 3. **Regenerate** the config reference and the facade baseline (section 4).
 4. **Focused command and preflight** (section 7).
 5. **Mutation campaign** only for a source file that differs from its block (section 7).
 6. **Trackers.** Substitute `YYYY-MM-DD` in P-T1 and P-T2. Run `gen_ad_ledger.py`, then `--check`, then `git diff --check`.
-7. **Stage** the section 4 paths by name. Checkpoint: `git diff --cached --stat` lists exactly 18 files (14 code, config, docs and test, 4 trackers), none with more than 200 deletions.
+7. **Stage** the section 4 paths by name. Checkpoint: `git diff --cached --stat` lists exactly 17 files (13 code, config, docs and test, 4 trackers), none with more than 200 deletions.
 
 ## 9. Gate (main session only)
 
@@ -2054,23 +2006,23 @@ Brief the Diff Reviewer (security and data-integrity sensitive: also the Copilot
 3. The tool reads the working memory of `context["agent_id"]` alone (`self._agents.get(agent_id)`), no parameter names an agent, and the tool reads no EventLog row. An episode counts only when its `agent_ids` hold the agent's slot or sovereign id; a record only through `read_entry` plus `record_is_readable` with the agent's reader, never the unrestricted reader.
 4. `runtime.py` passes the runtime's own episodic memory, records store, `records_reader_for` bound to the runtime, and event log; the registration sits after AD-1426 S4's and before Phase 8.
 5. A Captain-labelled episode counts only on the `dm` or `feedback` channel with trigger agent `captain`, and only while `captain_counts_as_source` is true; every other message channel, and `direct_message` on any channel, reads `message`. No text calls the label an authenticated sender.
-6. A record is judged by the file its path reaches (resolved under `RecordsStore.repo_path`, links followed): every spelling of a notebook entry's path, a link to it included, reads `notebook`; a path outside the tree, absolute, with a drive or reaching no file is not read; `read_entry` reads the canonical path.
-7. The row carries no claim value or topic; each source is cut to 96 characters, and the row reaches `query_governed` whole (its JSON at most `MAX_ROW_BYTES` as that reader measures it, the last texts blanked first, every verdict kept); a failed write leaves the outcome, and only a settlement's notice says the entry keeps the sources.
+6. A record is judged by the file its path reaches (resolved under `RecordsStore.repo_path`, links followed): every spelling of a notebook entry's path, a link to it included, reads `notebook`, and so does a file under a notebook directory spelled otherwise on disk where the filesystem folds case (the directory compared by device and file id, `os.path.samestat`, not by name); a path outside the tree, absolute, with a drive or reaching no file is not read; `read_entry` reads the canonical path.
+7. The row carries no claim value or topic; each source is cut to 96 characters, and the row reaches `query_governed` whole (its JSON at most `MAX_ROW_BYTES` as that reader shows and measures it, each value through `bounded_json_payload` first, so redaction that lengthens a text is counted; the last texts blanked first, every verdict kept); a failed write leaves the outcome, and only a settlement's notice says the entry keeps the sources.
 10. **The tool refuses a call without write or full in `context["permission"]`** before reading any working memory, whether it came through the executor, `check_and_invoke` or `ToolContext.invoke`, and whatever the offer saw.
-11. **AD-541's recall cross-check** (`cognitive_agent.py`, P-A1) takes no settlement row as corroboration and still compares the newest other row of the agent, as before; `/log`, the proactive context and `event_log_query` show the rows unchanged.
+11. **`cognitive_agent.py` is not in the diff** (Section 6b dropped, R2-D); AD-541's cross-check reads the agent's newest row as at the base.
 8. Every condition stated in a docstring, comment, config description, the tool text, tracker or PR text is the check the code makes (rules a and m). No "never", "only" or "cannot" without a cited line.
-9. The consumers that must accept the change: S1's `HeldConflicts.get` and `settle` (S1 block `:382-464`) and render; `ToolRegistry.check_and_invoke` (`registry.py:364-501`) and the executor's offer (`agentic_dispatch.py:3715-3853`); `EventLog.log`, `EventLog.query_governed` (the governed reader's 4,096-byte row cut, `event_log.py:330-349`) and the AD-1195 pair census; `CognitiveAgent._recall_relevant_memories` (AD-541, `cognitive_agent.py:12523-12545`) and the prompt it feeds; `RecordsStore.read_entry` and `repo_path`; the config gates.
+9. The consumers that must accept the change: S1's `HeldConflicts.get` and `settle` (S1 block `:382-464`) and render; `ToolRegistry.check_and_invoke` (`registry.py:364-501`) and the executor's offer (`agentic_dispatch.py:3715-3853`); `EventLog.log`, `EventLog.query_governed` (its redaction, `event_log.py:140-147`, and its 4,096-byte row cut, `:330-349`) and the AD-1195 pair census; `RecordsStore.read_entry` and `repo_path`; the config gates.
 
 ## 11. PR body
 
-> AD-1427 S2b1 (`Refs #2075`). New crew tool `belief_conflicts` (action `settle`): a crew member settles a belief conflict held in its own working memory in favour of its own claim or the other claim, citing sources. New `cognitive/retraction_rule.py` judges each source (an episode of the agent's own, a Ship's Records path, an event log row) by kind, existence and the agent's right to read, not by relevance, and writes one event log row per settle call (category `belief_revision`, event `held_conflict_settle`) with each source as given and its verdict. New settings `belief_revision.retraction_rule` (off, shadow, enforce; default off) and `belief_revision.captain_counts_as_source` (default false). The tool is registered while `belief_revision.open_conflicts_enabled` is true. The conditions are in the two module docstrings. Acceptance line 2 of #2075 is tested through slice 2a's holder, the tool registry and the agentic executor. The hold and list actions are slice 2b2. A record is judged by the file its path reaches; the tool refuses a call without write access; the row fits the governed query; AD-541's recall cross-check (`cognitive_agent.py`) takes no settlement row as corroboration. Tests: `tests/test_ad1427_s2b1_settle_and_retraction_rule.py` (23 functions, 57 cases); pins updated in `test_ad1270e1_config_facade.py`, `test_ad1152_agentic_correlation.py`, `test_ad1195_eventlog_pair_freeze.py` and `test_ad1156_plan_execute_mode.py`; config reference, facade baseline and profile manifest regenerated or extended. Review: <rounds and outcome>. Gate: `<batch label>`, <full | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/<batch label>.receipt.json`. **The Captain sees nothing after the merge until he arms `open_conflicts_enabled`, and no settlement applies until he also sets `retraction_rule`.** Needs the Captain before the rule is armed: whether a Captain-labelled direct message or correction (the runtime's label, not an authenticated sender) counts as a cited source (`captain_counts_as_source`).
+> AD-1427 S2b1 (`Refs #2075`). New crew tool `belief_conflicts` (action `settle`): a crew member settles a belief conflict held in its own working memory in favour of its own claim or the other claim, citing sources. New `cognitive/retraction_rule.py` judges each source (an episode of the agent's own, a Ship's Records path, an event log row) by kind, existence and the agent's right to read, not by relevance, and writes one event log row per settle call (category `belief_revision`, event `held_conflict_settle`) with each source as given and its verdict. New settings `belief_revision.retraction_rule` (off, shadow, enforce; default off) and `belief_revision.captain_counts_as_source` (default false). The tool is registered while `belief_revision.open_conflicts_enabled` is true. The conditions are in the two module docstrings. Acceptance line 2 of #2075 is tested through slice 2a's holder, the tool registry and the agentic executor. The hold and list actions are slice 2b2. A record is judged by the file its path reaches; the tool refuses a call without write access; the row fits the governed query as that query shows it, redaction included. AD-541's recall cross-check is unchanged: a settle call's rows count there as any tool call's do (an allow-list for it is a follow-up on #2075). Tests: `tests/test_ad1427_s2b1_settle_and_retraction_rule.py` (22 functions, 56 cases); pins updated in `test_ad1270e1_config_facade.py`, `test_ad1152_agentic_correlation.py`, `test_ad1195_eventlog_pair_freeze.py` and `test_ad1156_plan_execute_mode.py`; config reference, facade baseline and profile manifest regenerated or extended. Review: <rounds and outcome>. Gate: `<batch label>`, <full | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/<batch label>.receipt.json`. **The Captain sees nothing after the merge until he arms `open_conflicts_enabled`, and no settlement applies until he also sets `retraction_rule`.** Needs the Captain before the rule is armed: whether a Captain-labelled direct message or correction (the runtime's label, not an authenticated sender) counts as a cited source (`captain_counts_as_source`).
 
 ## 12. What this does not change
 
 - S1's and S2a's files and tests (except the pinned texts named in section 6, Section 5).
 - The hold and list actions (S2b2); the alert hold in `check_divergence` (S3); settlement by record or reader and the crash-safe freeze (S4).
 - `event_log.py`, `episodic.py`, `records_store.py`, `read_record_tool.py`, `belief_shadow*.py`; the belief shadow ledger's schema.
-- `cognitive_agent.py` beyond P-A1 (the corroboration query reads 16 rows and skips settlement rows); the AD-541 rule itself (any other row of the agent within 120 s still corroborates) is as it was.
+- `cognitive_agent.py`: AD-541's cross-check is as at the base; it counts a settle call's rows as it counts any tool call's `tool_started` and `tool_invoked` rows (R2-D).
 - The chat route's authentication (section 19, item d): the label stays the runtime's; endpoint authentication is a separate matter.
 - `agent_mode.py`'s plan-mode set and `effect_tiers.py`'s table (R7).
 - `config/system.yaml`, `ui/`, `types.py`.
@@ -2083,8 +2035,9 @@ Brief the Diff Reviewer (security and data-integrity sensitive: also the Copilot
 
 ## 14. Acceptance criteria
 
-- The 57 new cases pass (the link case may skip on a host that cannot create a symbolic link) and every focused file stays green.
-- **Review round 1:** every notebook spelling and a link read `notebook` (M11, M12); a call without write access is refused (M43); a settlement row corroborates no memory and an older row still does (M47, M48); the worst row reaches `query_governed` whole (M40, M41); a refusal's notice promises nothing (M45); no text says "from the Captain" (M46).
+- The 56 new cases pass (the link case may skip on a host that cannot create a symbolic link, as it does on the Captain's host: WinError 1314) and every focused file stays green.
+- **Review round 1:** every notebook spelling and a link read `notebook` (M11, M12); a call without write access is refused (M43); the worst row reaches `query_governed` whole (M40, M41); a refusal's notice promises nothing (M45); no text says "from the Captain" (M46).
+- **Review round 2:** a notebook directory spelled otherwise on disk is still the notebook directory where the filesystem folds case (M11, M11a); the row reaches `query_governed` whole after redaction (M50); `cognitive_agent.py` is not in the diff.
 - **#2075 acceptance line 2, through the real path:** an entry held by S2a's holder is not settled by an unsourced correction or one citing the other agent's notebook entry, and is settled by one citing a readable record, logged with each source and its verdict (acceptance test; M12, M21 killed).
 - **Rule k:** with every flag off nothing is registered or offered (executor test `before`, runtime test [off]; M28, M31, M35, M36 killed).
 - **Rule d:** registered before Phase 8 with the runtime's mode, episodic memory and event log (runtime test; M32 to M34 killed); a call before registration finds no tool (executor test).
@@ -2092,7 +2045,7 @@ Brief the Diff Reviewer (security and data-integrity sensitive: also the Copilot
 - **Rules f and g:** one episode read for all episode sources, one read per record or event source that passes its checks; 17 and 64 sources refused before any read (source table, inputs tests; M10, M26 killed).
 - **Rule n:** the tool settles in the caller's own working memory alone (own-memory test; M24 killed); another agent's episode reads as not found (M2 killed); the row carries no claim value or topic (row test).
 - The preflight is green after the two regenerators.
-- M1 to M49 KILLED (M10a, M10b included; M10b on Windows), except M8, retired with the line it mutated (O4).
+- M1 to M46, M11a and M50 KILLED (M10a, M10b included; M10b, M11 and M11a on Windows), except M8, retired with the line it mutated (O4); M47 to M49 retired with Section 6b (R2-D).
 - No file outside section 4 changed.
 - Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
@@ -2190,9 +2143,36 @@ Read tests/bf934_world.py:105-195          world(tmp_path, *, event_log=False); 
 Read tests/test_bf934_s3_intended_actions_ledger.py:258-300   the row -> recall -> prompt pattern; query_governed read-back
 Read tests/test_memory_integrity.py:126-200 AD-541 tests mock query rows {"timestamp": ...} (no category)
 grep -n 'trigger_agent="captain"|channel="dm"' src/probos/cognitive/dm/reply_pipeline.py   2650, 2652
-grep -n 'host=|127\.0\.0\.1' src/probos/__main__.py   879 host default "127.0.0.1"; 434 admits "0.0.0.0"
+grep -n 'host=|127\.0\.0\.1' src/probos/__main__.py   879 host default "127.0.0.1" (round 1 also cited 434: that line is
+  the NATS auto-start's host check, not the HTTP binding; corrected in review round 2, below)
 Read scripts/check_architecture_principles.py:40-60   57-59 CognitiveAgent frozen by triggers [lines, methods], no magnitude
 grep -n 'requires-python' pyproject.toml   9 ">=3.12"
+
+Review round 2 (2026-12-18, oracle tree G:\tmp\arch-oracle-2075s2b-r2, the S2b1 candidate staged; files named as there):
+grep -n "0\.0\.0\.0|127\.0\.0\.1|uvicorn\.(run|Config)|host=" src/probos/__main__.py
+  434 if host not in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):  (NATS auto-start; 472 "-a", host)
+  875-879 async def _serve(..., host: str = "127.0.0.1"); 1023-1024 uvicorn.Config(app, host=host, ...);
+  4712 serve_parser.add_argument("--host", type=str, default="127.0.0.1"); 4865 host=args.host
+Read src/probos/substrate/event_log.py:30-49, 136-395
+  34 _MAX_JSON_STRING_CHARS = 512; 36 _MAX_SERIALIZED_ROW_BYTES = 4_096; 140-147 _bounded_redacted_text
+  (PIIRedactor.redact_all, then the cap); 204 strings in data through it; 269-271 bounded_json_payload (public);
+  285 _decode_event_data detaches the data; 319-327 _canonical_json_size; 330-349 _fit_row_to_byte_cap
+grep -n "_decode_event_data|_fit_row_to_byte_cap|_bounded_optional_text\(raw_row" src/probos/substrate/event_log.py
+  1040 agent_id, 1043 detail (redacted, capped 256 and 512); 1047 data; 1061 the byte cap
+Read src/probos/security/pii_redaction.py:10-73   17-24 _TOKEN_PATTERN (token= followed by a quoted or bare value);
+  57 a quoted value becomes "[REDACTED]" in its quotes; 66-73 redact_all
+grep -n "bounded_json_payload" src/ tests/
+  event_log.py:269; durable_events.py:39, :591; test_ad1195_durable_event_seam.py:49, :303, :878, :1691, :1829
+Read src/probos/tools/executor.py:1043-1078, 1162-1188, 1310-1340, 1369-1434, 1542-1582
+  1060-1061 metadata agent_id and tool_id; 1172-1176 ordinary record: agent column = metadata agent_id, detail = tool_id;
+  1326-1332 TOOL_INVOKED row; 1386-1426 start hook (no tool filter) writes TOOL_STARTED; 1554-1565 wire_durable_tool_records
+Read src/probos/cognitive/agentic_dispatch.py:3105-3140   3125-3128 wire_durable_tool_records(executor, event_log=runtime.event_log)
+Read src/probos/substrate/event_log.py:872-916   query(category, agent_id, limit, *, exclude_category): one excluded category
+Read src/probos/cognitive/cognitive_agent.py:12523-12545   (after reverting P-A1) query(..., limit=1, exclude_category=...)
+grep -n '"notebooks"' src/probos/knowledge/records_store.py   46, 149, 1260, 1345; 1065 write_notebook path f"notebooks/{callsign}/..."
+grep -n "MAX_CONFLICT_ID_CHARS\s*=|MAX_SOURCE_ID_CHARS\s*=|MAX_SOURCE_IDS\s*=" src/probos/cognitive/open_conflicts.py
+  56 MAX_SOURCE_IDS = 16; 57 MAX_SOURCE_ID_CHARS = 256; 59 MAX_CONFLICT_ID_CHARS = 64
+Read tests/test_layer_boundaries.py:14-60   51 "cognitive": {"knowledge", "substrate", "mesh"} (the new import is allowed)
 ```
 
 ## 16. Absence Verified (2026-12-18 at `dfa27abda`)
@@ -2261,6 +2241,21 @@ A11 CLAIM: AD-541's cross-check is the only src reader that takes an agent's Eve
           thread_priority/service.py:196 (query_structured by event name); durable_events.py:532, :538 (by routed key);
           event_log_query_tool.py:568 (query_governed, shown to the agent)
    HOLDS: yes for these entry points: none but :12527 turns a row into a verdict about an episode
+
+A12 CLAIM: the executor's durable lifecycle rows are written for every tool, with no tool filter (review round 2)
+   RUN:   Read executor.py:1369-1434 (make_start_hook), 1246-1340 (make_audit_hook's durable write), 1542-1565
+          (wire_durable_tool_records); Grep "tool_started|tool_invoked" src/probos
+   FOUND: the start hook returns early only on an already-started invocation or a spent run budget (1390-1410);
+          no branch reads the tool id to decide whether to write (1422-1426, 1326-1332; 1298 reads it only to attach
+          run_command's policy record); the wiring adds the hooks with no
+          predicate (1556-1564); the only other hits are the event registry and the persistence table
+          (event_registry/tool_use.py:29, :31; event_persistence.py:110-111) and executor.py:1139 (a strict reason code)
+   HOLDS: yes: a settle call's tool_started/tool_invoked rows are those of any tool call
+
+A13 CLAIM: no test counts the callers of bounded_json_payload (review round 2)
+   RUN:   Grep "bounded_json_payload" tests/
+   FOUND: test_ad1195_durable_event_seam.py:49, :303, :878, :1691, :1829 (direct uses); the new test file
+   HOLDS: yes
 ```
 
 ## 17. Prior Art and Blind Spots (date used: 2026-12-18)
@@ -2280,7 +2275,7 @@ A11 CLAIM: AD-541's cross-check is the only src reader that takes an agent's Eve
   - **Rows reach other agents.** Agents granted `event_log_query` read the data, and every agent's proactive context names the category and event of recent rows (R3). The row carries no claim text; the source ids as given can hold whatever an agent wrote there (96 characters at most).
   - **A race between judging and settling:** the entry can change while the rule awaits its lookups (S2a's holder can update the claims). `settle` then applies to the entry as it is; the judged sources are the correction's, not the entry's. Not mitigated.
   - **(Review round 1) A race between resolving and reading a record:** the rule resolves the path, then `read_entry` resolves the canonical path again. A rename or a new link between the two could make the file read differ from the file judged. No crew tool creates links or renames under the records tree; not mitigated.
-  - **(Review round 1) AD-541's cross-check is broad on its own:** any row of the agent within 120 s of an episode corroborates it, whatever the row records (`cognitive_agent.py:12523-12545`); a settle call was one way for an agent to write such a row at will. Section 6b removes this slice's rows only. Considered, deferred: an allow-list of categories that record an action, as a follow-up on #2075's list (section 20).
+  - **(Review rounds 1 and 2) AD-541's cross-check is broad on its own:** any row of the agent within 120 s of an episode corroborates it, whatever the row records (`cognitive_agent.py:12523-12545`), and every tool call the executor wires writes two such rows (`executor.py:1422-1426`, `:1326-1332`). A settle call is one tool call among all of them; excluding this tool's rows alone at the consumer was leaky (round 2: lifecycle rows, and a newer-row window). Considered, deferred: an allow-list of categories that record an action, owned by AD-541's reader, as a follow-up on #2075's list (section 21).
 
 ## 18. Oracle: executed 2026-12-18 (the commands as drafted, then the results and Revision notes)
 
@@ -2412,7 +2407,7 @@ The orchestrator must run afterwards (the bridge denies these here): the two con
 
 - **Decision:** does a Captain-labelled episode in the agent's own memory (a direct message or a feedback correction that the runtime recorded as yours) count as a cited source when a crew member adopts the other claim? The label is the runtime's; nothing authenticates the sender.
 - **Options:** (1) **yes**: set `belief_revision.captain_counts_as_source: true`; a message another crew member relays or attributes to you still does not count. (2) **no**: leave it false; your correction then needs a source like anyone's.
-- **Recommendation: yes (1)**, as the episode of your message rather than an event id (R4). It keeps what matters (a relayed or attributed correction does not count, which is the 2026-11-28 failure) and lets you settle a conflict by your word. What you give up: an unsourced figure in a Captain-labelled message would settle conflicts. Two limits, stated so the choice is informed: **(i) Captain-labelled, not authenticated.** The runtime writes the label for whatever reached the HXI chat route (`reply_pipeline.py:2650-2652`), and that route asks for no token (`routers/agents.py:2966-2967`; section 19, item d). With the default binding (`127.0.0.1`, `__main__.py:879`) that is any client on this host; a non-default binding (`0.0.0.0` is admitted, `:434`) widens it to the network. So anything that can post to the API as you counts as you. **(ii)** agents are not shown their episode ids today, so the field changes no verdict until slice 2b2 shows an agent the id of the episode of your message. It removes no existing security or audit control (every settlement is logged with its sources either way); it widens what counts to a channel whose authenticity is the host's. Authenticating the route is a separate matter, not part of this decision.
+- **Recommendation: yes (1)**, as the episode of your message rather than an event id (R4). It keeps what matters (a relayed or attributed correction does not count, which is the 2026-11-28 failure) and lets you settle a conflict by your word. What you give up: an unsourced figure in a Captain-labelled message would settle conflicts. Two limits, stated so the choice is informed: **(i) Captain-labelled, not authenticated.** The runtime writes the label for whatever reached the HXI chat route (`reply_pipeline.py:2650-2652`), and that route asks for no token (`routers/agents.py:2966-2967`; section 19, item d). With the default binding (`127.0.0.1`, `__main__.py:879`, `:4712`) that is any client on this host; a non-default `--host` is passed to the server unchecked (`:1023-1024`), and `0.0.0.0` widens it to the network. So anything that can post to the API as you counts as you. **(ii)** agents are not shown their episode ids today, so the field changes no verdict until slice 2b2 shows an agent the id of the episode of your message. It removes no existing security or audit control (every settlement is logged with its sources either way); it widens what counts to a channel whose authenticity is the host's. Authenticating the route is a separate matter, not part of this decision.
 - **What it changes:** only the verdict of a Captain-labelled episode (trigger agent `captain` on the `dm` or `feedback` channel: `counted` instead of `captain_not_counted`), and one sentence of the tool text.
 - **When:** before `retraction_rule` is armed; the build and merge do not wait on it (the field defaults to false).
 
@@ -2433,7 +2428,7 @@ Review round 1 (`gpt-6.1-sol`, by execution, on the built candidate of branch `f
 
 **Follow-up for #2075's list (not this slice, not S2b2):** AD-541's cross-check corroborates an episode with any row of the agent within 120 s, whatever the row records (section 17); an allow-list of action categories belongs to the AD-541 owner. Slice 2b2's scope gains one line: its `hold` action writes rows of the same category and event or a new pair; either way the Section 6b filter skips the category, and S2b2 must keep its rows in `SETTLEMENT_CATEGORY` or extend the filter.
 
-### Oracle: pending (runs after the batch's broad gate frees the host's test lock; nothing below was executed in the revision call)
+### Oracle: pending (round-1 list, kept as history; section 21's list replaces it: do not run this one)
 
 On an oracle tree with S1, S2a and this revised contract applied (`d:/ProbOS/.venv/Scripts/pytest.exe <targets> -o pythonpath=<oracle>/src -o addopts= -n 0 -q -p no:cacheprovider --rootdir <oracle>`, one process at a time):
 
@@ -2445,3 +2440,69 @@ On an oracle tree with S1, S2a and this revised contract applied (`d:/ProbOS/.ve
 6. If redaction in `query_governed` (`PIIRedactor.redact_all`, `event_log.py:143`) alters a test source text, change that text (not the assertion) and record it.
 7. Public-text scan of the three new files and P-T1, P-T2, section 11 (section 18 item 7).
 8. Then the orchestrator: the two regenerators (the description changes move the facade digests again), `check_config_profiles.py --check`, the preflight, and the batch steps of section 18.
+
+### Oracle: executed 2026-12-18 (round-1 repair; partial results saved as each step finished)
+
+Oracle tree `G:\tmp\arch-oracle-2075s2b-r2` (detached at the S2b1 branch head, the repaired candidate staged: S1, S2a, the 14 S2b1 code and test paths, the regenerated config reference and facade baseline, trackers and ledger pair); probe directory `G:\tmp\arch-probe-2075s2b-r2`; every pytest one process at a time, `-o pythonpath=G:/tmp/arch-oracle-2075s2b-r2/src -o addopts= -n 0 -p no:cacheprovider --rootdir G:/tmp/arch-oracle-2075s2b-r2`. Python 3.12.13. Nothing was re-applied by hand.
+
+| Item | Result |
+|---|---|
+| 1. Collect | 57 collected (4.8 s) |
+| 2. New file | 56 passed, 1 skipped (57 s): the link test, `this host cannot create a symbolic link` (WinError 1314: no symlink privilege). Its property is witnessed on this host by the junction probe below |
+| 3. Focused command (46 files, three processes) | (1) the first 26 files: 1,802 passed, 1 skipped (the link test), 338 s, the three artifact tests (facade x2, config reference) and the ledger test green on the regenerated tree; (2) the next 14: 998 passed, 314 s; (3) the six recall files: 178 passed, 35 s. Total 2,978 passed, 1 skipped, 687 s; every process printed its summary and exited |
+| 3. Census sweep (34 files: section 18's 27, with the families named exactly: `test_ad1346_admission_{effect,egress,file_write,store,store_family}_census`, `test_ad1265_backup_coverage`, `test_ad1433_eventtype_declarations`, `test_bf925_{silent_guards,guard_names}`, `test_ad1270a_capability_truth`, `test_bf938_episode_source_guard`, `test_ad1360_s2b_direct_producer_guard`, `test_bf781_execution_tool_claims`, `test_ad1328_s1_policy_evaluation`; plus, for `cognitive_agent.py`, `test_ad1270b_architecture_fitness`, `test_ad1324_srp_layout`, `test_ad1343_stop_seam_inventory`, `test_ad1164_continue_or_ask`, `test_ad1295_tool_success_ledger`, `test_bf791_bf792_bypass_egress`) | 1,128 passed, 12 skipped (AD-1240's static POSIX skips), 375 s in two processes, both exited. Architecture fitness: `test_ad1270b_architecture_fitness.py` and `test_ad1324_srp_layout.py` green (the pytest counterparts of `check_architecture_principles.py --check`) |
+| 5a. Aliases, real `RecordsStore` and rule, enforce | `notebook`: `notebooks/...`, `Notebooks/...`, `NOTEBOOKS/.../WARP-CORE.md`, `notebooks./...`, `notebooks /...`, `notebooks\Reyes\warp-core.md`, `.../warp-core.md.` (trailing dot on the file), the 8.3 name `NOTEBO~1/...` (`GetShortPathNameW` returned one), a junction `manuals/nb-junction` -> `notebooks` (`_winapi.CreateJunction`). `not_found`: `manuals/a<NUL>b.md`, `manuals/coolant.md::$DATA` and `notebooks/...::$DATA` (both refused lexically by `:`; `realpath` itself strips `::$DATA` to the file), a junction to a directory outside the tree. Symlink: not creatable (WinError 1314). No notebook spelling counted. A hard link `manuals/peer-hard.md` to the notebook file reads `counted` (Revision note R2-2) |
+| 5a. NUL in `realpath` | `ntpath.realpath` does **not** raise (returns the path; `Path.is_file()` is False, so `not_found`); `posixpath.realpath` **raises** `ValueError: lstat: embedded null character in path` (executed on this host for a path under tmp and an absent one). Revision note R2-1 |
+| 5b. Rows through the real `EventLogQueryTool` (built as `startup/communication.py:63-66`, reader and audit sink one started `EventLog`; engineering lieutenant, `read`) | worst row (16 x `_WORST * 40`, cut to 96): row 3,738 bytes as the reader measures it, `data` whole, 10 of 16 texts shown, 16 verdicts, `truncated` false. Reviewer's case, 16 sources of 91 characters (`record:NN/` + 82 x U+8A18): 3,940 bytes, whole, 12/16 shown. Same with 82 x U+1F4A1: 3,910 bytes, whole, 9/16 shown. All under the 4,096-byte cut (before the repair the reviewer measured 4,457 and `{"_truncated": true}`) |
+| 5c. Corroboration through the real renderer (BF-934 world, real `EventLog`) | no other row: before and after one refused-settlement row `verified=False`, prompt line `[direct \| unverified]` both times. With an older `agent_lifecycle` row: `verified=True`, `[direct \| verified]` before and after. Before the repair the settlement row alone would have made it verified |
+
+(The round-1 oracle was stopped here on purpose, before its mutation step, because review round 2 changes the code again; nothing after 5c was run for the round-1 text.)
+
+## 21. Revision: review round 2 (2026-12-18, decided by the Architect)
+
+Review round 2 (`gpt-6.1-sol`, by execution with real objects, on section 20's repair): NOT READY, one P1 (a regression of the repair), three P2 (one a regression) and one P3. Every finding was confirmed by reading the cited code (section 15, "Review round 2"); every repair was run as a targeted test in the oracle tree before it was written here.
+
+**Design: suspect: the consumer-side deny-list (round 1's Section 6b).** A settle call causes three rows; two of them, `tool_started` and `tool_invoked`, are written by the executor for every tool it wires (A12; `executor.py:1422-1426`, `:1326-1332`, wired by `agentic_dispatch.py:3125-3128`), and `EventLog.query` excludes one category before its limit (`event_log.py:872-916`), so a filter applied in Python after the limit either misses rows (R2-2) or hides a legitimate row behind a window of excluded ones (R2-4). The options weighed:
+- (i) widen the deny-list to this tool's lifecycle rows, before a larger window: rejected. It makes `belief_conflicts` the one tool AD-541 ignores, and any window still has a boundary (the reviewer's point).
+- (ii) a different sink or a marker for every row the tool causes: rejected. The lifecycle rows are the executor's, not the tool's; an empty agent column would drop the agent from `/log` and `event_log_query` (R1-3).
+- (iv) an exclusion list on `EventLog.query`: rejected for this slice. `event_log.py` is outside it (section 5), excluding by tool id puts tool semantics in the substrate, and AD-541 would still count every other tool's rows.
+- **(iii), chosen: ship without the exclusion and state the interplay.** The settle tool is not different in kind: any tool call the executor wires within 120 s of an episode, a refused call of any tool included, marks it verified in the same way. The retraction rule never reads `verified` (`_episode_reason` reads the agent ids, the anchors and the source label), so the rule's verdicts are unaffected. The tool registers only while `belief_revision.open_conflicts_enabled` is true and the rule is off by default. Follow-up on #2075's list (not this slice, not S2b2): an allow-list of categories that record an action, owned by AD-541's reader. This is the choice defended in round 3; it removes findings 2 and 4 by construction and leaves no code outside the two new modules and their registration.
+
+| # | Finding (reviewer) | Disposition and repair | Changed lines |
+|---|---|---|---|
+| R2-1 | P1, regression: the notebook check compared the realpath's first component with the string `notebooks`; a directory spelled `NoteBooks` on disk made a real notebook entry count | **Repaired.** `_in_notebooks` compares the file's first directory under the tree with `<repo_path>/notebooks` by device and file id (`os.path.samestat` of two `os.stat` calls): on a case-folding filesystem `NoteBooks` is that directory; on a case-sensitive one it is another, where `write_notebook` makes its own `notebooks`. A tree without a `notebooks` directory has no notebook entry. New test with the directory created physically as `NoteBooks` and the note written by the real `RecordsStore.write_notebook`. Scope text: the identity is the path; a copy or hard link elsewhere is judged as that file (R6) | Section 1: docstring "A record", `NOTEBOOKS_DIR`, `_in_notebooks`, `_record_reason`. Section 7: mixed-case test. Section 0 R6; section 10 item 6; mutation table M11, M11a and the not-in-table note |
+| R2-2 | P2: the tool's `tool_started` and `tool_invoked` rows still corroborate | **Not repaired at the consumer, by decision (R2-D above).** Section 6b and its two tests are dropped; `cognitive_agent.py` leaves the diff. The interplay is stated in the module docstring ("Readers of the row"), R3, section 1, P-T2 and the PR body | Section 1 docstring; Section 6b; section 4 paths (13); section 5; Section 7 (two tests and three imports out); focused command (40 files); sections 10, 11, 12, 14, 17; P-T1, P-T2 |
+| R2-3 | P2: the row was budgeted before the governed reader's redaction | **Repaired.** `_row_bytes` passes each value through the public `bounded_json_payload` (`event_log.py:269-271`, the transformation `query_governed` applies to the data, `:285`, `:1047`) before measuring; the blanking loop runs on that measure and keeps every verdict. The row test gains [token-like] (16 sources of `token=""` repeated, which the redaction lengthens) and compares each shown text with `bounded_json_payload` of the text given | Section 1: docstring "The row", import, `_row_bytes`. Section 7: `_TOKEN_LIKE`, the parametrize, `shown_as`. R3; section 10 item 7; M41 anchor; M50 |
+| R2-4 | P2, regression: 16 newer refusal rows suppress a legitimate corroboration | **Gone with Section 6b (R2-D):** the cross-check reads the newest row as at the base | as R2-2 |
+| R2-5 | P3: "at most 198 tokens"; `__main__.py:434` | **Repaired.** Section 3 states 801 characters, 200.25 estimated tokens (probe R2-P1). Section 19 cites `__main__.py:879`, `:4712` (the default) and `:1023-1024` (the host passed to the server); `:434` is the NATS auto-start's check (section 15). Section 18's P1 row stays as the history of the first oracle | Section 3 "Permission"; section 15; section 19 |
+
+Other corrections found while re-deriving numbers: the header's sizes (the three new files measure 360, 255 and 723 lines; the earlier 230, 200 and 540 undercounted them) and section 3 "Size"; M29's anchor (the R1-5 text is `"a direct message, one labelled as the Captain's included"`). The reviewer's hard-link observation is scope (R6), not a defect. The link test skipped on this host: WinError 1314 (no symbolic-link privilege), as in section 20.
+
+**Counts.** Test file: 22 functions, 56 cases (from 23 and 57: two corroboration functions and their three cases out; the mixed-case test and the [token-like] case in). Code paths: 13; staged 17.
+
+### Executed in the round-2 call (targeted, oracle tree `G:\tmp\arch-oracle-2075s2b-r2`; `d:/ProbOS/.venv/Scripts/pytest.exe <targets> -o pythonpath=G:/tmp/arch-oracle-2075s2b-r2/src -o addopts= -n 0 -q -p no:cacheprovider -p no:randomly --rootdir G:/tmp/arch-oracle-2075s2b-r2 --timeout=90`, one process at a time)
+
+Before the runs, `retraction_rule.py` was rewritten whole from the new Section 1 fence (clearing any mutant the stopped oracle left), the test file edited to the new Section 7 fence, and P-A1 reverted in `cognitive_agent.py` (its `:12523-12545` now read as at the base: `limit=1,` at `:12529`, no `AD-1427` text). Each mutant below was restored before the next; the tree ends at the fences.
+
+| Run | Result |
+|---|---|
+| The new file | 55 passed, 1 skipped (the link test: `this host cannot create a symbolic link`), 40.3 s. 56 cases |
+| M11 (round 1's check, `startswith("notebooks/")`), the new file | 1 failed (the mixed-case test), 54 passed, 1 skipped, 44.2 s: the reviewer's P1 reproduced and killed |
+| M50 (round 1's measure, `shown = row`), the row test | 1 failed ([token-like]: `truncated=True`, `data={'_truncated': True}`), 3 passed, 2.0 s: the reviewer's P2 reproduced and killed |
+| M41 (`ensure_ascii=True`), the row test | 1 failed ([two-byte]), 3 passed, 2.6 s |
+| AD-541's consumers after the revert: `tests/test_memory_integrity.py`, `tests/test_bf934_s3_intended_actions_ledger.py` | 71 passed, 24.4 s |
+| `tests/test_layer_boundaries.py`, `tests/test_ad1195_eventlog_pair_freeze.py` (the new `substrate` import; the pair) | 11 passed, 11.4 s |
+| Probe R2-P1 (`G:\tmp\arch-probe-2075s2b-r2\test_r2_probe_text.py`): `len(description)` for the six (mode, field) pairs | off 679 / 712 (field false / true), shadow 717 / 750, enforce 768 / 801 characters; at most 200.25 estimated tokens (`len / 4`), under the test's 260 |
+
+### Oracle: pending (the next call; nothing below was run in the round-2 call)
+
+Same oracle tree and command form as above, one process at a time:
+
+1. `pytest --collect-only -q tests/test_ad1427_s2b1_settle_and_retraction_rule.py`: expect 56.
+2. The new file: expect 55 passed and the link case skipped (report the skip reason), or 56 passed on a host with the symlink privilege.
+3. The focused command (section 7, 40 files), bounded 20 minutes, split in three processes as in section 20.
+4. Mutants with K1 (the campaign of record for this text: `retraction_rule.py` changed, and section 20's campaign was never run): M1 to M7, M9 to M19, M37 to M42, M11a and M50 (`retraction_rule.py`; M11, M41 and M50 are recorded above and may be rerun with the rest); M20 to M29 and M43 to M46 (`belief_conflicts_tool.py`, unchanged in round 2 but never run against the round-1 text); M31 to M34 (the runtime test). M30, M35 and M36 stand from Table O-M (files and killers unchanged). Report M10b, M11 and M11a as killed on Windows.
+5. Probes on this host through the real `RecordsStore` and the rule: section 20 item 5a's aliases again, plus a tree whose notebook directory is created as `NoteBooks` (every notebook spelling `notebook`, never `counted`) and the hard link (expect `counted`: the path is the identity, R6). Section 20 item 5b again through the real `EventLogQueryTool`, adding 16 sources of 91-character Unicode paths that hold `token=` text (the reviewer's case): print the row bytes, `truncated`, and that all 16 verdicts are present.
+6. The census sweep of section 20 item 3 without five of the six files it added for `cognitive_agent.py` (drop `test_ad1324_srp_layout`, `test_ad1343_stop_seam_inventory`, `test_ad1164_continue_or_ask`, `test_ad1295_tool_success_ledger`, `test_bf791_bf792_bypass_egress`; keep `test_ad1270b_architecture_fitness` for the new import).
+7. Public-text scan of the two new modules, the new test file and P-T1, P-T2, section 11 (section 18 item 7).
+8. Then the orchestrator, on the built candidate: revert `src/probos/cognitive/cognitive_agent.py` to the base, apply the new Section 1 and Section 7 fences and the changed tracker blocks, drop the six recall files from the focused run, run `gen_ad_ledger.py` then `--check` (P-T1 and P-T2 changed), `check_config_profiles.py --check`, the preflight and `git diff --check`. The two config regenerators need no rerun: round 2 changes no config field or description.
