@@ -14,6 +14,7 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **Label and grade.** A source that is not a `str`, or is empty or only whitespace, is stored and read as `MemorySource.UNKNOWN` ("unknown"), mapped to `agent_inference`; with no `source_type` and confidence 1.0 the store grades it 0.5. Conditions: the contract's section 3 and the docstrings in `types.py`.
 - **Rejected.** A grade below SECONDHAND (no grade under 0.5 exists and no measurement supports one; stored confidence is read only by the composite rerank, off with no confidence weight by default); the label `secondhand` (it states a peer said it); an empty label (AD-607b reads it as an unknown source and drops it when armed); a migration of stored rows (a read gives "unknown" without writing a source).
 - **Not regraded.** A label outside `MemorySource`, such as `captain_chat`, keeps its label and its grade; regrading those is one decision per label.
+- **AD-607b.** "unknown" is in `KNOWN_MEMORY_SOURCES` through `MemorySource`, so an armed provenance check keeps an episode labelled "unknown"; a label outside that set is still reported as `unknown_source:`.
 - **Federation.** The generic intent path names the peer node as the sender of a `direct_message`, as the directed path does, so slice 1's first-hand senders cannot be claimed by a peer.
 
 ### AD-1393 S3c -- the shadow write lands per chunk or not at all; shadow rows carry a run marker (2026-12-18, #1973)
