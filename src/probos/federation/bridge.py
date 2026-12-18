@@ -1677,9 +1677,14 @@ class FederationBridge:
             return
 
         payload = message.payload
+        params = payload.get("params", {})
+        if payload.get("intent") == "direct_message" and type(params) is dict:
+            # BF-1043 (#2072): the sender of a direct_message is the peer node, as the directed path stamps it
+            # (_handle_direct_message_request). The peer's "from" is replaced in a copy; its payload is not written.
+            params = {**params, "from": f"federation:{message.source_node}"}
         intent = IntentMessage(
             intent=payload.get("intent", ""),
-            params=payload.get("params", {}),
+            params=params,
             urgency=payload.get("urgency", 0.5),
             context=payload.get("context", ""),
             id=payload.get("id", uuid.uuid4().hex),

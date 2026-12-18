@@ -1847,8 +1847,15 @@ _FROZEN_METHOD_HASHES = {
     # answer the question OMITS the key rather than raising above the AD-1276
     # envelope, which would have presented a local fault as a dead node.
     # Previous hash: b47b8d1ca55923c744f1de056d7b921f8adc1856c56bbbc9a5115e87c86641de
+    # BF-1043 (#2072): rewritten deliberately, not as a side effect. For a
+    # direct_message whose params are a dict, the generic path delivers a copy
+    # of the params with `from` set to `federation:<source node>`, as the
+    # directed path does, so the sender recorded is the peer node and not the
+    # `from` the peer wrote. Other intents, and params that are not a dict, are
+    # delivered as at the previous hash.
+    # Previous hash: 5d10e4c9371c15226effa1158bbba6b33f9de98e95fca61b4f7f36dadb0c60b5
     ("src/probos/federation/bridge.py", "FederationBridge", "_handle_intent_request"):
-        "5d10e4c9371c15226effa1158bbba6b33f9de98e95fca61b4f7f36dadb0c60b5",
+        "f5fd2ebc096668a38efd99a6416c79b3ed294af00dc89c66de13d336e4393fcf",
     ("src/probos/federation/bridge.py", "FederationBridge", "_send_directed_response"):
         "ba1ce85fdd6fb6c3f7e821795c92cc97d8d0f3eb39980145491649c46e8f35f2",
     ("src/probos/federation/bridge.py", "FederationBridge", "_handle_direct_message_request"):

@@ -59,6 +59,7 @@ from probos.types import (
     RecallScore,
     episode_is_self_contradicted,
     mark_contradicted,
+    normalize_episode_source,
     resolve_provenance,
 )
 from probos.types import EBBINGHAUS_DEFAULT_STABILITY_SECONDS
@@ -1102,7 +1103,8 @@ def compute_episode_hash(episode: Episode) -> str:
         "duration_ms": float(episode.duration_ms),
         "shapley_values": episode.shapley_values,
         "trust_deltas": episode.trust_deltas,
-        "source": episode.source or "direct",
+        # BF-1043 (#2072): the label the store writes, so a source that names nothing hashes as "unknown".
+        "source": normalize_episode_source(episode.source),
     }
     canonical = json.dumps(content, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -4481,14 +4483,16 @@ class EpisodicMemory:
         # (SQLite) to truncate, breaking the content hash on recall.
         ts = round(float(ep.timestamp or time.time()), 6)
         dur = float(ep.duration_ms)
+        # BF-1043 (#2072): a source that names nothing is stored as "unknown" (normalize_episode_source).
+        source_label = normalize_episode_source(ep.source)
         # Build normalized Episode for hashing so hash matches stored values
         from dataclasses import replace
-        normalized = replace(ep, timestamp=ts, duration_ms=dur, source=ep.source or "direct", anchors=None)
+        normalized = replace(ep, timestamp=ts, duration_ms=dur, source=source_label, anchors=None)
 
         # AD-871: Resolve graded provenance (back-fill source_type from the
         # legacy source tag; derive confidence from source_type when graded).
         _source_type, _confidence = resolve_provenance(
-            ep.source or "direct", ep.source_type, ep.confidence
+            source_label, ep.source_type, ep.confidence
         )
 
         metadata = {
@@ -4501,7 +4505,7 @@ class EpisodicMemory:
             "duration_ms": dur,
             "shapley_values_json": json.dumps(ep.shapley_values),
             "trust_deltas_json": json.dumps(ep.trust_deltas),
-            "source": ep.source or "direct",
+            "source": source_label,
             "anchors_json": json.dumps(dataclasses.asdict(ep.anchors)) if ep.anchors else "",
             "content_hash": compute_episode_hash(normalized),
             "user_input": ep.user_input or "",  # AD-605: preserve original for recall
@@ -4723,7 +4727,9 @@ class EpisodicMemory:
             embedding=[],  # ChromaDB manages embeddings internally
             shapley_values=json.loads(metadata.get("shapley_values_json", "{}")),
             trust_deltas=json.loads(metadata.get("trust_deltas_json", "[]")),
-            source=metadata.get("source", "direct"),
+            # BF-1043 (#2072): a row with no source, or a stored value that names none, reads as "unknown"; any
+            # other stored label reads as stored. source_type and confidence are read above, as before.
+            source=normalize_episode_source(metadata.get("source")),
             anchors=anchors,
             correlation_id=metadata.get("correlation_id", "") or "",  # BF-740
             importance=int(metadata.get("importance", 5)),
