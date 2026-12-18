@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1426 S4 -- the crew's corroboration check names who holds a matching memory and shows none of it (2026-12-18, #2074)
+- **The rule.** `corroboration_query` answers from one `check_corroboration` call: whether a claim is corroborated, its score, how many matching memories have an independent anchor, the cascade risk, and the holders by live callsign and department. The answer is built from those figures alone; an id with no certificate or callsign is counted, not named. The asker's own memories are left out under its slot and sovereign ids. Conditions: the contract's section 3 and the module docstring of `tools/corroboration_tool.py`.
+- **Why.** AD-567f's privacy rule permits whether and who, and #2074 design point 2 asks for exactly that. The tool is registered before the proactive loop starts, so the loop's first turn can be offered it.
+- **Rejected.** A new setting (the trial's flag gates it); an answer that echoes the claim, the matching-episode count or the anchor summary (the summary names the channels and participants of peers' conversations); a time bound on the call (the recall's embedding and query are synchronous, so a timeout cannot interrupt them; the 500-character cap and k = 10 bound the work).
+- **For the Captain before arming.** Whether memories from direct messages make their holder a named holder. Recommended: they do not, in a follow-on slice.
+
 ### AD-1426 S3 -- an AD-583f mismatch is recorded against the Ward Room post, with hook none (2026-12-17, #2074)
 - **The rule.** Armed, each post of a Ward Room echo trace whose claim a state provider finds false gets a ledger row per such provider: hook `none`, target the post, evidence the provider. Conditions, including repeats and overlapping traces: the contract's section 3 and the docstring of `BeliefShadowRecorder.record_observable_mismatch`.
 - **Why.** S1 left one design point to this slice: the hook is `episode.mark_contradicted` if the post's episode id can be derived where the mismatch is seen. It cannot: both Ward Room services run the echo trace before they store the post's episode, and an episode's id is a random UUID (contract section 0). The trace runs again for each later post with peer matches, over the same first posts, so the row is keyed by post, provider and claim digest, and the trial counts mismatches rather than traces.
