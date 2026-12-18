@@ -1102,7 +1102,7 @@ ST1 runs against M1's status edit, so it is red on the base.
 | `TransformersJobEvent` `complete` and `errorClass` | `transformersWorker.ts` | `transformersStt.ts` `_wireWorker` (the only other file naming the type) |
 | `_failWorker(session, failure, errorClass?)` | module-private | every call: `git grep -n "_failWorker(" -- ui/src/audio/transformersStt.ts`; only the `inference-failed` call passes a class |
 | `sttFailureText` output | `ProfileChatTab.tsx` | the `bf1011-stt-error` region and the mic tooltip. Pinned by `ProfileChatTab.bf301.test.tsx:362-366` (P0, exact text, no class) and `voiceE2E.smoke.test.tsx:689` (`toContain('loaded but could not transcribe')`, still a substring) |
-| The controller's status watch | `conversationController.ts` | the two arm sites in `ProfileChatTab.tsx` (`:2314`, `:2539`); `useConversationStore.ts:10` (type only). The existing test files that load the real controller with the speech module mocked are the five `conversationController.*.test.ts`, `ProfileChatTab.bf1088.test.tsx` and `ProfileChatTab.bf918.test.tsx`. In each the status stays `idle`, so the watch is inert |
+| The controller's status watch | `conversationController.ts` | the two arm sites in `ProfileChatTab.tsx` (`:2314`, `:2539`); `useConversationStore.ts:10` (type only). The existing test files that load the real controller are the five `conversationController.*.test.ts`, `ProfileChatTab.bf1088.test.tsx` and `ProfileChatTab.bf918.test.tsx`; each mocks the speech module, and `conversationController.test.ts` also has a describe that runs the real one with a fake worker (`vi.importActual`). The status stays `idle` where the module is mocked and moves through its load states in that describe; in none of them does a failure occur, so the watch is inert |
 | The legacy (unscoped) capture | `transformersStt.ts` | shared by the controller, `IntentSurface.tsx:305` and `useMeetingMic.ts:69`. The new tap re-creates the shared owner as it was before the failure |
 
 No factory mock of `transformersStt` needs a change: no production module imports a new name from it. Seven `?raw` scanners read `ProfileChatTab.tsx`; none pins `sttFailureText` (§16). None reads the three audio files.
@@ -1164,7 +1164,7 @@ No factory mock of `transformersStt` needs a change: no production module import
 
 ## 7. No browser spec
 
-- File 6 runs the real controller, speech module and status store, with doubles only at the worker, the tap and speech output.
+- File 6 runs the real controller, speech module and status store, with doubles only at the worker, the vessel's health read, the tap and speech output.
 - A browser spec would need a real failing model, or the same fake worker.
 - The Captain's live check (§13) is the real-model evidence for the class. Recovery after a failure cannot be triggered live with a model that fails every time, so File 6 is its proof.
 
@@ -1595,7 +1595,7 @@ rows per mutated file: ProfileChatTab.tsx: 2; conversationController.ts: 9; sttE
 
 ### Departures
 
-None in code, cases, rows or measurements. Statements of the Architect's text that the orchestrator found false, or true of the base and false of the built tree, are amended in this commit (items 1 to 4); each amendment is the orchestrator's (items 1 and 2 were applied by the M4 Builder from the orchestrator's brief, items 3 and 4 by the orchestrator after reading the Builder's report), and nothing else of the Architect's text was changed.
+None in code, cases, rows or measurements. Statements of the Architect's text that the orchestrator found false, or true of the base and false of the built tree, are amended in this change (items 1 to 6); each amendment is the orchestrator's (items 1 and 2 were applied by the M4 Builder from the orchestrator's brief, items 3 and 4 by the orchestrator after reading the Builder's report, items 5 and 6 by the orchestrator after review round 1: item 5 is the review's F2, item 6 the orchestrator's own search for statements of its kind), and nothing else of the Architect's text was changed.
 
 **1. Section 5's `_failWorker` row (the orchestrator's).** The row named the calls by their lines at the base and said which one passes a class. Before:
 
@@ -1666,6 +1666,63 @@ BF-927 occurs in the roadmap only in an AD-753 row, and the table under `## Bug 
 
 **4. Section 6's note on other failing cases (the orchestrator's).** The note under the row table named other cases that some mutants fail ("CL1 also fails E7's first assertion; WK1 and WK3 also fail W0; CC8 also fails X1"). The campaign's logs show CL1 failing four cases (E1 twice, E6 and E7) and CC8 seven (C1, C2 twice, C6, C7, C9 and X1), as the table above says ("4 failed" and "7 failed"), so the sentence was true but incomplete for those two rows. It now refers to that table, whose last column gives the number of other cases each mutant fails.
 
+**5. Section 5's claim about the status in the existing controller tests (the orchestrator's; review round 1, F2).** The controller row said that in each existing test file that loads the real controller with the speech module mocked "the status stays `idle`, so the watch is inert". `conversationController.test.ts` also has a describe that gets the real speech module with `vi.importActual` and a fake worker, where the status moves through its load states (the review's evidence). Before:
+
+```
+The existing test files that load the real controller with the speech module mocked are the five `conversationController.*.test.ts`, `ProfileChatTab.bf1088.test.tsx` and `ProfileChatTab.bf918.test.tsx`. In each the status stays `idle`, so the watch is inert |
+```
+
+After:
+
+```
+The existing test files that load the real controller are the five `conversationController.*.test.ts`, `ProfileChatTab.bf1088.test.tsx` and `ProfileChatTab.bf918.test.tsx`; each mocks the speech module, and `conversationController.test.ts` also has a describe that runs the real one with a fake worker (`vi.importActual`). The status stays `idle` where the module is mocked and moves through its load states in that describe; in none of them does a failure occur, so the watch is inert |
+```
+
+The three commands that support the new sentence, at `6915bcff9` (the `ui` tree is the one of `10ea69bb7`), over the seven files named in the row (the first prints the mocks and the one `importActual`; the second and the third print nothing, so none of the seven names a failure code, an inference reason, an `error` status or the status store):
+
+```
+git grep -n -E "vi\.mock\([^)]*transformersStt|importActual[^)]*transformersStt" -- ui/src/audio/__tests__/conversationController.test.ts ui/src/audio/__tests__/conversationController.group.test.ts ui/src/audio/__tests__/conversationController.hangover.bf1025.test.ts ui/src/audio/__tests__/conversationController.replyHold.bf1025.test.ts ui/src/audio/__tests__/conversationController.heldTurn.bf1088.test.ts ui/src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx ui/src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx
+ui/src/audio/__tests__/conversationController.group.test.ts:27:vi.mock('../transformersStt', () => ({
+ui/src/audio/__tests__/conversationController.hangover.bf1025.test.ts:11:vi.mock('../transformersStt', () => ({
+ui/src/audio/__tests__/conversationController.heldTurn.bf1088.test.ts:23:vi.mock('../transformersStt', () => ({
+ui/src/audio/__tests__/conversationController.replyHold.bf1025.test.ts:21:vi.mock('../transformersStt', () => ({
+ui/src/audio/__tests__/conversationController.test.ts:27:vi.mock('../transformersStt', () => ({
+ui/src/audio/__tests__/conversationController.test.ts:139:    const stt = await vi.importActual<typeof import('../transformersStt')>('../transformersStt');
+ui/src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx:49:vi.mock('../../../audio/transformersStt', () => ({
+ui/src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx:33:vi.mock('../../../audio/transformersStt', () => ({
+
+git grep -n -E "worker-failed|inference-failed|load-failed|invalid-model|reason: 'inference'|state: 'error'" -- <the same seven paths>
+(prints nothing)
+
+git grep -n -E "transformersSttStatus|TransformersSttStatus" -- <the same seven paths>
+(prints nothing)
+```
+
+**6. Section 7's list of File 6's doubles (the orchestrator's; found by the orchestrator's own search, after review round 1, for statements of the kind of F2: what a test file doubles).** Section 7 said File 6 runs the real controller, speech module and status store "with doubles only at the worker, the tap and speech output". File 6 also doubles the vessel's health read, which the speech module takes from a source that the test sets. Before:
+
+```
+- File 6 runs the real controller, speech module and status store, with doubles only at the worker, the tap and speech output.
+```
+
+After:
+
+```
+- File 6 runs the real controller, speech module and status store, with doubles only at the worker, the vessel's health read, the tap and speech output.
+```
+
+`git grep -n -E "vi\.mock\(|_setTransformersHealthSource|_setTransformersWorkerOverride" -- ui/src/__tests__/conversationSttRecovery.bf1029s3.test.ts`, at `6915bcff9`:
+
+```
+ui/src/__tests__/conversationSttRecovery.bf1029s3.test.ts:20:vi.mock('../audio/voiceActivity', () => ({ subscribePcm: hoisted.subscribePcm }));
+ui/src/__tests__/conversationSttRecovery.bf1029s3.test.ts:21:vi.mock('../audio/voice', () => ({ stopSpeaking: () => undefined }));
+ui/src/__tests__/conversationSttRecovery.bf1029s3.test.ts:33:  _setTransformersHealthSource,
+ui/src/__tests__/conversationSttRecovery.bf1029s3.test.ts:34:  _setTransformersWorkerOverride,
+ui/src/__tests__/conversationSttRecovery.bf1029s3.test.ts:80:  _setTransformersHealthSource(() => Promise.resolve({ engine: 'transformers', model: MEDIUM }));
+ui/src/__tests__/conversationSttRecovery.bf1029s3.test.ts:82:  _setTransformersWorkerOverride(() => new FakeWorker() as unknown as Worker);
+```
+
+File 6's header comment (lines 2 to 4 of the file) carries the Architect's original list; it is code, it equals the contract's block byte for byte, and it is not edited here (finding 5).
+
 ### Readings where this prompt was silent
 
 M1 (Builder report):
@@ -1726,4 +1783,13 @@ ui/src/audio/transformersSttStatus.ts:38:  /** BF-1029 S3: ``errorClass`` only w
 
 **4. Recorded on #1964.** The two scope decisions of this slice (the server log line is deferred; the double-send lead of section 10 is recorded, not changed) are the comment `https://github.com/seangalliher/ProbOS/issues/1964#issuecomment-7849896795`; `DECISIONS.md` cites them as "recorded on #1964".
 
-**5. A count in a code comment.** The Architect's code for `conversationController.ts` carries the comment "the status store, not the speech module, so the 28 factory mocks of that module stay as they are" (section 3.6, and the file at `10ea69bb7`: `git grep -n "28 factory mocks" -- ui/src/audio/conversationController.ts`). The census at the base printed 28, and File 5, a new test file of this change, makes it 29 (finding 2). The comment is code: it equals the contract's block byte for byte, and its file carries the sha256 of the campaign above, so it is not edited here. It is comment-only, and slice 2's comment finding (F244 on #2034) was left the same way.
+**5. Two code comments that state a census or a list inexactly.** (a) The Architect's code for `conversationController.ts` carries the comment "the status store, not the speech module, so the 28 factory mocks of that module stay as they are" (section 3.6, and the file at `10ea69bb7`: `git grep -n "28 factory mocks" -- ui/src/audio/conversationController.ts`). The census at the base printed 28, and File 5, a new test file of this change, makes it 29 (finding 2). (b) File 6's header comment lists its doubles as "the worker, the PCM tap and speech output", and the file also doubles the vessel's health read (Departures, item 6). Both comments are code: each equals the contract's block byte for byte, and the file of (a) carries the sha256 of the campaign above, so neither is edited here. They are comment-only, and slice 2's comment finding (F244 on #2034) was left the same way; they are recorded as F246 on #2034 (`https://github.com/seangalliher/ProbOS/issues/2034#issuecomment-7852763734`).
+
+**6. Review round 1.** A fresh `Diff Reviewer` (`gpt-6.1-sol`) read the whole candidate `refs/review/bf1029s3-c1` = `6915bcff908faccb01c417dc2c709b1623eff733` (M4's commit) against the base `1aee7b8ee3046ecb25cf61c5d86b42aa46cca82d`: two findings, `Size findings: 0`. Its report held properties 1 to 9 and 12 of its brief (property 4 with F1 as its stated limit) and properties 10 and 11 except F2.
+
+| Finding | Tags | What | Disposition |
+|---|---|---|---|
+| F1 | P2; injected-only reach; not a regression; size: no | `_onSttStatus` clears the failure mark at the first status that is not `error`, before `_retapAfterFailure` knows that a worker can be tapped, and `_retapAfterFailure` returns for `idle` without restoring the mark; so `error`, `idle`, then a later worker taps nothing, and so does `error`, `loading`, `idle`, then a later worker (the reviewer executed both on the extracted function bodies, not in a browser) | Not repaired; recorded as F245 on #2034 (`https://github.com/seangalliher/ProbOS/issues/2034#issuecomment-7852763734`) with its reach: `idle` is published only by `terminateTransformersStt`, and `git grep -n -w -e terminateTransformersStt -e _resetTransformersStt -- ui/src ':!**/__tests__/**'` prints only lines of `transformersStt.ts` (the definitions, the call in the test reset and the call in the `beforeunload` handler). The base has no tap at all after a capture the speech module cancelled. Case C3 pins that `idle` taps nothing at that moment and stays true under the fix F245 names. |
+| F2 | P3; ordinary reach (documentation); not a regression; size: no | Section 5's controller row said the status stays `idle` in each existing controller test file; `conversationController.test.ts` also runs the real speech module in one describe | Repaired in this change: Departures, item 5. |
+
+The reviewer also noted that T2's three rows and C3, C4, C5, C8 and C10 stay green on reverted production: they are the guards that section 4's Counts names, not recovery evidence.
