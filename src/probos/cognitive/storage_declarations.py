@@ -352,7 +352,9 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "Append-only: one belief_shadow_event row per recorded change, and no UPDATE. Each append deletes "
             "the rows older than belief_revision.shadow_retention_days (default 90) in the same transaction. "
             "A divergent notebook pair gives two rows each time AD-554 reports it; an AD-403 episode pair gives "
-            "one row when a dream first links it."
+            "one row when a dream first links it; an AD-583f mismatch gives a row per post, provider and claim "
+            "digest, and the docstring of BeliefShadowRecorder.record_observable_mismatch states when a repeat "
+            "gives another (its memory of keys is bounded and starts empty at each boot)."
         ),
         notes=(
             "Built only while belief_revision.enabled is true, by build_belief_shadow in ProbOSRuntime.start. "
