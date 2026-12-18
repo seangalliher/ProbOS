@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1393 S3c -- the shadow write lands per chunk or not at all; shadow rows carry a run marker (2026-12-18, #1973)
+- **The rule.** The shadow batch goes in chunks of 64 rows, each one INSERT statement and a commit; a failing statement leaves none of its rows, so the shadow's counts agree with the table. Each row carries the run marker of the shadow that wrote it (a new uuid4 per shadow, one shadow per startup), and the replay starts each marker's ledger at its first row, in write order. Conditions: the contract's section 3 and the docstrings of `record_crew_attention_shadow` and `replay_report`.
+- **Why.** Item 1 and item 2 of comment 7813806314 on #1973, merged before the shadow week starts so its rows carry the marker.
+- **Rejected.** A SAVEPOINT around the batch: the journal's connection is shared across awaits, and the oracle measured another writer's commit landing inside the savepoint in both the success and the failure case. A ledger checkpoint row per boot, and keying on the vessel clock's intervals.
+
 ### AD-1426 S4 -- the crew's corroboration check names who holds a matching memory and shows none of it (2026-12-18, #2074)
 - **The rule.** `corroboration_query` answers from one `check_corroboration` call: whether a claim is corroborated, its score, how many matching memories have an independent anchor, the cascade risk, and the holders by live callsign and department. The answer is built from those figures alone; an id with no certificate or callsign is counted, not named. The asker's own memories are left out under its slot and sovereign ids. Conditions: the contract's section 3 and the module docstring of `tools/corroboration_tool.py`.
 - **Why.** AD-567f's privacy rule permits whether and who, and #2074 design point 2 asks for exactly that. The tool is registered before the proactive loop starts, so the loop's first turn can be offered it.
