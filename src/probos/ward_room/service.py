@@ -198,6 +198,7 @@ class WardRoomService(EventEmitterMixin):
         observable_state_verifier: Any = None,
         bridge_alerts: Any = None,
         ward_room_router: Any = None,
+        belief_shadow: Any = None,  # AD-1426 S3 (#2074): the runtime's BeliefShadowRecorder, or None
     ) -> None:
         """AD-583f/583g: Delegate echo detection wiring to sub-services."""
         if self._threads:
@@ -206,6 +207,7 @@ class WardRoomService(EventEmitterMixin):
                 observable_state_verifier=observable_state_verifier,
                 bridge_alerts=bridge_alerts,
                 ward_room_router=ward_room_router,
+                belief_shadow=belief_shadow,
             )
         if self._messages:
             self._messages.set_echo_services(
@@ -213,6 +215,7 @@ class WardRoomService(EventEmitterMixin):
                 observable_state_verifier=observable_state_verifier,
                 bridge_alerts=bridge_alerts,
                 ward_room_router=ward_room_router,
+                belief_shadow=belief_shadow,
             )
 
     # ------------------------------------------------------------------

@@ -59,12 +59,14 @@ class MessageStore:
         observable_state_verifier: Any = None,
         bridge_alerts: Any = None,
         ward_room_router: Any = None,
+        belief_shadow: Any = None,  # AD-1426 S3 (#2074): the runtime's BeliefShadowRecorder, or None
     ) -> None:
         """AD-583f/583g: Late-bind echo detection and state verification services."""
         self._thread_echo_analyzer = thread_echo_analyzer
         self._observable_state_verifier = observable_state_verifier
         self._bridge_alerts = bridge_alerts
         self._ward_room_router = ward_room_router
+        self._belief_shadow = belief_shadow
 
     async def set_restriction(self, agent_id: str, restriction: str) -> None:
         """AD-529: Add a restriction to an agent's credibility record."""
@@ -145,6 +147,7 @@ class MessageStore:
             thread_id=thread_id,
             channel_id=channel_id,
             peer_matches=peer_matches,
+            belief_shadow=getattr(self, '_belief_shadow', None),  # AD-1426 S3: set with the echo services
         )
 
     @staticmethod

@@ -78,8 +78,9 @@ class BeliefShadowRow:
     """One recorded change (one a hook would make, or the AD-403 link S2 wrote), in ``_INSERT``'s column order.
 
     ``holder`` is the agent whose belief the hook would change: the author's callsign for a Ship's Records path, the
-    agent id for an episode. ``evidence_ids`` are record paths, episode ids or Ward Room post ids. ``detail`` holds
-    names and numbers (a topic, a similarity), never content.
+    agent id for an episode, the author's agent id for a Ward Room post (AD-1426 S3). ``evidence_ids`` are record
+    paths, episode ids or, for an AD-583f row, the name of the state provider that found the claim false.
+    ``detail`` holds names, ids, digests and numbers (a topic, a similarity), never content.
     """
 
     recorded_wall: float

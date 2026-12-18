@@ -726,8 +726,9 @@ flags:
     -- OFF, nothing is built, no file is created and the path emits what it emits armed;
     tests/test_ad1426_s2_episode_contradictions.py::test_an_armed_dream_links_the_older_episode_writes_one_row_and_moves_no_trust
     -- armed, a real dream over two contradicting episodes writes the older episode's contradicted_by link and one
-    row, and no trust value moves. Arming it starts the shadow trial of issue 2074 and, from S2, writes
-    contradicted_by links on the vessel's episodes, so no profile arms it; supported cannot (research-treatment).
+    row, and no trust value moves. Arming it starts the shadow trial of issue 2074, from S2 writes
+    contradicted_by links on the vessel's episodes and from S4 registers the crew tool corroboration_query, which
+    names the crew members whose memories match a claim, so no profile arms it; supported cannot (research-treatment).
     The Captain decides when the trial starts.
   external_dependency: null
   requires: []

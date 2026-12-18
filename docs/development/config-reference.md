@@ -730,7 +730,7 @@ AD-1426 (#2074): wiring the contradiction and verification hooks that had no cal
 
 | Field | Type | Default | Bounds | Description |
 |---|---|---|---|---|
-| `enabled` | `bool` | `False` | — | AD-1426: record in belief_shadow.db the change an existing revision hook would make when a contradiction is detected. An AD-554 notebook divergence (S1) is recorded and not applied. For an AD-403 episode contradiction a dream finds (S2), the older episode's contradicted_by link is written and one row is recorded for each new link. Off (the default) builds nothing, creates no file, writes no link and leaves every path as before. No confidence, recall weight or agent's trust value moves. |
+| `enabled` | `bool` | `False` | — | AD-1426: record in belief_shadow.db the change an existing revision hook would make when a contradiction is detected. An AD-554 notebook divergence (S1) is recorded and not applied. For an AD-403 episode contradiction a dream finds (S2), the older episode's contradicted_by link is written and one row is recorded for each new link. Off (the default) builds nothing, creates no file, writes no link and leaves every path as before. No confidence, recall weight or agent's trust value moves. Armed, the crew tool corroboration_query (S4) is also registered for the six crew departments: it says whether other crew members' memories corroborate a claim and who holds them, by callsign and department, and shows none of their content. |
 | `shadow_retention_days` | `int` | `90` | ≥ 1 | AD-1426: days a shadow record is kept; each write deletes the records older than this. |
 
 ## `lint`

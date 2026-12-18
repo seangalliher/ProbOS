@@ -93,12 +93,17 @@ async def check_and_trace_echo(
     thread_id: str,
     channel_id: str,
     peer_matches: list[dict],
+    belief_shadow: Any = None,  # AD-1426 S3 (#2074): the runtime's BeliefShadowRecorder, or None
 ) -> None:
     """AD-583f/583g: Trace echo chain and verify claims on echo detection.
 
     Called after check_and_alert_cascade_risk() when peer_matches are found.
     Runs thread echo analysis and, if echo detected, runs observable state
     verification on the thread content.
+
+    AD-1426 S3 (#2074): when ``belief_shadow`` is not None and a claim fails,
+    its ``record_observable_mismatch`` is awaited after the mismatch event and
+    Bridge alert; None (``belief_revision.enabled`` off) adds no call.
     """
     if not peer_matches or not thread_echo_analyzer:
         return
@@ -143,12 +148,14 @@ async def check_and_trace_echo(
             echo_ids = {echo_result.source_post_id}
             echo_ids.update(step.post_id for step in echo_result.propagation_chain)
             claims = []
+            claim_posts = []  # AD-1426 S3: (post id, author id, claim) of each claim, for the shadow ledger
             agents_involved = set()
             for post in posts:
                 if post.get("id") in echo_ids:
                     body = post.get("body", "")
                     if body:
                         claims.append(body[:500])
+                        claim_posts.append((post.get("id"), post.get("author_id", ""), body[:500]))
                     cs = post.get("author_callsign", "")
                     if cs:
                         agents_involved.add(cs)
@@ -177,6 +184,12 @@ async def check_and_trace_echo(
                         })
                         await _deliver_bridge_alerts(
                             mismatch_alerts, ward_room_router, "AD-583f",
+                        )
+                    if belief_shadow is not None:
+                        # AD-1426 S3 (#2074): after the event and the alert, which run as before;
+                        # the recorder writes ledger rows only and raises no Exception.
+                        await belief_shadow.record_observable_mismatch(
+                            failed, thread_id=thread_id, claim_posts=claim_posts,
                         )
 
     except Exception:
