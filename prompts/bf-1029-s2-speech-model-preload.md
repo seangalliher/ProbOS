@@ -1,6 +1,7 @@
 # BF-1029 slice 2 -- the speech model loads when a call opens; the first mic press only listens (#1964)
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18 (review round 1: A1 F1 the preload waits for the settled call role, A2 F2 the cost and capture statements, A3 F3 the census and record statements; §1, §2, §3.3 P-c, §4 Files 3 and 4, §5, §6, §7, §8, §10, §11, §12, §13, §14, §15, §16)
 **Status:** ready to build after #1979 (BF-1032) merges, on that day's `origin/main`. It was drafted against `52c848b4c` (`origin/main` `3cb726247` plus BF-1032's M1 and M2), tree `4a29614e`. Re-verify on the day it is claimed (§16, Builder steps). **Dependencies (merged or merging):** BF-1029 slice 1 (#2185), BF-1027, BF-1088 (#2188), BF-1032 (#1979). **Tests:** §4, Counts. **Numbers:** BF-1029 is the issue's own number; no new AD or BF. **This slice does not close #1964**: S3 and S4 remain.
 
 **The Captain's words (the acceptance line):** "If I'm doing a call with Ezri it should just load, I shouldn't have to load the model every time by clicking the mic icon." (#1964, 2026-11-29)
@@ -220,12 +221,15 @@ REPLACE:
   const callSpeakerRole = useCallSpeaker(activeThreadId ?? null, meetingActive, callTakeOverRef);
   const callPlaysElsewhere = !mayPlayCallAudio(callSpeakerRole);
   // BF-1029 slice 2 (#1964): a call open in this view loads the speech model, so the first mic press only listens.
-  // Only when a press here would use that model, and only in the tab that plays the call (BF-1027): a second tab
-  // showing the call loads nothing until it takes the call. The loader keeps one model per page.
+  // Only when a press here would use that model, and only once this tab has won the call's election (BF-1027): an
+  // election still unanswered ('none') or a takeover in flight ('claiming') asks for nothing, so a tab that then
+  // loses the call has started no load. Without Web Locks ('unsupported') every tab showing the call asks, as every
+  // tab plays it. A tab that loses the call later keeps its model (BF-320); the loader keeps one session per page.
+  const callOwnsPlayback = callSpeakerRole === 'speaker' || callSpeakerRole === 'unsupported';
   useEffect(() => {
-    if (!meetingActive || callPlaysElsewhere || !localSttHealthy(voiceHealth)) return;
+    if (!meetingActive || !callOwnsPlayback || !localSttHealthy(voiceHealth)) return;
     requestSpeechModelPreload();
-  }, [meetingActive, callPlaysElsewhere, voiceHealth]);
+  }, [meetingActive, callOwnsPlayback, voiceHealth]);
 ```
 
 **P-d** (`:3220-3223`):
@@ -249,14 +253,16 @@ REPLACE:
 
 ## 4. Tests
 
-**Counts.** Four new files, 19 cases:
+**Counts.** Four new files, 22 cases:
 
 | File | Cases | Red-first tree | Red there, and why | Green there (guards) |
 |---|---|---|---|---|
 | 2 `ui/src/audio/__tests__/speechModelPreload.bf1029s2.test.ts` | L1-L4 | base | all four: the module does not exist (the import fails) | — |
 | 1 `ui/src/audio/__tests__/transformersStt.preload.bf1029s2.test.ts` | S1-S6 | after M1 | S1, S2, S3, S4, S6: no loader is registered, so a request starts nothing | S5 |
-| 3 `ui/src/components/profile/__tests__/ProfileChatTab.preload.bf1029s2.test.tsx` | P1-P7 | after M2 | P1, P2, P3: the view never asks | P4, P5, P6, P7 |
-| 4 `ui/src/__tests__/voiceE2E.preload.bf1029s2.test.tsx` | C1, C2 | after M2 | C1: no worker after the call opens. C2: its premise (one worker before the press) fails | — |
+| 3 `ui/src/components/profile/__tests__/ProfileChatTab.preload.bf1029s2.test.tsx` | P1-P9 | the candidate `8816fdab` (M5) | P3, P8: the candidate's gate (`callPlaysElsewhere`) admits role `'none'`, so the view asks while the election is unanswered | P1, P2, P4, P5, P6, P7, P9 |
+| 4 `ui/src/__tests__/voiceE2E.preload.bf1029s2.test.tsx` | C1-C3 | the candidate `8816fdab` (M5) | C3: the same gate admits `'none'`, so a worker starts while the lock answer is held | C1, C2 |
+
+- M3 ran the first forms of File 3 (P1-P7) and File 4 (C1, C2) red-first on the M2 tree; that record stays in the Build notes.
 
 - vitest does not type-check, so a red run fails at runtime.
 - The issue's three requested tests map to C1, P1 and P2 (a call open loads the model); C2 and S2 (the first arm only listens); S3 and S4 (disarm, re-arm and the next call reload nothing).
@@ -594,13 +600,15 @@ describe('BF-1029 S2 the preload and the arm after it', () => {
  *
  * The real ProfileChatTab and the real ``speechModelPreload`` registry, with a loader written here. The audio
  * modules are mocked as in ProfileChatTab.bf1027.test.tsx; ``transformersStt`` is mocked, so no other loader is
- * registered. ``useCallSpeaker`` is replaced by a small store so a case can say which tab plays the call. Each
- * case first proves that the view applied the vessel's voice health (the mic's title leaves "Voice input" only
- * then) and whether it shows a live call. The first line of each case's comment names the case (§4); the
+ * registered. ``useCallSpeaker`` is replaced by a small store holding this tab's role in the call's player election
+ * (BF-1027), so a case can set any role and move between roles. Each case first proves that the view applied the
+ * vessel's voice health (the mic's title leaves "Voice input" only then), whether it shows a live call, and, where
+ * the role changes, that the view shows the change. The first line of each case's comment names the case (§4); the
  * second, its premise.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import type { CallSpeakerRole } from '../../../audio/callSpeaker';
 
 const mocks = vi.hoisted(() => ({
   startListening: vi.fn(),
@@ -617,13 +625,15 @@ const mocks = vi.hoisted(() => ({
   stopCameraStream: vi.fn(),
 }));
 
-// Which tab plays the call: 'none' and 'speaker' play here; 'elsewhere' is another tab.
+// This tab's role in the call's player election (callSpeaker.ts): 'speaker' plays the call here; 'unsupported' has
+// no Web Locks, so every tab plays it; 'none' is an election not yet answered; 'elsewhere' is another tab;
+// 'claiming' is a takeover in flight.
 const call = vi.hoisted(() => {
-  let role = 'none';
+  let role: CallSpeakerRole = 'none';
   const listeners = new Set<() => void>();
   return {
-    role: (): string => role,
-    set(next: string): void {
+    role: (): CallSpeakerRole => role,
+    set(next: CallSpeakerRole): void {
       role = next;
       for (const listener of [...listeners]) listener();
     },
@@ -771,6 +781,11 @@ async function healthApplied(mic: HTMLElement, title: string): Promise<void> {
   await settle();
 }
 
+// The control a tab shows while another tab plays the call (BF-1027).
+function playHere(): HTMLElement | null {
+  return screen.queryByRole('button', { name: 'Play here instead' });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   preload.mockClear();
@@ -793,8 +808,9 @@ afterEach(() => {
 
 describe('BF-1029 S2 a call open asks for the speech model', () => {
   // P1 (§4): a call open in this view with the in-browser engine asks for the speech model, with no mic press.
-  // Premise: the view shows the live call and has the vessel's local, healthy voice health.
+  // Premise: this tab plays the call ('speaker'), and the view shows the live call and has local, healthy voice health.
   it('a_call_open_requests_the_speech_model_with_no_mic_press', async () => {
+    call.set('speaker');
     seed(true);
     const mic = await mount();
     expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
@@ -805,9 +821,11 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
     expect(mocks.startListening).not.toHaveBeenCalled();
   });
 
-  // P2 (§4): a call that opens while the view is open asks for the speech model then.
-  // Premise: with no call, the view has the local health and has asked for nothing.
+  // P2 (§4): a call that opens while the view is open asks for the speech model then, where Web Locks are absent.
+  // Premise: the role is 'unsupported' before and after the call goes live (the real hook's value without
+  // navigator.locks); with no call the view has the local health and has asked for nothing.
   it('a_call_that_opens_after_the_view_requests_the_model_then', async () => {
+    call.set('unsupported');
     seed(false);
     const mic = await mount();
     await healthApplied(mic, LOCAL_TITLE);
@@ -817,30 +835,39 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
     act(() => { useStore.getState().setChatThread(mkThread(true)); });
     await screen.findByTestId('meeting-view-stub');
     await settle();
+    expect(call.role()).toBe('unsupported');
 
     expect(preload).toHaveBeenCalledTimes(1);
     expect(mocks.armTransformersStt).not.toHaveBeenCalled();
   });
 
-  // P3 (§4): a call another tab plays asks for nothing until this tab takes it.
-  // Premise: the view shows the live call and has the local health while another tab plays it.
-  it('a_call_another_tab_plays_requests_nothing_until_this_tab_takes_it', async () => {
-    call.set('elsewhere');
+  // P3 (§4): a call whose election is unanswered and then lost asks for nothing until this tab takes the call.
+  // Premise: the view shows the live call and has the local health while the role is 'none', then 'elsewhere'.
+  it('a_call_another_tab_wins_requests_nothing_until_this_tab_takes_it', async () => {
+    call.set('none');
     seed(true);
     const mic = await mount();
     expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
     await healthApplied(mic, LOCAL_TITLE);
+    expect(call.role()).toBe('none');
+    expect(preload).not.toHaveBeenCalled();
+
+    act(() => { call.set('elsewhere'); });
+    await settle();
+    expect(playHere()).toBeTruthy();
     expect(preload).not.toHaveBeenCalled();
 
     act(() => { call.set('speaker'); });
     await settle();
+    expect(playHere()).toBeNull();
 
     expect(preload).toHaveBeenCalledTimes(1);
   });
 
   // P4 (§4): a chat with no call asks for nothing before a mic press.
-  // Premise: the view has the local health and shows no call.
+  // Premise: the view has the local health and shows no call, with role 'unsupported' (a role that lets a live call ask).
   it('a_chat_with_no_call_requests_nothing', async () => {
+    call.set('unsupported');
     seed(false);
     const mic = await mount();
     await healthApplied(mic, LOCAL_TITLE);
@@ -850,8 +877,9 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
   });
 
   // P5 (§4): a browser speech engine asks for nothing in a call.
-  // Premise: the view shows the live call and has the vessel's browser-engine health, healthy and available.
+  // Premise: this tab plays the call ('speaker'); the view shows it and has browser-engine health, healthy and available.
   it('a_browser_speech_engine_requests_nothing', async () => {
+    call.set('speaker');
     health = { primary_stt: 'browser', engine: 'browser', backend_available: true, healthy: true };
     seed(true);
     const mic = await mount();
@@ -862,8 +890,9 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
   });
 
   // P6 (§4): an unhealthy in-browser engine asks for nothing in a call.
-  // Premise: the view shows the live call and has health naming the in-browser engine with healthy false.
+  // Premise: this tab plays the call ('speaker'); the view shows it and has in-browser-engine health with healthy false.
   it('an_unhealthy_local_engine_requests_nothing', async () => {
+    call.set('speaker');
     health = { ...LOCAL, healthy: false };
     seed(true);
     const mic = await mount();
@@ -874,8 +903,9 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
   });
 
   // P7 (§4): an in-browser engine without its backend asks for nothing in a call.
-  // Premise: the view shows the live call and has health naming the in-browser engine with backend_available false.
+  // Premise: this tab plays the call ('speaker'); the view shows it and has in-browser-engine health with backend_available false.
   it('a_local_engine_without_its_backend_requests_nothing', async () => {
+    call.set('speaker');
     health = { ...LOCAL, backend_available: false };
     seed(true);
     const mic = await mount();
@@ -883,6 +913,46 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
     await healthApplied(mic, LOCAL_TITLE);
 
     expect(preload).not.toHaveBeenCalled();
+  });
+
+  // P8 (§4): a call whose election is unanswered asks for nothing, then asks once when this tab wins it.
+  // Premise: the view shows the live call and has the local health while the role is 'none'.
+  it('an_unanswered_election_requests_nothing_until_this_tab_wins_it', async () => {
+    call.set('none');
+    seed(true);
+    const mic = await mount();
+    expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
+    await healthApplied(mic, LOCAL_TITLE);
+    expect(call.role()).toBe('none');
+    expect(preload).not.toHaveBeenCalled();
+
+    act(() => { call.set('speaker'); });
+    await settle();
+
+    expect(preload).toHaveBeenCalledTimes(1);
+  });
+
+  // P9 (§4): a takeover in flight asks for nothing; the call asks once when the takeover lands.
+  // Premise: the view shows the live call and has the local health while another tab plays it ('elsewhere').
+  it('a_takeover_in_flight_requests_nothing_until_it_lands', async () => {
+    call.set('elsewhere');
+    seed(true);
+    const mic = await mount();
+    expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
+    await healthApplied(mic, LOCAL_TITLE);
+    expect(playHere()).toBeTruthy();
+    expect(preload).not.toHaveBeenCalled();
+
+    act(() => { call.set('claiming'); });
+    await settle();
+    expect(playHere()?.getAttribute('aria-busy')).toBe('true');
+    expect(preload).not.toHaveBeenCalled();
+
+    act(() => { call.set('speaker'); });
+    await settle();
+    expect(playHere()).toBeNull();
+
+    expect(preload).toHaveBeenCalledTimes(1);
   });
 });
 ```
@@ -896,8 +966,10 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
  * The chain from the view to the worker: the real ProfileChatTab, the real ``speechModelPreload`` registry and the
  * real ``transformersStt`` with the FakeWorker of voiceE2E.smoke.test.tsx (copied below). The vessel's voice
  * health is the fetch stub, read by both the view and the speech module. ``voiceActivity`` is mocked so the taps
- * are counted; the other audio modules are mocked as in ProfileChatTab.bf1027.test.tsx. The first line of each
- * case's comment names the case (§4); the second, its premise.
+ * are counted; the other audio modules are mocked as in ProfileChatTab.bf1027.test.tsx. The call-speaker election
+ * is the real one: without Web Locks (jsdom) in C1 and C2, and in C3 with BF-1027's Web Locks fake and a second
+ * coordinator standing for another tab. The first line of each case's comment names the case (§4); the second,
+ * its premise.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -968,6 +1040,8 @@ import {
   _setTransformersWorkerOverride,
 } from '../audio/transformersStt';
 import { getTransformersSttStatus } from '../audio/transformersSttStatus';
+import { callSpeaker, callSpeakerLockName, createCallSpeaker, type CallSpeaker } from '../audio/callSpeaker';
+import { fakeLockManager } from '../audio/__tests__/fakeLockManager';
 import { ProfileChatTab } from '../components/profile/ProfileChatTab';
 import { useStore, type AD791aChatThreadView } from '../store/useStore';
 import type { Agent } from '../store/types';
@@ -1142,6 +1216,43 @@ describe('BF-1029 S2 a call open loads the speech model (view to worker)', () =>
     expect(sttTapSubscribed()).toBe(true);
     expect(screen.getByRole('button', { name: 'Stop listening' })).toBeTruthy();
   });
+
+  // C3 (§4): with Web Locks, a call whose election is unanswered and then lost loads nothing until this tab takes it.
+  // Premise: another tab holds the call's lock; this tab's lock answers are held while the view gets the vessel's
+  // health (role 'none'); once released, the role is 'elsewhere'.
+  it('a_call_another_tab_wins_loads_nothing_until_this_tab_takes_it', async () => {
+    const fake = fakeLockManager();
+    Object.defineProperty(window.navigator, 'locks', { configurable: true, value: fake.manager });
+    const otherTab: CallSpeaker = createCallSpeaker(fake.manager);
+    try {
+      otherTab.join(THREAD_ID);
+      await waitFor(() => { expect(otherTab.role(THREAD_ID)).toBe('speaker'); });
+      expect(fake.held(callSpeakerLockName(THREAD_ID))).toBe(1);
+      fake.pauseGrants();
+
+      await mountCall();
+      expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
+      expect(callSpeaker().role(THREAD_ID)).toBe('none');
+      expect(FakeWorker.instances).toHaveLength(0);
+
+      await act(async () => { fake.resumeGrants(); });
+      await waitFor(() => { expect(callSpeaker().role(THREAD_ID)).toBe('elsewhere'); });
+      const playHere = await screen.findByRole('button', { name: 'Play here instead' });
+      expect(FakeWorker.instances).toHaveLength(0);
+
+      await act(async () => { fireEvent.click(playHere); });
+      await waitFor(() => { expect(callSpeaker().role(THREAD_ID)).toBe('speaker'); });
+      await act(async () => { await _primeTransformersModel(); });
+
+      expect(FakeWorker.instances).toHaveLength(1);
+      expect(FakeWorker.instances[0].posted).toEqual([{ type: 'init', model: SMALL }]);
+      expect(_isArmed()).toBe(false);
+    } finally {
+      cleanup();
+      otherTab.releaseAll();
+      delete (window.navigator as { locks?: unknown }).locks;
+    }
+  });
 });
 ```
 
@@ -1191,7 +1302,7 @@ describe('BF-1029 S2 a call open loads the speech model (view to worker)', () =>
 - Part S = `npx vitest run src/audio/__tests__/transformersStt.preload.bf1029s2.test.ts`
 - Part P = `npx vitest run src/components/profile/__tests__/ProfileChatTab.preload.bf1029s2.test.tsx`
 
-**17 rows:**
+**21 rows:**
 
 | Row | File | `old` | `new` | Part | Killed by |
 |---|---|---|---|---|---|
@@ -1204,18 +1315,23 @@ describe('BF-1029 S2 a call open loads the speech model (view to worker)', () =>
 | TS3 | ts | `  if (_session === null) _createSession(_knownModel);` | `  _createSession(_knownModel);` | S | S4 |
 | TS4 | ts | `  void _resolveConfiguredModel(); // BF-1029 S2: the call open reads the vessel, as an arm does` | (empty) | S | S1 |
 | TAB1 | pct | `    requestSpeechModelPreload();` | (empty) | P | P1 |
-| TAB2 | pct | `    if (!meetingActive \|\| callPlaysElsewhere \|\| !localSttHealthy(voiceHealth)) return;` | `    if (callPlaysElsewhere \|\| !localSttHealthy(voiceHealth)) return;` | P | P4 |
+| TAB2 | pct | `    if (!meetingActive \|\| !callOwnsPlayback \|\| !localSttHealthy(voiceHealth)) return;` | `    if (!callOwnsPlayback \|\| !localSttHealthy(voiceHealth)) return;` | P | P4 |
 | TAB3 | pct | TAB2's `old` | `    if (!meetingActive \|\| !localSttHealthy(voiceHealth)) return;` | P | P3 |
-| TAB4 | pct | TAB2's `old` | `    if (!meetingActive \|\| callPlaysElsewhere) return;` | P | P5 |
-| TAB5 | pct | `  }, [meetingActive, callPlaysElsewhere, voiceHealth]);` | `  }, [meetingActive, callPlaysElsewhere]);` | P | P1 |
+| TAB4 | pct | TAB2's `old` | `    if (!meetingActive \|\| !callOwnsPlayback) return;` | P | P5 |
+| TAB5 | pct | `  }, [meetingActive, callOwnsPlayback, voiceHealth]);` | `  }, [meetingActive, callOwnsPlayback]);` | P | P1 |
 | TAB6 | pct | `    health?.healthy === true && health?.backend_available === true;` | `    health?.backend_available === true;` | P | P6 |
 | TAB7 | pct | TAB6's `old` | `    health?.healthy === true;` | P | P7 |
 | TAB8 | pct | `  return (primary === 'transformers' \|\| primary === 'whisper') &&` | `  return true &&` | P | P5 |
-| TAB9 | pct | TAB5's `old` | `  }, [callPlaysElsewhere, voiceHealth]);` | P | P2 |
+| TAB9 | pct | TAB5's `old` | `  }, [callOwnsPlayback, voiceHealth]);` | P | P2 |
+| TAB10 | pct | TAB5's `old` | `  }, [meetingActive, voiceHealth]);` | P | P8 |
+| TAB11 | pct | `  const callOwnsPlayback = callSpeakerRole === 'speaker' \|\| callSpeakerRole === 'unsupported';` | `  const callOwnsPlayback = callSpeakerRole !== 'elsewhere' && callSpeakerRole !== 'claiming';` | P | P8 |
+| TAB12 | pct | TAB11's `old` | `  const callOwnsPlayback = callSpeakerRole === 'speaker';` | P | P2 |
+| TAB13 | pct | TAB11's `old` | `  const callOwnsPlayback = callSpeakerRole !== 'none' && callSpeakerRole !== 'elsewhere';` | P | P9 |
 
 - `sp` = `ui/src/audio/speechModelPreload.ts`; `ts` = `ui/src/audio/transformersStt.ts`; `pct` = `ui/src/components/profile/ProfileChatTab.tsx`.
 - `\|` is a table escape: the files hold a plain `|`.
-- A mutant may fail more cases than its named one; record the named one. SP2 also fails L1's premise, and TS4 also fails S4.
+- A mutant may fail more cases than its named one; record the named one. SP2 also fails L1's premise, TS4 also fails S4, TAB2 also fails P2's premise, and TAB3, TAB10 and TAB11 also fail P3.
+- After A1, Parts L and S keep their campaign of record (their files and tests are unchanged). Part P is run again on the repaired tree (M6), with the base tree and each file's sha256, and its record replaces the first.
 - No row covers `|| primary === 'whisper'` (the deprecated alias). No case uses it; the press's existing AD-826 tests own it.
 
 ## 7. No browser spec
@@ -1234,6 +1350,8 @@ Run from `ui/`.
 | M2 | File 1, then T-a and T-b | On the M1 tree, Part S: S1, S2, S3, S4 and S6 red, S5 green. Then the blocks; Part S green; `npx tsc -b`; `npx vitest run src/audio/__tests__/transformersStt.preload.bf1029s2.test.ts src/audio/__tests__/speechModelPreload.bf1029s2.test.ts src/audio/__tests__/transformersStt.test.ts src/__tests__/transformersStt.bf1011.test.tsx src/__tests__/transformersStt.bf1029.test.tsx src/__tests__/transformersStt.bf301.test.tsx src/__tests__/voiceE2E.smoke.test.tsx src/audio/__tests__/voiceActivity.inflight.test.tsx src/audio/__tests__/voiceActivity.loopStop.bf1032.test.tsx` | the same, plus the count |
 | M3 | Files 3 and 4, then P-a to P-d | On the M2 tree, Part P and File 4: P1, P2, P3, C1 and C2 red, P4 to P7 green. Then the blocks; both green; `npx tsc -b`; `npx vitest run src/components/profile/__tests__ src/__tests__ src/audio/__tests__`; then the whole UI suite, `npx vitest run --maxWorkers=2` | the same, plus the whole-suite count |
 | M4 | Build notes, `PROGRESS.md`, `DECISIONS.md`, the ledger pair | the §6 campaign; §12; `gen_ad_ledger.py --check` | the campaign of record and the tracking |
+| M5 (A1) | Files 3 and 4 as amended (§4), then P-c as amended (§3.3) | On a scratch export of the candidate `8816fdab` with the amended Files 3 and 4 copied in: `npx vitest run src/components/profile/__tests__/ProfileChatTab.preload.bf1029s2.test.tsx src/__tests__/voiceE2E.preload.bf1029s2.test.tsx`: P3, P8 and C3 red, every other case green. Then, on the work tree, the same files and P-c; both green; `npx tsc -b`; `npx vitest run src/components/profile/__tests__ src/__tests__ src/audio/__tests__` | each case's red or green and its reason, and the focused count |
+| M6 | Build notes, `DECISIONS.md` (§12 item 3's amended block, in place), `PROGRESS.md` only where its text restates §2 item 3 | Part P of §6 on the repaired tree (the orchestrator); `gen_ad_ledger.py --check`; the DECISIONS equality check | the Part P record with the base tree and each file's sha256 |
 
 - **Leftovers (AD-1359).** Nothing becomes unused. `grep -c "whisperHealthy" ui/src/components/profile/ProfileChatTab.tsx` prints 2.
 - **Silence in this prompt.** List every judgement you made where this prompt is silent.
@@ -1355,8 +1473,8 @@ Run from `ui/`.
    - `prompts/bf-1029-s2-speech-model-preload.md`
    - `PROGRESS.md` and `DECISIONS.md`
    - the ledger pair (whichever files the generator changes)
-3. All M1 to M3 commands exit 0, and §4's cases pass. Report the whole-suite count measured at M3.
-4. The campaign of record shows every §6 row killed by its named case.
+3. All M1 to M3 and M5 commands exit 0, and §4's cases pass. Report the whole-suite count measured at M3; M5 runs the focused folders, and the broad gate covers the rest.
+4. The campaign of record shows every §6 row killed by its named case: Parts L and S from M4, Part P from M6.
 5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1029 slice 2 -- " DECISIONS.md` prints 1.
 6. The broad gate is green with a receipt: `scripts/run_test_gate.py --label bf-1029-s2 --receipt logs/gates/bf-1029-s2.receipt.json`.
 7. The §13 scan prints nothing.

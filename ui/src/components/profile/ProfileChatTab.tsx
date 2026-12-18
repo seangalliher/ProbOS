@@ -1041,12 +1041,15 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const callSpeakerRole = useCallSpeaker(activeThreadId ?? null, meetingActive, callTakeOverRef);
   const callPlaysElsewhere = !mayPlayCallAudio(callSpeakerRole);
   // BF-1029 slice 2 (#1964): a call open in this view loads the speech model, so the first mic press only listens.
-  // Only when a press here would use that model, and only in the tab that plays the call (BF-1027): a second tab
-  // showing the call loads nothing until it takes the call. The loader keeps one model per page.
+  // Only when a press here would use that model, and only once this tab has won the call's election (BF-1027): an
+  // election still unanswered ('none') or a takeover in flight ('claiming') asks for nothing, so a tab that then
+  // loses the call has started no load. Without Web Locks ('unsupported') every tab showing the call asks, as every
+  // tab plays it. A tab that loses the call later keeps its model (BF-320); the loader keeps one session per page.
+  const callOwnsPlayback = callSpeakerRole === 'speaker' || callSpeakerRole === 'unsupported';
   useEffect(() => {
-    if (!meetingActive || callPlaysElsewhere || !localSttHealthy(voiceHealth)) return;
+    if (!meetingActive || !callOwnsPlayback || !localSttHealthy(voiceHealth)) return;
     requestSpeechModelPreload();
-  }, [meetingActive, callPlaysElsewhere, voiceHealth]);
+  }, [meetingActive, callOwnsPlayback, voiceHealth]);
   // BF-1027: when "Play here instead" leaves because this tab now plays the call, the focus it held moves to
   // the call audio control rather than dropping to the page.
   useEffect(() => {

@@ -4,8 +4,10 @@
  * The chain from the view to the worker: the real ProfileChatTab, the real ``speechModelPreload`` registry and the
  * real ``transformersStt`` with the FakeWorker of voiceE2E.smoke.test.tsx (copied below). The vessel's voice
  * health is the fetch stub, read by both the view and the speech module. ``voiceActivity`` is mocked so the taps
- * are counted; the other audio modules are mocked as in ProfileChatTab.bf1027.test.tsx. The first line of each
- * case's comment names the case (§4); the second, its premise.
+ * are counted; the other audio modules are mocked as in ProfileChatTab.bf1027.test.tsx. The call-speaker election
+ * is the real one: without Web Locks (jsdom) in C1 and C2, and in C3 with BF-1027's Web Locks fake and a second
+ * coordinator standing for another tab. The first line of each case's comment names the case (§4); the second,
+ * its premise.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -76,6 +78,8 @@ import {
   _setTransformersWorkerOverride,
 } from '../audio/transformersStt';
 import { getTransformersSttStatus } from '../audio/transformersSttStatus';
+import { callSpeaker, callSpeakerLockName, createCallSpeaker, type CallSpeaker } from '../audio/callSpeaker';
+import { fakeLockManager } from '../audio/__tests__/fakeLockManager';
 import { ProfileChatTab } from '../components/profile/ProfileChatTab';
 import { useStore, type AD791aChatThreadView } from '../store/useStore';
 import type { Agent } from '../store/types';
@@ -249,5 +253,42 @@ describe('BF-1029 S2 a call open loads the speech model (view to worker)', () =>
     expect(_isArmed()).toBe(true);
     expect(sttTapSubscribed()).toBe(true);
     expect(screen.getByRole('button', { name: 'Stop listening' })).toBeTruthy();
+  });
+
+  // C3 (§4): with Web Locks, a call whose election is unanswered and then lost loads nothing until this tab takes it.
+  // Premise: another tab holds the call's lock; this tab's lock answers are held while the view gets the vessel's
+  // health (role 'none'); once released, the role is 'elsewhere'.
+  it('a_call_another_tab_wins_loads_nothing_until_this_tab_takes_it', async () => {
+    const fake = fakeLockManager();
+    Object.defineProperty(window.navigator, 'locks', { configurable: true, value: fake.manager });
+    const otherTab: CallSpeaker = createCallSpeaker(fake.manager);
+    try {
+      otherTab.join(THREAD_ID);
+      await waitFor(() => { expect(otherTab.role(THREAD_ID)).toBe('speaker'); });
+      expect(fake.held(callSpeakerLockName(THREAD_ID))).toBe(1);
+      fake.pauseGrants();
+
+      await mountCall();
+      expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
+      expect(callSpeaker().role(THREAD_ID)).toBe('none');
+      expect(FakeWorker.instances).toHaveLength(0);
+
+      await act(async () => { fake.resumeGrants(); });
+      await waitFor(() => { expect(callSpeaker().role(THREAD_ID)).toBe('elsewhere'); });
+      const playHere = await screen.findByRole('button', { name: 'Play here instead' });
+      expect(FakeWorker.instances).toHaveLength(0);
+
+      await act(async () => { fireEvent.click(playHere); });
+      await waitFor(() => { expect(callSpeaker().role(THREAD_ID)).toBe('speaker'); });
+      await act(async () => { await _primeTransformersModel(); });
+
+      expect(FakeWorker.instances).toHaveLength(1);
+      expect(FakeWorker.instances[0].posted).toEqual([{ type: 'init', model: SMALL }]);
+      expect(_isArmed()).toBe(false);
+    } finally {
+      cleanup();
+      otherTab.releaseAll();
+      delete (window.navigator as { locks?: unknown }).locks;
+    }
   });
 });

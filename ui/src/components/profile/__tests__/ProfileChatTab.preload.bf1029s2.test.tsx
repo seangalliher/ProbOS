@@ -3,13 +3,15 @@
  *
  * The real ProfileChatTab and the real ``speechModelPreload`` registry, with a loader written here. The audio
  * modules are mocked as in ProfileChatTab.bf1027.test.tsx; ``transformersStt`` is mocked, so no other loader is
- * registered. ``useCallSpeaker`` is replaced by a small store so a case can say which tab plays the call. Each
- * case first proves that the view applied the vessel's voice health (the mic's title leaves "Voice input" only
- * then) and whether it shows a live call. The first line of each case's comment names the case (§4); the
+ * registered. ``useCallSpeaker`` is replaced by a small store holding this tab's role in the call's player election
+ * (BF-1027), so a case can set any role and move between roles. Each case first proves that the view applied the
+ * vessel's voice health (the mic's title leaves "Voice input" only then), whether it shows a live call, and, where
+ * the role changes, that the view shows the change. The first line of each case's comment names the case (§4); the
  * second, its premise.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import type { CallSpeakerRole } from '../../../audio/callSpeaker';
 
 const mocks = vi.hoisted(() => ({
   startListening: vi.fn(),
@@ -26,13 +28,15 @@ const mocks = vi.hoisted(() => ({
   stopCameraStream: vi.fn(),
 }));
 
-// Which tab plays the call: 'none' and 'speaker' play here; 'elsewhere' is another tab.
+// This tab's role in the call's player election (callSpeaker.ts): 'speaker' plays the call here; 'unsupported' has
+// no Web Locks, so every tab plays it; 'none' is an election not yet answered; 'elsewhere' is another tab;
+// 'claiming' is a takeover in flight.
 const call = vi.hoisted(() => {
-  let role = 'none';
+  let role: CallSpeakerRole = 'none';
   const listeners = new Set<() => void>();
   return {
-    role: (): string => role,
-    set(next: string): void {
+    role: (): CallSpeakerRole => role,
+    set(next: CallSpeakerRole): void {
       role = next;
       for (const listener of [...listeners]) listener();
     },
@@ -180,6 +184,11 @@ async function healthApplied(mic: HTMLElement, title: string): Promise<void> {
   await settle();
 }
 
+// The control a tab shows while another tab plays the call (BF-1027).
+function playHere(): HTMLElement | null {
+  return screen.queryByRole('button', { name: 'Play here instead' });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   preload.mockClear();
@@ -202,8 +211,9 @@ afterEach(() => {
 
 describe('BF-1029 S2 a call open asks for the speech model', () => {
   // P1 (§4): a call open in this view with the in-browser engine asks for the speech model, with no mic press.
-  // Premise: the view shows the live call and has the vessel's local, healthy voice health.
+  // Premise: this tab plays the call ('speaker'), and the view shows the live call and has local, healthy voice health.
   it('a_call_open_requests_the_speech_model_with_no_mic_press', async () => {
+    call.set('speaker');
     seed(true);
     const mic = await mount();
     expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
@@ -214,9 +224,11 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
     expect(mocks.startListening).not.toHaveBeenCalled();
   });
 
-  // P2 (§4): a call that opens while the view is open asks for the speech model then.
-  // Premise: with no call, the view has the local health and has asked for nothing.
+  // P2 (§4): a call that opens while the view is open asks for the speech model then, where Web Locks are absent.
+  // Premise: the role is 'unsupported' before and after the call goes live (the real hook's value without
+  // navigator.locks); with no call the view has the local health and has asked for nothing.
   it('a_call_that_opens_after_the_view_requests_the_model_then', async () => {
+    call.set('unsupported');
     seed(false);
     const mic = await mount();
     await healthApplied(mic, LOCAL_TITLE);
@@ -226,30 +238,39 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
     act(() => { useStore.getState().setChatThread(mkThread(true)); });
     await screen.findByTestId('meeting-view-stub');
     await settle();
+    expect(call.role()).toBe('unsupported');
 
     expect(preload).toHaveBeenCalledTimes(1);
     expect(mocks.armTransformersStt).not.toHaveBeenCalled();
   });
 
-  // P3 (§4): a call another tab plays asks for nothing until this tab takes it.
-  // Premise: the view shows the live call and has the local health while another tab plays it.
-  it('a_call_another_tab_plays_requests_nothing_until_this_tab_takes_it', async () => {
-    call.set('elsewhere');
+  // P3 (§4): a call whose election is unanswered and then lost asks for nothing until this tab takes the call.
+  // Premise: the view shows the live call and has the local health while the role is 'none', then 'elsewhere'.
+  it('a_call_another_tab_wins_requests_nothing_until_this_tab_takes_it', async () => {
+    call.set('none');
     seed(true);
     const mic = await mount();
     expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
     await healthApplied(mic, LOCAL_TITLE);
+    expect(call.role()).toBe('none');
+    expect(preload).not.toHaveBeenCalled();
+
+    act(() => { call.set('elsewhere'); });
+    await settle();
+    expect(playHere()).toBeTruthy();
     expect(preload).not.toHaveBeenCalled();
 
     act(() => { call.set('speaker'); });
     await settle();
+    expect(playHere()).toBeNull();
 
     expect(preload).toHaveBeenCalledTimes(1);
   });
 
   // P4 (§4): a chat with no call asks for nothing before a mic press.
-  // Premise: the view has the local health and shows no call.
+  // Premise: the view has the local health and shows no call, with role 'unsupported' (a role that lets a live call ask).
   it('a_chat_with_no_call_requests_nothing', async () => {
+    call.set('unsupported');
     seed(false);
     const mic = await mount();
     await healthApplied(mic, LOCAL_TITLE);
@@ -259,8 +280,9 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
   });
 
   // P5 (§4): a browser speech engine asks for nothing in a call.
-  // Premise: the view shows the live call and has the vessel's browser-engine health, healthy and available.
+  // Premise: this tab plays the call ('speaker'); the view shows it and has browser-engine health, healthy and available.
   it('a_browser_speech_engine_requests_nothing', async () => {
+    call.set('speaker');
     health = { primary_stt: 'browser', engine: 'browser', backend_available: true, healthy: true };
     seed(true);
     const mic = await mount();
@@ -271,8 +293,9 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
   });
 
   // P6 (§4): an unhealthy in-browser engine asks for nothing in a call.
-  // Premise: the view shows the live call and has health naming the in-browser engine with healthy false.
+  // Premise: this tab plays the call ('speaker'); the view shows it and has in-browser-engine health with healthy false.
   it('an_unhealthy_local_engine_requests_nothing', async () => {
+    call.set('speaker');
     health = { ...LOCAL, healthy: false };
     seed(true);
     const mic = await mount();
@@ -283,8 +306,9 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
   });
 
   // P7 (§4): an in-browser engine without its backend asks for nothing in a call.
-  // Premise: the view shows the live call and has health naming the in-browser engine with backend_available false.
+  // Premise: this tab plays the call ('speaker'); the view shows it and has in-browser-engine health with backend_available false.
   it('a_local_engine_without_its_backend_requests_nothing', async () => {
+    call.set('speaker');
     health = { ...LOCAL, backend_available: false };
     seed(true);
     const mic = await mount();
@@ -292,5 +316,45 @@ describe('BF-1029 S2 a call open asks for the speech model', () => {
     await healthApplied(mic, LOCAL_TITLE);
 
     expect(preload).not.toHaveBeenCalled();
+  });
+
+  // P8 (§4): a call whose election is unanswered asks for nothing, then asks once when this tab wins it.
+  // Premise: the view shows the live call and has the local health while the role is 'none'.
+  it('an_unanswered_election_requests_nothing_until_this_tab_wins_it', async () => {
+    call.set('none');
+    seed(true);
+    const mic = await mount();
+    expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
+    await healthApplied(mic, LOCAL_TITLE);
+    expect(call.role()).toBe('none');
+    expect(preload).not.toHaveBeenCalled();
+
+    act(() => { call.set('speaker'); });
+    await settle();
+
+    expect(preload).toHaveBeenCalledTimes(1);
+  });
+
+  // P9 (§4): a takeover in flight asks for nothing; the call asks once when the takeover lands.
+  // Premise: the view shows the live call and has the local health while another tab plays it ('elsewhere').
+  it('a_takeover_in_flight_requests_nothing_until_it_lands', async () => {
+    call.set('elsewhere');
+    seed(true);
+    const mic = await mount();
+    expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
+    await healthApplied(mic, LOCAL_TITLE);
+    expect(playHere()).toBeTruthy();
+    expect(preload).not.toHaveBeenCalled();
+
+    act(() => { call.set('claiming'); });
+    await settle();
+    expect(playHere()?.getAttribute('aria-busy')).toBe('true');
+    expect(preload).not.toHaveBeenCalled();
+
+    act(() => { call.set('speaker'); });
+    await settle();
+    expect(playHere()).toBeNull();
+
+    expect(preload).toHaveBeenCalledTimes(1);
   });
 });
