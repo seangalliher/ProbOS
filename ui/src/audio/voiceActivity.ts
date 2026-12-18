@@ -86,6 +86,12 @@ export interface PcmTapHandler {
    *  The end of speech is one event for every subscriber, so the tap waits for the longest any
    *  subscriber asks, never less than SILENCE_HANGOVER_MS and never more than 5 s. */
   speechEndHangoverMs?: number;
+  /** BF-1032 (#1979): the loop was stopped by ``stopVoiceActivity``. Every sample this subscriber holds came
+   *  from the stopped loop's microphone: drop it, an utterance in progress included, and dispatch nothing.
+   *  No ``onSpeechEnd`` follows for that utterance; the next loop's first speech frame fires ``onSpeechStart``.
+   *  Told once per stop that releases a running loop or a pending startup, after the release. A device
+   *  reopen is not a stop: it closes the utterance with ``onSpeechEnd`` instead. */
+  onLoopStopped?(): void;
 }
 
 const SAMPLE_RATE = 16000;
@@ -94,7 +100,6 @@ const FRAME_SAMPLES = 480; // 30 ms @ 16 kHz
 // Module-scoped subscribers — populated only when the AD-705a STT path
 // (or any other consumer) is armed. Empty set = zero overhead.
 const _pcmSubscribers: Set<PcmTapHandler> = new Set();
-let _speechActiveForTap = false;
 // BF-316: silence hangover for onSpeechEnd. Normal speech has natural
 // sub-threshold micro-pauses between syllables (Silero score dips below
 // 0.5 momentarily between e.g. "Hello" and "Ezri"). The prior code fired
@@ -105,7 +110,6 @@ let _speechActiveForTap = false;
 // sub-threshold frame after speech began and only fire onSpeechEnd after
 // the hangover elapses. Any new above-threshold frame resets the timer.
 const SILENCE_HANGOVER_MS = 700;
-let _silenceStartAt: number | null = null;
 // BF-1025 S1 (#1959): conversation mode asks a longer hangover than press-to-talk; bounded.
 const SPEECH_END_HANGOVER_MAX_MS = 5000;
 function _speechEndHangoverMs(): number {
@@ -142,6 +146,10 @@ interface LoopState {
   guardOwner: SpeechMicOwner;
   // BF-1022: removes the open track's 'ended' listener.
   untrack: (() => void) | null;
+  // BF-1032 (#1979): the PCM tap's speech-boundary state belongs to the loop that heard it, so a new loop
+  // starts with no utterance open and no silence clock running.
+  tapSpeaking: boolean;
+  tapSilenceStartAt: number | null;
 }
 
 let _state: LoopState | null = null;
@@ -194,9 +202,9 @@ export async function _processFrame(buffer: Float32Array, now: number = Date.now
   // them.
   if (_pcmSubscribers.size > 0) {
     const aboveThreshold = score >= loop.options.scoreThreshold;
-    if (aboveThreshold && !_speechActiveForTap) {
-      _speechActiveForTap = true;
-      _silenceStartAt = null;
+    if (aboveThreshold && !loop.tapSpeaking) {
+      loop.tapSpeaking = true;
+      loop.tapSilenceStartAt = null;
       for (const handler of _pcmSubscribers) {
         if (_loopStale(loop)) return;
         try {
@@ -205,20 +213,20 @@ export async function _processFrame(buffer: Float32Array, now: number = Date.now
           // Tier-2.
         }
       }
-    } else if (aboveThreshold && _speechActiveForTap) {
+    } else if (aboveThreshold && loop.tapSpeaking) {
       // BF-316: ANY new above-threshold frame during speech resets the
       // silence-hangover timer. This lets micro-pauses between syllables
       // pass without ending the utterance.
-      _silenceStartAt = null;
-    } else if (!aboveThreshold && _speechActiveForTap) {
+      loop.tapSilenceStartAt = null;
+    } else if (!aboveThreshold && loop.tapSpeaking) {
       // BF-316: don't fire onSpeechEnd until the silence has been
       // sustained for SILENCE_HANGOVER_MS. The first sub-threshold
       // frame just starts the clock.
-      if (_silenceStartAt === null) {
-        _silenceStartAt = now;
-      } else if (now - _silenceStartAt >= _speechEndHangoverMs()) {
-        _speechActiveForTap = false;
-        _silenceStartAt = null;
+      if (loop.tapSilenceStartAt === null) {
+        loop.tapSilenceStartAt = now;
+      } else if (now - loop.tapSilenceStartAt >= _speechEndHangoverMs()) {
+        loop.tapSpeaking = false;
+        loop.tapSilenceStartAt = null;
         for (const handler of _pcmSubscribers) {
           if (_loopStale(loop)) return;
           try {
@@ -478,7 +486,7 @@ async function _considerReopen(follow: Follow): Promise<void> {
 
 function _reopenWhenQuiet(follow: Follow, ended: boolean): void {
   if (_follow !== follow) return;
-  if (!ended && _speechActiveForTap) {
+  if (!ended && _state?.tapSpeaking === true) {
     follow.deferredSince ??= Date.now();
     if (Date.now() - follow.deferredSince < REOPEN_DEFER_MAX_MS) {
       _setFollowTimer(follow, REOPEN_DEFER_POLL_MS, () => _reopenWhenQuiet(follow, false));
@@ -533,9 +541,10 @@ function _reopenNow(kind: 'auto' | 'captain'): void {
 
 /** Before the stream is replaced, an utterance in flight is closed as captured, the way a pause closes it. */
 function _flushSpeechForReopen(): void {
-  if (!_speechActiveForTap) return;
-  _speechActiveForTap = false;
-  _silenceStartAt = null;
+  const loop = _state;
+  if (!loop || !loop.tapSpeaking) return;
+  loop.tapSpeaking = false;
+  loop.tapSilenceStartAt = null;
   const at = Date.now();
   for (const handler of [..._pcmSubscribers]) {
     try {
@@ -747,6 +756,8 @@ async function _startup(opts: VadOptions, generation: number, reopen: boolean): 
     guard: opts.guard ?? null,
     guardOwner: owner,
     untrack,
+    tapSpeaking: false,
+    tapSilenceStartAt: null,
   };
   if (_follow) {
     _follow.lastFailure = null;
@@ -764,8 +775,23 @@ async function _startup(opts: VadOptions, generation: number, reopen: boolean): 
 export function stopVoiceActivity(): void {
   // BF-1022: an explicit stop ends device following and says the microphone is off.
   _endFollow();
-  _releaseLoop();
+  // BF-1032 (#1979): a stop that releases a loop or a startup tells every subscriber to drop what it holds.
+  const released = _state !== null || _pending !== null;
+  _releaseLoop(); // BF-1032 (#1979): released first, so a subscriber told of the stop finds no loop
+  if (released) _tellLoopStopped();
   publishSpeechMicStatus({ state: 'off' });
+}
+
+/** BF-1032 (#1979): the stopped loop's samples reach no transcript. A subscriber that stops again from here
+ *  finds nothing released, so no stop tells twice; one that starts a new loop keeps it. */
+function _tellLoopStopped(): void {
+  for (const handler of [..._pcmSubscribers]) {
+    try {
+      handler.onLoopStopped?.();
+    } catch {
+      // Tier-2: a subscriber error must not keep the others from dropping their audio.
+    }
+  }
 }
 
 function _releaseLoop(): void {
@@ -841,8 +867,8 @@ export function subscribePcm(handler: PcmTapHandler): () => void {
   _pcmSubscribers.add(handler);
   return () => {
     _pcmSubscribers.delete(handler);
-    if (_pcmSubscribers.size === 0) {
-      _speechActiveForTap = false;
+    if (_pcmSubscribers.size === 0 && _state) {
+      _state.tapSpeaking = false; // nobody listens: no reopen waits on this utterance
     }
   };
 }
@@ -855,5 +881,5 @@ export function _peekPcmSubscriberCount(): number {
 /** Test seam — clear PCM subscribers between tests. */
 export function _resetPcmSubscribers(): void {
   _pcmSubscribers.clear();
-  _speechActiveForTap = false;
+  if (_state) _state.tapSpeaking = false;
 }

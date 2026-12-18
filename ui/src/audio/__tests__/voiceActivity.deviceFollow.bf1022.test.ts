@@ -1510,3 +1510,40 @@ describe('BF-1022: the speech stream follows a device change', () => {
     expect(getSpeechMicStatus()).toEqual({ state: 'open', label: 'Microphone 4', missingChoice: null });
   });
 });
+
+describe('BF-1032: a stop leaves no utterance for a reopen to wait on', () => {
+  // F1: premise: the stop came inside an utterance, and the next loop has heard no speech.
+  it('a_stop_mid_utterance_then_a_start_leaves_no_reopen_waiting', async () => {
+    const probe = subscribeProbe();
+    await begin();
+    await pump(SPEECH, 300);
+    expect(probe.starts, 'an utterance is in flight').toBe(1);
+    expect(probe.ends).toBe(0);
+
+    stopVoiceActivity();
+    await expect(startVoiceActivity()).resolves.toBe(true);
+    await settle();
+    expect(md.getUserMedia, 'the new start opened once').toHaveBeenCalledTimes(2);
+
+    plugIn('id-b', 'Headset B');
+    deviceChange();
+    await advance(DEBOUNCE_MS);
+
+    expect(md.getUserMedia, 'the reopen did not wait on the utterance the stop ended').toHaveBeenCalledTimes(3);
+  });
+
+  // F2: premise: the last subscriber leaves inside an utterance, on the same loop.
+  it('with_the_last_subscriber_gone_mid_utterance_a_reopen_does_not_wait', async () => {
+    const probe = subscribeProbe();
+    await begin();
+    await pump(SPEECH, 300);
+    expect(probe.starts, 'an utterance is in flight').toBe(1);
+    probe.unsubscribe();
+
+    plugIn('id-b', 'Headset B');
+    deviceChange();
+    await advance(DEBOUNCE_MS);
+
+    expect(md.getUserMedia, 'nobody listens, so the reopen does not wait').toHaveBeenCalledTimes(2);
+  });
+});
