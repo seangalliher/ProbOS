@@ -15,6 +15,9 @@
 
 export type TransformersSttFailure = 'load-failed' | 'worker-failed' | 'invalid-model' | 'inference-failed';
 
+/** BF-1029 slice 3 (#1964): why the model could not transcribe, from a fixed set (``./sttErrorClass``); never the error's text. */
+export type TransformersSttErrorClass = 'out-of-memory' | 'unsupported-op' | 'native-exception' | 'backend-error' | 'unknown';
+
 /** BF-1029 (#1964): why a model loads without the vessel naming it. ``default``: the vessel could not be
  *  reached and this browser remembers no model, so DEFAULT_MODEL; ``remembered``: the last model the vessel named. */
 export type TransformersSttFallback = 'default' | 'remembered';
@@ -32,7 +35,11 @@ export type TransformersSttStatus =
   }
   /** Model named by the worker's own ready event. */
   | { readonly state: 'ready'; readonly model: string; readonly fallback?: TransformersSttFallback }
-  | { readonly state: 'error'; readonly model: string | null; readonly failure: TransformersSttFailure };
+  /** BF-1029 S3: ``errorClass`` only with ``inference-failed``, and only when the worker named a class of the fixed set. */
+  | {
+    readonly state: 'error'; readonly model: string | null; readonly failure: TransformersSttFailure;
+    readonly errorClass?: TransformersSttErrorClass;
+  };
 
 export const IDLE: TransformersSttStatus = Object.freeze({ state: 'idle' as const });
 
@@ -43,6 +50,7 @@ interface StatusFields {
   failure?: string;
   bytes?: number;
   fallback?: string;
+  errorClass?: string;
 }
 
 let _status: TransformersSttStatus = IDLE;
@@ -50,7 +58,7 @@ const _listeners = new Set<() => void>();
 
 function _sameStatus(a: StatusFields, b: StatusFields): boolean {
   return a.state === b.state && a.model === b.model && a.fraction === b.fraction && a.failure === b.failure &&
-    a.bytes === b.bytes && a.fallback === b.fallback;
+    a.bytes === b.bytes && a.fallback === b.fallback && a.errorClass === b.errorClass;
 }
 
 /** Stable snapshot: the same object until a field changes. */
