@@ -57,6 +57,7 @@ import {
   subscribePcm,
   type PcmTapHandler,
 } from './voiceActivity';
+import { registerSpeechModelPreloader } from './speechModelPreload';
 import {
   IDLE,
   getTransformersSttStatus,
@@ -805,6 +806,21 @@ function _wireWorker(session: WorkerSession): void {
     session.worker.removeEventListener('messageerror', failure);
   };
 }
+
+/**
+ * BF-1029 slice 2 (#1964): load the configured model with no capture, so the first arm after it only listens.
+ * Starts a worker when none is resident and re-reads the configured model, as an arm does: a model the vessel
+ * names since the last read replaces an idle worker now, not at the next arm. A failed model is not retried
+ * here; an explicit arm retries it, as the failure text says. Registered with ./speechModelPreload, which
+ * ProfileChatTab calls when a call opens.
+ */
+function _preloadModel(): void {
+  if (getTransformersSttStatus().state === 'error') return; // only an explicit arm retries a failure (BF-1011)
+  if (_session === null) _createSession(_knownModel);
+  void _resolveConfiguredModel(); // BF-1029 S2: the call open reads the vessel, as an arm does
+}
+
+registerSpeechModelPreloader(_preloadModel);
 
 /**
  * Arm the legacy domain, or the supplied optional capture scope.
