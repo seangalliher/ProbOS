@@ -834,7 +834,9 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       const complete = inference.replies.find(reply => reply.type === 'complete')!;
       expect(complete.outcome).toBe('error');
       expect(complete.reason).toBe('inference');
-      expect(Object.keys(complete).sort()).toEqual(['captureId', 'jobId', 'outcome', 'reason', 'sequence', 'type']);
+      // BF-1029 S3 (#1964): the reply also carries the error's class (a fixed word), never the error's text.
+      expect(complete.errorClass).toBe('native-exception');
+      expect(Object.keys(complete).sort()).toEqual(['captureId', 'errorClass', 'jobId', 'outcome', 'reason', 'sequence', 'type']);
       // A rejected input on the same worker is not an inference failure.
       const job = inference.requests.find(request => request.type === 'transcribe')!;
       inference.send({ ...job, jobId: `${job.jobId}-rate`, sampleRate: 48000 });
@@ -853,5 +855,28 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       expect(complete.outcome).toBe('error');
       expect('reason' in complete).toBe(false);
     } finally { await init.cleanup(); }
+  });
+
+  it('W1 an out-of-memory pipeline failure reaches the status as its class, and its text stays in the worker', async () => {
+    const asr = Object.assign(vi.fn(async () => {
+      throw new Error('failed to call OrtRun(). ERROR_CODE: 6, ERROR_MESSAGE: std::bad_alloc');
+    }), { dispose: vi.fn(async () => {}) });
+    hoisted.pipeline.mockReset().mockResolvedValue(asr);
+    const harness = await actualWorkerHarness();
+    try {
+      armTransformersStt(Symbol());
+      const tap = hoisted.captured.handler;
+      tap.onSpeechStart(0);
+      tap.onFrame(new Float32Array([1, 2]), 16000);
+      tap.onSpeechEnd(1);
+      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(1));
+      expect(asr).toHaveBeenCalledTimes(1);
+      const complete = harness.replies.find(reply => reply.type === 'complete')!;
+      expect(complete).toMatchObject({ outcome: 'error', reason: 'inference', errorClass: 'out-of-memory' });
+      expect(JSON.stringify(harness.replies)).not.toContain('bad_alloc');
+      expect(getTransformersSttStatus()).toMatchObject({
+        state: 'error', failure: 'inference-failed', errorClass: 'out-of-memory',
+      });
+    } finally { await harness.cleanup(); }
   });
 });
