@@ -31,13 +31,13 @@ Verify all changes comply with the Engineering Principles in `.github/copilot-in
    - `armTransformersStt` starts the worker then (`transformersStt.ts:839`) and reads the configured model (`:851`).
    - Nothing loads the model when a call opens (`meeting_active`, set by Start at `:1382` and read at `:1024-1026`) in press-to-talk mode.
 2. **Conversation mode loads at call open only part of the time.**
-   - The meeting branch arms only when `callAudioEnabled` is on (`:2287`) and this tab plays the call (`:2293`).
+   - The meeting branch arms only when `callAudioEnabled` is on (`:2287`) and `callPlaysElsewhere` is false (`:2293`): the role is not `'elsewhere'` or `'claiming'`, which also admits an election not yet answered (§10).
    - It arms only after the arbiter grants the lease (`conversationController.ts:308-326` → `:365`).
 3. **Already true, kept as is:**
    - The worker survives disarm, re-arm and later calls (BF-320, `transformersStt.ts:814-818`, `:861-864`).
    - The S1 notice is driven by the status store (`ProfileChatTab.tsx:560-584`, `:3424-3428`), so a load started by anyone is shown.
 4. **Why a new module.**
-   - 27 test files replace `transformersStt` with a factory mock (§5).
+   - Test files replace `transformersStt` with a factory mock (counted in §5).
    - A vitest factory mock throws when a name it does not list is accessed. If `ProfileChatTab` called a new `transformersStt` export, every rendered call with local health in those files would throw inside an effect.
 
 ## 2. Solution
@@ -49,25 +49,33 @@ Verify all changes comply with the Engineering Principles in `.github/copilot-in
 2. **Loader.** `transformersStt.ts` registers `_preloadModel` when the module is imported:
    - when the status is `error`, it does nothing (an explicit arm retries a failure, as the failure text says);
    - otherwise, when no worker is resident, it starts one (`_createSession(_knownModel)`, exactly as an arm does);
-   - then it starts the configured-model read or joins the one in flight.
+   - then it starts the configured-model read or joins the one in flight; the outcome is applied as an arm's read is (item 4).
    - It subscribes no PCM tap and registers no capture.
    - The worker module imports only types from `transformersStt` (`transformersWorker.ts:30`), so the registration never runs inside the worker.
-3. **Trigger.** A `ProfileChatTab` effect with dependencies `[meetingActive, callPlaysElsewhere, voiceHealth]` requests the preload when all three hold:
+3. **Trigger.** A `ProfileChatTab` effect with dependencies `[meetingActive, callOwnsPlayback, voiceHealth]` requests the preload when all three hold:
    - a call is live on this view's thread;
-   - this tab plays it (BF-1027);
+   - `callOwnsPlayback`: this tab has won the call's player election (role `'speaker'`), or Web Locks are absent (role `'unsupported'`, where every tab plays the call: BF-1027's fallback). An election not yet answered (`'none'`, from the join until the lock answers, `callSpeaker.ts:124`, `:76-81`), a takeover in flight (`'claiming'`) and `'elsewhere'` request nothing. The gate reads the role, not `callPlaysElsewhere`, because `mayPlayCallAudio` admits `'none'` (`:45-47`), and nothing cancels a preload: a load started in that window would run on in a tab that then loses the call.
    - `localSttHealthy(voiceHealth)` is true, the same test the press's local branch now uses.
-4. **What one request costs.** A request that passes the gate starts at most one worker (only when none is resident and the status is not `error`). It starts at most one health read in the speech module, or joins the read in flight. The effect runs only when one of its three dependencies changes. `voiceHealth` is set by the view's fetch effect (`:542-556`), once per `agentId`, or never if that fetch fails.
+   - A tab that wins the call and later loses it keeps what it loaded. The worker is page-scoped and kept warm (BF-320), the call can come back to it (Play here instead, or the playing tab closes and this tab is next in line), and a cancel would need a new retire path exported from the speech module.
+4. **What one request costs** (anchors at `52c848b4c`, as §1). The effect runs on mount and again whenever one of its three values changes. `voiceHealth` is set only by the view's fetch effect (`ProfileChatTab.tsx:542-556`), which runs once per mounted view and `agentId`, and never sets it if the fetch fails. A run requests only when item 3's three conditions hold. A request:
+   - does nothing when the speech status is `error`;
+   - otherwise creates a session only when there is no current session (with the remembered model, as an arm does), and starts one health read in the speech module or joins the read in flight;
+   - applies that read's outcome exactly as an arm's read is applied (`_applyModelOutcome`, `transformersStt.ts:464-506`). The current model changes nothing. Another model replaces the current session when no job is pending on it (`:496-501`; `_sessionBusy`, `:457-462`, counts pending jobs only, so an armed capture with no pending job does not prevent it). The retiring worker is sent `shutdown` and terminated 250 ms later (`_retireSession`, `:567-578`), so it overlaps the new current worker until then. So one request that finds no session and reads a model other than the remembered one creates two workers, the first retired. An unreachable vessel or an invalid id follows the existing fallback and failure rules (`:471-489`);
+   - registers no capture and subscribes no tap. A capture armed at the time keeps its registration, tap and buffered audio across a replacement, and its next dispatch uses the new session (`_dispatch`, `:580-581`). A session failure (`_failWorker`, `:699-709`), including an invalid id while the fallback model stands in (`:482-485`), cancels every capture owner, as the same outcome of an arm's read does.
+   So, with a current session and an unchanged configured model, a repeated request costs one health read, or none when it joins one in flight.
 5. **The arm after a preload.** An arm after a call-open preload creates no worker and posts no `init`. Two exceptions, both unchanged:
    - nothing is resident (no preload ran, or the model failed since);
    - the arm's own read names another model and the worker is idle (BF-1011 hot reload).
    The arm still makes its one read, as before.
 
 **Rejected (one line each):**
-- Export a preload from `transformersStt` and edit the 27 mocks: churn across 27 files, and every future mock would have to list it.
+- Export a preload from `transformersStt` and edit its factory mocks (§5): churn across each of those files, and every future mock would have to list it.
 - Make arming skip its health read: it would drop BF-1011's hot reload of the configured model.
 - Preload at HXI start when the model is cached: it costs memory on every HXI open with no call, and checking the cache couples us to the library's cache name. Deferred (§10).
 - Retry a failed model from the preload: it would reload a failing model with no action by the Captain and contradict "Press the mic to retry".
 - Preload in every tab that shows the call: it loads a second copy of the model in a tab that keeps no open mic (BF-1027).
+- Gate on `!callPlaysElsewhere` (the first build): `mayPlayCallAudio` admits `'none'`, so a tab that then loses the call has already started a load (review round 1, F1).
+- Cancel a preload when the tab loses the call: it needs a new retire path exported from the speech module, and with the settled-role gate only a tab that played the call has loaded.
 
 ## 3. The change
 
@@ -1266,12 +1274,12 @@ describe('BF-1029 S2 a call open loads the speech model (view to worker)', () =>
 - Command: Grep `from '...transformersStt'` over `ui`.
 - Production importers: `conversationController.ts:51-55`, `ProfileChatTab.tsx:38-43`, `IntentSurface.tsx:12` and `useMeetingMic.ts:21-22`.
 - `transformersWorker.ts:30` uses `import type` only, so nothing of `transformersStt` is evaluated in the worker.
-- Test files that run the real module: `transformersStt.test.ts`, `transformersStt.bf1011`, `transformersStt.bf1029`, `transformersStt.bf301`, `voiceActivity.inflight`, `voiceActivity.loopStop.bf1032` and `voiceE2E.smoke`. All are in M2's command. Registering touches no timer, fetch or status.
+- Test files that call the real module directly, chosen for M2's command: `transformersStt.test.ts`, `transformersStt.bf1011`, `transformersStt.bf1029`, `transformersStt.bf301`, `voiceActivity.inflight`, `voiceActivity.loopStop.bf1032` and `voiceE2E.smoke`. Three more reach it through `vi.importActual` (`conversationController.test.ts:139`, `useMeetingMic.test.tsx:57`, `IntentSurface.audioRender.test.tsx:33`); none of the three renders a view that requests a preload (§16, Absence). Any other test file that evaluates the module through a component only gains a registered loader: registering touches no timer, fetch or status, and a preload runs only from the P-c effect (§3.3, P-c).
 
 **Factory mocks.**
 - `vi.mock(...transformersStt)` appears in 27 files at `52c848b4c` (Grep `vi\.mock\(['"][./]*(audio/)?transformersStt['"]`).
 - In those files no loader is registered, so the view's request does nothing, which is their behaviour today. No mock changes.
-- `vi.mock(...voiceActivity)`: 20 files; `useCallSpeaker`, `transformersSttStatus` and `speechModelPreload`: 0 each.
+- At `52c848b4c`: `vi.mock(...voiceActivity)` in 20 files; `useCallSpeaker`, `transformersSttStatus` and `speechModelPreload`: 0 each.
 
 **Tests that render the real `ProfileChatTab` with the real `transformersStt`** (the only ones where a preload could run for real).
 - Command: test files that import `ProfileChatTab` and are not in the mock list, cross-checked with Grep `primary_stt` and `meeting_active: true` in tests.
@@ -1286,8 +1294,8 @@ describe('BF-1029 S2 a call open loads the speech model (view to worker)', () =>
 - `audioControl:1067-1068` and `a2ui:104`: no match with the additions.
 
 **Browser specs.**
-- Grep `primary_stt|voice/health` in `ui/e2e`: only `meeting-avatars.spec.ts:244-246` (issue1367) answers with local health, and it is a 1:1 with no call (`activeProfileThreadId: null`, `:294`).
-- `bf1029-speech-model-status.spec.ts` opens no call. No spec changes behaviour.
+- Grep `primary_stt|voice/health` in `ui/e2e`: two specs answer with local health. `meeting-avatars.spec.ts:244-246` (issue1367) is a 1:1 with no call (`activeProfileThreadId: null`, `:294`). `bf1029-speech-model-status.spec.ts:163-165` answers local health in its `'answer'` mode; its thread has no call (`metadata: {}`, `:153-157`) and it sends no write (`:223`), so no call goes live.
+- No spec changes behaviour: a preload needs a live call in the view.
 
 ## 6. Mutation table (M4)
 
@@ -1330,13 +1338,13 @@ describe('BF-1029 S2 a call open loads the speech model (view to worker)', () =>
 
 - `sp` = `ui/src/audio/speechModelPreload.ts`; `ts` = `ui/src/audio/transformersStt.ts`; `pct` = `ui/src/components/profile/ProfileChatTab.tsx`.
 - `\|` is a table escape: the files hold a plain `|`.
-- A mutant may fail more cases than its named one; record the named one. SP2 also fails L1's premise, TS4 also fails S4, TAB2 also fails P2's premise, and TAB3, TAB10 and TAB11 also fail P3.
-- After A1, Parts L and S keep their campaign of record (their files and tests are unchanged). Part P is run again on the repaired tree (M6), with the base tree and each file's sha256, and its record replaces the first.
+- A mutant may fail more cases than its named one; record the named one. The campaign of record (Build notes; candidate `523b3c819`) measured these other failing cases: SP1 also fails L4; SP2 also fails L1, L3 and L4; TS1 also fails S2, S3, S4 and S6; TS3 also fails S6; TS4 also fails S4; TAB1 also fails P2, P3, P8 and P9; TAB2 also fails P2; TAB3 also fails P8 and P9; TAB4 also fails P1, P6 and P7; TAB10 also fails P3 and P9; TAB11 also fails P3; every other row fails only its named case.
+- After A1, Part P is run again on the repaired tree (M6), with the base tree and each file's sha256, and its record replaces the first. Parts L and S, whose files and tests are unchanged, were run again with it, so the campaign of record is one run of all three parts (Build notes, Departures, item 6).
 - No row covers `|| primary === 'whisper'` (the deprecated alias). No case uses it; the press's existing AD-826 tests own it.
 
 ## 7. No browser spec
 
-- File 4 runs the real view, registry and speech module, with doubles only at the worker, the tap, the network and the other audio modules; File 3 runs the real view and registry with a loader written in the test (it mocks the speech module and the call-speaker hook).
+- File 4 runs the real view, registry, speech module and call-speaker hook, with doubles at the worker, the tap, the network, the other audio modules, the camera hook and two child views (`MeetingView`, `WorkspaceFilesRail`). C1 and C2 run the election without Web Locks (role `'unsupported'`); C3 runs it with BF-1027's Web Locks fake (`fakeLockManager.ts`) and a second coordinator standing for another tab. File 3 runs the real view and registry with a loader written in the test; it mocks the speech module, the call-speaker hook and the same child views.
 - A browser spec would need a real model download, or the same fake worker the jsdom cases already use.
 - The Captain's live check (§13) is the real-model proof.
 
@@ -1364,7 +1372,7 @@ Run from `ui/`.
 
 - **The arm.** `armTransformersStt` still starts a worker when none is resident and still reads the configured model on every arm (BF-1011). After a preload, an arm loads only in the two cases of §2.5.
 - **The worker's lifetime.** A worker is retired only by terminate or unload, a failure, or a model change (BF-320).
-- **Conversation mode.** It arms as before. In a call it arms only with call audio on and in the tab that plays the call; the preload now covers the other cases.
+- **Conversation mode.** It arms as before. In a call it arms only with call audio on and while the role is not `'elsewhere'` or `'claiming'` (so also while the election is unanswered: §1 item 2 and §10); the preload now covers the other cases.
 - **The wake-word main chat** (`IntentSurface.tsx:303`), the fallback retry schedule, and S1's status texts and notice region.
 - **No server change.** `/api/voice/health` already answers before a call; the preload uses the existing read.
 
@@ -1374,32 +1382,33 @@ Run from `ui/`.
 - **Preload at HXI start when the model is cached.** It costs memory on every HXI open with no call, and checking the cache couples us to the library's cache name. Revisit after the Captain's live check; it would be a second caller of `requestSpeechModelPreload`.
 - **Conversation mode arms the in-browser model whatever `primary_stt` says** (`conversationController.ts:365`). That is AD-747's design and not this slice.
 - **The view's voice-health fetch runs once per `agentId`** (`:542-556`). A vessel that was down when the view opened is not re-read, so neither the press nor the preload uses the local model until the agent changes. This is existing behaviour and the same for both.
+- **The conversation-mode arm also runs while the election is unanswered.** The arm effect's meeting branch (`ProfileChatTab.tsx:2302-2312` on the candidate) reads `callPlaysElsewhere`, which admits `'none'`. The mic arbiter it acquires holds per-document module state (`speechRecognitionArbiter.ts:69-71`) and grants synchronously (`:85-86`, `:142-153`), so it does not see other tabs. In conversation mode with call audio on, a tab that then loses the call arms for that window (`conversationController.ts:365` starts a worker) and disarms when `'elsewhere'` arrives; its worker stays (BF-320). This is BF-1027's code, unchanged here, and is recorded as F243 on #2034.
 
 **Inherited by:** #1964 S3 (the inference error class and the stuck conversation mic) and S4 (device and dtype per model). A preload never retries a failed model, so S3's error class is shown until a press.
 
 ## 11. Review brief (paste to the Diff Reviewer)
 
-> **Change.** BF-1029 slice 2 (#1964), UI only. When a call is open in the profile chat, and this tab plays it, and the vessel's voice health sends a press to the in-browser model, the view asks for the speech model to load, with no mic press. It asks through a new leaf registry, `ui/src/audio/speechModelPreload.ts`. `transformersStt.ts` registers `_preloadModel` at import. That function starts a worker when none is resident and the status is not `error`, and reads the configured model as an arm does. It subscribes no tap. The press's local branch and the preload share `localSttHealthy`. Contract: `prompts/bf-1029-s2-speech-model-preload.md`.
+> **Change.** BF-1029 slice 2 (#1964), UI only. When a call is open in the profile chat, and this tab has won the call's election (role `'speaker'`) or Web Locks are absent (role `'unsupported'`), and the vessel's voice health sends a press to the in-browser model, the view asks for the speech model to load, with no mic press. It asks through a new leaf registry, `ui/src/audio/speechModelPreload.ts`. `transformersStt.ts` registers `_preloadModel` at import. That function creates a session when there is none and the status is not `error`, and reads the configured model as an arm does (a changed model replaces an idle session, §2 item 4). It subscribes no tap. The press's local branch and the preload share `localSttHealthy`. Contract: `prompts/bf-1029-s2-speech-model-preload.md`.
 >
 > **Properties.**
 > 1. Production lines change only in §3: the new file, T-a and T-b, and P-a to P-d.
-> 2. `_preloadModel` never registers a capture or subscribes a PCM tap. A failure status makes it do nothing. With a worker resident it starts none. Each call starts at most one health read or joins the one in flight.
+> 2. `_preloadModel` never registers a capture or subscribes a PCM tap. A failure status makes it do nothing. With a current session it creates none itself. The read it starts or joins is applied as an arm's read is: another model replaces a session with no pending job (an armed capture without one does not prevent it), and the retiring worker overlaps the new one until its delayed terminate (§2 item 4). Each call starts at most one health read or joins the one in flight.
 > 3. `requestSpeechModelPreload` never throws, and it does nothing with no loader registered.
-> 4. The P-c effect requests only when `meetingActive`, `!callPlaysElsewhere` and `localSttHealthy(voiceHealth)` all hold. Its dependencies are exactly those three values.
+> 4. The P-c effect requests only when `meetingActive`, `callOwnsPlayback` (role `'speaker'` or `'unsupported'`) and `localSttHealthy(voiceHealth)` all hold; roles `'none'`, `'claiming'` and `'elsewhere'` request nothing. Its dependencies are exactly those three values.
 > 5. The press's local branch behaves exactly as before (`localSttHealthy` equals `isLocalEngine && whisperHealthy`).
-> 6. No production module imports a new name from `transformersStt`, so the 27 factory mocks are untouched.
+> 6. No production module imports a new name from `transformersStt`, so the factory mocks (§5) are untouched.
 > 7. Each §6 `old` occurs exactly once.
 >
 > **Ask the reviewer to:**
 > - check that the worker bundle never evaluates the registration (`transformersWorker.ts:30` is a type import);
 > - check every state `_preloadModel` can meet (no worker; worker resolving; loading; ready; fallback with a retry pending; error after `_failWorker`; a retiring worker) against `_createSession`, `_applyModelOutcome` and `_failWorker`;
-> - check two views in one document showing the same call (the `CompactApp` and `MobileShell` mounts) against the one-session invariant;
+> - check that production mounts at most one `ProfileChatTab` per document (`main.tsx:34-53` renders one root; `<ProfileChatTab` occurs at `CompactApp.tsx:253`, `MobileShell.tsx:261` and `AgentProfilePanel.tsx:875`, and `<AgentProfilePanel` only at `App.tsx:135`), and that a repeated request from that view, or from a hypothetical second instance, creates no worker while a session is current (S4);
 > - check §2.4's statement of what a request costs against the code, for every value of the three dependencies;
-> - check that a preload during an armed capture changes nothing for that capture.
+> - check that a preload during an armed capture adds no capture or tap, and that a replacement or failure its read causes follows the arm's own resolver semantics (`_applyModelOutcome`, `_failWorker`), as an arm's read during the same capture would.
 >
 > **Tags.** Severity, reach, regression and size, as before.
 >
-> **Consumers.** Those named in §5: the registry's producer and requester, the four production importers of `transformersStt` and the worker's type import, the seven real-module test files, the 27 factory-mock files, the seven `?raw` scanners and the e2e specs checked.
+> **Consumers.** Those named in §5: the registry's producer and requester, the four production importers of `transformersStt` and the worker's type import, the real-module test files, factory-mock files, `?raw` scanners and e2e specs of §5, and every reader of `callSpeakerRole` in `ProfileChatTab.tsx`.
 >
 > **Live probes.** None.
 
@@ -1421,11 +1430,11 @@ Run from `ui/`.
 3. **`DECISIONS.md`:** directly under the Era V heading, above the current top entry. ASCII:
 
    ### BF-1029 slice 2 -- a call open loads the speech model through a preload registry; arming only listens once the model is resident (<date>, #1964)
-   - **The rule.** When a call is open in the profile chat, this tab plays it (BF-1027), and the vessel's voice health sends a press to the in-browser model, the view asks for the speech model through `speechModelPreload`, a leaf registry. The speech module registers its loader there at import. The loader starts a worker when none is resident and reads the configured model, as an arm does, with no capture. It does nothing after a failed load: only an explicit arm retries. The press and the preload share one local-engine test.
-   - **Why.** The Captain: "If I'm doing a call with Ezri it should just load, I shouldn't have to load the model every time by clicking the mic icon." A press-to-talk call loaded the model at the first press, and his first words waited on it. Conversation mode loaded it at call open only with call audio on, in the tab playing the call. A leaf registry keeps the 27 test files that mock the speech module unchanged.
-   - **Not covered.** Preloading at HXI start (deferred). An arm still loads when nothing is resident, or when the vessel names another model at the arm's read (BF-1011). Conversation mode still arms the in-browser model whatever primary_stt says (AD-747).
-   - **Rejected.** A new export from the speech module (27 mocks to edit); skipping the arm's read (loses the hot reload); retrying a failed model from the preload (reloads a failing model unasked); preloading in every tab showing the call (a second copy in a tab with no open mic).
-4. **`docs/development/roadmap.md`:** no row. The Bug Tracker table stops at BF-927, and the issue is the record.
+   - **The rule.** When a call is open in the profile chat, this tab has won the call's player election (BF-1027) or Web Locks are absent (so every tab plays the call), and the vessel's voice health sends a press to the in-browser model, the view asks for the speech model through `speechModelPreload`, a leaf registry. A tab whose election is unanswered, or whose takeover is in flight, asks for nothing, so the preload starts no load in a tab that loses the call. The speech module registers its loader there at import. The loader creates a session when there is none and reads the configured model, as an arm does, with no capture; a changed model replaces an idle session, as an arm's read does. It does nothing after a failed load: only an explicit arm retries. The press and the preload share one local-engine test.
+   - **Why.** The Captain: "If I'm doing a call with Ezri it should just load, I shouldn't have to load the model every time by clicking the mic icon." A press-to-talk call loaded the model at the first press, and his first words waited on it. Conversation mode loaded it at call open only with call audio on. A leaf registry keeps every test file that mocks the speech module unchanged.
+   - **Not covered.** Preloading at HXI start (deferred). An arm still loads when nothing is resident, or when the vessel names another model at the arm's read (BF-1011). Conversation mode still arms the in-browser model whatever primary_stt says (AD-747). A tab that wins the call and later loses it keeps its model (BF-320).
+   - **Rejected.** A new export from the speech module (every factory mock of it to edit); skipping the arm's read (loses the hot reload); retrying a failed model from the preload (reloads a failing model unasked); preloading in every tab showing the call (a second copy in a tab with no open mic); a role check that admits an unanswered election (a tab that then loses has already started a load).
+4. **`docs/development/roadmap.md`:** no row. Its Bug Tracker sends bugs to GitHub issues and keeps a table only for bugs filed but deliberately not fixed (BF-682 and BF-683, `:1139-1144` on the work tree of 2026-12-18); this slice is a fix, and its issue is the record.
 5. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
 6. **One documents commit:** stage by path; never `git add -A`.
 7. **Verify:** `gen_ad_ledger.py --check` exits 0.
@@ -1439,7 +1448,7 @@ Run from `ui/`.
 **Body:**
 - UI only; rebuild `ui/dist`, no vessel restart.
 - Decided by the Architect:
-  - a preload on call open through a leaf registry, gated like the press and on the tab that plays the call;
+  - a preload on call open through a leaf registry, gated like the press and on the settled call role (`'speaker'`, or `'unsupported'` without Web Locks);
   - the arm is unchanged;
   - a failure is retried only by a press;
   - preloading at HXI start is deferred.
@@ -1459,7 +1468,7 @@ Run from `ui/`.
 2. Reload the HXI. On Ezri's profile, in press-to-talk mode, start a call and do not touch the mic. The mic corner says `Loading speech model Xenova/whisper-small.en…`, then `Speech model Xenova/whisper-small.en is ready.` for about 4 s. In a fresh browser profile it says `Downloading speech model …: N% of M MB` first.
 3. Press the mic: it listens at once (amber), with no loading line.
 4. Stop and press again, then end the call and start another: no loading line either time, because the model stays loaded.
-5. Optional: with the call open in a second tab that does not play it, that tab shows no loading line until "Play here instead".
+5. Optional, in press-to-talk mode at an address with Web Locks (`localhost` or `https`): with the call open in a second tab that does not play it, that tab shows no loading line until "Play here instead". At a plain-http LAN address there are no Web Locks: every tab plays the call, and every tab loads.
 - If the vessel's voice health names the browser engine, or offline speech-to-text is off, nothing loads and the press uses browser recognition as before.
 
 ## 14. Acceptance criteria
@@ -1474,7 +1483,7 @@ Run from `ui/`.
    - `PROGRESS.md` and `DECISIONS.md`
    - the ledger pair (whichever files the generator changes)
 3. All M1 to M3 and M5 commands exit 0, and §4's cases pass. Report the whole-suite count measured at M3; M5 runs the focused folders, and the broad gate covers the rest.
-4. The campaign of record shows every §6 row killed by its named case: Parts L and S from M4, Part P from M6.
+4. The campaign of record shows every §6 row killed by its named case, all three parts run on the repaired tree (M6); Parts L and S, unchanged since the first campaign (M4), were killed again.
 5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1029 slice 2 -- " DECISIONS.md` prints 1.
 6. The broad gate is green with a receipt: `scripts/run_test_gate.py --label bf-1029-s2 --receipt logs/gates/bf-1029-s2.receipt.json`.
 7. The §13 scan prints nothing.
@@ -1493,13 +1502,14 @@ Run from `ui/`.
 - **`docs/research/reference-projects.md`:** judged on 2026-12-17, no speech row is overdue (all reviewed 2026-11-29 or 2026-12-04, 180-day interval). transformers.js is not listed; no row is updated.
 
 **Blind spots found and settled:**
-1. A second tab showing the call: gated by BF-1027's role (P3).
+1. A second tab showing the call: the preload waits for the settled role (`'speaker'`, or `'unsupported'` without Web Locks), so a tab whose election is unanswered or lost asks for nothing (P3, P8, P9, C3). A tab that wins and later loses keeps its model (§2 item 3).
 2. A failure loop: the preload never retries a failure (S5).
 3. A browser engine or unhealthy health: nothing loads (P5 to P7).
 4. The registry evaluated inside the worker: a type-only import, so it is not.
-5. Two views in one document: one session per page, so a second request costs only a read (S4).
+5. Repeated requests in one document (the effect re-running in the one mounted view, or a hypothetical second instance; production mounts one `ProfileChatTab` per document, §16): one current session per page, so a repeat creates no worker and starts or joins one read (S4). That read can still replace an idle session when the vessel names another model (S6).
 6. The model changed between preload and press: the preload replaces an idle worker at call open (S6). The arm's own read still hot-reloads.
 7. Memory: a model is loaded on every call open, even if the mic is never used. That is the Captain's request, and the worker lives until the page unloads (BF-320).
+8. An unanswered election (review round 1, F1): the first gate read `callPlaysElsewhere`, which admits `'none'`; the gate now reads the settled role. The same admission in the conversation-mode arm effect is BF-1027's and is recorded as F243 on #2034 (§10).
 
 ## 16. Verified Against Codebase (2026-12-17, `52c848b4c`, tree `4a29614e`; `ProfileChatTab.tsx` blob `ee7506cd` equals `3cb726247`'s, `transformersStt.ts` blob `cb40bd47` is BF-1032's)
 
@@ -1555,9 +1565,41 @@ HOLDS: yes (this prompt introduces them)
 
 CLAIM: no existing test or spec triggers a real preload
 RUN:   test importers of ProfileChatTab minus the 27 mocks, crossed with Grep "primary_stt" and "meeting_active: true" in tests; Grep "primary_stt|voice/health" ui/e2e
-FOUND: voiceE2E.smoke (local health, no call); the rest browser or no primary_stt; e2e local health only meeting-avatars :244 (no call)
+FOUND: voiceE2E.smoke (local health, no call); the rest browser or no primary_stt; e2e local health in meeting-avatars :244 and bf1029-speech-model-status :164, neither with a call (corrected 2026-12-18, A3)
 HOLDS: yes
 ```
+
+### Verified for A1 to A3 (2026-12-18, candidate `8816fdab`)
+
+callSpeaker.ts :14 roles; :45-47 mayPlayCallAudio; :76-88 lock callback ('elsewhere' :78, 'speaker' :80, stolen :86); :107-115 takeOver (:112 'claiming'); :118-128 join (:124 'none', :126 try); :139-141 role
+useCallSpeaker.ts :14-19 join in an effect; :20-23 role snapshot ('none' when not live)
+ProfileChatTab.tsx :550-565 voiceHealth fetch (set only at :558); :1041-1049 first P-c; :1062-1065 stop on 'elsewhere'; :2302-2312 arm meeting branch; :2548 arm deps; :2674-2695 call region (:2684 pending at 'claiming', :2687 takeOver)
+speechRecognitionArbiter.ts :69-71 module state; :83-87 acquire; :142-153 _grantSync calls onAcquired inline.  conversationController.ts :308-326, :365
+transformersStt.ts :458-463 _sessionBusy; :465-507 _applyModelOutcome (:497 busy, :502 replace); :568-579 _retireSession; :581-583 _dispatch reads _session; :700-710 _failWorker (:707); :817-823 _preloadModel
+fakeLockManager.ts :17-93 (:90 pauseGrants, :91 resumeGrants); setup.ts :32-39; Button.tsx :50 aria-busy; main.tsx :34-53; roadmap.md :1139-1144
+e2e bf1029-speech-model-status.spec.ts :153-157 no call, :163-165 local health, :223 writes refused
+
+### Absence Verified (2026-12-18, candidate `8816fdab`)
+
+CLAIM: production mounts at most one ProfileChatTab per document
+RUN:   Grep "import .*(ProfileChatTab|AgentProfilePanel)|<ProfileChatTab|<AgentProfilePanel" ui/src (non-test); Grep "<CompactApp|<MobileShell|<App\b" ui/src (non-test)
+FOUND: <ProfileChatTab at CompactApp.tsx:253, MobileShell.tsx:261, AgentProfilePanel.tsx:875; <AgentProfilePanel at App.tsx:135; roots at main.tsx:37, :40, :49 (one ternary)
+HOLDS: yes
+
+CLAIM: callOwnsPlayback is new; requestSpeechModelPreload has one production caller
+RUN:   Grep "callOwnsPlayback|requestSpeechModelPreload\(\)" ui
+FOUND: callOwnsPlayback 0; requestSpeechModelPreload() at ProfileChatTab.tsx:1048, else only in Files 1 and 2
+HOLDS: yes
+
+CLAIM: the vi.importActual users of transformersStt render no requester
+RUN:   Grep "importActual[^\n]*transformersStt" ui; Grep "ProfileChatTab|AgentProfilePanel|CompactApp|MobileShell|from '\.\./App'" over the three files found
+FOUND: conversationController.test.ts:139, useMeetingMic.test.tsx:57, IntentSurface.audioRender.test.tsx:33; second grep 0
+HOLDS: yes
+
+CLAIM: the mic arbiter does not see other tabs
+RUN:   Grep "BroadcastChannel|navigator|localStorage|storage|import " speechRecognitionArbiter.ts
+FOUND: 0
+HOLDS: yes
 
 ### Builder verify-first steps (run on the actual base; report any difference before editing)
 
@@ -1568,7 +1610,7 @@ HOLDS: yes
 
 ## Build notes
 
-Written at M4 on 2026-12-18 from the tree at `4f6fc747f` (M3's commit, branch `fix/bf-1029-s2-speech-model-preload-20261217`), the Builders' reports and the orchestrator's own runs. The counts of cases, rows and files are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its run.
+Written at M4 on 2026-12-18 from the tree at `4f6fc747f` (M3's commit, branch `fix/bf-1029-s2-speech-model-preload-20261217`), the Builders' reports and the orchestrator's own runs, and updated at M6 on 2026-12-18, after review round 1, from `523b3c819` (M5, the repair of the review's first finding) and the merge `3192335d2` of `origin/main` that follows it. The counts of cases, rows and files are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its run and its tree: a figure about an earlier tree stays and says so, and a figure about the final tree is the final tree's.
 
 ### What was built
 
@@ -1578,16 +1620,24 @@ Written at M4 on 2026-12-18 from the tree at `4f6fc747f` (M3's commit, branch `f
 | `128117904` | M1 (Builder `bf1029s2-m1`) | `ui/src/audio/speechModelPreload.ts` (section 3.1) and File 2 `ui/src/audio/__tests__/speechModelPreload.bf1029s2.test.ts` |
 | `22f3b78f6` | M2 (Builder `bf1029s2-m2`) | `transformersStt.ts` (T-a and T-b) and File 1 `ui/src/audio/__tests__/transformersStt.preload.bf1029s2.test.ts` |
 | `4f6fc747f` | M3 (Builder `bf1029s2-m3`) | `ProfileChatTab.tsx` (P-a to P-d), File 3 `ui/src/components/profile/__tests__/ProfileChatTab.preload.bf1029s2.test.tsx` and File 4 `ui/src/__tests__/voiceE2E.preload.bf1029s2.test.tsx` |
+| `8816fdabc` | M4 (Builder `bf1029s2-m4`) | the documents: these Build notes, `PROGRESS.md`, `DECISIONS.md` and the ledger pair; the commit that went to review round 1 |
+| `523b3c819` | M5 (the repair of F1; the orchestrator committed it) | `ProfileChatTab.tsx` (P-c as amended), Files 3 and 4 as amended, and the code blocks and tables of this prompt that the amendment changed (section 3.3's P-c, section 4's Counts and Files 3 and 4, section 6's row table, sections 8 and 14 and the `Revised by` line); the orchestrator's scripts copied the Architect's blocks and tables into this prompt and the tree, and its block verifier showed this prompt's blocks equal the tree's files; the red-first run is below |
+| `3192335d2` | the merge of `origin/main` | `origin/main` `59093b6a7` (the merge of PR #2191, AD-1393 S3c of the other lane) merged into the branch after M5; no file under `ui/` changed |
+| the commit that carries these notes | M6 (Builder `bf1029s2-m6`) | the documents of the repair: the statements of this prompt that the amendment changed (sections 1, 2, 5, 6, 7, 9 to 13, 15 and 16), these notes, `DECISIONS.md`, `PROGRESS.md` and the ledger pair |
 
-At `4f6fc747f`, `git log --oneline origin/main..HEAD` lists these four; `origin/main` is `25c1238cc`, the merge of PR #2190 (BF-1032, the previous change of this lane), and is this change's base. The campaign (section 6) and the whole-suite run are the orchestrator's, after M3 and before the documents; their records are below. M4 is the documents phase: these Build notes, `PROGRESS.md`, `DECISIONS.md` and the ledger pair. `docs/development/roadmap.md` gets no row (section 12 item 4; finding 3).
+At `4f6fc747f`, `git log --oneline origin/main..HEAD` listed the first four rows of this table; `origin/main` was `25c1238cc`, the merge of PR #2190 (BF-1032, the previous change of this lane), and was this change's first base. The first campaign (section 6) and the first whole-suite run are the orchestrator's, after M3 and before M4; their records are below. M4 is the documents phase: these Build notes, `PROGRESS.md`, `DECISIONS.md` and the ledger pair. `docs/development/roadmap.md` gets no row (section 12 item 4; finding 3).
 
-`git diff --name-only origin/main...HEAD` at `4f6fc747f` lists this prompt, `speechModelPreload.ts`, `transformersStt.ts`, `ProfileChatTab.tsx` and the four test files of section 4 (section 14 item 2; the documents commit adds `PROGRESS.md`, `DECISIONS.md` and the ledger pair). `git diff --stat origin/main HEAD -- src tests` prints nothing: `src/` and `tests/` (Python) are byte-identical to `origin/main`. `git diff --numstat origin/main HEAD` over the production files prints `36 0` (the new module), `16 0` (`transformersStt.ts`) and `17 1` (`ProfileChatTab.tsx`; the removed line is the press's old local-branch test, which P-d replaces).
+After review round 1 (below) the repair added M5 and the merge. The second campaign and the second whole-suite run are the orchestrator's, on M5 and before M6; their records are below, and the second campaign's rows replace the first's. `origin/main` then moved to `59093b6a7` (the merge of PR #2191, AD-1393 S3c of the other lane; tree `b791e1713`) and was merged into the branch as `3192335d2`. The merge changed no file under `ui/`: its `ui` tree equals M5's (`3f30380a1`), and `origin/main`'s `ui` tree equals the first base's (`9b22752c4`), so every anchor of sections 1 to 5 and 16 still holds. It brought the other lane's `src/` and `tests/` files, trackers and prompt, and kept both sides of the tracker files (this change's entries above AD-1393 S3c's, the ledger pair regenerated). At the merge `git log --oneline origin/main..HEAD` lists seven commits: the six rows above it and the merge. M6 is the documents phase of the repair; `docs/development/roadmap.md` still gets no row.
 
-The code and the tests are the blocks of sections 3 and 4 byte for byte: the orchestrator's script `verify_blocks_bf1029s2.py --stage m3` applied T-a and T-b to the base `transformersStt.ts` and P-a to P-d to the base `ProfileChatTab.tsx`, took the module and the four test files from their code blocks, and the results equal the tree's files exactly. Git blobs at `4f6fc747f`, first 12 hex digits: `speechModelPreload.ts` `6644796a83ae`, `transformersStt.ts` `9473c59e3417` (base `cb40bd47ce80`), `ProfileChatTab.tsx` `6b662977fb72` (base `ee7506cdd909`), File 2 `ea19d3609cdd`, File 1 `e1878ea97f91`, File 3 `09252f23b16d`, File 4 `ac2923b5dfc3`.
+`git diff --name-only origin/main...HEAD` at `4f6fc747f` listed this prompt, `speechModelPreload.ts`, `transformersStt.ts`, `ProfileChatTab.tsx` and the four test files of section 4 (section 14 item 2; the documents commit added `PROGRESS.md`, `DECISIONS.md` and the ledger pair). At `4f6fc747f`, `git diff --stat origin/main HEAD -- src tests` printed nothing: `src/` and `tests/` (Python) were byte-identical to `origin/main`; at the merge `3192335d2` the same command prints nothing again (checked at M6, against the new `origin/main`). `git diff --numstat origin/main HEAD` over the production files printed `36 0` (the new module), `16 0` (`transformersStt.ts`) and `17 1` (`ProfileChatTab.tsx`; the removed line is the press's old local-branch test, which P-d replaces) at `4f6fc747f` (M3's figures). On the repaired tree `git diff --numstat 25c1238cce61 523b3c819 -- <the three production files>` prints `36 0`, `16 0` and `20 1`: `ProfileChatTab.tsx` gained three lines in P-c (the amended effect). The same numstat against the new `origin/main` prints `36 0`, `16 0` and `20 1` at the merge (checked at M6), and `git diff --name-status origin/main HEAD -- ui` there lists five added files (the module and the four test files) and two modified (`transformersStt.ts`, `ProfileChatTab.tsx`): no existing test file changed.
+
+At `4f6fc747f` the code and the tests were the blocks of sections 3 and 4 byte for byte: the orchestrator's script `verify_blocks_bf1029s2.py --stage m3` applied T-a and T-b to the base `transformersStt.ts` and P-a to P-d to the base `ProfileChatTab.tsx`, took the module and the four test files from their code blocks, and the results equalled the tree's files exactly. Git blobs at `4f6fc747f`, first 12 hex digits (M3's figures): `speechModelPreload.ts` `6644796a83ae`, `transformersStt.ts` `9473c59e3417` (base `cb40bd47ce80`), `ProfileChatTab.tsx` `6b662977fb72` (base `ee7506cdd909`), File 2 `ea19d3609cdd`, File 1 `e1878ea97f91`, File 3 `09252f23b16d`, File 4 `ac2923b5dfc3`.
+
+At M5 (`523b3c819`) the same script with `--stage m3` printed ALL BLOCKS VERIFIED: the amended P-c applied to the base `ProfileChatTab.tsx` and the amended Files 3 and 4 equal the tree's files, and the other blocks still do. Git blobs at `523b3c819`, first 12 hex digits (the same at the merge, which changed no `ui` file; read at M6 with `git rev-parse HEAD:<path>`): `speechModelPreload.ts` `6644796a83ae` and `transformersStt.ts` `9473c59e3417` (both unchanged since M3), `ProfileChatTab.tsx` `1424ac3578aa` (`6b662977fb72` at M3), File 2 `ea19d3609cdd` and File 1 `e1878ea97f91` (unchanged), File 3 `40d93e95760e` (`09252f23b16d` at M3) and File 4 `97413974d257` (`ac2923b5dfc3` at M3).
 
 ### Red first
 
-Each file ran first on the tree before its production change, through the capped runner: the orchestrator's runs on a scratch export of the preceding commit with the new test files copied in, which the Builders' runs agreed with (their commit messages hold theirs). File 2's red run is the Builder's, on the base tree. Parts L, S and P are the commands of section 6. The M1 tree is `128117904` and the M2 tree `22f3b78f6`.
+Each file ran first on the tree before its production change, through the capped runner: the orchestrator's runs on a scratch export of the preceding commit with the new test files copied in, which the Builders' runs agreed with (their commit messages hold theirs). File 2's red run is the Builder's, on the base tree. Parts L, S and P are the commands of section 6. The M1 tree is `128117904` and the M2 tree `22f3b78f6`. The first table is of the first forms (M3); the amended cases (M5) have their own table after it.
 
 | File | Tree it ran on | On that tree | Red, and why | Green there |
 |---|---|---|---|---|
@@ -1595,11 +1645,19 @@ Each file ran first on the tree before its production change, through the capped
 | File 1 (Part S) | the M1 tree (the new module present, `transformersStt.ts` unchanged; File 1 copied in) | 5 failed, 1 passed | S1, S2, S3, S4 and S6, each at its first assertion on the worker count after the request (`expected [] to have a length of 1 but got +0`): no loader is registered, so a request starts nothing | S5, a guard: a preload after a failed load does nothing |
 | Files 3 and 4 | the M2 tree (`ProfileChatTab.tsx` unchanged; both files copied in) | 5 failed, 4 passed | P1, P2 and P3 (`expected "vi.fn()" to be called 1 times, but got 0 times`): the view never asks; each had held its premise first. C1 and C2 (`expected [] to have a length of 1 but got +0`): no worker exists after the call opens; C2 fails its own premise of one worker before the press | P4, P5, P6 and P7, guards: a chat with no call, a browser engine, an unhealthy in-browser engine and one without its backend ask for nothing |
 
-Section 4's Counts table holds against these records: File 2 is red on the base, File 1 on the M1 tree, and Files 3 and 4 on the M2 tree, each for the reason that table gives, and the guards it names (S5 and P4 to P7) are green there. After the change each part passes whole: Part L with the module (M1's commit message: 4 of 4), Part S after T-a and T-b (M2's: 6 of 6), Part P with File 4 after P-a to P-d (M3's: 9 of 9), and with Files 1 and 2 the four files together on the M3 tree (M3's: 19 of 19, section 4's Counts).
+At M3 section 4's Counts table held against these records: File 2 red on the base and File 1 on the M1 tree, each for the reason that table gave, with its guard S5 green there; Files 3 and 4 red on the M2 tree in their first forms (P1 to P7 and C1, C2), with P4 to P7 green. After the change each part passed whole at M3: Part L with the module (M1's commit message: 4 of 4), Part S after T-a and T-b (M2's: 6 of 6), Part P with File 4 after P-a to P-d (M3's: 9 of 9), and with Files 1 and 2 the four files together on the M3 tree (M3's: 19 of 19, then section 4's Counts). Section 4's Counts table is now the reference for which cases are guards and on which tree each file is red first: after the repair it names the candidate `8816fdabc` (M5) for Files 3 and 4.
+
+The amended cases (M5, the repair of F1). The orchestrator's run on a scratch export of M4's commit `8816fdabc` (the code before the repair) with the amended Files 3 and 4 copied in, through the capped runner: the first command of section 8's M5 row (the two files), 3 failed and 9 passed.
+
+| File | Tree it ran on | On that tree | Red, and why | Green there |
+|---|---|---|---|---|
+| Files 3 and 4 as amended | a scratch export of `8816fdabc` (M4's commit, the code before the repair) with the amended files copied in | 3 failed, 9 passed | P3 and P8 (`expected "vi.fn()" to not be called at all, but actually been called 1 times`): the view asks while the election is unanswered. C3 (`expected [ FakeWorker ] to have a length of +0 but got 1`): a worker starts while the lock answer is held | P1, P2, P4, P5, P6, P7, P9, C1 and C2, the guards of section 4's Counts. P9 (a takeover in flight) is green there too: the role `'claiming'` made `callPlaysElsewhere` true, so it pins the property rather than the repair |
+
+On the repaired tree (M5) every case of the four new files passes (Counts, below).
 
 ### Counts on the built tree
 
-Each is the Builder's run at the milestone named (M2's commit message carries its count; M3's records that the folder runs passed, and the timeout below), except `npx tsc -b`, which the orchestrator also ran, with the same result.
+**M1 to M3.** Each is the Builder's run at the milestone named (M2's commit message carries its count; M3's records that the folder runs passed, and the timeout below), except `npx tsc -b`, which the orchestrator also ran, with the same result. The tree of each run is in the table; the rows at `4f6fc747f` are M3's figures.
 
 | What | Command (from `ui/`) and tree | Result |
 |---|---|---|
@@ -1611,20 +1669,62 @@ Each is the Builder's run at the milestone named (M2's commit message carries it
 | `?raw` scanners | the seven scanner files of section 5 and `voiceE2E.smoke` (the eight files together) at `4f6fc747f` | 202 tests passed |
 | other users of the view | the seven test files outside those folders that mention `ProfileChatTab` or `CompactApp`, at `4f6fc747f` | 51 tests passed |
 
-One unrelated case timed out at 5 s under host load in the first run of the second `src/__tests__` part (`IntentSurface.bf812.test.tsx`, "preserves a linked executable selected from the Git common root", a fixture that spawns git): alone the file passed 14 of 14 (that case 3.2 s), and the identical rerun of the part passed, with the 46 files and 380 tests above (finding 4).
+At M3 one unrelated case timed out at 5 s under host load in the first run of the second `src/__tests__` part (`IntentSurface.bf812.test.tsx`, "preserves a linked executable selected from the Git common root", a fixture that spawns git): alone the file passed 14 of 14 (that case 3.2 s), and the identical rerun of the part passed, with the 46 files and 380 tests above (finding 4).
+
+**M5 (tree `523b3c819`).** The orchestrator's runs on the repaired tree:
+
+| What | Command (from `ui/`) and tree | Result |
+|---|---|---|
+| types | `npx tsc -b` at `523b3c819` | exit 0 |
+| the four new files | the four test files of section 4 at `523b3c819` | 22 of 22 passed |
+| the twelve files | the twelve test files that match the names of the seven `?raw` scanners and `voiceE2E.smoke` (and the other users of the view, chosen by name), at `523b3c819` | 255 tests passed |
+
+Section 8's M5 row also lists a folder command (`npx vitest run src/components/profile/__tests__ src/__tests__ src/audio/__tests__`); it was not run as such at M5, and the whole UI suite on M5 (below) covers those folders (Departures, item 8).
 
 ### The whole UI suite
 
-The orchestrator's run in this work tree on the M3 code commit `4f6fc747f`, `npx vitest run --maxWorkers=2 --cache=false`, 719.3 s wall (`peakTreeMB` 1,760; 07:54Z to 08:06Z UTC on 2026-12-18, while another lane's broad gate held the host at about 85% commit charge): 553 files and 6,536 tests: 6,534 passed, 1 skipped, 1 failed (exit 1). The one failure is `src/__tests__/IntentSurface.bf812.test.tsx`, the case `preserves a linked executable selected from the Git common root` (a fixture that spawns git): it timed out at 5,011 ms against its 5,000 ms limit, the same case that timed out once in the M3 Builder's folder run (5,678 ms); the file passes alone (14 of 14, 25.7 s; that case 3.2 s in the Builder's run) and the identical rerun of that folder part passed. Nothing in this change touches that file or its fixture. The previous change measured 549 files and 6,517 tests (6,516 passed, 1 skipped, 0 failed) on this change's base `ui` tree; the difference (4 files and 19 tests) equals section 4's Counts. `src/` and `tests/` (Python) are byte-identical to `origin/main` (`git diff --stat origin/main HEAD -- src tests` prints nothing), so no failure of this suite can come from a Python file. Section 14 item 3 says all M1 to M3 commands exit 0: that holds for every command but this run, whose exit 1 is the one load timeout above (the file passes alone, and the identical rerun of its folder part passed). This is a measurement of this work tree, not the broad gate.
+**On M5 (the repaired tree).** The orchestrator's run in this work tree on M5 (`523b3c819`), `npx vitest run --maxWorkers=2 --cache=false` through the capped runner, 10:00Z to 10:09Z on 2026-12-18 with no other gate running (commit charge 72.7% at the start): exit 0; 553 test files passed; 6,538 tests passed and 1 skipped (6,539 in all); 522.6 s in Vitest (524.4 s wall, `peakTreeMB` 1,694). It has 3 tests more than the first measurement below: the 3 cases the repair added (section 4's Counts), and the case that timed out in the first measurement (`IntentSurface.bf812`) passed. Against the previous change's measurement below, the difference is 4 files and 22 tests, which equals section 4's Counts. `src/` and `tests/` (Python) are not part of this suite. This is a measurement of this work tree, not the broad gate.
+
+**The first measurement (M3's code commit).** The orchestrator's run in this work tree on the M3 code commit `4f6fc747f`, `npx vitest run --maxWorkers=2 --cache=false`, 719.3 s wall (`peakTreeMB` 1,760; 07:54Z to 08:06Z UTC on 2026-12-18, while another lane's broad gate held the host at about 85% commit charge): 553 files and 6,536 tests: 6,534 passed, 1 skipped, 1 failed (exit 1). The one failure is `src/__tests__/IntentSurface.bf812.test.tsx`, the case `preserves a linked executable selected from the Git common root` (a fixture that spawns git): it timed out at 5,011 ms against its 5,000 ms limit, the same case that timed out once in the M3 Builder's folder run (5,678 ms); the file passes alone (14 of 14, 25.7 s; that case 3.2 s in the Builder's run) and the identical rerun of that folder part passed. Nothing in this change touches that file or its fixture. The previous change measured 549 files and 6,517 tests (6,516 passed, 1 skipped, 0 failed) on this change's base `ui` tree; the difference (4 files and 19 tests) was section 4's Counts at M3 (19 cases in the first forms). At `4f6fc747f`, `src/` and `tests/` (Python) were byte-identical to `origin/main` (`git diff --stat origin/main HEAD -- src tests` printed nothing), so no failure of that run could come from a Python file. Section 14 item 3 now says: all M1 to M3 and M5 commands exit 0 and section 4's cases pass; report the whole-suite count measured at M3; M5 runs the focused folders, and the broad gate covers the rest. At M3 that run's exit 1 was the one load timeout above (the file passes alone, and the identical rerun of its folder part passed); the run on M5 exited 0. This was a measurement of this work tree, not the broad gate.
 
 ### Departures
 
-Two amendments, each of a sentence; neither changes a case, a row or a block.
+At M4 there were two amendments, each of a sentence (items 1 and 2); neither changed a case, a row or a block. After review round 1 the contract was amended as a whole, and the later items (3 to 9) record that and the places where the orchestrator or this documents phase departs from the Architect's text.
 
-1. **A statement of section 6's note that the campaign disproved.** The note under the row table said "SP2 also fails L1's premise, and TS4 also fails S4 and S6." The campaign (below) shows TS4 failing two cases, S1 (its named case) and S4, and S6 passing under TS4: S6 calls `_primeTransformersModel()` after the request, and that function reads the vessel itself, so S6 does not discriminate the preload's own read (S1's and S4's read counts do). The sentence now reads "SP2 also fails L1's premise, and TS4 also fails S4." It is the only amendment of section 6; the table's rows are unchanged. The first half is true but incomplete (SP2 fails all four cases of Part L: the table's last column shows 3 others) and stands as drafted.
-2. **A statement of section 7 that File 3 disproves.** Section 7's first bullet said Files 3 and 4 run the real view, registry and speech module, with doubles only at the worker, the tap and the network. File 4 does (with a mocked `voiceActivity` for the tap, the fake worker, a fetch stub and the other audio modules mocked as in `ProfileChatTab.bf1027.test.tsx`); File 3 runs the real view and the real registry with a loader written in the test and mocks `transformersStt` and `useCallSpeaker` (its header says so). The bullet now says that. No case, row or block depends on it.
+1. **A statement of section 6's note that the campaign disproved (M4).** The note under the row table said "SP2 also fails L1's premise, and TS4 also fails S4 and S6." The first campaign (below) showed TS4 failing two cases, S1 (its named case) and S4, and S6 passing under TS4: S6 calls `_primeTransformersModel()` after the request, and that function reads the vessel itself, so S6 does not discriminate the preload's own read (S1's and S4's read counts do). The sentence was amended at M4 to "SP2 also fails L1's premise, and TS4 also fails S4." The first half was true but incomplete (SP2 fails all four cases of Part L: the table's last column shows 3 others) and stood as drafted. The amendment A1 then extended the sentence (TAB2, TAB3, TAB10 and TAB11), and at M6 it was rewritten from the second campaign's measurements: it has the form that item 7 gives.
+2. **A statement of section 7 that File 3 disproves (M4).** Section 7's first bullet said Files 3 and 4 run the real view, registry and speech module, with doubles only at the worker, the tap and the network. File 4 does (with a mocked `voiceActivity` for the tap, the fake worker, a fetch stub and the other audio modules mocked as in `ProfileChatTab.bf1027.test.tsx`); File 3 runs the real view and the real registry with a loader written in the test and mocks `transformersStt` and `useCallSpeaker` (its header says so). The bullet said that from M4. No case, row or block depended on it. The sentence was superseded by the amendment A3 (its item 11 rewrote the bullet again): the bullet now names the real call-speaker hook in File 4, the child views both files mock and C3's Web Locks fake.
+3. **The amendment A1 to A3 as a whole (the Architect's; listed because the contract changed after the build began).** After review round 1 (below) the Architect amended sections 1, 2, 3.3 (P-c), 4 (Counts and Files 3 and 4), 5, 6, 7, 8, 10, 11, 12, 13, 14, 15 and 16, as the `Revised by` line at the top of this prompt lists. A1 (F1) changed P-c, Files 3 and 4, section 4's Counts, section 6's rows, sections 8 and 14, and section 15 items 1 and 8; A2 (F2) changed section 2 items 2 and 4 and section 11 properties 2 and 4; A3 (F3) changed the rest. Cases and rows changed: P3 was rewritten, P8, P9 and C3 are new, TAB2 to TAB5 and TAB9 name `callOwnsPlayback`, and TAB10 to TAB13 are new (section 4's Counts and section 6 hold the counts). Since M5 the code and the tests are the amended blocks byte for byte (see "What was built").
+4. **The F243 recording (the orchestrator's).** The Architect found that the conversation-mode arm effect also runs while the election is unanswered (it reads `callPlaysElsewhere`, which admits `'none'`; the mic arbiter's lease is per-document module state and grants synchronously, so it does not see other tabs; `conversationController.ts:365` starts a worker). That is BF-1027's code, unchanged here, and the Architect said to file it as a separate bug. The orchestrator recorded it as finding F243 on the aggregator issue #2034 (the next free number there; the highest was F242), because the filing policy's discovery budget allows no new issue (no issue closed since the last report). So where the Architect's new text said "filed as a separate bug" (section 10's new bullet) or "filed separately" (section 15 item 8), this prompt says "recorded as F243 on #2034".
+5. **The DECISIONS wording (the orchestrator's; reason: F243).** The Architect's block for section 12 item 3 said "so a tab that loses the call starts no load". With F243 that is false for conversation mode (the arm effect's own start), so the block, in section 12 item 3 and in `DECISIONS.md` alike, says "so the preload starts no load in a tab that loses the call". The block is otherwise the Architect's, and the two copies are equal (the equality check prints OK).
+6. **Parts L and S run again (the orchestrator's; a superset of what the Architect asked).** The Architect asked for Part P to be run again on the repaired tree and for Parts L and S to keep their campaign of record (section 6's second notes bullet and section 14 item 4 said so). The orchestrator ran all three parts on M5's export, so the campaign of record below is one run on one candidate; Parts L and S are unchanged and were killed again. Both statements now say that all three parts were run again (item 9).
+7. **Section 6's note, rewritten from the measurements (M6).** After the amendment the note under the row table read "SP2 also fails L1's premise, TS4 also fails S4, TAB2 also fails P2's premise, and TAB3, TAB10 and TAB11 also fail P3." Checked against the second campaign's full log, the clause on TAB3 was wrong (P3 is TAB3's own named case; the run shows TAB3 failing P8 and P9 as well), and those on SP2 and TAB10 were incomplete (SP2 also fails L3 and L4, not only L1; TAB10 also fails P9, not only P3); those on TS4 (S4), TAB2 (P2) and TAB11 (P3) are as measured. The sentence now lists every row that fails other cases, each as measured: SP1 L4; SP2 L1, L3 and L4; TS1 S2, S3, S4 and S6; TS3 S6; TS4 S4; TAB1 P2, P3, P8 and P9; TAB2 P2; TAB3 P8 and P9; TAB4 P1, P6 and P7; TAB10 P3 and P9; TAB11 P3; every other row fails only its named case. Nothing else in section 6 changed.
+8. **Section 8's M5 row, third command (the orchestrator's).** The M5 row lists a folder command for the work tree (`npx vitest run src/components/profile/__tests__ src/__tests__ src/audio/__tests__`). It was not run as such: the orchestrator ran the type check, the four new files and twelve other test files (Counts, above) and the whole UI suite, which covers those folders and every other. Section 14 item 3 says "M5 runs the focused folders, and the broad gate covers the rest".
+9. **Edits of the orchestrator after the Builder's report (M6).** Three, none of which changes a case, a row, a block or a measurement: (a) section 2 item 3: the `localSttHealthy(voiceHealth)` bullet moved up to be the third condition, ahead of the note on a lost call, so that the list after "when all three hold" opens with the three conditions (the Architect's item 4 said the line stays where it was, which put the note between the second and the third condition); (b) section 5: the closing reference of the first block, "(next block)", is now a reference to section 3.3, P-c, because the next block is the factory mocks; (c) section 6's second notes bullet and section 14 item 4 say that all three parts were run again on the repaired tree (item 6).
 
-Nothing else departs: no case of section 4 and no row of section 6 changed (section 4's Counts stays true), no block of section 3 differs from the tree (see "What was built"), and the Architect's text of every other section stands as drafted; the closing remarks the orchestrator removed from the end of the file are listed under "Readings where this prompt was silent".
+At M4 nothing else departed: no case of section 4 and no row of section 6 had changed (section 4's Counts stayed true), no block of section 3 differed from the tree (see "What was built"), and the Architect's text of every other section stood as drafted; the closing remarks the orchestrator removed from the end of the file are listed under "Readings where this prompt was silent". Items 3 to 9 are the departures since review round 1. At M6 the Architect's 28 statement edits were applied as he wrote them, with the wordings that items 4 and 5 give and one label (Readings, M6); item 9 lists the orchestrator's three edits after the Builder's report.
+
+### Review round 1 and its repair
+
+Review round 1 (2026-12-18) read the first candidate, M4's commit `8816fdabc`, against the base `25c1238cc`. A fresh `Diff Reviewer` (model `gpt-6.1-sol`, 20.8 minutes) returned **REQUEST CHANGES, Size findings: 0**. Its report is not in the repository; the findings, with the reviewer's tags (severity, reach, regression, size):
+
+- **F1 (P2, ordinary reach, regression: yes, size: no).** The preload started before the tab won the call's election. The call-speaker hook answers `'none'` until its lock callback runs (it joins in an effect, and a new seat starts as `'none'`), `mayPlayCallAudio` admits `'none'`, and `callLiveSync` delivers a call-open update to a second tab of the same browser, so that tab started a worker and then became `'elsewhere'`, with nothing to cancel the load. File 3's double hid the transition (P3 started at `'elsewhere'`). The orchestrator verified F1 by reading the code before it asked the Architect.
+- **F2 (P3, ordinary reach, regression: yes, documentation, size: no).** The cost and capture statements were false: `_sessionBusy` counts pending jobs only, so a request whose read names another model replaces an idle session (S6 shows it), an armed capture with no pending job does not prevent it, a repeated request can replace, and the effect also runs on mount (the view's fetch runs once per mounted view and `agentId`).
+- **F3 (P3, ordinary reach, regression: yes, documentation, size: no).** Five statements: the census of test files that run the real module missed `IntentSurface.audioRender.test.tsx:33` (`vi.importActual`); the e2e census missed `bf1029-speech-model-status.spec.ts:163-165` (local health; its thread has no call); File 4 also mocks `MeetingView` and `WorkspaceFilesRail`, which section 7 left out; undated counts remained (sections 2, 11 and 12 and `DECISIONS.md`); and the Bug Tracker sentence of section 12 item 4 was false (finding 3). The review brief's premise that `CompactApp` and `MobileShell` can be mounted together was also false (finding 9).
+
+The Architect (a read-only consult, 14 minutes, Opus 5.5, 2026-12-18) confirmed all three, ruled that no Captain decision is needed and that no shared contract changed (no public signature, schema, event or config), so review round 2 re-reviews the delta, and wrote one amendment in three parts: A1 for F1 (section 3.3's P-c gate keys on the settled role, `callOwnsPlayback`: `'speaker'`, or `'unsupported'` without Web Locks; Files 3 and 4 gain P8, P9 and C3, and P3 runs the unanswered election first; sections 4, 6, 8, 14 and 15), A2 for F2 (section 2 items 2 and 4, section 11 properties 2 and 4) and A3 for F3 (the rest; the `Revised by` line at the top lists the sections). The orchestrator applied the code blocks and tables of the amendment with the repair's code and tests (M5), and the Builder `bf1029s2-m6` applied its statements (M6). The Architect also found one defect that is BF-1027's code and not this change's: the conversation-mode arm effect also runs while the election is unanswered. The orchestrator recorded it as F243 on #2034 and not as a new bug, and for that reason changed one clause of the Architect's DECISIONS block (Departures, items 4 and 5; finding 8).
+
+The properties of the review brief that the reviewer found not holding unqualified, and how each was repaired:
+
+| Property (the review brief's number) | The reviewer's result | Repair |
+|---|---|---|
+| 2 (what a preload does to a resident worker and to an armed capture) | no capture or tap and the error no-op held; the resident-worker and capture-independence claims failed (F2) | A2: section 2 item 4 and section 11 property 2 describe one current session, a replacement as an arm's read does it, the retiring worker's overlap and an unchanged capture registration |
+| 4 (the effect's gate, dependencies and cost) | the gate and the dependencies held; the ownership and cost claims did not (F1, F2) | A1: the gate reads the settled role; A2: the cost statement |
+| 7 (one session per document; cross-tab exclusivity) | same-document sharing held, subject to the replacement; cross-tab exclusivity failed during an unanswered election and is unavailable under `'unsupported'` (F1) | A1 (the settled role; the `'unsupported'` fallback is stated in sections 2, 13 and 15); A3 (the co-mount premise replaced) |
+| 9 (test integrity) | the stated checks held; election coverage was insufficient (File 3's speaker double omitted the unanswered election) | A1: Files 3 and 4 as amended (P3 runs `'none'`, `'elsewhere'` and `'speaker'`; P8; P9; C3 with the real hook and BF-1027's Web Locks fake) |
+| 10 (the documents) | did not fully hold: F2 and F3 named false prose (both document checks passed) | A2 and A3 |
+| 11 (the enumeration) | did not hold as an enumeration: omissions (F3) | A3: sections 5, 7 and 16 |
+
+The repair is two commits and a merge: M5 `523b3c819` (the code and the tests), the merge `3192335d2` of `origin/main`, and M6, the commit that carries these notes (the documents). Review round 2 re-reviews the delta; its result is not recorded here.
 
 ### Readings where this prompt was silent
 
@@ -1647,20 +1747,37 @@ M3 (`ProfileChatTab.tsx`, Files 3 and 4):
 - The M3 command was run as disjoint folder parts, `src/__tests__` split by ordinal file-name order.
 - The Builder ran the seven test files outside those folders that mention `ProfileChatTab` or `CompactApp` as an extra.
 
-The orchestrator:
+The orchestrator (M3 and M4):
 
 - The red-first runs used a scratch export of the preceding commit with the new test files copied in (File 2's red run is the Builder's, on the base tree).
-- The whole-suite run and the campaign are the orchestrator's, after M3 and before the documents (section 8's M3 row lists the whole-suite run among M3's commands).
-- Before this phase the orchestrator removed the Architect's closing remarks from the end of this prompt (the `----` line, one sentence about the Architect's own memory note and a `Sources:` list that repeats section 15's two links; the previous change's contract has no such tail). The documents commit carries that removal with these notes.
+- The first whole-suite run and the first campaign are the orchestrator's, after M3 and before the documents (M4); section 8's M3 row lists the whole-suite run among M3's commands.
+- Before this phase the orchestrator removed the Architect's closing remarks from the end of this prompt (the `----` line, one sentence about the Architect's own memory note and a `Sources:` list that repeats section 15's two links; the previous change's contract has no such tail). M4's documents commit carries that removal with the first form of these notes.
+
+M5 (the repair of F1; the orchestrator's):
+
+- The red-first run for the amended cases used a scratch export of `8816fdabc` with the amended Files 3 and 4 copied in (section 8's M5 row).
+- The second whole-suite run and the second campaign are the orchestrator's, after M5 and before these documents.
+- The merge of `origin/main` was made after M5 and before these documents; it changed no `ui` file.
+
+M6 (these documents; Builder `bf1029s2-m6`):
+
+- The line numbers in the Architect's statement edits (`:33`, `:1158`, ...) are of the contract before M5; each `old` was found by its quoted text.
+- An `old` with an ellipsis (items 8 and 9) names a line by its start and its end: the line was found by its start, its end was checked, and the whole line was replaced. In the Architect's file a backtick inside a code span is written with a backslash; it is a plain backtick here.
+- Item 4 replaced from the line `3. **Trigger.**` through `this tab plays it (BF-1027);` and kept the line after it, as the item says; the orchestrator then moved that `localSttHealthy(voiceHealth)` bullet up to be the third condition, ahead of the note on a lost call (Departures, item 9).
+- Item 7's two bullets follow the last bullet of section 2's rejected list; item 12's bullet follows the third bullet of section 10's "Considered and left"; item 26's blind spot follows blind spot 7. Item 28's two blocks sit before the heading of the Builder verify-first steps, written as lines without code fences, as the Architect gave them. The second block's heading carries the candidate label of the first (`8816fdab`), because two of its findings (`callOwnsPlayback` with 0 hits, `requestSpeechModelPreload()` at `:1048`) are that tree's, before the repair.
+- Item 8's closing reference "(next block)" was the Architect's wording; the next block is the factory mocks, so the orchestrator changed it to a reference to section 3.3, P-c (Departures, item 9).
+- Section 9's "Conversation mode" bullet said the arm runs "in the tab that plays the call", the role that the amendment corrects in section 1 item 2. The enumeration of the statements that restate an amended fact found it, and it now says what section 1 item 2 says. It is the one statement outside the 28 items that was changed to follow the amendment.
+- Section 6's note was rewritten as a complete list of the rows that fail other cases (Departures, item 7), not as a minimal correction of its wrong and incomplete clauses.
+- `PROGRESS.md`: only the Cause, Change and Tests bullets of the top entry changed (the settled-role gate, a session instead of a worker, the whole suite passing, one clause for the review); the heading, "The Captain sees", "Remaining on #1964" and "Contract" are as they were.
 
 ### Campaign of record
 
-The orchestrator's campaign of record (section 6's rules), run in full on the built tree: **17 of 17 rows killed by the case each row names; 0 restore failures.**
+The orchestrator's campaign of record (section 6's rules), run in full on the repaired tree: **21 of 21 rows killed by the case each row names; 0 restore failures.**
 
-- **Candidate.** `4f6fc747ff72088fdb409d7996b600e16d4637cd` (tree `c175ff23cd02b373cae92dcd86c139f7da80d6bb`; `ui` tree `76e354b4e5b1375b7da4df95e7f36dce7d025e9c`), M3's commit, exported by `git archive` of `ui/` to a scratch directory (1,055 files; `node_modules` a junction into the build work tree's install), run through the capped runner one command at a time. The change's base is `origin/main` `25c1238cce61fa7f73e07513876a3024defa2b54` (tree `6405b8a1bc1c6ecb042b1a546477a25f989dd6e7`; `ui` tree `9b22752c43f95fbacfda632f19de8439311cad8e`). The commit that carries these notes changes no `ui` file.
-- **Commands (section 6).** Each part is a one-file Vitest command (`--maxWorkers=2 --cache=false`) naming the file section 6 gives: Part L is `speechModelPreload.bf1029s2.test.ts`, Part S is `transformersStt.preload.bf1029s2.test.ts` and Part P is `ProfileChatTab.preload.bf1029s2.test.tsx`. Baselines (no edit): Part L 4 passed (7.4 s), Part S 6 passed (9.6 s) and Part P 7 passed (5.1 s).
-- **Rows.** Each `old` occurs exactly once in its file's blob at the candidate (the spec generator `make_mut_spec_bf1029s2.py` checked that, and that each named case has its name in its test source at the candidate, before it wrote the spec; rows that share an `old`: TAB2 to TAB4, TAB5 and TAB9, TAB6 and TAB7). Each row applied its edit to the export, ran the command and restored the file (0 restore failures). Rows per mutated file: `speechModelPreload.ts` 4, `transformersStt.ts` 4 and `ProfileChatTab.tsx` 9.
-- **sha256 of the three mutated production files in the export** (working-tree line endings; each restored after every row): `speechModelPreload.ts` `bfd66ffcac22211ffbec6df0bf811b29161223ad01c6c9180232a07cef940f26` (blob `6644796a83ae`), `transformersStt.ts` `fa03668e7d60dddfc522b123595ffe234956a9b646281b93d67f4f7e380ba734` (blob `9473c59e3417`) and `ProfileChatTab.tsx` `e1c561b290dbd4a77cf39c442ed7a0e28bf589d5ee20338433a6a60d65eda67c` (blob `6b662977fb72`). The files of this work tree at `4f6fc747f` hash the same (`Get-FileHash`, checked at M4).
+- **Candidate.** `523b3c81916736da4950a4e6c22b86c8ac9a8e00` (tree `2d84a258d6702dbf270c24dabacb29522d422208`; `ui` tree `3f30380a16af66b9ddfd5cee03d01634d4aa5fcb`, the same as the merge commit's), M5's commit, exported by `git archive` of `ui/` to a scratch directory (1,055 files; `node_modules` a junction into the build work tree's install), run through the capped runner one command at a time, on 2026-12-18 from 10:09:39Z to 10:12:22Z. The change's base at the run was `origin/main` `25c1238cce61fa7f73e07513876a3024defa2b54` (tree `6405b8a1bc1c6ecb042b1a546477a25f989dd6e7`; `ui` tree `9b22752c43f95fbacfda632f19de8439311cad8e`); `origin/main` is now `59093b6a7c6f1b1650fbcc3e12258cf6bde9d8a9` (tree `b791e17138e6b9cd36671756e8042d56c0ce5343`) with the same `ui` tree. The commit that carries these notes changes no `ui` file.
+- **Commands (section 6).** Each part is a one-file Vitest command (`--maxWorkers=2 --cache=false`) naming the file section 6 gives: Part L is `speechModelPreload.bf1029s2.test.ts`, Part S is `transformersStt.preload.bf1029s2.test.ts` and Part P is `ProfileChatTab.preload.bf1029s2.test.tsx`. Baselines (no edit): Part L 4 passed (4.4 s), Part S 6 passed (2.4 s) and Part P 9 passed (6.1 s).
+- **Rows.** Each `old` occurs exactly once in its file's blob at the candidate (the spec generator `make_mut_spec_bf1029s2.py` checked that, and that each named case has its name in its test source at the candidate, before it wrote the spec; rows that share an `old`: TAB2 to TAB4, TAB5 with TAB9 and TAB10, TAB6 and TAB7, TAB11 to TAB13). Each row applied its edit to the export, ran the command and restored the file (0 restore failures). Rows per mutated file: `speechModelPreload.ts` 4, `transformersStt.ts` 4 and `ProfileChatTab.tsx` 13.
+- **sha256 of the three mutated production files in the export** (working-tree line endings; each restored after every row): `speechModelPreload.ts` `bfd66ffcac22211ffbec6df0bf811b29161223ad01c6c9180232a07cef940f26` (blob `6644796a83ae`), `transformersStt.ts` `fa03668e7d60dddfc522b123595ffe234956a9b646281b93d67f4f7e380ba734` (blob `9473c59e3417`) and `ProfileChatTab.tsx` `8ff7daf790f6c212efd38351c853906c6ec49395a01beadef4a1792956c277b6` (blob `1424ac3578aa`). The files of this work tree at `523b3c819` hash the same (`Get-FileHash`, checked at M6 on the merge, which changed no `ui` file).
 - **How a row is read.** The harness lists at most 12 failing titles per row in its JSON; the table is built from each row's full log, and a row counts as killed only when its named case is among the failing titles; a mutant may fail more cases than its named one (the last column).
 
 | Row | File | Named case | Result of its command | Other cases that also failed |
@@ -1673,30 +1790,39 @@ The orchestrator's campaign of record (section 6's rules), run in full on the bu
 | TS2 | transformersStt.ts | S5 | 1 failed, 5 passed | 0 |
 | TS3 | transformersStt.ts | S4 | 2 failed, 4 passed | 1 |
 | TS4 | transformersStt.ts | S1 | 2 failed, 4 passed | 1 |
-| TAB1 | ProfileChatTab.tsx | P1 | 3 failed, 4 passed | 2 |
-| TAB2 | ProfileChatTab.tsx | P4 | 2 failed, 5 passed | 1 |
-| TAB3 | ProfileChatTab.tsx | P3 | 1 failed, 6 passed | 0 |
-| TAB4 | ProfileChatTab.tsx | P5 | 4 failed, 3 passed | 3 |
-| TAB5 | ProfileChatTab.tsx | P1 | 1 failed, 6 passed | 0 |
-| TAB6 | ProfileChatTab.tsx | P6 | 1 failed, 6 passed | 0 |
-| TAB7 | ProfileChatTab.tsx | P7 | 1 failed, 6 passed | 0 |
-| TAB8 | ProfileChatTab.tsx | P5 | 1 failed, 6 passed | 0 |
-| TAB9 | ProfileChatTab.tsx | P2 | 1 failed, 6 passed | 0 |
+| TAB1 | ProfileChatTab.tsx | P1 | 5 failed, 4 passed | 4 |
+| TAB2 | ProfileChatTab.tsx | P4 | 2 failed, 7 passed | 1 |
+| TAB3 | ProfileChatTab.tsx | P3 | 3 failed, 6 passed | 2 |
+| TAB4 | ProfileChatTab.tsx | P5 | 4 failed, 5 passed | 3 |
+| TAB5 | ProfileChatTab.tsx | P1 | 1 failed, 8 passed | 0 |
+| TAB6 | ProfileChatTab.tsx | P6 | 1 failed, 8 passed | 0 |
+| TAB7 | ProfileChatTab.tsx | P7 | 1 failed, 8 passed | 0 |
+| TAB8 | ProfileChatTab.tsx | P5 | 1 failed, 8 passed | 0 |
+| TAB9 | ProfileChatTab.tsx | P2 | 1 failed, 8 passed | 0 |
+| TAB10 | ProfileChatTab.tsx | P8 | 3 failed, 6 passed | 2 |
+| TAB11 | ProfileChatTab.tsx | P8 | 2 failed, 7 passed | 1 |
+| TAB12 | ProfileChatTab.tsx | P2 | 1 failed, 8 passed | 0 |
+| TAB13 | ProfileChatTab.tsx | P9 | 1 failed, 8 passed | 0 |
 
 The harness's closing lines for the run:
 
 ```
-baselines: L: Tests  4 passed (4) (7.4 s); P: Tests  7 passed (7) (5.1 s); S: Tests  6 passed (6) (9.6 s); rows: 17; restore failures: 0
-rows per mutated file: ProfileChatTab.tsx: 9; speechModelPreload.ts: 4; transformersStt.ts: 4
+baselines: L: Tests  4 passed (4) (4.4 s); P: Tests  9 passed (9) (6.1 s); S: Tests  6 passed (6) (2.4 s); rows: 21; restore failures: 0
+rows per mutated file: ProfileChatTab.tsx: 13; speechModelPreload.ts: 4; transformersStt.ts: 4
 ```
 
-TS4's one other failure is S4 (S6 passes under it: Departures, item 1), and SP2 fails all four cases of Part L.
+As in the first campaign, TS4's one other failure is S4 (S6 passes under it: Departures, item 1), and SP2 fails all four cases of Part L; section 6's note lists every row's other failing cases (Departures, item 7).
+
+**The first campaign (M4's record, superseded).** On the first candidate, M3's commit `4f6fc747ff72088fdb409d7996b600e16d4637cd` (tree `c175ff23cd02b373cae92dcd86c139f7da80d6bb`; `ui` tree `76e354b4e5b1375b7da4df95e7f36dce7d025e9c`), the same harness killed 17 of 17 rows with 0 restore failures; baselines: Part L 4 passed, Part S 6 passed and Part P 7 passed. Its Part L and Part S rows (SP1 to SP4 and TS1 to TS4) have the same `old` and the same result as in the second campaign; its Part P rows TAB1 to TAB9 are superseded, because P-c's text changed (TAB2 to TAB5 and TAB9 name `callOwnsPlayback` now).
 
 ### Findings recorded
 
-1. **Anchors and mock counts at the base.** Sections 5 and 16 are dated 2026-12-17 and cite lines of `52c848b4c`. This change's base `origin/main` has the same `ui` tree as that commit (`git rev-parse 52c848b4c:ui` and `git rev-parse origin/main:ui` both print `9b22752c43f95fbacfda632f19de8439311cad8e`), so every anchor holds as written. The factory-mock counts of section 5 (27 test files mock `transformersStt`, 20 mock `voiceActivity`, none mocks `speechModelPreload`) were re-counted at the base with `git grep -l` and hold, as does its "0 hits" for the new names; they are the base's figures. At `4f6fc747f` the same counts are 28 (`transformersStt`), 22 (`voiceActivity`) and, for `useCallSpeaker`, 1 where section 5 says 0: the difference is this change's own test files (File 3 mocks `transformersStt` and `useCallSpeaker`; Files 1 and 4 mock `voiceActivity`); `transformersSttStatus` and `speechModelPreload` stay at 0, and no existing test file changed (`git diff --name-only origin/main...HEAD` lists none). The line numbers that sections 1 to 5 and 16 cite are the base's, and this change's own edits move them (finding 2 gives the built tree's for `ProfileChatTab.tsx`).
-2. **The merged form of the press.** After P-d the press's local branch reads `localSttHealthy(voiceHealth)`; `isLocalEngine` and `whisperHealthy` are still read in the unhealthy branch, so nothing became unused (`git grep -c "whisperHealthy" -- ui/src/components/profile/ProfileChatTab.tsx` prints 2: section 8's leftovers check). `localSttHealthy` is `isLocalEngine && whisperHealthy` term for term. Line numbers of `4f6fc747f`: the helper is at `ProfileChatTab.tsx:219`, the P-c effect at `:1046-1049`, the press's local branch at `:3239` and the unhealthy branch at `:3256`. Section 11 asks the reviewer to check property 5 (the press's local branch behaves exactly as before) against this merged form: recorded here as a point for the review, not a finding.
-3. **Section 12 item 4's Bug Tracker sentence.** Section 12 item 4 says the Bug Tracker table of `docs/development/roadmap.md` stops at BF-927. It does not: under `## Bug Tracker` (line 1131) the table holds only BF-682 and BF-683 (lines 1143 and 1144), and BF-927 occurs in the roadmap only at line 730, in an AD-753 row; the previous change found the same (finding 3 of its Build notes, `prompts/bf-1032-vad-tap-loop-stop.md`). The conclusion stands (no row is added; the issue is the record) and nothing in the roadmap was changed.
-4. **A load timeout, recorded as an observation.** The unrelated timeout of `IntentSurface.bf812.test.tsx` (a fixture that spawns git) in the M3 Builder's folder run, and the same case in the whole-suite run (both described above), is an observation, not a finding about this change: the file passes alone, the identical rerun of the folder part passed, and this change touches neither the file nor its fixture.
-5. **A statement of section 6's note that the campaign disproved.** "TS4 also fails S4 and S6" was wrong: S6 passes under TS4 (Departures, item 1, and the table above). The sentence is amended; no row changed.
-6. **Section 7 and File 3.** Section 7 says Files 3 and 4 run the real view, registry and speech module, with doubles only at the worker, the tap and the network. File 4 runs the real view, registry and speech module with the fake worker and a mocked `voiceActivity`; File 3 (its header says so) runs the real view and the real registry with a loader written in the test, and mocks `transformersStt` and `useCallSpeaker`. Both also mock the other audio and view modules, as `ProfileChatTab.bf1027.test.tsx` does. Recorded and amended (Departures, item 2): the bullet now says what each file runs; no case or row depends on it.
+1. **Anchors and mock counts at the base.** Sections 5 and 16 are dated 2026-12-17 and cite lines of `52c848b4c`. This change's base `origin/main` has the same `ui` tree as that commit (`git rev-parse 52c848b4c:ui` and `git rev-parse origin/main:ui` both print `9b22752c43f95fbacfda632f19de8439311cad8e`; at M6 `origin/main` is `59093b6a7` and its `ui` tree is still that one), so every anchor holds as written. The factory-mock counts of section 5 (27 test files mock `transformersStt`, 20 mock `voiceActivity`, none mocks `speechModelPreload`) were re-counted at the base with `git grep -l` and hold, as does its "0 hits" for the new names; they are the base's figures. At `4f6fc747f` the same counts were 28 (`transformersStt`), 22 (`voiceActivity`) and, for `useCallSpeaker`, 1 where section 5 says 0: the difference is this change's own test files (File 3 mocks `transformersStt` and `useCallSpeaker`; Files 1 and 4 mock `voiceActivity`); `transformersSttStatus` and `speechModelPreload` stay at 0, and no existing test file changed (`git diff --name-only origin/main...HEAD` listed none). Re-counted at M6, on M5 (`523b3c819`) and on the merge, with `git grep -l -E` of section 5's pattern `vi\.mock\(['"][./]*(audio/)?<name>['"]` over `ui/src`, once per name: M5 changes none of the counts (28, 22 and 1 for `transformersStt`, `voiceActivity` and `useCallSpeaker`; 0 for `transformersSttStatus` and `speechModelPreload`), and the merge changes none. The line numbers that sections 1 to 5 and 16 cite are the base's, and this change's own edits move them (finding 2 gives the built tree's for `ProfileChatTab.tsx`).
+2. **The merged form of the press.** After P-d the press's local branch reads `localSttHealthy(voiceHealth)`; `isLocalEngine` and `whisperHealthy` are still read in the unhealthy branch, so nothing became unused (`git grep -c "whisperHealthy" -- ui/src/components/profile/ProfileChatTab.tsx` prints 2: section 8's leftovers check). `localSttHealthy` is `isLocalEngine && whisperHealthy` term for term. Line numbers of `4f6fc747f` (M3's figures): the helper is at `ProfileChatTab.tsx:219`, the P-c effect at `:1046-1049`, the press's local branch at `:3239` and the unhealthy branch at `:3256`. At M5 (`523b3c819`; the same at the merge): the helper is at `:219`, the P-c effect at `:1048-1052` (`callOwnsPlayback` at `:1048`), the press's local branch at `:3242` and the unhealthy branch at `:3259`, and the `whisperHealthy` count is still 2. Section 11 asks the reviewer to check property 5 (the press's local branch behaves exactly as before) against this merged form: recorded here as a point for the review, not a finding.
+3. **Section 12 item 4's Bug Tracker sentence.** Section 12 item 4 as drafted said the Bug Tracker table of `docs/development/roadmap.md` stops at BF-927. It does not: under `## Bug Tracker` (line 1131) the table holds only BF-682 and BF-683 (lines 1143 and 1144), and BF-927 occurs in the roadmap only at line 730, in an AD-753 row; the previous change found the same (finding 3 of its Build notes, `prompts/bf-1032-vad-tap-loop-stop.md`). The review reported the same (F3), and the amendment A3 (its item 21) corrected the sentence: it now says that the Bug Tracker sends bugs to GitHub issues and keeps a table only for bugs filed but deliberately not fixed (BF-682 and BF-683), and that this slice is a fix whose issue is the record. The conclusion stands (no row is added) and nothing in the roadmap was changed; the merge does not touch `docs/development/roadmap.md`, and `## Bug Tracker`, BF-682 and BF-683 are still at lines 1131, 1143 and 1144 there.
+4. **A load timeout, recorded as an observation.** The unrelated timeout of `IntentSurface.bf812.test.tsx` (a fixture that spawns git) in the M3 Builder's folder run, and the same case in the first whole-suite run (both described above), is an observation, not a finding about this change: the file passes alone, the identical rerun of the folder part passed, and this change touches neither the file nor its fixture. It did not recur in the whole-suite run on M5: the case passed.
+5. **A statement of section 6's note that the campaign disproved.** "TS4 also fails S4 and S6" was wrong: S6 passes under TS4 (Departures, item 1, and the table above; the second campaign shows the same). The sentence was amended at M4; no row changed, and the note was rewritten again at M6 (Departures, item 7).
+6. **Section 7 and File 3 (superseded by the amendment A3).** At M4 section 7 said Files 3 and 4 run the real view, registry and speech module, with doubles only at the worker, the tap and the network. File 4 runs the real view, registry and speech module with the fake worker and a mocked `voiceActivity`; File 3 (its header says so) runs the real view and the real registry with a loader written in the test, and mocks `transformersStt` and `useCallSpeaker`. Both also mock the other audio and view modules, as `ProfileChatTab.bf1027.test.tsx` does. Recorded and amended at M4 (Departures, item 2); the amendment A3 (its item 11) then rewrote the bullet again: it now says what each file runs, including the real call-speaker hook in File 4, the child views both files mock and C3's Web Locks fake. No case or row depends on it.
+7. **The review's three findings.** Review round 1 returned F1, F2 and F3 on M4's commit; they and their repair are under "Review round 1 and its repair".
+8. **F243: the conversation-mode arm effect also runs while the election is unanswered.** The arm effect's meeting branch reads `callPlaysElsewhere`, which admits `'none'`, and the mic arbiter's lease is per-document module state, so a tab that then loses the call arms for that window and starts a worker (`conversationController.ts:365`) that stays (BF-320). It is BF-1027's code, unchanged here: recorded as F243 on #2034 by the orchestrator; the Architect had said to file a separate bug (Departures, item 4; section 10; section 15, item 8).
+9. **The review brief's co-mount premise was false.** The brief of review round 1 and section 11 asked the reviewer to check "two views in one document showing the same call (the `CompactApp` and `MobileShell` mounts)". Production mounts exactly one root per document: `main.tsx:34-53` renders `CompactApp`, `MobileShell` or `App` by one ternary, and `<ProfileChatTab` occurs at `CompactApp.tsx:253`, `MobileShell.tsx:261` and `AgentProfilePanel.tsx:875` (`<AgentProfilePanel` only at `App.tsx:135`). Section 11's item is replaced by the amendment A3 (its item 17), and section 15's fifth blind spot now speaks of the one mounted view or a hypothetical second instance (its item 25).
