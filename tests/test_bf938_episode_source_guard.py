@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from probos.cognitive.memory_security import KNOWN_MEMORY_SOURCES, validate_provenance
-from probos.types import Episode, MemorySource
+from probos.types import Episode, MemorySource, normalize_episode_source
 
 _SRC = Path(__file__).resolve().parents[1] / "src" / "probos"
 _FIELDS = [field.name for field in fields(Episode)]
@@ -32,8 +32,8 @@ _MIN_SITES = 35  # 41 on 9f43697f (2026-11-18); fewer means the enumeration brok
 
 # Expressions that copy a label an enumerated producer already wrote: (file, enclosing function, ast.unparse) -> why.
 _COMPUTED: dict[tuple[str, str, str], str] = {
-    ("cognitive/episodic.py", "_metadata_to_episode", "metadata.get('source', 'direct')"):
-        "read back from the metadata store() and seed() wrote",
+    ("cognitive/episodic.py", "_metadata_to_episode", "normalize_episode_source(metadata.get('source'))"):
+        "read back from the metadata store() and seed() wrote; a value that names no source reads as 'unknown'",
     ("cognitive/memory_security.py", "aggregate_with_dp", "getattr(ep, 'source', 'direct')"):
         "AD-607i's redacted copy of an episode it was given",
     ("knowledge/store.py", "load_episodes", "data.get('source', 'direct')"):
@@ -219,3 +219,14 @@ def test_every_episode_source_production_writes_is_a_known_memory_source() -> No
 @pytest.mark.parametrize("label", _PRODUCTION_LABELS)
 def test_each_production_label_passes_the_provenance_check(label: str) -> None:
     assert validate_provenance(Episode(agent_ids=["agent-a"], source=label)) == (True, "")
+
+
+def test_no_episode_construction_writes_a_label_that_reads_as_unknown() -> None:
+    # BF-1043 (#2072): EpisodicMemory stores a source that names nothing as "unknown" (normalize_episode_source).
+    # Each label an Episode( site writes is kept as written, so the rule changes no producer's label.
+    sites = _sites()
+    assert len(sites) >= _MIN_SITES  # premise: the enumeration found the producers
+    changed = sorted(
+        (site.where, label) for site in sites for label in site.labels if normalize_episode_source(label) != label
+    )
+    assert changed == []

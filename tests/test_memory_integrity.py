@@ -99,7 +99,10 @@ class TestEpisodicMetadataRoundTrip:
         ep = EpisodicMemory._metadata_to_episode("test-id", "test doc", metadata)
         assert ep.source == "secondhand"
 
-    def test_missing_source_defaults_to_direct(self):
+    def test_missing_source_reads_as_unknown(self):
+        # BF-1043 (#2072): this test pinned the defect as the contract: a row with no source read back as
+        # "direct", the agent's own observation. A missing source reads as MemorySource.UNKNOWN now;
+        # tests/test_bf1043_s2_episode_source_default.py covers the grade and the stored row.
         metadata = {
             "timestamp": 1000.0,
             "intent_type": "",
@@ -113,7 +116,7 @@ class TestEpisodicMetadataRoundTrip:
             # No "source" key — backwards compatibility
         }
         ep = EpisodicMemory._metadata_to_episode("test-id", "test doc", metadata)
-        assert ep.source == "direct"
+        assert ep.source == "unknown"
 
 
 # ---------------------------------------------------------------------------

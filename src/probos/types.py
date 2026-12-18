@@ -521,6 +521,7 @@ class MemorySource(str, Enum):
     SHIP_RECORDS = "ship_records"  # Read from Ship's Records (AD-434, future)
     BRIEFING = "briefing"        # Received during onboarding (AD-486, future)
     REFLECTION = "reflection"    # AD-599: Synthesized from dream consolidation insights
+    UNKNOWN = "unknown"          # BF-1043: no source was recorded (normalize_episode_source)
 
 
 @dataclass(frozen=True)
@@ -779,10 +780,24 @@ SOURCE_TO_SOURCE_TYPE: dict[str, str] = {
     "ship_records": "external",    # read from ship's records
     "briefing": "external",        # received during onboarding
     "reflection": "reflection",    # synthesized during dream consolidation
+    "unknown": "agent_inference",  # BF-1043: no source was recorded (normalize_episode_source)
 }
 
 # ``source_type`` used when a legacy ``source`` tag is unrecognized.
 DEFAULT_SOURCE_TYPE: str = "observation"
+
+
+def normalize_episode_source(source: object) -> str:
+    """BF-1043 (#2072): the ``Episode.source`` label ``EpisodicMemory`` stores and reads back.
+
+    A value that is not a ``str``, or a ``str`` that is empty or only whitespace, names no
+    source and gives ``MemorySource.UNKNOWN.value`` ("unknown"), which ``SOURCE_TO_SOURCE_TYPE``
+    maps to ``agent_inference``. Any other ``str`` is returned as given, including a label
+    outside ``MemorySource``; ``DEFAULT_SOURCE_TYPE`` grades those, as before.
+    """
+    if isinstance(source, str) and source.strip():
+        return source
+    return MemorySource.UNKNOWN.value
 
 
 def resolve_provenance(source: str, source_type: str, confidence: float) -> tuple[str, float]:
@@ -791,10 +806,15 @@ def resolve_provenance(source: str, source_type: str, confidence: float) -> tupl
     Back-fills an empty ``source_type`` from the legacy ``source`` origin tag.
     When the caller opted into a graded ``source_type`` but left ``confidence``
     at the neutral default (1.0), the confidence is derived from
-    ``SOURCE_TYPE_CONFIDENCE``. Caller-provided non-default confidence and
-    pre-AD-871 episodes (empty ``source_type``) are never silently downgraded —
-    "store raw, never derived".
+    ``SOURCE_TYPE_CONFIDENCE``. BF-1043 (#2072): an empty ``source_type`` with a
+    ``source`` of "unknown" (``MemorySource.UNKNOWN``, which ``normalize_episode_source``
+    gives for a source that names nothing) is graded ``agent_inference`` first, so
+    confidence 1.0 becomes 0.5 by the same rule. Any other empty ``source_type`` is
+    back-filled from ``source`` with the caller's confidence kept, and a non-default
+    confidence is kept as given — "store raw, never derived".
     """
+    if not source_type and source == MemorySource.UNKNOWN.value:
+        source_type = SOURCE_TO_SOURCE_TYPE[MemorySource.UNKNOWN.value]
     resolved_type = source_type or SOURCE_TO_SOURCE_TYPE.get(source or "direct", DEFAULT_SOURCE_TYPE)
     if source_type and confidence == 1.0:
         resolved_conf = SOURCE_TYPE_CONFIDENCE.get(resolved_type, DEFAULT_PROVENANCE_CONFIDENCE)
