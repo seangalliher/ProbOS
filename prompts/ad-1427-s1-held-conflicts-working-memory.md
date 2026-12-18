@@ -1,8 +1,9 @@
 # AD-1427 S1 (#2075): an agent's working memory can hold a belief conflict, both claims with their sources, until it is settled
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18
 
-**Status:** drafted; **oracle executed** (section 18): every block applied once, 53 new cases green, the focused command 594 passed, 31 of 31 mutants killed. What the oracle could not run is listed in section 18, "Not run here". **Owning issue:** #2075 (AD-1427), a slice of epic #2073 (AD-1425). The PR refers to it with `Refs #2075`. **Dependencies:** none. It does not import or need BF-1043 slice 2 (#2072). **Base:** origin/main `59093b6a7c6f1b1650fbcc3e12258cf6bde9d8a9`. **Size:** new module 426 lines, `agent_working_memory.py` +30, new test file 524 lines (16 functions, 53 cases). Above the 600-line guide: section 3, "Size".
+**Status:** drafted; **oracle executed** (section 18): every block applied once, 53 new cases green, the focused command 594 passed, 31 of 31 mutants killed. What the oracle could not run is listed in section 18, "Not run here". Built from this contract; Revision 1 (section 18, end) refreshed the prose for the moved base, with no change to any code, test or tracker block. **Owning issue:** #2075 (AD-1427), a slice of epic #2073 (AD-1425). The PR refers to it with `Refs #2075`. **Dependencies:** none. BF-1043 slice 2 (#2072) is merged at the built base; S1 neither imports nor needs it. **Base:** base at drafting: `59093b6a7c6f1b1650fbcc3e12258cf6bde9d8a9`; built on origin/main `88e0deaaaf6ee1176e75f6edea07212108cd82c3`, whose changes to the files S1 touches are none: `agent_working_memory.py` is identical at both (the same blob, `2a9b1113`), and the two new files do not exist at either. **Size:** new module 426 lines, `agent_working_memory.py` +30, new test file 524 lines (16 functions, 53 cases). Above the 600-line guide: section 3, "Size".
 
 ---
 
@@ -64,7 +65,7 @@ An agent has no structure in which to keep "I believe A (source a); B (source b)
 - Evicting a held entry at capacity: a held conflict would vanish without being settled (the memory no-delete decision). `FULL` refuses instead.
 - Expiring held entries after N days: S4's settlement paths own aging decisions.
 - A migration of stored blobs: the key is optional.
-- Validating the label against `MemorySource`: the base enum has no `unknown` (`types.py:517-523`), BF-1043 slice 2 adds it, and S1 must not depend on that.
+- Validating the label against `MemorySource`: the label stays a free string, so the store is independent of the enum and of S1's batch-mates. At the built base the enum has `UNKNOWN = "unknown"` (`types.py:524`, added by BF-1043 slice 2); S1 deliberately does not use it or `normalize_episode_source`, and its own empty-label text `"unknown"` is a literal in `open_conflicts.py`.
 - A whole-section token check at render time: the per-field caps and the line cut bound the section, as measured.
 
 ## 4. Operation order and commits
@@ -1245,7 +1246,7 @@ REPLACE (substitute `YYYY-MM-DD`; the heading line keeps the base's em dash):
 ### AD-1427 S1 -- a held belief conflict lives in working memory until it is settled (YYYY-MM-DD, #2075)
 - **The rule.** A conflict entry holds both claims, their sources as given and what would settle it; its id hashes the agent, the topic and the sorted source ids of both claims, and "unchanged" means the same id and the same two values. A held entry is exempt from the restore's stale prune; at the store's limit of 20 a new entry displaces the entry settled longest ago, or is refused. Conditions: the module docstring of `cognitive/open_conflicts.py`.
 - **Why.** The norm the crew formed on 2026-11-28 (hold both, ask for the source) becomes structure the agent sees each cycle, on any model.
-- **Rejected.** A config field in this slice (nothing creates an entry yet; slice 2 adds the flag with the first opener); evicting a held entry at the limit; validating labels against `MemorySource` before BF-1043 slice 2 adds its unknown member.
+- **Rejected.** A config field in this slice (nothing creates an entry yet; slice 2 adds the flag with the first opener); evicting a held entry at the limit; validating labels against `MemorySource` (the label stays a free string, so the store does not depend on the enum).
 
 ```
 
@@ -1368,7 +1369,7 @@ Brief the Diff Reviewer with properties to verify:
 - `bridge_alerts.py` and `check_divergence` (S3); `belief_shadow.py` and every AD-1426 path; the crew tools (S2).
 - `config/`, `config.py`, `config_models/`: no new setting (R1). `system.yaml` untouched.
 - `startup/finalize.py`, `startup/shutdown.py`, `cognitive_agent.py`: unchanged. They call `from_dict`, `to_dict` and `render_context` as before.
-- `types.py`, `MemorySource` and `normalize_episode_source` (BF-1043 slice 2).
+- `types.py`, `MemorySource` and `normalize_episode_source` (both owned by BF-1043 slice 2, already on main at the built base).
 - `working_memory_store.py`: same table and JSON blob.
 - `ui/`. A Grep for `held_conflicts` there found nothing; the agents router's `to_dict` passthrough shows the key only when an entry exists, and nothing in the vessel creates one in S1.
 - What #2076 (AD-1428) claims: not touched. Its body was not in this call's inputs; section 18, "Not verified".
@@ -1392,6 +1393,8 @@ Brief the Diff Reviewer with properties to verify:
 - Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## 15. Verified Against Codebase (2026-12-18, origin/main `59093b6a`)
+
+Re-checked 2026-12-18 at the built base `88e0deaaa` (Revision 1): `git diff --stat 59093b6a 88e0deaaa` lists 13 files, none of them `agent_working_memory.py`, `open_conflicts.py` or the S1 test file; `git ls-tree` gives the same blob `2a9b1113` for `agent_working_memory.py` at both; the `MemorySource` lines below; both tracker anchors (`# ProbOS Progress` + blank line, line 1 of `PROGRESS.md`; the Era V heading + blank line, line 11 of `DECISIONS.md`) still present. The other files cited in this section (`shutdown.py`, `finalize.py`, `cognitive_agent.py`, `dream_wm_bridge.py`, `routers/agents.py`, `working_memory_store.py`, config, `vessel_clock.py`) are not in that diff, so their line numbers hold.
 
 ```
 grep -n "^class AgentWorkingMemory\|token_budget: int = 3000\|clock: VesselClock | None = None," src/probos/cognitive/agent_working_memory.py
@@ -1437,7 +1440,9 @@ grep -n "evidence_to_promote" scripts/check_config_profiles.py
 grep -n "field_definitions" tests/test_ad1270e1_config_facade.py
   1601: assert counts["field_definitions"] == 1917
 grep -n "class MemorySource" -A 6 src/probos/types.py
-  517-523: DIRECT, SECONDHAND, SHIP_RECORDS, BRIEFING, REFLECTION   (no UNKNOWN at the base)
+  517-523: DIRECT, SECONDHAND, SHIP_RECORDS, BRIEFING, REFLECTION   (no UNKNOWN at `59093b6a`)
+git show 88e0deaaa:src/probos/types.py | grep -n "class MemorySource\|UNKNOWN = \|def normalize_episode_source"
+  517: class MemorySource(str, Enum):   524: UNKNOWN = "unknown"   790: def normalize_episode_source(   (at the built base; S1 imports neither)
 grep -n "^def active_age\|def active_elapsed" src/probos/substrate/vessel_clock.py
   335: def active_age(clock: VesselClock | None, since_wall: float, now_wall: float) -> float:
   167: def active_elapsed(self, since_wall: float, now_wall: float | None = None) -> float:
@@ -1539,13 +1544,22 @@ Oracle tree `G:\tmp\arch-oracle-2075s1`, detached at `59093b6a` per the orchestr
   1. the preflight `run_test_gate.py --preflight-only` (expected per the section 7 table);
   2. `gen_ad_ledger.py` and `--check` after the tracker blocks;
   3. `tests/test_ad1184_ad_ledger.py`;
-  4. the sha256 of the two source files, and a byte comparison of each oracle file with its fenced block. This call checked only that the line counts agree (section 6.1's block spans contract lines 101-526, 426 lines; section 6.3's spans 684-1207, 524 lines; the oracle files have 426 and 524) and that the definition counts agree (57 `def`/`class` heads in the two files; 62 in the contract, of which 5 come from section 6.2's SEARCH/REPLACE blocks);
+  4. the sha256 of the two source files, and a byte comparison of each oracle file with its fenced block. This call checked only that the line counts agree (section 6.1's fenced block spans contract lines 101-528, 426 code lines between the fences; section 6.3's spans 684-1209, 524 code lines; the oracle files have 426 and 524) and that the definition counts agree (57 `def`/`class` heads in the two files; 62 in the contract, of which 5 come from section 6.2's SEARCH/REPLACE blocks);
   5. the broad gate.
 - **Not verified:**
-  - the content of `prompts/bf-1043-s2-episode-without-source-and-federation-sender.md`: it is not in this tree, and a Glob over `D:\ProbOS-worktrees` timed out. Its shared files are inferred from the brief: `types.py` and the episode-source path. They do not overlap S1's three code files, but both slices write `PROGRESS.md`, `DECISIONS.md` and the ledger pair;
+  - the content of `prompts/bf-1043-s2-episode-without-source-and-federation-sender.md`: it was not in this tree at drafting, and a Glob over `D:\ProbOS-worktrees` timed out (it is on main at the built base; Revision 1). Its shared files are inferred from the brief: `types.py` and the episode-source path. They do not overlap S1's three code files, but both slices write `PROGRESS.md`, `DECISIONS.md` and the ledger pair;
   - #2076's body (not among this call's inputs);
   - the oracle's commit, read from the orchestrator's statement.
 
-**Batch order with BF-1043 slice 2.** There is no code overlap and no import between them. Both insert under the same two tracker anchors (`# ProbOS Progress` + blank line; the Era V heading + blank line). Each SEARCH still matches after the other applies, because each REPLACE keeps the anchor. The second applied lands above the first. Regenerate the ledger pair once, after both.
+**Order with BF-1043 slice 2.** It merged first (PR #2193, `88e0deaaa`). There is no code overlap and no import between them. Its entries sit under the same two tracker anchors, which it kept, so S1's SEARCH blocks still match and S1's entries land above its entries. Regenerate the ledger pair once after S1's tracker blocks.
 
-No correction was needed after the oracle run; there is no Revision note.
+No correction was needed after the oracle run.
+
+**Revision 1: base moved (2026-12-18, prose only).** BF-1043 slice 2 merged; S1 was built on `88e0deaaa`. No code, SEARCH/REPLACE, test or tracker block changed. Changed sentences:
+- header **Status**, **Dependencies**, **Base**, and the **Revised by** line: state the built base and that `agent_working_memory.py` is the same blob at both commits (`git ls-tree` at each; `git diff --exit-code` on S1's three files is empty);
+- section 3, "Rejected", the `MemorySource` bullet: it said the enum has no `unknown` and BF-1043 slice 2 "adds" it; at the built base `UNKNOWN` exists (`types.py:524`), and the bullet now states the free-string choice and that S1 does not use the member;
+- section 12, the `types.py` bullet: BF-1043 slice 2 is on main, not pending;
+- section 15: a re-check line for the built base and the new-base `MemorySource` grep beside the old one;
+- section 18, "Not verified", the BF-1043 prompt bullet: "is not in this tree" becomes "was not, at drafting";
+- section 18, the batch-order paragraph: BF-1043 slice 2 merged first, so it is an order, not a batch.
+Revision call 2 changed two more items: the P-T2 REPLACE block's "Rejected" clause now reads "validating labels against `MemorySource` (the label stays a free string, so the store does not depend on the enum)" instead of "before BF-1043 slice 2 adds its unknown member", and section 18's measured fence spans are now 101-528 and 684-1209 (grep of the fence lines), replacing 101-526 and 684-1207.
