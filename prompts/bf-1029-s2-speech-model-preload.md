@@ -1,0 +1,1457 @@
+# BF-1029 slice 2 -- the speech model loads when a call opens; the first mic press only listens (#1964)
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-17
+**Status:** ready to build after #1979 (BF-1032) merges, on that day's `origin/main`. It was drafted against `52c848b4c` (`origin/main` `3cb726247` plus BF-1032's M1 and M2), tree `4a29614e`. Re-verify on the day it is claimed (§16, Builder steps). **Dependencies (merged or merging):** BF-1029 slice 1 (#2185), BF-1027, BF-1088 (#2188), BF-1032 (#1979). **Tests:** §4, Counts. **Numbers:** BF-1029 is the issue's own number; no new AD or BF. **This slice does not close #1964**: S3 and S4 remain.
+
+**The Captain's words (the acceptance line):** "If I'm doing a call with Ezri it should just load, I shouldn't have to load the model every time by clicking the mic icon." (#1964, 2026-11-29)
+
+**License posture.** No new dependency and no copied code.
+
+Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 0. Scope
+
+**In scope (UI only):**
+- A new leaf module, `ui/src/audio/speechModelPreload.ts`: a registry that holds one loader and a request call.
+- `transformersStt.ts`: `_preloadModel`, registered at import.
+- `ProfileChatTab.tsx`: a call open in this view requests the preload; the press and the preload share one local-engine test.
+
+**Not in scope.** Changing any of these is a hard stop:
+- Every file under `src/`, `tests/` (Python), `config/`, `scripts/` and `desktop/`.
+- `conversationController.ts`, `voiceActivity.ts`, `transformersSttStatus.ts`, `IntentSurface.tsx`, `useMeetingMic.ts`, `whisperStt.ts` and `transformersWorker.ts`.
+- `armTransformersStt`, `disarmTransformersStt`, `terminateTransformersStt`, the fallback retry schedule, and the S1 status texts.
+- Every existing test file.
+- The live vessel's `D:\ProbOS\ui\dist`: never built into.
+
+## 1. Problem (anchors at `52c848b4c`)
+
+1. **A press-to-talk call loads the model at the first press.**
+   - The press arms with a scope (`ProfileChatTab.tsx:3204`) only on the local branch (`:3218-3223`).
+   - `armTransformersStt` starts the worker then (`transformersStt.ts:839`) and reads the configured model (`:851`).
+   - Nothing loads the model when a call opens (`meeting_active`, set by Start at `:1382` and read at `:1024-1026`) in press-to-talk mode.
+2. **Conversation mode loads at call open only part of the time.**
+   - The meeting branch arms only when `callAudioEnabled` is on (`:2287`) and this tab plays the call (`:2293`).
+   - It arms only after the arbiter grants the lease (`conversationController.ts:308-326` → `:365`).
+3. **Already true, kept as is:**
+   - The worker survives disarm, re-arm and later calls (BF-320, `transformersStt.ts:814-818`, `:861-864`).
+   - The S1 notice is driven by the status store (`ProfileChatTab.tsx:560-584`, `:3424-3428`), so a load started by anyone is shown.
+4. **Why a new module.**
+   - 27 test files replace `transformersStt` with a factory mock (§5).
+   - A vitest factory mock throws when a name it does not list is accessed. If `ProfileChatTab` called a new `transformersStt` export, every rendered call with local health in those files would throw inside an effect.
+
+## 2. Solution
+
+1. **Registry.** `speechModelPreload.ts` holds at most one loader:
+   - `registerSpeechModelPreloader(fn)`: the last registration wins. It returns a remover that clears the loader only while it is still the registered one.
+   - `requestSpeechModelPreload()`: runs the loader, or does nothing when none is registered. It never throws: a failure is logged at Tier-2 and the next press tries again.
+   - It imports nothing.
+2. **Loader.** `transformersStt.ts` registers `_preloadModel` when the module is imported:
+   - when the status is `error`, it does nothing (an explicit arm retries a failure, as the failure text says);
+   - otherwise, when no worker is resident, it starts one (`_createSession(_knownModel)`, exactly as an arm does);
+   - then it starts the configured-model read or joins the one in flight.
+   - It subscribes no PCM tap and registers no capture.
+   - The worker module imports only types from `transformersStt` (`transformersWorker.ts:30`), so the registration never runs inside the worker.
+3. **Trigger.** A `ProfileChatTab` effect with dependencies `[meetingActive, callPlaysElsewhere, voiceHealth]` requests the preload when all three hold:
+   - a call is live on this view's thread;
+   - this tab plays it (BF-1027);
+   - `localSttHealthy(voiceHealth)` is true, the same test the press's local branch now uses.
+4. **What one request costs.** A request that passes the gate starts at most one worker (only when none is resident and the status is not `error`). It starts at most one health read in the speech module, or joins the read in flight. The effect runs only when one of its three dependencies changes. `voiceHealth` is set by the view's fetch effect (`:542-556`), once per `agentId`, or never if that fetch fails.
+5. **The arm after a preload.** An arm after a call-open preload creates no worker and posts no `init`. Two exceptions, both unchanged:
+   - nothing is resident (no preload ran, or the model failed since);
+   - the arm's own read names another model and the worker is idle (BF-1011 hot reload).
+   The arm still makes its one read, as before.
+
+**Rejected (one line each):**
+- Export a preload from `transformersStt` and edit the 27 mocks: churn across 27 files, and every future mock would have to list it.
+- Make arming skip its health read: it would drop BF-1011's hot reload of the configured model.
+- Preload at HXI start when the model is cached: it costs memory on every HXI open with no call, and checking the cache couples us to the library's cache name. Deferred (§10).
+- Retry a failed model from the preload: it would reload a failing model with no action by the Captain and contradict "Press the mic to retry".
+- Preload in every tab that shows the call: it loads a second copy of the model in a tab that keeps no open mic (BF-1027).
+
+## 3. The change
+
+### 3.1 New file `ui/src/audio/speechModelPreload.ts` (M1)
+
+```ts
+/**
+ * BF-1029 slice 2 (#1964): a view asks for the speech model to load before the mic is pressed.
+ *
+ * The Captain (#1964, 2026-11-29): "If I'm doing a call with Ezri it should just load, I shouldn't have to
+ * load the model every time by clicking the mic icon."
+ *
+ * A leaf module, so ProfileChatTab asks without importing a new name from ``./transformersStt``: test files
+ * replace that module with a factory mock that lists only the names they use. ``./transformersStt`` registers
+ * its loader here when it is imported. With no loader registered (that module mocked, or not imported) a
+ * request does nothing.
+ */
+
+/** Loads the speech model with no capture. Called once per request; it decides what a repeat does. */
+export type SpeechModelPreloader = () => void;
+
+let _preloader: SpeechModelPreloader | null = null;
+
+/** Register the loader; the last registration wins. The returned function removes it while it is still the one registered. */
+export function registerSpeechModelPreloader(preloader: SpeechModelPreloader): () => void {
+  _preloader = preloader;
+  return () => {
+    if (_preloader === preloader) _preloader = null;
+  };
+}
+
+/** Ask the registered loader to load the speech model. Never throws (Tier-2): a failure is logged, and the next
+ *  mic press tries again. */
+export function requestSpeechModelPreload(): void {
+  const preloader = _preloader;
+  if (preloader === null) return;
+  try {
+    preloader();
+  } catch {
+    console.warn('Speech model preload failed; the next mic press tries again.');
+  }
+}
+```
+
+### 3.2 `ui/src/audio/transformersStt.ts` (M2)
+
+**T-a** (`:56-59`):
+
+SEARCH:
+```ts
+import {
+  subscribePcm,
+  type PcmTapHandler,
+} from './voiceActivity';
+```
+REPLACE:
+```ts
+import {
+  subscribePcm,
+  type PcmTapHandler,
+} from './voiceActivity';
+import { registerSpeechModelPreloader } from './speechModelPreload';
+```
+
+**T-b** (`:809-811`):
+
+SEARCH:
+```ts
+/**
+ * Arm the legacy domain, or the supplied optional capture scope.
+ * Repeated active calls are idempotent. A scoped return cancels only its
+```
+REPLACE:
+```ts
+/**
+ * BF-1029 slice 2 (#1964): load the configured model with no capture, so the first arm after it only listens.
+ * Starts a worker when none is resident and re-reads the configured model, as an arm does: a model the vessel
+ * names since the last read replaces an idle worker now, not at the next arm. A failed model is not retried
+ * here; an explicit arm retries it, as the failure text says. Registered with ./speechModelPreload, which
+ * ProfileChatTab calls when a call opens.
+ */
+function _preloadModel(): void {
+  if (getTransformersSttStatus().state === 'error') return; // only an explicit arm retries a failure (BF-1011)
+  if (_session === null) _createSession(_knownModel);
+  void _resolveConfiguredModel(); // BF-1029 S2: the call open reads the vessel, as an arm does
+}
+
+registerSpeechModelPreloader(_preloadModel);
+
+/**
+ * Arm the legacy domain, or the supplied optional capture scope.
+ * Repeated active calls are idempotent. A scoped return cancels only its
+```
+
+Neither block touches BF-1032's lines (`:672-677`), so both match the tree before and after #1979.
+
+### 3.3 `ui/src/components/profile/ProfileChatTab.tsx` (M3)
+
+**P-a** (`:44-46`):
+
+SEARCH:
+```tsx
+import {
+  getTransformersSttStatus, onTransformersSttStatus, type TransformersSttStatus,
+} from '../../audio/transformersSttStatus';
+```
+REPLACE:
+```tsx
+import {
+  getTransformersSttStatus, onTransformersSttStatus, type TransformersSttStatus,
+} from '../../audio/transformersSttStatus';
+import { requestSpeechModelPreload } from '../../audio/speechModelPreload';
+```
+
+**P-b** (`:211-214`):
+
+SEARCH:
+```tsx
+    default:
+      return 'Voice input (transformers · model not loaded yet)';
+  }
+}
+```
+REPLACE:
+```tsx
+    default:
+      return 'Voice input (transformers · model not loaded yet)';
+  }
+}
+
+/** BF-1029 slice 2 (#1964): the vessel's voice health sends a press to the in-browser model (AD-826's local-first
+ *  branch). The press's local branch and the call-open preload read this one test, so they cannot disagree. */
+function localSttHealthy(health: VoiceHealth | null): boolean {
+  const primary = health?.primary_stt ?? 'browser';
+  return (primary === 'transformers' || primary === 'whisper') &&
+    health?.healthy === true && health?.backend_available === true;
+}
+```
+
+**P-c** (`:1031-1033`):
+
+SEARCH:
+```tsx
+  const outputAudioToggleRef = useRef<HTMLButtonElement>(null);
+  const callSpeakerRole = useCallSpeaker(activeThreadId ?? null, meetingActive, callTakeOverRef);
+  const callPlaysElsewhere = !mayPlayCallAudio(callSpeakerRole);
+```
+REPLACE:
+```tsx
+  const outputAudioToggleRef = useRef<HTMLButtonElement>(null);
+  const callSpeakerRole = useCallSpeaker(activeThreadId ?? null, meetingActive, callTakeOverRef);
+  const callPlaysElsewhere = !mayPlayCallAudio(callSpeakerRole);
+  // BF-1029 slice 2 (#1964): a call open in this view loads the speech model, so the first mic press only listens.
+  // Only when a press here would use that model, and only in the tab that plays the call (BF-1027): a second tab
+  // showing the call loads nothing until it takes the call. The loader keeps one model per page.
+  useEffect(() => {
+    if (!meetingActive || callPlaysElsewhere || !localSttHealthy(voiceHealth)) return;
+    requestSpeechModelPreload();
+  }, [meetingActive, callPlaysElsewhere, voiceHealth]);
+```
+
+**P-d** (`:3220-3223`):
+
+SEARCH:
+```tsx
+                const whisperHealthy =
+                  voiceHealth?.healthy === true && voiceHealth?.backend_available === true;
+
+                if (isLocalEngine && whisperHealthy) {
+```
+REPLACE:
+```tsx
+                const whisperHealthy =
+                  voiceHealth?.healthy === true && voiceHealth?.backend_available === true;
+
+                if (localSttHealthy(voiceHealth)) {
+```
+
+`isLocalEngine` and `whisperHealthy` stay in use in the unhealthy branch (`:3240`).
+
+## 4. Tests
+
+**Counts.** Four new files, 19 cases:
+
+| File | Cases | Red-first tree | Red there, and why | Green there (guards) |
+|---|---|---|---|---|
+| 2 `ui/src/audio/__tests__/speechModelPreload.bf1029s2.test.ts` | L1-L4 | base | all four: the module does not exist (the import fails) | — |
+| 1 `ui/src/audio/__tests__/transformersStt.preload.bf1029s2.test.ts` | S1-S6 | after M1 | S1, S2, S3, S4, S6: no loader is registered, so a request starts nothing | S5 |
+| 3 `ui/src/components/profile/__tests__/ProfileChatTab.preload.bf1029s2.test.tsx` | P1-P7 | after M2 | P1, P2, P3: the view never asks | P4, P5, P6, P7 |
+| 4 `ui/src/__tests__/voiceE2E.preload.bf1029s2.test.tsx` | C1, C2 | after M2 | C1: no worker after the call opens. C2: its premise (one worker before the press) fails | — |
+
+- vitest does not type-check, so a red run fails at runtime.
+- The issue's three requested tests map to C1, P1 and P2 (a call open loads the model); C2 and S2 (the first arm only listens); S3 and S4 (disarm, re-arm and the next call reload nothing).
+
+### File 2 (`speechModelPreload.bf1029s2.test.ts`, full)
+
+```ts
+/** BF-1029 slice 2 (#1964): the speech-model preload registry (File 2 of the build prompt, section 4).
+ *
+ * The real ``../speechModelPreload`` with loaders written here. ``../transformersStt`` is not imported, so no
+ * other loader is registered. Each case removes what it registered. The first line of each case's comment names
+ * the case; the second, its premise.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { registerSpeechModelPreloader, requestSpeechModelPreload } from '../speechModelPreload';
+
+const removers: Array<() => void> = [];
+
+function register(loader: () => void): () => void {
+  const remove = registerSpeechModelPreloader(loader);
+  removers.push(remove);
+  return remove;
+}
+
+afterEach(() => {
+  for (const remove of removers.splice(0).reverse()) remove();
+  vi.restoreAllMocks();
+});
+
+describe('BF-1029 S2 the speech-model preload registry', () => {
+  // L1 (§4): a request with no loader registered does nothing and does not throw.
+  // Premise: a registered loader runs on a request, so the registry is live before the loader is removed.
+  it('a_request_with_no_loader_registered_does_nothing', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const loader = vi.fn();
+    const remove = register(loader);
+    requestSpeechModelPreload();
+    expect(loader, 'the registered loader ran').toHaveBeenCalledTimes(1);
+
+    remove();
+    expect(() => requestSpeechModelPreload()).not.toThrow();
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  // L2 (§4): a registered loader runs once per request.
+  // Premise: the loader has not run before the first request.
+  it('a_registered_loader_runs_once_per_request', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const loader = vi.fn();
+    register(loader);
+    expect(loader).not.toHaveBeenCalled();
+
+    requestSpeechModelPreload();
+    requestSpeechModelPreload();
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  // L3 (§4): a loader that throws is logged once and the request returns normally.
+  // Premise: the loader ran, so the throw happened inside the request.
+  it('a_throwing_loader_is_logged_and_the_request_does_not_throw', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const loader = vi.fn(() => { throw new Error('worker factory failed'); });
+    register(loader);
+
+    expect(() => requestSpeechModelPreload()).not.toThrow();
+    expect(loader, 'the loader ran and threw').toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('Speech model preload failed; the next mic press tries again.');
+  });
+
+  // L4 (§4): removing an earlier registration keeps the later one.
+  // Premise: while both are registered, a request runs the later loader only.
+  it('removing_an_earlier_registration_keeps_the_later_one', () => {
+    const earlier = vi.fn();
+    const later = vi.fn();
+    const removeEarlier = register(earlier);
+    const removeLater = register(later);
+    requestSpeechModelPreload();
+    expect(later, 'the later loader runs').toHaveBeenCalledTimes(1);
+    expect(earlier).not.toHaveBeenCalled();
+
+    removeEarlier();
+    requestSpeechModelPreload();
+    expect(later).toHaveBeenCalledTimes(2);
+    removeLater();
+    requestSpeechModelPreload();
+    expect(later).toHaveBeenCalledTimes(2);
+    expect(earlier).not.toHaveBeenCalled();
+  });
+});
+```
+
+### File 1 (`transformersStt.preload.bf1029s2.test.ts`, full)
+
+```ts
+/** BF-1029 slice 2 (#1964): a preload loads the speech model with no capture, and the first arm after it only
+ * listens (File 1 of the build prompt, section 4).
+ *
+ * The real ``../transformersStt``, its status store and ``../speechModelPreload``, with the FakeWorker and the
+ * counted health source of ``src/__tests__/transformersStt.bf1029.test.tsx`` (copied below). ``../voiceActivity``
+ * is mocked so the PCM taps are counted. The preload is requested the way the view requests it, through
+ * ``requestSpeechModelPreload``. Every assertion reads a ``postMessage`` payload, the status store, a counted
+ * health read or a counted tap, never the source. The first line of each case's comment names the case; the
+ * second, its premise.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const hoisted = vi.hoisted(() => {
+  const taps: any[] = [];
+  const subscribePcmMock = vi.fn((handler: any) => {
+    taps.push(handler);
+    return () => {
+      const index = taps.indexOf(handler);
+      if (index >= 0) taps.splice(index, 1);
+    };
+  });
+  return { taps, subscribePcmMock };
+});
+
+vi.mock('../voiceActivity', () => ({
+  subscribePcm: hoisted.subscribePcmMock,
+}));
+
+import {
+  armTransformersStt,
+  disarmTransformersStt,
+  _isArmed,
+  _primeTransformersModel,
+  _resetTransformersStt,
+  _setTransformersHealthSource,
+  _setTransformersWorkerOverride,
+} from '../transformersStt';
+import { requestSpeechModelPreload } from '../speechModelPreload';
+import { getTransformersSttStatus } from '../transformersSttStatus';
+
+const SMALL = 'Xenova/whisper-small.en';
+const MEDIUM = 'Xenova/whisper-medium.en';
+
+/** Request-derived fake worker (copied from transformersStt.bf1029.test.tsx). */
+class FakeWorker {
+  static instances: FakeWorker[] = [];
+  posted: any[] = [];
+  terminated = false;
+  listeners = new Map<string, Set<(event: MessageEvent) => void>>();
+
+  constructor() {
+    FakeWorker.instances.push(this);
+  }
+
+  postMessage(message: any, _transfer?: any[]): void {
+    this.posted.push(message);
+  }
+
+  addEventListener(type: string, listener: (e: MessageEvent) => void): void {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+    this.listeners.get(type)!.add(listener);
+  }
+
+  removeEventListener(type: string, listener: (e: MessageEvent) => void): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  terminate(): void {
+    this.terminated = true;
+  }
+
+  /** Simulate a worker → main thread message. */
+  emit(data: any, type = 'message'): void {
+    const event = { data } as MessageEvent;
+    for (const listener of [...this.listeners.get(type) ?? []]) listener(event);
+  }
+}
+
+let reads = 0;
+// The model the vessel names; read at each call, so a case can change it.
+let configured = SMALL;
+
+function vessel(): Promise<unknown> {
+  reads += 1;
+  return Promise.resolve({ engine: 'transformers', model: configured });
+}
+
+function inits(worker: FakeWorker): unknown[] {
+  return worker.posted.filter(message => message.type === 'init');
+}
+
+/** Preloads with nothing resident; returns the one worker once its model has reported ready. */
+async function preloadReady(): Promise<FakeWorker> {
+  requestSpeechModelPreload();
+  await _primeTransformersModel();
+  expect(FakeWorker.instances).toHaveLength(1);
+  const worker = FakeWorker.instances[0];
+  expect(worker.posted).toEqual([{ type: 'init', model: configured }]);
+  worker.emit({ type: 'progress', event: { status: 'ready', name: configured } });
+  expect(getTransformersSttStatus()).toEqual({ state: 'ready', model: configured });
+  return worker;
+}
+
+beforeEach(() => {
+  FakeWorker.instances = [];
+  hoisted.taps.length = 0;
+  hoisted.subscribePcmMock.mockClear();
+  _resetTransformersStt();
+  _setTransformersWorkerOverride(() => new FakeWorker() as unknown as Worker);
+  _setTransformersHealthSource(vessel);
+  reads = 0;
+  configured = SMALL;
+});
+
+afterEach(() => {
+  _resetTransformersStt();
+  vi.restoreAllMocks();
+});
+
+describe('BF-1029 S2 the preload and the arm after it', () => {
+  // S1 (§4): a preload with nothing resident starts one worker for the configured model and subscribes no tap.
+  // Premise: nothing is resident, the status is idle and the vessel has not been read.
+  it('a_preload_with_nothing_resident_loads_the_configured_model_and_listens_to_nothing', async () => {
+    expect(FakeWorker.instances).toHaveLength(0);
+    expect(getTransformersSttStatus()).toEqual({ state: 'idle' });
+    expect(reads).toBe(0);
+
+    requestSpeechModelPreload();
+
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(reads, 'the preload read the vessel').toBe(1);
+    expect(getTransformersSttStatus()).toEqual({ state: 'resolving' });
+    await _primeTransformersModel();
+    expect(reads, 'priming joined the read in flight').toBe(1);
+    expect(FakeWorker.instances[0].posted).toEqual([{ type: 'init', model: SMALL }]);
+    expect(getTransformersSttStatus()).toEqual({ state: 'loading', model: SMALL, fraction: null });
+    expect(hoisted.subscribePcmMock).not.toHaveBeenCalled();
+    expect(_isArmed()).toBe(false);
+  });
+
+  // S2 (§4): the first arm after a preloaded model starts no worker and posts no init; it subscribes its tap.
+  // Premise: the preloaded model reported ready on the one worker, and no tap is subscribed.
+  it('the_first_arm_after_a_preload_only_listens', async () => {
+    const worker = await preloadReady();
+    expect(hoisted.subscribePcmMock).not.toHaveBeenCalled();
+
+    const disarm = armTransformersStt();
+    await _primeTransformersModel();
+
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(inits(worker)).toHaveLength(1);
+    expect(hoisted.subscribePcmMock).toHaveBeenCalledTimes(1);
+    expect(_isArmed()).toBe(true);
+    expect(reads, 'the arm re-read the vessel, which named the resident model').toBe(2);
+    expect(getTransformersSttStatus()).toEqual({ state: 'ready', model: SMALL });
+    disarm();
+  });
+
+  // S3 (§4): disarming and arming again after a preload reloads nothing, and the worker stays resident.
+  // Premise: the first arm after the preload subscribed one tap.
+  it('disarm_and_rearm_after_a_preload_reload_nothing', async () => {
+    const worker = await preloadReady();
+    armTransformersStt();
+    expect(hoisted.subscribePcmMock).toHaveBeenCalledTimes(1);
+
+    disarmTransformersStt();
+    expect(_isArmed()).toBe(false);
+    armTransformersStt();
+    await _primeTransformersModel();
+
+    expect(hoisted.subscribePcmMock).toHaveBeenCalledTimes(2);
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(inits(worker)).toHaveLength(1);
+    expect(worker.posted.some(message => message.type === 'shutdown')).toBe(false);
+    expect(worker.terminated).toBe(false);
+    expect(getTransformersSttStatus()).toEqual({ state: 'ready', model: SMALL });
+    disarmTransformersStt();
+  });
+
+  // S4 (§4): a second preload with the model resident (the next call) reads the vessel once and loads nothing.
+  // Premise: the first preload's model reported ready after one read.
+  it('a_second_preload_with_the_model_resident_reads_the_vessel_once_and_loads_nothing', async () => {
+    const worker = await preloadReady();
+    expect(reads).toBe(1);
+
+    requestSpeechModelPreload();
+    expect(reads, 'the second preload read the vessel').toBe(2);
+    await _primeTransformersModel();
+
+    expect(reads).toBe(2);
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(inits(worker)).toHaveLength(1);
+    expect(getTransformersSttStatus()).toEqual({ state: 'ready', model: SMALL });
+  });
+
+  // S5 (§4): a preload after a failed load starts nothing and reads nothing: an explicit arm retries.
+  // Premise: the arm's load failed, so the status is the error and its worker was terminated.
+  it('a_preload_after_a_failed_load_does_nothing', async () => {
+    armTransformersStt();
+    await _primeTransformersModel();
+    const worker = FakeWorker.instances[0];
+    worker.emit({ type: 'progress', event: { status: 'error', name: SMALL } });
+    expect(getTransformersSttStatus()).toEqual({ state: 'error', model: SMALL, failure: 'load-failed' });
+    expect(worker.terminated).toBe(true);
+    const readsBefore = reads;
+
+    requestSpeechModelPreload();
+
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(reads).toBe(readsBefore);
+    expect(getTransformersSttStatus()).toEqual({ state: 'error', model: SMALL, failure: 'load-failed' });
+  });
+
+  // S6 (§4): a preload after the vessel names another model replaces the idle worker then, not at the next arm.
+  // Premise: the first model reported ready and nothing is armed.
+  it('a_preload_after_the_configured_model_changed_loads_the_new_model', async () => {
+    const first = await preloadReady();
+    expect(_isArmed()).toBe(false);
+    configured = MEDIUM;
+
+    requestSpeechModelPreload();
+    await _primeTransformersModel();
+
+    expect(FakeWorker.instances).toHaveLength(2);
+    expect(first.posted).toContainEqual({ type: 'shutdown' });
+    expect(FakeWorker.instances[1].posted).toEqual([{ type: 'init', model: MEDIUM }]);
+    expect(getTransformersSttStatus()).toEqual({ state: 'loading', model: MEDIUM, fraction: null });
+    expect(hoisted.subscribePcmMock).not.toHaveBeenCalled();
+  });
+});
+```
+
+### File 3 (`ProfileChatTab.preload.bf1029s2.test.tsx`, full)
+
+```tsx
+/** BF-1029 slice 2 (#1964): a call open in the profile chat asks for the speech model, with no mic press
+ * (File 3 of the build prompt, section 4).
+ *
+ * The real ProfileChatTab and the real ``speechModelPreload`` registry, with a loader written here. The audio
+ * modules are mocked as in ProfileChatTab.bf1027.test.tsx; ``transformersStt`` is mocked, so no other loader is
+ * registered. ``useCallSpeaker`` is replaced by a small store so a case can say which tab plays the call. Each
+ * case first proves that the view applied the vessel's voice health (the mic's title leaves "Voice input" only
+ * then) and whether it shows a live call. The first line of each case's comment names the case (§4); the
+ * second, its premise.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+
+const mocks = vi.hoisted(() => ({
+  startListening: vi.fn(),
+  stopListening: vi.fn(),
+  armConversationMode: vi.fn(() => () => {}),
+  disarmConversationMode: vi.fn(),
+  markAgentReplyComplete: vi.fn(),
+  armTransformersStt: vi.fn(() => () => {}),
+  speakResponse: vi.fn(),
+  onSpeechEvent: vi.fn(() => () => {}),
+  stopSpeakingFor: vi.fn(),
+  speakMeetingReplies: vi.fn(),
+  startCameraStream: vi.fn(),
+  stopCameraStream: vi.fn(),
+}));
+
+// Which tab plays the call: 'none' and 'speaker' play here; 'elsewhere' is another tab.
+const call = vi.hoisted(() => {
+  let role = 'none';
+  const listeners = new Set<() => void>();
+  return {
+    role: (): string => role,
+    set(next: string): void {
+      role = next;
+      for (const listener of [...listeners]) listener();
+    },
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+});
+
+vi.mock('../../../audio/voice', () => ({
+  flushSpeechQueue: vi.fn(),
+  stopSpeakingFor: mocks.stopSpeakingFor,
+  getServerVoiceCatalogue: vi.fn(async () => null),
+  speakResponse: mocks.speakResponse,
+  stripMarkdownForSpeech: (text: string) => text,
+  onSpeechEvent: mocks.onSpeechEvent,
+  prewarmTts: vi.fn(),
+}));
+vi.mock('../../../audio/speechInput', () => ({
+  isSpeechRecognitionSupported: () => true,
+  startListening: mocks.startListening,
+  stopListening: mocks.stopListening,
+}));
+vi.mock('../../../audio/conversationController', () => ({
+  armConversationMode: mocks.armConversationMode,
+  disarmConversationMode: mocks.disarmConversationMode,
+  markAgentReplyComplete: mocks.markAgentReplyComplete,
+}));
+vi.mock('../../../audio/transformersStt', () => ({
+  armTransformersStt: mocks.armTransformersStt,
+  disarmTransformersStt: vi.fn(),
+  onTransformersTranscript: vi.fn(() => () => {}),
+  onTransformersTranscribing: vi.fn(() => () => {}),
+  onTransformersProgress: vi.fn(() => () => {}),
+}));
+vi.mock('../../../audio/useCallSpeaker', async () => {
+  const { useSyncExternalStore } = await import('react');
+  return { useCallSpeaker: () => useSyncExternalStore(call.subscribe, call.role) };
+});
+vi.mock('../../../audio/useMeetingVoice', () => ({
+  useMeetingVoice: () => ({ speakReplies: mocks.speakMeetingReplies, speakingAgentId: null }),
+}));
+vi.mock('../../../hooks/useCameraStream', () => ({
+  startCameraStream: mocks.startCameraStream,
+  stopCameraStream: mocks.stopCameraStream,
+}));
+vi.mock('../MeetingView', () => ({ MeetingView: () => <div data-testid="meeting-view-stub" /> }));
+vi.mock('../../workspace/WorkspaceFilesRail', () => ({
+  WorkspaceFilesRail: () => <aside data-testid="workspace-files-stub" />,
+}));
+
+import { ProfileChatTab } from '../ProfileChatTab';
+import { registerSpeechModelPreloader } from '../../../audio/speechModelPreload';
+import { _resetTransformersSttStatus } from '../../../audio/transformersSttStatus';
+import { useStore, type AD791aChatThreadView } from '../../../store/useStore';
+import type { Agent } from '../../../store/types';
+
+const AGENT_ID = 'bf1029s2-ezri';
+const THREAD_ID = 'bf1029s2-thread';
+const SMALL = 'Xenova/whisper-small.en';
+// The mic's title once the view has the vessel's health and the in-browser model is its engine (nothing loaded).
+const LOCAL_TITLE = 'Voice input (transformers · model not loaded yet)';
+
+interface Health { primary_stt: string; engine: string; backend_available: boolean; healthy: boolean; model?: string }
+const LOCAL: Health = { primary_stt: 'transformers', engine: 'transformers', backend_available: true, healthy: true, model: SMALL };
+let health: Health = LOCAL;
+
+const preload = vi.fn();
+let removePreload: () => void = () => {};
+
+/** ``repairThreadMessages`` reads ``text()``, not ``json()`` (as ProfileChatTab.bf1027.test.tsx). */
+function response(body: unknown): Response {
+  const serialised = JSON.stringify(body);
+  return {
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve(JSON.parse(serialised)),
+    text: () => Promise.resolve(serialised),
+  } as Response;
+}
+
+function installNetwork(): void {
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === '/api/voice/health') return Promise.resolve(response(health));
+    if (url.endsWith('/chat/history')) return Promise.resolve(response({ memories: [] }));
+    if (url.endsWith('/profile')) return Promise.resolve(response({ voiceProfile: null }));
+    const transcriptOf = /\/api\/threads\/([^/?]+)\/messages\?limit=200$/.exec(url);
+    if (transcriptOf !== null) {
+      return Promise.resolve(response({ thread_id: decodeURIComponent(transcriptOf[1]), messages: [] }));
+    }
+    return Promise.resolve(response({}));
+  }));
+}
+
+function mkAgent(id: string, callsign: string): Agent {
+  return {
+    id, agentType: 'crew', callsign, displayName: '', pool: 'bridge', state: 'active',
+    confidence: 1, trust: 0.5, tier: 'domain', isCrew: true, position: [0, 0, 0],
+    department: 'science',
+  } as Agent;
+}
+
+function mkThread(meetingActive: boolean): AD791aChatThreadView {
+  return {
+    id: THREAD_ID, title: THREAD_ID, participants: ['captain', AGENT_ID], created_at: 1, last_active_at: 1,
+    metadata: { is_default: true, ...(meetingActive ? { meeting_active: true } : {}) },
+  };
+}
+
+function seed(meetingActive: boolean): void {
+  localStorage.setItem(`hxi_chat_tts_${AGENT_ID}`, '0');
+  useStore.setState({
+    activeProfileAgent: AGENT_ID,
+    activeProfileThreadId: null,
+    agents: new Map([[AGENT_ID, mkAgent(AGENT_ID, 'Ezri')]]),
+    agentConversations: new Map(),
+    threadIdByAgent: new Map([[AGENT_ID, THREAD_ID]]),
+    chatThreads: new Map([[THREAD_ID, mkThread(meetingActive)]]),
+    threadMessages: new Map(),
+    callAudioEnabled: true,
+    meetingChatVisible: true,
+    typingAgent: null,
+    voiceEnabled: true,
+  });
+}
+
+async function mount(): Promise<HTMLElement> {
+  await act(async () => {
+    render(<ProfileChatTab agentId={AGENT_ID} />);
+    await Promise.resolve();
+  });
+  await waitFor(() => { expect(useStore.getState().threadMessages.has(THREAD_ID)).toBe(true); });
+  return screen.getByLabelText('Voice input');
+}
+
+async function settle(): Promise<void> {
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+}
+
+// The view has applied the vessel's health: the mic's title leaves "Voice input" only once it has.
+async function healthApplied(mic: HTMLElement, title: string): Promise<void> {
+  await waitFor(() => { expect(mic.getAttribute('title')).toBe(title); });
+  await settle();
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  preload.mockClear();
+  call.set('none');
+  health = LOCAL;
+  installNetwork();
+  removePreload = registerSpeechModelPreloader(preload);
+  _resetTransformersSttStatus();
+  localStorage.clear();
+  if (!(Element.prototype as any).scrollIntoView) (Element.prototype as any).scrollIntoView = vi.fn();
+});
+
+afterEach(() => {
+  cleanup();
+  removePreload();
+  vi.unstubAllGlobals();
+  _resetTransformersSttStatus();
+  localStorage.clear();
+});
+
+describe('BF-1029 S2 a call open asks for the speech model', () => {
+  // P1 (§4): a call open in this view with the in-browser engine asks for the speech model, with no mic press.
+  // Premise: the view shows the live call and has the vessel's local, healthy voice health.
+  it('a_call_open_requests_the_speech_model_with_no_mic_press', async () => {
+    seed(true);
+    const mic = await mount();
+    expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
+    await healthApplied(mic, LOCAL_TITLE);
+
+    expect(preload).toHaveBeenCalledTimes(1);
+    expect(mocks.armTransformersStt).not.toHaveBeenCalled();
+    expect(mocks.startListening).not.toHaveBeenCalled();
+  });
+
+  // P2 (§4): a call that opens while the view is open asks for the speech model then.
+  // Premise: with no call, the view has the local health and has asked for nothing.
+  it('a_call_that_opens_after_the_view_requests_the_model_then', async () => {
+    seed(false);
+    const mic = await mount();
+    await healthApplied(mic, LOCAL_TITLE);
+    expect(screen.queryByTestId('meeting-view-stub')).toBeNull();
+    expect(preload).not.toHaveBeenCalled();
+
+    act(() => { useStore.getState().setChatThread(mkThread(true)); });
+    await screen.findByTestId('meeting-view-stub');
+    await settle();
+
+    expect(preload).toHaveBeenCalledTimes(1);
+    expect(mocks.armTransformersStt).not.toHaveBeenCalled();
+  });
+
+  // P3 (§4): a call another tab plays asks for nothing until this tab takes it.
+  // Premise: the view shows the live call and has the local health while another tab plays it.
+  it('a_call_another_tab_plays_requests_nothing_until_this_tab_takes_it', async () => {
+    call.set('elsewhere');
+    seed(true);
+    const mic = await mount();
+    expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
+    await healthApplied(mic, LOCAL_TITLE);
+    expect(preload).not.toHaveBeenCalled();
+
+    act(() => { call.set('speaker'); });
+    await settle();
+
+    expect(preload).toHaveBeenCalledTimes(1);
+  });
+
+  // P4 (§4): a chat with no call asks for nothing before a mic press.
+  // Premise: the view has the local health and shows no call.
+  it('a_chat_with_no_call_requests_nothing', async () => {
+    seed(false);
+    const mic = await mount();
+    await healthApplied(mic, LOCAL_TITLE);
+    expect(screen.queryByTestId('meeting-view-stub')).toBeNull();
+
+    expect(preload).not.toHaveBeenCalled();
+  });
+
+  // P5 (§4): a browser speech engine asks for nothing in a call.
+  // Premise: the view shows the live call and has the vessel's browser-engine health, healthy and available.
+  it('a_browser_speech_engine_requests_nothing', async () => {
+    health = { primary_stt: 'browser', engine: 'browser', backend_available: true, healthy: true };
+    seed(true);
+    const mic = await mount();
+    expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
+    await healthApplied(mic, 'Voice input (browser)');
+
+    expect(preload).not.toHaveBeenCalled();
+  });
+
+  // P6 (§4): an unhealthy in-browser engine asks for nothing in a call.
+  // Premise: the view shows the live call and has health naming the in-browser engine with healthy false.
+  it('an_unhealthy_local_engine_requests_nothing', async () => {
+    health = { ...LOCAL, healthy: false };
+    seed(true);
+    const mic = await mount();
+    expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
+    await healthApplied(mic, LOCAL_TITLE);
+
+    expect(preload).not.toHaveBeenCalled();
+  });
+
+  // P7 (§4): an in-browser engine without its backend asks for nothing in a call.
+  // Premise: the view shows the live call and has health naming the in-browser engine with backend_available false.
+  it('a_local_engine_without_its_backend_requests_nothing', async () => {
+    health = { ...LOCAL, backend_available: false };
+    seed(true);
+    const mic = await mount();
+    expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
+    await healthApplied(mic, LOCAL_TITLE);
+
+    expect(preload).not.toHaveBeenCalled();
+  });
+});
+```
+
+### File 4 (`voiceE2E.preload.bf1029s2.test.tsx`, full)
+
+```tsx
+/** BF-1029 slice 2 (#1964): opening a call loads the speech model, and the first mic press only listens
+ * (File 4 of the build prompt, section 4).
+ *
+ * The chain from the view to the worker: the real ProfileChatTab, the real ``speechModelPreload`` registry and the
+ * real ``transformersStt`` with the FakeWorker of voiceE2E.smoke.test.tsx (copied below). The vessel's voice
+ * health is the fetch stub, read by both the view and the speech module. ``voiceActivity`` is mocked so the taps
+ * are counted; the other audio modules are mocked as in ProfileChatTab.bf1027.test.tsx. The first line of each
+ * case's comment names the case (§4); the second, its premise.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const pcm = vi.hoisted(() => {
+  const handlers: any[] = [];
+  const subscribePcmMock = vi.fn((handler: any) => {
+    handlers.push(handler);
+    return () => {
+      const i = handlers.indexOf(handler);
+      if (i >= 0) handlers.splice(i, 1);
+    };
+  });
+  return { handlers, subscribePcmMock };
+});
+
+vi.mock('../audio/voiceActivity', () => ({
+  subscribePcm: pcm.subscribePcmMock,
+}));
+
+const mocks = vi.hoisted(() => ({
+  startListening: vi.fn(() => ({ cancel: () => {} })),
+  stopListening: vi.fn(),
+  armConversationMode: vi.fn(() => () => {}),
+  disarmConversationMode: vi.fn(),
+  markAgentReplyComplete: vi.fn(),
+  speakResponse: vi.fn(),
+  onSpeechEvent: vi.fn(() => () => {}),
+  stopSpeakingFor: vi.fn(),
+  speakMeetingReplies: vi.fn(),
+}));
+
+vi.mock('../audio/voice', () => ({
+  flushSpeechQueue: vi.fn(),
+  stopSpeakingFor: mocks.stopSpeakingFor,
+  getServerVoiceCatalogue: vi.fn(async () => null),
+  speakResponse: mocks.speakResponse,
+  stripMarkdownForSpeech: (text: string) => text,
+  onSpeechEvent: mocks.onSpeechEvent,
+  prewarmTts: vi.fn(),
+}));
+vi.mock('../audio/speechInput', () => ({
+  isSpeechRecognitionSupported: () => true,
+  startListening: mocks.startListening,
+  stopListening: mocks.stopListening,
+}));
+vi.mock('../audio/conversationController', () => ({
+  armConversationMode: mocks.armConversationMode,
+  disarmConversationMode: mocks.disarmConversationMode,
+  markAgentReplyComplete: mocks.markAgentReplyComplete,
+}));
+vi.mock('../audio/useMeetingVoice', () => ({
+  useMeetingVoice: () => ({ speakReplies: mocks.speakMeetingReplies, speakingAgentId: null }),
+}));
+vi.mock('../hooks/useCameraStream', () => ({
+  startCameraStream: vi.fn(),
+  stopCameraStream: vi.fn(),
+}));
+vi.mock('../components/profile/MeetingView', () => ({ MeetingView: () => <div data-testid="meeting-view-stub" /> }));
+vi.mock('../components/workspace/WorkspaceFilesRail', () => ({
+  WorkspaceFilesRail: () => <aside data-testid="workspace-files-stub" />,
+}));
+
+import {
+  _isArmed,
+  _primeTransformersModel,
+  _resetTransformersStt,
+  _setTransformersWorkerOverride,
+} from '../audio/transformersStt';
+import { getTransformersSttStatus } from '../audio/transformersSttStatus';
+import { ProfileChatTab } from '../components/profile/ProfileChatTab';
+import { useStore, type AD791aChatThreadView } from '../store/useStore';
+import type { Agent } from '../store/types';
+
+const AGENT_ID = 'bf1029s2-ezri';
+const THREAD_ID = 'bf1029s2-call';
+const SMALL = 'Xenova/whisper-small.en';
+
+/** Minimal MessageChannel-free fake Worker (copied from voiceE2E.smoke.test.tsx). */
+class FakeWorker {
+  static instances: FakeWorker[] = [];
+  posted: any[] = [];
+  terminated = false;
+  listeners = new Map<string, Set<(event: MessageEvent) => void>>();
+
+  constructor() {
+    FakeWorker.instances.push(this);
+  }
+
+  postMessage(message: any, _transfer?: any[]): void {
+    this.posted.push(message);
+  }
+
+  addEventListener(type: string, listener: (event: MessageEvent) => void): void {
+    const listeners = this.listeners.get(type) ?? new Set();
+    listeners.add(listener);
+    this.listeners.set(type, listeners);
+  }
+
+  removeEventListener(type: string, listener: (event: MessageEvent) => void): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  terminate(): void {
+    this.terminated = true;
+  }
+
+  /** Simulate a worker → main thread message. */
+  emit(data: any, type: string = 'message'): void {
+    const event = { data } as MessageEvent;
+    for (const listener of [...this.listeners.get(type) ?? []]) listener(event);
+  }
+}
+
+function response(body: unknown): Response {
+  const serialised = JSON.stringify(body);
+  return {
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve(JSON.parse(serialised)),
+    text: () => Promise.resolve(serialised),
+  } as Response;
+}
+
+function installNetwork(): void {
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === '/api/voice/health') {
+      return Promise.resolve(response({
+        primary_stt: 'transformers', engine: 'transformers', backend_available: true, healthy: true, model: SMALL,
+      }));
+    }
+    if (url.endsWith('/chat/history')) return Promise.resolve(response({ memories: [] }));
+    if (url.endsWith('/profile')) return Promise.resolve(response({ voiceProfile: null }));
+    const transcriptOf = /\/api\/threads\/([^/?]+)\/messages\?limit=200$/.exec(url);
+    if (transcriptOf !== null) {
+      return Promise.resolve(response({ thread_id: decodeURIComponent(transcriptOf[1]), messages: [] }));
+    }
+    return Promise.resolve(response({}));
+  }));
+}
+
+function mkAgent(id: string, callsign: string): Agent {
+  return {
+    id, agentType: 'crew', callsign, displayName: '', pool: 'bridge', state: 'active',
+    confidence: 1, trust: 0.5, tier: 'domain', isCrew: true, position: [0, 0, 0],
+    department: 'science',
+  } as Agent;
+}
+
+function liveCall(): AD791aChatThreadView {
+  return {
+    id: THREAD_ID, title: THREAD_ID, participants: ['captain', AGENT_ID], created_at: 1, last_active_at: 1,
+    metadata: { is_default: true, meeting_active: true },
+  };
+}
+
+/** Opens the view on a live 1:1 call; returns once the view has the vessel's health and its effects ran. */
+async function mountCall(): Promise<void> {
+  localStorage.setItem(`hxi_chat_tts_${AGENT_ID}`, '0');
+  useStore.setState({
+    activeProfileAgent: AGENT_ID,
+    activeProfileThreadId: null,
+    agents: new Map([[AGENT_ID, mkAgent(AGENT_ID, 'Ezri')]]),
+    agentConversations: new Map(),
+    threadIdByAgent: new Map([[AGENT_ID, THREAD_ID]]),
+    chatThreads: new Map([[THREAD_ID, liveCall()]]),
+    threadMessages: new Map(),
+    callAudioEnabled: true,
+    meetingChatVisible: true,
+    typingAgent: null,
+    voiceEnabled: true,
+  });
+  await act(async () => {
+    render(<ProfileChatTab agentId={AGENT_ID} />);
+    await Promise.resolve();
+  });
+  const mic = screen.getByLabelText('Voice input');
+  await waitFor(() => { expect(mic.getAttribute('title')).toMatch(/^Voice input \(transformers · /); });
+  await act(async () => { await Promise.resolve(); });
+}
+
+function sttTapSubscribed(): boolean {
+  return pcm.handlers.some(handler => typeof handler.onSpeechStart === 'function');
+}
+
+beforeEach(() => {
+  FakeWorker.instances = [];
+  pcm.handlers.length = 0;
+  pcm.subscribePcmMock.mockClear();
+  vi.clearAllMocks();
+  localStorage.clear();
+  _resetTransformersStt();
+  _setTransformersWorkerOverride(() => new FakeWorker() as unknown as Worker);
+  installNetwork();
+  if (!(Element.prototype as any).scrollIntoView) (Element.prototype as any).scrollIntoView = vi.fn();
+});
+
+afterEach(() => {
+  cleanup();
+  _resetTransformersStt();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+describe('BF-1029 S2 a call open loads the speech model (view to worker)', () => {
+  // C1 (§4): opening a call loads the configured speech model with no mic press, and the view says so.
+  // Premise: nothing is loaded before the view mounts, and the view shows the live call.
+  it('a_call_open_loads_the_speech_model_and_says_so_with_no_mic_press', async () => {
+    expect(FakeWorker.instances).toHaveLength(0);
+    expect(getTransformersSttStatus()).toEqual({ state: 'idle' });
+    await mountCall();
+    expect(screen.getByTestId('meeting-view-stub')).toBeTruthy();
+
+    await act(async () => { await _primeTransformersModel(); });
+
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(FakeWorker.instances[0].posted).toEqual([{ type: 'init', model: SMALL }]);
+    expect(_isArmed()).toBe(false);
+    expect(sttTapSubscribed()).toBe(false);
+    expect(screen.getByRole('status', { name: 'Speech model status' }).textContent)
+      .toBe(`Loading speech model ${SMALL}…`);
+  });
+
+  // C2 (§4): the first mic press in a call whose model is ready starts listening and loads nothing.
+  // Premise: the call open loaded the model on one worker, and it reported ready.
+  it('the_first_press_after_a_call_open_only_listens', async () => {
+    await mountCall();
+    await act(async () => { await _primeTransformersModel(); });
+    expect(FakeWorker.instances).toHaveLength(1);
+    const worker = FakeWorker.instances[0];
+    act(() => { worker.emit({ type: 'progress', event: { status: 'ready', name: SMALL } }); });
+    expect(getTransformersSttStatus()).toEqual({ state: 'ready', model: SMALL });
+    expect(sttTapSubscribed()).toBe(false);
+
+    fireEvent.click(screen.getByLabelText('Voice input'));
+    await act(async () => { await _primeTransformersModel(); });
+
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(worker.posted.filter(message => message.type === 'init')).toHaveLength(1);
+    expect(_isArmed()).toBe(true);
+    expect(sttTapSubscribed()).toBe(true);
+    expect(screen.getByRole('button', { name: 'Stop listening' })).toBeTruthy();
+  });
+});
+```
+
+## 5. Enumeration (for the reviewer)
+
+**The new contract (`speechModelPreload`).**
+- Command: Grep `speechModelPreload|registerSpeechModelPreloader|requestSpeechModelPreload` over `ui` (0 hits on the base).
+- After the change there is one producer (`transformersStt.ts`, registering at import) and one requester (`ProfileChatTab.tsx`, the P-c effect), plus Files 1 to 4.
+
+**The real `transformersStt` (it now registers at import).**
+- Command: Grep `from '...transformersStt'` over `ui`.
+- Production importers: `conversationController.ts:51-55`, `ProfileChatTab.tsx:38-43`, `IntentSurface.tsx:12` and `useMeetingMic.ts:21-22`.
+- `transformersWorker.ts:30` uses `import type` only, so nothing of `transformersStt` is evaluated in the worker.
+- Test files that run the real module: `transformersStt.test.ts`, `transformersStt.bf1011`, `transformersStt.bf1029`, `transformersStt.bf301`, `voiceActivity.inflight`, `voiceActivity.loopStop.bf1032` and `voiceE2E.smoke`. All are in M2's command. Registering touches no timer, fetch or status.
+
+**Factory mocks.**
+- `vi.mock(...transformersStt)` appears in 27 files at `52c848b4c` (Grep `vi\.mock\(['"][./]*(audio/)?transformersStt['"]`).
+- In those files no loader is registered, so the view's request does nothing, which is their behaviour today. No mock changes.
+- `vi.mock(...voiceActivity)`: 20 files; `useCallSpeaker`, `transformersSttStatus` and `speechModelPreload`: 0 each.
+
+**Tests that render the real `ProfileChatTab` with the real `transformersStt`** (the only ones where a preload could run for real).
+- Command: test files that import `ProfileChatTab` and are not in the mock list, cross-checked with Grep `primary_stt` and `meeting_active: true` in tests.
+- `voiceE2E.smoke` has local health but no call, so no preload.
+- `bf664`, `ad984b`, `crewSession`, `bf720`, `ProfileChatTab.test`, `ProfileChatTabVoice`, `screenShare`, `liveToolProgress.shells`, `innerLayers.focusReturn` and the `CompactApp`/shell tests have browser health or no `primary_stt`, so `localSttHealthy` is false.
+- No existing case can trigger a real preload.
+
+**`?raw` scanners of `ProfileChatTab.tsx`.**
+- Seven files: `voice.balancedEnd`, `audioControl`, `ad1075`, `a2ui`, `ad1062`, `voicewave` and `threadTranscript`.
+- `voicewave.test.tsx:40/45/72-74` match `if (meetingActive)` and the arm effect's dependency array. The new effect writes `if (!meetingActive ||`, which neither pattern matches.
+- `threadTranscript:542`'s emoji scan: the additions are ASCII apart from the `·` already present in P-b's SEARCH context.
+- `audioControl:1067-1068` and `a2ui:104`: no match with the additions.
+
+**Browser specs.**
+- Grep `primary_stt|voice/health` in `ui/e2e`: only `meeting-avatars.spec.ts:244-246` (issue1367) answers with local health, and it is a 1:1 with no call (`activeProfileThreadId: null`, `:294`).
+- `bf1029-speech-model-status.spec.ts` opens no call. No spec changes behaviour.
+
+## 6. Mutation table (M4)
+
+**Rules (BF-1064 §6):**
+- Count each `old` with `grep -c -F`; it must print 1 in its file. Rows may share an `old`.
+- The baseline passes first. Restore the file after every row.
+- A kill counts only when a failing test is the row's named case.
+- Record the base tree and each file's sha256: this is the campaign of record.
+
+**Commands** (from `ui/`):
+- Part L = `npx vitest run src/audio/__tests__/speechModelPreload.bf1029s2.test.ts`
+- Part S = `npx vitest run src/audio/__tests__/transformersStt.preload.bf1029s2.test.ts`
+- Part P = `npx vitest run src/components/profile/__tests__/ProfileChatTab.preload.bf1029s2.test.tsx`
+
+**17 rows:**
+
+| Row | File | `old` | `new` | Part | Killed by |
+|---|---|---|---|---|---|
+| SP1 | sp | `  if (preloader === null) return;` | `  if (preloader === null) throw new Error('no preloader');` | L | L1 |
+| SP2 | sp | `    preloader();` | `    void preloader;` | L | L2 |
+| SP3 | sp | `    console.warn('Speech model preload failed; the next mic press tries again.');` | `    throw new Error('preload failed');` | L | L3 |
+| SP4 | sp | `    if (_preloader === preloader) _preloader = null;` | `    _preloader = null;` | L | L4 |
+| TS1 | ts | `registerSpeechModelPreloader(_preloadModel);` | (empty) | S | S1 |
+| TS2 | ts | `  if (getTransformersSttStatus().state === 'error') return; // only an explicit arm retries a failure (BF-1011)` | (empty) | S | S5 |
+| TS3 | ts | `  if (_session === null) _createSession(_knownModel);` | `  _createSession(_knownModel);` | S | S4 |
+| TS4 | ts | `  void _resolveConfiguredModel(); // BF-1029 S2: the call open reads the vessel, as an arm does` | (empty) | S | S1 |
+| TAB1 | pct | `    requestSpeechModelPreload();` | (empty) | P | P1 |
+| TAB2 | pct | `    if (!meetingActive \|\| callPlaysElsewhere \|\| !localSttHealthy(voiceHealth)) return;` | `    if (callPlaysElsewhere \|\| !localSttHealthy(voiceHealth)) return;` | P | P4 |
+| TAB3 | pct | TAB2's `old` | `    if (!meetingActive \|\| !localSttHealthy(voiceHealth)) return;` | P | P3 |
+| TAB4 | pct | TAB2's `old` | `    if (!meetingActive \|\| callPlaysElsewhere) return;` | P | P5 |
+| TAB5 | pct | `  }, [meetingActive, callPlaysElsewhere, voiceHealth]);` | `  }, [meetingActive, callPlaysElsewhere]);` | P | P1 |
+| TAB6 | pct | `    health?.healthy === true && health?.backend_available === true;` | `    health?.backend_available === true;` | P | P6 |
+| TAB7 | pct | TAB6's `old` | `    health?.healthy === true;` | P | P7 |
+| TAB8 | pct | `  return (primary === 'transformers' \|\| primary === 'whisper') &&` | `  return true &&` | P | P5 |
+| TAB9 | pct | TAB5's `old` | `  }, [callPlaysElsewhere, voiceHealth]);` | P | P2 |
+
+- `sp` = `ui/src/audio/speechModelPreload.ts`; `ts` = `ui/src/audio/transformersStt.ts`; `pct` = `ui/src/components/profile/ProfileChatTab.tsx`.
+- `\|` is a table escape: the files hold a plain `|`.
+- A mutant may fail more cases than its named one; record the named one. SP2 also fails L1's premise, and TS4 also fails S4 and S6.
+- No row covers `|| primary === 'whisper'` (the deprecated alias). No case uses it; the press's existing AD-826 tests own it.
+
+## 7. No browser spec
+
+- Files 3 and 4 run the real view, registry and speech module, with doubles only at the worker, the tap and the network.
+- A browser spec would need a real model download, or the same fake worker the jsdom cases already use.
+- The Captain's live check (§13) is the real-model proof.
+
+## 8. Milestones (each Builder delegation at about 150 tool calls or fewer; tests first)
+
+Run from `ui/`.
+
+| M | Files | Commands | Commit body records |
+|---|---|---|---|
+| M1 | File 2, then `speechModelPreload.ts` (§3.1) | On the base, Part L: L1 to L4 red for §4's reason. Then add the module; Part L green; `npx tsc -b` | each case's red or green and its reason |
+| M2 | File 1, then T-a and T-b | On the M1 tree, Part S: S1, S2, S3, S4 and S6 red, S5 green. Then the blocks; Part S green; `npx tsc -b`; `npx vitest run src/audio/__tests__/transformersStt.preload.bf1029s2.test.ts src/audio/__tests__/speechModelPreload.bf1029s2.test.ts src/audio/__tests__/transformersStt.test.ts src/__tests__/transformersStt.bf1011.test.tsx src/__tests__/transformersStt.bf1029.test.tsx src/__tests__/transformersStt.bf301.test.tsx src/__tests__/voiceE2E.smoke.test.tsx src/audio/__tests__/voiceActivity.inflight.test.tsx src/audio/__tests__/voiceActivity.loopStop.bf1032.test.tsx` | the same, plus the count |
+| M3 | Files 3 and 4, then P-a to P-d | On the M2 tree, Part P and File 4: P1, P2, P3, C1 and C2 red, P4 to P7 green. Then the blocks; both green; `npx tsc -b`; `npx vitest run src/components/profile/__tests__ src/__tests__ src/audio/__tests__`; then the whole UI suite, `npx vitest run --maxWorkers=2` | the same, plus the whole-suite count |
+| M4 | Build notes, `PROGRESS.md`, `DECISIONS.md`, the ledger pair | the §6 campaign; §12; `gen_ad_ledger.py --check` | the campaign of record and the tracking |
+
+- **Leftovers (AD-1359).** Nothing becomes unused. `grep -c "whisperHealthy" ui/src/components/profile/ProfileChatTab.tsx` prints 2.
+- **Silence in this prompt.** List every judgement you made where this prompt is silent.
+- **Readings already fixed for you:**
+  - If a P-case's `healthApplied` times out because the title never leaves "Voice input", check the voice-health fetch stub's URL against `ProfileChatTab.tsx:546` before changing the case.
+  - If `threadMessages.has(THREAD_ID)` never becomes true, copy `mount()`'s hydration wait from `ProfileChatTab.bf1027.test.tsx:222-235` exactly.
+  - A departure that changes a §4 case or a §6 row amends it in the same edit, and the Build notes record it.
+
+## 9. What does not change
+
+- **The arm.** `armTransformersStt` still starts a worker when none is resident and still reads the configured model on every arm (BF-1011). After a preload, an arm loads only in the two cases of §2.5.
+- **The worker's lifetime.** A worker is retired only by terminate or unload, a failure, or a model change (BF-320).
+- **Conversation mode.** It arms as before. In a call it arms only with call audio on and in the tab that plays the call; the preload now covers the other cases.
+- **The wake-word main chat** (`IntentSurface.tsx:303`), the fallback retry schedule, and S1's status texts and notice region.
+- **No server change.** `/api/voice/health` already answers before a call; the preload uses the existing read.
+
+## 10. Follow-ups and inheritance
+
+**Considered and left:**
+- **Preload at HXI start when the model is cached.** It costs memory on every HXI open with no call, and checking the cache couples us to the library's cache name. Revisit after the Captain's live check; it would be a second caller of `requestSpeechModelPreload`.
+- **Conversation mode arms the in-browser model whatever `primary_stt` says** (`conversationController.ts:365`). That is AD-747's design and not this slice.
+- **The view's voice-health fetch runs once per `agentId`** (`:542-556`). A vessel that was down when the view opened is not re-read, so neither the press nor the preload uses the local model until the agent changes. This is existing behaviour and the same for both.
+
+**Inherited by:** #1964 S3 (the inference error class and the stuck conversation mic) and S4 (device and dtype per model). A preload never retries a failed model, so S3's error class is shown until a press.
+
+## 11. Review brief (paste to the Diff Reviewer)
+
+> **Change.** BF-1029 slice 2 (#1964), UI only. When a call is open in the profile chat, and this tab plays it, and the vessel's voice health sends a press to the in-browser model, the view asks for the speech model to load, with no mic press. It asks through a new leaf registry, `ui/src/audio/speechModelPreload.ts`. `transformersStt.ts` registers `_preloadModel` at import. That function starts a worker when none is resident and the status is not `error`, and reads the configured model as an arm does. It subscribes no tap. The press's local branch and the preload share `localSttHealthy`. Contract: `prompts/bf-1029-s2-speech-model-preload.md`.
+>
+> **Properties.**
+> 1. Production lines change only in §3: the new file, T-a and T-b, and P-a to P-d.
+> 2. `_preloadModel` never registers a capture or subscribes a PCM tap. A failure status makes it do nothing. With a worker resident it starts none. Each call starts at most one health read or joins the one in flight.
+> 3. `requestSpeechModelPreload` never throws, and it does nothing with no loader registered.
+> 4. The P-c effect requests only when `meetingActive`, `!callPlaysElsewhere` and `localSttHealthy(voiceHealth)` all hold. Its dependencies are exactly those three values.
+> 5. The press's local branch behaves exactly as before (`localSttHealthy` equals `isLocalEngine && whisperHealthy`).
+> 6. No production module imports a new name from `transformersStt`, so the 27 factory mocks are untouched.
+> 7. Each §6 `old` occurs exactly once.
+>
+> **Ask the reviewer to:**
+> - check that the worker bundle never evaluates the registration (`transformersWorker.ts:30` is a type import);
+> - check every state `_preloadModel` can meet (no worker; worker resolving; loading; ready; fallback with a retry pending; error after `_failWorker`; a retiring worker) against `_createSession`, `_applyModelOutcome` and `_failWorker`;
+> - check two views in one document showing the same call (the `CompactApp` and `MobileShell` mounts) against the one-session invariant;
+> - check §2.4's statement of what a request costs against the code, for every value of the three dependencies;
+> - check that a preload during an armed capture changes nothing for that capture.
+>
+> **Tags.** Severity, reach, regression and size, as before.
+>
+> **Consumers.** Those named in §5: the registry's producer and requester, the four production importers of `transformersStt` and the worker's type import, the seven real-module test files, the 27 factory-mock files, the seven `?raw` scanners and the e2e specs checked.
+>
+> **Live probes.** None.
+
+## 12. Tracking (M4, in this order)
+
+**Verify-first on the base of the day.**
+- `PROGRESS.md:3` starts with `**BF-1032 (` once #1979 has merged.
+- `DECISIONS.md` has `## Era V — Civilization (Phases 31-36)` (`:11` on the work tree of 2026-12-17).
+- If either check fails, put the entries at the top and report it.
+
+1. **This prompt:** append `## Build notes` with the campaign of record and any departures.
+2. **`PROGRESS.md`:** a new top entry, using the host's local date: `**BF-1029 slice 2 (<date>), #1964 -- the speech model loads when a call opens; the first mic press only listens.**` Bullets:
+   - Cause: §1 items 1 and 2.
+   - Change: §2. Rebuild `ui/dist`; no restart.
+   - Tests: "§4's counts; the mutation campaign of record".
+   - The Captain sees: opening a call shows the S1 loading line with no press, and the first press listens at once.
+   - #1964 stays open for S3 and S4.
+   - The contract path.
+3. **`DECISIONS.md`:** directly under the Era V heading, above the current top entry. ASCII:
+
+   ### BF-1029 slice 2 -- a call open loads the speech model through a preload registry; arming only listens once the model is resident (<date>, #1964)
+   - **The rule.** When a call is open in the profile chat, this tab plays it (BF-1027), and the vessel's voice health sends a press to the in-browser model, the view asks for the speech model through `speechModelPreload`, a leaf registry. The speech module registers its loader there at import. The loader starts a worker when none is resident and reads the configured model, as an arm does, with no capture. It does nothing after a failed load: only an explicit arm retries. The press and the preload share one local-engine test.
+   - **Why.** The Captain: "If I'm doing a call with Ezri it should just load, I shouldn't have to load the model every time by clicking the mic icon." A press-to-talk call loaded the model at the first press, and his first words waited on it. Conversation mode loaded it at call open only with call audio on, in the tab playing the call. A leaf registry keeps the 27 test files that mock the speech module unchanged.
+   - **Not covered.** Preloading at HXI start (deferred). An arm still loads when nothing is resident, or when the vessel names another model at the arm's read (BF-1011). Conversation mode still arms the in-browser model whatever primary_stt says (AD-747).
+   - **Rejected.** A new export from the speech module (27 mocks to edit); skipping the arm's read (loses the hot reload); retrying a failed model from the preload (reloads a failing model unasked); preloading in every tab showing the call (a second copy in a tab with no open mic).
+4. **`docs/development/roadmap.md`:** no row. The Bug Tracker table stops at BF-927, and the issue is the record.
+5. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
+6. **One documents commit:** stage by path; never `git add -A`.
+7. **Verify:** `gen_ad_ledger.py --check` exits 0.
+
+## 13. PR text rules
+
+**Subject:**
+- No `AD-` or `BF-`, and none of close, fix or resolve.
+- Example: `HXI speech: the speech model loads when a call opens`.
+
+**Body:**
+- UI only; rebuild `ui/dist`, no vessel restart.
+- Decided by the Architect:
+  - a preload on call open through a leaf registry, gated like the press and on the tab that plays the call;
+  - the arm is unchanged;
+  - a failure is retried only by a press;
+  - preloading at HXI start is deferred.
+- Review rounds and `Size findings: <n>`.
+- The broad gate's label `bf-1029-s2`, its kind and its worker count.
+- The Captain's live check (below).
+- **This slice does not close #1964.** The body ends with exactly `Refs #1964.` No closing keyword appears anywhere in the title, body or commits.
+
+**Commit messages** end with `Refs #1964`.
+
+**Pre-push scan (the orchestrator).** Each must print nothing:
+- `git log origin/main..HEAD --format=%B | grep -n -i -E "(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]:]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+"`
+- the same `grep` over the PR title, and over the whole PR body file.
+
+**The Captain** (actions, not decisions):
+1. After the merge, rebuild `ui/dist` in `D:\ProbOS` (no restart). Before the merge, run `scripts/nightly_status.py --check-merge`.
+2. Reload the HXI. On Ezri's profile, in press-to-talk mode, start a call and do not touch the mic. The mic corner says `Loading speech model Xenova/whisper-small.en…`, then `Speech model Xenova/whisper-small.en is ready.` for about 4 s. In a fresh browser profile it says `Downloading speech model …: N% of M MB` first.
+3. Press the mic: it listens at once (amber), with no loading line.
+4. Stop and press again, then end the call and start another: no loading line either time, because the model stays loaded.
+5. Optional: with the call open in a second tab that does not play it, that tab shows no loading line until "Play here instead".
+- If the vessel's voice health names the browser engine, or offline speech-to-text is off, nothing loads and the press uses browser recognition as before.
+
+## 14. Acceptance criteria
+
+1. Each §6 `old` prints 1 with `grep -c -F` in its file. Each SEARCH block of §3 occurs once in its file, and applying §3 to the base gives the files byte for byte.
+2. `git diff --name-only origin/main...HEAD` lists only these files:
+   - `ui/src/audio/speechModelPreload.ts`
+   - `ui/src/audio/transformersStt.ts`
+   - `ui/src/components/profile/ProfileChatTab.tsx`
+   - the four §4 test files
+   - `prompts/bf-1029-s2-speech-model-preload.md`
+   - `PROGRESS.md` and `DECISIONS.md`
+   - the ledger pair (whichever files the generator changes)
+3. All M1 to M3 commands exit 0, and §4's cases pass. Report the whole-suite count measured at M3.
+4. The campaign of record shows every §6 row killed by its named case.
+5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1029 slice 2 -- " DECISIONS.md` prints 1.
+6. The broad gate is green with a receipt: `scripts/run_test_gate.py --label bf-1029-s2 --receipt logs/gates/bf-1029-s2.receipt.json`.
+7. The §13 scan prints nothing.
+8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 15. Prior Art and Blind Spots
+
+**Prior art:**
+- **Internal.**
+  - AD-972 prewarms the TTS probe and the voice profiles when a meeting opens (`useMeetingVoice.ts:93-104`). Adopted: the same trigger, a meeting or call open, applied to speech-to-text.
+  - BF-320 keeps the worker warm across arms, and BF-1011 reads the configured model at arm time; both are kept.
+  - BF-1029 S1's store-driven notice shows the preload with no new UI.
+- **External** (one search; this is plumbing).
+  - Xenova's whisper-speaker-diarization Space posts a `load` message to a module worker from a React component on a button ([discussion](https://huggingface.co/spaces/Xenova/whisper-speaker-diarization/discussions/1/files)). Adapted: our load starts from an effect on call open.
+  - candle-whisper's worker loads a model once, only if no instance exists ([worker](https://huggingface.co/spaces/lmz/candle-whisper/blob/refs%2Fpr%2F1/whisperWorker.js)). Adopted: `_session === null` is that guard.
+- **`docs/research/reference-projects.md`:** judged on 2026-12-17, no speech row is overdue (all reviewed 2026-11-29 or 2026-12-04, 180-day interval). transformers.js is not listed; no row is updated.
+
+**Blind spots found and settled:**
+1. A second tab showing the call: gated by BF-1027's role (P3).
+2. A failure loop: the preload never retries a failure (S5).
+3. A browser engine or unhealthy health: nothing loads (P5 to P7).
+4. The registry evaluated inside the worker: a type-only import, so it is not.
+5. Two views in one document: one session per page, so a second request costs only a read (S4).
+6. The model changed between preload and press: the preload replaces an idle worker at call open (S6). The arm's own read still hot-reloads.
+7. Memory: a model is loaded on every call open, even if the mic is never used. That is the Captain's request, and the worker lives until the page unloads (BF-320).
+
+## 16. Verified Against Codebase (2026-12-17, `52c848b4c`, tree `4a29614e`; `ProfileChatTab.tsx` blob `ee7506cd` equals `3cb726247`'s, `transformersStt.ts` blob `cb40bd47` is BF-1032's)
+
+```
+transformersStt.ts
+  :56-59 voiceActivity import; :60-67 status import (:62 getTransformersSttStatus)
+  :192 let _session; :203 _knownModel; :236-238 _primeTransformersModel (read only, no worker)
+  :241-260 _resetTransformersStt (no registry touched); :263-265 _isArmed
+  :343-351 _defaultWorkerFactory (:347 the only `new Worker` in ui/src)
+  :464-506 _applyModelOutcome (:501 _createSession(outcome.model, session): idle replace)
+  :508-523 _resolveConfiguredModel (joins _resolving); :555-565 _createSession (:556 factory, :563 resolving)
+  :567-578 _retireSession (shutdown + 250 ms terminate); :672-677 onLoopStopped (BF-1032)
+  :699-709 _failWorker (:701 _session = null, :704 error status); :715-722 ready by worker name
+  :809-853 armTransformersStt (:839 create, :841 subscribePcm, :851 read); :861-864 disarm; :871-876 terminate; :933-937 beforeunload
+ProfileChatTab.tsx
+  :14-15 callSpeaker/useCallSpeaker imports; :24-30 VoiceHealth; :38-43 transformersStt import; :44-46 status import
+  :158-170 failure texts ("Press the mic to retry."); :177-197 sttNotice (:191 "Loading speech model ${model}…")
+  :201-214 transformersTitle (:212 idle title); :385-387 activeThreadId; :541-556 voiceHealth fetch per agentId
+  :560-584 status + ready window; :1024-1026 meetingActive; :1029-1033 callTakeOverRef..callPlaysElsewhere
+  :1366-1394 handleStartCall (:1382 setMeetingActive(tid, true)); :2273-2336 arm effect (:2287 callAudioEnabled, :2293 callPlaysElsewhere, :2298 arm)
+  :2523 1:1 arm; :2532 deps; :2720 MeetingView iff activeThreadId && meetingActive
+  :3164-3213 startLocalCapture (:3204 armWhisperStt(scope)); :3218-3223 local branch; :3240 unhealthy branch; :3281 title; :3424-3428 notice region
+conversationController.ts :51-55 aliases; :308-326 lease → _wireSubscriptionsAndListen; :362-386 (:365 armWhisperStt())
+IntentSurface.tsx :12 alias; :303-305 wake-word arm.  useMeetingMic.ts :21-22, :69-70 (no production caller)
+whisperStt.ts :160 armWhisperStt (no production caller).  transformersWorker.ts :30 `import type`
+callSpeaker.ts :45-47 mayPlayCallAudio; :139 'unsupported' without navigator.locks.  useCallSpeaker.ts :8-24
+useMeetingVoice.ts :93-104 AD-972 prewarm
+tests: transformersStt.bf1029.test.tsx :50-87 FakeWorker, :161-177 hooks; voiceE2E.smoke.test.tsx :45-59, :103-136;
+       ProfileChatTab.bf1027.test.tsx :31-70 mocks, :106-114 response(), :201-235 seed/mount;
+       ProfileChatTab.voicewave.test.tsx :40, :45, :72-74; transformersStt.test.ts :51-52 (BF-320)
+vi.mock(...transformersStt) 27 files; vi.mock(...voiceActivity) 20; useCallSpeaker/transformersSttStatus 0
+DECISIONS.md:11 Era V heading, :13 BF-1032 (work tree); scripts/ad_ceiling.py → CEILING AD-1433 (no allocation)
+```
+
+### Absence Verified (2026-12-17)
+
+```
+CLAIM: only _createSession makes a worker; it is called at :501 and :839 only
+RUN:   Grep "_createSession\(|_defaultWorkerFactory" transformersStt.ts ; Grep "new Worker\(" ui/src (non-test)
+FOUND: :343 def, :501, :555 def, :556, :839; new Worker only :347
+HOLDS: yes
+
+CLAIM: nothing in production arms whisperStt or calls useMeetingMic
+RUN:   Grep "armWhisperStt|armTransformersStt|..." ui/src (non-test); Grep "useMeetingMic" (non-test); Grep "whisperStt'" ui/src
+FOUND: every armWhisperStt is an alias of armTransformersStt (conversationController :52, IntentSurface :12, ProfileChatTab :39);
+       useMeetingMic only its definition and comments (ProfileChatTab :2538, MeetingMicButton :2); whisperStt imported by CameraLiveIndicator :19 only
+HOLDS: yes
+
+CLAIM: speechModelPreload, registerSpeechModelPreloader, requestSpeechModelPreload, _preloadModel, localSttHealthy are new
+RUN:   Grep "speechModelPreload|SpeechModelPreload|_preloadModel|localSttHealthy|requestSpeechModelPreload|registerSpeechModelPreloader" ui
+FOUND: 0
+HOLDS: yes (this prompt introduces them)
+
+CLAIM: no existing test or spec triggers a real preload
+RUN:   test importers of ProfileChatTab minus the 27 mocks, crossed with Grep "primary_stt" and "meeting_active: true" in tests; Grep "primary_stt|voice/health" ui/e2e
+FOUND: voiceE2E.smoke (local health, no call); the rest browser or no primary_stt; e2e local health only meeting-avatars :244 (no call)
+HOLDS: yes
+```
+
+### Builder verify-first steps (run on the actual base; report any difference before editing)
+
+1. Run `git rev-parse HEAD^{tree}`, or report the base. If `origin/main` has moved past BF-1032's merge, re-run every grep above first.
+2. Each SEARCH block of §3 occurs once in its file. Applying the blocks to the base gives the files byte for byte.
+3. `grep -n "onLoopStopped" ui/src/audio/transformersStt.ts` shows BF-1032's handler, which T-b does not touch.
+4. `grep -c -F "if (isLocalEngine && whisperHealthy) {" ui/src/components/profile/ProfileChatTab.tsx` prints 1.
+
+----
+
+I wrote no agent-memory note in this run, and edited no repository file.
+
+Sources:
+- [Xenova whisper-speaker-diarization: worker `load` message](https://huggingface.co/spaces/Xenova/whisper-speaker-diarization/discussions/1/files)
+- [candle-whisper worker (load-once guard)](https://huggingface.co/spaces/lmz/candle-whisper/blob/refs%2Fpr%2F1/whisperWorker.js)
