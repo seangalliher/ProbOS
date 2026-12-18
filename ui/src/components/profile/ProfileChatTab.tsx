@@ -44,6 +44,7 @@ import {
 import {
   getTransformersSttStatus, onTransformersSttStatus, type TransformersSttStatus,
 } from '../../audio/transformersSttStatus';
+import { requestSpeechModelPreload } from '../../audio/speechModelPreload';
 import { MicIndicator } from './MicIndicator';
 import { subscribePcm } from '../../audio/voiceActivity';
 import { getSpeechMicStatus, speechMicStatusText, subscribeSpeechMicStatus } from '../../audio/speechMicDevice';
@@ -211,6 +212,14 @@ function transformersTitle(status: TransformersSttStatus): string {
     default:
       return 'Voice input (transformers · model not loaded yet)';
   }
+}
+
+/** BF-1029 slice 2 (#1964): the vessel's voice health sends a press to the in-browser model (AD-826's local-first
+ *  branch). The press's local branch and the call-open preload read this one test, so they cannot disagree. */
+function localSttHealthy(health: VoiceHealth | null): boolean {
+  const primary = health?.primary_stt ?? 'browser';
+  return (primary === 'transformers' || primary === 'whisper') &&
+    health?.healthy === true && health?.backend_available === true;
 }
 
 /** AD-797 (Wave 197): split a message body by lines and replace any
@@ -1031,6 +1040,13 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const outputAudioToggleRef = useRef<HTMLButtonElement>(null);
   const callSpeakerRole = useCallSpeaker(activeThreadId ?? null, meetingActive, callTakeOverRef);
   const callPlaysElsewhere = !mayPlayCallAudio(callSpeakerRole);
+  // BF-1029 slice 2 (#1964): a call open in this view loads the speech model, so the first mic press only listens.
+  // Only when a press here would use that model, and only in the tab that plays the call (BF-1027): a second tab
+  // showing the call loads nothing until it takes the call. The loader keeps one model per page.
+  useEffect(() => {
+    if (!meetingActive || callPlaysElsewhere || !localSttHealthy(voiceHealth)) return;
+    requestSpeechModelPreload();
+  }, [meetingActive, callPlaysElsewhere, voiceHealth]);
   // BF-1027: when "Play here instead" leaves because this tab now plays the call, the focus it held moves to
   // the call audio control rather than dropping to the page.
   useEffect(() => {
@@ -3220,7 +3236,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                 const whisperHealthy =
                   voiceHealth?.healthy === true && voiceHealth?.backend_available === true;
 
-                if (isLocalEngine && whisperHealthy) {
+                if (localSttHealthy(voiceHealth)) {
                   // AD-826 — whisper-primary path. Mirror of AD-760's
                   // structure with engines swapped: arm whisperStt first;
                   // after 2 empty whisper transcripts, fall through to
