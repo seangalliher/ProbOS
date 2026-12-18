@@ -42,7 +42,7 @@ import {
   onTransformersProgress,
 } from '../../audio/transformersStt';
 import {
-  getTransformersSttStatus, onTransformersSttStatus, type TransformersSttStatus,
+  getTransformersSttStatus, onTransformersSttStatus, type TransformersSttErrorClass, type TransformersSttStatus,
 } from '../../audio/transformersSttStatus';
 import { requestSpeechModelPreload } from '../../audio/speechModelPreload';
 import { MicIndicator } from './MicIndicator';
@@ -155,6 +155,15 @@ function sttPercent(fraction: number | null): number | null {
   return fraction === null ? null : Math.round(fraction * 100);
 }
 
+/** BF-1029 slice 3 (#1964): what each inference error class says, in the failure line's parentheses. */
+const STT_ERROR_CLASS_TEXT: Record<TransformersSttErrorClass, string> = {
+  'out-of-memory': 'the browser ran out of memory',
+  'unsupported-op': 'the browser cannot run one of its operations',
+  'native-exception': 'its engine stopped with an internal error',
+  'backend-error': 'its engine reported an error',
+  unknown: 'the cause was not recognized',
+};
+
 /** BF-1011: the visible text for a failed in-browser speech model; also the tooltip's error line. */
 function sttFailureText(status: Extract<TransformersSttStatus, { state: 'error' }>): string {
   const model = status.model ?? 'the speech model';
@@ -165,8 +174,11 @@ function sttFailureText(status: Extract<TransformersSttStatus, { state: 'error' 
       return `Speech worker for ${model} stopped. Press the mic to retry.`;
     case 'invalid-model':
       return 'Configured speech model id is not valid (cognitive.transformers_model). Press the mic to retry.';
-    case 'inference-failed':
-      return `Speech model ${model} loaded but could not transcribe. Press the mic to retry, or configure another model (cognitive.transformers_model).`;
+    case 'inference-failed': {
+      // BF-1029 S3: a status with no class (none named, or one outside the fixed set) keeps BF-1011's text.
+      const cause = status.errorClass === undefined ? '' : ` (${STT_ERROR_CLASS_TEXT[status.errorClass]})`;
+      return `Speech model ${model} loaded but could not transcribe${cause}. Press the mic to retry, or configure another model (cognitive.transformers_model).`;
+    }
   }
 }
 

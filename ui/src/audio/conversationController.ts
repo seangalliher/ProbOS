@@ -53,6 +53,8 @@ import {
   disarmTransformersStt as disarmWhisperStt,
   onTransformersTranscript as _onWhisperTranscript,
 } from './transformersStt';
+// BF-1029 S3 (#1964): the status store, not the speech module, so the 28 factory mocks of that module stay as they are.
+import { getTransformersSttStatus, onTransformersSttStatus } from './transformersSttStatus';
 import {
   subscribePcm as _subscribePcm,
   type PcmTapHandler,
@@ -142,6 +144,8 @@ let _idleSince = 0; // BF-1025 S1: Date.now() when the call last had a pending r
 let _heldTranscript: string | null = null; // BF-1088: the Captain's call speech waiting for the agent's turn to end
 let _opts: ArmOptions | null = null;
 let _bargeInDisarm: (() => void) | null = null;
+let _sttStatusUnsub: (() => void) | null = null; // BF-1029 S3: this arm's watch on the speech model's status
+let _sttCaptureLost = false; // BF-1029 S3: a speech-worker failure cancelled this arm's capture
 let _ownershipGeneration = 0;
 
 type ControllerOwner = Readonly<{
@@ -364,6 +368,9 @@ function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
   // STT.
   _whisperUnsubArmed = armWhisperStt();
   if (!_owns(owner)) return;
+  // BF-1029 S3 (#1964): a failed worker cancels this capture; the arm taps the next worker an explicit arm starts.
+  _sttStatusUnsub = onTransformersSttStatus(() => _onSttStatus(owner));
+  if (!_owns(owner)) return;
   _transcriptUnsub = _onWhisperTranscript((text: string) => {
     if (!_owns(owner)) return;
     void _onTranscript(owner, text);
@@ -383,6 +390,34 @@ function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
   _vadUnsub = _subscribePcm(vadHandler);
   if (!_owns(owner)) return;
   _setState(owner, 'listening');
+}
+
+/** BF-1029 slice 3 (#1964): a failed speech worker cancels every capture, this arm's too (transformersStt's
+ *  ``_failWorker``), and the arm went on listening and heard nothing, even after a mic press loaded the model
+ *  again. The failure is marked here. When an explicit arm elsewhere (a mic press) starts a new worker, the
+ *  status leaves ``error`` and this arm taps that worker once. The arm never starts a worker after a failure
+ *  itself: only an explicit arm retries a failed model (BF-1011). */
+function _onSttStatus(owner: ControllerOwner): void {
+  if (!_owns(owner)) return;
+  if (getTransformersSttStatus().state === 'error') {
+    _sttCaptureLost = true;
+    return;
+  }
+  if (!_sttCaptureLost) return;
+  _sttCaptureLost = false; // one tap per failure
+  // The new worker's status is published from inside the other arm's session start (transformersStt.ts
+  // ``_startInit``, before its queue flush), so this arm taps after that arm returns.
+  queueMicrotask(() => _retapAfterFailure(owner));
+}
+
+function _retapAfterFailure(owner: ControllerOwner): void {
+  const state = getTransformersSttStatus().state;
+  if (!_owns(owner) || state === 'error' || state === 'idle') return;
+  try {
+    _whisperUnsubArmed = armWhisperStt();
+  } catch {
+    console.warn('Conversation mode could not tap the restarted speech model; switching the mic mode arms it again.');
+  }
 }
 
 function _onVadSpeechStart(owner: ControllerOwner): void {
@@ -723,6 +758,11 @@ function _teardownInvalidatedOwner(options: {
     try { _vadUnsub(); } catch { /* Tier-2 */ }
     _vadUnsub = null;
   }
+  if (_sttStatusUnsub) {
+    try { _sttStatusUnsub(); } catch { /* Tier-2 */ }
+    _sttStatusUnsub = null;
+  }
+  _sttCaptureLost = false; // BF-1029 S3: a failure seen by this arm is not the next arm's
   _opts = null;
   _agentId = null;
   _lease = null;
