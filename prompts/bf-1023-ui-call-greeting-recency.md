@@ -1,7 +1,8 @@
 # BF-1023 UI half -- a call reopened within 30 minutes of the thread's last exchange opens without a greeting (#1956)
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18
-**Status:** ready to build on the slice 2a head of #1959 after its round-1 repair. It is batched with slice 2a: two contracts, one broad gate and one pull request.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-19 -- review round 1 repair: A1 (R1-1, a recent Captain message alone decides: U7 swapped, G7, R11, R12) and A2 (R1-2, File B's fixed clock). Sections touched: Status, 4, 6, 7, 10, 11, 12, 13, 14, 15. No production line changes.
+**Status:** built on the slice 3 + slice 2a batch candidate `939da5226`; review round 1 repaired by A1 and A2 (M1b). It ships after that batch merges, with its own gate and pull request (section 12).
 **Dependencies:** slice 2a of #1959 (`prompts/bf-1025-s2a-press-stops-speech.md`), which shares `ProfileChatTab.tsx`. None of its regions is touched here (section 15).
 **Estimated tests:** section 4.
 **Save as:** `prompts/bf-1023-ui-call-greeting-recency.md`
@@ -266,11 +267,11 @@ Test comments name the case id and its premise only. Each case first asserts the
 | U4 | `undefined` gives `false`. `[]` gives `false` at `NOW_MS` and at `nowMs = 60_000`. |
 | U5 | The roles are `user` and `system`: `user` at `NOW_S - 7200`, `system` at `NOW_S - 60`. Result `false`. |
 | U6 | The only message is `agent` (the previous greeting) at `NOW_S - 300`. Result `true`. |
-| U7 | The array's last message is older than its first: `agent` at `NOW_S - 60`, then `user` at `NOW_S - 10800`. Result `true`. |
+| U7 | The array's last message is older than its first, and the recent one is the Captain's: `user` at `NOW_S - 60`, then `agent` at `NOW_S - 10800`. Result `true`. |
 | U8 | `agent` at `NOW_S + 120` gives `true`. `agent` at `NOW_S + 1860` gives `false`. |
 | U9 | `agent` at `NOW_S - 60`, `agent` at `Infinity`, `agent` at `NaN` gives `true`. `agent` at `NaN`, `0`, `-5` gives `false`. |
 
-**File B (new): `ui/src/components/profile/__tests__/ProfileChatTab.callGreeting.bf1023.test.tsx`, 6 cases.** Real component, real store.
+**File B (new): `ui/src/components/profile/__tests__/ProfileChatTab.callGreeting.bf1023.test.tsx`, 7 cases.** Real component, real store, fixed clock.
 
 Harness:
 - Copy `ProfileChatTab.bf1027.test.tsx:5-114` (hoisted mocks, the `vi.mock` list unchanged, `response`), `mkAgent`, `mkThread`, `seed` (`:201-220`), `mount` (`:222-235`, which waits for the transcript to load) and `settle` (`:296-298`). Do not copy the BF-1027 `describe` setup (locks, BroadcastChannel); `audioControl` starts calls without them.
@@ -283,20 +284,42 @@ Harness:
 - When the store shows the call live, `triggerCallGreeting` has already run up to its `fetch`, so "no post" is settled at that point.
 - `afterEach`: `cleanup`, `vi.unstubAllGlobals`, `vi.restoreAllMocks`.
 
-**Clock.** The clock is real. Each case sets timestamps relative to `Date.now() / 1000` read at its start (`nowSec`). Ages only grow during a case, and a case is bounded by vitest's default 5 s timeout (no `testTimeout` in `ui/vite*.config.*`). So the shortest margin, G1's 1675 s below the threshold, cannot be crossed, and the "older" ages stay older. G5 moves the clock with `vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 1_801_000)`.
+**Clock.** File B fixes the clock.
+- Constants `NOW_MS = Date.parse('2026-11-29T14:11:16-07:00')` (File A's) and `NOW_S = NOW_MS / 1000`, and a file variable `clockMs`.
+- The `beforeEach`, after `installNetwork()`, sets `clockMs = NOW_MS` and installs `vi.spyOn(Date, 'now').mockImplementation(() => clockMs)`. The `afterEach`'s `vi.restoreAllMocks` removes it. No case installs another spy.
+- Every timestamp is written relative to `NOW_S`. G5 moves the clock with `clockMs += 1_801_000`.
+- So each age in the margin table holds for the whole case, whatever the system clock does.
+- A fixed clock cannot hang a case or change its flow (section 15, "Verified for the repair").
+
+Margins (threshold 1800 s; a message is inside when its absolute age is below it):
+
+| Case | Deciding message: age at the decision | Distance from 1800 s |
+|---|---|---|
+| U1, G1 | agent, 125 s | 1675 s inside |
+| U2, G2 | agent, 1801 s | 1 s outside |
+| U3 | agent, 1800 s / 1799.999 s | 0 (at the limit, outside) / 0.001 s inside |
+| U4, G3 | none | greets |
+| U5, G6 | user, 7200 s (the system row skipped) | 5400 s outside |
+| U6, G4 | agent, 300 s | 1500 s inside |
+| U7 | user, 60 s (agent only: 10800 s) | 1740 s inside (9000 s outside) |
+| U8 | agent, -120 s / -1860 s | 1680 s inside / 60 s outside |
+| U9 | agent, 60 s | 1740 s inside |
+| G5 | 1st Start user 3600 s; 2nd greeting 0 s; 3rd (clock +1801 s) greeting 1801 s | 1800 s outside; 1800 s inside; 1 s outside |
+| G7 | user, 90 s (agent only: 3600 s) | 1710 s inside (1800 s outside) |
 
 | Case | Premise, then assertion | Base |
 |---|---|---|
-| G1 | The issue's reopen. Server rows: `captain` at `nowSec - 245`, `agent` at `nowSec - 125`. Premise: after the mount, the store holds both, the largest timestamp is the agent's, and `greetingPosts()` is 0. `startCall()`. Result: `greetingPosts()` is 0 and `speakResponse` is not called with `GREETING`. | red: 1 post |
-| G2 | `captain` at `nowSec - 3600`, `agent` at `nowSec - 1801`. `startCall()`. Result: 1 post, and `GREETING` is in `threadMessages`. | green (guard) |
+| G1 | The issue's reopen. Server rows: `captain` at `NOW_S - 245`, `agent` at `NOW_S - 125`. Premise: after the mount, the store holds both, the largest timestamp is the agent's, and `greetingPosts()` is 0. `startCall()`. Result: `greetingPosts()` is 0 and `speakResponse` is not called with `GREETING`. | red: 1 post |
+| G2 | `captain` at `NOW_S - 3600`, `agent` at `NOW_S - 1801`. `startCall()`. Result: 1 post, `GREETING` is in `threadMessages`, and `GREETING` is among the texts passed to `speakResponse`. | green (guard) |
 | G3 | Empty thread. Premise: the store holds `[]` for the thread. `startCall()`. Result: 1 post. | green (guard) |
-| G4 | The only row is the previous greeting: `agent` at `nowSec - 300`. `startCall()`. Result: 0 posts. | red: 1 post |
-| G5 | `captain` at `nowSec - 3600`, `persistChatReply = true`. `startCall()` gives 1 post; premise: `GREETING` is in the store with a timestamp within 5 s of `Date.now() / 1000`. `endCall()`, `startCall()`: still 1 post. Move the clock forward 1801 s, then `endCall()`, `startCall()`: 2 posts. | red: 2 posts at the first reopen |
-| G6 | `captain` at `nowSec - 7200`, `system` row at `nowSec - 60`. Premise: the store holds a `system`-role message. `startCall()`. Result: 1 post. | green (guard) |
+| G4 | The only row is the previous greeting: `agent` at `NOW_S - 300`. `startCall()`. Result: 0 posts. | red: 1 post |
+| G5 | `captain` at `NOW_S - 3600`, `persistChatReply = true`. `startCall()` gives 1 post; premise: `GREETING` is in the store with timestamp `NOW_S`. `endCall()`, `startCall()`: still 1 post. `clockMs += 1_801_000`, then `endCall()`, `startCall()`: 2 posts. | red: 2 posts at the first reopen |
+| G6 | `captain` at `NOW_S - 7200`, `system` row at `NOW_S - 60`. Premise: the store holds a `system`-role message. `startCall()`. Result: 1 post. | green (guard) |
+| G7 | The Captain spoke and the agent has not answered: `agent` at `NOW_S - 3600`, then `captain` at `NOW_S - 90`. Premise: the store holds `[['agent', NOW_S - 3600], ['user', NOW_S - 90]]` as role and timestamp, and `greetingPosts()` is 0. `startCall()`. Result: 0 posts. | red: 1 post |
 
 **File C**: 2 cases edited (T3, T4), none added. **File D**: comment only.
 
-**Totals:** 15 new cases (9 + 6) and 2 edited.
+**Totals:** 16 new cases (9 + 7) and 2 edited.
 
 ## 5. Enumeration (for the reviewer)
 
@@ -335,23 +358,26 @@ The test files were read at HEAD `1081b2616`. Neither the S2a repair nor S3 touc
 | R8 | rec | `  if (!messages) return false;` | (empty) | U4 |
 | R9 | chat | `    if (hasRecentExchange(useStore.getState().threadMessages.get(tid), Date.now())) return;` | (empty) | G1 |
 | R10 | chat | R9's `old` | `    if (hasRecentExchange(useStore.getState().agentConversations.get(agentId)?.messages, Date.now())) return;` | G1 |
+| R11 | rec | R1's `old` | `    if (message.role !== 'agent') continue;` | U7 |
+| R12 | rec | R1's `old` | `    if (message.role !== 'user') continue;` | U6 |
 
 - `rec` = `ui/src/components/profile/callGreetingRecency.ts`; `chat` = `ui/src/components/profile/ProfileChatTab.tsx`.
-- Totals: 10 rows (8 rec, 2 chat).
+- Totals: 12 rows (10 rec, 2 chat).
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded, one worker, never while a gate runs)
 
 | M | Files | Commands | Commit body records |
 |---|---|---|---|
 | M1 | Files A to D, then the new module and E1 to E4 | 1. On the S2a head (record its sha): bf1027 must pass unedited; if it does not, hard stop. 2. Write Files A and B, apply T1 to T5, run A to D. Expected: all of A red (module absent); G1, G4, G5 red and G2, G3, G6 green; T3's and T4's cases green. Any other result is a hard stop. 3. Add the module, apply E1 to E4. 4. Run T3's and T4's cases once without their clock lines and record each result; a green there is reported, not a stop. Restore them. 5. `npx tsc -b`. 6. `npx vitest run src/components/profile/__tests__/callGreetingRecency.bf1023.test.ts src/components/profile/__tests__/ProfileChatTab.callGreeting.bf1023.test.tsx src/components/profile/__tests__/ProfileChatTab.bf1027.test.tsx src/components/profile/__tests__/ProfileChatTab.ad1062.test.tsx src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx src/components/profile/__tests__/ProfileChatTab.threadTranscript.test.tsx src/components/profile/__tests__/ProfileChatTab.voicewave.test.tsx src/components/profile/__tests__/ProfileChatTab.a2ui.test.tsx src/components/profile/__tests__/ProfileChatTab.ad1075.test.tsx --maxWorkers=1` | each case's red or green; the sha256 of both production files |
-| M2 | none | section 6 | the campaign of record |
+| M1b (A1, A2) | File A (U7), File B (clock, G5, G7) | 1. Record HEAD's sha and the sha256 of `callGreetingRecency.ts` and `ProfileChatTab.tsx`; they must be `45057703...7FA9E` and `2642B668...FCB68` (the merged candidate's, `refs/review/bf1023-c1`), or hard stop. 2. Edit Files A and B per section 4. 3. Run section 6's Run command: every case green. 4. Apply R11 to `callGreetingRecency.ts` and run the same command: exactly U7 and G7 red, every other case green; any other result is a hard stop. 5. `git checkout -- src/components/profile/callGreetingRecency.ts`; its sha256 must equal step 1's. 6. `npx tsc -b`. | the sha256s; step 3's and step 4's per-case results |
+| M2 | none | section 6, every row, on the M1b tree (Files A and B changed, so the earlier campaign is not of record) | the campaign of record |
 | M3 | Build notes, `PROGRESS.md`, `DECISIONS.md`, ledger pair | section 11 | the tracking |
 
 **Readings for the Builder:**
 - If a File B case fails for a reason other than the greeting (for example the mount), copy `audioControl`'s harness piece instead and record it as a departure.
 - List every judgement you made where this prompt is silent.
 - No `git stash`. Stage by path; never `git add -A`.
-- The whole UI suite is the orchestrator's, run once on the frozen batch.
+- The whole UI suite is the orchestrator's, run once on this change's final candidate (section 12).
 
 ## 8. What does not change
 
@@ -370,26 +396,28 @@ The test files were read at HEAD `1081b2616`. Neither the S2a repair nor S3 touc
 
 ## 10. Review brief (paste to the Diff Reviewer)
 
-> **Change.** BF-1023 UI half (#1956), UI only. A call Start sends no AD-1062 greeting trigger when the transcript this view holds for the thread has a Captain or agent message less than 30 minutes from the browser clock, either way. Otherwise it greets as before. Contract: `prompts/bf-1023-ui-call-greeting-recency.md`, section 2. It is batched with BF-1025 slice 2a, whose regions it does not touch.
+> **Change.** BF-1023 UI half (#1956), UI only. A call Start sends no AD-1062 greeting trigger when the transcript this view holds for the thread has a Captain or agent message less than 30 minutes from the browser clock, either way. Otherwise it greets as before. Contract: `prompts/bf-1023-ui-call-greeting-recency.md`, section 2. It sits on the merged slice 3 + slice 2a tree, whose regions it does not touch.
 >
 > **Verify these properties:**
-> 1. The decision follows section 2 exactly: `system` rows and non-finite or non-positive times are skipped; the latest time is the largest, not the last in the array; exactly 30 minutes greets; with no transcript or no qualifying message it greets (U1 to U9, G1 to G6).
+> 1. The decision follows section 2 exactly: `system` rows and non-finite or non-positive times are skipped; the latest time is the largest, not the last in the array; exactly 30 minutes greets; with no transcript or no qualifying message it greets (U1 to U9, G1 to G7).
 > 2. The decision is made once per call: after the flag is set and before the yield token is read. The End delete and the BF-1027 reset are unchanged, so a later call past the threshold greets (G5, the two edited bf1027 cases).
 > 3. Nothing else in `triggerCallGreeting` changes behaviour.
 > 4. `agentConversations` is not read.
 > 5. The new module is imported only by `ProfileChatTab` and mocked nowhere. `ProfileChatTab` reads no new name from a mocked module.
 > 6. The bf1027 edits keep each case's premise (the second Start is a new call), and the clock spy is restored after each case.
 > 7. No file outside `ui/src` changes.
+> 8. A recent Captain message alone stops the greeting, without a recent agent message (U7, G7).
+> 9. File B's clock is fixed: one `Date.now` spy per case, installed in `beforeEach` and returning `clockMs`; only G5 changes `clockMs`; each case's ages match section 4's margin table.
 >
 > **Consumers.** `handleStartCall` (the only caller); the call-starting cases of `audioControl` and `bf1027`; the `ad1062` mirror and pins.
 >
 > **Live probes.** None.
 
-## 11. Tracking (M3, in this order)
+## 11. Tracking (M3, after M1b and M2, in this order)
 
 **Verify-first:** `grep -c -F "### BF-1023 UI half -- " DECISIONS.md` prints 0.
 
-1. **This prompt:** append `## Build notes` with the S2a head's sha, M1's red and green results, the campaign of record and any departures.
+1. **This prompt:** append `## Build notes` with the S2a head's sha, M1's red and green results, M1b's results (A1, A2), the campaign of record on the M1b tree and any departures.
 2. **`PROGRESS.md`:** a new top entry, dated with the host's local date: `**BF-1023 UI half (<date>), #1956 -- a call reopened within 30 minutes of the conversation opens without a fresh greeting.**` Bullets:
    - Cause (section 1);
    - Change (section 2; rebuild `ui/dist`, no restart);
@@ -411,7 +439,12 @@ The test files were read at HEAD `1081b2616`. Neither the S2a repair nor S3 touc
 
 ## 12. PR text rules and the live check
 
-- **Shared PR** with slice 2a. Subject: no `AD-` or `BF-`, and none of close, fix or resolve. Add one line to the body: `A call reopened within 30 minutes of the conversation opens without a fresh greeting.`
+- **Its own PR, after the slice 3 + slice 2a batch PR merges.**
+  1. Merge `origin/main` into this branch. The batch's commits are already on it, so the PR's diff is this change alone.
+  2. On that final candidate, run the whole UI suite once (guarded, one worker) and `npx tsc -b`.
+  3. Run the broad gate (section 13, item 6).
+  It may batch with another item of this lane that is READY at that moment (up to three in all); it does not wait for one.
+- Subject: no `AD-` or `BF-`, and none of close, fix or resolve. Add one line to the body: `A call reopened within 30 minutes of the conversation opens without a fresh greeting.`
 - **Body:** decided by the Architect (silent reopen, 30 minutes, greet when evidence is missing). `Refs #1956`, with no closing word. **It closes no issue:** #1956 keeps its server half, and #1959 keeps slices 2b and 2c.
 - **Commit messages** end their prose with `Refs #1956`, before the trailers.
 - **Pre-push scan:** the S2a contract's section 12 scan prints nothing.
@@ -425,11 +458,11 @@ The test files were read at HEAD `1081b2616`. Neither the S2a repair nor S3 touc
 ## 13. Acceptance criteria
 
 1. Each section 6 `old` prints 1 with `grep -c -F` in its file. Each SEARCH block of section 3 occurs once on the S2a head.
-2. `git diff --name-only <S2a head>..HEAD` lists exactly: `callGreetingRecency.ts`, `ProfileChatTab.tsx`, Files A to D, this prompt, `PROGRESS.md`, `DECISIONS.md` and the files `gen_ad_ledger.py` rewrites.
-3. All M1 commands exit 0 and the section 4 cases pass.
+2. On the final candidate (after section 12's merge of `origin/main`), `git diff --name-only origin/main...HEAD` lists exactly: `callGreetingRecency.ts`, `ProfileChatTab.tsx`, Files A to D, this prompt, `PROGRESS.md`, `DECISIONS.md` and the files `gen_ad_ledger.py` rewrites.
+3. All M1 and M1b commands exit 0, the section 4 cases pass, and on the final candidate the whole UI suite and `npx tsc -b` exit 0.
 4. The campaign of record shows every row killed by its named case.
 5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1023 UI half -- " DECISIONS.md` prints 1.
-6. The batch's one broad gate is green with a receipt (label chosen by the orchestrator, for example `bf-1025-s2a-bf-1023`).
+6. This change's broad gate (section 12) is green with a receipt on its final candidate; label `bf-1023-ui`, or the batch's label when section 12's batching applies.
 7. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## 14. Prior Art and Blind Spots
@@ -448,6 +481,8 @@ The test files were read at HEAD `1081b2616`. Neither the S2a repair nor S3 touc
 5. A reopen right after the first call's own greeting (G5).
 6. Evidence missing: greet (U4, G3).
 7. The per-agent buffer is not per thread (R10).
+8. A Captain message the agent has not answered (U7, G7; R11, R12).
+9. A system clock step during a case: File B's clock is fixed (section 4).
 
 ## 15. Verified Against Codebase (2026-12-18, HEAD `1081b2616`; working tree mid-repair, whose hunks `:357`, `:554`, `:1708`, `:2354-2425` touch no anchor here)
 
@@ -482,3 +517,17 @@ The test files were read at HEAD `1081b2616`. Neither the S2a repair nor S3 touc
 | Neither the S2a nor the S3 contract touches the greeting region | rg `greet\|CallMenu\|handleStartCall\|handleEndCall\|AD-1058` in both contracts | 0 | yes |
 | S3/S2a changed none of Files C, D or `profileTranscript.ts` | `git diff --stat origin/main...HEAD -- <the three>` | empty | yes |
 | BF-1023 is not used in any tracker | rg `BF-1023` in PROGRESS, DECISIONS, roadmap, prompts; `git log --all -i --grep=BF-1023` | 0; 0 | yes |
+
+### Verified for the repair (2026-12-19, HEAD `9b513241c`)
+
+- File A `:80-87` U7 (agent -60 s, user -10800 s before A1). File B `:254`, `:274`, `:309`, `:324`, `:352` are the `nowSec` reads; `:343-344` is G5's spy; `:236-249` are `beforeEach`/`afterEach`; `:157` is the persisted greeting at `Date.now() / 1000`.
+- `callGreetingRecency.ts:20`: R1's `old` (one hit with `grep -c -F`).
+- `node_modules/@testing-library/dom/dist/wait-for.js:40` `setTimeout(handleTimeout, timeout)`, `:91` `setInterval(checkRealTimersCallback, interval)`; no `Date.now` in that file.
+- `@vitest/runner/dist/chunk-artifact.js:2261-2265`: `withTimeout` takes `setTimeout` from `getSafeTimers()`.
+- `ui/src/test/setup.ts`: no `Date`, `useFakeTimers` or `restoreAllMocks` (rg: 0).
+
+| Claim | Run | Found | Holds |
+|---|---|---|---|
+| The component reads `Date.now` for the decision, ids and timestamps only | rg `Date\.now` `ProfileChatTab.tsx` | `:1376` decision; `:1395`, `:1984`, `:2059`, `:2185`, `:2305` ids (random suffix); `:1398`, `:1993`, `:2060`, `:2188`, `:2240`, `:2245`, `:2246`, `:2308` timestamps | yes |
+| The speech owner and the call-live modules read no clock | rg `Date\.now` in `callSpeaker.ts`, `useCallSpeaker.ts`, `callLiveChannel.ts`, `callLiveFence.ts`, `callLiveSync.ts`, `threadApi.ts` | 0 | yes |
+| No elapsed-time read in the ui/src non-test code is on File B's path | rg `Date\.now\(\)\s*[-+<>]\|[-+<>]\s*Date\.now\(\)\|performance\.now` in `ui/src` excluding `__tests__` | hits in camera, screen, canvas, settings save, approvals, ward room, workstation, MCP, work board; `LiveToolProgress.tsx:26` arms only for started tool calls, and File B seeds none | yes |
