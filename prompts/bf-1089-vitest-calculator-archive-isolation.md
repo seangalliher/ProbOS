@@ -733,3 +733,93 @@ RUN:   rg -n "set_password" src/probos/credential_store.py
 FOUND: (nothing)
 HOLDS: yes
 ```
+
+## Build notes
+
+Written at M3 on 2026-12-19 from the tree at `c4e5c5be7c88c237cccd1f717a11cad411052ff4` (branch `fix/bf-1089-vitest-fixture-archive-isolation-20261219`), the Builders' reports and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree.
+
+### What was built
+
+| Commit | What it is | Tree | `ui` tree |
+|---|---|---|---|
+| `16cdc1a9eb4ce86a33397014022fb6f72f9a2a10` | this prompt: the Architect's draft (`Drafted by: claude-architect`, a read-only consult of 2026-12-19, 12:20Z to 12:34Z, against `f686550d2`), copied byte for byte by the orchestrator's extraction script (`extract_architect_prompt.py`, not in the repository) | `f4cd6b9c6c3841e8aa559933ab2d8a45bdf5efcb` | `19ca3b47e1ce7a9a818d4d4bd68df0eb4e0a1d81` |
+| `12e58217b9155882ad7048088e7d8f5fbb569d2e` | M1 (Builder `bf1089-m1`): section 3's blocks 1 to 6 in the test file; no production line | `aa12113f0a43616b8629e83a426cb0f579e63c03` | `35c550199456583db6e7c8c93a57c6e8e10cbeee` |
+| `c27cb718840aa68a317bd498f0ffdb1bb43bff10` | the round-1 repair's contract amendment: the Architect's answer pasted by the orchestrator's script (`apply_bf1089_repair1.py`, not in the repository); no `ui` file changes | `4d9ddb9ba35d0bf1e93eb99b6f011e101f128039` | `35c550199456583db6e7c8c93a57c6e8e10cbeee` |
+| `c4e5c5be7c88c237cccd1f717a11cad411052ff4` | M1b (Builder `bf1089-m1b`): section 3a's blocks 7 to 10 in the test file; no production line | `4bdb1e97e91ee75b04743d3aab129b6a874a990a` | `7b8c488a9d1aa6300a414bdbc29967dd49961808` |
+
+This change's base is `origin/main` `f686550d210c101c29d299adbb1a012bd973df9a`. `git diff --name-status f686550d2 c4e5c5be7c88c237cccd1f717a11cad411052ff4 -- ui`, at `c4e5c5be7c88c237cccd1f717a11cad411052ff4`:
+
+```
+M	ui/src/__tests__/IntentSurface.bf812.test.tsx
+```
+
+`git diff --numstat f686550d2 c4e5c5be7c88c237cccd1f717a11cad411052ff4 -- ui`, at `c4e5c5be7c88c237cccd1f717a11cad411052ff4`:
+
+```
+157	12	ui/src/__tests__/IntentSurface.bf812.test.tsx
+```
+
+The test file is the contract's blocks byte for byte. The orchestrator's script `check_blocks_bf1089.py` (not in the repository) applied section 3's blocks 1 to 6 to the base's file and emitted the expected file; M1's file has the same sha256, `FE869574F38678E0F6651CAB27285A775A46F32322B3B3710D9E545AEBFE82D7` (working-tree line endings). After the round-1 repair the script `check_blocks_bf1089_r1.py` (not in the repository) applied section 3a's blocks 7 to 10 to M1's file the same way, asserting that each SEARCH occurs once, and M1b's file has the same sha256, `F63941492FB599446A425B4D113CB2A7D3267ADB07AEF6DCF05C3ACEB11BACFF`. Git blob, first 12 hex digits (`git rev-parse c4e5c5be7c88c237cccd1f717a11cad411052ff4:ui/src/__tests__/IntentSurface.bf812.test.tsx`): `afa019165321`.
+
+### Red first
+
+The base never runs the new cases, so the red-first run is B0, the base's child behaviour recreated on the candidate by scratch edits (section 7): the three redirect lines deleted and the guard neutered and silent (M1 and M2). It ran behind the outer home redirect of section 7, on the tree of `c4e5c5be7c88c237cccd1f717a11cad411052ff4`, and the file was restored by sha256 afterwards.
+
+- **B0** (`30.2 s` wall, `25.3 s` in the runner): `Tests  8 failed | 20 passed (28)`; the messages are the lines of its log:
+
+| Case | Failure message |
+|---|---|
+| A1 | `expected 'operator-home' to be 'owned-root\probos-calculator-test-a1\...' // Object.is equality` |
+| A2 | `expected '%USERPROFILE%\AppData\Local\Temp\pro...' to be '%USERPROFILE%\AppData\Local\Temp\pro...' // Object.is equality` |
+| A3 | `expected '' to contain 'probos-calculator-decoy-83Rj2H'` |
+| the Issue 1378 cases (5 in the log) | `BF-1089: the child reported no archive inside its own home: (none)` |
+
+- The passing cases are the BF-812 cases, the diagnostics cases and the rows of A4 and A5. A2 and A3 fail at their premise assertions (the redirect line is gone, so `USERPROFILE` is OUTER's; the neutered child prints nothing, so its stderr does not name the decoy), as the contract's section 4 says.
+- OUTER archive created by the neutered child: `True` (the defect, shown on a decoy home, the section 7 expectation); the live file was unchanged: `True`.
+
+### Campaign of record (M2)
+
+Each run is `tools/run_bf1089_rows.py` (the orchestrator's script, not in the repository) calling its capped runner: one worker, 2,560 MB tree cap, a fresh empty OUTER home per run, on the tree of `c4e5c5be7c88c237cccd1f717a11cad411052ff4`; the test file's sha256 before each run is M1b's, and each scratch edit was reverted by restoring the file's bytes and comparing the sha256. A kill counts only when it comes from the case the row names.
+
+| Run | Scratch edit | `Tests` line | Cases that failed | OUTER archive | Live file unchanged |
+|---|---|---|---|---|---|
+| R1 | none (the candidate as built) | 28 passed (28) | none | False | True |
+| M1 | the guard never refuses (`if False:`) | 1 failed, 27 passed (28) | A3 | False | True |
+| M2 | the guard prints no marker | 6 failed, 22 passed (28) | A2 and 5 Issue 1378 cases | False | True |
+| M3 | the guard compares with `Path.home()`, not the fixture folder | 7 failed, 21 passed (28) | A2, A3 and 5 Issue 1378 cases | False | True |
+| M4 | the first-segment test of `reportedArchive` replaced by `true` | 3 failed, 25 passed (28) | A5 rows: a path outside the home; an absolute POSIX path; an absolute Windows path | False | True |
+| M5 | the last-segment test of `reportedArchive` replaced by `true` | 1 failed, 27 passed (28) | A5 rows: another file name | False | True |
+| M6 | the parent-step test of `reportedArchive` replaced by `true` | 2 failed, 26 passed (28) | A5 rows: a parent step; a parent step in Windows form | False | True |
+
+Restore failures: 0 (each run restored the file's bytes and compared the sha256).
+
+**The live archive.** The path the production resolver names in the orchestrator's original environment (section 7) is `%USERPROFILE%\AppData\Local\ProbOS\archive\archive.db`; it equals the LOCALAPPDATA-based path on this host: `True`.
+Before and after each of the runs above and B0 its `LastWriteTimeUtc` and length were `2026-12-19 09:41:45.143Z length 61440`, and `LIVE UNCHANGED` was `True` in each run; other trees' unfixed copies of this fixture can still change the file, so a change would be reported with the runs active at that time.
+
+**Cap culprit.** R1 peaked at `1,335` MB of process tree (the capped runner's `peakTreeMB`, one worker), above the 1,024 MB cap of the guarded runs: this file boots a real Python runtime and runs only under the capped runner in a window with no gate.
+
+### Review round 1 and its repair
+
+The first review (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the whole candidate at `12e58217b`, a read-only review that ran no test) returned NOT READY with `Size findings: 0` and the findings F1 to F8. The Architect read each and ruled; the contract amendment is the commit `c27cb7188` and the test repair is M1b.
+
+| Finding | Priority | What it was | Resolution |
+|---|---|---|---|
+| F1 | P2 | `reportedArchive` checked the first segment equal to the fixture folder's name, which is a shape check and not the folder | The child reports the archive path relative to the fixture folder (`archive.relative_to(owned).as_posix()`); `reportedArchive(stderr)` accepts a first segment `home`, a last segment `archive.db` and no `..`; cases A4 and A5 pin it and rows M4 to M6 kill each weakening |
+| F2 | P2 | The live-file audit used the LOCALAPPDATA path, not the path the resolver names | Section 7 audits the path the production resolver names in the original environment; on this host it equals the LOCALAPPDATA-based path (see above) |
+| F3 | P3 | A2's reason in B0 was wrong: its premise assertion fails before the child starts | Sections 4 and 7 say so; B0 is the three deletions plus M1 and M2 |
+| F4 | P3 | "SystemConfig reads no environment" is false | The claim is narrowed to `ArchiveConfig`, and the census states its command (section 16) |
+| F5 | P3 | "The resolver never runs git" is false for the diagnostics cases | The sentence is qualified to the calculator setup and A2 and A3 (section 7) |
+| F6 | P3 | Isolation claims and the titles of A2 and A3 were broader than their assertions | The titles say what is asserted; section 2 states that the redirect is not a sandbox; `PYTHONDONTWRITEBYTECODE` is considered and rejected (section 10) |
+| F7 | P3 | A3 allocated two folders before its `try`, and a failed removal skipped the second | The decoy is allocated inside the fixture folder's `try` and removed in its own `finally` |
+| F8 | P3 | M3 was a Builder milestone that needs Python | M3 is the orchestrator's, and its reference is section 12 |
+
+### Departures
+
+1. The orchestrator's two briefs gave line counts that were one too high (603 and 639, counted by splitting on LF); the Builders' counts (602 and 638, by line terminators) are right. No block depends on a line count; the sha256 is the check.
+2. No block needed a departure: `tsc` accepted the tuple types of the two `it.each` tables of A4 and A5, so section 3a's fallback (`as const`) was not used.
+
+### Findings recorded
+
+1. R1 passes the whole file, the diagnostics cases included, with `HOME`, `USERPROFILE` and `XDG_DATA_HOME` of the orchestrator's process pointing at OUTER: the diagnostics' direct `git` calls and the resolver's Git fallback (review finding F5) run under that home and do not fail.
+2. The guard imports checkout modules before it checks the archive, so a bytecode-cache miss can write the checkout's own `__pycache__`, which lies outside the fixture folder (review finding F6, part a). This is not new behaviour of the child and is not changed; section 2 (Scope) states it and section 10 records `PYTHONDONTWRITEBYTECODE` as considered and rejected.
+3. The whole UI suite had not been run on this candidate when these notes were written; it runs once on the frozen candidate, behind the same kind of redirect, and the pull request carries the result.
