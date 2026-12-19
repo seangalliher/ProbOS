@@ -3795,6 +3795,28 @@ class ProbOSRuntime:
             ontology=self.ontology,
         )
 
+        # AD-1427 S2b1 (#2075): the crew tool that settles a held belief conflict (register_belief_conflicts_tool's
+        # docstring says when it is registered; cognitive/retraction_rule.py states the rule). Here, before Phase 8.
+        from functools import partial
+
+        from probos.cognitive.oracle_service import records_reader_for
+        from probos.cognitive.retraction_rule import RetractionRule
+        from probos.tools.belief_conflicts_tool import register_belief_conflicts_tool
+
+        register_belief_conflicts_tool(
+            self.tool_registry,
+            enabled=self.config.belief_revision.open_conflicts_enabled,
+            agents=self.registry,
+            rule=RetractionRule(
+                mode=self.config.belief_revision.retraction_rule,
+                captain_counts=self.config.belief_revision.captain_counts_as_source,
+                episodic_memory=self.episodic_memory,
+                records_store=self._records_store,
+                reader=partial(records_reader_for, self),
+                event_log=self.event_log,
+            ),
+        )
+
         # Phase 8: Finalization (AD-517)
         from probos.startup.finalize import finalize_startup
 

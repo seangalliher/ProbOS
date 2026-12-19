@@ -92,6 +92,9 @@ _RESOLVED_PAIRS: frozenset[tuple[str, str]] = frozenset({
     ('agent_stop', 'agent_stop_lifted'),
     ('backup', 'backup_complete'),
     ('backup', 'backup_failed'),
+    # AD-1427 S2b1 (#2075): a belief-conflict settlement or refusal, through SETTLEMENT_CATEGORY and SETTLEMENT_EVENT.
+    # Best effort: the settled entry in the agent's working memory keeps its sources.
+    ('belief_revision', 'held_conflict_settle'),
     # AD-1156: /mode's transition record, through MODE_CHANGED_EVENT. Best effort:
     # the thread's record is authoritative, so a missing row is never evidence.
     ('cognitive', 'agent_mode_changed'),

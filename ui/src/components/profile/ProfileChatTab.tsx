@@ -698,6 +698,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     setMicMode(loadMicMode(agentId));
     setMicMenuOpen(false);
     emptyTranscriptCountRef.current = 0;
+    setOpenMicReleased(false); // BF-1025 S2a: the cue belongs to the agent whose open mic was released (section 2)
   }, [agentId]);
 
   // AD-760/BF-623/AD-985: the natural-conversation arm effect is RELOCATED

@@ -64,6 +64,7 @@ from probos.ward_room.cut_notice import (  # BF-1020 S1 and S3 (#1931)
 
 if TYPE_CHECKING:
     from probos.cognitive.belief_shadow import BeliefShadowRecorder
+    from probos.cognitive.divergence_conflicts import DivergenceConflicts
     from probos.cognitive.novelty_gate import NoveltyGate
     from probos.cognitive.standing_interests import StandingInterestService
     from probos.config import DutyScheduleConfig, ProactiveCognitiveConfig, WardRoomConfig
@@ -805,6 +806,7 @@ class ProactiveCognitiveLoop:
         self._gc_coaching: dict[str, str] = {}
         self._standing_interests = None  # AD-1228: set_standing_interests()
         self._belief_shadow: "BeliefShadowRecorder | None" = None  # AD-1426: set_belief_shadow()
+        self._divergence_conflicts: "DivergenceConflicts | None" = None  # AD-1427 S2a: set_divergence_conflicts()
         self._llm_failure_count: int = 0  # BF-069: consecutive proactive failures
         self._llm_status: str = "operational"  # AD-576: "operational" | "degraded" | "offline"
         self._llm_offline_since: float = 0.0   # AD-576: monotonic timestamp of first failure
@@ -835,6 +837,10 @@ class ProactiveCognitiveLoop:
     def set_belief_shadow(self, recorder: "BeliefShadowRecorder | None") -> None:
         """AD-1426: attach the belief-revision shadow recorder (None detaches). Public setter (LoD)."""
         self._belief_shadow = recorder
+
+    def set_divergence_conflicts(self, holder: "DivergenceConflicts | None") -> None:
+        """AD-1427 S2a: attach the holder of AD-554 divergences in working memory (None detaches). Public setter (LoD)."""
+        self._divergence_conflicts = holder
 
     def set_qualification_config(self, config: Any) -> None:
         """AD-595e: Set qualification enforcement config."""
@@ -3607,6 +3613,12 @@ class ProactiveCognitiveLoop:
                             # raises no Exception. No recorder (belief_revision.enabled off) leaves this branch as before.
                             if self._belief_shadow is not None:
                                 await self._belief_shadow.record_divergence(
+                                    conv_result, anchor_path=_notebook_path, anchor_holder=callsign,
+                                )
+                            # AD-1427 S2a (#2075): hold the conflict in both agents' working memory before the alert
+                            # below is checked. It catches Exception; None (the flag off) leaves this branch as before.
+                            if self._divergence_conflicts is not None:
+                                self._divergence_conflicts.hold_from_divergence(
                                     conv_result, anchor_path=_notebook_path, anchor_holder=callsign,
                                 )
                             # 1. Emit typed event
