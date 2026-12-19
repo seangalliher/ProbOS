@@ -23,12 +23,18 @@ type MeetingHooks = {
   onUtteranceStart: (reply: GroupReply) => void;
 };
 
-/** The speech-to-text hub. `undefined` is the legacy capture's scope (the open mic); a symbol is a press capture's. */
+/** The speech-to-text hub. `undefined` is the legacy capture's scope (the open mic); a symbol is a press capture's.
+ *  `worker.resident` is false after `failWorker()` until a capture is armed: that arm starts a worker and publishes `loading`. */
 const stt = vi.hoisted(() => {
+  const model = 'Xenova/whisper-small.en';
   const captures = new Map<CaptureScope, string[]>();
   const arms: CaptureScope[] = [];
   const registrations = new Set<{ scope: CaptureScope; listener: (text: string) => void }>();
   const counts = { legacyDisarms: 0 };
+  const worker: { resident: boolean; publish: (status: TransformersSttStatus) => void } = {
+    resident: true,
+    publish: () => undefined,
+  };
   const disarm = (): void => {
     if (captures.delete(undefined)) counts.legacyDisarms += 1;
   };
@@ -36,10 +42,15 @@ const stt = vi.hoisted(() => {
     captures,
     arms,
     counts,
+    worker,
     arm(scope?: symbol): () => void {
       if (!captures.has(scope)) {
         captures.set(scope, []);
         arms.push(scope);
+        if (!worker.resident) {
+          worker.resident = true;
+          worker.publish({ state: 'loading', model, fraction: null });
+        }
       }
       const jobs = captures.get(scope);
       return scope === undefined ? disarm : () => { if (captures.get(scope) === jobs) captures.delete(scope); };
@@ -62,11 +73,17 @@ const stt = vi.hoisted(() => {
         }
       }
     },
+    failWorker(): void {
+      worker.resident = false;
+      worker.publish({ state: 'error', model, failure: 'inference-failed' });
+      captures.clear();
+    },
     reset(): void {
       captures.clear();
       arms.length = 0;
       registrations.clear();
       counts.legacyDisarms = 0;
+      worker.resident = true;
     },
   };
 });
@@ -99,6 +116,9 @@ const speech = vi.hoisted(() => {
         playing.delete(agentId);
         emit({ type: 'end', agent_id: agentId, utterance_id: utteranceId, final: true });
       }
+    },
+    isPlaying(): boolean {
+      return playing.size > 0;
     },
     reset(): void {
       listeners.clear();
@@ -179,7 +199,19 @@ import {
   getConversationState,
   _resetConversationControllerForTests,
 } from '../../../audio/conversationController';
-import { acquire, PRIORITY_PRESS_TO_TALK, _resetForTests as resetMicArbiter } from '../../../audio/speechRecognitionArbiter';
+import {
+  acquire,
+  release,
+  PRIORITY_PRESS_TO_TALK,
+  _resetForTests as resetMicArbiter,
+  type Lease,
+} from '../../../audio/speechRecognitionArbiter';
+import {
+  getTransformersSttStatus,
+  setTransformersSttStatus,
+  _resetTransformersSttStatus,
+  type TransformersSttStatus,
+} from '../../../audio/transformersSttStatus';
 
 const AGENT_ID = 'audio-host';
 const PEER_ID = 'audio-peer';
@@ -407,6 +439,7 @@ const legacyArms = (): number => stt.arms.filter((scope) => scope === undefined)
 const scopedArms = (): number => stt.arms.filter((scope) => scope !== undefined).length;
 const legacyDisarms = (): number => stt.counts.legacyDisarms;
 const legacyArmed = (): boolean => stt.captures.has(undefined);
+const scopedArmed = (): boolean => [...stt.captures.keys()].some((scope) => typeof scope === 'symbol');
 const legacyJobs = (): number => stt.captures.get(undefined)?.length ?? 0;
 const muted = (): boolean => screen.queryByTestId('mic-indicator-ring-muted') !== null;
 const cue = (): HTMLElement | null => screen.queryByTestId('bf1025-open-mic-released');
@@ -418,6 +451,8 @@ beforeEach(() => {
   mocks.startCameraStream.mockResolvedValue(undefined);
   mocks.stopCameraStream.mockResolvedValue(undefined);
   stt.reset();
+  stt.worker.publish = setTransformersSttStatus;
+  _resetTransformersSttStatus();
   speech.reset();
   meeting.speaking = null;
   groupReplies = [];
@@ -441,6 +476,7 @@ afterEach(() => {
   cleanup();
   _resetConversationControllerForTests();
   resetMicArbiter();
+  _resetTransformersSttStatus();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -583,8 +619,8 @@ describe('BF-1025 S2a a mic press while speech plays', () => {
     },
   );
 
-  // P7 (section 4): the pre-emption queues the old arm's 'inactive' as a microtask; the view gets it after it ended the arm and E6's reset.
-  // A synchronous dispose cannot show the cue, so only this order tests the ending guard. afterEach's resetMicArbiter() releases the test's lease.
+  // P7 (section 4): a pre-emption's 'inactive' reaches the old arm a microtask late, after the view ended it and the press-to-talk run cleared the cue.
+  // afterEach's resetMicArbiter() releases the test's lease.
   it.each([['ordinary chat', false], ['call', true]] as Array<[string, boolean]>)(
     'P7 switching to press-to-talk shows no released cue [%s]',
     async (_kind, call) => {
@@ -655,5 +691,188 @@ describe('BF-1025 S2a a mic press while speech plays', () => {
 
     await advance(1);
     expect(scopedArms()).toBe(1);
+  });
+
+  // P10 (section 4): a speech-worker failure cancelled the open mic's capture; the controller's state is unchanged and no worker is loaded.
+  it.each([['ordinary chat', false], ['call', true]] as Array<[string, boolean]>)(
+    'P10 a press after a speech-worker failure restarts the open mic: no second capture, one chat POST [%s]',
+    async (_kind, call) => {
+      await mountDm(true, call);
+      expect(getConversationState()).toBe('listening');
+      expect(legacyArms()).toBe(1);
+
+      act(() => { stt.failWorker(); });
+      await act(async () => { await flush(); });
+      expect({
+        state: getConversationState(),
+        armed: legacyArmed(),
+        arms: legacyArms(),
+        status: getTransformersSttStatus().state,
+      }).toEqual({ state: 'listening', armed: false, arms: 1, status: 'error' });
+
+      pressMic();
+      await act(async () => { await flush(); });
+      expect({
+        arms: legacyArms(),
+        armed: legacyArmed(),
+        scopedArms: scopedArms(),
+        status: getTransformersSttStatus().state,
+      }).toEqual({ arms: 2, armed: true, scopedArms: 0, status: 'loading' });
+
+      await act(async () => { await flush(); });
+      expect(legacyArms()).toBe(2);
+
+      await captainSays('After the failure.');
+      await advance(1000);
+      expect(chatPosts().map((body) => body.message)).toEqual(['After the failure.']);
+    },
+  );
+
+  // P11 (section 4): press-to-talk with a press capture listening when the Captain picks Conversation.
+  it.each([['ordinary chat', false], ['call', true]] as Array<[string, boolean]>)(
+    'P11 picking Conversation while a press capture listens ends it: one utterance, one chat POST [%s]',
+    async (_kind, call) => {
+      await mountDm(false, call);
+      expect(getConversationState()).toBe('inactive');
+      expect(legacyArmed()).toBe(false);
+
+      pressMic();
+      await advance(1);
+      expect({ scopedArms: scopedArms(), scopedArmed: scopedArmed() }).toEqual({ scopedArms: 1, scopedArmed: true });
+
+      fireEvent.contextMenu(micButton());
+      fireEvent.click(screen.getByTestId('profile-chat-mic-mode-conversation'));
+      await act(async () => { await flush(); });
+      expect({
+        state: getConversationState(),
+        legacyArmed: legacyArmed(),
+        scopedArmed: scopedArmed(),
+      }).toEqual({ state: 'listening', legacyArmed: true, scopedArmed: false });
+
+      await captainSays('One utterance.');
+      await advance(1000);
+      expect(chatPosts().map((body) => body.message)).toEqual(['One utterance.']);
+    },
+  );
+
+  // P12 (section 4): press-to-talk between two sentences; a reply starts 100 ms after the press, while it waits for the stop to settle.
+  it('P12 speech that starts while a press waits for the stop is stopped too, and the capture starts after it', async () => {
+    await mountDm(false, false);
+    expect(getConversationState()).toBe('inactive');
+    agentSpeaks(AGENT_ID);
+    sentenceEnds(AGENT_ID);
+    expect(muted()).toBe(true);
+    expect(speech.isPlaying()).toBe(false);
+
+    pressMic();
+    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
+
+    await advance(100);
+    agentSpeaks(AGENT_ID);
+    expect(speech.isPlaying()).toBe(true);
+
+    await act(async () => { await flush(); });
+    expect({
+      stops: mocks.stopSpeaking.mock.calls.length,
+      playing: speech.isPlaying(),
+      scopedArms: scopedArms(),
+    }).toEqual({ stops: 2, playing: false, scopedArms: 0 });
+
+    await advance(1);
+    expect(scopedArms()).toBe(1);
+
+    await captainSays('One utterance.');
+    await advance(1000);
+    expect(chatPosts().map((body) => body.message)).toEqual(['One utterance.']);
+  });
+
+  // P13 (section 4): the controller released the open mic after a turn (release time 1000 ms), and a press-to-talk lease is held elsewhere.
+  it.each([['ordinary chat', false], ['call', true]] as Array<[string, boolean]>)(
+    'P13 a press while another holder has the microphone keeps the cue, and the press after its release arms the open mic [%s]',
+    async (_kind, call) => {
+      useSettingsStore.setState({
+        snapshot: { config: { cognitive: { conversation_silence_timeout_ms: 1000 } } } as unknown as ConfigSnapshot,
+      });
+      await mountDm(true, call);
+      expect(getConversationState()).toBe('listening');
+      expect(legacyArms()).toBe(1);
+
+      await captainSays('One turn.');
+      await advanceUntilInactive();
+      expect(getConversationState()).toBe('inactive');
+      expect(cue()?.textContent).toBe(CUE_TEXT);
+      const lease = acquire({ holder: 'press_to_talk', priority: PRIORITY_PRESS_TO_TALK });
+      expect(lease).not.toBeNull();
+
+      pressMic();
+      await act(async () => { await flush(); });
+      expect({
+        state: getConversationState(),
+        cue: cue()?.textContent ?? null,
+        arms: legacyArms(),
+        scopedArms: scopedArms(),
+      }).toEqual({ state: 'inactive', cue: CUE_TEXT, arms: 1, scopedArms: 0 });
+
+      release(lease as Lease);
+      await act(async () => { await flush(); });
+      expect({ state: getConversationState(), cue: cue()?.textContent ?? null }).toEqual({ state: 'inactive', cue: CUE_TEXT });
+
+      pressMic();
+      await act(async () => { await flush(); });
+      expect({
+        state: getConversationState(),
+        cue: cue()?.textContent ?? null,
+        arms: legacyArms(),
+        scopedArms: scopedArms(),
+      }).toEqual({ state: 'listening', cue: null, arms: 2, scopedArms: 0 });
+    },
+  );
+
+  // P14 (section 4): an ordinary chat whose open mic the controller released after a turn (release time 1000 ms); the Captain picks press-to-talk.
+  it('P14 picking press-to-talk after a release clears the cue, and a press opens a press capture', async () => {
+    useSettingsStore.setState({
+      snapshot: { config: { cognitive: { conversation_silence_timeout_ms: 1000 } } } as unknown as ConfigSnapshot,
+    });
+    await mountDm(true, false);
+    expect(getConversationState()).toBe('listening');
+    expect(legacyArms()).toBe(1);
+
+    await captainSays('One turn.');
+    await advanceUntilInactive();
+    expect(getConversationState()).toBe('inactive');
+    expect(cue()?.textContent).toBe(CUE_TEXT);
+    expect(scopedArms()).toBe(0);
+
+    fireEvent.contextMenu(micButton());
+    fireEvent.click(screen.getByTestId('profile-chat-mic-mode-ptt'));
+    await act(async () => { await flush(); });
+    expect(cue()).toBeNull();
+
+    pressMic();
+    await advance(1);
+    expect({
+      scopedArms: scopedArms(),
+      arms: legacyArms(),
+      state: getConversationState(),
+    }).toEqual({ scopedArms: 1, arms: 1, state: 'inactive' });
+  });
+
+  // P15 (section 4): a 1:1 call whose open mic the controller released after a turn (release time 1000 ms); call audio goes off.
+  it('P15 turning call audio off after a release clears the cue', async () => {
+    useSettingsStore.setState({
+      snapshot: { config: { cognitive: { conversation_silence_timeout_ms: 1000 } } } as unknown as ConfigSnapshot,
+    });
+    await mountDm(true, true);
+    expect(getConversationState()).toBe('listening');
+    expect(legacyArms()).toBe(1);
+
+    await captainSays('One turn.');
+    await advanceUntilInactive();
+    expect(getConversationState()).toBe('inactive');
+    expect(cue()?.textContent).toBe(CUE_TEXT);
+
+    act(() => { useStore.getState().setCallAudioEnabled(false); });
+    await act(async () => { await flush(); });
+    expect(cue()).toBeNull();
   });
 });

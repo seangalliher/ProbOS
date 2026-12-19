@@ -74,11 +74,14 @@ export type ConversationState =
 
 /** BF-1025 S2a (#1959): an arm's handle to the open mic's capture (``ArmOptions.onCapture``). */
 export interface OpenMicCapture {
-  /** True while this arm owns the controller and its capture is listening (the mic lease was granted). */
+  /** True while this arm owns the controller and its capture listens: the mic lease was granted, the capture is
+   *  tapped, and no speech-worker failure has cancelled it since (BF-1029 S3's ``_sttCaptureLost``). */
   live(): boolean;
   /** Drops what the capture has heard (an utterance in progress and every utterance not yet transcribed) and
-   *  listens afresh; the arm's transcript and voice-activity subscriptions stay. False when ``live()`` is false
-   *  or the capture could not start again. */
+   *  listens afresh; the arm's transcript and voice-activity subscriptions stay. After a speech-worker failure it
+   *  is the explicit arm that starts a new worker (BF-1011). False when this arm does not own the controller, when
+   *  an earlier restart failed, or when the capture could not start again; after a failed restart the arm captures
+   *  nothing until it ends. */
   restart(): boolean;
 }
 
@@ -326,7 +329,7 @@ export function armConversationMode(opts: ArmOptions): () => void {
   };
   try {
     opts.onCapture?.({
-      live: () => _owns(owner) && _whisperUnsubArmed !== null,
+      live: () => _owns(owner) && _whisperUnsubArmed !== null && !_sttCaptureLost,
       restart: () => _restartCapture(owner),
     });
   } catch {
@@ -444,7 +447,9 @@ function _retapAfterFailure(owner: ControllerOwner): void {
 }
 
 /** BF-1025 S2a (#1959): ``OpenMicCapture.restart``. Cancelling the speech-to-text module's legacy capture settles
- *  its jobs (``transformersStt.ts`` ``_cancelCapture``), so no transcript of audio heard before the restart arrives. */
+ *  its jobs (``transformersStt.ts`` ``_cancelCapture``), so no transcript of audio heard before the restart arrives.
+ *  After a speech-worker failure the capture is already cancelled and no worker is resident, so the arm below starts
+ *  one, and the ``loading`` or ``resolving`` status it publishes clears ``_sttCaptureLost`` (``_onSttStatus``). */
 function _restartCapture(owner: ControllerOwner): boolean {
   if (!_owns(owner) || _whisperUnsubArmed === null) return false;
   disarmWhisperStt();
@@ -452,7 +457,10 @@ function _restartCapture(owner: ControllerOwner): boolean {
   try {
     _whisperUnsubArmed = armWhisperStt();
   } catch {
-    // Tier-2: ``live()`` now reads false, so mic presses open a capture of their own until the arm ends.
+    // Tier-2: ``live()`` now reads false, so mic presses open a capture of their own until the arm ends. The arm also
+    // stops watching the speech model's status, so slice 3's retap cannot tap the legacy capture beside one of them.
+    _sttStatusUnsub?.(); // BF-1025 S2a: no retap after a failed restart
+    _sttStatusUnsub = null;
     console.warn('Open mic capture could not restart; mic presses open a capture of their own until the arm ends.');
     return false;
   }

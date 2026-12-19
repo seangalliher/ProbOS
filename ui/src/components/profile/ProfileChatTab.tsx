@@ -357,7 +357,7 @@ const PTT_TTS_WATCHDOG_MS = 45000;
 // it opens the gate, as every gap did before M7.
 const PTT_SENTENCE_GAP_MS = 5000;
 
-// BF-1025 S2a (#1959): a press that stopped speech presses again at the first 'end' after the stop, or this long
+// BF-1025 S2a (#1959): a press that stopped speech presses again once an 'end' comes after the stop, or this long
 // after the press when none comes (a stop between two sentences fires none).
 const PRESS_STOP_SETTLE_MS = 500;
 
@@ -554,6 +554,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     localCaptureReleaseRef.current = null;
     release?.();
   }, [cancelBrowserListening]);
+  // BF-1025 S2a: ends this view's press capture, a press waiting for speech to end, and their visuals (section 2).
+  const endPressCapture = useCallback((): void => {
+    cancelCapture();
+    setListening(false);
+    setProcessing(false);
+  }, [cancelCapture]);
   useEffect(() => {
     setListening(false);
     setProcessing(false);
@@ -1708,6 +1714,11 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     pressWaitRef.current = cancel;
     timer = setTimeout(press, PRESS_STOP_SETTLE_MS);
     unsubscribe = onSpeechEvent((event) => {
+      if (event.type === 'start') {
+        // Speech that starts while the press waits is stopped too, once this event has reached every listener.
+        queueMicrotask(() => { if (pressWaitRef.current === cancel) stopSpeaking(); });
+        return;
+      }
       if (event.type !== 'end') return;
       clearTimeout(timer);
       timer = setTimeout(press, 0); // in its own task, after the event that ended the speech
@@ -2354,8 +2365,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     const mode = loadMicMode(agentId);
     const armAgentId = agentId;
     const silenceTimeoutMs = conversationSilenceTimeoutMs(); // BF-1025 S1: the Captain's release time
-    setOpenMicReleased(false); // BF-1025 S2a: each run of this effect starts with no release to tell
     if (mode !== 'conversation') {
+      setOpenMicReleased(false); // BF-1025 S2a: no open mic in press-to-talk, so no cue (section 2)
       disarmConversationMode();
       return;
     }
@@ -2366,16 +2377,19 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     // decoupling from the global Ship's-Computer flag).
     if (meetingActive) {
       if (!callAudioEnabled) {
+        setOpenMicReleased(false); // BF-1025 S2a: no open mic with call audio off, so no cue (section 2)
         disarmConversationMode();
         return;
       }
       // BF-1027 (#1961): only the tab that plays the call keeps an open mic, so two tabs never both send the
       // Captain's speech. Taking the call moves the mic with the audio.
       if (callPlaysElsewhere) {
+        setOpenMicReleased(false); // BF-1025 S2a: no open mic while the call plays in another tab, so no cue (section 2)
         disarmConversationMode();
         return;
       }
       console.info(`AD-985: meeting open-mic armed for thread of agent ${agentId}`);
+      endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (call)
       let ending = false; // BF-1025 S2a: set when this view ends the arm
       const disposeConversation = armConversationMode({
         agentId: armAgentId,
@@ -2411,6 +2425,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           console.info(`AD-985: meeting conversation state: ${state}`);
           if (state === 'inactive') setHeldUtterance(null); // BF-1088: the arm's held text ends with it
           if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the call's open mic was released
+          if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the call's open mic listens again
         },
       });
       return () => {
@@ -2448,6 +2463,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     };
     let replyTurn = 0;
     let ending = false; // BF-1025 S2a: set when this view ends the arm
+    endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (chat)
     const armOpts: ArmOptions = {
       agentId: armAgentId,
       silenceTimeoutMs,
@@ -2606,6 +2622,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         // Nothing re-arms these options, so retiring is enough.
         if (state === 'inactive') retirePendingReplies();
         if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the chat's open mic was released
+        if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the chat's open mic listens again
       },
     };
     console.info(`AD-760: mic mode ${mode} armed for agent ${armAgentId}`);
@@ -2620,7 +2637,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       retirePendingReplies();
       disposeConversation();
     };
-  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner, openMicEpoch]);
+  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner, openMicEpoch, endPressCapture]);
 
   // AD-973: the single mic is the composer mic next to Send (the MicIndicator
   // button below). It already captures one VAD-bounded utterance via the
@@ -3214,8 +3231,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                   setOpenMicEpoch((epoch) => epoch + 1);
                   return;
                 }
+                // A live open mic needs nothing unless the press stopped speech; one whose capture a speech-worker
+                // failure cancelled restarts, and that restart is the explicit arm that retries the model.
                 const openMic = openMicRef.current;
-                if (openMic !== null && openMic.live() && (!afterStop || openMic.restart())) return;
+                if (openMic !== null && ((openMic.live() && !afterStop) || openMic.restart())) return;
                 cancelCapture();
                 const generation = captureGeneration.current;
                 const destination = { agentId, threadId: activeThreadId };
