@@ -1212,6 +1212,23 @@ def _start_voice_prewarm(*, runtime: Any, config: "SystemConfig", delay_seconds:
     logger.info("AD-738g S2: kokoro prewarm scheduled in %.0f s", delay)
 
 
+def _apply_held_conflicts_switch(*, runtime: Any, config: "SystemConfig") -> int:
+    """AD-1427 S2a (#2075): set each registered agent's held-conflict switch from ``belief_revision.open_conflicts_enabled``.
+
+    Called after the AD-573 restore, which replaces each restored agent's working memory with one that ``from_dict``
+    builds with the switch false (``wire_agent`` had set it on the memory replaced). Returns the number of working
+    memories it set (``apply_held_conflicts_switch``). Log-and-degrade: an ``Exception`` is logged as a warning and
+    the call returns 0; memories set before it keep their value.
+    """
+    from probos.cognitive.divergence_conflicts import apply_held_conflicts_switch
+
+    try:
+        return sum(1 for agent in runtime.registry.all() if apply_held_conflicts_switch(agent, config))
+    except Exception:
+        logger.warning("AD-1427: the held-conflict switch was not set after the stasis restore", exc_info=True)
+        return 0
+
+
 async def _start_working_memory_cognition(*, runtime: Any, config: "SystemConfig") -> None:
     """AD-1270 (#1324): attach AD-668/AD-670 to crew working memory and start their cycle.
 
@@ -4773,6 +4790,13 @@ async def finalize_startup(
         # AD-1426: the belief-revision shadow recorder; None while belief_revision.enabled is off. Read with a
         # default because finalize_startup also runs against test runtimes that are not ProbOSRuntime (as at :4702).
         proactive_loop.set_belief_shadow(getattr(runtime, "belief_shadow", None))
+        # AD-1427 S2a (#2075): the holder of AD-554 divergences in working memory, attached before the loop starts;
+        # None while belief_revision.open_conflicts_enabled is off.
+        from probos.cognitive.divergence_conflicts import build_divergence_conflicts
+
+        proactive_loop.set_divergence_conflicts(
+            build_divergence_conflicts(config.belief_revision, registry=runtime.registry)
+        )
         await proactive_loop.start()
         logger.info("proactive-cognitive-loop started (interval=%ss)", config.proactive_cognitive.interval_seconds)
 
@@ -6843,6 +6867,9 @@ async def finalize_startup(
                 logger.info("AD-573: Restored working memory for %d agents", restored)
         except Exception:
             logger.debug("AD-573: Working memory restore failed", exc_info=True)
+
+    # AD-1427 S2a (#2075): after the AD-573 restore above, which replaces each restored agent's working memory.
+    _apply_held_conflicts_switch(runtime=runtime, config=config)
 
     # AD-1270 (#1324): AD-668/AD-670 for crew working memory, default off. After the
     # AD-573 restore above, which replaces each restored agent's working memory.

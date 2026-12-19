@@ -209,6 +209,12 @@ class AgentOnboardingService:
         if callsign:
             agent.callsign = callsign
 
+        # AD-1427 S2a (#2075): the held-conflict switch from belief_revision.open_conflicts_enabled (an agent whose
+        # working_memory is not an AgentWorkingMemory is left as it is; apply_held_conflicts_switch's docstring).
+        from probos.cognitive.divergence_conflicts import apply_held_conflicts_switch
+
+        apply_held_conflicts_switch(agent, self._config)
+
         # Register capabilities
         if hasattr(agent, "capabilities") and agent.capabilities:
             self._capability_registry.register(agent.id, agent.capabilities)

@@ -7,6 +7,8 @@ it references no other config model and no module-level helper in
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
@@ -441,6 +443,37 @@ class BeliefRevisionConfig(BaseModel):
         default=90,
         ge=1,
         description="AD-1426: days a shadow record is kept; each write deletes the records older than this.",
+    )
+    open_conflicts_enabled: bool = Field(
+        default=False,
+        description=(
+            "AD-1427 S2a (#2075): when an AD-554 notebook divergence is detected, hold it as a belief conflict in "
+            "the working memory of the agents of each divergent pair, with both entries' Ship's Records paths as "
+            "the sources, and show each agent its held conflicts in its working-memory context. Off (the default) "
+            "holds no new conflict and shows none; conflicts already stored are kept. The conditions are in the "
+            "module docstring of probos/cognitive/divergence_conflicts.py. Armed, the crew tool belief_conflicts "
+            "(AD-1427 S2b1) is also registered for the six crew departments: a crew member settles a conflict held "
+            "in its own working memory, under retraction_rule."
+        ),
+    )
+    retraction_rule: Literal["off", "shadow", "enforce"] = Field(
+        default="off",
+        description=(
+            "AD-1427 S2b1 (#2075): the rule for settling a held belief conflict through the crew tool "
+            "belief_conflicts. off (the default): the tool settles nothing. shadow: a settlement applies, and its "
+            "row in the event log records whether its sources would have counted. enforce: adopting the other claim "
+            "with no counted source is refused and the conflict stays held. The conditions are in the module "
+            "docstring of probos/cognitive/retraction_rule.py."
+        ),
+    )
+    captain_counts_as_source: bool = Field(
+        default=False,
+        description=(
+            "AD-1427 S2b1 (#2075): whether the agent's own Captain-labelled episode of a direct message or a "
+            "correction (the runtime's label; the sender is not authenticated) counts as a source under "
+            "retraction_rule. False (the default): it does not count, as no other message does. The Captain decides "
+            "it; the conditions are in probos/cognitive/retraction_rule.py."
+        ),
     )
 
 

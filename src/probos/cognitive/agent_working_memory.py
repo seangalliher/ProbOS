@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
+from probos.cognitive.open_conflicts import HeldConflicts
 from probos.cognitive.salience_filter import BackgroundStream, SalienceFilter
 from probos.substrate.vessel_clock import active_age
 
@@ -315,9 +316,13 @@ class AgentWorkingMemory:
         max_conclusions: int = 20,
         pinned_config: PinnedKnowledgeConfig | None = None,
         clock: VesselClock | None = None,
+        show_held_conflicts: bool = False,
     ) -> None:
         self._token_budget = token_budget
         self._clock = clock  # AD-1375: the runtime's vessel clock; None reads wall time
+        # AD-1427 S1 (#2075): held belief conflicts; render_context shows them while show_held_conflicts is true
+        self._held_conflicts = HeldConflicts()
+        self.show_held_conflicts = show_held_conflicts
         self._salience_filter = salience_filter
         self._agent_context = dict(agent_context) if agent_context else {}
         self._background_stream = BackgroundStream() if salience_filter is not None else None
@@ -372,6 +377,11 @@ class AgentWorkingMemory:
     def buffer_names(self) -> list[str]:
         """AD-667: List available buffer names."""
         return list(self._named_buffers.keys())
+
+    @property
+    def held_conflicts(self) -> HeldConflicts:
+        """AD-1427 S1 (#2075): this agent's held belief conflicts; open_conflicts.py states the conditions."""
+        return self._held_conflicts
 
     def iter_salience_entries(self) -> list[WorkingMemoryEntry]:
         """AD-1030: flat read-only snapshot of the :class:`WorkingMemoryEntry`
@@ -777,6 +787,14 @@ class AgentWorkingMemory:
         for eng in self._active_engagements.values():
             sections.append((1, eng.render()))
 
+        # AD-1427 S1 (#2075): held belief conflicts, while show_held_conflicts is true (false by default)
+        if self.show_held_conflicts:
+            conflict_text = self._held_conflicts.render(
+                clock=self._clock, now=time.time(), format_age=self._format_age,
+            )
+            if conflict_text:
+                sections.append((1, conflict_text))
+
         # Priority 2: Recent actions — what I just did
         if self._recent_actions:
             action_lines = ["Recent actions:"]
@@ -926,8 +944,12 @@ class AgentWorkingMemory:
     # ── Serialization (freeze/restore across stasis) ──────────────
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize working memory state for persistence."""
-        return {
+        """Serialize working memory state for persistence.
+
+        AD-1427 S1 (#2075): the key ``held_conflicts`` is added when the store has an entry, held
+        or settled, whatever ``show_held_conflicts`` is; with none the dict has the base's keys.
+        """
+        state: dict[str, Any] = {
             "recent_actions": [
                 {"content": e.content, "category": e.category,
                  "source_pathway": e.source_pathway, "timestamp": e.timestamp,
@@ -996,6 +1018,9 @@ class AgentWorkingMemory:
                 for name, buffer in self._named_buffers.items()
             },
         }
+        if len(self._held_conflicts):
+            state["held_conflicts"] = self._held_conflicts.to_records()
+        return state
 
     @classmethod
     def from_dict(
@@ -1083,6 +1108,13 @@ class AgentWorkingMemory:
                         metadata=raw.get("metadata", {}),
                         knowledge_source=raw.get("knowledge_source", "unknown"),
                     ))
+
+        # AD-1427 S1 (#2075): a held conflict is kept at any age; a settled one ages out like an entry
+        wm._held_conflicts = HeldConflicts.from_records(
+            data.get("held_conflicts", []),
+            settled_max_age_seconds=stale_threshold_seconds,
+            age=_age,
+        )
 
         # Add stasis awareness marker
         wm._recent_events.append(WorkingMemoryEntry(
