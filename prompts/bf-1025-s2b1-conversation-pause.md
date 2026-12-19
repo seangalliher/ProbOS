@@ -1247,12 +1247,12 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
 | C14 | chat | `    if (micMenuOpen) setPausePickMs(getConversationPauseMs());` | (empty) | W1 |
 | C15 | chat | `                          setConversationPauseMs(ms);` | (empty) | W2[ordinary chat] |
 | C16 | chat | `                        aria-checked={pausePickMs === ms}` | `                        aria-checked={ms === 1500}` | W1 |
+| C17 | chat | `                          setMicMenuOpen(false);` | (empty) | W2[ordinary chat] |
 
-- Totals: 29 rows (4 va, 5 ctl, 4 tun, 16 chat).
+- Totals: 30 rows (4 va, 5 ctl, 4 tun, 17 chat).
 - **Lines with no row:**
-  - The two cleanup `notePause(false)` lines (E6, E9). In every case here, the dispose's `'inactive'` reaches C11 and C12 first; the lines are kept for BF-918's R21.
-  - The Tier-2 catches in `_tellPause` and `_askedPauseMs`: V2 and K7 cover their behaviour.
-  - The menu close on a pick.
+  - The two cleanup `notePause(false)` lines (E6, E9): removing either in turn fails no case of File T4 (the supplementary probes X1 and X2 of the Build notes). They are kept for BF-918's R21, a merged `'inactive'` notice that never reaches the arm.
+  - The Tier-2 catches in `_tellPause` and `_askedPauseMs`: removing the first fails V2 and removing the second fails K7 (the supplementary probes X3 and X4 of the Build notes).
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only)
 
@@ -1364,10 +1364,10 @@ Neither run includes a file on the lane's cap-culprit list. No `tsc` until after
 
 **Pre-push scan:** the scan of `prompts/bf-1025-s2a-press-stops-speech.md` §12, over the commits, the title and the body, prints nothing.
 
-**The live check (the Captain's actions).** Prerequisites: the speech model is loaded (the mic's tooltip shows it ready); Ezri's 1:1 chat is open, not a call.
+**The live check (the Captain's actions).** Prerequisites: the speech model is loaded (the mic's tooltip shows it ready); Ezri's 1:1 chat is open, not a call; the browser's audio loop is running, which needs `perception.vad_engagement_enabled` to be true in the ship's configuration (the checked-in `config/system.yaml` sets it true under `perception:`, and `ui/src/App.tsx:114-124` starts the loop only then), because the tap's pause events and the pause he picks both live in that loop.
 1. In `D:\ProbOS`, run `cd ui; npm run build`, then hard-refresh the HXI.
 2. Right-click the mic (or press Shift+F10 on it) and pick **Conversation mode**. Open the menu again: under **Pause before sending**, **1.5 s** is checked.
-3. Say a sentence, stop for about a second, then finish it. "Still listening..." appears during the stop, goes when he speaks again, and one message is sent about 1.5 s after he finishes.
+3. Say a sentence, stop for about 1.2 seconds, then finish it. "Still listening..." appears during the stop (it shows once the stop has run 0.7 s), goes when he speaks again, and one message is sent about 1.5 s after he finishes.
 4. Pick **3 s**. Say a sentence with a 2-second thinking pause in the middle: one message is sent, about 3 s after he finishes, and "Open mic off" does not appear.
 5. With TTS on for Ezri, pause while she is replying aloud: "Still listening..." does not show while she speaks.
 6. Pick **Press to talk**, press the mic and speak with a 1-second pause: the capture ends at the pause, as before, and "Still listening..." does not show. His pause choice stays in this browser only.
