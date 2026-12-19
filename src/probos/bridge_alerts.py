@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -55,6 +56,20 @@ def _score_text(value: Any) -> str:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return f"{value:.2f}"
     return "?"
+
+
+def divergence_dedup_key(divergence_data: Mapping[str, Any]) -> str:
+    """AD-1427 S2a (#2075): the dedup key ``check_divergence`` gives an AD-554 divergence (BF-124, BF-1017 D2).
+
+    ``divergence:<agents>:<topic>``: the distinct agents, sorted and joined by ":", when the scan's agent list has
+    two or more items, else "unknown"; the topic as given, or "unknown" when the scan has no topic key. The
+    working-memory holder reports under it, and passes it to each hold when it has at most S1's
+    ``MAX_DIVERGENCE_KEY_CHARS`` characters (``cognitive/divergence_conflicts.py``).
+    """
+    topic = divergence_data.get("divergence_topic", "unknown")
+    agents = divergence_data.get("divergence_agents", [])
+    _agents = ":".join(sorted(set(agents))) if len(agents) >= 2 else "unknown"
+    return f"divergence:{_agents}:{topic}"
 
 
 @dataclass
@@ -888,8 +903,8 @@ class BridgeAlertService:
         # BF-124: Agent-pair-aware dedup — same pair + same topic suppressed,
         # but new topics for the same pair or new pairs on same topic still fire
         # BF-1017 (#1909, D2): the key names every agent of the detection. For two agents it is BF-124's key.
-        _agents = ":".join(sorted(set(agents))) if len(agents) >= 2 else "unknown"
-        key = f"divergence:{_agents}:{topic}"
+        # AD-1427 S2a (#2075): divergence_dedup_key holds the formula; the working-memory holder calls it too.
+        key = divergence_dedup_key(divergence_data)
 
         if not self._should_emit(key):
             return alerts
