@@ -327,7 +327,7 @@ REPLACE
     armTransformersStt(Symbol()); // an explicit scoped arm (for example a press-to-talk capture) starts a new worker
 ```
 
-The unchanged lines of File B were checked: X1's assertions and its title (`:92`, true of a press-to-talk press). F1 also corrects the header's inventory, which said the file doubles only the worker, the PCM tap and speech output: its `beforeEach` also substitutes the model-health source (`_setTransformersHealthSource`, `:80`) and the file passes the controller its own `submitTranscript` and `canListen` (`:93-94`; all line numbers of this paragraph are the base file's); the same inventory is part (a) of F246 (#2034 comment 7852763734).
+The unchanged lines of File B were checked: X1's assertions and its title (`:92`, true of a press-to-talk press). F1 also corrects the header's inventory, which said the file doubles only the worker, the PCM tap and speech output: its `beforeEach` also substitutes the model-health source (`_setTransformersHealthSource`, `:80`) and the file passes the controller its own `submitTranscript` and `canListen` (`:93-94`; all line numbers of this paragraph are the base file's); the same inventory is part (b) of F246 (#2034 comment 7852763734; its part (a), the import comment in `conversationController.ts`, is not changed here).
 
 ## 4. Tests (counts stated here and in section 6 only)
 
@@ -401,7 +401,7 @@ Totals: 3 rows.
 
 ## 9. Follow-ups and inheritance
 
-- **F249 (to be filed on #2034 by the orchestrator):** the main chat's offline STT takes no mic lease (compare `wakeWord.ts:367`), so while a profile conversation is armed, each utterance is also submitted to the main chat, and the reverse. This is older than slice 2a and unchanged here.
+- **F249 (filed on #2034, comment 7872271647):** the main chat's offline STT takes no mic lease (compare `wakeWord.ts:367`), so while a profile conversation is armed, each utterance is also submitted to the main chat, and the reverse. This is older than slice 2a and unchanged here.
 - **Slice 2b** builds on the unchanged `OpenMicCapture`.
 - **Considered, deferred:**
   - moving the controller onto its own scope;
@@ -435,7 +435,7 @@ Totals: 3 rows.
    - Change (section 2; rebuild `ui/dist`, no restart);
    - Tests: "section 4's counts; the mutation campaign of record";
    - What the Captain sees (section 12);
-   - "F247 and F248 of #2034 repaired; F249 recorded in section 9 and filed on #2034 at the merge, as this lane files each follow-up; #1959 stays open for slices 2b and 2c";
+   - "F247 and F248 of #2034 repaired (with part (b) of F246); F249 filed on #2034 (section 9); #1959 stays open for slices 2b and 2c";
    - Contract path.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry. ASCII:
 
@@ -463,7 +463,7 @@ Totals: 3 rows.
 - **The live check (the Captain's actions):**
   1. Rebuild `ui/dist` and hard-refresh. The browser's audio loop must be running: it starts only when `perception.vad_engagement_enabled` is true (`App.tsx:114-124`; it is true in `config/system.yaml` under `perception:`), and with it off no capture hears anything.
   2. With offline speech-to-text on, turn on wake-word mode in the main chat.
-  3. Open a profile, set the mic to Conversation, and let the open mic listen. Speak to the agent once without pressing: the agent receives it and answers (the open mic hears). The open mic releases after 30 s of quiet (`cognitive.conversation_silence_timeout_ms`, 30000 in `config/system.yaml`) and the view then says "Open mic off": do steps 4 and 5 within that time of the agent's last answer, and if "Open mic off" appears, press the mic to arm the open mic again and speak to the agent once before going on.
+  3. Open a profile, set the mic to Conversation, and let the open mic listen. Speak to the agent once without pressing: the agent receives it and answers (the open mic hears). The open mic releases after the configured quiet time (`cognitive.conversation_silence_timeout_ms`, which the HXI accepts from 1000 to 300000 ms; it is 30000, that is 30 s, in `config/system.yaml`) and the view then says "Open mic off": do steps 4 and 5 within that time of the agent's last answer. If "Open mic off" appears before step 5 is done, begin again at step 2 (wake-word mode on, the open mic armed by a mic press, one spoken test).
   4. Turn wake-word mode off. Speak to the agent again without pressing: the agent receives it and answers.
   5. Press the mic while nothing plays: nothing changes, and the open mic keeps listening (the view does not say "Open mic off").
   6. Turn wake-word mode on again. End the conversation (switch to press-to-talk, or wait for "Open mic off"), then speak a request to the main chat: it is submitted.
@@ -557,7 +557,7 @@ Written at M3 on 2026-12-19 from the tree at `b71f1f86a` (branch `fix/bf-1090-ma
 | `0cb593538297e9ca627da052d618c1be12b05f62` | M1b (Builder `bf1090-m1b`): the case ids `U1` and `U2` in the titles of the two edited cases (blocks T2 and T3 as amended) | `114c78c2b57ffa11b32702922f93fcfbdab6ed1d` | `a773589fb7c471050140a1345cc92c9317d392c6` |
 | `b71f1f86a384fbe4fc889245dde5a6b75f030f2f` | the merge of `origin/main` (f83a0eaf1), after the pull request #2198 of the batch of #1956 and #2192; clean: this branch had not yet touched `PROGRESS.md`, `DECISIONS.md` or the ledger pair, so none of them conflicted and this change's documents are written on top of main's entries | `06d223487fd79ed68d22c0e738dec3e945f34e99` | `7e2f56ac7f51e055a985c141b4d1fc93bbc657f9` |
 
-The table is as of the merge `b71f1f86a`. The commits after it: M3 `f19085b2e` (these notes, `PROGRESS.md`, `DECISIONS.md`, the ledger pair), `ea57b9fae` (the documents' repair of review round 2), M1c `357abc6a6` (the header of File B) and the commit that adds the review-round-2 section to these notes.
+The table is as of the merge `b71f1f86a`. The commits after it: M3 `f19085b2e` (these notes, `PROGRESS.md`, `DECISIONS.md`, the ledger pair), `ea57b9fae` (the documents' repair of review round 2), M1c `357abc6a6` (the header of File B), `7b561cab2` (the review-round-2 section of these notes) and the commit that adds the review-round-3 section and the round-3 repair of the documents.
 
 This change's base is `origin/main` `f83a0eaf1905e4fdd02e941448c0c072e95e04fe`. `git diff --name-status f83a0eaf1 b71f1f86a -- ui`, at `b71f1f86a`:
 
@@ -614,23 +614,33 @@ The first review (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the whole candidate 
 
 ### Review round 2 and its repair
 
-The second review (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the delta of the round-1 repair, the merge of `origin/main` and the documents at `f19085b2e`, a read-only review that ran no test) returned NOT READY with `Size findings: 0` and four findings; each was confirmed by reading and repaired (the documents in `ea57b9fae`, the header of File B in M1c `357abc6a6`, and the commit that wrote this section).
+The second review (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the delta of the round-1 repair, the merge of `origin/main` and the documents at `f19085b2e`, a read-only review that ran no test) returned NOT READY with `Size findings: 0` and four findings, each confirmed by reading; the repair is in `ea57b9fae` (the documents), M1c `357abc6a6` (the header of File B) and the commit that wrote this section, and review round 3 (below) found three findings in that repair.
 
 | Finding | Priority | What it was | Resolution |
 |---|---|---|---|
 | 1 | P2 | The live check's spoken test before the toggle started the open mic's release timer, so steps 4 and 5 could test an open mic that had already been released | Steps 3 to 5 of section 12 say that the open mic releases after 30 s of quiet (`cognitive.conversation_silence_timeout_ms`, 30000 in `config/system.yaml:74`), that steps 4 and 5 are done within that time of the agent's last answer, and what to do when "Open mic off" appears |
 | 2 | P3 | The `PROGRESS.md` heading said "open mic" within its first 120 characters, which `scripts/gen_ad_ledger.py` reads as the status `allocated-open`; the ledger reported a disagreement with the DECISIONS entry | The heading (section 11 and `PROGRESS.md`) says "conversation capture"; the ledger pair was regenerated, its check exits 0 and the disagreement line is gone from `docs/development/open-ads-report.md` |
-| 3 | P3 | Finding 4 of round 1 was not completely repaired: File B's header and block F1 still said the file doubles only the worker, the PCM tap and speech output, and this section said that each finding was repaired | Block F1 and File B's header name the model-health source and the callbacks the file supplies (M1c; part (a) of F246 on #2034 is repaired with it); the round-1 table's row 4 is corrected |
-| 4 | P3 | `PROGRESS.md` said F249 was recorded in section 9, while section 11 said "F249 filed", and the M3 commit message called the entries the Architect's text, pasted | Section 11 and `PROGRESS.md` say that F249 is recorded now and filed on #2034 at the merge, as this lane files each follow-up; the departures below say which entry is pasted and which is expanded |
+| 3 | P3 | Finding 4 of round 1 was not completely repaired: File B's header and block F1 still said the file doubles only the worker, the PCM tap and speech output, and this section said that each finding was repaired | Block F1 and File B's header name the model-health source and the callbacks the file supplies (M1c; part (b) of F246 on #2034 is repaired with it; the first version of this row said part (a), which round 3's finding 2 corrected); the round-1 table's row 4 is corrected |
+| 4 | P3 | `PROGRESS.md` said F249 was recorded in section 9, while section 11 said "F249 filed", and the M3 commit message called the entries the Architect's text, pasted | Section 11 and `PROGRESS.md` said that F249 is recorded now and filed on #2034 after the merge, the Architect's ruling of 2026-12-19 at 14:53Z (round 3's finding 3 replaced this by filing F249 at once); the departures below say which entry is pasted and which is expanded |
+
+### Review round 3 and its repair
+
+The third review (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the delta from `f19085b2e` to `7b561cab2`, a read-only review that ran no test) returned NOT READY with `Size findings: 0` and three findings, each confirmed by the orchestrator by reading; the repair is the commit that wrote this section.
+
+| Finding | Priority | What it was | Resolution |
+|---|---|---|---|
+| 1 | P2 | The live check assumed a release time of 30 s; the HXI accepts any `cognitive.conversation_silence_timeout_ms` from 1000 to 300000 ms (`ProfileChatTab.tsx:150-152`), so a shorter configured time releases before step 5 | Step 3 of section 12 says "the configured quiet time" (30000 in `config/system.yaml`), asks for steps 4 and 5 within it, and says to begin again at step 2 if "Open mic off" appears before step 5 is done |
+| 2 | P3 | The repaired sub-item of F246 was named (a); the comment (`#2034` comment 7852763734) assigns (a) to the import comment in `conversationController.ts` and (b) to the header of slice 3's test | Every reference in section 3, the round-2 table, the findings recorded, `PROGRESS.md` and the pull request text says (b); the messages of `ea57b9fae`, `357abc6a6` and `7b561cab2` say (a), are not rewritten, and this row is the correction |
+| 3 | P3 | The sentence "this lane files each follow-up at the merge" was false (F245, F246 and F248 were filed before their merges) and it justified F249's timing | The sentence is removed; F249 is filed on #2034 now (comment 7872271647, with its duplicate search), and section 9, section 11, `PROGRESS.md` and these notes say "filed" |
 
 ### Departures
 
 1. PROMPT's M1 step 1 expects HEAD to be `cf1ffd30b`; the tree's HEAD was the contract's own commit `0cd63916d` on top of it (the Builder's brief said so); no block depends on it.
-2. Section 11 item 2 said "F249 filed" in the `PROGRESS.md` entry and put "open mic" in its heading; M3 wrote "recorded in contract section 9" and the first version of the heading, and round 2 (findings 2 and 4) amended section 11 to the wording now in `PROGRESS.md`. The `DECISIONS.md` block is pasted from section 11 item 3 with the date; the `PROGRESS.md` entry is the orchestrator's expansion of section 11 item 2's outline. The M3 commit message, which is not rewritten, calls both pasted.
+2. Section 11 item 2 said "F249 filed" in the `PROGRESS.md` entry and put "open mic" in its heading; M3 wrote "recorded in contract section 9" and the first version of the heading (round 2, findings 2 and 4), and round 3 (finding 3) filed F249 on #2034 (comment 7872271647), so section 11 and `PROGRESS.md` now say "filed", the contract's own first wording. The `DECISIONS.md` block is pasted from section 11 item 3 with the date; the `PROGRESS.md` entry is the orchestrator's expansion of section 11 item 2's outline. The M3 commit message, which is not rewritten, calls both pasted.
 3. Block F1 was extended in round 2 (finding 3) beyond F248's two recovery comments: File B's header also names the doubles it had omitted, so File B changed by one more comment line than the contract's first version said.
 
 ### Findings recorded
 
 1. The focused set of the contract's section 7 passes on the unedited tree and with the production block; the two files of the tests-first run fail exactly in the cases of the red-first table above (the Builder's runs).
 2. The whole UI suite and `npx tsc -b` had not been run on this candidate when these notes were written; they run once on the frozen candidate after the review of these documents, and the pull request carries the results.
-3. Part (a) of F246 on #2034 (the inventory of doubles in the header of slice 3's test) is repaired by M1c; F249 (cross-talk while both are on) is filed on #2034 at the merge.
+3. Part (b) of F246 on #2034 (the inventory of doubles in the header of slice 3's test) is repaired by M1c; its part (a), the import comment in `conversationController.ts`, is not changed. F249 (cross-talk while both are on) is filed on #2034 (comment 7872271647).
