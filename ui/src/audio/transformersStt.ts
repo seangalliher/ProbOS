@@ -58,11 +58,13 @@ import {
   type PcmTapHandler,
 } from './voiceActivity';
 import { registerSpeechModelPreloader } from './speechModelPreload';
+import { isSttErrorClass } from './sttErrorClass';
 import {
   IDLE,
   getTransformersSttStatus,
   setTransformersSttStatus,
   _resetTransformersSttStatus,
+  type TransformersSttErrorClass,
   type TransformersSttFailure,
   type TransformersSttFallback,
 } from './transformersSttStatus';
@@ -135,7 +137,7 @@ export type TransformersJobEvent = TransformersJobIdentity & {
 } & (
   | { type: 'transcript'; text: string; isPartial: boolean }
   | { type: 'transcribing'; active: boolean }
-  | { type: 'complete'; outcome: 'success' | 'error'; reason?: 'inference' }
+  | { type: 'complete'; outcome: 'success' | 'error'; reason?: 'inference'; errorClass?: TransformersSttErrorClass }
 );
 
 interface Registration<Value> {
@@ -697,12 +699,15 @@ function _validProgress(value: unknown): value is TransformersProgressEvent {
       (typeof event[key] === 'number' && Number.isFinite(event[key]) && event[key] >= 0));
 }
 
-function _failWorker(session: WorkerSession, failure: TransformersSttFailure): void {
+function _failWorker(session: WorkerSession, failure: TransformersSttFailure, errorClass?: TransformersSttErrorClass): void {
   if (_session !== session) return;
   _session = null;
   session.detach();
   _cancelRetry(); // a failed session retries nothing
-  setTransformersSttStatus({ state: 'error', model: session.model, failure });
+  // BF-1029 S3 (#1964): only an inference failure passes a class, and only one of the fixed set.
+  setTransformersSttStatus(errorClass === undefined
+    ? { state: 'error', model: session.model, failure }
+    : { state: 'error', model: session.model, failure, errorClass });
   const owners = [..._captures.values()];
   for (const owner of owners) _cancelCapture(owner);
   _safely(() => session.worker.terminate());
@@ -773,8 +778,8 @@ function _wireWorker(session: WorkerSession): void {
     if (msg.type === 'complete' && msg.reason === 'inference') {
       // BF-1011 A1: the pipeline threw. The measured failure leaves the ONNX session dead for
       // every later job, so the worker is retired whichever job it was; the next arm retries
-      // with a fresh worker for the configured model.
-      _failWorker(session, 'inference-failed');
+      // with a fresh worker for the configured model. BF-1029 S3: a class outside the fixed set is dropped.
+      _failWorker(session, 'inference-failed', isSttErrorClass(msg.errorClass) ? msg.errorClass : undefined);
       return;
     }
     const job = _jobs.get(msg.jobId);

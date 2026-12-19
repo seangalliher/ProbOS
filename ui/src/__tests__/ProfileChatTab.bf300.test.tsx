@@ -2,7 +2,7 @@
  *
  * Issue: #774 (echo loop). Fixes:
  *  - Layer 1: explicit stopListening / disarmWhisperStt in every PTT result callback.
- *  - Layer 2: ttsActive gate refuses new SR sessions during TTS playback.
+ *  - Layer 2: no SR session starts during TTS playback; since BF-1025 S2a a press stops the playback and starts the session after its end.
  *  - MicIndicator 'muted' visual signals the gate to the operator.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,12 +21,14 @@ const mocks = vi.hoisted(() => ({
   whisperOnTranscribingMock: vi.fn(() => () => {}),
   speakResponseMock: vi.fn(),
   onSpeechEventMock: vi.fn((_fn: any) => () => {}),
+  stopSpeakingMock: vi.fn(),
 }));
 
 vi.mock('../audio/voice', () => ({
   flushSpeechQueue: vi.fn(),
   getServerVoiceCatalogue: vi.fn(async () => null),
   speakResponse: mocks.speakResponseMock,
+  stopSpeaking: mocks.stopSpeakingMock,
   stripMarkdownForSpeech: (s: string) => s,
   onSpeechEvent: mocks.onSpeechEventMock,
 }));
@@ -178,17 +180,21 @@ describe('BF-300 — PTT mic does not capture TTS playback', () => {
     expect(vi.mocked(global.fetch).mock.calls.filter(([, options]) => options?.method === 'POST')).toEqual([]);
   });
 
-  it('clicking the mic while TTS is playing is a no-op (ttsActive gate)', async () => {
+  it('clicking the mic while TTS is playing stops it, and the capture starts after its end', async () => {
+    // BF-1025 S2a (#1959): the press used to be ignored here (BF-300); it now stops the speech and listens after its end.
     render(<ProfileChatTab agentId="a1" />);
     const mic = await screen.findByLabelText('Voice input');
-
-    // Wait for the BF-300 useEffect to register its onSpeechEvent listener.
     expect(speechListeners.length).toBeGreaterThan(0);
 
     dispatchSpeechEvent('start', 'a1');
     fireEvent.click(mic);
+    expect(mocks.stopSpeakingMock).toHaveBeenCalledTimes(1);
     expect(mocks.startListeningMock).not.toHaveBeenCalled();
     expect(mocks.armWhisperSttMock).not.toHaveBeenCalled();
+
+    dispatchSpeechEvent('end', 'a1');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(mocks.startListeningMock).toHaveBeenCalledTimes(1);
   });
 
   it('after onSpeechEvent("end"), mic click works normally', async () => {

@@ -769,6 +769,27 @@ describe('BF-1011 A1 inference failure', () => {
     expect(FakeWorker.instances[1].posted[0]).toEqual({ type: 'init', model: MEDIUM });
     expect(getTransformersSttStatus()).toEqual(loading(MEDIUM));
   });
+
+  // BF-1029 slice 3 (#1964): the worker's class reaches the status, and only from the fixed set.
+  it('T1 an inference failure with a class keeps it in the status', async () => {
+    const { worker, job } = await armedWithJob();
+    expect(getTransformersSttStatus()).toEqual({ state: 'ready', model: MEDIUM });
+    worker.reply(job, 2, { type: 'complete', outcome: 'error', reason: 'inference', errorClass: 'out-of-memory' });
+    expect(getTransformersSttStatus()).toEqual({
+      state: 'error', model: MEDIUM, failure: 'inference-failed', errorClass: 'out-of-memory',
+    });
+    expect(worker.terminated).toBe(true);
+  });
+
+  it.each<[string, unknown]>([['an unknown word', 'OOM'], ['a number', 42], ['an empty string', '']])(
+    'T2 a class outside the fixed set is dropped: %s', async (_label, errorClass) => {
+      const { worker, job } = await armedWithJob();
+      worker.reply(job, 2, { type: 'complete', outcome: 'error', reason: 'inference', errorClass });
+      const status = getTransformersSttStatus();
+      expect(status).toEqual({ state: 'error', model: MEDIUM, failure: 'inference-failed' });
+      expect('errorClass' in status).toBe(false);
+    },
+  );
 });
 
 describe('BF-1011 transformersSttStatus store', () => {
