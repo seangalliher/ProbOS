@@ -1023,7 +1023,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 
 ## Build notes
 
-Written at M4 on 2026-12-18 from the tree at `4c04e63c5` (M2c's commit, branch `fix/bf-1025-s2a-press-stops-speech-20261218`, stacked on BF-1029 slice 3's head `6b532a643`), the Builders' commit bodies and the orchestrator's own runs. Counts of cases, rows and files are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree.
+Written at M4 on 2026-12-18 from the tree at `4c04e63c5` (M2c's commit, branch `fix/bf-1025-s2a-press-stops-speech-20261218`, stacked on BF-1029 slice 3's head `6b532a643`), the Builders' commit bodies and the orchestrator's own runs. Counts of cases, rows and files are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree. Updated at M7 on 2026-12-19 for the round-1 repair: see the last part, `### Round-1 repair`.
 
 ### What was built
 
@@ -1142,6 +1142,8 @@ Chunks 1, 2, 3, 5 and 6 passed. Chunk 4 has no result: the wrapper exited 1 and 
 The rest runs once, on the final candidate, in a window with no gate running, before the push (the whole UI suite is run once per frozen candidate); **its result goes in the PR body, not in these notes.** The previous change's whole-suite result is for the `ui` tree of the S3 head (`122736a0ac9ee6bebfa3653295cec1c64cb58c0c`): it is in that change's Build notes ("The whole UI suite") and is not this change's.
 
 ### Campaign of record
+
+**Superseded by the campaign of the round-1 repair (`### Round-1 repair`, below).** The repair changed both production files, so section 6's 30 rows were run again on the repaired tree. This part is kept as the record of the candidate `4c04e63c5`.
 
 The orchestrator's campaign of record (section 6's rules), run in full on the built tree: **19 of 19 rows killed by the case each row names; 0 restore failures; baseline: `press` 16 passed.**
 
@@ -1522,3 +1524,144 @@ ui/src/components/profile/ProfileChatTab.tsx
 ui/src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx
 ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
 ```
+
+### Round-1 repair
+
+Written at M7 on 2026-12-19. The parts above describe the candidate `4c04e63c5` (and its documents commit `4b80a2043`) and stay as they were written, except where a sentence there is marked superseded. This part records the repair of review round 1.
+
+Review round 1 (a fresh `Diff Reviewer` on `gpt-6.1-sol`, 2026-12-19, about 22 minutes; it ran no test, type check, build or probe, only the two Python document checks its brief allowed, the DECISIONS entry check and the ledger check, and both passed; its report is not in the repository) returned **REQUEST CHANGES** with `Size findings: 0`. The Architect's repair ruling (a read-only consult, 2026-12-19, 03:33Z to 03:55Z) amended this prompt, and M5 built the repair. The Architect ruled that the repair changes no slice 3 line and no shared contract, so round 2 reviews the delta.
+
+**The findings and the rulings.**
+
+| Finding | What round 1 said | The Architect's ruling | Where it lives |
+|---|---|---|---|
+| F1 (P1, regression) | After a speech-worker failure the worker cancels the open mic's capture, but `live()` stays true, so in conversation mode a press does nothing and slice 3's recovery no longer works | Repaired: `live()` also requires `!_sttCaptureLost`; a press on a handle that is not live gets one `restart()`, the explicit arm that retries the model; a restart that fails also stops the arm's status watch, so slice 3's retap cannot tap a second capture | CC-E3, CC-E4, E10; cases C6, C7, P10 |
+| F2 (P2, a defect inside the claimed invariant, not a regression) | Picking Conversation did not end a press capture that was listening, so two captures heard the next utterance | Repaired: `endPressCapture()` runs in both arming branches of the arm effect | E4, E7a, E8a; case P11 |
+| F3 (P2, regression) | The continuation cleared BF-300's gate unconditionally, so speech that started after the stop was captured | Repaired: while the press waits, every `'start'` is stopped, in a microtask after the event has reached every listener | E5; case P12 |
+| F4 (P2, regression) | E6 cleared the cue before the arm existed, and a queued re-arm left a dead arm without the cue | Repaired: the three branches that arm nothing clear the cue, and both arms clear it when they leave `inactive`; the cue stays through a re-arm that does not reach `listening` | E6, E7b, E8b; cases P13, P14, P15 |
+| F5 (P2) | The arm effect is not keyed to the resolved thread | No change: the arm, its handle and the cue belong to the agent; the effect depends on the `threadId` prop, and `AgentProfilePanel.tsx:875` passes none | section 8 |
+| F6 (P3) | Every `'end'` reschedules the continuation | Reworded, no code: no case can tell a latched schedule from an unlatched one, and the unpinned word "first" left section 2, E3's comment, section 10 and the two entries | E3 comment, section 2 |
+| F7 (P3) | Commits end with the trailer after `Refs #1959` | Wording: section 12 says `Refs #1959` ends the prose, before the standard trailers, which stay last | section 12 |
+| Scheduled (P3, injected-only) | C5 did not assert that its observer ran | Repaired now: C5 asserts that `onCapture` was called once | File 1, case C5 |
+| Found by the Architect while tracing F1 (P3, rare reach, a regression) | Turning off the main chat's wake-word capture cancels the open mic's shared capture with no status change, so `live()` reads true while nothing listens | Not repaired: it needs `transformersStt.ts`, which this prompt forbids; recorded as F247 on #2034 (`https://github.com/seangalliher/ProbOS/issues/2034#issuecomment-7861367771`) | section 9 |
+
+**What was built.**
+
+| Commit | What it is | Tree | `ui` tree |
+|---|---|---|---|
+| `4b80a2043072a331d2b0073180bf7befd0550a84` | M4: the documents of the first candidate, the commit round 1 reviewed | `6b6ddbee912caa6385f83b3bd6b27ebe60308e28` | `73acda0f91e8d5e3faac6bb62222880496257fab` |
+| `1081b261629efee64ef9bd9b1c89f4051776ed36` | this prompt amended by the Architect's repair ruling, applied mechanically by the orchestrator's script (42 steps, each anchor matching once); no `ui` file changes | `616965078cfa1d8acff2c492a57d1370941cce32` | `73acda0f91e8d5e3faac6bb62222880496257fab` |
+| `3c7fe69e5ce392404d64608280a5dbb73abb61a2` | M5 (Builders `bf1025s2a-m5a1` for File 1, `bf1025s2a-m5a2` for File 2, `bf1025s2a-m5b` for the production delta): the repair | `abcfe8abc527a2c53f0d25d3e968ea7fd38c7d5c` | `53aca5624cb597c38a3af52001405d5eb6122557` |
+
+`git log --oneline 6b532a643..3c7fe69e5`, at `3c7fe69e5`, prints:
+
+```
+3c7fe69e5 BF-1025 slice 2a, M5: the round-1 repair: a failed speech worker no longer leaves the open mic's handle live, a press capture ends when the open mic arms, a stop meets late speech, the cue follows the open mic
+1081b2616 BF-1025 slice 2a, round 1: the Architect's repair amendment to the contract
+4b80a2043 BF-1025 slice 2a, M4: the documents (Build notes with the campaign of record, PROGRESS.md, DECISIONS.md and the ledger pair)
+4c04e63c5 BF-1025 slice 2a, M2c: P7 reaches the pre-emption's late 'inactive' (the Architect's ruling on the survivors S9 and S10), File 2 only
+3a879ea5a BF-1025 slice 2a, M2: a press while speech plays stops it and listens after its end; in conversation mode the open mic is the only capture; a released open mic shows a cue (E1 to E10), with Files 2 to 4
+cbd5b6317 BF-1025 slice 2a, M1: the open mic hands each arm an OpenMicCapture (CC-E0 to CC-E4), with File 1
+46c88327b BF-1025 slice 2a: the build prompt (drafted 2026-12-18 against e0e7ddf81; its 17 SEARCH blocks re-verified on the slice 3 head 6b532a643)
+```
+
+`git diff --name-status 4b80a2043 3c7fe69e5 -- ui` prints:
+
+```
+M	ui/src/audio/__tests__/conversationController.capture.bf1025s2a.test.ts
+M	ui/src/audio/conversationController.ts
+M	ui/src/components/profile/ProfileChatTab.tsx
+M	ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+`git diff --numstat 4b80a2043 3c7fe69e5 -- ui` prints:
+
+```
+119	7	ui/src/audio/__tests__/conversationController.capture.bf1025s2a.test.ts
+14	6	ui/src/audio/conversationController.ts
+23	4	ui/src/components/profile/ProfileChatTab.tsx
+223	4	ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+The production files are the amended blocks' result byte for byte: the orchestrator's script `s2a_apply_check.py` (not in the repository), run on 2026-12-19 against this work tree at `3c7fe69e5` with `--no-s3 --compare`, printed `ok ... applies once` for all 17 blocks on the blobs of `46c88327b`, `ok compare` for both production files and `RESULT: ALL BLOCKS APPLY ON BOTH TREES`; its sibling `check_rows_oracle.py` (also not in the repository) printed `OK: 30 rows, every ... occurs exactly once ... (23 chat, 7 ctl)` against the same two files. The test files are the Builders' work from section 4's tables. Git blobs, first 12 hex digits (`git rev-parse 3c7fe69e5:<path>`):
+
+| Path (under `ui/`) | at `3c7fe69e5` | at `4c04e63c5` |
+|---|---|---|
+| `src/audio/conversationController.ts` | `09d94eb9dc3c` | `36363c281da1` |
+| `src/components/profile/ProfileChatTab.tsx` | `04e32b74e5a6` | `c93f4a7c722c` |
+| `src/audio/__tests__/conversationController.capture.bf1025s2a.test.ts` (File 1) | `c438724d12fe` | `33ab3ff800a8` |
+| `src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx` (File 2) | `d9a95456994a` | `0c2ca697fa46` |
+
+**Red first.** Each of the two amended files was run before the production delta, on the unrepaired candidate: the Builders' runs (M5a-1 and M5a-2, their reports) and the orchestrator's replay (2026-12-19 04:33Z; its log is not in the repository).
+
+| File | Tree it ran on | Red, and why | Green there |
+|---|---|---|---|
+| File 1 (C5 amended; C6 and C7 new) | the candidate's controller | C6 (`live()` read true after the failure) and C7 (the retap tapped: the arm count reached 3 where the case expects 2) | C1 to C5 |
+| File 2 (P7's comment; P10 to P15 new) | the candidate's controller and view | P10 in both runs (the press returned on a live handle, so the legacy arm count stayed 1), P11 in both runs (the press capture stayed armed after Conversation was picked), P12 (`stopSpeaking` stayed at 1), P13 in both runs (the first press cleared the cue) | P1 to P9 (11 runs) and P14, P15 |
+
+The orchestrator's replay of both files together on the candidate printed `Tests  9 failed | 18 passed (27)`, and its nine failing titles are the nine runs above. After the production delta both files pass whole (27 runs), and the nine runs that were red are green. Section 4's "Red on the candidate" table states the same.
+
+**Counts on the repaired tree.** Each is a Builder's guarded run (`--maxWorkers=1`) in M5b, on the working tree that became `3c7fe69e5`; the start charge is the host's commit charge when the run began, and `peakTreeMB` is the runner's peak reading of the run's process tree.
+
+| What | Command (from `ui/`) | Result |
+|---|---|---|
+| types | `npx tsc -b` | exit 0 (start charge 85.6%, peakTreeMB 1,334, 22.8 s) |
+| the two amended files | File 1 and File 2 whole (the orchestrator's own run at 04:52Z agrees) | 27 passed (7 and 20) |
+| audio folder | `src/audio/__tests__`, in 5 chunks | 58 files and 796 tests passed |
+| profile folder | `src/components/profile/__tests__`, in 7 chunks | 75 of its 76 files and 953 tests passed; `ConsultedEvidence.test.tsx` is the 76th, the known cap culprit of the notes above, and runs once in the next window with no gate running |
+| `src/__tests__` | the 16 `ProfileChatTab*` test files, in two runs | 112 tests passed |
+| the consumers of the real controller | `conversationSttRecovery.bf1029s3`, `voiceE2E.preload.bf1029s2`, `voiceE2E.smoke`, `AgentProfilePanel.ad1074a`, `AgentProfilePanel.avatarPlacement` and `AgentProfilePanel.threadKeyed`, in one run | 53 tests passed |
+
+**Campaign of record.** The orchestrator's campaign of record (section 6's rules), run in full on the repaired tree: **30 of 30 rows killed by the case each row names; 0 restore failures; baseline: `press` 27 passed.** It replaces the campaign of `4c04e63c5` above, because the repair changed both production files and added eleven rows.
+
+- **Candidate.** `3c7fe69e5ce392404d64608280a5dbb73abb61a2` (tree `abcfe8abc527a2c53f0d25d3e968ea7fd38c7d5c`, `ui` tree `53aca5624cb597c38a3af52001405d5eb6122557`, both as in the table above), M5's commit, exported by `git archive` of `ui/` to a scratch directory (`node_modules` a junction into the build work tree's install) and run through the guarded runner one row at a time, 2026-12-19 04:53Z to 05:01Z. The commit that carries these notes changes no `ui` file.
+- **Command.** One command for every row, `press` = File 1 and File 2 (section 6's Run line), with `--maxWorkers=1 --cache=false` and a 1,024 MB cap. The baseline passed first: `Tests  27 passed (27)`, 6.9 s.
+- **Rows.** The orchestrator's spec generator (`make_mut_spec_bf1025s2a.py`, not in the repository) checked, before it wrote the spec, that the table has exactly the rows S1 to S23 and K1 to K7 with the killed-by cells it knows, that each `old` occurs exactly once in its file's blob at the candidate, and that each named case's title is in its test file. Each row applied its edit to the export, ran the command and restored the file (0 restore failures). Each row of the table below agrees with section 6 in row id, file and named case (checked at M7).
+- **sha256 of the two mutated files in the export** (working-tree line endings; each restored after every row): `ProfileChatTab.tsx` `7BAC2AE069C7720C9758568D3BC367795D3E5BB67BF42FC42CF3103F1354EBCF`; `conversationController.ts` `B58E89CA8904C3952F88A72F51B1AC464918FECE2F0F6045273A401A0F8B1768`. M7 re-ran `Get-FileHash -Algorithm SHA256` on those two paths in this work tree at `3c7fe69e5` and the values are equal.
+- **How a row is read.** A row counts as killed only when its named case is among the failing titles of its own log; a mutant may fail more cases than its named one (the table's last column).
+
+| Row | File | Named case | Result of its command | Other cases that also failed |
+|---|---|---|---|---|
+| S1 | ProfileChatTab.tsx | P9 | 1 failed, 26 passed | 0 |
+| S2 | ProfileChatTab.tsx | P3 | 6 failed, 21 passed | 5 |
+| S3 | ProfileChatTab.tsx | P1 | 6 failed, 21 passed | 5 |
+| S4 | ProfileChatTab.tsx | P5 | 4 failed, 23 passed | 3 |
+| S5 | ProfileChatTab.tsx | P8 | 1 failed, 26 passed | 0 |
+| S6 | ProfileChatTab.tsx | P3 | 4 failed, 23 passed | 3 |
+| S7 | ProfileChatTab.tsx | P4 | 1 failed, 26 passed | 0 |
+| S8 | ProfileChatTab.tsx | P9 | 1 failed, 26 passed | 0 |
+| S9 | ProfileChatTab.tsx | P7[call] | 1 failed, 26 passed | 0 |
+| S10 | ProfileChatTab.tsx | P7[ordinary chat] | 1 failed, 26 passed | 0 |
+| S11 | ProfileChatTab.tsx | P6[call] | 4 failed, 23 passed | 3 |
+| S12 | ProfileChatTab.tsx | P6[call] | 4 failed, 23 passed | 3 |
+| S13 | ProfileChatTab.tsx | P6[call] | 6 failed, 21 passed | 5 |
+| S14 | ProfileChatTab.tsx | P6[call] | 2 failed, 25 passed | 1 |
+| S15 | ProfileChatTab.tsx | P6[ordinary chat] | 2 failed, 25 passed | 1 |
+| S16 | ProfileChatTab.tsx | P12 | 1 failed, 26 passed | 0 |
+| S17 | ProfileChatTab.tsx | P10[ordinary chat] | 2 failed, 25 passed | 1 |
+| S18 | ProfileChatTab.tsx | P11[call] | 1 failed, 26 passed | 0 |
+| S19 | ProfileChatTab.tsx | P11[ordinary chat] | 1 failed, 26 passed | 0 |
+| S20 | ProfileChatTab.tsx | P13[call] | 1 failed, 26 passed | 0 |
+| S21 | ProfileChatTab.tsx | P13[ordinary chat] | 1 failed, 26 passed | 0 |
+| S22 | ProfileChatTab.tsx | P14 | 1 failed, 26 passed | 0 |
+| S23 | ProfileChatTab.tsx | P15 | 1 failed, 26 passed | 0 |
+| K1 | conversationController.ts | C3 | 1 failed, 26 passed | 0 |
+| K2 | conversationController.ts | C4 | 1 failed, 26 passed | 0 |
+| K3 | conversationController.ts | C2 | 4 failed, 23 passed | 3 |
+| K4 | conversationController.ts | C3 | 1 failed, 26 passed | 0 |
+| K5 | conversationController.ts | C1 | 13 failed, 14 passed | 12 |
+| K6 | conversationController.ts | C6 | 3 failed, 24 passed | 2 |
+| K7 | conversationController.ts | C7 | 1 failed, 26 passed | 0 |
+
+**The whole UI suite.** It has not run on the repaired tree. The partial run under "The whole UI suite" above is of `4c04e63c5`. The rest runs once, on the final candidate, in a window with no gate running, before the push, and its result goes in the PR body.
+
+**Readings where this prompt or the brief was silent (the Builders' reports).**
+
+- M5a-1 (File 1): the header comment's first paragraph was made to agree with CC-E1's doc comment (`live()` also needs that no speech-worker failure has cancelled the capture; after a failure `restart()` is the explicit arm; after a failed restart the arm captures nothing until it ends). `publish` is typed `typeof setTransformersSttStatus`. The titles of C6 and C7 are plain sentences, with `// C6:` and `// C7:` as the first line of each body. C7 does not assert `live()` before the failed restart, because the candidate reads true there.
+- M5a-2 (File 2): "flush" is `await act(async () => { await flush(); })`; "+1 ms" and "+100 ms" are the file's `advance` helper; after each `captainSays` in P10, P11 and P12 the case advances 1,000 ms, as P1 to P4 do; P13's "unchanged" and "+1" arm counts are the literals 1 and 2; `release` takes a `Lease`, so File 2 imports `type Lease` and casts after `expect(lease).not.toBeNull()`; P14 also asserts one legacy arm and the state `inactive` after its press, which shows that the press opened a press capture and did not re-arm the open mic.
+- M5b (production): it mapped each hunk to its block by comparing the `+` lines with the block's REPLACE text; the byte comparison above confirms the mapping. The profile folder run covered 75 of 76 files because the runner excludes `ConsultedEvidence.test.tsx` by design.
+
+**Findings recorded.**
+
+- F247 on #2034 (the wake-word gap above). The comment is `https://github.com/seangalliher/ProbOS/issues/2034#issuecomment-7861367771`; the pull request number and the merge commit are patched into it after the merge.
+- Every run of File 2 prints one `[live-drop] stale_transcript dropped transcript_repair (... detail=fetch_failed)` line on stdout. It is console output of the harness's network double, not a failure, and the file printed it before the repair.
