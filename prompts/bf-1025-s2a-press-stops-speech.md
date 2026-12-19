@@ -1,7 +1,7 @@
 # BF-1025 slice 2a -- a mic press while speech plays stops it and listens once it has ended; in conversation mode the open mic is the only capture (#1959)
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18
-**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18 (review round 1: A1 a worker failure left the open mic reading live (F1), A2 a press capture survived an arm of the open mic (F2), A3 speech starting during the wait (F3), A4 a queued re-arm cleared the cue (F4), A5 a thread switch ruled no change (F5), A6 the continuation's timing wording (F6), A7 the commit-ending wording (F7), A8 C5's observer premise; §2, §3.1 CC-E1 CC-E3 CC-E4, §3.2 E3 E4 E5 E6 E7a E7b E8a E8b E10, §4, §5, §6, §7, §8, §9, §10, §11, §12, §14, §15)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18 (review round 1: A1 a worker failure left the open mic reading live (F1), A2 a press capture survived an arm of the open mic (F2), A3 speech starting during the wait (F3), A4 a queued re-arm cleared the cue (F4), A5 a thread switch ruled no change (F5), A6 the continuation's timing wording (F6), A7 the commit-ending wording (F7), A8 C5's observer premise; §2, §3.1 CC-E1 CC-E3 CC-E4, §3.2 E3 E4 E5 E6 E7a E7b E8a E8b E10, §4, §5, §6, §7, §8, §9, §10, §11, §12, §14, §15. Review round 2: A9 the released cue survived an agent switch (R2-1), A10 the PROGRESS Change bullet named only a listening open mic (R2-2); §2, §3.2 E4a, §4, §6, §7, §8, §10, §11, §14, §15)
 **Status:** ready to build after #1964 S3 and BF-1029 slice 2 merge. Re-verify §15 against that day's `origin/main` before building.
 **Dependencies:** #1964 S3 (it touches `conversationController.ts` and `ProfileChatTab.tsx`: §15, Re-verify).
 **Estimated tests:** §4.
@@ -58,10 +58,10 @@
 - Through the open mic (items 3 and 4): the controller handles it. In a call it follows BF-1088's rule: after a stop the turn is over, so it goes at once.
 - From the press capture (item 5): `sendText`, unchanged.
 
-**The cue:** `Open mic off. Press the mic to turn it back on.`
+**The cue:** `Open mic off. Press the mic to turn it back on.` It belongs to the agent whose open mic was released.
 - It shows when the controller ended an arm that this view did not end (`ending`).
-- It goes when an arm of this view reaches any state other than `inactive`, and when a run of the arm effect arms nothing (press-to-talk; a call with call audio off; a call played in another tab).
-- A re-arm whose lease is queued (a press-to-talk holder elsewhere, `speechInput.ts:128-145`) leaves the controller `inactive` and tells the view nothing (`conversationController.ts:369-383`), so the cue stays; the queued request's later grant is released (`:338-350`), and the next press re-arms.
+- It goes when an arm of this view reaches any state other than `inactive`, when a run of the arm effect arms nothing (press-to-talk; a call with call audio off; a call played in another tab), and when the view switches to another agent (the agent-switch hydration effect, E4a). That effect runs when `agentId` changes and never on another run for the same agent, and it runs before the arm effect in the same commit. So a first arm for the new agent that is queued shows no cue, and a press opens the press capture (item 5: the queued arm's handle is not live and its `restart()` returns false). The production mounts keep this view's state across an agent change (§15).
+- A re-arm for the same agent whose lease is queued (a press-to-talk holder elsewhere, `speechInput.ts:128-145`) leaves the controller `inactive` and tells the view nothing (`conversationController.ts:369-383`), so the cue stays; the queued request's later grant is released (`:338-350`), and the next press re-arms.
 
 **The open mic after a speech-worker failure** (BF-1029 S3; the same for the chat arm and the call arm). `live()` is `_owns(owner) && _whisperUnsubArmed !== null && !_sttCaptureLost`.
 
@@ -83,6 +83,7 @@
 - Headset detection: stopping before listening makes it unneeded.
 - Ending a press capture only from the mic-mode menu: a re-arm for any other reason (a call starting, call audio on, the voice profile loading) would open the open mic beside it.
 - Every press restarting the open mic: it would recover any lost capture, but it drops what the open mic heard at every press; a press with nothing stopped keeps doing nothing.
+- A cue that holds the agent it was shown for: switching back to that agent would show it over a new arm that is queued, and a press would re-arm (queued again) instead of opening the press capture. A reset in the arm effect when the agent differs from the previous run's (a ref): it repeats the agent-change detection the hydration effect already does.
 
 ## 3. The change
 
@@ -312,6 +313,26 @@ REPLACE
     setListening(false);
     setProcessing(false);
   }, [cancelCapture]);
+```
+
+**E4a.** SEARCH
+```tsx
+  // AD-760: hydrate mic mode when the active agent switches.
+  useEffect(() => {
+    setMicMode(loadMicMode(agentId));
+    setMicMenuOpen(false);
+    emptyTranscriptCountRef.current = 0;
+  }, [agentId]);
+```
+REPLACE
+```tsx
+  // AD-760: hydrate mic mode when the active agent switches.
+  useEffect(() => {
+    setMicMode(loadMicMode(agentId));
+    setMicMenuOpen(false);
+    emptyTranscriptCountRef.current = 0;
+    setOpenMicReleased(false); // BF-1025 S2a: the cue belongs to the agent whose open mic was released (section 2)
+  }, [agentId]);
 ```
 
 **E5.** SEARCH
@@ -671,7 +692,7 @@ REPLACE
 | C6 | Arm; `live()` true. `failWorker()`. Premise: status `error`, not armed, state `listening`. `live()` is false. `restart()` returns true; status `loading`; armed; arms 2. After `advanceTimersByTimeAsync(0)`, arms are still 2, `live()` is true, the transcript listener is the same and the state is `listening`. | red |
 | C7 | Spy on `console.warn`; arm; `failWorker()`; `throwOnNextArm = true`. `restart()` returns false; `live()` false; warn once; arms 2; status still `error`. Publish `loading`, then `advanceTimersByTimeAsync(0)`: arms still 2, not armed, `live()` false. | red |
 
-**File 2 (new):** `ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx`, 15 cases, 20 test runs (P6, P7, P10, P11 and P13 run once for ordinary chat and once for a 1:1 call).
+**File 2 (new):** `ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx`, 16 cases, 21 test runs (P6, P7, P10, P11 and P13 run once for ordinary chat and once for a 1:1 call).
 - Harness: copy `ProfileChatTab.bf1088.test.tsx:9-285` (real ProfileChatTab, controller and arbiter), with these changes:
   - `/api/voice/health` answers `{primary_stt:'transformers', engine:'transformers', backend_available:true, healthy:true}`.
   - **Speech-output double:** the voice mock keeps a speech bus. `agentSpeaks(id)` emits `'start'` and marks that speaker as playing. `stopSpeaking: vi.fn()` emits `'end'` with `final: true` for whatever is playing; with nothing playing it emits nothing. `stopSpeakingFor: vi.fn()` is added.
@@ -685,6 +706,7 @@ REPLACE
   - **Clock:** fake timers, as `bf1088` uses them.
   - Count chat POSTs as `bf1088`'s `postsTo` does: non-system `/api/agent/<id>/chat` POSTs.
   - **Round-1 repair additions:** the hub holds `worker = { resident: true, publish }`. `arm()`, when it adds a capture with no worker resident, sets `resident` and publishes `{ state: 'loading', model, fraction: null }`. `failWorker()` clears `resident`, publishes `{ state: 'error', model, failure: 'inference-failed' }`, then `captures.clear()` with no disarm counted (as `_failWorker`, `transformersStt.ts:702-715`). `reset()` sets `resident = true`. `beforeEach` points `stt.worker.publish` at `setTransformersSttStatus` and calls `_resetTransformersSttStatus()`; `afterEach` calls it again. The speech bus gets `isPlaying()`. Add the helper `scopedArmed()`, true when any capture scope is a symbol. Import `release` from the arbiter. P7's two comment lines become: `// P7 (section 4): a pre-emption's 'inactive' reaches the old arm a microtask late, after the view ended it and the press-to-talk run cleared the cue. afterEach's resetMicArbiter() releases the test's lease.`
+  - **Round-2 repair additions:** `renderProfileChat` and `mountDm` return the `RenderResult` (import `type RenderResult` from `@testing-library/react`; `renderProfileChat` assigns `render(...)` to a `let view!: RenderResult` inside its `act` and returns it; `mountDm` returns that view after its existing checks). Callers that ignore the value are unchanged. Add `const PEER_DM = 'dm-peer';` and ``const PEER_MIC_KEY = `hxi_chat_mic_mode_${PEER_ID}`;`` after `MIC_KEY`.
 
 | Case | Steps and assertions | Base |
 |---|---|---|
@@ -703,6 +725,7 @@ REPLACE
 | P13 (x2) | Release time 1000 ms. One turn, until `inactive`; the cue is shown. `acquire` a press-to-talk lease (premise: not null). Press, flush: still `inactive`, cue shown, legacy arms unchanged, no scoped arm. `release(lease)`, flush: still `inactive`, cue shown. Press, flush: `listening`, legacy arms +1, cue gone, no scoped arm. | red: no cue |
 | P14 | Ordinary chat, release time 1000 ms; released; cue shown. Pick press-to-talk: cue gone. Press, then +1 ms: one scoped arm. | red: no cue |
 | P15 | 1:1 call, release time 1000 ms; released; cue shown. `setCallAudioEnabled(false)` inside `act`, then flush: cue gone. | red: no cue |
+| P16 | Ordinary chat, release time 1000 ms; agent A released; cue shown. Store agent B's mic mode (`PEER_MIC_KEY`) as Conversation; `acquire` a press-to-talk lease (premise: not null); spy on `console.info`. In one `act`: add B's 1:1 thread `PEER_DM` to the store (`chatThreads`, `threadIdByAgent`, `threadMessages`, `activeProfileAgent: PEER_ID`), `rerender` with `agentId={PEER_ID} threadId={PEER_DM}`, flush. Premise: an `AD-760: mic mode conversation armed for agent audio-peer` line, state `inactive`, legacy arms 1, no scoped arm. Then: no cue. Press, then +1 ms: one scoped arm, legacy arms 1, state `inactive`, no cue. Restore the spy in a `finally`. | red: no cue |
 
 **File 3 (amended):** `ui/src/__tests__/ProfileChatTab.bf300.test.tsx`.
 - Add `stopSpeakingMock: vi.fn(),` to `mocks` and `stopSpeaking: mocks.stopSpeakingMock,` to the voice mock.
@@ -734,7 +757,7 @@ REPLACE
         expect(info.mock.calls.some((args) => String(args[0]).includes('mic press for agent a2 stops speech first'))).toBe(false);
 ```
 
-**Totals:** 22 new cases (27 runs), 21 red on the base (all but P7). Two cases amended: B3 red, C22 green. On the candidate `4b80a2043`, C6, C7, P10, P11, P12 and P13 are red (9 runs).
+**Totals:** 23 new cases (28 runs), 22 red on the base (all but P7). Two cases amended: B3 red, C22 green. On the candidate `4b80a2043`, C6, C7, P10, P11, P12 and P13 are red (9 runs). On the candidate `98c0a48f9`, P16 is red (1 run).
 
 **Red on the candidate `4b80a2043`, which is M5's red-first:**
 
@@ -747,7 +770,15 @@ REPLACE
 | P12 | `stopSpeaking` stays at 1 |
 | P13 (both runs) | the first press clears the cue |
 
-Every other case is green there: C5 because the candidate calls `onCapture`, and P14 and P15 because every run of the candidate's arm effect clears the cue.
+Every other case is green there: C5 because the candidate calls `onCapture`, and P14, P15 and P16 because every run of the candidate's arm effect clears the cue.
+
+**Red on the candidate `98c0a48f9`, which is M8's red-first:**
+
+| Case | Why |
+|---|---|
+| P16 | agent B's view shows agent A's cue: B's arm is queued, so no run for B clears it |
+
+Every other case is green there.
 
 ## 5. Enumeration (for the reviewer)
 
@@ -801,6 +832,7 @@ Every other case is green there: C5 because the candidate calls `onCapture`, and
 | S21 | chat | S19's `old` | `    endPressCapture(); setOpenMicReleased(false);` | P13[ordinary chat] |
 | S22 | chat | `      setOpenMicReleased(false); // BF-1025 S2a: no open mic in press-to-talk, so no cue (section 2)` | (empty) | P14 |
 | S23 | chat | `        setOpenMicReleased(false); // BF-1025 S2a: no open mic with call audio off, so no cue (section 2)` | (empty) | P15 |
+| S24 | chat | `    setOpenMicReleased(false); // BF-1025 S2a: the cue belongs to the agent whose open mic was released (section 2)` | (empty) | P16 |
 | K1 | ctl | `      live: () => _owns(owner) && _whisperUnsubArmed !== null && !_sttCaptureLost,` | `      live: () => _whisperUnsubArmed !== null && !_sttCaptureLost,` | C3 |
 | K2 | ctl | K1's `old` | `      live: () => _owns(owner) && !_sttCaptureLost,` | C4 |
 | K3 | ctl | `  disarmWhisperStt();` | (empty) | C2 |
@@ -811,7 +843,7 @@ Every other case is green there: C5 because the candidate calls `onCapture`, and
 
 - `ctl` = `ui/src/audio/conversationController.ts`; `chat` = `ui/src/components/profile/ProfileChatTab.tsx`.
 - The `\|` in S1, S3 and K4 is a table escape: the file holds a plain `||`.
-- Totals: 30 rows (23 chat, 7 ctl). Each new `old` appears once in the amended files, by construction: the `(call)` and `(chat)` suffixes, the different indents and the distinct comments keep them apart.
+- Totals: 31 rows (24 chat, 7 ctl). Each new `old` appears once in the amended files, by construction: the `(call)` and `(chat)` suffixes, the different indents and the distinct comments keep them apart.
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`)
 
@@ -824,6 +856,9 @@ Every other case is green there: C5 because the candidate calls `onCapture`, and
 | M5 | `conversationController.ts`, `ProfileChatTab.tsx`, Files 1 and 2 | First, on a scratch export of `4b80a2043` with the amended Files 1 and 2 copied in: exactly the cases of section 4's candidate list red, for its reasons. Any other result is a hard stop. Then the amended blocks; `npx tsc -b`; `npx vitest run src/audio/__tests__ src/components/profile/__tests__ src/__tests__/ProfileChatTab` (guarded, one worker, in a window with no gate running) | each case's red or green on the candidate; the sha256 of both production files |
 | M6 | none | section 6 in full on M5's tree; both production files change, so every row runs. It replaces the campaign on `4c04e63c5`. | the campaign of record |
 | M7 | Build notes, `PROGRESS.md`, `DECISIONS.md`, ledger pair | section 11 | the tracking |
+| M8 | `ProfileChatTab.tsx`, File 2 | First, on a scratch export of `98c0a48f9` with the amended File 2 copied in: P16 red for its section 4 reason and every other case green. Any other result is a hard stop. Then E4a; `npx tsc -b`; `npx vitest run src/audio/__tests__ src/components/profile/__tests__ src/__tests__/ProfileChatTab` (guarded, one worker, in a window with no gate running) | each case's red or green on the candidate; the sha256 of `ProfileChatTab.tsx` |
+| M9 | none | section 6 rows S1 to S24 on M8's tree (the view file changed). K1 to K7 carry over from M6 when `conversationController.ts` and File 1 hash as M6 recorded; otherwise every row runs. It replaces M6's campaign for the chat rows. | the campaign of record |
+| M10 | Build notes, `PROGRESS.md`, `DECISIONS.md`, ledger pair | section 11 | the tracking |
 
 - **Fake timers:** if `shouldAdvanceTime` fake timers do not work with RTL's `waitFor` in File 2, use real timers with the same waits and record it as a departure.
 - **Readings for the Builder:**
@@ -840,7 +875,7 @@ Every other case is green there: C5 because the candidate calls `onCapture`, and
 - `voice.ts`, `transformersStt.ts`, `voiceActivity.ts`, `useMeetingVoice.ts`, `meetingVoice.ts`, `bargeInDetector.ts`, `MicIndicator.tsx`.
 - The controller's 1:1 POST path and its barge-in detector.
 - S2b: automatic barge-in in calls and its calibration. S2c: config fields and server logging (main lane).
-- A thread switch of one agent re-arms nothing: the arm effect depends on the `threadId` prop, and `AgentProfilePanel.tsx:875` passes none, so the arm, its handle and the cue are the agent's.
+- A thread switch of one agent: the cue follows §2, as for any other run for the same agent.
 
 ## 9. Follow-ups and inheritance
 
@@ -856,14 +891,14 @@ Every other case is green there: C5 because the candidate calls `onCapture`, and
 
 ## 10. Review brief (paste to the Diff Reviewer)
 
-> **Change.** BF-1025 slice 2a (#1959), UI only. A mic press while speech plays stops it (and a group call's reply batch) and listens once it has ended: once an `'end'` comes after the press, in a new task, or 500 ms after the press. Speech that starts during the wait is stopped too. Arming the open mic ends a press capture. After a speech-worker failure the handle reads not live and a press restarts it. The cue stays until an open mic listens or the view arms none. In conversation mode a press never opens a second capture: after a stop it restarts the open mic's capture (`OpenMicCapture.restart`); after the controller released the open mic it re-arms it, and the cue `Open mic off. Press the mic to turn it back on.` shows the release. Contract: `prompts/bf-1025-s2a-press-stops-speech.md`, section 2.
+> **Change.** BF-1025 slice 2a (#1959), UI only. A mic press while speech plays stops it (and a group call's reply batch) and listens once it has ended: once an `'end'` comes after the press, in a new task, or 500 ms after the press. Speech that starts during the wait is stopped too. Arming the open mic ends a press capture. After a speech-worker failure the handle reads not live and a press restarts it. The cue stays until an open mic listens, the view arms none or the view switches to another agent. In conversation mode a press never opens a second capture: after a stop it restarts the open mic's capture (`OpenMicCapture.restart`); after the controller released the open mic it re-arms it, and the cue `Open mic off. Press the mic to turn it back on.` shows the release. Contract: `prompts/bf-1025-s2a-press-stops-speech.md`, section 2.
 >
 > **Verify these properties:**
 > 1. No utterance reaches two captures in conversation mode, including a press capture that is listening when the open mic arms (P1, P2, P11).
 > 2. No capture starts while speech plays, including speech that starts during the wait; the continuation's timing statement matches E5 (P3, P4, P12).
 > 3. A second press, an agent or thread switch, and an unmount cancel a waiting press (`cancelCapture`).
 > 4. The restart drops pending jobs and keeps the arm's subscriptions and held text (C2; `transformersStt.ts:326-329`). After a worker failure, `live()` is false and the press's restart is the explicit arm, with no second tap (C6, P10). A failed restart leaves the arm without a capture or a status watch (C4, C7).
-> 5. The cue shows only when the controller ended an arm this view did not end (P6, P7). It stays through a re-arm that does not reach listening (P13), and goes when an arm listens or a run arms nothing (P6, P14, P15).
+> 5. The cue shows only when the controller ended an arm this view did not end (P6, P7). It stays through a re-arm for the same agent that does not reach listening (P13), and goes when an arm listens, a run arms nothing or the view switches to another agent (P6, P14, P15, P16).
 > 6. The `endGroupSpeech` refactor leaves the epoch effect's behaviour unchanged.
 > 7. The press made through `micButtonRef.current.click()` always runs from a timer task, never inside a click, and does nothing when the button is gone.
 >
@@ -877,7 +912,7 @@ Every other case is green there: C5 because the candidate calls `onCapture`, and
 - Note the entry at the top of `PROGRESS.md` and the first `### ` heading under `## Era V` in `DECISIONS.md` on the build day (S3's, if merged).
 - `grep -c -F "### BF-1025 slice 2a -- " DECISIONS.md` prints 0.
 
-1. **This prompt:** append `## Build notes` with the campaign of record and any departures, plus a `### Round-1 repair` part: M5's red-first and M6's campaign; the earlier campaign is kept, marked superseded.
+1. **This prompt:** append `## Build notes` with the campaign of record and any departures, plus a `### Round-1 repair` part: M5's red-first and M6's campaign; the earlier campaign is kept, marked superseded. Also a `### Round-2 repair` part: M8's red-first and M9's campaign (the chat rows of M6's campaign are kept, marked superseded).
 2. **`PROGRESS.md`:** a new top entry, dated with the host's local date: `**BF-1025 slice 2a (<date>), #1959 -- a mic press while the agent speaks stops her and listens; in conversation mode one capture, and a released open mic says so.**` Bullets:
    - Cause (§1);
    - Change (§2; rebuild `ui/dist`, no restart);
@@ -888,7 +923,7 @@ Every other case is green there: C5 because the candidate calls `onCapture`, and
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry. ASCII:
 
    ### BF-1025 slice 2a -- a mic press while speech plays stops it and listens once it has ended; in conversation mode the open mic is the only capture (<date>, #1959)
-   - **The rule.** A press while this view's agent or a call's crew member is speaking stops all speech, and a group call's reply batch, and starts listening once a speech end comes after the press, or 500 ms after it when none comes; speech that starts during that wait is stopped too, so no capture starts while speech plays (BF-300's echo rule, kept). In conversation mode the open mic is the only capture: a press never opens a second one, and arming the open mic ends a press capture that is still listening. After a stop a press drops what the open mic heard and listens afresh; after a speech-model failure cancelled the open mic's capture a press restarts it, which is the explicit retry of the model; after the controller released the open mic a press arms it again. "Open mic off. Press the mic to turn it back on." shows the release and stays until an open mic listens or the view arms none. An utterance after an interrupt goes at once.
+   - **The rule.** A press while this view's agent or a call's crew member is speaking stops all speech, and a group call's reply batch, and starts listening once a speech end comes after the press, or 500 ms after it when none comes; speech that starts during that wait is stopped too, so no capture starts while speech plays (BF-300's echo rule, kept). In conversation mode the open mic is the only capture: a press never opens a second one, and arming the open mic ends a press capture that is still listening. After a stop a press drops what the open mic heard and listens afresh; after a speech-model failure cancelled the open mic's capture a press restarts it, which is the explicit retry of the model; after the controller released the open mic a press arms it again. "Open mic off. Press the mic to turn it back on." shows the release and stays until an open mic listens, the view arms none or the view switches to another agent. An utterance after an interrupt goes at once.
    - **Why.** The Captain could not interrupt (BF-300 ignored the press), barge-in never attaches in a call, and a press in conversation mode opened a second capture, so one utterance was sent twice.
    - **Not covered.** Automatic barge-in in calls and its calibration (slice 2b); configuration and server logging (slice 2c); a press-to-talk press while a reply is pending still leaves its text unsent in the composer; a stop between two sentences of a group call's crew reply keeps the call's echo gate closed until that reply's timeout; the main chat's wake-word capture shares the open mic's, and turning wake-word mode off cancels it with no status change, so the open mic reads live while nothing listens until a press after a stop or a re-arm.
    - **Rejected.** A press that pre-empts the open mic through the mic arbiter (the open mic would stay off after one press); re-arming the controller at every interrupt (drops held speech); headset detection (stopping before listening needs none); ending a press capture only from the mic-mode menu (an arm for any other reason would open the open mic beside it).
@@ -961,6 +996,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 10. A press capture listening when the open mic arms (P11).
 11. Speech that starts during the wait (P12).
 12. A re-arm queued behind a press-to-talk lease (P13).
+13. The cue carried to another agent: the production mounts keep this view's state across an agent change, and a queued first arm tells the view nothing (P16).
 
 ## 15. Verified Against Codebase (2026-12-18, base `e0e7ddf81`, tree `0c16c0ca`; `origin/main` `59093b6a7` differs in these files only by BF-1029 slice 2)
 
@@ -1020,6 +1056,17 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 | No test that mocks the controller presses the mic in conversation mode | Grep `hxi_chat_mic_mode_[^']*', 'conversation'\|mic-mode-conversation\|setItem\([^)]*'conversation'\)` over `ui/src/**/*.test.tsx` (9 files), intersected with D1's list | audioControl (its one press, :725, is press-to-talk), bf918 (real controller), conversationWiring (its presses, :156-188, are in tests that set no mode), bf290 (its presses, :100-157, precede its conversation tests, :164-222), File 2 | yes |
 | `terminateTransformersStt` runs only at page unload or test reset | Grep `terminateTransformersStt` in `ui/src` excluding tests | transformersStt.ts:245, :880 (doc), :892 (def), :956 (beforeunload) | yes |
 | A throw out of `armTransformersStt` precedes any status write | Read transformersStt.ts:542-568, :841-874; voiceActivity.ts:866-874; transformersSttStatus.ts:78-87 | after a status write only `subscribePcm` (Set.add) and `_buildTapHandler` (object literal) run; `postMessage` is caught | yes |
+
+### Re-verified for the round-2 repair (2026-12-18, candidate `98c0a48f9`)
+- ProfileChatTab.tsx: :540 the cue; :563-567 `cancelCapture` on `[agentId, activeThreadId]`; :581-595 voice health on `[agentId]`; :694-699 the hydration effect; :2361-2365 the arm effect reads `loadMicMode(agentId)`; :2369, :2380, :2387 runs that arm nothing; :2427-2428, :2624-2625 the arms' cue lines; :2628 `AD-760: mic mode ${mode} armed for agent`; :2640 dependencies; :3230-3238 the press's branches.
+- conversationController.ts: :330-337 `onCapture` before `acquire`; :338 `acquire`; :342-352 stale grant released; :372-386 queued branch, no notify; :454 `_restartCapture` refuses a handle the arm does not own. speechRecognitionArbiter.ts:83-103 (queued returns null), :142-154 `_grantSync`.
+
+| Claim | Run | Found | Holds |
+|---|---|---|---|
+| No production mount keys ProfileChatTab or its panel by agent | Grep `<ProfileChatTab` and `<AgentProfilePanel` in `ui/src` excluding tests | MobileShell.tsx:261, CompactApp.tsx:253, AgentProfilePanel.tsx:875, App.tsx:135; none has `key` | yes |
+| The cue's setters | Grep `setOpenMicReleased` in `ProfileChatTab.tsx` at `98c0a48f9` | :540 (declaration), :2369, :2380, :2387, :2427, :2428, :2624, :2625; after E4a also the hydration effect's line, and the later lines move down by 1 | yes |
+| Only File 2 reads the cue | Grep `bf1025-open-mic-released\|Open mic off` in `ui/src` | ProfileChatTab.tsx, File 2 | yes |
+| No test pins the hydration effect's body | Grep `setMicMode\|loadMicMode\|emptyTranscriptCount\|setMicMenuOpen\|\[agentId\]` in `ui/src/**/*.test.tsx` | bf290:118 (a comment); no `?raw` match | yes |
 
 ## Build notes
 
