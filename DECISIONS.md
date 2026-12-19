@@ -10,6 +10,19 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1427 S4 -- the support reader records whether a counted source holds the adopted claim's figures (2026-12-19, #2075)
+- **Recording, not judging.** The independent reader is built in its deterministic form: one stated rule over the text the retraction rule already read, no model. It writes `support` in the settlement row and changes no judgement, outcome or answer in either mode. Gating `enforce` on it, or a model reader, is decided on the Ship Trial's data. Conditions: `cognitive/retraction_rule.py`, "The support reader".
+- **Figures as written.** Runs of ASCII digits with at most one decimal point; no unit or value normalisation; a claim with no figure reads `no_figure`.
+- **No `state:` source.** The AD-583f providers classify claim text and keep no read an agent could name, so a `state:` name would count for any claim. Settlement by the record is the `record:` and `event:` sources.
+- **The freeze is #2106's.** The working-memory freeze and its restore belong to the stop and the boot; BF-1047 decides the freeze's place after live stops.
+- **Rejected.** A gate on `contains` now (refusals from figures written another way, before any data); a model reader now (spending before the measure); a second lookup in `record` (doubles every read); logging the matched text (claim values in rows agents read); an own config field.
+
+### AD-1427 S2b3 -- an agent can cite its own recalled episodes by id (2026-12-19, #2075)
+- **Shown where citing counts.** A recalled episode of the agent's own shows `episode:<id>` exactly when the retraction rule would count it for that agent at recall time: one function decides both. Message episodes, secondhand and unsourced ones show none; a Captain-labelled direct message or correction shows one when `captain_counts_as_source` is true, so that setting is what decides. Conditions: `cognitive/retraction_rule.py`, "Citable episodes".
+- **No new switch.** Ids are shown while the tool can settle (`open_conflicts_enabled` true, `retraction_rule` shadow or enforce): they serve settle alone.
+- **Form.** The whole id inside the header bracket, `[direct | verified | episode:<id>]`, only when it is 1 to 64 ASCII letters, digits, `_` or `-`; one legend line, only in a section that shows an id, so a section without one is as before. The tool's description and schema are unchanged.
+- **Rejected.** Ids on every own episode (citations that cannot count, 11 characters plus the id each, 43 for a 32-character id); an own config field; gating on the tool's offer; a description change (paid on every offered turn); a short id (the rule looks up whole ids); the id on its own line.
+
 ### BF-1089 -- the HXI calculator fixture's Python child gets its own home and refuses any archive outside its folder (2026-12-19, #2192)
 - **The rule.** A vitest fixture that boots a ProbOS runtime in a Python child gives the child a home inside its own temporary folder (HOME, USERPROFILE and XDG_DATA_HOME, with inherited spellings dropped). Before anything from tests/ loads, the child checks that the production resolver puts the Ship's Archive inside that folder; otherwise it exits non-zero and the fixture fails with the BF-1089 message. When it is inside, the child reports the path relative to the folder, and the fixture requires that path to lie under home.
 - **Why.** BF-919's guard (#1632) lives in tests/conftest.py, which a runpy child never loads, so the fixture opened the operator's archive on every run.
