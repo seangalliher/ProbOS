@@ -11,6 +11,7 @@ import {
   fireEvent,
   render,
   screen,
+  type RenderResult,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -219,6 +220,8 @@ const DM = 'dm';
 const GROUP = 'group';
 const TTS_KEY = `hxi_chat_tts_${AGENT_ID}`;
 const MIC_KEY = `hxi_chat_mic_mode_${AGENT_ID}`;
+const PEER_DM = 'dm-peer';
+const PEER_MIC_KEY = `hxi_chat_mic_mode_${PEER_ID}`;
 const CUE_TEXT = 'Open mic off. Press the mic to turn it back on.';
 
 type JsonValue = Record<string, unknown>;
@@ -229,11 +232,13 @@ let snapshotBefore: ConfigSnapshot | null;
 
 async function renderProfileChat(
   props: { agentId: string; threadId?: string },
-): Promise<void> {
+): Promise<RenderResult> {
+  let view!: RenderResult;
   await act(async () => {
-    render(<ProfileChatTab {...props} />);
+    view = render(<ProfileChatTab {...props} />);
     await Promise.resolve();
   });
+  return view;
 }
 
 function response(body: JsonValue): Response {
@@ -363,11 +368,12 @@ async function flush(): Promise<void> {
 }
 
 /** The lead's 1:1 chat, in conversation mode or press-to-talk, as an ordinary chat or a live call; startup settled. */
-async function mountDm(conversation: boolean, call: boolean): Promise<void> {
+async function mountDm(conversation: boolean, call: boolean): Promise<RenderResult> {
   seed(mkThread(DM, ['captain', AGENT_ID], call), { tts: false, callAudio: true, conversation });
-  await renderProfileChat({ agentId: AGENT_ID, threadId: DM });
+  const view = await renderProfileChat({ agentId: AGENT_ID, threadId: DM });
   await act(async () => { await flush(); });
   expect(screen.queryByTestId(call ? 'call-end' : 'call-start')).not.toBeNull();
+  return view;
 }
 
 /** A live group call of the lead and a peer, press-to-talk; startup settled. */
@@ -874,5 +880,49 @@ describe('BF-1025 S2a a mic press while speech plays', () => {
     act(() => { useStore.getState().setCallAudioEnabled(false); });
     await act(async () => { await flush(); });
     expect(cue()).toBeNull();
+  });
+
+  // P16 (section 4): agent A's open mic was released after a turn (release time 1000 ms), a press-to-talk lease is held elsewhere, and the view switches to agent B, whose mic mode is Conversation.
+  it('P16 an agent switch leaves the released cue behind, and the next agent\'s queued arm lets a press open its own capture', async () => {
+    useSettingsStore.setState({
+      snapshot: { config: { cognitive: { conversation_silence_timeout_ms: 1000 } } } as unknown as ConfigSnapshot,
+    });
+    const view = await mountDm(true, false);
+    expect(getConversationState()).toBe('listening');
+    expect(legacyArms()).toBe(1);
+
+    await captainSays('One turn.');
+    await advanceUntilInactive();
+    expect(getConversationState()).toBe('inactive');
+    expect(cue()?.textContent).toBe(CUE_TEXT);
+
+    localStorage.setItem(PEER_MIC_KEY, 'conversation');
+    const lease = acquire({ holder: 'press_to_talk', priority: PRIORITY_PRESS_TO_TALK });
+    expect(lease).not.toBeNull();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      await act(async () => {
+        const state = useStore.getState();
+        useStore.setState({
+          activeProfileAgent: PEER_ID,
+          chatThreads: new Map([...state.chatThreads, [PEER_DM, mkThread(PEER_DM, ['captain', PEER_ID])]]),
+          threadIdByAgent: new Map([...state.threadIdByAgent, [PEER_ID, PEER_DM]]),
+          threadMessages: new Map([...state.threadMessages, [PEER_DM, []]]),
+        });
+        view.rerender(<ProfileChatTab agentId={PEER_ID} threadId={PEER_DM} />);
+        await flush();
+      });
+      expect(info.mock.calls.some((args) => String(args[0]) === `AD-760: mic mode conversation armed for agent ${PEER_ID}`)).toBe(true);
+      expect({ state: getConversationState(), arms: legacyArms(), scopedArms: scopedArms() })
+        .toEqual({ state: 'inactive', arms: 1, scopedArms: 0 });
+      expect(cue()).toBeNull();
+
+      pressMic();
+      await advance(1);
+      expect({ scopedArms: scopedArms(), arms: legacyArms(), state: getConversationState(), cue: cue()?.textContent ?? null })
+        .toEqual({ scopedArms: 1, arms: 1, state: 'inactive', cue: null });
+    } finally {
+      info.mockRestore();
+    }
   });
 });
