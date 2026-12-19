@@ -84,6 +84,8 @@ const THREAD_ID = 'bf1027-thread';
 const OTHER_THREAD_ID = 'bf1027-other-thread';
 const TTS_KEY = `hxi_chat_tts_${AGENT_ID}`;
 const MIC_KEY = `hxi_chat_mic_mode_${AGENT_ID}`;
+/** BF-1023 (#1956): past the 30-minute greeting recency threshold of `callGreetingRecency.ts`. */
+const PAST_GREETING_RECENCY_MS = 30 * 60 * 1000 + 1_000;
 
 /** Server-side transcript the GET /messages handler returns. Tests push onto this to simulate a message the
  *  server appended without being asked. */
@@ -336,6 +338,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('BF-1027 -- one open HXI plays a live call', () => {
@@ -733,6 +736,9 @@ describe('BF-1027 -- one open HXI plays a live call', () => {
     });
     expect(mocks.stopCameraStream).toHaveBeenCalledTimes(1);
 
+    // BF-1023 (#1956): the second Start comes after the greeting recency threshold, so the new call greets.
+    const realNow = Date.now.bind(Date);
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + PAST_GREETING_RECENCY_MS);
     await act(async () => { fireEvent.click(screen.getByTestId('call-start')); });
     await act(async () => { fireEvent.click(screen.getByTestId('call-audio')); await Promise.resolve(); });
     await waitFor(() => { expect(greetingPosts()).toBe(2); });
@@ -777,6 +783,9 @@ describe('BF-1027 -- one open HXI plays a live call', () => {
       await settle();
     });
     await waitFor(() => { expect(screen.queryByTestId('call-start')).not.toBeNull(); });
+    // BF-1023 (#1956): the second Start comes after the greeting recency threshold, so the new call greets.
+    const realNow = Date.now.bind(Date);
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + PAST_GREETING_RECENCY_MS);
     await act(async () => { fireEvent.click(screen.getByTestId('call-start')); });
     await act(async () => { fireEvent.click(screen.getByTestId('call-audio')); await Promise.resolve(); });
     await waitFor(() => { expect(greetingPosts()).toBe(2); });

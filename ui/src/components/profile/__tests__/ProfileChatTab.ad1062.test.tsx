@@ -3,7 +3,9 @@
 // ProfileChatTab.groupsend.test.tsx — so the greeting logic is exercised through
 // a faithful mirror of triggerCallGreeting + its once/yield guards. Source-level
 // assertions (?raw) then pin the production wiring so the mirror can't silently
-// drift from the real component.
+// drift from the real component. BF-1023 (#1956): whether a new call greets at all
+// (callGreetingRecency.ts) is not mirrored; ProfileChatTab.callGreeting.bf1023.test.tsx
+// proves it on the mounted component.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import profileChatSource from '../ProfileChatTab.tsx?raw';
 
