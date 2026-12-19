@@ -118,7 +118,7 @@ describe('issue1367 ownership IntentSurface real STT', () => {
     return { stt, taps, jobs, worker, armSpy, subscribeSpy, submissions, start, frame, end, utterance, reply, finish, dispose };
   }
 
-  it.each(['success', 'empty', 'error'] as const)('arm-before-subscribe routes a job of the main chat scope: %s', async (outcome) => {
+  it.each(['success', 'empty', 'error'] as const)('U1 arm-before-subscribe routes a job of the main chat scope: %s', async (outcome) => {
     const capture = await setupCapture();
     try {
       render(<IntentSurface />);
@@ -160,7 +160,7 @@ describe('issue1367 ownership IntentSurface real STT', () => {
     } finally { capture.dispose(); }
   });
 
-  it.each(['disable', 'unmount'] as const)('%s preserves scoped PCM and fences late replies of the cancelled main chat capture from the restarted UI', async (shutdown) => {
+  it.each(['disable', 'unmount'] as const)('U2 %s preserves scoped PCM and fences late replies of the cancelled main chat capture from the restarted UI', async (shutdown) => {
     const capture = await setupCapture();
     const releases: Array<() => void> = [];
     try {
