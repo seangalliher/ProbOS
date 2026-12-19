@@ -31,6 +31,27 @@ export interface BargeInOptions {
   cooldownMs: number;
   /** Fires once per onset transition (``below`` → ``above``). */
   onBargeIn: () => void;
+  /** BF-1025 S2b-2 (#1959): called once, at the first disarm, with what this detector saw. A throw is Tier-2. */
+  onEpisode?: (episode: BargeInEpisode) => void;
+}
+
+/** BF-1025 S2b-2 (#1959): what one detector saw between its attach and its first disarm. Numbers only: no audio and
+ *  no words (AD-733c-7). */
+export interface BargeInEpisode {
+  /** ``onBargeIn`` fired at least once. */
+  fired: boolean;
+  /** Frames that carried a score. */
+  frames: number;
+  /** Scored frames at or above ``amplitudeFloorDb``. */
+  framesOverFloor: number;
+  /** Highest score of any scored frame; 0 when none came. */
+  peakScore: number;
+  /** Highest score of a scored frame at or above the floor; 0 when none came. */
+  peakScoreOverFloor: number;
+  /** Highest RMS dBFS of any scored frame; -120 when none came. */
+  peakDbfs: number;
+  /** Onsets that began and were cancelled before ``debounceFrames``: by a frame under the floor or a falling score. */
+  onsetsCancelled: number;
 }
 
 interface InternalState {
@@ -74,6 +95,15 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
     cooldownUntil: 0,
     unsub: null,
   };
+  const episode: BargeInEpisode = {
+    fired: false,
+    frames: 0,
+    framesOverFloor: 0,
+    peakScore: 0,
+    peakScoreOverFloor: 0,
+    peakDbfs: SILENCE_DBFS,
+    onsetsCancelled: 0,
+  };
 
   const handler: PcmTapHandler = {
     onFrame: (frame: Float32Array, _sr: number, score?: number): void => {
@@ -82,6 +112,17 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
       // doing nothing — the controller still has the manual stop
       // affordance.
       if (typeof score !== 'number') return;
+
+      // BF-1025 S2b-2 (#1959): the episode counts every scored frame, those inside a cooldown too.
+      const db = _rmsDbfs(frame);
+      const underFloor = db < opts.amplitudeFloorDb;
+      episode.frames += 1;
+      if (score > episode.peakScore) episode.peakScore = score;
+      if (db > episode.peakDbfs) episode.peakDbfs = db;
+      if (!underFloor) {
+        episode.framesOverFloor += 1;
+        if (score > episode.peakScoreOverFloor) episode.peakScoreOverFloor = score;
+      }
 
       const now = Date.now();
       if (now < state.cooldownUntil) {
@@ -92,12 +133,12 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
       if (state.phase === 'below') {
         // Amplitude floor guards against high-score low-RMS frames
         // (steady noise, fan, HVAC).
-        const db = _rmsDbfs(frame);
-        if (db < opts.amplitudeFloorDb) {
+        if (underFloor) {
           // Cancel any partial onset that was building.
           if (state.onsetCount > 0) {
             state.onsetCount = 0;
             state.cooldownUntil = now + opts.cooldownMs;
+            episode.onsetsCancelled += 1; // a frame under the floor cancelled the onset
           }
           return;
         }
@@ -107,6 +148,7 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
             state.phase = 'above';
             state.onsetCount = 0;
             state.releaseCount = 0;
+            episode.fired = true;
             try { opts.onBargeIn(); } catch { /* Tier-2 */ }
           }
         } else if (state.onsetCount > 0) {
@@ -114,6 +156,7 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
           // cancel and enter cooldown.
           state.onsetCount = 0;
           state.cooldownUntil = now + opts.cooldownMs;
+          episode.onsetsCancelled += 1; // the score fell before the onset completed
         }
       } else {
         // phase === 'above'
@@ -136,6 +179,8 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
     if (state.unsub) {
       try { state.unsub(); } catch { /* Tier-2 */ }
       state.unsub = null;
+      // BF-1025 S2b-2 (#1959): one episode per detector, at its first disarm.
+      try { opts.onEpisode?.({ ...episode }); } catch { /* Tier-2 */ }
     }
     state.phase = 'below';
     state.onsetCount = 0;
