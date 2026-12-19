@@ -2,7 +2,8 @@
  * BF-1029 slice 3 (#1964): conversation mode hears again after a speech-worker failure once an explicit scoped arm
  * (for example a press-to-talk capture) has loaded the model again. The Conversation-mode button's own recovery is
  * BF-1025 slice 2a's case P10 (ProfileChatTab.pressStop.bf1025s2a.test.tsx). The real controller, speech module
- * and status store; doubles only at the worker, the PCM tap and speech output.
+ * and status store; doubles at the worker, the model-health source, the PCM tap and speech output, and the file
+ * passes the controller its own `submitTranscript` and `canListen`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PcmTapHandler } from '../audio/voiceActivity';
