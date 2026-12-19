@@ -77,9 +77,10 @@ describe('BF-1023 -- hasRecentExchange', () => {
     expect(hasRecentExchange(messages, NOW_MS)).toBe(true);
   });
 
-  // U7: the array's last message is older than its first
-  it('U7 the latest time decides when the last message in the array is the older one', () => {
-    const messages = [msg('agent', NOW_S - 60), msg('user', NOW_S - 10_800)];
+  // U7: the array's last message is older than its first, and the recent one is the Captain's
+  it('U7 the latest time decides when the last message in the array is the older one, and a Captain message counts', () => {
+    const messages = [msg('user', NOW_S - 60), msg('agent', NOW_S - 10_800)];
+    expect(messages.map((message) => message.role)).toEqual(['user', 'agent']);
     expect(messages[1].timestamp).toBeLessThan(messages[0].timestamp);
     expect(messages.map(ageMs)).toEqual([60_000, 10_800_000]);
 
