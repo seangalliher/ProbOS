@@ -552,6 +552,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const [stillListening, setStillListening] = useState(false);
   const stillListeningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pausePickMs, setPausePickMs] = useState(getConversationPauseMs);
+  const [pauseSaveFailed, setPauseSaveFailed] = useState(false); // BF-1025 S2b-1: the browser refused the pick (section 2.7)
   const notePause = useCallback((pausing: boolean): void => {
     if (stillListeningTimerRef.current !== null) {
       clearTimeout(stillListeningTimerRef.current);
@@ -727,6 +728,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // BF-1025 S2b-1 (#1959): the mic-mode menu shows this browser's stored pause, read each time it opens.
   useEffect(() => {
     if (micMenuOpen) setPausePickMs(getConversationPauseMs());
+    setPauseSaveFailed(false); // a refused pick is reported until the menu next closes or opens
   }, [micMenuOpen]);
 
   // AD-760/BF-623/AD-985: the natural-conversation arm effect is RELOCATED
@@ -3705,8 +3707,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                         aria-checked={pausePickMs === ms}
                         data-testid={`profile-chat-pause-${ms}`}
                         onClick={() => {
-                          setConversationPauseMs(ms);
-                          setMicMenuOpen(false);
+                          // BF-1025 S2b-1 (#1959): a refused save keeps the menu open, with the stored pick checked, and says so.
+                          if (setConversationPauseMs(ms)) setMicMenuOpen(false);
+                          else setPauseSaveFailed(true);
                         }}
                         style={{
                           width: '100%',
@@ -3730,6 +3733,15 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                         {`${ms / 1000} s`}
                       </button>
                     ))}
+                    {pauseSaveFailed && (
+                      <div
+                        data-testid="profile-chat-pause-save-failed"
+                        role="alert"
+                        style={{ color: '#f0b060', fontSize: 11, padding: '4px 12px 6px', whiteSpace: 'normal' }}
+                      >
+                        Could not save the pause: this browser refused to store it.
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

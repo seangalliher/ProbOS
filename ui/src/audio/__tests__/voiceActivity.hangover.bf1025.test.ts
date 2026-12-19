@@ -245,7 +245,7 @@ describe('BF-1025 S2b-1: the PCM tap tells its subscribers when a pause begins a
   });
 
   // V3: a subscriber whose asked hangover is a getter that changes during a pause.
-  it('V3 the tap reads a subscriber hangover on each frame of a pause', async () => {
+  it('V3 the tap reads a subscriber hangover at each silent frame of a pause after the first', async () => {
     let asked = 3000;
     const asker = subscribeRecorder();
     Object.defineProperty(asker, 'speechEndHangoverMs', { get: () => asked });
@@ -257,5 +257,20 @@ describe('BF-1025 S2b-1: the PCM tap tells its subscribers when a pause begins a
     asked = 1000;
     await pump(SILENCE, 30); // the frame at 1530 ms, past the new 1000 ms
     expect(asker.ends).toBe(1);
+  });
+
+  // V4: a subscriber whose onPauseChange throws at each of three pause events.
+  it('V4 an onPauseChange that throws is reported once, not at each pause', async () => {
+    const OBSERVER_FAILED = '[voice] BF-1025: a pause observer of the voice-activity tap failed; the speech boundaries go on.';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let thrown = 0;
+    const thrower = subscribeRecorder();
+    thrower.onPauseChange = () => { thrown += 1; throw new Error('a pause observer failed'); };
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 300);
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 300);
+    expect(thrown).toBe(3);
+    expect(warn.mock.calls.filter(([message]) => message === OBSERVER_FAILED)).toHaveLength(1);
   });
 });

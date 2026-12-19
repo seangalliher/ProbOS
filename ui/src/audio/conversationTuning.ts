@@ -4,7 +4,8 @@
  * The pause is how long the Captain may stop speaking before conversation mode ends his turn. The right value
  * depends on the speaker, the microphone and the room, so it lives in this browser's localStorage, not in the
  * ship's configuration. The view passes ``getConversationPauseMs`` to the conversation controller's arms
- * (``ArmOptions.speechEndHangoverMs``); press-to-talk never reads it.
+ * (``ArmOptions.speechEndHangoverMs``) and reads it to show the mic-mode menu's pick. Press-to-talk mode arms
+ * nothing, so its capture's end of speech stays at BF-316's 700 ms.
  *
  * No imports: the ProfileChatTab tests that replace the conversation controller with a factory mock still get
  * this module as it is (prompts/bf-1025-s2b1-conversation-pause.md, section 2).
@@ -19,14 +20,23 @@ export const CONVERSATION_PAUSE_CHOICES_MS: readonly number[] = [1000, 1500, 200
 /** This browser's stored pick. */
 export const CONVERSATION_PAUSE_STORAGE_KEY = 'hxi_conversation_pause_ms';
 
-/** The stored pick when it is one of the choices written exactly as ``String(ms)``; otherwise the default. Read on
- *  every call: the controller reads it on each frame of a pause, so a pick applies at the next frame. */
+/** Set once the storage has refused a read, so the failure is reported once per page and not at each silent frame. */
+let _readFailureReported = false;
+
+/** The stored pick when it is one of the choices written exactly as ``String(ms)``; otherwise the default. Read from
+ *  storage on every call: through an arm's getter the tap calls it at each silent frame of a pause after the first,
+ *  so a pick applies at the next such frame. */
 export function getConversationPauseMs(): number {
   let stored: string | null;
   try {
     stored = localStorage.getItem(CONVERSATION_PAUSE_STORAGE_KEY);
-  } catch {
-    return CONVERSATION_PAUSE_DEFAULT_MS; // Tier-2: storage that cannot be read, or none, keeps the default pause
+  } catch (err) {
+    // Log-and-degrade, once per page: storage that cannot be read, or none, keeps the default pause.
+    if (!_readFailureReported) {
+      _readFailureReported = true;
+      console.warn('[voice] BF-1025: the stored pause before sending could not be read; conversation mode uses the default pause.', err);
+    }
+    return CONVERSATION_PAUSE_DEFAULT_MS;
   }
   const picked = CONVERSATION_PAUSE_CHOICES_MS.find((ms) => String(ms) === stored);
   return picked ?? CONVERSATION_PAUSE_DEFAULT_MS;
@@ -39,7 +49,15 @@ export function setConversationPauseMs(ms: number): boolean {
   try {
     localStorage.setItem(CONVERSATION_PAUSE_STORAGE_KEY, String(ms));
     return true;
-  } catch {
-    return false; // Tier-2: the pick is not kept, and the stored pause stays in force
+  } catch (err) {
+    // Log-and-degrade at each refused write (a click, not a frame): the pick is not kept, the stored pause stays in
+    // force, and the mic-mode menu says so.
+    console.warn('[voice] BF-1025: this browser refused to store the pause before sending; the stored pause stays in force.', err);
+    return false;
   }
+}
+
+/** Test hook: forget that a refused read was reported. */
+export function _resetConversationTuningForTests(): void {
+  _readFailureReported = false;
 }

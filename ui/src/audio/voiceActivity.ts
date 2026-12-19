@@ -85,7 +85,8 @@ export interface PcmTapHandler {
   /** BF-1025 S1 (#1959): the sustained silence (ms) this subscriber needs before ``onSpeechEnd``.
    *  The end of speech is one event for every subscriber, so the tap waits for the longest any
    *  subscriber asks, never less than SILENCE_HANGOVER_MS and never more than 5 s. BF-1025 S2b-1: read
-   *  on each frame of a pause, so a getter's change applies at the next frame. */
+   *  at each silent frame of a pause after the first, which only starts the silence clock, so a getter's
+   *  change applies at the next such frame. */
   speechEndHangoverMs?: number;
   /** BF-1025 S2b-1 (#1959): ``true`` at the frame that starts the silence clock (a pause in speech began);
    *  ``false`` at the frame of speech that resumes before the pause reaches the hangover. A pause that reaches
@@ -126,14 +127,22 @@ function _speechEndHangoverMs(): number {
   return Math.min(hangover, SPEECH_END_HANGOVER_MAX_MS);
 }
 
+/** BF-1025 S2b-1 (#1959): set once a pause observer has thrown, so the failure is reported once per page. */
+let _pauseObserverFailureReported = false;
+
 /** BF-1025 S2b-1 (#1959): tells every subscriber that a pause in speech began or ended (``onPauseChange``). */
 function _tellPause(loop: LoopState, pausing: boolean, now: number): void {
   for (const handler of _pcmSubscribers) {
     if (_loopStale(loop)) return;
     try {
       handler.onPauseChange?.(pausing, now);
-    } catch {
-      // Tier-2: an observer of pauses cannot change the speech boundaries.
+    } catch (err) {
+      // Log-and-degrade, once per page: an observer of pauses cannot change the speech boundaries, and an
+      // observer that throws would throw at every pause.
+      if (!_pauseObserverFailureReported) {
+        _pauseObserverFailureReported = true;
+        console.warn('[voice] BF-1025: a pause observer of the voice-activity tap failed; the speech boundaries go on.', err);
+      }
     }
   }
 }
@@ -902,4 +911,5 @@ export function _peekPcmSubscriberCount(): number {
 export function _resetPcmSubscribers(): void {
   _pcmSubscribers.clear();
   if (_state) _state.tapSpeaking = false;
+  _pauseObserverFailureReported = false; // BF-1025 S2b-1: the once-per-page report, for test order
 }

@@ -197,9 +197,10 @@ vi.mock('../../../audio/voiceActivity', () => ({
 }));
 
 vi.mock('../../../audio/useMeetingVoice', () => ({
-  useMeetingVoice: () => ({
+  // Like the real hook, no crew member speaks outside an active meeting (useMeetingVoice.ts:121-124 settles such a batch at once).
+  useMeetingVoice: (opts: { meetingActive: boolean }) => ({
     speakReplies: mocks.speakMeetingReplies,
-    speakingAgentId: meeting.speaking,
+    speakingAgentId: opts.meetingActive ? meeting.speaking : null,
   }),
 }));
 
@@ -474,6 +475,7 @@ const legacyJobs = (): number => stt.captures.get(undefined)?.length ?? 0;
 const muted = (): boolean => screen.queryByTestId('mic-indicator-ring-muted') !== null;
 const cue = (): HTMLElement | null => screen.queryByTestId('bf1025-open-mic-released');
 const STILL_TEXT = 'Still listening...';
+const SAVE_FAILED_TEXT = 'Could not save the pause: this browser refused to store it.';
 const PAUSE_KEY = 'hxi_conversation_pause_ms';
 const stillCue = (): HTMLElement | null => screen.queryByTestId('bf1025-still-listening');
 
@@ -1046,8 +1048,8 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
     }
   });
 
-  // W5: a shown cue while the agent's speech plays, then a pause while a call's crew member speaks.
-  it('W5 the cue is not shown while the agent or a crew member speaks', async () => {
+  // W5: a shown cue in ordinary chat while the agent's speech plays, then after it stops.
+  it('W5 the cue is not shown while the agent speaks', async () => {
     await mountDm(true, false);
     pauseChanges(true);
     await advance(700);
@@ -1055,15 +1057,6 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
     agentSpeaks(AGENT_ID);
     expect(stillCue()).toBeNull();
     act(() => { speech.stop(); });
-    expect(stillCue()).not.toBeNull();
-
-    meeting.speaking = PEER_ID;
-    pauseChanges(true);
-    await advance(700);
-    expect(stillCue()).toBeNull();
-    meeting.speaking = null;
-    pauseChanges(true);
-    await advance(700);
     expect(stillCue()).not.toBeNull();
   });
 
@@ -1109,4 +1102,62 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
       expect(stillCue()).toBeNull();
     },
   );
+
+  // W8: an armed open mic in ordinary chat; the browser refuses to store the pause; 3 s picked; the menu closed and opened again.
+  it('W8 a pick the browser refuses to store keeps the menu open, the stored pick checked, and says so', async () => {
+    await mountDm(true, false);
+    expect(getConversationState()).toBe('listening');
+    expect(openMicTap().speechEndHangoverMs).toBe(1500);
+    const storeItem = Storage.prototype.setItem;
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key: string, value: string) => {
+      if (key === PAUSE_KEY) throw new Error('quota');
+      storeItem.call(localStorage, key, value);
+    });
+    try {
+      toggleMicMenu();
+      fireEvent.click(screen.getByTestId('profile-chat-pause-3000'));
+      const menu = screen.getByTestId('profile-chat-mic-mode-menu');
+      expect(within(menu).getByRole('alert').textContent).toBe(SAVE_FAILED_TEXT);
+      expect(screen.getByTestId('profile-chat-pause-1500').getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByTestId('profile-chat-pause-3000').getAttribute('aria-checked')).toBe('false');
+      expect(localStorage.getItem(PAUSE_KEY)).toBeNull();
+      expect(openMicTap().speechEndHangoverMs).toBe(1500);
+      expect(legacyArms()).toBe(1);
+    } finally {
+      refuse.mockRestore();
+    }
+    toggleMicMenu();
+    expect(screen.queryByTestId('profile-chat-mic-mode-menu')).toBeNull();
+    toggleMicMenu();
+    expect(screen.getByTestId('profile-chat-mic-mode-menu')).not.toBeNull();
+    expect(screen.queryByTestId('profile-chat-pause-save-failed')).toBeNull();
+  });
+
+  // W9: a live group call of the lead and a peer in conversation mode; a typed message whose reply batch the meeting voice speaks as the peer, then the batch ends.
+  it('W9 in a group call the cue is not shown while a crew member speaks', async () => {
+    groupReplies = [{ agent_id: PEER_ID, callsign: 'Peer', text: 'Peer reply.' }];
+    mocks.speakMeetingReplies.mockImplementation((replies: GroupReply[], hooks: MeetingHooks) => {
+      meeting.speaking = PEER_ID;
+      hooks.onUtteranceStart(replies[0]);
+    });
+    seed(mkThread(GROUP, ['captain', AGENT_ID, PEER_ID], true), { tts: false, callAudio: true, conversation: true });
+    await renderProfileChat({ agentId: AGENT_ID, threadId: GROUP });
+    await act(async () => { await flush(); });
+    expect(screen.queryByTestId('meeting-view-stub')).not.toBeNull();
+    expect(getConversationState()).toBe('listening');
+
+    sendTyped('Crew report');
+    await act(async () => { await flush(); });
+    expect(mocks.speakMeetingReplies).toHaveBeenCalledTimes(1);
+    expect((mocks.speakMeetingReplies.mock.calls[0][0] as GroupReply[]).map((reply) => reply.agent_id)).toEqual([PEER_ID]);
+    expect(meeting.speaking).toBe(PEER_ID);
+    pauseChanges(true);
+    await advance(700);
+    expect(stillCue()).toBeNull();
+
+    meeting.speaking = null;
+    pauseChanges(true);
+    await advance(700);
+    expect(stillCue()?.textContent).toBe(STILL_TEXT);
+  });
 });

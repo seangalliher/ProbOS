@@ -45,6 +45,7 @@ import {
   CONVERSATION_PAUSE_STORAGE_KEY,
   getConversationPauseMs,
   setConversationPauseMs,
+  _resetConversationTuningForTests,
 } from '../conversationTuning';
 
 const FRAME_MS = 30;
@@ -107,6 +108,7 @@ beforeEach(() => {
   _resetConversationControllerForTests();
   _resetArbiter();
   localStorage.clear();
+  _resetConversationTuningForTests();
   level = SILENCE;
   clock = 1_000;
   pumped = 0;
@@ -309,5 +311,68 @@ describe('BF-1025 S2b-1: the picked pause and the pause events, through the real
       ends += 1;
       expect(probe.ends, label).toBe(ends);
     }
+  });
+
+  // K8: a subscriber that subscribed before the arm disarms the controller when the loop stops, mid-pause.
+  it('K8 an arm that ends while a loop stop is told hears no pause end from that stop', async () => {
+    await expect(startVoiceActivity()).resolves.toBe(true);
+    let disarms = 0;
+    const disarmer: PcmTapHandler = {
+      onFrame: () => undefined,
+      onLoopStopped: () => { disarms += 1; disarmConversationMode(); },
+    };
+    subscribePcm(disarmer);
+    const heard: boolean[] = [];
+    armWithPause((pausing) => { heard.push(pausing); });
+    expect(_peekPcmSubscriberCount()).toBe(2);
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 300);
+    expect(heard).toEqual([true]);
+
+    stopVoiceActivity();
+    expect(disarms).toBe(1);
+    expect(getConversationState()).toBe('inactive');
+    expect(_peekPcmSubscriberCount()).toBe(1);
+    expect(heard).toEqual([true]);
+  });
+
+  // K9: a stored 2 s pause; storage that refuses writes, then storage that cannot be read, each tried three times.
+  it('K9 the pause store warns at each refused write and once for unreadable storage', () => {
+    const WRITE_REFUSED = '[voice] BF-1025: this browser refused to store the pause before sending; the stored pause stays in force.';
+    const READ_FAILED = '[voice] BF-1025: the stored pause before sending could not be read; conversation mode uses the default pause.';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const said = (text: string): number => warn.mock.calls.filter(([message]) => message === text).length;
+    expect(setConversationPauseMs(2000)).toBe(true);
+    expect(said(WRITE_REFUSED)).toBe(0);
+
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    for (let i = 0; i < 3; i += 1) expect(setConversationPauseMs(3000)).toBe(false);
+    expect(said(WRITE_REFUSED)).toBe(3);
+    expect(getConversationPauseMs()).toBe(2000);
+    expect(said(READ_FAILED)).toBe(0);
+
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    for (let i = 0; i < 3; i += 1) expect(getConversationPauseMs()).toBe(1500);
+    expect(said(READ_FAILED)).toBe(1);
+  });
+
+  // K10: an arm whose pause getter throws at each silent frame of a 1.5 s pause.
+  it('K10 a pause getter that throws is reported once, not at each frame', async () => {
+    const GETTER_FAILED = '[voice] BF-1025: the pause getter of a conversation arm failed; the arm keeps the default pause.';
+    await expect(startVoiceActivity()).resolves.toBe(true);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let reads = 0;
+    armConversationMode({
+      agentId: 'seam-agent',
+      submitTranscript: async () => undefined,
+      speechEndHangoverMs: () => { reads += 1; throw new Error('the pause store failed'); },
+    });
+    expect(getConversationState()).toBe('listening');
+    const probe = subscribeProbe();
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 1530); // frames at 0..1500 ms: the speech ends at 1500
+    expect(probe.ends).toBe(1);
+    expect(reads).toBeGreaterThan(1);
+    expect(warn.mock.calls.filter(([message]) => message === GETTER_FAILED)).toHaveLength(1);
   });
 });
