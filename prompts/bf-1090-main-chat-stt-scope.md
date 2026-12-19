@@ -21,7 +21,7 @@
 1. With wake-word mode on, the main chat arms the speech module's legacy capture (`IntentSurface.tsx:304-305`). A profile's open mic arms the same capture (`conversationController.ts:395`).
 2. Whichever side arms second gets the module's single disarm back (`transformersStt.ts:844`). That disarm cancels the whole legacy capture and writes no status (`:882-885`, `:303-334`).
 3. **F247 (from slice 2a).** Turning wake-word mode off (`IntentSurface.tsx:322`) cancels the open mic's capture. `live()` still reads true (`conversationController.ts:332`; `_sttCaptureLost` is set only on an `error` status, `:428-429`). So a press with nothing playing returns at `ProfileChatTab.tsx:3238` and nothing listens.
-4. **Reverse (older than slice 2a).** The controller's release (`conversationController.ts:792-794`) cancels the main chat's capture. The main chat's listener stays registered (`transformersStt.ts:315-327` releases only scoped registrations) and hears nothing, with no status, until wake-word mode is toggled (`IntentSurface.tsx:324`).
+4. **Reverse (older than slice 2a).** The controller's release (`conversationController.ts:792-794`) cancels the main chat's capture. The main chat's listener stays registered (`transformersStt.ts:315-327` releases only scoped registrations) and hears nothing, with no status, until the effect runs again: its dependencies are `sttEnabled` and `wakeWordEnabled` (`IntentSurface.tsx:324`), and a remount runs it too.
 
 ## 2. Solution: capture ownership (stated here only; every other mention refers to this section)
 
@@ -31,7 +31,7 @@
 4. Effects:
    - while both are on, each capture transcribes the utterance (S3);
    - the main chat gets final transcripts only (`transformersStt.ts:793`) and empty finals, which it ignores (`IntentSurface.tsx:307-308`);
-   - after a speech-worker failure the main chat's registrations are released (`:315-327`), and it stays off until wake-word mode is toggled.
+   - after a speech-worker failure the main chat's registrations are released (`:315-327`), and it stays off until its effect runs again (wake-word mode or offline speech-to-text toggled, or the view remounted).
 
 **Rejected:**
 - Every press restarts: it drops what the open mic heard on each press.
@@ -128,7 +128,7 @@ SEARCH
 ```
 REPLACE
 ```
-  it.each(['success', 'empty', 'error'] as const)('arm-before-subscribe routes a job of the main chat scope: %s', async (outcome) => {
+  it.each(['success', 'empty', 'error'] as const)('U1 arm-before-subscribe routes a job of the main chat scope: %s', async (outcome) => {
     const capture = await setupCapture();
     try {
       render(<IntentSurface />);
@@ -147,7 +147,7 @@ SEARCH
 ```
 REPLACE
 ```
-  it.each(['disable', 'unmount'] as const)('%s preserves scoped PCM and fences late replies of the cancelled main chat capture from the restarted UI', async (shutdown) => {
+  it.each(['disable', 'unmount'] as const)('U2 %s preserves scoped PCM and fences late replies of the cancelled main chat capture from the restarted UI', async (shutdown) => {
 ```
 
 **T4.** U2: the variable name (`:192-197`). The assertions are unchanged.
@@ -396,7 +396,7 @@ Totals: 3 rows.
 - Stated consequences of section 2 (not defects):
   - two transcriptions per utterance while both are on;
   - the main chat gets finals only;
-  - after a speech-worker failure the main chat stays off until wake-word mode is toggled.
+  - after a speech-worker failure the main chat stays off until its effect runs again (wake-word mode or offline speech-to-text toggled, or the view remounted).
 
 ## 9. Follow-ups and inheritance
 
@@ -415,7 +415,7 @@ Totals: 3 rows.
 > 2. `transformersStt.ts`, `conversationController.ts` and `ProfileChatTab.tsx` are unchanged.
 > 3. The main chat's listener still ignores empty or whitespace text, which the scoped domain delivers (`transformersStt.ts:794`), and loses only partials (`:793`).
 > 4. Turning wake-word mode off cannot cancel the open mic's capture, and the open mic's release cannot cancel the main chat's, in either arm order (S1, S2).
-> 5. S1 to S3 use the real speech module, the real controller and the real `IntentSurface`, with doubles only at the worker, the PCM tap, the wake-word loop and fetch. Each asserts its premise before its claim, and each resets the controller and the arbiter in `finally`.
+> 5. S1 to S3 use the real speech module, the real controller and the real `IntentSurface`, and the harness `setupCapture` (`IntentSurface.audioRender.test.tsx:40-80` at `cf1ffd30b`) substitutes the worker, the model-health source, the PCM tap, the wake-word loop, the routing sound and fetch, and runs on fake timers. Each asserts its premise before its claim, and each resets the controller and the arbiter in `finally`.
 > 6. U1 replaces a pin of the legacy arm with a pin of the scoped arm. U2's assertions are unchanged.
 > 7. File B's edits are comments only, and its assertions are unchanged.
 > 8. Section 8's consequences are acceptable and are stated, not hidden.
@@ -441,7 +441,7 @@ Totals: 3 rows.
    ### BF-1090 -- the main chat's wake-word capture gets its own capture scope (<date>, #1959, F247 of #2034)
    - **The rule.** The main chat's always-on offline speech-to-text arms and listens in a capture scope of its own. The legacy capture domain is left to the conversation controller's open mic. Neither can cancel the other's capture.
    - **Why.** Both shared the legacy domain, whose disarm cancels it for everyone with no status. Turning wake-word mode off left a profile's open mic deaf while it still read live, so a mic press did nothing (F247, from BF-1025 slice 2a). The open mic's release left the main chat deaf in the same way.
-   - **Not covered.** Cross-talk while both are on (each still hears the microphone; F249); two transcriptions per utterance in that state; the main chat stays off after a speech-worker failure until wake-word mode is toggled.
+   - **Not covered.** Cross-talk while both are on (each still hears the microphone; F249); two transcriptions per utterance in that state; the main chat stays off after a speech-worker failure until its effect runs again (wake-word mode or offline speech-to-text toggled, or the view remounted).
    - **Rejected.** A liveness read in the speech module (repairs only the press); a scope for the controller (rewrites slice 2a's restart and slice 3's retap); reference-counting the legacy domain (changes its contract); every press restarts (drops what the open mic heard).
 4. **`docs/development/roadmap.md`:** no row.
 5. **Ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
@@ -460,10 +460,10 @@ Totals: 3 rows.
 - **Commit messages** end their prose with `Refs #1959`, before the trailers.
 - **Pre-push scan:** the S2a contract's section 12 scan prints nothing.
 - **The live check (the Captain's actions):**
-  1. Rebuild `ui/dist` and hard-refresh.
+  1. Rebuild `ui/dist` and hard-refresh. The browser's audio loop must be running: it starts only when `perception.vad_engagement_enabled` is true (`App.tsx:114-124`; it is true in `config/system.yaml` under `perception:`), and with it off no capture hears anything.
   2. With offline speech-to-text on, turn on wake-word mode in the main chat.
-  3. Open a profile, set the mic to Conversation, and let the open mic listen.
-  4. Turn wake-word mode off. Speak to the agent without pressing: the agent receives it and answers.
+  3. Open a profile, set the mic to Conversation, and let the open mic listen. Speak to the agent once without pressing: the agent receives it and answers (the open mic hears).
+  4. Turn wake-word mode off. Speak to the agent again without pressing: the agent receives it and answers.
   5. Press the mic while nothing plays: nothing changes, and the open mic keeps listening.
   6. Turn wake-word mode on again. End the conversation (switch to press-to-talk, or wait for "Open mic off"), then speak a request to the main chat: it is submitted.
   7. Expected, and not this change's defect: while both are on, speech to the agent also appears in the main chat (F249).
@@ -481,7 +481,7 @@ Totals: 3 rows.
 
 ## 14. Prior Art and Blind Spots
 
-- **External:** none sought. This is ProbOS capture-ownership plumbing with no outside analogue. `docs/research/reference-projects.md`, Speech and voice (interval 180 days): every row was reviewed on or after 2026-11-29, so nothing is overdue as of 2026-12-19.
+- **External:** none sought. This reuses ProbOS's existing capture-scope mechanism (Internal, below). `docs/research/reference-projects.md`, Speech and voice (interval 180 days): every row was reviewed on or after 2026-11-29, so nothing is overdue as of 2026-12-19.
 - **Internal:** #1367 added capture scopes for per-owner isolation (`a82760764`, "isolate avatar and microphone ownership"). The press-to-talk capture already uses one (`ProfileChatTab.tsx:3284`, `:3323`). **Adopted:** this change moves one more consumer onto that mechanism.
 - **Blind spots settled:**
   1. Both arm orders (S1, S2).
