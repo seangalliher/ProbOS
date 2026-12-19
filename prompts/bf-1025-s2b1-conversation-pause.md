@@ -1192,7 +1192,7 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
 | W2 (x2) | red | no `profile-chat-pause-3000` item; its first check of 1500 holds |
 | W3 (x2), W4, W5, W6 (x2), W7 (x2) | red | no cue is ever shown, so each case fails at its first "shown" check |
 
-**Totals:** 17 new cases (21 runs) and 1 amended case (T7). On the base, 11 new cases (15 runs) are red: V1, V2, K1, K3, K4, W1 to W7. 6 cases are green: V3, K2, K5, K6, K7, and T7 amended.
+**Totals:** 17 new cases (21 runs) and 1 amended case (T7). On the base, 12 new cases (16 runs) are red: V1, V2, K1, K3, K4, W1 to W7. The other 5 new cases and the amended T7 are green: V3, K2, K5, K6, K7, and T7.
 
 ## 5. Enumeration (for the reviewer)
 
