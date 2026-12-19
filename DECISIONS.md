@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1427 S4 -- the support reader records whether a counted source holds the adopted claim's figures (2026-12-19, #2075)
+- **Recording, not judging.** The independent reader is built in its deterministic form: one stated rule over the text the retraction rule already read, no model. It writes `support` in the settlement row and changes no judgement, outcome or answer in either mode. Gating `enforce` on it, or a model reader, is decided on the Ship Trial's data. Conditions: `cognitive/retraction_rule.py`, "The support reader".
+- **Figures as written.** Runs of ASCII digits with at most one decimal point; no unit or value normalisation; a claim with no figure reads `no_figure`.
+- **No `state:` source.** The AD-583f providers classify claim text and keep no read an agent could name, so a `state:` name would count for any claim. Settlement by the record is the `record:` and `event:` sources.
+- **The freeze is #2106's.** The working-memory freeze and its restore belong to the stop and the boot; BF-1047 decides the freeze's place after live stops.
+- **Rejected.** A gate on `contains` now (refusals from figures written another way, before any data); a model reader now (spending before the measure); a second lookup in `record` (doubles every read); logging the matched text (claim values in rows agents read); an own config field.
+
 ### AD-1427 S2b3 -- an agent can cite its own recalled episodes by id (2026-12-19, #2075)
 - **Shown where citing counts.** A recalled episode of the agent's own shows `episode:<id>` exactly when the retraction rule would count it for that agent at recall time: one function decides both. Message episodes, secondhand and unsourced ones show none; a Captain-labelled direct message or correction shows one when `captain_counts_as_source` is true, so that setting is what decides. Conditions: `cognitive/retraction_rule.py`, "Citable episodes".
 - **No new switch.** Ids are shown while the tool can settle (`open_conflicts_enabled` true, `retraction_rule` shadow or enforce): they serve settle alone.
