@@ -1949,7 +1949,7 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
 - `src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx`
 - `src/__tests__/ProfileChatTab.conversationWiring.test.tsx`
 
-Neither run includes a file on the lane's cap-culprit list. `npx tsc -b` runs through the guarded wrapper, when no gate is running, on the repaired candidate before its review, and again in M3.
+Neither run includes a file on the lane's cap-culprit list. `npx tsc -b` runs through the guarded wrapper (`tsc_guarded.ps1`) on the repaired candidate before its review, and again in M3; the Build notes say whether a gate was running at each run.
 
 | M | Who | Files | Commands | Records |
 |---|---|---|---|---|
@@ -1958,6 +1958,8 @@ Neither run includes a file on the lane's cap-culprit list. `npx tsc -b` runs th
 | Campaign | orchestrator | none | §6, guarded, one worker | the campaign of record |
 | R1 | Builder | §3a: the test blocks (T1-R1 to T4-R4), then the production blocks (TUN-R1 to CH-R4) | Apply the test blocks; run T1, T2 and T4: §4's candidate table must hold, and every other case is green. Apply the production blocks; Run A, then Run B: all green. A case off its listed result, or a SEARCH that does not occur exactly once, is a hard stop. | each case's result in both runs; each run's counts; sha256 of the 4 production files |
 | Campaign (round 1) | orchestrator | none | all §6 rows (every production file changed), then the probes X1 to X4; `npx tsc -b`; guarded, one worker | the campaign of record, replacing M2's |
+| R2 | Builder | §3b: TUN-S1 and VA-S1 (comments only) | Apply the two blocks. No test and no build runs in this milestone. The sha256 of the two files must equal the oracle's, and each line that `git diff` shows added or removed starts, after its white space, with `*` or `//`. | sha256 of the 2 files; the changed lines |
+| Campaign (round 2) | orchestrator | none | the rows of the two changed files (A1 to A6 and U1 to U7) and the probe X3, then Run A, Run B and `npx tsc -b`; guarded, one worker | the rows' results, which replace round 1's for those rows |
 | M3 | orchestrator, after merging `origin/main` (tracker conflicts at the top of `PROGRESS.md`, `DECISIONS.md` and the ledger pair) | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
 
 - **Readings for the Builder:** apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it; do not adapt it. List any judgement made where this prompt is silent. No `git stash`; stage by path; never `git add -A`.
@@ -1996,6 +1998,8 @@ Neither run includes a file on the lane's cap-culprit list. `npx tsc -b` runs th
 >
 > **Round 1.** Review the delta from `c88657eaa` to the repaired candidate against §3a and properties 2, 4, 5, 7 and 8; the findings it answers are round 1's F1 to F7.
 >
+> **Round 2.** Review the delta from `088c9a4f7` to the next candidate against §3b and the contract's text edits (§2.3, §7, §11, §12 and §15); the findings it answers are round 2's R2-F1 to R2-F4. The code delta is two comments: each line `git diff` shows added or removed in the two production files starts, after its white space, with `*` or `//`.
+>
 > **Consumers:**
 > - the tap's other subscribers (`transformersStt.ts:862`, `whisperStt.ts:164`, `bargeInDetector.ts:134`, `ProfileChatTab.tsx:486`);
 > - both arms of `ProfileChatTab`;
@@ -2011,7 +2015,7 @@ Neither run includes a file on the lane's cap-culprit list. `npx tsc -b` runs th
 - Note the entry at the top of `PROGRESS.md` and the first `### ` heading under `## Era V` in `DECISIONS.md` on that day.
 - `grep -c -F "### BF-1025 slice 2b-1 -- " DECISIONS.md` prints 0.
 
-1. **This prompt:** append `## Build notes` with M1's red-first, M2's counts, R1's red-first and counts, the round-1 campaign of record (it replaces M2's), and the departures: `tsc -b` ran on `c88657eaa` before review under the old §7 rule (exit 0, 18.5 s, guarded wrapper); M1's commit message `2f7187206` cites Build notes that did not exist yet; X5 is superseded by rows C17 and C18.
+1. **This prompt:** append `## Build notes` with M1's red-first, M2's counts, R1's red-first and counts, the round-1 campaign of record (it replaces M2's) with the rows of the two files that §3b changed re-run, review rounds 1 and 2, and the departures: `tsc -b` ran on `c88657eaa` before review under the old §7 rule (exit 0, 18.5 s, guarded wrapper); M1's commit message `2f7187206` cites Build notes that did not exist yet; X5 is superseded by rows C17 and C18; the first run of rows C15, C17 and C18 did not compile, and the rows were re-run after `088c9a4f7` amended their `new` texts; R1's red-first ran in two parts, because block T2-R2's call of the new test hook fails every case of file T2 until block TUN-R3 exists; `tsc -b` on the repaired candidate ran while a gate was running (the guarded wrapper's record says so); and the message of commit `61e536137` says that press-to-talk "arms nothing" (round 2's R2-F2: §3b repairs the comment, and the message is not rewritten).
 2. **`PROGRESS.md`:** a new top entry, dated with the host's local date: `**BF-1025 slice 2b-1 (<date>), #1959 -- conversation mode's pause before sending is a per-browser setting (1 to 3 s), and a long pause says "Still listening...".**` Bullets:
    - **Cause** (§1);
    - **Change** (§2; rebuild `ui/dist`, no restart);
@@ -2022,7 +2026,7 @@ Neither run includes a file on the lane's cap-culprit list. `npx tsc -b` runs th
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry. ASCII:
 
    ### BF-1025 slice 2b-1 -- conversation mode's pause before sending is a per-browser setting, and a long pause says "Still listening..." (<date>, #1959)
-   - **The rule.** In conversation mode the Captain's turn ends after the pause he picks in the mic-mode menu ("Pause before sending": 1, 1.5, 2, 2.5 or 3 s; 1.5 s when nothing valid is stored), kept in this browser's localStorage (`hxi_conversation_pause_ms`). The open mic reads it at each silent frame of a pause after the first, so a pick applies without a re-arm; a pick the browser refuses to store keeps the menu open and says so; press-to-talk keeps 700 ms. Once a pause has run 700 ms the view says "Still listening..." until speech resumes, the speech ends, the voice-activity loop stops or the open mic ends; it is not shown while the agent or a crew member speaks.
+   - **The rule.** In conversation mode the Captain's turn ends after the pause he picks in the mic-mode menu ("Pause before sending": 1, 1.5, 2, 2.5 or 3 s; 1.5 s when nothing valid is stored), kept in this browser's localStorage (`hxi_conversation_pause_ms`). The open mic reads it at each silent frame of a pause after the first, so a pick applies without a re-arm; a pick the browser refuses to store keeps the menu open and says so; press-to-talk, which does not arm the controller, keeps its local capture's 700 ms. Once a pause has run 700 ms the view says "Still listening..." until speech resumes, the speech ends, the voice-activity loop stops or the open mic ends; it is not shown while the agent or a crew member speaks.
    - **Why.** #1959: thinking pauses in lessons run past 1.5 s, and the right pause depends on the speaker, the microphone and the room.
    - **Not covered.** Automatic barge-in in calls (2b-2), calibration (2b-3), group-call barge-in (2b-4), server logging (2c, 2b-5), a semantic end-of-turn model (AD-1389, #1965).
    - **Rejected.** A config field (the value belongs to one speaker and room); a grace window after the pause (same end time, plus a held-but-not-pending state for BF-1088); re-arming on a pick (drops held speech); a `<select>` in the role="menu" popover; keeping the default in the controller (factory mocks of the controller would throw when the view reads it).
@@ -2048,14 +2052,14 @@ Neither run includes a file on the lane's cap-culprit list. `npx tsc -b` runs th
 **Pre-push scan:** the scan of `prompts/bf-1025-s2a-press-stops-speech.md` §12, over the commits, the title and the body, prints nothing.
 
 **The live check (the Captain's actions).** Prerequisites, all of them:
-- The local speech model is loaded: the mic's tooltip shows it ready. The browser's own recognition, the fallback, ends speech after a fixed 1.5 s gap (`ProfileChatTab.tsx:3322`), so this check needs the local model.
+- The local speech model is loaded: the mic's tooltip shows it ready. The browser's own recognition, the fallback, ends speech after a fixed 1.5 s gap (`endOfSpeechGapMs: 1500` in `ProfileChatTab.tsx`), so this check needs the local model.
 - Ezri's 1:1 chat is open, not a call, and TTS for Ezri is off, so no reply audio hides the cue or holds the open mic.
 - The browser's audio loop is running: `perception.vad_engagement_enabled` is true in the ship's configuration (the checked-in `config/system.yaml` sets it under `perception:`, and `ui/src/App.tsx:114-124` starts the loop only then). The pause events and the pause he picks both live in that loop.
-- The open mic is armed when steps 3 and 4 start. The release time (`cognitive.conversation_silence_timeout_ms`, 30000 in the checked-in `config/system.yaml`) ends it after that much quiet following a turn, and "Open mic off. Press the mic to turn it back on." then shows. Start each of those steps within 30 s of the previous reply, or press the mic first if that line shows.
+- Each of steps 3 and 4 starts with the open mic armed afresh. The release time (`cognitive.conversation_silence_timeout_ms`, 30000 in the checked-in `config/system.yaml`) starts when the agent's reply ends, keeps running while he speaks and is cancelled when his next utterance has been transcribed, so an open mic that has already answered once can release in the middle of a long pause, and "Open mic off. Press the mic to turn it back on." then shows. An open mic armed afresh has no release time running until its first reply: in a 1:1 chat the timer starts only in `_enterSilencePending`, which `markAgentReplyComplete` calls when a reply ends (Verified for the round-2 repair, rows 1 and 2). Step 2 and the start of step 4 arm it afresh by picking Press to talk and then Conversation mode (the arm effect of `ProfileChatTab.tsx` arms the controller only in Conversation mode: row 3). If "Open mic off" shows during a step, begin that step again from its first action.
 1. In `D:\ProbOS`, run `cd ui; npm run build`, then hard-refresh the HXI.
-2. Right-click the mic (or press Shift+F10 on it) and pick **Conversation mode**. Open the menu again and pick **1.5 s** under **Pause before sending** (the menu closes). Open it again: **1.5 s** is checked. Close it.
+2. Right-click the mic (or press Shift+F10 on it), pick **Press to talk**, then right-click it again and pick **Conversation mode**: this arms the open mic afresh. Open the menu again and pick **1.5 s** under **Pause before sending** (the menu closes). Open it again: **1.5 s** is checked. Close it.
 3. Say a sentence, stop for about 1.2 s, finish it, then stay silent. During the stop, "Still listening..." appears 0.7 s into it and goes when he speaks again. After he finishes, it appears 0.7 s into the silence and goes 1.5 s after he stopped: the utterance closes then. Once the speech model has transcribed it, one message holding the whole sentence is sent.
-4. Pick **3 s** (open the menu again: **3 s** is checked). Say a sentence with a 2-second pause in the middle, then stay silent. "Still listening..." shows from 0.7 s into the pause until he speaks again; the utterance does not close at the pause. After he finishes, it shows from 0.7 s into the silence until 3 s, when the utterance closes, and one message holding both halves is sent after transcription. "Open mic off" does not appear during this step.
+4. Pick **Press to talk**, then right-click the mic again and pick **Conversation mode**: this arms the open mic afresh. Open the menu again and pick **3 s** (the menu closes; open it again: **3 s** is checked). Say a sentence with a 2-second pause in the middle, then stay silent. "Still listening..." shows from 0.7 s into the pause until he speaks again; the utterance does not close at the pause. After he finishes, it shows from 0.7 s into the silence until 3 s, when the utterance closes, and one message holding both halves is sent after transcription. "Open mic off" does not appear during this step.
 5. Pick **Press to talk**, press the mic, say a few words, pause for about 1.5 s, then say a few more. The press capture's utterance closes 0.7 s into the pause, as before this change (BF-316), so the message he sends holds the words before the pause and not the words after it. "Still listening..." does not show.
 
 Not in the live check: the cue's hiding while speech plays. In a 1:1 chat his speech over Ezri's stops her (barge-in, `conversationController.ts:497-510`), so it has no reliable stimulus here; W5 and W9 pin it.
@@ -2066,7 +2070,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 
 1. Each §6 `old` prints 1 with `grep -c -F` in its file.
 2. `git diff --name-only origin/main...HEAD` lists: `ui/src/audio/conversationTuning.ts`, `voiceActivity.ts`, `conversationController.ts`, `ProfileChatTab.tsx`, the four §4 test files, this prompt, `PROGRESS.md`, `DECISIONS.md` and the ledger pair. In a batch, BF-1090's files are added.
-3. M1, M2 and R1 match §4 and §7; `npx tsc -b` passes on the repaired candidate and again after the merge, and the whole UI suite passes after the merge. Report the whole-suite count.
+3. M1, M2, R1 and R2 match §4 and §7; `npx tsc -b` passes on the repaired candidate and again after the merge, and the whole UI suite passes after the merge. Report the whole-suite count.
 4. The campaign of record shows every §6 row killed by its named case.
 5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1025 slice 2b-1 -- " DECISIONS.md` prints 1.
 6. The broad gate is green with a receipt: `scripts/run_test_gate.py --label <label> --receipt logs/gates/<label>.receipt.json`.
@@ -2159,3 +2163,14 @@ ui/src/audio/useMeetingVoice.ts     :121-131 the batch gates
 ui/src/components/profile/ProfileChatTab.tsx  :554; :727-730; :812-834 the outside-click close; :2399-2402 press-to-talk disarms; :2409-2471 the call arm (any participant count); :3322; :3352-3367; :3611-3615; :3700-3734
 ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx  :25-29 types; :199-204 mock; :244-246 GROUP, MIC_KEY; :395-408 mountDm, mountGroupCall; :496-535 hooks (no restoreAllMocks); :711-744 P9; :1049-1068 W5; :1106-1112 W7 end
 docs/development/engineering-principles.md :16-22
+
+### Verified for the round-2 repair (2026-12-19, candidate `088c9a4f7`; the code lines are those of `ui/src` at R2, `598bfb5de`)
+
+| # | Claim | Command | Result | Holds? |
+|---|---|---|---|---|
+| 1 | In a 1:1 chat the release timer starts only in `_enterSilencePending`, which the 1:1 arm reaches from `markAgentReplyComplete` | `rg -n "_enterSilencePending\(" ui/src/audio/conversationController.ts`; `rg -n "markAgentReplyComplete\(\)" ui/src/components/profile/ProfileChatTab.tsx` | the definition `:679`; calls at `:585` (after `submitTranscript`, an option only the call arm passes), `:643` (`_holdTranscript`, reached only when `submitTranscript` is set), `:672` (`markAgentReplyComplete`) and `:730` (`_refreshSilenceTimer`, which acts only while a timer is pending); the view calls `markAgentReplyComplete()` at `:2561`, `:2571` and `:2600` | yes |
+| 2 | A speech start leaves the release timer running, and an accepted transcript cancels it | `rg -n "_cancelSilenceTimer\(" ui/src/audio/conversationController.ts` | the definition `:733`; calls at `:524` (a barge-in, in `agent_speaking`), `:560` (an accepted transcript), `:683` (a re-entry of `_enterSilencePending`) and `:831` (a disarm); `_onVadSpeechStart` calls it only in `agent_speaking` | yes |
+| 3 | Press-to-talk does not arm the conversation controller: the arm effect arms it only in Conversation mode, and its press capture arms the speech module | `rg -n "armConversationMode\(\|disarmConversationMode\(\|armWhisperStt\(" ui/src/components/profile/ProfileChatTab.tsx` | the effect returns after `disarmConversationMode()` (`:2403`) when the mode is not Conversation; the arms are `:2427` (a call) and `:2669` (a 1:1 chat); `disarmConversationMode()` also at `:2414` and `:2421`; the press capture's `armWhisperStt(scope)` at `:3369` | yes |
+| 4 | The browser recognition fallback has a gap of its own | `rg -n "endOfSpeechGapMs" ui/src/components/profile/ProfileChatTab.tsx` | `:3324`, `endOfSpeechGapMs: 1500` | yes |
+| 5 | §3b's blocks apply once to R1's files, and the files equal the committed R2 | the orchestrator's oracle script (sections 3, 3a and 3b), then `Get-FileHash` of the two files | `TUN-S1` and `VA-S1` each occur once; sha256 `E7B6FD44DCBF49AB8EDB1490BBC17CA1BDEABF075C6DDE9B202CCE0EFFD8BDB9` (`conversationTuning.ts`) and `76BCAC6C57778E443B64ADE6059AAF8A56BF6CF27CB99CFBE1C558D982893AB8` (`voiceActivity.ts`), equal to the work tree's; each §6 `old` still occurs once | yes |
+| 6 | R2's code delta is comments only | `git diff -U0 088c9a4f7 598bfb5de -- ui \| Select-String '^[+-]' \| Where-Object { $_.Line -notmatch '^(\+\+\+\|---)' -and $_.Line -notmatch '^[+-]\s*(\*\|//)' }` | nothing (the numstat of the two files is `3 2` and `1 1`) | yes |
