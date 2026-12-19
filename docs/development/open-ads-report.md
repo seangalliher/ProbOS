@@ -35,7 +35,7 @@ Derived from all four authorities. A tree scan sees only the numbers that reache
 
 | Authority | Availability | Captured | Extent |
 |---|---|---|---|
-| `git log` commit subjects | pinned snapshot | 2026-12-18T19:47:27+00:00 at `10ea69bb7` | 6117 subjects, 1098 numbers |
+| `git log` commit subjects | pinned snapshot | 2026-12-19T02:55:51+00:00 at `4c04e63c5` | 6125 subjects, 1098 numbers |
 | `DECISIONS.md, decisions-era-1-genesis.md, decisions-era-2-emergence.md, decisions-era-3-product.md, decisions-era-4-evolution.md, decisions-era-5-unification.md` | live, every run | at check time | AD/BF entry headings |
 | `PROGRESS.md, progress-era-1-genesis.md, progress-era-2-emergence.md, progress-era-3-product.md, progress-era-4-evolution.md, progress-era-5-unification.md` | live, every run | at check time | AD/BF status head lines |
 | `gh issue list --state all` | pinned snapshot (network) | 2026-10-12T09:12:39+00:00 | 1410 issues, 971 numbers |
@@ -314,6 +314,7 @@ A *collision* below means two issues each **lead** with the identical number. Su
 - `BF-889` — code is in history but [#1515](https://github.com/seangalliher/ProbOS/issues/1515) is still open.
 - `BF-1006` — the trackers disagree: allocated-open, shipped. Resolved as `shipped`.
 - `BF-1013` — the trackers disagree: allocated-open, shipped. Resolved as `shipped`.
+- `BF-1025` — the trackers disagree: allocated-open, shipped. Resolved as `shipped`.
 - `BF-1029` — the trackers disagree: allocated-open, shipped. Resolved as `shipped`.
 
 ## Unparseable lines
@@ -321,8 +322,8 @@ A *collision* below means two issues each **lead** with the identical number. Su
 9 head-shaped lines could not be parsed. A malformed or historical entry is skipped and counted, never fatal — five eras of formatting conventions are represented in these files.
 
 ```
-PROGRESS.md:2868 head-shaped line yielded no AD/BF token
-PROGRESS.md:2874 head-shaped line yielded no AD/BF token
+PROGRESS.md:2876 head-shaped line yielded no AD/BF token
+PROGRESS.md:2882 head-shaped line yielded no AD/BF token
 progress-era-3-product.md:146 head-shaped line yielded no AD/BF token
 progress-era-3-product.md:167 head-shaped line yielded no AD/BF token
 progress-era-3-product.md:190 head-shaped line yielded no AD/BF token

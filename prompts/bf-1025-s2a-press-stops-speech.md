@@ -642,8 +642,8 @@ REPLACE
 - **Tests that reach the stop path:** `rg -c "'start'"` over the ProfileChatTab, AgentProfilePanel and voiceE2E test files gives `bf300:4, audioControl:3, bf764:1, bf767:1, bf918:7`.
   - `bf764` and `bf767` have no mic click (rg `Voice input|mic-indicator|fireEvent\.click`: 0).
   - `audioControl` clicks once (`:725`), in press-to-talk with no speech playing.
-  - So only B3 and the new File 2 read `stopSpeaking` from a voice mock, and both list it.
-- **Real-controller tests that click the mic:** 17 files click it. 12 of those mock the controller. Of the rest, `ProfileChatTabVoice` has no conversation mode, and `bf918` C22 clicks after the agent switch, where the open mic is live and nothing is playing (item 4: nothing happens).
+  - `git grep -n -E "stopSpeaking\b" <rev> -- 'ui/src/**/ProfileChatTab*.test.tsx' 'ui/src/**/AgentProfilePanel*.test.tsx' 'ui/src/**/voiceE2E*.test.tsx'` prints, at the S3 head, `audioControl:1068` (a `?raw` scanner regex), `bf1088:37` (`stopSpeaking: vi.fn()` in a voice mock that no case reads) and `bf918:270` (it calls the real voice module's `stopSpeaking()`); B3 and File 2 are the cases that read it from a voice mock, and both list it.
+- **Real-controller tests that press the mic:** run `git grep -l --all-match -E -e "ProfileChatTab" -e "Voice input|mic-indicator" -e "fireEvent\.click|userEvent\.click|\.click\(\)" <rev> -- 'ui/src/**/*.test.tsx'`; the files of its output that do not `vi.mock` `conversationController` (`git grep -l -E "vi\.mock\([^)]*conversationController" <rev> -- <the files>`) are, at the S3 head, `AgentProfilePanel.avatarPlacement` (it finds the mic and clicks other buttons), `ProfileChatTabVoice` (no conversation mode) and `bf918` (C22 clicks after the agent switch, where the open mic is live and nothing is playing: item 4, nothing happens); File 2 joins them. The Build notes print both lists at the S3 head and at the built tree.
 - **Mocked controllers:** they ignore `onCapture`, and no test drives `'inactive'` on a mocked arm (rg `onStateChange` in `*.test.tsx`: only `bf290:6,163,173`, all asserting that it is present).
 - **`?raw` scanners:**
   - `voicewave:21,22,49,53,57,61,73` still match; the dependency regex allows appended entries.
@@ -737,7 +737,7 @@ REPLACE
 > 6. The `endGroupSpeech` refactor leaves the epoch effect's behaviour unchanged.
 > 7. The press made through `micButtonRef.current.click()` always runs from a timer task, never inside a click, and does nothing when the button is gone.
 >
-> **Consumers.** Both arms of `ProfileChatTab`; the 1:1 and group send paths; the controller test files; the 12 mocked-controller ProfileChatTab files (the option is ignored); `bf918` (real controller and voice); `IntentSurface`'s shared legacy capture.
+> **Consumers.** Both arms of `ProfileChatTab`; the 1:1 and group send paths; the controller test files; the `ProfileChatTab` test files that mock the controller (`git grep -l -E "vi\.mock\([^)]*conversationController" <rev> -- 'ui/src/**/ProfileChatTab*.test.tsx'`; the option is ignored); `bf918` (real controller and voice); `IntentSurface`'s shared legacy capture.
 >
 > **Live probes.** None.
 
@@ -872,3 +872,505 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 1. Every SEARCH block of §3 prints 1 with `grep -c -F` (per line block) in its file.
 2. **S3's `_retapAfterFailure` and `_sttCaptureLost`:** if S3 keeps a "capture lost" flag that its retap clears when it re-arms, `_restartCapture` clears it the same way after a successful `armWhisperStt()`. Take the same reading the retap does, and record it in Build notes.
 3. Re-run §5's two `rg` census commands. A new file that clicks the mic during speech with a voice mock that lacks `stopSpeaking` gets it added.
+
+## Build notes
+
+Written at M4 on 2026-12-18 from the tree at `4c04e63c5` (M2c's commit, branch `fix/bf-1025-s2a-press-stops-speech-20261218`, stacked on BF-1029 slice 3's head `6b532a643`), the Builders' commit bodies and the orchestrator's own runs. Counts of cases, rows and files are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree.
+
+### What was built
+
+| Commit | What it is | Tree | `ui` tree |
+|---|---|---|---|
+| `46c88327b906ae10bd3a0bfc5496e8071ac651c0` | this prompt: the Architect's 2026-12-18 draft (`Drafted by: claude-architect`), written against `e0e7ddf81`; its 17 SEARCH blocks were re-verified on the S3 head | `3aa386377d9b9ebcc52abf0b3456715f484babc9` | `122736a0ac9ee6bebfa3653295cec1c64cb58c0c` (the S3 head's) |
+| `cbd5b63178f7a93bd9f7c9a04c09ad9dae5c2a12` | M1 (Builder `bf1025s2a-m1`): `conversationController.ts` (CC-E0 to CC-E4: `OpenMicCapture`, `ArmOptions.onCapture`) and File 1 | `6ed823631610eb7c18fd912bb3a9d3f579a9661c` | `7507bb9a0d4d0f5abece8253b90bf400048ef246` |
+| `3a879ea5a1cb016d12e3b9022d27ece1fe778501` | M2 (Builders `bf1025s2a-m2a` for the tests and `-m2b` for the blocks): `ProfileChatTab.tsx` (E1 to E10), File 2, File 3 (`ProfileChatTab.bf300.test.tsx`) and File 4 (`ProfileChatTab.bf918.test.tsx`) | `ead9bcd81c06e558d1c4b8ceae8eed33417a47cb` | `8d5b4a57a2ebe48184bd5cf5e8ee897ed9f97053` |
+| `4c04e63c59c92316c1c4bc5f6300dcd2daabc2aa` | M2c (Builder `bf1025s2a-m2c`): case P7 of File 2 amended (the Architect's ruling on the two surviving mutation rows, Campaign of record), and this prompt's section 4 P7 row and section 14 item 7 with it | `bd6a0316a09774b27fe4deda5156b1423572f232` | `73acda0f91e8d5e3faac6bb62222880496257fab` |
+
+This change is stacked on BF-1029 slice 3's head, which has not merged: `6b532a643a0b22f1e78f2a4f35bcb614fb6f286f` ("the S3 head" below). `origin/main` is `1aee7b8ee3046ecb25cf61c5d86b42aa46cca82d`. At `4c04e63c5`, `git log --oneline 6b532a643..HEAD` prints the commits of the table, newest first:
+
+```
+4c04e63c5 BF-1025 slice 2a, M2c: P7 reaches the pre-emption's late 'inactive' (the Architect's ruling on the survivors S9 and S10), File 2 only
+3a879ea5a BF-1025 slice 2a, M2: a press while speech plays stops it and listens after its end; in conversation mode the open mic is the only capture; a released open mic shows a cue (E1 to E10), with Files 2 to 4
+cbd5b6317 BF-1025 slice 2a, M1: the open mic hands each arm an OpenMicCapture (CC-E0 to CC-E4), with File 1
+46c88327b BF-1025 slice 2a: the build prompt (drafted 2026-12-18 against e0e7ddf81; its 17 SEARCH blocks re-verified on the slice 3 head 6b532a643)
+```
+
+M3 is the orchestrator's mutation campaign and changes no file (section 7); its record is below. M4 is the documents phase: these Build notes, `PROGRESS.md`, `DECISIONS.md` and the ledger pair. `docs/development/roadmap.md` gets no row (section 11 item 4). The red-first replay, the whole-suite run, the campaigns and the apply check are the orchestrator's, run after the code was frozen and before these documents (Readings).
+
+`git diff --name-status 6b532a643 HEAD -- ui`, at `4c04e63c5`, against the S3 head:
+
+```
+M	ui/src/__tests__/ProfileChatTab.bf300.test.tsx
+A	ui/src/audio/__tests__/conversationController.capture.bf1025s2a.test.ts
+M	ui/src/audio/conversationController.ts
+M	ui/src/components/profile/ProfileChatTab.tsx
+M	ui/src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx
+A	ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+`git diff --numstat 6b532a643 HEAD -- ui`, at `4c04e63c5`, against the S3 head:
+
+```
+10	4	ui/src/__tests__/ProfileChatTab.bf300.test.tsx
+266	0	ui/src/audio/__tests__/conversationController.capture.bf1025s2a.test.ts
+41	2	ui/src/audio/conversationController.ts
+93	25	ui/src/components/profile/ProfileChatTab.tsx
+2	1	ui/src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx
+659	0	ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+M2c changed no production file: `git diff --stat 3a879ea5a 4c04e63c5`, at `4c04e63c5`, lists File 2 under `ui/` and this prompt (Departures, item 3):
+
+```
+ prompts/bf-1025-s2a-press-stops-speech.md                           | 4 ++--
+ .../profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx   | 6 ++++--
+ 2 files changed, 6 insertions(+), 4 deletions(-)
+```
+
+The production code is the blocks of section 3 byte for byte: the orchestrator's script `s2a_apply_check.py` (not in the repository), run on 2026-12-19 against this work tree at `4c04e63c5` with `--no-s3 --compare`, printed `ok ... applies once` for all 17 blocks (CC-E0 to CC-E4 and E1 to E10, E7 and E8 each in two parts) on the blobs of `46c88327b`, `ok compare` for both production files, and `RESULT: ALL BLOCKS APPLY ON BOTH TREES`. The test files are the Builders' work from section 4's tables (File 3's B3 and File 4's C22 lines are section 4's code). Git blobs, first 12 hex digits (`git rev-parse 4c04e63c5:<path>` and `git rev-parse 6b532a643:<path>`):
+
+| Path (under `ui/`) | at `4c04e63c5` | at the S3 head |
+|---|---|---|
+| `src/audio/conversationController.ts` | `36363c281da1` | `76b6d5a92b79` |
+| `src/components/profile/ProfileChatTab.tsx` | `c93f4a7c722c` | `a0502ea52cf9` |
+| `src/audio/__tests__/conversationController.capture.bf1025s2a.test.ts` (File 1) | `33ab3ff800a8` | (new) |
+| `src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx` (File 2) | `0c2ca697fa46` | (new) |
+| `src/__tests__/ProfileChatTab.bf300.test.tsx` (File 3) | `5c1bb96f6c7a` | `b4e93a5102b4` |
+| `src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx` (File 4) | `d82fd94adf85` | `581bfb74d14e` |
+
+### Red first
+
+Each file was run before the production change of its milestone, on the tree named: the Builders' runs (their commit bodies: `git show -s cbd5b6317 3a879ea5a 4c04e63c5`) and the orchestrator's replay of File 2 as it is now on M1's tree (2026-12-19 01:57Z; its log is not in the repository).
+
+| File | Tree it ran on | Red, and why | Green there |
+|---|---|---|---|
+| File 1 (section 4) | the S3 head's controller (M1, before CC-E0 to CC-E4) | C1 to C4, for one reason: `onCapture` is never called (expected 1 call, got 0) after each case's premises held | C5 |
+| File 2 as M2a wrote it | M1's tree `cbd5b6317` (M2a, before E1 to E10) | P1 (two chat POSTs and a scoped arm), P2 (two POSTs), P3 (`stopSpeaking` never called, no stop), P4, P5 and P8 (`stopSpeaking` never called), P6 in both runs (no cue), P9 (`stopSpeaking` never called, `shouldContinue` true, the peer's speaking beat stays) | P7 in both runs |
+| File 3 | the same | B3 (`stopSpeaking` never called) | its other four cases |
+| File 4 | the same | none | C22 in both runs |
+| File 2 as it is now (P7 amended in M2c) | M1's tree `cbd5b6317` (the orchestrator's replay, 2026-12-19 01:57Z) | `Tests  9 failed \| 2 passed (11)`: P1 to P6 (P6 twice), P8 and P9 | P7 in both runs |
+
+After the blocks Files 2 to 4 pass whole (44 tests: the M2 commit body) at `3a879ea5a`, and File 2 passes whole (11 runs) at `4c04e63c5` (the M2c run). Section 4's Totals line holds against this table: the new cases are C1 to C5 and P1 to P9 (P6 and P7 twice); the ones red on the base are C1 to C4 and P1 to P6, P8 and P9, section 4's 12; B3 is red and C22 green.
+
+### Counts on the built tree
+
+Each is a Builder's or the orchestrator's guarded run (`--maxWorkers=1`), from the commit bodies and the logs; the start charge is the host's commit charge when the run began, and `peakTreeMB` is the runner's peak reading of the run's process tree.
+
+| What | Command (from `ui/`) and tree | Result |
+|---|---|---|
+| types | `npx tsc -b` at `cbd5b6317` (M1), at `3a879ea5a` (M2) and at `4c04e63c5` (M2c) | exit 0 each time (M1: start charge 85.2%, peakTreeMB 1,401, 21.8 s, before a last edit of File 1 of two constants and a comment; M2: 86.0%, 1,369, 19.9 s; M2c: 87.8%, 1,371, 22.1 s). M2's and M2c's runs cover File 1 as it is now |
+| File 1 | File 1 alone at `cbd5b6317` | 5 passed |
+| M1, audio folder | `src/audio/__tests__` at `cbd5b6317`, in 5 chunks | 58 files and 794 tests passed |
+| M1, consumers | the two real-controller consumer files at `cbd5b6317` | 2 files and 5 tests passed |
+| M2, the three files | Files 2 to 4 at `3a879ea5a` | 44 tests passed |
+| M2, profile folder | `src/components/profile/__tests__` at `3a879ea5a`, in chunks | 75 of its 76 files and 944 tests passed; `ConsultedEvidence.test.tsx` (it starts a Python fixture) is the 76th: it was killed by the 1,024 MB cap on its own (1,348 MB) five times between 00:49 and 00:55Z on 2026-12-19, and runs once in the next window with no gate running and in the PR's CI |
+| M2, audio folder | `src/audio/__tests__` at `3a879ea5a`, in chunks | 58 files and 794 tests passed |
+| M2, `src/__tests__` | the 16 `ProfileChatTab*` test files of `src/__tests__` at `3a879ea5a`; and `voiceE2E.smoke` | 112 tests passed; 14 passed |
+| M2c | File 2 alone at `4c04e63c5` | 11 passed (start charge 87.8%, peakTreeMB 385) |
+| the `?raw` scanners | `voicewave`, `audioControl`, `ad1062`, `ad1075`, `a2ui`, `threadTranscript` (all `src/components/profile/__tests__/ProfileChatTab.<name>.test.tsx`) and `voice.balancedEnd` (`src/audio/__tests__`) | inside the profile and audio folder runs above, at `3a879ea5a`; `ProfileChatTab.tsx` and those files are unchanged between `3a879ea5a` and `4c04e63c5` (the `git diff --stat 3a879ea5a 4c04e63c5` block under "What was built" lists File 2 alone under `ui/`) |
+
+### The whole UI suite
+
+**Only part of it has run.** The orchestrator's chunked run in this work tree on `4c04e63c5`, 2026-12-19 01:58Z to 02:06Z, through its script (not in the repository): guarded runs of at most 12 files, one worker and a 1,024 MB cap, under the Architect's rulings of 2026-12-18 ~23:35Z and ~23:50Z and 2026-12-19 ~01:10Z on #2173. The command was `pwsh -NoProfile -File files\tools\vitest_chunks.ps1 -Dir D:\ProbOS-worktrees\speech-hxi-s2a\ui -Label s2a-whole -Paths src -VerifyDiscovery`; it printed:
+
+```
+DISCOVERY: enumerated 558 file(s), discovered 558, duplicates 0, missing from the enumeration 0, not discovered 0
+EXCLUDED (a known cap culprit, not run during a gate): src/components/profile/__tests__/ConsultedEvidence.test.tsx
+chunk list 557 + excluded 1 = 558 file(s)
+557 test file(s) in 47 chunk(s) of at most 12
+chunk 1/47: 12 file(s), exit 0, files passed 12 failed 0, tests passed 111 failed 0, 29.3 s, peakTreeMB 412
+chunk 2/47: 12 file(s), exit 0, files passed 12 failed 0, tests passed 179 failed 0, 47.0 s, peakTreeMB 582
+chunk 3/47: 12 file(s), exit 0, files passed 12 failed 0, tests passed 64 failed 0, 25.7 s, peakTreeMB 430
+chunk 4/47: 12 file(s), exit 1, files passed 0 failed 0, tests passed 0 failed 0, ? s, peakTreeMB ?
+chunk 5/47: 12 file(s), exit 0, files passed 12 failed 0, tests passed 73 failed 0, 20.4 s, peakTreeMB 429
+chunk 6/47: 12 file(s), exit 0, files passed 12 failed 0, tests passed 122 failed 0, 21.6 s, peakTreeMB 427
+chunk 7/47: 12 file(s), exit 124, files passed 0 failed 0, tests passed 0 failed 0, 8.2 s, peakTreeMB 1,335 KILLED (tree private memory 1,335 MB over the 1024 MB limit)
+chunk 8 not run: the arrangement has ended (exit 10): REFUSED (10) at 02:06:49Z: the arrangement ended (02:06:48Z s2a-whole-c7: a cap kill of a run that holds no known culprit (a second cap kill caused by a different file)); runs during gates wait for a window with no gate running
+CHUNKED: stopped before chunk 8 of 47; files passed 60, tests passed 549, failed tests 0
+```
+
+Chunks 1, 2, 3, 5 and 6 passed. Chunk 4 has no result: the wrapper exited 1 and left no result line, no log and no CSV row, and the cause is unknown (its files are `src/__tests__/BrowserStreamPanel.test.tsx` to `src/__tests__/CompactApp.sidebar-integration.test.tsx`). Chunk 7 was killed by the cap at 1,335 MB after 8.2 s (its files are `src/__tests__/IntentSurface.audioRender.test.tsx` to `src/__tests__/KnowledgeBrowserPanel.lifecycle.ad1308s3a.test.tsx`; the runner counted the same 8 processes with the repaired and with the old process walk, so the peak is real, and the file or files that cause it are not yet identified). Chunk 8 was not run: the wrapper refused it because the arrangement had ended (the Architect's 2026-12-19 01:10Z ruling: a second cap kill by a different file), and the chunks after it have not run.
+
+The rest runs once, on the final candidate, in a window with no gate running, before the push (the whole UI suite is run once per frozen candidate); **its result goes in the PR body, not in these notes.** The previous change's whole-suite result is for the `ui` tree of the S3 head (`122736a0ac9ee6bebfa3653295cec1c64cb58c0c`): it is in that change's Build notes ("The whole UI suite") and is not this change's.
+
+### Campaign of record
+
+The orchestrator's campaign of record (section 6's rules), run in full on the built tree: **19 of 19 rows killed by the case each row names; 0 restore failures; baseline: `press` 16 passed.**
+
+- **Candidate.** `4c04e63c59c92316c1c4bc5f6300dcd2daabc2aa` (tree `bd6a0316a09774b27fe4deda5156b1423572f232`; `ui` tree `73acda0f91e8d5e3faac6bb62222880496257fab`), M2c's commit, exported by `git archive` of `ui/` to a scratch directory (`node_modules` a junction into the build work tree's install), and run through the guarded runner one row at a time. The commit that carries these notes changes no `ui` file.
+- **Command.** One command for every row, `press` = File 1 and File 2 (section 6's Run line), with `--maxWorkers=1 --cache=false` and a 1,024 MB cap. The baseline passed first: `Tests  16 passed (16)`, 12.8 s.
+- **Rows.** The orchestrator's spec generator (`make_mut_spec_bf1025s2a.py`, not in the repository) checked, before it wrote the spec, that each `old` occurs exactly once in its file's blob at the candidate and that each named case's title is in its test file. Each row applied its edit to the export, ran the command and restored the file (0 restore failures). Each row of the table below agrees with section 6 in row id, file and named case (checked at M4).
+- **sha256 of the two mutated files in the export** (working-tree line endings; each restored after every row): `ProfileChatTab.tsx` `D3D2670345C39AC71C78A7DA23659ED9D83F9AC4940F70B3BEC70F1E7C4B7449`; `conversationController.ts` `EF3595C773601886FB812BF984BB609ACEF8921B7D43B733DAABA11FCEFB96FF`. M4 re-ran `Get-FileHash -Algorithm SHA256` on those two paths in this work tree at `4c04e63c5` and the values are equal.
+- **How a row is read.** A row counts as killed only when its named case is among the failing titles of its own log; a mutant may fail more cases than its named one (the table's last column).
+- **A first campaign on `3a879ea5a` (2026-12-19 01:13 to 01:18Z) killed 17 of 19 rows; S9 and S10 survived** (the `&& !ending` guard: a synchronous dispose of the arm cannot show the cue, because the next run of the arm effect starts with E6's `setOpenMicReleased(false)`, so the guard was equivalent in the old P7; section 14 item 7 states it and P7 pins it). The Architect (a read-only consult, 2026-12-19 01:23Z, option D) amended case P7 in place so that it reaches the one delivery that comes after that reset, the arbiter pre-emption's late `'inactive'`; M2c built it (`4c04e63c5`) and showed S9 red under P7[call] and S10 red under P7[ordinary chat] on the real code first (its commit body); the second campaign above, on `4c04e63c5`, is the campaign of record. The first campaign's result file is not kept in the repository.
+- **Row S11's first run in the second campaign was inconclusive:** the runner killed it at a reading of 4,755 MB at its first poll, a reading the orchestrator traced (by arithmetic and a probe, not by a log: the runner did not log its root process id then) to the runner counting another lane's gate subtree under a reused process id, a defect of the orchestrator's runner since repaired and ruled on by the Architect; S11 was re-run alone under the repaired runner and was killed by P6[call] (435 MB). The table's S11 row is that re-run.
+
+| Row | File | Named case | Result of its command | Other cases that also failed |
+|---|---|---|---|---|
+| S1 | ProfileChatTab.tsx | P9 | 1 failed, 15 passed | 0 |
+| S2 | ProfileChatTab.tsx | P3 | 5 failed, 11 passed | 4 |
+| S3 | ProfileChatTab.tsx | P1 | 4 failed, 12 passed | 3 |
+| S4 | ProfileChatTab.tsx | P5 | 2 failed, 14 passed | 1 |
+| S5 | ProfileChatTab.tsx | P8 | 1 failed, 15 passed | 0 |
+| S6 | ProfileChatTab.tsx | P3 | 3 failed, 13 passed | 2 |
+| S7 | ProfileChatTab.tsx | P4 | 1 failed, 15 passed | 0 |
+| S8 | ProfileChatTab.tsx | P9 | 1 failed, 15 passed | 0 |
+| S9 | ProfileChatTab.tsx | P7[call] | 1 failed, 15 passed | 0 |
+| S10 | ProfileChatTab.tsx | P7[ordinary chat] | 1 failed, 15 passed | 0 |
+| S11 | ProfileChatTab.tsx | P6[call] | 2 failed, 14 passed | 1 |
+| S12 | ProfileChatTab.tsx | P6[call] | 2 failed, 14 passed | 1 |
+| S13 | ProfileChatTab.tsx | P6[call] | 2 failed, 14 passed | 1 |
+| S14 | ProfileChatTab.tsx | P6[call] | 2 failed, 14 passed | 1 |
+| K1 | conversationController.ts | C3 | 1 failed, 15 passed | 0 |
+| K2 | conversationController.ts | C4 | 1 failed, 15 passed | 0 |
+| K3 | conversationController.ts | C2 | 3 failed, 13 passed | 2 |
+| K4 | conversationController.ts | C3 | 1 failed, 15 passed | 0 |
+| K5 | conversationController.ts | C1 | 8 failed, 8 passed | 7 |
+
+baselines: press: Tests  16 passed (16) (12.8 s); rows: 19; restore failures: 0
+rows per mutated file: ProfileChatTab.tsx: 14; conversationController.ts: 5
+
+### Departures
+
+None in the production code, the blocks or the rows (Campaign of record, What was built, and the hunks below): since this prompt's own commit, `git diff -U0 46c88327b 4c04e63c5 -- prompts/bf-1025-s2a-press-stops-speech.md`, at `4c04e63c5`, prints two hunks, section 4's P7 row (line 604 of that tree) and section 14's item 7 (line 827 of that tree):
+
+```
+@@ -604 +604 @@ REPLACE
+@@ -827 +827 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
+```
+
+The departures are of the tests' harness, of process, and of statements of the Architect's text; each is labelled with who made it.
+
+**1. File 2's harness (the Builders', M2a and M2b; from the M2 commit body).** File 2 uses plain `vi.useFakeTimers()` and no `waitFor`: `shouldAdvanceTime` drifts the clock by 20 ms per second, and P4's 499 and 500 ms boundary needs exact time (section 7 allows real timers or a recorded departure; this is the record). Its network has no `/profile` answer: `bf1088`'s re-arms the open mic once at mount and shifts the contract's arm counts by one.
+
+**2. M2's runs (the Builders', M2a and M2b; from the M2 commit body).** Section 7's M2 line ends with the whole UI suite. The Architect's ruling of 2026-12-18 ~23:50Z on #2173 moved it to the frozen candidate, so M2 ran the focused folders (Counts on the built tree). `ConsultedEvidence.test.tsx` was killed by the cap on its own five times between 00:49 and 00:55Z on 2026-12-19, and 16 runs within the cap followed them: the Builder was not told of the ruling's sentence "a chunk or `tsc` peak above its cap ends runs during gates". The Architect ruled on 2026-12-19 ~01:10Z that the runs stand, and that a file killed alone is excluded from gate-time sequences.
+
+**3. Case P7 (the Architect's, applied by the orchestrator in M2c).** The first campaign left S9 and S10 alive (Campaign of record); the Architect's ruling amended case P7 in place, and with it section 4's P7 row and section 14's item 7 (the two hunks above). No count, row, id or production line changed: the ids P7[ordinary chat] and P7[call], the counts of section 4 and every other case are as drafted (M2c's commit body).
+
+**D1. Section 5's real-controller bullet (the orchestrator's, applied by the M4 Builder from the orchestrator's brief).** The orchestrator found the bullet's two numbers irreproducible while preparing the M4 brief; the bullet now names its commands, and the lists are the printed outputs below. Before:
+
+```
+- **Real-controller tests that click the mic:** 17 files click it. 12 of those mock the controller. Of the rest, `ProfileChatTabVoice` has no conversation mode, and `bf918` C22 clicks after the agent switch, where the open mic is live and nothing is playing (item 4: nothing happens).
+```
+
+After:
+
+```
+- **Real-controller tests that press the mic:** run `git grep -l --all-match -E -e "ProfileChatTab" -e "Voice input|mic-indicator" -e "fireEvent\.click|userEvent\.click|\.click\(\)" <rev> -- 'ui/src/**/*.test.tsx'`; the files of its output that do not `vi.mock` `conversationController` (`git grep -l -E "vi\.mock\([^)]*conversationController" <rev> -- <the files>`) are, at the S3 head, `AgentProfilePanel.avatarPlacement` (it finds the mic and clicks other buttons), `ProfileChatTabVoice` (no conversation mode) and `bf918` (C22 clicks after the agent switch, where the open mic is live and nothing is playing: item 4, nothing happens); File 2 joins them. The Build notes print both lists at the S3 head and at the built tree.
+```
+
+The first command, `git grep -l --all-match -E -e "ProfileChatTab" -e "Voice input|mic-indicator" -e "fireEvent\.click|userEvent\.click|\.click\(\)" <rev> -- 'ui/src/**/*.test.tsx'`, printed at the S3 head:
+
+```
+6b532a643:ui/src/__tests__/AgentProfilePanel.avatarPlacement.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.ad826.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf290.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf292.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf293.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf294.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf300.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf301.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.conversationWiring.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTabVoice.test.tsx
+6b532a643:ui/src/__tests__/voiceE2E.preload.bf1029s2.test.tsx
+6b532a643:ui/src/__tests__/voiceE2E.smoke.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx
+```
+
+and at `4c04e63c5`:
+
+```
+4c04e63c5:ui/src/__tests__/AgentProfilePanel.avatarPlacement.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.ad826.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf290.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf292.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf293.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf294.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf300.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf301.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.conversationWiring.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTabVoice.test.tsx
+4c04e63c5:ui/src/__tests__/voiceE2E.preload.bf1029s2.test.tsx
+4c04e63c5:ui/src/__tests__/voiceE2E.smoke.test.tsx
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+The second command, `git grep -l -E "vi\.mock\([^)]*conversationController" <rev> -- <the files>` (`<the files>` is the first command's printed list at that revision, as pathspecs), printed at the S3 head:
+
+```
+6b532a643:ui/src/__tests__/ProfileChatTab.ad826.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf290.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf292.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf293.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf294.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf300.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf301.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.conversationWiring.test.tsx
+6b532a643:ui/src/__tests__/voiceE2E.preload.bf1029s2.test.tsx
+6b532a643:ui/src/__tests__/voiceE2E.smoke.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx
+```
+
+and at `4c04e63c5`:
+
+```
+4c04e63c5:ui/src/__tests__/ProfileChatTab.ad826.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf290.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf292.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf293.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf294.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf300.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf301.test.tsx
+4c04e63c5:ui/src/__tests__/ProfileChatTab.conversationWiring.test.tsx
+4c04e63c5:ui/src/__tests__/voiceE2E.preload.bf1029s2.test.tsx
+4c04e63c5:ui/src/__tests__/voiceE2E.smoke.test.tsx
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx
+```
+
+The files of the first list that the second does not print are, at the S3 head, `AgentProfilePanel.avatarPlacement`, `ProfileChatTabVoice` and `bf918`, and at `4c04e63c5` those and File 2 (`ProfileChatTab.pressStop.bf1025s2a`). The old text said 17 and 12; the lists above are what the commands print.
+
+**D2. Section 5's `stopSpeaking` sub-bullet (the orchestrator's, applied by the M4 Builder from the orchestrator's brief).** The sentence named the cases that read `stopSpeaking` from a voice mock with an "only"; the sub-bullet now names its command. Before:
+
+```
+  - So only B3 and the new File 2 read `stopSpeaking` from a voice mock, and both list it.
+```
+
+After:
+
+```
+  - `git grep -n -E "stopSpeaking\b" <rev> -- 'ui/src/**/ProfileChatTab*.test.tsx' 'ui/src/**/AgentProfilePanel*.test.tsx' 'ui/src/**/voiceE2E*.test.tsx'` prints, at the S3 head, `audioControl:1068` (a `?raw` scanner regex), `bf1088:37` (`stopSpeaking: vi.fn()` in a voice mock that no case reads) and `bf918:270` (it calls the real voice module's `stopSpeaking()`); B3 and File 2 are the cases that read it from a voice mock, and both list it.
+```
+
+`git grep -n -E "stopSpeaking\b" <rev> -- 'ui/src/**/ProfileChatTab*.test.tsx' 'ui/src/**/AgentProfilePanel*.test.tsx' 'ui/src/**/voiceE2E*.test.tsx'` printed at the S3 head:
+
+```
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:1068:    expect(profileChatSource).not.toMatch(/toggleOutputAudio[\s\S]{0,500}stopSpeaking/);
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx:37:  stopSpeaking: vi.fn(),
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx:270:    await act(async () => { voice.stopSpeaking(); await flush(); });
+```
+
+and at `4c04e63c5`:
+
+```
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf300.test.tsx:31:  stopSpeaking: mocks.stopSpeakingMock,
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:1068:    expect(profileChatSource).not.toMatch(/toggleOutputAudio[\s\S]{0,500}stopSpeaking/);
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx:37:  stopSpeaking: vi.fn(),
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx:270:    await act(async () => { voice.stopSpeaking(); await flush(); });
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:6: *  dispatches them), speech output (a bus on which `stopSpeaking` ends what plays) and the meeting voice.
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:116:  stopSpeaking: vi.fn<() => void>(),
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:129:  stopSpeaking: mocks.stopSpeaking,
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:417:  mocks.stopSpeaking.mockImplementation(() => speech.stop());
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:467:      stops: mocks.stopSpeaking.mock.calls.length,
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:486:  // P3 (section 4): press-to-talk while the agent speaks; the stop's 'end' comes inside stopSpeaking.
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:493:    expect(mocks.stopSpeaking).not.toHaveBeenCalled();
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:497:      stops: mocks.stopSpeaking.mock.calls.length,
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:520:    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:544:    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:614:    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:619:      stops: mocks.stopSpeaking.mock.calls.length,
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:651:      stops: mocks.stopSpeaking.mock.calls.length,
+```
+
+At `4c04e63c5` the command also prints the `bf300` line (File 3's voice mock, from B3's amendment) and File 2's lines.
+
+**D3. Section 10's consumers sentence (the orchestrator's, applied by the orchestrator after the M4 Builder reported it).** The M4 Builder found that section 10's "12 mocked-controller ProfileChatTab files" does not hold; the sentence now names its command and no number. Before:
+
+```
+> **Consumers.** Both arms of `ProfileChatTab`; the 1:1 and group send paths; the controller test files; the 12 mocked-controller ProfileChatTab files (the option is ignored); `bf918` (real controller and voice); `IntentSurface`'s shared legacy capture.
+```
+
+After:
+
+```
+> **Consumers.** Both arms of `ProfileChatTab`; the 1:1 and group send paths; the controller test files; the `ProfileChatTab` test files that mock the controller (`git grep -l -E "vi\.mock\([^)]*conversationController" <rev> -- 'ui/src/**/ProfileChatTab*.test.tsx'`; the option is ignored); `bf918` (real controller and voice); `IntentSurface`'s shared legacy capture.
+```
+
+`git grep -l -E "vi\.mock\([^)]*conversationController" <rev> -- 'ui/src/**/ProfileChatTab*.test.tsx'` printed, at the S3 head:
+
+```
+6b532a643:ui/src/__tests__/ProfileChatTab.ad826.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf1022.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf1029.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf290.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf292.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf293.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf294.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf300.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.bf301.test.tsx
+6b532a643:ui/src/__tests__/ProfileChatTab.conversationWiring.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.ad1291.e2e.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.bf1027.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.bf718.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.bf764.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.bf767.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.groupReplyIdentity.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.groupsend.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.issue1340.groupUnmount.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.preload.bf1029s2.test.tsx
+```
+
+At `4c04e63c5` it prints the same paths: the lines differ only in the revision prefix (compared by script with the prefix removed). The old text said 12.
+
+### Readings where this prompt was silent
+
+M1 (`cbd5b6317`, from its commit body):
+
+- A retap after a restart taps nothing new (`armTransformersStt` returns the existing disarm for the legacy domain), so slice 3's capture-lost flag is left alone: section 15's "Re-verify" item 2, Findings recorded, 3.
+- `npx tsc -b` ran before a last edit of File 1 (two constants and a comment); M2's and M2c's runs cover File 1 as it is now (Counts on the built tree).
+
+M2 (`3a879ea5a`, from its commit body):
+
+- M2a wrote Files 2 to 4 and ran them red on M1's tree; M2b applied E1 to E10 and ran them green. The harness choices and the focused-folders choice are Departures, items 1 and 2, not readings.
+
+M2c (`4c04e63c5`, the Builder's report):
+
+- It extended the existing single-line `speechRecognitionArbiter` import in File 2 rather than reformatting it.
+- The new body of P7 is the old P7's steps plus one `acquire(...)` line, with no in-body comment.
+- The two comment lines above P7 are 140 and 147 characters (the file's previous longest line was 143; `ui` has no line-length rule). "E6" in the comment is this prompt's block id.
+
+The orchestrator:
+
+- The Builders of M1, M2 (M2a and M2b) and M2c were each given the commands of section 7 for their milestone, ran no whole-suite chunk (the chunks under "The whole UI suite" are the orchestrator's) and wrote no document.
+- The red-first replay, the whole-suite run, the campaigns and the apply check are the orchestrator's, run after the code was frozen and before these documents (section 7's M table gives the campaign to M3; slice 3 did the same).
+
+### Findings recorded
+
+**1. Line anchors.** Every `file:line` citation of sections 1 and 15 is a line of `e0e7ddf81`, the tree the Architect drafted against (section 1 says so). On the S3 head and on the built tree the lines have moved; the SEARCH blocks are anchored on content. `git diff --name-status e0e7ddf81 6b532a643 -- ui/src/components/profile/ProfileChatTab.tsx ui/src/audio/conversationController.ts` (the base moved by BF-1029 slices 2 and 3) prints:
+
+```
+M	ui/src/audio/conversationController.ts
+M	ui/src/components/profile/ProfileChatTab.tsx
+```
+
+An example: section 15's first "Absence Verified" row cites the comment of the press handler at `:3113` of `e0e7ddf81`; census (c) below prints it at `:3125` of the S3 head.
+
+**2. The census at the S3 head and on the built tree.** Section 5's and section 15's census commands, and (g), the census behind section 5's `?raw` scanner bullet, run as `git grep ... <rev> -- <paths>` at the S3 head (`6b532a643`) and at `4c04e63c5`; each block holds the printed output at the S3 head, then at `4c04e63c5`.
+
+(a) `git grep -c "'start'" <rev> -- 'ui/src/**/*ProfileChatTab*.test.tsx' 'ui/src/**/*AgentProfilePanel*.test.tsx' 'ui/src/**/*voiceE2E*.test.tsx'`:
+
+```
+6b532a643:ui/src/__tests__/ProfileChatTab.bf300.test.tsx:4
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:3
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.bf764.test.tsx:1
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.bf767.test.tsx:1
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx:7
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf300.test.tsx:4
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:3
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.bf764.test.tsx:1
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.bf767.test.tsx:1
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx:7
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx:2
+```
+
+(b) `git grep -c -E "Voice input|mic-indicator|fireEvent\.click" <rev> -- 'ui/src/**/*bf764*' 'ui/src/**/*bf767*'` prints nothing at either tree (exit status 1).
+
+(c) `git grep -n -E "speechRecognitionArbiter|acquire\(|PRIORITY_" <rev> -- ui/src/components/profile/ProfileChatTab.tsx`:
+
+```
+6b532a643:ui/src/components/profile/ProfileChatTab.tsx:3125:                  // preemption (PRIORITY_PRESS_TO_TALK wins per BF-318);
+```
+
+At `4c04e63c5` it prints nothing (exit status 1): E10's REPLACE no longer holds that comment (section 3's E10 block).
+
+(d) `git grep -n -E "getConversationState|onConversationState" <rev> -- ui/src/components/profile/ProfileChatTab.tsx` prints nothing at either tree (exit status 1).
+
+(e) `git grep -n "onStateChange" <rev> -- 'ui/src/**/*.test.tsx'`:
+
+```
+6b532a643:ui/src/__tests__/ProfileChatTab.bf290.test.tsx:6: *  2. Conversation mode missing onAgentReply/onStateChange handlers, so
+6b532a643:ui/src/__tests__/ProfileChatTab.bf290.test.tsx:163:  it('armConversationMode receives onAgentReply AND onStateChange handlers', async () => {
+6b532a643:ui/src/__tests__/ProfileChatTab.bf290.test.tsx:173:        onStateChange: expect.any(Function),
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf290.test.tsx:6: *  2. Conversation mode missing onAgentReply/onStateChange handlers, so
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf290.test.tsx:163:  it('armConversationMode receives onAgentReply AND onStateChange handlers', async () => {
+4c04e63c5:ui/src/__tests__/ProfileChatTab.bf290.test.tsx:173:        onStateChange: expect.any(Function),
+```
+
+The clicks of `ProfileChatTab.audioControl.test.tsx`, `git grep -n -E "fireEvent\.click|userEvent\.click" <rev> -- ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx` (the mic click is the one at `:725`, `getByLabelText('Voice input')`, at both trees; the others are `call-start`, `call-audio`, `outputToggle()`, `toggle` and `call-end`):
+
+```
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:370:    fireEvent.click(screen.getByTestId('call-start'));
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:374:    fireEvent.click(screen.getByTestId('call-audio'));
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:467:    act(() => fireEvent.click(outputToggle()));
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:472:    act(() => fireEvent.click(outputToggle()));
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:485:    act(() => fireEvent.click(outputToggle()));
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:500:    act(() => fireEvent.click(outputToggle()));
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:544:    act(() => fireEvent.click(toggle));
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:605:      fireEvent.click(screen.getByTestId('call-end'));
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:644:      fireEvent.click(screen.getByTestId('call-end'));
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:725:    act(() => fireEvent.click(screen.getByLabelText('Voice input')));
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:370:    fireEvent.click(screen.getByTestId('call-start'));
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:374:    fireEvent.click(screen.getByTestId('call-audio'));
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:467:    act(() => fireEvent.click(outputToggle()));
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:472:    act(() => fireEvent.click(outputToggle()));
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:485:    act(() => fireEvent.click(outputToggle()));
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:500:    act(() => fireEvent.click(outputToggle()));
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:544:    act(() => fireEvent.click(toggle));
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:605:      fireEvent.click(screen.getByTestId('call-end'));
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:644:      fireEvent.click(screen.getByTestId('call-end'));
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx:725:    act(() => fireEvent.click(screen.getByLabelText('Voice input')));
+```
+
+(f) The real-controller census and the `stopSpeaking` census are Departures, D1 and D2: the same commands, printed there at both trees.
+
+(g) The `?raw` scanners of the two production files, `git grep -l -E "(ProfileChatTab|conversationController)(\.tsx?)?\?raw" <rev> -- ui/src`:
+
+```
+6b532a643:ui/src/audio/__tests__/voice.balancedEnd.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.a2ui.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.ad1062.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.ad1075.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.threadTranscript.test.tsx
+6b532a643:ui/src/components/profile/__tests__/ProfileChatTab.voicewave.test.tsx
+4c04e63c5:ui/src/audio/__tests__/voice.balancedEnd.test.tsx
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.a2ui.test.tsx
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.ad1062.test.tsx
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.ad1075.test.tsx
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.threadTranscript.test.tsx
+4c04e63c5:ui/src/components/profile/__tests__/ProfileChatTab.voicewave.test.tsx
+```
+
+Between the two trees the printed outputs differ in these places only: (a) File 2 (`pressStop.bf1025s2a`) is printed at `4c04e63c5`; (c) the comment line is printed at the S3 head only; (f) File 2 in the first list of D1, and `bf300` (File 3) and File 2 in D2's. Everything else, including (b), (d), (e), the clicks and (g), is the same at both trees apart from the revision in each printed line. The scanners of (g) are the files that section 5 and Counts on the built tree name.
+
+**3. S3's capture-lost flag (section 15, "Re-verify" item 2).** `git grep -n -E "_sttCaptureLost|_retapAfterFailure|_restartCapture" 4c04e63c5 -- ui/src/audio/conversationController.ts`:
+
+```
+4c04e63c5:ui/src/audio/conversationController.ts:163:let _sttCaptureLost = false; // BF-1029 S3: a speech-worker failure cancelled this arm's capture
+4c04e63c5:ui/src/audio/conversationController.ts:330:      restart: () => _restartCapture(owner),
+4c04e63c5:ui/src/audio/conversationController.ts:426:    _sttCaptureLost = true;
+4c04e63c5:ui/src/audio/conversationController.ts:429:  if (!_sttCaptureLost) return;
+4c04e63c5:ui/src/audio/conversationController.ts:430:  _sttCaptureLost = false; // one tap per failure
+4c04e63c5:ui/src/audio/conversationController.ts:433:  queueMicrotask(() => _retapAfterFailure(owner));
+4c04e63c5:ui/src/audio/conversationController.ts:436:function _retapAfterFailure(owner: ControllerOwner): void {
+4c04e63c5:ui/src/audio/conversationController.ts:448:function _restartCapture(owner: ControllerOwner): boolean {
+4c04e63c5:ui/src/audio/conversationController.ts:804:  _sttCaptureLost = false; // BF-1029 S3: a failure seen by this arm is not the next arm's
+```
+
+The reading (M1's and the orchestrator's): S3's `_sttCaptureLost` is set in `_onSttStatus` when the status is `error` (`:426`) and cleared there when the status next leaves `error` (`:430`, "one tap per failure"); `_retapAfterFailure` (from `:436`) does not clear it, so section 15's condition ("a flag that its retap clears when it re-arms") is not met, and `_restartCapture` (from `:448`) leaves the flag alone. Also: `armTransformersStt` for the legacy domain returns the existing disarm when a capture already exists, so a retap after a restart finds the restarted capture and adds nothing. `git grep -n "if (existing) return scope === undefined" 4c04e63c5 -- ui/src/audio/transformersStt.ts`:
+
+```
+4c04e63c5:ui/src/audio/transformersStt.ts:844:  if (existing) return scope === undefined ? disarmTransformersStt : () => _cancelCapture(existing);
+```
+
+**4. The unmeasured part.** Until the rest of the whole UI suite has run (the totals line under "The whole UI suite"), the test files that neither the M1 and M2 runs (Counts on the built tree) nor the chunks that passed cover are unmeasured on this change.
+
+**5. Section 13 item 2's command.** `git diff --name-only origin/main...HEAD` lists the paths of section 13 item 2 once BF-1029 slice 3 has merged and this branch is on the new `origin/main`. This branch is stacked on slice 3's head, so today (`origin/main` `1aee7b8ee`) the command also lists slice 3's files. Against the S3 head, `git diff --name-only 6b532a643` (that commit against this work tree, with these documents) prints the paths of section 13 item 2 and no other:
+
+```
+DECISIONS.md
+PROGRESS.md
+docs/development/ad-ledger-snapshot.json
+docs/development/open-ads-report.md
+prompts/bf-1025-s2a-press-stops-speech.md
+ui/src/__tests__/ProfileChatTab.bf300.test.tsx
+ui/src/audio/__tests__/conversationController.capture.bf1025s2a.test.ts
+ui/src/audio/conversationController.ts
+ui/src/components/profile/ProfileChatTab.tsx
+ui/src/components/profile/__tests__/ProfileChatTab.bf918.test.tsx
+ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
