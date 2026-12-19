@@ -5,6 +5,9 @@
  * ends with its subscription. A probe that asks nothing (press-to-talk's 700 ms) sees one
  * utterance across a one-second pause while the controller is armed, and an end at 700 ms once it
  * is not. Only the STT and the speech output are mocked.
+ *
+ * BF-1025 S2b-1 (#1959): the pause picked in this browser (conversationTuning.ts) reaches the tap through
+ * the arm, and the arm hears each pause begin and end.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -36,6 +39,13 @@ import {
   subscribePcm,
   type PcmTapHandler,
 } from '../voiceActivity';
+import {
+  CONVERSATION_PAUSE_CHOICES_MS,
+  CONVERSATION_PAUSE_DEFAULT_MS,
+  CONVERSATION_PAUSE_STORAGE_KEY,
+  getConversationPauseMs,
+  setConversationPauseMs,
+} from '../conversationTuning';
 
 const FRAME_MS = 30;
 const SPEECH = 0.9;
@@ -96,6 +106,7 @@ beforeEach(() => {
   _resetPcmSubscribers();
   _resetConversationControllerForTests();
   _resetArbiter();
+  localStorage.clear();
   level = SILENCE;
   clock = 1_000;
   pumped = 0;
@@ -115,6 +126,7 @@ afterEach(() => {
   _resetArbiter();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 describe('BF-1025 S1: the conversation controller and the PCM tap, together', () => {
@@ -145,5 +157,157 @@ describe('BF-1025 S1: the conversation controller and the PCM tap, together', ()
     expect(probe.frames).toBe(pumped);
     expect(probe.starts).toBe(2);
     expect(probe.ends).toBe(2);
+  });
+});
+
+/** Arm the call path with this browser's pause, the way ProfileChatTab's arms pass it. */
+function armWithPause(onPause?: (pausing: boolean) => void): void {
+  armConversationMode({
+    agentId: 'seam-agent',
+    submitTranscript: async () => undefined,
+    speechEndHangoverMs: getConversationPauseMs,
+    ...(onPause === undefined ? {} : { onPause }),
+  });
+  expect(getConversationState()).toBe('listening');
+}
+
+describe('BF-1025 S2b-1: the picked pause and the pause events, through the real controller and tap', () => {
+  // K1: a stored 3 s pause; speech, a 2.5 s pause, speech, then silence.
+  it('K1 a stored 3 s pause keeps one utterance across a 2.5 s pause and ends it at 3 s', async () => {
+    await expect(startVoiceActivity()).resolves.toBe(true);
+    expect(setConversationPauseMs(3000)).toBe(true);
+    armWithPause();
+    const probe = subscribeProbe();
+    expect(_peekPcmSubscriberCount()).toBe(2);
+
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 2500); // frames at 0..2490 ms of the pause
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 3000); // frames at 0..2970 ms: one short of 3000
+    expect(probe.frames).toBe(pumped);
+    expect(probe.starts).toBe(1);
+    expect(probe.ends).toBe(0);
+
+    await pump(SILENCE, 30); // the frame at 3000 ms
+    expect(probe.ends).toBe(1);
+  });
+
+  // K2: nothing stored, then stored values that are not one of the choices as written.
+  it('K2 with no stored pause or a bad one the pause is 1.5 s', async () => {
+    await expect(startVoiceActivity()).resolves.toBe(true);
+    armWithPause();
+    const probe = subscribeProbe();
+    let ends = 0;
+    for (const stored of [null, 'abc', '1200', '9000', '', '1500.5', ' 2000']) {
+      if (stored === null) localStorage.removeItem(CONVERSATION_PAUSE_STORAGE_KEY);
+      else localStorage.setItem(CONVERSATION_PAUSE_STORAGE_KEY, stored);
+      await pump(SPEECH, 300);
+      await pump(SILENCE, 1500); // frames at 0..1470 ms: one short of 1500
+      expect(probe.ends, String(stored)).toBe(ends);
+      await pump(SILENCE, 30); // the frame at 1500 ms
+      ends += 1;
+      expect(probe.ends, String(stored)).toBe(ends);
+    }
+    expect(probe.frames).toBe(pumped);
+  });
+
+  // K3: 3 s stored when the pause begins; 1 s is picked 1.5 s into it.
+  it('K3 a pause picked while armed applies on the next frame without re-arming', async () => {
+    await expect(startVoiceActivity()).resolves.toBe(true);
+    expect(setConversationPauseMs(3000)).toBe(true);
+    armWithPause();
+    const probe = subscribeProbe();
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 1530); // frames at 0..1500 ms of the pause
+    expect(probe.starts).toBe(1);
+    expect(probe.ends).toBe(0);
+
+    expect(setConversationPauseMs(1000)).toBe(true);
+    await pump(SILENCE, 30); // the frame at 1530 ms, past the new 1000 ms
+    expect(probe.ends).toBe(1);
+    expect(getConversationState()).toBe('listening');
+    expect(_peekPcmSubscriberCount()).toBe(2);
+  });
+
+  // K4: the arm's onPause through a pause that speech resumes, a pause that ends the speech, and a loop stop mid-pause.
+  it('K4 onPause hears each pause begin and end, the end of speech and a loop stop', async () => {
+    await expect(startVoiceActivity()).resolves.toBe(true);
+    const heard: boolean[] = [];
+    armWithPause((pausing) => { heard.push(pausing); });
+    const probe = subscribeProbe();
+
+    await pump(SPEECH, 300);
+    expect(heard).toEqual([]);
+    await pump(SILENCE, 600);
+    expect(heard).toEqual([true]);
+    await pump(SPEECH, 300);
+    expect(heard).toEqual([true, false]);
+
+    await pump(SILENCE, 1530); // frames at 0..1500 ms: the speech ends at 1500
+    expect(probe.ends).toBe(1);
+    expect(heard).toEqual([true, false, true, false]);
+
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 300);
+    expect(heard).toEqual([true, false, true, false, true]);
+    stopVoiceActivity();
+    expect(heard).toEqual([true, false, true, false, true, false]);
+    expect(probe.ends).toBe(1);
+  });
+
+  // K5: the pause store on its own: the choices, a write of each, refused writes, and storage that throws.
+  it('K5 the pause store keeps only the choices and survives storage that throws', () => {
+    expect(CONVERSATION_PAUSE_CHOICES_MS).toEqual([1000, 1500, 2000, 2500, 3000]);
+    expect(CONVERSATION_PAUSE_DEFAULT_MS).toBe(1500);
+    expect(getConversationPauseMs()).toBe(1500);
+    for (const ms of CONVERSATION_PAUSE_CHOICES_MS) {
+      expect(setConversationPauseMs(ms)).toBe(true);
+      expect(localStorage.getItem(CONVERSATION_PAUSE_STORAGE_KEY)).toBe(String(ms));
+      expect(getConversationPauseMs()).toBe(ms);
+    }
+    for (const refused of [1200, 0, -1000, 700, 5000, Number.NaN]) {
+      expect(setConversationPauseMs(refused), String(refused)).toBe(false);
+      expect(localStorage.getItem(CONVERSATION_PAUSE_STORAGE_KEY)).toBe('3000');
+    }
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    expect(setConversationPauseMs(2000)).toBe(false);
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    expect(getConversationPauseMs()).toBe(1500);
+  });
+
+  // K6: 3 s stored and no arm: the one subscriber asks no hangover.
+  it('K6 with a 3 s pause stored and no arm, press-to-talk ends at 700 ms', async () => {
+    await expect(startVoiceActivity()).resolves.toBe(true);
+    expect(setConversationPauseMs(3000)).toBe(true);
+    const probe = subscribeProbe();
+    expect(_peekPcmSubscriberCount()).toBe(1);
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 720); // frames at 0..690 ms
+    expect(probe.ends).toBe(0);
+    await pump(SILENCE, 30); // the frame at 720 ms
+    expect(probe.ends).toBe(1);
+  });
+
+  // K7: an arm whose pause getter throws, then returns NaN.
+  it('K7 a pause getter that throws or returns NaN keeps 1.5 s', async () => {
+    await expect(startVoiceActivity()).resolves.toBe(true);
+    let read: () => number = () => { throw new Error('the pause store failed'); };
+    armConversationMode({
+      agentId: 'seam-agent',
+      submitTranscript: async () => undefined,
+      speechEndHangoverMs: () => read(),
+    });
+    expect(getConversationState()).toBe('listening');
+    const probe = subscribeProbe();
+    let ends = 0;
+    for (const label of ['throws', 'NaN']) {
+      if (label === 'NaN') read = () => Number.NaN;
+      await pump(SPEECH, 300);
+      await pump(SILENCE, 1500); // frames at 0..1470 ms: one short of 1500
+      expect(probe.ends, label).toBe(ends);
+      await pump(SILENCE, 30); // the frame at 1500 ms
+      ends += 1;
+      expect(probe.ends, label).toBe(ends);
+    }
   });
 });
