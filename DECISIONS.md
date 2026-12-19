@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1025 slice 2b-1 -- conversation mode's pause before sending is a per-browser setting, and a long pause says "Still listening..." (2026-12-19, #1959)
+- **The rule.** In conversation mode the Captain's turn ends after the pause he picks in the mic-mode menu ("Pause before sending": 1, 1.5, 2, 2.5 or 3 s; 1.5 s when nothing valid is stored), kept in this browser's localStorage (`hxi_conversation_pause_ms`). The open mic reads it at each silent frame of a pause after the first, so a pick applies without a re-arm; a pick the browser refuses to store keeps the menu open and says so; press-to-talk, which does not arm the controller, keeps its local capture's 700 ms. Once a pause has run 700 ms the view says "Still listening..." until speech resumes, the speech ends, the voice-activity loop stops or the open mic ends; it is not shown while the agent or a crew member speaks.
+- **Why.** #1959: thinking pauses in lessons run past 1.5 s, and the right pause depends on the speaker, the microphone and the room.
+- **Not covered.** Automatic barge-in in calls (2b-2), calibration (2b-3), group-call barge-in (2b-4), server logging (2c, 2b-5), a semantic end-of-turn model (AD-1389, #1965).
+- **Rejected.** A config field (the value belongs to one speaker and room); a grace window after the pause (same end time, plus a held-but-not-pending state for BF-1088); re-arming on a pick (drops held speech); a `<select>` in the role="menu" popover; keeping the default in the controller (factory mocks of the controller would throw when the view reads it).
+
 ### BF-1090 -- the main chat's wake-word capture gets its own capture scope (2026-12-19, #1959, F247 of #2034)
 - **The rule.** The main chat's always-on offline speech-to-text arms and listens in a capture scope of its own. The legacy capture domain is left to the conversation controller's open mic. Neither can cancel the other's capture.
 - **Why.** Both shared the legacy domain, whose disarm cancels it for everyone with no status. Turning wake-word mode off left a profile's open mic deaf while it still read live, so a mic press did nothing (F247, from BF-1025 slice 2a). The open mic's release left the main chat deaf in the same way.
