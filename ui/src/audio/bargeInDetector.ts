@@ -84,8 +84,9 @@ export function _rmsDbfs(frame: Float32Array): number {
 let _episodeObserverFailureReported = false;
 
 /** BF-1025 S2b-2 (#1959): log-and-degrade, once per page. The detector is already detached and only that episode's
- *  report is lost; an observer that throws may throw again at every later disarm. The warning carries the error only:
- *  no audio and no words (AD-733c-7). */
+ *  report is lost; an observer that throws may throw again at every later disarm. The warning's text is fixed and
+ *  holds no audio, no transcript and no agent id; its second argument is the observer's own thrown value, passed as it
+ *  is (the record the detector hands the observer is numbers and one boolean). */
 function _reportEpisodeObserverFailure(err: unknown): void {
   if (_episodeObserverFailureReported) return;
   _episodeObserverFailureReported = true;
@@ -102,8 +103,12 @@ export function _resetBargeInDetectorForTests(): void {
  * PCM tap. Returns a disarm function that detaches the detector and
  * clears its cooldown.
  *
- * Detector instance state is fully local — two simultaneously-armed
- * detectors share no module-global suppression state.
+ * Each detector's phase, onset, release, cooldown and episode state is
+ * local to it: two simultaneously-armed detectors share none of it. They
+ * do share the module's once-per-page warning flag
+ * (``_episodeObserverFailureReported``): once one detector's
+ * ``onEpisode`` has thrown, a later detector's failure is not warned
+ * (``_resetBargeInDetectorForTests`` clears the flag, for test order).
  */
 export function attachBargeInDetector(opts: BargeInOptions): () => void {
   const state: InternalState = {
@@ -131,7 +136,8 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
       // affordance.
       if (typeof score !== 'number') return;
 
-      // BF-1025 S2b-2 (#1959): the episode counts every scored frame, those inside a cooldown too.
+      // BF-1025 S2b-2 (#1959): the record's frame and peak accounting comes before the cooldown's return below, so a
+      // frame inside a cooldown reaches it like any other frame; the onset and release logic ignores it.
       const db = _rmsDbfs(frame);
       const underFloor = db < opts.amplitudeFloorDb;
       episode.frames += 1;
