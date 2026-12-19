@@ -1,11 +1,12 @@
 # AD-1427 S3 (#2075): hold the divergence advisory while its conflict is held unchanged
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18
-**Status:** ready to build; **Oracle: executed 2026-12-18** in `G:\tmp\arch-oracle-2075s3` (clean `6c92e9e10`) by `claude-architect`: O1-O5 run, O6 and the preflight left to the orchestrator (section 18, Revision notes R1-R8).
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-19 (review round 1: R10-R13; review round 2: R14-R18; the dates of runs and revisions are UTC, R19)
+**Status:** ready to build; **Oracle: executed 2026-12-19** in `G:\tmp\arch-oracle-2075s3` (clean `6c92e9e10`) by `claude-architect`: O1-O5 run, O6 and the preflight left to the orchestrator (section 18, Revision notes R1-R19).
 **Base:** `6c92e9e10754dd6aeb684e45e9628855a23b8047` (tree `9ff0b24ac8504c1bd744ecde01ad024a5e7b398c`): origin/main `1aee7b8ee` plus the frozen batch S1 + S2a + S2b1 of #2075. **This slice builds after that batch merges** (its own gate and pull request, possibly together with S2b2).
 **Dependencies:** S1 (`cognitive/open_conflicts.py`), S2a (`cognitive/divergence_conflicts.py`, `bridge_alerts.divergence_dedup_key`, the call site in `proactive.py`). S2b1 is in the tree; S3 uses none of its code (section 3, "Settled").
 **AD number:** AD-1427 (allocated). No new number.
-**Size:** 41 net added lines of source in three files (counted from the blocks: 1a +8, 1b +9, Section 2 +14, 3a +4, 3c +3, 3d +3), 368 lines of tests in one new file (15 functions, 37 cases, counted in the oracle), two SEARCH/REPLACE blocks in S1's contract, two tracker entries. One Builder milestone. `git diff --stat` is denied to the bridge (R8).
+**Size:** 51 net added lines of source in three files (counted from the blocks: 1a +10, 1b +11, 1c +4, 1d +1, 1e +1, Section 2 +14, 3a +4, 3c +3, 3d +3; expected `git diff --numstat`: `bridge_alerts.py` +30 -3, `divergence_conflicts.py` +14 -0, `proactive.py` +15 -5, R14), 438 lines of tests in one new file (18 functions, 43 cases, counted in the oracle), two SEARCH/REPLACE blocks in S1's contract, two tracker entries. One Builder milestone. `git diff --stat` is denied to the bridge (R8).
 **Config:** no new field. The flag `belief_revision.open_conflicts_enabled` (S2a) decides whether a holder exists; with no holder the alert check gets the scan alone.
 
 ## 0. What is decided already, cited and not re-decided
@@ -40,12 +41,13 @@
 - **Where.** One branch inside `check_divergence`, where BF-1017 computes the raise reason (`bridge_alerts.py:921-927`). `check_divergence` gains a keyword `held_key`. The call site passes the report's `alert_hold_key`. The conditions are stated once, in `check_divergence`'s docstring (the alert side) and `HeldReport.alert_hold_key`'s docstring (the report side); trackers and the PR text point there.
 - **The hold.** When the detection passes AD-580 and the cooldown, `held_key` is a str equal to this detection's key, the key has a standing record, and BF-1017's rule gives a reason, the advisory is not raised: the record's `last_detected` is set as BF-1017 sets it for a detection its rule holds (`:925-927`), and one INFO line goes to `probos.bridge_alerts`: `AD-1427: divergence advisory <key[:200]> not raised, reason held: its conflict is held unchanged in working memory (BF-1017 reason <reason>)`. The line carries the key (agents and topic) and the rule's reason, and neither claim's value nor any path.
 - **"Unchanged"** is S2a's `HeldReport.unchanged` (at least one side held, every outcome `HoldOutcome.UNCHANGED`, `divergence_conflicts.py:69-72`), tightened: `refused` and `past_limit` must both equal 0, because a refused side or a pair past the limit is not held at all. S2a's claim values are `"notebook entry of <callsign>"` (`:55`, `:82-83`), so a rewrite of either entry at the same path is unchanged (S2a blind spot 4, its contract line 1635): this is the input S3 is built on.
-- **First advisory.** The branch sits inside `if record is not None` (`:921`), so a key without a standing record raises as BF-1017 decides. This covers a key's first advisory, a key whose post failed (`record_divergence_post(alert, None)` removes the record, `:983-986`), and a key whose record AD-580's done-marking dropped (`:281`; T16 raises it as a new advisory after the clean period though the report is unchanged). Rejected: holding without a record (a failed post would not be posted again while the conflict is held).
+- **First advisory.** The branch sits inside `if record is not None` (`:921`), so a key without a standing record raises as BF-1017 decides. This covers a key's first advisory, a key whose first advisory's post failed (`record_divergence_post(alert, None)` deletes the record only when the raise replaced none, `:983-984`), and a key whose record AD-580's done-marking dropped (`:281`; T16 raises it as a new advisory after the clean period though the report is unchanged). Rejected: holding without a record (a failed post would not be posted again while the conflict is held).
+- **An update that was not posted (R10).** When an update's post fails, `record_divergence_post` puts the record it replaced back (`:985-986`), so a record stands while the reader still has only the older advisory; the next scan can be unchanged against the scan that raised the update, and the hold would keep the update from ever being posted. So that branch marks the put-back record itself (`replaced.update_unposted = True`, Block 1e; the field is Block 1c) and `check_divergence` does not hold a raise judged against a marked record (Block 1b): the retry goes to BF-1017's rule, in the put-back record's thread. **The mark's lifecycle is its record's (R14).** A key's record ends in one of five ways, and each ends the mark with no step: a raise stores a new record (`:934`, the field's default is False, whether the raise is later posted or not); `resolve_alert` pops it (`:281`); the state write's lapse step deletes it (`:399`); a failed first raise's record is deleted (`:984`); a restart rebuilds records from the state file (`_load_state`, `:434`, default False). The sixth way a key gets a record, the put-back (`:986`), is the one that marks it; a failed retry puts the same marked record back. The only other holder of a record is an in-flight entry, which `record_divergence_post` pops (`:968`); a marked record it holds returns to the key only through the put-back. A post that fails after a later scan (still in flight at that scan) marks the record when it fails. Calls without `held_key` read no mark, and the field is neither compared, shown nor written (`_write_state` names the five fields, `:408-414`), so their alerts, records, log lines and state file are unchanged (T19; the focused command runs BF-1017's suites). Rejected: R10's set of keys in the service (its entries outlived their records: review round 2 measured 256 marks for 0 records; a discard at each of the three removal sites would close that, but every later removal site would have to remember it); a compared field (the put-back record would no longer equal what it replaced); deriving the state from `_last_detected` (AD-580 stamps it on suppressed and cooled-down detections too); the state file (a schema change for a five-minute window, below).
 - **One side.** When one callsign names no agent (counted unmatched, `:150-153`), the sides that were held decide (T11).
 - **Settled.** S2b1's tool settles through `HeldConflicts.settle` (`tools/belief_conflicts_tool.py:216`). The next scan's `hold` of that id renews it (`HoldOutcome.RENEWED`, `open_conflicts.py:338-341`), so `alert_hold_key` is None and the alert goes to BF-1017's rule; the scan after that is unchanged again and holds (T6). S3 calls nothing on the holder itself: it reads the report `hold_from_divergence` returned. The tool cannot change that report between the hold and the check, because no await runs between them: the typed event is emitted by the synchronous `runtime.emit_event` (`runtime.py:2060`, `:1972`), and `_emit_divergence_bridge_alert` calls `check_divergence` (`proactive.py:4165`) before its first await (`:4169`); the tool's `settle` call runs on the event loop (`belief_conflicts_tool.py:216`). Probe P1 checks the await claim on the AST (oracle: no await between the hold at `proactive.py:3625` and the await at `:3643`; the checks at `:4173`/`:4175` precede the first await at `:4179`).
 - **Changed claims.** A hold whose claim values differ is `UPDATED` (`open_conflicts.py:328-333`); the report is not unchanged and the alert goes to BF-1017's rule (T7).
 - **Flag off or holder absent.** `_divergence_conflicts` is None (`proactive.py:809`, set only by `set_divergence_conflicts`, `:841-843`; `build_divergence_conflicts` returns None unless armed, `divergence_conflicts.py:184-186`), `_alert_hold_key` stays None, and `_emit_divergence_bridge_alert` makes the base's one-argument call, which `test_ad576_llm_unavailability.py:527` pins with `assert_called_once_with(conv_result)`. A failed hold returns `HeldReport()` (`divergence_conflicts.py:174-178`), whose `alert_hold_key` is None.
-- **Restart.** The cooldown map `_recent` is in memory only (`bridge_alerts.py:184`; absent from `bridge_alert_state.py`, section 16). Standing records survive through BF-1017 S4's state file (`communication.py:635`, `bridge_alert_state.py:107-113`). Held entries survive in `AgentWorkingMemory.to_dict` / `from_dict` (`agent_working_memory.py:1021-1022`, `:1112-1117`). After a warm boot with both restored, the first scan is unchanged and the hold applies as before the restart (T10). Without a restored memory the first scan adds the entries, the report is not unchanged, and BF-1017 decides; the next scan holds (T15).
+- **Restart.** The cooldown map `_recent` is in memory only (`bridge_alerts.py:184`; absent from `bridge_alert_state.py`, section 16). Standing records survive through BF-1017 S4's state file (`communication.py:635`, `bridge_alert_state.py:107-113`). Held entries survive in `AgentWorkingMemory.to_dict` / `from_dict` (`agent_working_memory.py:1021-1022`, `:1112-1117`). After a warm boot with both restored, the first scan is unchanged and the hold applies as before the restart (T10). Without a restored memory the first scan adds the entries, the report is not unchanged, and BF-1017 decides; the next scan holds (T15). The retry mark (R10, R14) is not written to the state file (`_write_state` names the five persisted fields; `_load_state` builds records with the default False; T19): a restart between an update's failed post and its retry (one scan past the cooldown, 300 s by default) drops it, and while the conflict stays held unchanged the update is held; the reader keeps the record's last posted advisory in its thread, and changed claims or a settlement lift the hold. Accepted and recorded (blind spot 7), not persisted: no field is added to the state file.
 - **No attach point is added.** The service is built during startup (`startup/communication.py:627-636`); the holder is attached by `finalize.py:4795-4798` (S2a, pinned by `test_ad1427_s2a_divergence_conflicts.py:539`). Both are read at call time (`proactive.py:3620`, `:4160`). Before the holder exists the call is the base call; when the service is absent `_emit_divergence_bridge_alert` returns at `:4160-4161` before any check.
 - **Rejected (one line each).** A separate `bridge_alerts.hold_open_conflicts` function (the slicing comment's working name): it would recompute the key and read the service's standing records from outside the class. A hold age ceiling, like an acknowledgement timeout (section 17): a new config field; S4's settlement is the way out. Matching on stored entry keys: decision B. A new config field: none needed, so the config reference, profiles and facade checks do not change.
 
@@ -65,7 +67,9 @@ One milestone, one commit (after the batch merges into main and main is merged i
 
 ## 6. Implementation
 
-### Section 1: the alert check (`src/probos/bridge_alerts.py`, 2 blocks)
+### Section 1: the alert check (`src/probos/bridge_alerts.py`, 5 blocks; R14 revised 1a, 1b and 1e and replaced 1c and 1d)
+
+**Re-apply the whole section on the base file** (R14): R10's Blocks 1c (the `_divergence_retry` set in `__init__`) and 1d (its discard after a raise) are gone; the base lines they anchored on (`bridge_alerts.py:200-202`, `:934-935`) stay as in the base. Each SEARCH below matches the base exactly once.
 
 **Block 1a.** SEARCH (`bridge_alerts.py:893-895`):
 
@@ -84,7 +88,9 @@ REPLACE:
         AD-1427 S3 (#2075): ``held_key`` is the ``HeldReport.alert_hold_key`` of this scan's working-memory holds
         (``cognitive/divergence_conflicts.py``), or None. The advisory is not raised when all of these hold: the
         detection passes AD-580 and the cooldown, ``held_key`` is a str equal to this detection's key, the key has a
-        standing record, and BF-1017's rule gives a reason to raise. Then the record's ``last_detected`` is set as
+        standing record, BF-1017's rule gives a reason to raise, and the record is not marked ``update_unposted``
+        (``record_divergence_post`` put it back after an update's failed post: the retry is raised as BF-1017
+        decides; the mark is not persisted, so a restart drops it). Then the record's ``last_detected`` is set as
         for a detection the rule holds, and one INFO line with the reason ``held`` gives the key and the rule's
         reason. In every other case the result is what the call gives with ``held_key`` None.
         """
@@ -108,7 +114,10 @@ REPLACE:
             reason = record.raise_reason(
                 now, similarity, depts, self._divergence_band, self._divergence_standing_period
             )
-            if reason is not None and isinstance(held_key, str) and held_key == key:
+            if (
+                reason is not None and isinstance(held_key, str) and held_key == key
+                and not record.update_unposted
+            ):
                 # AD-1427 S3 (#2075): this scan's holds were all unchanged (the docstring's conditions)
                 record.last_detected = now
                 logger.info(
@@ -119,6 +128,74 @@ REPLACE:
             if reason is None:
                 record.last_detected = now
                 return alerts
+```
+
+**Block 1c (R14).** SEARCH (`bridge_alerts.py:82-89`, the end of `_DivergenceStanding`'s docstring and its fields; unique: `BridgeAlert`'s `thread_id` line at `:138` follows other lines):
+
+```python
+    ``record_divergence_post`` sets it to a string that ``post_bridge_alert`` returned (None for the empty string).
+    """
+
+    departments: tuple[str, ...]
+    similarity: float
+    raised_at: float
+    last_detected: float
+    thread_id: str | None = None
+```
+
+REPLACE:
+
+```python
+    ``record_divergence_post`` sets it to a string that ``post_bridge_alert`` returned (None for the empty string).
+    ``update_unposted`` (AD-1427 S3, #2075) is True on a record ``record_divergence_post`` put back after the failed
+    post of the update that replaced it; ``check_divergence`` does not hold a raise judged against such a record.
+    The mark ends with its record; it is not compared or shown, and ``bridge_alert_state`` does not write it.
+    """
+
+    departments: tuple[str, ...]
+    similarity: float
+    raised_at: float
+    last_detected: float
+    thread_id: str | None = None
+    update_unposted: bool = field(default=False, compare=False, repr=False)
+```
+
+(`field` is imported already: `BridgeAlert.timestamp` uses it at `:134`.)
+
+**Block 1d (R14).** SEARCH (`bridge_alerts.py:958-960`, `record_divergence_post`'s docstring):
+
+```python
+        replaced record is this raise's record takes this raise's replaced record instead; then, if this raise's
+        record is still the key's record, the record it replaced is put back unchanged, or the key's record is
+        deleted when there was none. ``check_divergence`` judges a later detection against the key's record only
+```
+
+REPLACE:
+
+```python
+        replaced record is this raise's record takes this raise's replaced record instead; then, if this raise's
+        record is still the key's record, the record it replaced is put back unchanged (AD-1427 S3: but marked
+        ``update_unposted``), or the key's record is
+        deleted when there was none. ``check_divergence`` judges a later detection against the key's record only
+```
+
+**Block 1e (R10, revised R14).** SEARCH (`bridge_alerts.py:983-986`):
+
+```python
+        if replaced is None:
+            del self._divergence_standing[alert.dedup_key]
+        else:
+            self._divergence_standing[alert.dedup_key] = replaced
+```
+
+REPLACE:
+
+```python
+        if replaced is None:
+            del self._divergence_standing[alert.dedup_key]
+        else:
+            self._divergence_standing[alert.dedup_key] = replaced
+            replaced.update_unposted = True  # AD-1427 S3: check_divergence does not hold its retry
 ```
 
 ### Section 2: the report's key (`src/probos/cognitive/divergence_conflicts.py`, 1 block)
@@ -272,12 +349,14 @@ REPLACE:
 
 ``check_divergence`` holds a raise that BF-1017's rule would make for a key with a standing record when the same
 scan's working-memory report gives that key as ``alert_hold_key``. A key without a standing record is checked as
-BF-1017 decides. With the flag off the notebook path makes the base's one-argument call. Real objects throughout: ``BridgeAlertService``,
+BF-1017 decides, and so is the retry of an update that was not posted. With the flag off the notebook path makes
+the base's one-argument call. Real objects throughout: ``BridgeAlertService``,
 ``DivergenceConflicts`` over an ``AgentRegistry``, ``AgentWorkingMemory``, and the AD-554 scan of ``RecordsStore``.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from pathlib import Path
 from typing import Any
@@ -310,6 +389,7 @@ from tests.test_bf1017_divergence_standing import RAISED_1909, ROWS_1909, _Clock
 _LOGGER = "probos.bridge_alerts"
 _HELD = "reason held"
 _FROM_REPORT = object()  # step(): take the held key from the scan's report
+_AD580_MAPS = {"_last_detected", "_recent", "_resolved"}  # AD-580's detection and done-marking maps keep the key
 
 
 def _scan(similarity: float = 0.13, *, callsign: str = "Reyes", agents: tuple[str, ...] = ("Bones", "Reyes")) -> dict[str, Any]:
@@ -538,6 +618,73 @@ async def test_a_key_marked_done_raises_a_new_advisory_after_its_clean_period_th
     assert report.alert_hold_key == _KEY and "[update" not in fresh.detail and fresh.thread_id is None
 
 
+async def test_an_update_whose_post_failed_is_raised_again_until_one_is_posted_though_the_report_is_unchanged() -> None:
+    ship = await _Ship.build("Bones", "Reyes")
+    ship.step(_scan(0.13))
+    changed, [update] = ship.step(_scan(0.40, callsign="REYES"), thread=None)  # changed claims; its post fails
+    assert changed.alert_hold_key is None and update.thread_id == "thread-1"
+    again, [retry] = ship.step(_scan(0.40, callsign="REYES"), thread=None)  # unchanged; the retry's post fails too
+    assert again.alert_hold_key == _KEY and "[update: similarity was 0.13" in retry.detail
+    assert retry.thread_id == "thread-1"  # the thread of the record that was put back
+    third, [posted] = ship.step(_scan(0.40, callsign="REYES"))  # still not posted: raised again, and posted
+    assert third.alert_hold_key == _KEY and "[update: similarity was 0.13" in posted.detail
+    assert posted.thread_id == "thread-1"
+    fourth, held = ship.step(_scan(0.70, callsign="REYES"))  # the update was posted: the hold applies again
+    assert fourth.alert_hold_key == _KEY and held == []
+
+
+async def test_an_update_whose_post_fails_after_the_next_scan_is_raised_again_at_the_scan_after() -> None:
+    ship = await _Ship.build("Bones", "Reyes")
+    ship.step(_scan(0.13))
+    ship.clock.advance(10.0)
+    changed = ship.hold(_scan(0.40, callsign="REYES"))
+    [update] = ship.service.check_divergence(_scan(0.40, callsign="REYES"), held_key=changed.alert_hold_key)
+    during, none = ship.step(_scan(0.40, callsign="REYES"))  # while its post is awaited: BF-1017 holds this one
+    assert changed.alert_hold_key is None and during.alert_hold_key == _KEY and none == []
+    ship.service.record_divergence_post(update, None)  # the awaited post fails: the first record is put back
+    after, [retry] = ship.step(_scan(0.40, callsign="REYES"))
+    assert after.alert_hold_key == _KEY and "[update: similarity was 0.13" in retry.detail
+    assert retry.thread_id == "thread-1"
+
+
+@pytest.mark.parametrize("end", ["marked-done", "lapsed", "first-post-failed", "replaced"])
+async def test_the_retry_mark_ends_with_its_record_and_is_not_compared_shown_or_persisted(end: str, tmp_path: Path) -> None:
+    path = tmp_path / "bridge_alert_state.json"
+    mono, wall = _Clock(1_000.0), _Clock(WALL_START)
+    service = _state_service(path, mono, wall)
+    [first] = service.check_divergence(_scan(0.13))
+    service.record_divergence_post(first, "thread-1")
+    before = dataclasses.replace(service._divergence_standing[_KEY])
+    mono.advance(10.0)
+    [update] = service.check_divergence(_scan(0.40))
+    service.record_divergence_post(update, None)  # the update's post fails: the first record is put back, marked
+    put_back = service._divergence_standing[_KEY]
+    assert put_back == before and repr(put_back) == repr(before)  # the mark is not compared or shown
+    service.save_state()
+    assert "unposted" not in path.read_text(encoding="utf-8")  # nor written to the state file
+    twin, _ = _restart(path, wall, 0.0)
+    if end == "marked-done":
+        service.resolve_alert(_KEY)
+    elif end == "lapsed":
+        mono.advance(86_400.0)
+        service.save_state()  # the state write's lapse step drops the record
+    elif end == "first-post-failed":
+        service.resolve_alert(_KEY)
+        mono.advance(3_610.0)  # past the clean period
+        [fresh] = service.check_divergence(_scan(0.40))
+        service.record_divergence_post(fresh, None)  # a first raise's failed post deletes its record
+    else:
+        mono.advance(10.0)
+        [retry] = service.check_divergence(_scan(0.40))
+        service.record_divergence_post(retry, "thread-1")  # a posted raise replaces the record
+    assert service._divergence_in_flight == {}
+    left = {name for name, value in vars(service).items() if isinstance(value, (dict, set, list)) and _KEY in value}
+    assert left - _AD580_MAPS == ({"_divergence_standing"} if end == "replaced" else set())
+    assert put_back.update_unposted and not twin._divergence_standing[_KEY].update_unposted  # a restart drops it
+    if end == "replaced":
+        assert not service._divergence_standing[_KEY].update_unposted
+
+
 def test_with_every_scan_held_the_1909_rows_raise_what_bf1017_raises() -> None:
     clock = _Clock()
     svc = BridgeAlertService(cooldown_seconds=300.0, clock=clock)
@@ -612,7 +759,7 @@ async def test_armed_the_real_notebook_path_posts_the_advisory_once_and_holds_th
 ) -> None:
     with caplog.at_level(logging.INFO, logger=_LOGGER):
         service, rt, registry = await _notebook_runs(tmp_path / "armed", armed=True)
-    off, off_rt, _ = await _notebook_runs(tmp_path / "off", armed=False)
+    _, off_rt, _ = await _notebook_runs(tmp_path / "off", armed=False)
     posted, off_posted = _posted(rt), _posted(off_rt)
     assert [alert.dedup_key for alert in posted] == [_KEY] and len(off_posted) == 2
     assert (posted[0].title, posted[0].detail) == (off_posted[0].title, off_posted[0].detail)
@@ -638,7 +785,7 @@ async def test_off_each_check_is_the_base_call_and_posts_what_a_direct_check_giv
     assert len(expected) == 2
 ```
 
-Count: 15 functions; cases 1 + 1 + 6 + 18 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 = 37 (oracle: 37 collected and passed, R1). Labels in file order: T1 re-raise held, T2 first advisory and failed post, T3 held keys that do not match, T4 `alert_hold_key` table, T5 key over 512, T6 settled, T7 changed claims, T8 standing rule, T10 restart with restored memory, T11 one side, T15 restart without restored memory, T16 key marked done, T12 #1909 replay, T13 armed seam, T14 off seam. T9 is unused (the draft's numbering skipped it).
+Count: 18 functions; cases 1 + 1 + 6 + 18 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 4 + 1 + 1 + 1 = 43; 438 lines (oracle: 43 collected and passed, R14). Labels in file order: T1 re-raise held, T2 first advisory and failed first post, T3 held keys that do not match, T4 `alert_hold_key` table, T5 key over 512, T6 settled, T7 changed claims, T8 standing rule, T10 restart with restored memory, T11 one side, T15 restart without restored memory, T16 key marked done, T17 failed update retried until posted, T18 update whose post fails after a later scan, T19 the retry mark ends with its record (R15), T12 #1909 replay, T13 armed seam, T14 off seam. T9 is unused (the draft's numbering skipped it).
 
 ### Section 6: trackers (P-T1, P-T2)
 
@@ -657,9 +804,9 @@ REPLACE (substitute `YYYY-MM-DD`):
 # ProbOS Progress
 
 **AD-1427 S3 (YYYY-MM-DD), #2075 -- the cross-department divergence advisory is held while the agents of the pair hold its conflict unchanged, behind the flag that is off.**
-- **Change.** `BridgeAlertService.check_divergence` takes `held_key`; the proactive notebook path sets it from the working-memory report of the same scan (`HeldReport.alert_hold_key`, new). A raise that BF-1017's rule would make for a key with a standing advisory is held under the conditions in the docstrings of `check_divergence` and `HeldReport.alert_hold_key`, and the vessel log gets an `AD-1427` line with the reason `held`. S1's contract text on slice 3 is replaced. Contract `prompts/ad-1427-s3-alert-hold-for-held-conflicts.md`.
+- **Change.** `BridgeAlertService.check_divergence` takes `held_key`; the proactive notebook path sets it from the working-memory report of the same scan (`HeldReport.alert_hold_key`, new). A raise that BF-1017's rule would make for a key with a standing advisory is held under the conditions in the docstrings of `check_divergence` and `HeldReport.alert_hold_key`, and the vessel log gets an `AD-1427` line with the reason `held`. An update whose post failed is not held: its retry goes to BF-1017's rule until a raise of the key is made. S1's contract text on slice 3 is replaced. Contract `prompts/ad-1427-s3-alert-hold-for-held-conflicts.md`.
 - **The Captain sees.** Nothing while `belief_revision.open_conflicts_enabled` is false (the default): the alert check gets the scan alone. Armed, a divergence's first advisory goes through BF-1017's rule as with the flag off; a later raise of it under those conditions is not posted, and each such one writes "not raised, reason held" to the vessel log.
-- Tests `tests/test_ad1427_s3_alert_hold.py` (15 functions, 37 cases, new).
+- Tests `tests/test_ad1427_s3_alert_hold.py` (18 functions, 43 cases, new).
 
 ```
 
@@ -676,7 +823,7 @@ REPLACE (substitute `YYYY-MM-DD`; the heading keeps the base's em dash):
 ## Era V — Civilization (Phases 31-36)
 
 ### AD-1427 S3 -- the divergence advisory is held while its conflict is held unchanged (YYYY-MM-DD, #2075)
-- **The rule.** The alert check holds a raise of a key with a standing advisory when BF-1017's rule gives a reason and the same scan's working-memory report gives the key as held unchanged; a key without a standing advisory is raised as BF-1017 decides. Conditions: the docstrings of `check_divergence` and `HeldReport.alert_hold_key`.
+- **The rule.** The alert check holds a raise of a key with a standing advisory when BF-1017's rule gives a reason and the same scan's working-memory report gives the key as held unchanged; a key without a standing advisory, and the retry of an update whose post failed, are raised as BF-1017 decides. Conditions: the docstrings of `check_divergence` and `HeldReport.alert_hold_key`.
 - **Why.** Acceptance line 3 of #2075. BF-1017 (#1909) keeps one standing advisory per key and raises an update for a reason (similarity moved, departments changed, a day standing, a day without detection); those reasons fire for a pair the crew already hold. Matching on the scan's report follows slice 2a's decision B.
 - **Rejected.** Matching on keys stored on entries (an entry's key need not be the current scan's); holding a key without a standing advisory (a failed post would not be posted again while the conflict is held); a hold age ceiling or a new config field (slice 4's settlement is the way out); a separate function outside the service (it would recompute the key and read the service's records from outside).
 
@@ -684,7 +831,7 @@ REPLACE (substitute `YYYY-MM-DD`; the heading keeps the base's em dash):
 
 ## 7. Checks and mutation table
 
-**Focused command** (after applying, and on the frozen candidate; **oracle: 719 passed, 1 skipped, 85.5 s** on the final tree, R2). Every file the census of section 15 found for `check_divergence`, `_emit_divergence_bridge_alert`, `hold_from_divergence`, `set_divergence_conflicts` or a `divergence_detected: True` scan, plus the service's own tests and the seam censuses that read `proactive.py`:
+**Focused command** (after applying, and on the frozen candidate; **oracle: 725 passed, 1 skipped, 79.9 s** on the R14 tree; R10 tree 721 passed, 1 skipped, 106.0 s; before R10 719 passed, 1 skipped, 85.5 s, R2). Every file the census of section 15 found for `check_divergence`, `_emit_divergence_bridge_alert`, `hold_from_divergence`, `set_divergence_conflicts` or a `divergence_detected: True` scan, plus the service's own tests and the seam censuses that read `proactive.py`:
 
 ```
 d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s3_alert_hold.py tests/test_ad1427_s2a_divergence_conflicts.py tests/test_ad1427_s2b1_settle_and_retraction_rule.py tests/test_ad1427_s1_held_conflicts.py tests/test_bf1017_divergence_standing.py tests/test_bf1017_thread_ownership.py tests/test_bf1017_alert_persistence.py tests/test_issue2089_divergence_report.py tests/test_ad554_realtime_convergence.py tests/test_ad576_llm_unavailability.py tests/test_emergent_detector.py tests/test_ad1426_s1_belief_shadow.py tests/test_ad580_alert_feedback.py tests/test_bridge_alerts.py tests/test_ad555_notebook_quality.py tests/test_proactive.py tests/test_ad1343_seam_registry.py tests/test_ad1343_stop_seam_inventory.py tests/test_ad1346_admission_service.py -q -n 0 -p no:randomly
@@ -722,17 +869,22 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s3_alert_hold.py tests/test
 | store registry | unchanged (no store) |
 | compile | green |
 
-**Mutation table — campaign of record** (executed 2026-12-18 in `G:\tmp\arch-oracle-2075s3`, base `6c92e9e10` tree `9ff0b24ac`, with sections 1-3 and 5 applied and every S3 file equal to its block in this revision; each mutant replaced its anchor in place and was restored before the next; 37 cases per K1 run, about 2 s each). K1: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s3_alert_hold.py -q -n 0 -p no:randomly --tb=no -rf`. K2 (M10 and M13): K1 plus `tests/test_ad576_llm_unavailability.py` (R4). **13 of 13 killed.** The sha256 of the four files was not taken (hashing is denied to the bridge, R8): a Builder whose `bridge_alerts.py`, `divergence_conflicts.py`, `proactive.py` and test file are byte-equal to the blocks does not repeat the campaign; if `bridge_alerts.py` differs rerun M1-M7, if `divergence_conflicts.py` differs M8-M11, if `proactive.py` differs M12-M13, if the test file differs all 13.
+**Mutation table — campaign of record** (executed 2026-12-19 in `G:\tmp\arch-oracle-2075s3`, base `6c92e9e10` tree `9ff0b24ac`, with sections 1-3 and 5 applied and every S3 file equal to its block in this revision; each mutant replaced its anchor in place and was restored before the next). K1: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1427_s3_alert_hold.py -q -n 0 -p no:randomly --tb=no -rf`. K2 (M10 and M13): K1 plus `tests/test_ad576_llm_unavailability.py` (R4). **18 of 18 killed.** R14 reran M1-M7 and ran M14-M18 on the R14 tree (43 cases per K1 run, about 2 s each, `--timeout=60`); M8-M13 are from the 37-case campaign before R10 (their files did not change, and T17-T19 can only add killers). The sha256 of the four files was not taken (hashing is denied to the bridge, R8): a Builder whose `bridge_alerts.py`, `divergence_conflicts.py`, `proactive.py` and test file are byte-equal to the blocks does not repeat the campaign; if `bridge_alerts.py` differs rerun M1-M7 and M14-M18, if `divergence_conflicts.py` differs M8-M11, if `proactive.py` differs M12-M13, if the test file differs all 18.
 
 | # | File | Anchor (unique) | Mutant | Property | Killed by (executed) |
 |---|---|---|---|---|---|
-| M1 | bridge_alerts.py | `if reason is not None and isinstance(held_key, str) and held_key == key:` | `if False:` | the hold exists | 8: T1, T5, T6, T8, T10, T11, T15, T13 |
-| M2 | bridge_alerts.py | `key = divergence_dedup_key(divergence_data)\n\n        if not self._should_emit(key):` | `...if not self._should_emit(key) or held_key == key:` | a key without a standing record is raised | 6: T1, T2, T8, T16, T12, T13 |
-| M3 | bridge_alerts.py | same as M1 | `if reason is not None and bool(held_key):` | the key must equal this detection's key | 4: T3 [not-a-str, other-case, trailing-space, another-scan] |
+| M1 | bridge_alerts.py | the condition's first line `reason is not None and isinstance(held_key, str) and held_key == key` | `False` | the hold exists | 9: T1, T5, T6, T8, T10, T11, T15, T17, T13 |
+| M2 | bridge_alerts.py | `key = divergence_dedup_key(divergence_data)\n\n        if not self._should_emit(key):` | `...if not self._should_emit(key) or held_key == key:` | a key without a standing record is raised | 8: T1, T2, T8, T16, T17, T18, T12, T13 |
+| M3 | bridge_alerts.py | same as M1 | `reason is not None and bool(held_key)` | the key must equal this detection's key | 4: T3 [not-a-str, other-case, trailing-space, another-scan] |
 | M4 | bridge_alerts.py | same as M1 | drop `reason is not None and ` | no S3 line when BF-1017 holds anyway | 1: T1 |
 | M5 | bridge_alerts.py | the `record.last_detected = now` line inside the S3 branch | delete it | a held detection is a detection | 1: T8 |
-| M6 | bridge_alerts.py | the S3 branch's `return alerts` | `pass` | a held raise returns nothing | 8: as M1 |
+| M6 | bridge_alerts.py | the S3 branch's `return alerts` | `pass` | a held raise returns nothing | 9: as M1 |
 | M7 | bridge_alerts.py | `"AD-1427: divergence advisory %s not raised, reason held: its conflict is held unchanged in "` | drop `, reason held` | the log reason | 2: T1, T13 |
+| M14 | bridge_alerts.py | `and not record.update_unposted` (Block 1b) | delete the line | an update that was not posted is not held | 2: T17, T18 |
+| M15 | bridge_alerts.py | `update_unposted: bool = field(default=False, compare=False, repr=False)` (Block 1c) | `default=True` | a raise's new record, and a restored one, is unmarked, so the hold applies | 13: as M1 plus T19 [marked-done, lapsed, first-post-failed, replaced] |
+| M16 | bridge_alerts.py | `replaced.update_unposted = True` (Block 1e) | delete the line | a failed update's post marks the put-back record | 6: T17, T18, T19 [all four] |
+| M17 | bridge_alerts.py | same as M15 | `compare=True` | the put-back record equals what it replaced | 4: T19 [all four] |
+| M18 | bridge_alerts.py | same as M15 | `repr=True` | the mark is not shown | 4: T19 [all four] |
 | M8 | divergence_conflicts.py | `if self.refused != 0 or self.past_limit != 0 or not self.unchanged:` | `if self.past_limit != 0 or not self.unchanged:` | a refused side lifts the hold | 4: T4 [refused, refused-negative, refused-huge, refused-str] |
 | M9 | divergence_conflicts.py | same | `if self.refused != 0 or not self.unchanged:` | a cut pair lifts the hold | 1: T4 [past-limit] |
 | M10 | divergence_conflicts.py | same | `if self.refused != 0 or self.past_limit != 0:` | changed outcomes lift the hold | 13 (K2): T1, T2, T4 [one-added, renewed, updated, full, no-sides, outcome-str], T6, T7, T11, T15, T13 |
@@ -758,24 +910,25 @@ A mutant that survives is a defect of the tests or the table: report it with its
 
 Properties to verify (consumer: `ProactiveCognitiveLoop._emit_divergence_bridge_alert` and the Ward Room router's post):
 1. With `held_key` None the alert method calls `check_divergence(conv_result)` with one argument (`test_ad576...:527`).
-2. The S3 branch is inside `if record is not None` and after `_should_emit`; outside it the method is byte-equal to the base.
+2. The S3 branch is inside `if record is not None` and after `_should_emit`; outside it the method is byte-equal to the base (R14).
+8. The retry mark (R10, R14): `_DivergenceStanding.update_unposted`, set only by `record_divergence_post`'s put-back branch and read only by the S3 branch; not compared, not shown, not written to the state file; the service holds no other per-key state for it, so it ends with its record (T19's four ends); a call without `held_key` gives the same alerts, records and state file as the base (T17, T18, T19; the BF-1017 suites in the focused command).
 3. No await between `hold_from_divergence` and `check_divergence` (probe P1).
 4. The log line carries the key and the BF-1017 reason only; no claim value, no path.
 5. `alert_hold_key`'s code matches its docstring; `HeldReport`'s fields are unchanged.
 6. The S1 contract changes are exactly Blocks 4a and 4b.
-7. Added text passes the public-text scan (no fix, clos or resolv substring in any case in prose: docstrings, comments, strings, tracker and PR text; no ledger status word in tracker or PR text). One known code hit, kept: T16 calls AD-580's public method `resolve_alert` (an identifier that already appears in `test_ad580_alert_feedback.py` and the BF-1017 tests; it cannot act as an issue-closing keyword, which applies only to commit and PR text). Its comment says "marking done" (R6).
+7. Added text passes the public-text scan (no fix, clos or resolv substring in any case in prose: docstrings, comments, strings, tracker and PR text; no ledger status word in tracker or PR text). Known code hits, kept: T16 and T19 (R15) call AD-580's public method `resolve_alert`, and `_AD580_MAPS` (T19) names the attribute `_resolved` in a string (AD-580's done-marking map, `bridge_alerts.py:196`) (identifiers that already appear in `test_ad580_alert_feedback.py`, the BF-1017 tests and the service itself; none can act as an issue-closing keyword, which applies only to commit and PR text; R19). Its comment says "marking done" (R6).
 
 ## 11. PR body
 
 Title: `AD-1427 S3: hold the divergence advisory while its conflict is held unchanged (#2075)`
 
-> Slice 3 of #2075 (AD-1427), acceptance line 3. `check_divergence` takes `held_key`, which the proactive notebook path sets from the same scan's working-memory report (`HeldReport.alert_hold_key`). A raise BF-1017's rule would make for a key with a standing advisory is held under the conditions in the docstrings of `check_divergence` and `HeldReport.alert_hold_key`, with an `AD-1427 ... reason held` log line. With `belief_revision.open_conflicts_enabled` false (the default) the alert check gets the scan alone. Contract: `prompts/ad-1427-s3-alert-hold-for-held-conflicts.md`. Tests: `tests/test_ad1427_s3_alert_hold.py` (15 functions, 37 cases). Part of #2075.
+> Slice 3 of #2075 (AD-1427), acceptance line 3. `check_divergence` takes `held_key`, which the proactive notebook path sets from the same scan's working-memory report (`HeldReport.alert_hold_key`). A raise BF-1017's rule would make for a key with a standing advisory is held under the conditions in the docstrings of `check_divergence` and `HeldReport.alert_hold_key`, with an `AD-1427 ... reason held` log line; an update whose post failed is not held, so its retry is posted as BF-1017 decides. With `belief_revision.open_conflicts_enabled` false (the default) the alert check gets the scan alone. Contract: `prompts/ad-1427-s3-alert-hold-for-held-conflicts.md`. Tests: `tests/test_ad1427_s3_alert_hold.py` (18 functions, 43 cases). Part of #2075.
 >
 > 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
 ## 12. What this does not change
 
-- `_should_emit`, AD-580 (dismiss, mute, done-marking), the cooldown, `raise_reason`, `record_divergence_post`, the state file and its schema.
+- `_should_emit`, AD-580 (dismiss, mute, done-marking), the cooldown, `raise_reason`, the state file and its schema. `_DivergenceStanding` gains the field `update_unposted` (not compared, shown or persisted; Block 1c) and `record_divergence_post` one line that sets it on the put-back record (Block 1e); what they do to record values, in-flight entries and the state file is unchanged.
 - S1's store, S2a's holds and keys, S2b1's tool and rule; the typed `DivergenceDetectedEvent`; the AD-555 quality event; the `AD-554: Divergence detected!` log line.
 - Any config field, `config/system.yaml`, `ui/`.
 
@@ -787,7 +940,7 @@ Title: `AD-1427 S3: hold the divergence advisory while its conflict is held unch
 ## 14. Acceptance criteria
 
 1. Armed, through the real notebook path, the second scan of an unchanged pair posts no advisory where BF-1017 alone posts one, and logs one "reason held" line (T13).
-2. A key's first advisory, a raise after a failed post, and a raise after the key was marked done and its clean period ran, are posted (T2, T16); after a restart without restored working memory the first scan goes to BF-1017's rule (T15).
+2. A key's first advisory, a raise after a failed first post, the retry of an update whose post failed (also when it fails after a later scan) in the put-back record's thread, and a raise after the key was marked done and its clean period ran, are posted (T2, T17, T18, T16); the retry mark ends with its record however the record ends and is not persisted (T19); after a restart without restored working memory the first scan goes to BF-1017's rule (T15).
 3. Settled or changed entries lift the hold for that scan (T6, T7).
 4. Flag off: each check is the one-argument call and posts what a direct check posts (T14, `test_ad576...:527`).
 5. The focused command is green; every mutant of section 7 is killed.
@@ -815,6 +968,14 @@ read bridge_alerts.py:893-950
 read bridge_alerts.py:91-103   raise_reason: "new", "similarity", "departments", "standing", None
 read bridge_alerts.py:277-284  resolve-marking pops _divergence_standing (:281)
 read bridge_alerts.py:968-986  record_divergence_post(None) deletes or restores the record (:983-986)
+grep -n "_divergence_in_flight: dict|self._divergence_standing\[key\] = raised|self._divergence_standing\[alert.dedup_key\] = replaced|if replaced is None" src/probos/bridge_alerts.py   (R10, at 6c92e9e10)
+  201: self._divergence_in_flight: dict[...] = {}   (R10's Block 1c anchored here; R14 drops it)
+  934: self._divergence_standing[key] = raised      (R10's Block 1d anchored here; R14 drops it)
+  983: if replaced is None:   986: self._divergence_standing[alert.dedup_key] = replaced   (Block 1e; the first raise's record is deleted, an update's predecessor is put back)
+read bridge_alerts.py:75-89 (R14)   75: @dataclass   76: class _DivergenceStanding:   82: ``record_divergence_post`` sets it ...   85-89: the five fields, 89: thread_id: str | None = None   (Block 1c)
+grep -n "field(" bridge_alerts.py   134: timestamp: float = field(default_factory=time.time)   (field is imported)
+read bridge_alerts.py:952-967 (R14)   958-960: "... put back unchanged, or the key's record is / deleted when there was none. ..."   (Block 1d)
+read bridge_alerts.py:386-440 (R14)   399: del self._divergence_standing[key] (lapse)   408-414: StandingFields(departments, similarity, raised_at, last_detected, thread_id)   434-440: _load_state builds _DivergenceStanding from the five fields
 
 grep -n "hold_from_divergence|check_divergence|HeldReport" src/probos
   cognitive/divergence_conflicts.py:59 class HeldReport:  :117 def hold_from_divergence(  :128, :178 return HeldReport()
@@ -844,7 +1005,7 @@ grep -n "^# ProbOS Progress|^\*\*AD-1427" PROGRESS.md   1, 3 (S2b1), 8 (S2a), 13
 grep -n "^## Era V — Civilization|^### AD-1427" DECISIONS.md   11, 13, 19, 24
 ```
 
-**Verified by the oracle (section 18):** every test outcome; the 37-case count; that the second notebook write in `_notebook_runs` reaches the AD-554 scan (T13 and T14 green, each asserting two checks); that `_restart` loads the record so the 0.40 scan reads as a similarity update (T10, T15); probe P1. **Still not verified by the architect:** the preflight, `git diff --stat` and file hashes (denied to the bridge; the orchestrator runs them).
+**Verified by the oracle (section 18):** every test outcome; the 39-case count (R10); that the second notebook write in `_notebook_runs` reaches the AD-554 scan (T13 and T14 green, each asserting two checks); that `_restart` loads the record so the 0.40 scan reads as a similarity update (T10, T15); probe P1. **Still not verified by the architect:** the preflight, `git diff --stat` and file hashes (denied to the bridge; the orchestrator runs them).
 
 ## 16. Absence Verified (2026-12-18 at `6c92e9e10`)
 
@@ -874,6 +1035,21 @@ RUN:   read proactive.py:3618-3639 and :4159-4169
 FOUND: 3621 hold; 3625-3636 sync emit_event (runtime.py:2060, :1972 are def, not async def); 3639 await of the alert method, whose check is :4165 and first await :4169
 HOLDS: yes; probe P1 on the applied tree: {'hold': 3625, 'emit': 3643, 'awaits_between': [], 'checks': [4173, 4175], 'first_await': 4179}
 
+CLAIM (R10): the in-flight map is not persisted, and no code names _divergence_retry today
+RUN:   grep -n "in_flight|retry" src/probos/bridge_alert_state.py; grep -n "_divergence_retry|_divergence_in_flight" src tests (*.py)
+FOUND: bridge_alert_state.py: none; bridge_alerts.py:201, 374, 376, 947, 968, 978, 980 (_divergence_in_flight only); no _divergence_retry
+HOLDS: yes: the mark is new, and like the in-flight map it lives in memory only (R14: on the record, not in a map)
+
+CLAIM (R14): every way a key's standing record is stored or removed is one of the six in section 3, and nothing outside bridge_alerts.py touches the map
+RUN:   grep -n "_divergence_standing\b" src (count, then content); grep -n "\.clear\(\)|_divergence_standing\s*=|popitem" src/probos/bridge_alert*.py
+FOUND: 12 hits, all bridge_alerts.py: 199 (init), 281 (resolve_alert pop), 367 (read), 378 (read), 395 (read), 399 (lapse del), 434 (_load_state store), 919 (read), 934 (raise store), 981 (read), 984 (failed-first del), 986 (put-back store); no clear, popitem or reassignment
+HOLDS: yes: stores 434, 934, 986; removals 281, 399, 984; the mark is set only at 986 and every other store builds an unmarked record
+
+CLAIM (R14): no code iterates _DivergenceStanding's fields, so the new field reaches no writer or comparison by itself
+RUN:   grep -n "_DivergenceStanding" src tests; grep -n "fields\(|__dataclass_fields__|vars\(|__dict__|replace\(" tests/test_bf1017*.py
+FOUND: src: bridge_alert_state.py:58 (docstring), bridge_alerts.py:76, 199, 201, 373, 377, 379, 434, 931 (type hints and constructors only); tests: no hit; bf1017 tests: dataclasses.replace on a BridgeAlert (thread_ownership.py:342), fields(BridgeAlert) (:404), fields(comm) (alert_persistence.py:567)
+HOLDS: yes; and no BridgeAlertService.__new__ double (ad583f:260, ad583g:286, social_verification:496, :522) calls check_divergence, record_divergence_post, resolve_alert or _write_state (grep: none)
+
 CLAIM: S3 adds no attach point and no test patches _emit_divergence_bridge_alert
 RUN:   grep -n "_emit_divergence_bridge_alert|set_divergence_conflicts" tests
 FOUND: direct awaits only (ad576:525, bf1017_*, issue2089); set_divergence_conflicts in S2a's tests only
@@ -893,21 +1069,25 @@ HOLDS: yes
   4. A settled entry is renewed by the next scan (S1's `hold`), which lifts the hold for one scan and re-shows the conflict to the agent. Whether a settled pair should stay quiet is S4's question.
   5. The first scan after arming the flag, or after a restart without a restored memory, adds entries and is not held; BF-1017 decides that scan (T15).
   6. Many scans per key: each held detection past the cooldown writes one INFO line (at most one per `cooldown_seconds` per key, from `_should_emit`).
+  7. (R10) The hold's premise is that the reader has the advisory BF-1017 last decided on. It fails only where a decided raise is not delivered while a record stands: an update's failed post (`bridge_alerts.py:985-986`), now marked so its retry is not held (T17, T18). A first raise's failed post leaves no record (T2). The mark is on the put-back record and ends with it (R14, T19); it is not persisted: a restart in the window between the failed post and the next scan past the cooldown drops it, and so does an update still in flight at shutdown (its outcome is unknown; BF-1017 S4 writes the record it replaced). The update is then held while the conflict stays held unchanged; the reader keeps the record's last posted advisory in its thread. Accepted, not persisted (a state-file field for a window of one scan).
+  8. (R10) A pending retry is raised for any BF-1017 reason, including `standing` a day later, if no raise of the key came in between: the conservative side (BF-1017's own behaviour), not a missed advisory.
 
-## 18. Oracle: executed (2026-12-18, `claude-architect`)
+## 18. Oracle: executed (2026-12-19, `claude-architect`)
 
 Oracle tree `G:\tmp\arch-oracle-2075s3` (clean checkout of `6c92e9e10`), probes in `G:\tmp\arch-probe-2075s3`. One pytest process at a time, `-n 0`, each bounded (`--timeout=60` per mutant run, 120 s per test otherwise), with `-o pythonpath=G:/tmp/arch-oracle-2075s3/src -o addopts= -q -p no:cacheprovider -p no:randomly --rootdir G:/tmp/arch-oracle-2075s3`. Every process exited after its summary.
 
-**Application.** Section 5's file written first (O1), then the seven SEARCH blocks of Sections 1-3 applied by exact-match edits: each matched exactly once (1a `bridge_alerts.py:893`, 1b `:922`, Section 2 `divergence_conflicts.py:69`, 3a `proactive.py:3618`, 3b `:3638`, 3c `:4150`, 3d `:4165`). The final tree's S3 lines were read back against the blocks (`bridge_alerts.py:929-944`, the grep of every added name); the test file equals Section 5 of this revision. Final state of the oracle tree: S1, S2a, S2b1 and S3 applied (the anchor for S4). Sections 4 and 6 (contract text, trackers) were not applied: they are docs, and S4 anchors on code.
+**Application.** Section 5's file written first (O1), then the seven SEARCH blocks (R14: R10's 1c and 1d removed from the oracle tree, the new 1c and 1d and the revised 1a, 1b and 1e applied; on the R14 tree they sit at `bridge_alerts.py:83-93`, `:897-907`, `:940-941`, `:984-985` and `:1013`) of Sections 1-3 applied by exact-match edits: each matched exactly once (1a `bridge_alerts.py:893`, 1b `:922`, Section 2 `divergence_conflicts.py:69`, 3a `proactive.py:3618`, 3b `:3638`, 3c `:4150`, 3d `:4165`). The final tree's S3 lines were read back against the blocks (`bridge_alerts.py:929-944`, the grep of every added name); the test file equals Section 5 of this revision. Final state of the oracle tree: S1, S2a, S2b1 and S3 applied (the anchor for S4). Sections 4 and 6 (contract text, trackers) were not applied: they are docs, and S4 anchors on code.
 
 | Step | Result |
 |---|---|
-| O1 red on base (draft's 35 cases) | 34 failed, 1 passed (T14, the off seam, green on base as predicted). Every failure is `AttributeError: 'HeldReport' object has no attribute 'alert_hold_key'`: `step()` reads the property before it calls `check_divergence`, so the predicted `TypeError` for `held_key` never surfaces (R1). 7.2 s |
-| O2 after sections 1-3 | 35 collected, 35 passed (2.2 s); after T15 and T16 were added (R7): 37 passed (2.1 s). T15 and T16 are red on base by the same `AttributeError` |
-| O3 focused command | first tree: 717 passed, 1 skipped, 108.6 s; final tree (37 cases): **719 passed, 1 skipped, 85.5 s** |
+| O1 red on base (R11, rerun on the R10 file) | Section 5's file against the base's three source files (this worktree's clean `src` at `6c92e9e10`, which differs from the oracle tree only in them): **39 cases, 38 failed, 1 passed** (T14, the off seam). 36 `AttributeError: 'HeldReport' object has no attribute 'alert_hold_key'` (`step()` or the table reads the property first); 1 `TypeError: ... unexpected keyword argument 'held_key'` (T12, which passes `held_key` without a report); 1 `AssertionError` (T13: the base posts twice where one is expected). The 37-case file gives the same less T17 and T18: 36 failed (34 / 1 / 1), 1 passed, as the orchestrator measured. 4.1 s |
+| O2 after sections 1-3 | 35 collected, 35 passed (2.2 s); after T15 and T16 (R7): 37 passed (2.1 s); after R10: 39 passed (2.8 s); after R14: **43 passed (2.0 s)** |
+| O2c T19 red before R14 (R15) | T19 added to the oracle's test file, run against the R10 source (`--timeout=60`): **4 failed** (1.9 s): [marked-done] and [lapsed] `AssertionError: assert {'_divergence_retry'} == set()` (the leak the reviewer measured); [first-post-failed] and [replaced] `AttributeError: '_DivergenceStanding' object has no attribute 'update_unposted'` (R10's raise discards the key before these ends, so only the field assertion catches them). After R14's source: 4 passed |
+| O2b T17/T18 red before R10 | the two tests as a probe (`G:\tmp\arch-probe-2075s3\test_r10_failed_update.py`) against the built S3 tree before R10 (`D:\ProbOS-worktrees\ad1427b\src`, equal to the R9 blocks): **2 failed**, each `ValueError: not enough values to unpack (expected 1, got 0)` at its retry step (the hold returned nothing); against the R10 oracle tree: 2 passed. The reviewer's probe (`test_probe_s3_failed_update.py`) on the R10 tree: "with the hold ... raised 1; without the key: raised 1", 1 passed |
+| O3 focused command | first tree: 717 passed, 1 skipped, 108.6 s; 37 cases: 719 passed, 1 skipped, 85.5 s; R10 tree (39 cases): 721 passed, 1 skipped, 106.0 s; R14 tree (43 cases): **725 passed, 1 skipped, 79.9 s** |
 | Rule (l) extension | `test_ad1194_unified_capability_triage.py`, `test_ad583_wrong_convergence.py` and the 11 notebook/DM path files of section 7: **542 passed, 286.2 s** |
 | O4 probe P1 | run as a test (R8): `{'file': 'G:\\tmp\\arch-oracle-2075s3\\src\\probos\\proactive.py', 'hold': 3625, 'emit': 3643, 'awaits_between': [], 'checks': [4173, 4175], 'first_await': 4179}`, 1 passed |
-| O5 mutation campaign | 13 of 13 killed (section 7 table) |
+| O5 mutation campaign | 18 of 18 killed (section 7 table; M1-M7 rerun and M14-M18 run on the R14 tree, R16) |
 | O6 size and public text | size counted from the blocks and the oracle file (header); `git diff --stat` denied. Grep of the added source and test lines for `(?i)fix|clos|resolv`: one hit, `resolve_alert` in T16 (R6); none in the three source blocks, P-T1, P-T2 or section 11 |
 
 **Reachable-state check** (that BF-1017's standing record and the hold cannot both suppress an advisory the Captain should see), each run as a test:
@@ -915,7 +1095,8 @@ Oracle tree `G:\tmp\arch-oracle-2075s3` (clean checkout of `6c92e9e10`), probes 
 | State | Test | Result |
 |---|---|---|
 | a key's first advisory (the one-time first scan) | T2 (and T1's first step, T12's three first advisories) | raised: no standing record, so the hold branch is not reached |
-| a failed post | T2 | raised again though the report is unchanged |
+| a failed first post (no record left) | T2 | raised again though the report is unchanged |
+| a failed update post (the predecessor put back; review round 1 finding 1) | **T17, T18 (added, R10)** | the retry is raised in the predecessor's thread though the report is unchanged, again after a failed retry, and also when the post fails after a later scan; once a raise is posted the hold applies again |
 | the cooldown run out with nothing for BF-1017 to raise | T1 (0.14 step) | nothing raised, no S3 line: the hold does not change BF-1017's own silence |
 | the cooldown run out with a BF-1017 reason, scan unchanged | T1, T8, T13 | held, logged with the reason; `last_detected` moves (T8) |
 | settled, then renewed | T6 | renewed scan raises BF-1017's update; the next unchanged scan holds |
@@ -923,6 +1104,7 @@ Oracle tree `G:\tmp\arch-oracle-2075s3` (clean checkout of `6c92e9e10`), probes 
 | a restart with restored memory | T10 | held |
 | a restart without restored memory | **T15 (added, R7)** | the first scan adds entries, goes to BF-1017 and raises the similarity update in the stored thread; the next scan holds |
 | a key marked done (record dropped, `bridge_alerts.py:281`) | **T16 (added, R7)** | after the clean period a new advisory is raised though the report is unchanged |
+| a marked record ending by done-marking, lapse, a later failed first raise, or a posted raise (review round 2) | **T19 (added, R15)** | no service container but AD-580's maps keeps the key, no in-flight entry is left, and the mark is gone with the record; a restart drops it; the put-back record equals and shows as what it replaced |
 
 **Revision notes** (one per correction):
 - **R1.** O1's prediction named `TypeError` for T3-T14; the run shows `AttributeError` for all 34, because the test helper reads `alert_hold_key` first. No block changed.
@@ -933,6 +1115,17 @@ Oracle tree `G:\tmp\arch-oracle-2075s3` (clean checkout of `6c92e9e10`), probes 
 - **R6.** The public-text scan hits `resolve_alert` in T16, AD-580's public method name. Kept, and section 10 item 7 now limits the scan to prose with this one named exception: it is an identifier already in the repository's tests, and closing keywords act only in commit and PR text. Removing T16 would drop the only test of the done-marking state.
 - **R7.** The reachable-state check found two states T1-T14 did not cover: a restart without restored memory (stated in section 3 and blind spot 5, untested) and a key marked done (stated in section 3, untested). Section 5 gains T15 and T16 (30 lines), placed after T11; counts become 15 functions, 37 cases (header, Section 5 count, P-T1, section 11). Both were run red on base and green after; M1, M2, M6 and M10 are now also killed by them. Section 3, section 14 item 2 and blind spot 5 cite them.
 - **R8.** The bridge denies `python.exe -I`, `git -C ... diff`, `wc` and hashing outside this worktree. P1's block is rewritten as `test_p1_no_await.py` with a test function (run with the oracle's `pytest.exe`, which reads `probos.proactive` through `importlib.util.find_spec` and prints the file it measured) and a `__main__` entry for `python.exe -I <file> <tree>`; the measuring code is the draft's. The size line is counted from the blocks; the campaign of record carries no sha256 (the rerun rule in section 7 keys on byte-equality to the blocks instead).
+- **R9 (after the build).** The Builder's read-back of the built tree: block 1b is +8, not +9, so the source's net is 40 lines (`git diff --numstat`: `bridge_alerts.py` +18 -2, `divergence_conflicts.py` +14 -0, `proactive.py` +15 -5); the header's size line is corrected. The armed seam test bound a name it never used (`off, off_rt, _ = ...`); the binding is now `_`, in the block above and in the file, which stay equal; no behaviour changes, and the mutation table's killers are unchanged because the object was never read.
+- **R10 (review round 1, finding 1).** Section 3 assumed a failed post removes the standing record; that holds only for a first raise. A failed update puts its predecessor back (`bridge_alerts.py:985-986`), so the next unchanged scan held an update that was never delivered. Block 1b adds `and key not in self._divergence_retry` to the hold; Blocks 1c (the set), 1d (a raise unmarks), 1e (the put-back branch marks) are new; 1a's docstring states the condition and the in-memory restart behaviour. Section 3 gains the bullet "An update that was not posted" and the restart sentence; blind spots 7 and 8; T17 and T18 (30 lines; 17 functions, 39 cases, 398 lines); rows M14-M16, M1/M2/M6 killers grown, M1/M3/M4 anchors moved to the condition's first line; size, P-T1, P-T2, sections 10-12 and 14 follow.
+- **R11 (review round 1, finding 2).** R1 and O1 said every red case failed with `AttributeError`. Rerun on the base: T12 fails with `TypeError` and T13 with an assertion; the O1 row now gives the executed figures. No block changed.
+- **R12.** M8-M13 were not rerun: `divergence_conflicts.py` and `proactive.py` are unchanged by R10, and the two new tests can only add killers. Stated in the table header.
+- **R13.** The rule (l) extension set (542 cases) was not rerun: R10 changes no output of an existing caller (the mark is read only with `held_key`), and BF-1017's three suites, `test_bridge_alerts.py` and `test_ad580_alert_feedback.py` ran green in the focused command.
+- **R14 (review round 2, the one finding: the retry marks were never retired with their records).** R10's `_divergence_retry` set kept a key after `resolve_alert` (`:281`), the lapse step (`:399`) or a failed first raise's deletion (`:984`) removed the record; section 3's "`resolve_alert` and the lapse step need no step" held for suppression and missed this lifecycle. A second round finding a new edge in the same mechanism pointed at the choice, not the sites: a per-key side structure has to be told about every removal of a record, now and in later work. R14 puts the mark on the record (`_DivergenceStanding.update_unposted`, `field(default=False, compare=False, repr=False)`, Block 1c), sets it in the put-back branch (Block 1e), reads it in the hold (Block 1b), and drops R10's Blocks 1c and 1d; Blocks 1a and 1d (new: `record_divergence_post`'s docstring, "put back unchanged" now says "but marked") state it. R10's rejection of a field rested on equality and persistence: `compare=False` keeps equality, `repr=False` keeps the shown value, and `_write_state` / `_load_state` name the five persisted fields, so no persisted field is added. The behaviour is R10's while a record stands (the current record is marked exactly when R10's set held its key), so T17, T18, T1, T8, T10, T13 and the 1909 replay keep their meaning and pass unchanged. Section 3's bullet, section 10 item 8, section 12, section 14 item 2, blind spot 7, sections 15 and 16 follow; `bridge_alerts.py` becomes +30 -3 (net +27), the source net 51.
+- **R15.** T19 is new (parametrized over four ends of a marked record; 38 lines, the import of `dataclasses` and the `_AD580_MAPS` constant: 18 functions, 43 cases, 438 lines). It asserts, through the real service with a real state file, that after each end no service container but AD-580's maps names the key and no in-flight entry is left (the reviewer's probe as an assertion, and a guard against any later per-key side structure), that the put-back record is marked yet equal to and shown as a copy of what it replaced, that the state file does not carry the mark, and that a restart drops it. Red on the R10 source, green on R14 (O2c). Counts updated in the header, P-T1 and section 11.
+- **R16.** The mutation campaign was rerun for `bridge_alerts.py` on the R14 tree: M1-M7 with the same killers as before (M1 and M6 9, M2 8, M3 4, M4 1, M5 1, M7 2); M14 re-anchored on the new condition line; M15 now flips the field's default (R10's M15, the discard after a raise, no longer exists: the property it pinned, that a raise lifts the mark, is the default); M16 re-anchored on the new put-back line; M17 and M18 are new (compare and repr). 18 of 18 killed. M8-M13 not rerun: their files are unchanged.
+- **R17.** The focused command was rerun on the R14 tree: 725 passed, 1 skipped, 79.9 s (the four new cases account for the difference from 721).
+- **R18.** Not rerun: the rule (l) extension set (542 cases, R13's reason holds: no existing caller passes `held_key`, and BF-1017's suites, `test_bridge_alerts.py` and `test_ad580_alert_feedback.py` are in the focused command), probe P1 (`proactive.py` unchanged), and O1's red-on-base figures for T1-T18 (their text is unchanged; T19 on the base fails at its first `update_unposted` read, not executed).
+- **R19. Dates and one more identifier (the orchestrator, before the repair build).** The Architect's session stamps its local date; the oracle and both revisions ran on 2026-12-19 (04:03Z to 05:51Z), so the dates of runs and revisions are 2026-12-19, UTC, like the trackers; the drafting and codebase-verification dates (2026-12-18) are the days those were done. The Builder's scan of the built test file found one hit that item 7 of section 10 did not name: the string `"_resolved"` in `_AD580_MAPS`, the name of an existing attribute of the service; item 7 now names it beside `resolve_alert`. No block changed.
 
 **Probe P1 as run** (`G:\tmp\arch-probe-2075s3\test_p1_no_await.py`; `d:/ProbOS/.venv/Scripts/pytest.exe <file> -o pythonpath=<tree>/src -o addopts= -n 0 -q -s -p no:cacheprovider --rootdir G:/tmp/arch-probe-2075s3 --timeout=60`):
 
