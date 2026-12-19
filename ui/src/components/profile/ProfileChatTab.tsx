@@ -6,7 +6,7 @@ import { fenceCallLive } from '../../store/callLiveFence';
 import { RESOURCE_TIMEOUT_MS } from '../../utils/resourceState';
 import { LiveToolProgress } from './LiveToolProgress';
 import {
-  speakResponse, stripMarkdownForSpeech, flushSpeechQueue, stopSpeakingFor, type VoiceProfile,
+  speakResponse, stripMarkdownForSpeech, flushSpeechQueue, stopSpeaking, stopSpeakingFor, type VoiceProfile,
 } from '../../audio/voice';
 import { denialNotice, policyDenialOf } from '../../chat/policyDenial';
 import { useMeetingVoice } from '../../audio/useMeetingVoice';
@@ -33,6 +33,7 @@ import {
   disarmConversationMode,
   markAgentReplyComplete,
   type ArmOptions,
+  type OpenMicCapture,
 } from '../../audio/conversationController';
 import { onSpeechEvent } from '../../audio/voice';
 import {
@@ -42,7 +43,7 @@ import {
   onTransformersProgress,
 } from '../../audio/transformersStt';
 import {
-  getTransformersSttStatus, onTransformersSttStatus, type TransformersSttStatus,
+  getTransformersSttStatus, onTransformersSttStatus, type TransformersSttErrorClass, type TransformersSttStatus,
 } from '../../audio/transformersSttStatus';
 import { requestSpeechModelPreload } from '../../audio/speechModelPreload';
 import { MicIndicator } from './MicIndicator';
@@ -155,6 +156,15 @@ function sttPercent(fraction: number | null): number | null {
   return fraction === null ? null : Math.round(fraction * 100);
 }
 
+/** BF-1029 slice 3 (#1964): what each inference error class says, in the failure line's parentheses. */
+const STT_ERROR_CLASS_TEXT: Record<TransformersSttErrorClass, string> = {
+  'out-of-memory': 'the browser ran out of memory',
+  'unsupported-op': 'the browser cannot run one of its operations',
+  'native-exception': 'its engine stopped with an internal error',
+  'backend-error': 'its engine reported an error',
+  unknown: 'the cause was not recognized',
+};
+
 /** BF-1011: the visible text for a failed in-browser speech model; also the tooltip's error line. */
 function sttFailureText(status: Extract<TransformersSttStatus, { state: 'error' }>): string {
   const model = status.model ?? 'the speech model';
@@ -165,8 +175,11 @@ function sttFailureText(status: Extract<TransformersSttStatus, { state: 'error' 
       return `Speech worker for ${model} stopped. Press the mic to retry.`;
     case 'invalid-model':
       return 'Configured speech model id is not valid (cognitive.transformers_model). Press the mic to retry.';
-    case 'inference-failed':
-      return `Speech model ${model} loaded but could not transcribe. Press the mic to retry, or configure another model (cognitive.transformers_model).`;
+    case 'inference-failed': {
+      // BF-1029 S3: a status with no class (none named, or one outside the fixed set) keeps BF-1011's text.
+      const cause = status.errorClass === undefined ? '' : ` (${STT_ERROR_CLASS_TEXT[status.errorClass]})`;
+      return `Speech model ${model} loaded but could not transcribe${cause}. Press the mic to retry, or configure another model (cognitive.transformers_model).`;
+    }
   }
 }
 
@@ -344,6 +357,10 @@ const PTT_TTS_WATCHDOG_MS = 45000;
 // it opens the gate, as every gap did before M7.
 const PTT_SENTENCE_GAP_MS = 5000;
 
+// BF-1025 S2a (#1959): a press that stopped speech presses again once an 'end' comes after the stop, or this long
+// after the press when none comes (a stop between two sentences fires none).
+const PRESS_STOP_SETTLE_MS = 500;
+
 // #1340: identity for ONE mounted chat surface, used to scope the arbiter's
 // unmount flush. Deliberately not `agentId`: this tab can be re-pointed at a
 // different agent without remounting, three call sites render it, and nothing
@@ -516,6 +533,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const browserListeningRef = useRef<ListeningHandle | null>(null);
   const captureGeneration = useRef(0);
   const captureTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  // BF-1025 S2a (#1959): the press lifecycle's state (prompts/bf-1025-s2a-press-stops-speech.md, section 2).
+  const pressWaitRef = useRef<(() => void) | null>(null); // cancels a press waiting for the speech it stopped to end
+  const pressAfterStopRef = useRef(false); // marks the press made once that speech has ended
+  const openMicRef = useRef<OpenMicCapture | null>(null); // the current arm's handle to the open mic's capture
+  const [openMicReleased, setOpenMicReleased] = useState(false); // the controller ended the arm, not this view
+  const [openMicEpoch, setOpenMicEpoch] = useState(0); // a press after a release arms the open mic again
   const cancelBrowserListening = useCallback((): void => {
     const handle = browserListeningRef.current;
     browserListeningRef.current = null;
@@ -525,11 +548,18 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     captureGeneration.current += 1;
     for (const timer of captureTimers.current) clearTimeout(timer);
     captureTimers.current.clear();
+    pressWaitRef.current?.(); // BF-1025 S2a: a press waiting for speech to end starts nothing
     cancelBrowserListening();
     const release = localCaptureReleaseRef.current;
     localCaptureReleaseRef.current = null;
     release?.();
   }, [cancelBrowserListening]);
+  // BF-1025 S2a: ends this view's press capture, a press waiting for speech to end, and their visuals (section 2).
+  const endPressCapture = useCallback((): void => {
+    cancelCapture();
+    setListening(false);
+    setProcessing(false);
+  }, [cancelCapture]);
   useEffect(() => {
     setListening(false);
     setProcessing(false);
@@ -666,6 +696,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     setMicMode(loadMicMode(agentId));
     setMicMenuOpen(false);
     emptyTranscriptCountRef.current = 0;
+    setOpenMicReleased(false); // BF-1025 S2a: the cue belongs to the agent whose open mic was released (section 2)
   }, [agentId]);
 
   // AD-760/BF-623/AD-985: the natural-conversation arm effect is RELOCATED
@@ -1647,13 +1678,55 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const defersToMeetingSequencer = meetingParticipantIds.length >= 2;
   const deferredSpeechRef = useRef({ scopeKey: '', ids: new Set<string>() });
   const groupSpeechEpochRef = useRef(0);
-  useEffect(() => () => {
+  // BF-1025 S2a (#1959): shared with a press that stops speech. A group call's speech batch stops at its next
+  // reply (its `ownsSpeech` reads this epoch), and the thread's typing or speaking beat clears.
+  const endGroupSpeech = useCallback((threadKey: typeof activeThreadId): void => {
     groupSpeechEpochRef.current += 1;
     const state = useStore.getState();
-    if (state.typingAgent?.threadId === activeThreadId) {
+    if (state.typingAgent?.threadId === threadKey) {
       state.setTypingAgent(null);
     }
-  }, [activeThreadId, meetingActive, callAudioEnabled]);
+  }, []);
+  useEffect(() => () => endGroupSpeech(activeThreadId), [activeThreadId, meetingActive, callAudioEnabled, endGroupSpeech]);
+  // BF-1025 S2a: a press while speech plays stops it, then presses again once it has ended.
+  const stopSpeechThenPress = useCallback((): void => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = (): void => undefined;
+    const cancel = (): void => {
+      clearTimeout(timer);
+      unsubscribe();
+      if (pressWaitRef.current === cancel) pressWaitRef.current = null;
+    };
+    const press = (): void => {
+      cancel();
+      if (ttsWatchdogRef.current !== null) {
+        clearTimeout(ttsWatchdogRef.current);
+        ttsWatchdogRef.current = null;
+      }
+      ttsActiveRef.current = false; // BF-1025 S2a: nothing plays now, so BF-300's gate opens, also where no 'end' came
+      setTtsActive(false);
+      pressAfterStopRef.current = true;
+      try {
+        micButtonRef.current?.click();
+      } finally {
+        pressAfterStopRef.current = false;
+      }
+    };
+    pressWaitRef.current = cancel;
+    timer = setTimeout(press, PRESS_STOP_SETTLE_MS);
+    unsubscribe = onSpeechEvent((event) => {
+      if (event.type === 'start') {
+        // Speech that starts while the press waits is stopped too, once this event has reached every listener.
+        queueMicrotask(() => { if (pressWaitRef.current === cancel) stopSpeaking(); });
+        return;
+      }
+      if (event.type !== 'end') return;
+      clearTimeout(timer);
+      timer = setTimeout(press, 0); // in its own task, after the event that ended the speech
+    });
+    endGroupSpeech(activeThreadId);
+    stopSpeaking();
+  }, [activeThreadId, endGroupSpeech]);
 
   // BF-764 / AD-1291: a refresh that admits two or more arrivals used to speak
   // them in one synchronous pass, and `speakResponse` CANCELLED in-flight audio
@@ -2294,6 +2367,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     const armAgentId = agentId;
     const silenceTimeoutMs = conversationSilenceTimeoutMs(); // BF-1025 S1: the Captain's release time
     if (mode !== 'conversation') {
+      setOpenMicReleased(false); // BF-1025 S2a: no open mic in press-to-talk, so no cue (section 2)
       disarmConversationMode();
       return;
     }
@@ -2304,18 +2378,23 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     // decoupling from the global Ship's-Computer flag).
     if (meetingActive) {
       if (!callAudioEnabled) {
+        setOpenMicReleased(false); // BF-1025 S2a: no open mic with call audio off, so no cue (section 2)
         disarmConversationMode();
         return;
       }
       // BF-1027 (#1961): only the tab that plays the call keeps an open mic, so two tabs never both send the
       // Captain's speech. Taking the call moves the mic with the audio.
       if (callPlaysElsewhere) {
+        setOpenMicReleased(false); // BF-1025 S2a: no open mic while the call plays in another tab, so no cue (section 2)
         disarmConversationMode();
         return;
       }
       console.info(`AD-985: meeting open-mic armed for thread of agent ${agentId}`);
+      endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (call)
+      let ending = false; // BF-1025 S2a: set when this view ends the arm
       const disposeConversation = armConversationMode({
         agentId: armAgentId,
+        onCapture: (capture) => { openMicRef.current = capture; }, // BF-1025 S2a
         historyProvider: () => {
           const conv = useStore.getState().agentConversations.get(armAgentId);
           const msgs = conv?.messages ?? [];
@@ -2346,9 +2425,13 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         onStateChange: (state) => {
           console.info(`AD-985: meeting conversation state: ${state}`);
           if (state === 'inactive') setHeldUtterance(null); // BF-1088: the arm's held text ends with it
+          if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the call's open mic was released
+          if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the call's open mic listens again
         },
       });
       return () => {
+        ending = true;
+        openMicRef.current = null;
         setHeldUtterance(null); // BF-1088: also when the controller's 'inactive' was coalesced (BF-918's R21)
         disposeConversation();
       };
@@ -2380,9 +2463,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       for (const retireReply of [...pendingReplies]) retireReply();
     };
     let replyTurn = 0;
+    let ending = false; // BF-1025 S2a: set when this view ends the arm
+    endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (chat)
     const armOpts: ArmOptions = {
       agentId: armAgentId,
       silenceTimeoutMs,
+      onCapture: (capture) => { openMicRef.current = capture; }, // BF-1025 S2a
       historyProvider: () => {
         const conv = useStore.getState().agentConversations.get(armAgentId);
         const msgs = conv?.messages ?? [];
@@ -2536,6 +2622,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         // took it, a pre-emption, the silence timer, or this arm's own dispose).
         // Nothing re-arms these options, so retiring is enough.
         if (state === 'inactive') retirePendingReplies();
+        if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the chat's open mic was released
+        if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the chat's open mic listens again
       },
     };
     console.info(`AD-760: mic mode ${mode} armed for agent ${armAgentId}`);
@@ -2545,10 +2633,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     // still tells this arm it is inactive; disposing may then notify again,
     // which finds nothing left.
     return () => {
+      ending = true;
+      openMicRef.current = null;
       retirePendingReplies();
       disposeConversation();
     };
-  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner]);
+  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner, openMicEpoch, endPressCapture]);
 
   // AD-973: the single mic is the composer mic next to Send (the MicIndicator
   // button below). It already captures one VAD-bounded utterance via the
@@ -2827,6 +2917,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       {heldUtterance !== null && (
         <div data-testid="bf1088-held-utterance" role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>
           {`Held until the reply ends, then sent: "${heldUtterance}"`}
+        </div>
+      )}
+      {/* BF-1025 S2a (#1959): the controller ended the open mic; this view did not. A mic press arms it again. */}
+      {openMicReleased && (
+        <div data-testid="bf1025-open-mic-released" role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>
+          Open mic off. Press the mic to turn it back on.
         </div>
       )}
       {(pendingAttachments.length > 0 || attachError) && (
@@ -3108,34 +3204,38 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
               ref={micButtonRef}
               type="button"
               onClick={() => {
-                if (micMode === 'conversation') {
-                  // In conversation mode, left-click is press-to-talk
-                  // preemption (PRIORITY_PRESS_TO_TALK wins per BF-318);
-                  // we still drive it through the standard PTT path
-                  // below — the ConversationController will see the
-                  // preempt and re-arm on release. The mode-switching
-                  // logic stays in the popover.
-                }
+                // BF-1025 S2a (#1959): the press lifecycle (prompts/bf-1025-s2a-press-stops-speech.md, section 2).
+                // The press that stopSpeechThenPress makes, once the speech it stopped has ended, carries this mark.
+                const afterStop = pressAfterStopRef.current;
+                pressAfterStopRef.current = false;
                 if (listening) {
                   cancelCapture();
                   setListening(false);
                   setProcessing(false); // BF-294: cancel any pending processing visual
                   return;
                 }
-                // BF-300 — TTS-active gate. Refuse to start a new SR
-                // session while the agent's own TTS is playing through
-                // the speakers; otherwise the mic captures it and
-                // auto-sends it back as a new user message (echo loop,
-                // #774). The 'muted' MicIndicator state communicates
-                // this state to the operator (HXI #4 motion conveys
-                // state). Stop-path above is intentionally NOT gated:
-                // the operator must always be able to abort.
-                if (ttsActiveRef.current) {
-                  console.info(
-                    `BF-300: mic press ignored for agent ${agentId} — TTS playback in progress`,
-                  );
+                // A second press while the first waits for the speech it stopped cancels that wait.
+                if (pressWaitRef.current !== null) {
+                  cancelCapture();
                   return;
                 }
+                // BF-300's echo rule (#774) is kept: no capture starts while speech plays. A press now stops the
+                // speech and listens once it has ended, instead of being ignored. The stop path above stays ungated.
+                if (!afterStop && (ttsActiveRef.current || speakingAgentIdRef.current != null)) {
+                  console.info(`BF-1025 S2a: mic press for agent ${agentId} stops speech first`);
+                  stopSpeechThenPress();
+                  return;
+                }
+                // Conversation mode: the open mic is the only capture. A press never opens a second one, which
+                // sent each utterance twice; after a release it arms the open mic again.
+                if (openMicReleased) {
+                  setOpenMicEpoch((epoch) => epoch + 1);
+                  return;
+                }
+                // A live open mic needs nothing unless the press stopped speech; one whose capture a speech-worker
+                // failure cancelled restarts, and that restart is the explicit arm that retries the model.
+                const openMic = openMicRef.current;
+                if (openMic !== null && ((openMic.live() && !afterStop) || openMic.restart())) return;
                 cancelCapture();
                 const generation = captureGeneration.current;
                 const destination = { agentId, threadId: activeThreadId };

@@ -15,7 +15,8 @@
  *     — run inference. Processing, partial/final transcript and completion
  *     events echo the invocation's immutable IDs and increasing sequence.
  *     A ``complete`` whose pipeline call threw carries ``reason: 'inference'``
- *     (BF-1011).
+ *     (BF-1011) and the error's class, one of a fixed set (``errorClass``,
+ *     BF-1029 S3); never the error's text.
  *   - ``{ type: 'shutdown' }`` — release the pipeline and self.close().
  *
  * Privacy invariant: this worker never makes audio-bearing network
@@ -28,8 +29,11 @@ import {
   type AutomaticSpeechRecognitionPipeline,
 } from '@huggingface/transformers';
 import type { TransformersJobEvent, TransformersJobIdentity } from './transformersStt';
+import type { TransformersSttErrorClass } from './transformersSttStatus';
 // AD-1378 S1-H (S-2): the BF-309/BF-315 filter lives in its own module so it can be tested directly.
 import { isMeaningfulTranscript } from './transcriptFilter';
+// BF-1029 S3 (#1964): the fixed set of inference error classes, and the rules that pick one.
+import { classifyInferenceError } from './sttErrorClass';
 
 // transformers.js v4 `pipeline()` has heavily overloaded signatures that
 // blow the TS union-type budget when narrowed by string-literal task id.
@@ -115,11 +119,12 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
       Omit<Extract<TransformersJobEvent, { type: 'complete' }>, keyof TransformersJobIdentity | 'sequence'>): void => {
       if (!finished) _post({ ...identity, ...event, sequence: ++sequence });
     };
-    const finish = (outcome: 'success' | 'error', reason?: 'inference'): void => {
+    const finish = (outcome: 'success' | 'error', errorClass?: TransformersSttErrorClass): void => {
       if (finished) return;
       send({ type: 'transcribing', active: false });
-      // BF-1011 A1: a fixed code, never library or exception text.
-      send(reason ? { type: 'complete', outcome, reason } : { type: 'complete', outcome });
+      // BF-1011 A1: a fixed code, never library or exception text. BF-1029 S3 (#1964): a failed pipeline call
+      // also carries its class, from the fixed set in ./sttErrorClass.
+      send(errorClass ? { type: 'complete', outcome, reason: 'inference', errorClass } : { type: 'complete', outcome });
       finished = true;
       _running.delete(identity.jobId);
     };
@@ -127,6 +132,7 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
     let outcome: 'success' | 'error' = 'error';
     // BF-1011 A1: true only while the pipeline call runs, so input rejections and init failures carry no reason.
     let inferring = false;
+    let thrown: unknown; // BF-1029 S3: what the pipeline call threw, classified below and never posted
     try {
       send({ type: 'transcribing', active: true });
       if (!(msg.samples instanceof Float32Array) || !msg.samples.length ||
@@ -151,10 +157,11 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
       const text = typeof candidate === 'string' && isMeaningfulTranscript(candidate) ? candidate : '';
       send({ type: 'transcript', text, isPartial: false });
       outcome = 'success';
-    } catch {
+    } catch (error) {
+      thrown = error;
       console.warn('Local STT inference or initialization failed; completing the job without recognized text.');
     } finally {
-      finish(outcome, outcome === 'error' && inferring ? 'inference' : undefined);
+      finish(outcome, outcome === 'error' && inferring ? classifyInferenceError(thrown) : undefined);
     }
     return;
   }

@@ -64,6 +64,7 @@ import { useStore } from '../store/useStore';
 import {
   setTransformersSttStatus,
   _resetTransformersSttStatus,
+  type TransformersSttErrorClass,
   type TransformersSttFailure,
   type TransformersSttStatus,
 } from '../audio/transformersSttStatus';
@@ -375,6 +376,24 @@ describe('BF-301 transformers.js STT integration', () => {
     expect(badge.textContent).toBe(text);
     expect(micButton.getAttribute('title')).toBe(`Voice input (transformers · ${text})`);
     expect(screen.queryByTestId('bf301-progress')).toBeNull();
+  });
+
+  // BF-1029 slice 3 (#1964): an inference failure with a class names it in the failure line and the tooltip.
+  const CLASSED: Array<{ errorClass: TransformersSttErrorClass; cause: string }> = [
+    { errorClass: 'out-of-memory', cause: 'the browser ran out of memory' },
+    { errorClass: 'unsupported-op', cause: 'the browser cannot run one of its operations' },
+    { errorClass: 'native-exception', cause: 'its engine stopped with an internal error' },
+    { errorClass: 'backend-error', cause: 'its engine reported an error' },
+    { errorClass: 'unknown', cause: 'the cause was not recognized' },
+  ];
+
+  it.each(CLASSED)('P1 inference-failed with class $errorClass says why', async ({ errorClass, cause }) => {
+    const micButton = await renderTransformersTab(TINY);
+    setStatus({ state: 'error', model: MEDIUM, failure: 'inference-failed', errorClass });
+    const text = `Speech model ${MEDIUM} loaded but could not transcribe (${cause}). ` +
+      'Press the mic to retry, or configure another model (cognitive.transformers_model).';
+    expect(screen.getByTestId('bf1011-stt-error').textContent).toBe(text);
+    expect(micButton.getAttribute('title')).toBe(`Voice input (transformers · ${text})`);
   });
 
   it('error badge hidden while the mic menu is open', async () => {

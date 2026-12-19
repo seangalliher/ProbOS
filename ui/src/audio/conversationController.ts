@@ -33,9 +33,11 @@
  *   (call path, ``replyActive`` given: the 30s counts only quiet after the agent's turn; BF-1025 S1)
  *   (call path: speech while the agent's turn is pending is held and sent as the next turn; BF-1088)
  *
- * Press-to-talk preempts the conversation through the standard
+ * A higher-priority mic holder preempts the conversation through the
  * BF-318 priority order. ``onPreempted`` triggers a clean disarm; the
- * caller may re-arm on the next active-agent signal.
+ * caller may re-arm on the next active-agent signal. ProfileChatTab's mic
+ * press takes no lease: while an arm listens it opens no capture of its
+ * own, and restarts the arm's through ``OpenMicCapture`` (BF-1025 S2a).
  *
  * Privacy invariant (AD-733c-7): no audio bytes leave the browser.
  * The controller only sees transcript text; the only outgoing payload
@@ -53,6 +55,8 @@ import {
   disarmTransformersStt as disarmWhisperStt,
   onTransformersTranscript as _onWhisperTranscript,
 } from './transformersStt';
+// BF-1029 S3 (#1964): the status store, not the speech module, so the 28 factory mocks of that module stay as they are.
+import { getTransformersSttStatus, onTransformersSttStatus } from './transformersSttStatus';
 import {
   subscribePcm as _subscribePcm,
   type PcmTapHandler,
@@ -67,6 +71,19 @@ export type ConversationState =
   | 'submitted'
   | 'agent_speaking'
   | 'silence_pending';
+
+/** BF-1025 S2a (#1959): an arm's handle to the open mic's capture (``ArmOptions.onCapture``). */
+export interface OpenMicCapture {
+  /** True while this arm owns the controller and its capture listens: the mic lease was granted, the capture is
+   *  tapped, and no speech-worker failure has cancelled it since (BF-1029 S3's ``_sttCaptureLost``). */
+  live(): boolean;
+  /** Drops what the capture has heard (an utterance in progress and every utterance not yet transcribed) and
+   *  listens afresh; the arm's transcript and voice-activity subscriptions stay. After a speech-worker failure it
+   *  is the explicit arm that starts a new worker (BF-1011). False when this arm does not own the controller, when
+   *  an earlier restart failed, or when the capture could not start again; after a failed restart the arm captures
+   *  nothing until it ends. */
+  restart(): boolean;
+}
 
 export interface ArmOptions {
   agentId: string;
@@ -115,6 +132,9 @@ export interface ArmOptions {
    *  hears the held text (the utterances so far, joined by one space) on each hold, and ``null`` when
    *  it is submitted. A held text is dropped when the arm ends; this is not called then. */
   onHeldTranscript?: (text: string | null) => void;
+  /** BF-1025 S2a (#1959): called once per arm with this arm's ``OpenMicCapture``. An observer that throws does
+   *  not stop the arm. */
+  onCapture?: (capture: OpenMicCapture) => void;
   /** Defaults; tests override. */
   silenceTimeoutMs?: number;
   bargeInEnabled?: boolean;
@@ -142,6 +162,8 @@ let _idleSince = 0; // BF-1025 S1: Date.now() when the call last had a pending r
 let _heldTranscript: string | null = null; // BF-1088: the Captain's call speech waiting for the agent's turn to end
 let _opts: ArmOptions | null = null;
 let _bargeInDisarm: (() => void) | null = null;
+let _sttStatusUnsub: (() => void) | null = null; // BF-1029 S3: this arm's watch on the speech model's status
+let _sttCaptureLost = false; // BF-1029 S3: a speech-worker failure cancelled this arm's capture
 let _ownershipGeneration = 0;
 
 type ControllerOwner = Readonly<{
@@ -305,6 +327,14 @@ export function armConversationMode(opts: ArmOptions): () => void {
     opts,
     agentId: opts.agentId,
   };
+  try {
+    opts.onCapture?.({
+      live: () => _owns(owner) && _whisperUnsubArmed !== null && !_sttCaptureLost,
+      restart: () => _restartCapture(owner),
+    });
+  } catch {
+    // Tier-2: an observer that throws must not stop the arm (BF-1025 S2a).
+  }
   const lease = _arbiterAcquire({
     holder: 'conversation',
     priority: PRIORITY_CONVERSATION,
@@ -364,6 +394,9 @@ function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
   // STT.
   _whisperUnsubArmed = armWhisperStt();
   if (!_owns(owner)) return;
+  // BF-1029 S3 (#1964): a failed worker cancels this capture; the arm taps the next worker an explicit arm starts.
+  _sttStatusUnsub = onTransformersSttStatus(() => _onSttStatus(owner));
+  if (!_owns(owner)) return;
   _transcriptUnsub = _onWhisperTranscript((text: string) => {
     if (!_owns(owner)) return;
     void _onTranscript(owner, text);
@@ -383,6 +416,55 @@ function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
   _vadUnsub = _subscribePcm(vadHandler);
   if (!_owns(owner)) return;
   _setState(owner, 'listening');
+}
+
+/** BF-1029 slice 3 (#1964): a failed speech worker cancels every capture, this arm's too (transformersStt's
+ *  ``_failWorker``), and the arm went on listening and heard nothing, even after a mic press loaded the model
+ *  again. The failure is marked here. When an explicit arm elsewhere (a mic press) starts a new worker, the
+ *  status leaves ``error`` and this arm taps that worker once. The arm never starts a worker after a failure
+ *  itself: only an explicit arm retries a failed model (BF-1011). */
+function _onSttStatus(owner: ControllerOwner): void {
+  if (!_owns(owner)) return;
+  if (getTransformersSttStatus().state === 'error') {
+    _sttCaptureLost = true;
+    return;
+  }
+  if (!_sttCaptureLost) return;
+  _sttCaptureLost = false; // one tap per failure
+  // The new worker's status is published from inside the other arm's session start (transformersStt.ts
+  // ``_startInit``, before its queue flush), so this arm taps after that arm returns.
+  queueMicrotask(() => _retapAfterFailure(owner));
+}
+
+function _retapAfterFailure(owner: ControllerOwner): void {
+  const state = getTransformersSttStatus().state;
+  if (!_owns(owner) || state === 'error' || state === 'idle') return;
+  try {
+    _whisperUnsubArmed = armWhisperStt();
+  } catch {
+    console.warn('Conversation mode could not tap the restarted speech model; switching the mic mode arms it again.');
+  }
+}
+
+/** BF-1025 S2a (#1959): ``OpenMicCapture.restart``. Cancelling the speech-to-text module's legacy capture settles
+ *  its jobs (``transformersStt.ts`` ``_cancelCapture``), so no transcript of audio heard before the restart arrives.
+ *  After a speech-worker failure the capture is already cancelled and no worker is resident, so the arm below starts
+ *  one, and the ``loading`` or ``resolving`` status it publishes clears ``_sttCaptureLost`` (``_onSttStatus``). */
+function _restartCapture(owner: ControllerOwner): boolean {
+  if (!_owns(owner) || _whisperUnsubArmed === null) return false;
+  disarmWhisperStt();
+  _whisperUnsubArmed = null;
+  try {
+    _whisperUnsubArmed = armWhisperStt();
+  } catch {
+    // Tier-2: ``live()`` now reads false, so mic presses open a capture of their own until the arm ends. The arm also
+    // stops watching the speech model's status, so slice 3's retap cannot tap the legacy capture beside one of them.
+    _sttStatusUnsub?.(); // BF-1025 S2a: no retap after a failed restart
+    _sttStatusUnsub = null;
+    console.warn('Open mic capture could not restart; mic presses open a capture of their own until the arm ends.');
+    return false;
+  }
+  return true;
 }
 
 function _onVadSpeechStart(owner: ControllerOwner): void {
@@ -723,6 +805,11 @@ function _teardownInvalidatedOwner(options: {
     try { _vadUnsub(); } catch { /* Tier-2 */ }
     _vadUnsub = null;
   }
+  if (_sttStatusUnsub) {
+    try { _sttStatusUnsub(); } catch { /* Tier-2 */ }
+    _sttStatusUnsub = null;
+  }
+  _sttCaptureLost = false; // BF-1029 S3: a failure seen by this arm is not the next arm's
   _opts = null;
   _agentId = null;
   _lease = null;
