@@ -33,7 +33,7 @@
    - The controller's tap handler exposes `speechEndHangoverMs` as a getter that calls it. The tap reads it at each silent frame of a pause after the first, which only starts the silence clock (`voiceActivity.ts:225-227` in `cf1ffd30b`), so a pick applies at the next such frame without a re-arm.
    - If the getter is absent, throws or returns a non-finite value, the controller asks for `CONVERSATION_PAUSE_DEFAULT_MS`.
    - **A change mid-pause** is measured against the running pause at the next frame: if the pause has already run longer than the new value, the turn ends at that frame.
-   - Press-to-talk has no arm, so it keeps 700 ms.
+   - Press-to-talk does not arm the controller, so its local capture keeps the tap's 700 ms (the browser recognition fallback keeps a gap of its own).
 4. **The pause events.** `PcmTapHandler.onPauseChange?(pausing, now)`:
    - `true` at the frame that starts the silence clock;
    - `false` at the frame of speech that resumes before the hangover runs out;
@@ -1136,6 +1136,35 @@ function _forwardPause(owner: ControllerOwner, pausing: boolean): void {
 - **`conversationController.ts`:** the option docs (F3 and F5 at `:140` and `:144-147`), `_askedPauseMs` warns once (F6 at `:405-406`), `_forwardPause` plus the three forwarders (F3 at `:437-439`; F5 at `:431`), and the test reset.
 - **`ProfileChatTab.tsx`:** a refused pick keeps the menu open and shows the notice (F1 at `:3707-3709`).
 - **Tests:** W5 narrowed and W9 added (F2), W8 (F1), K8 (F3), K9, K10 and V4 (F6), and V3's title (F5).
+
+## 3b. Round-2 repair blocks
+
+Review round 2 (2026-12-19, on the candidate `088c9a4f7`) found four P3 findings, none in what the code does: R2-F1 (the live check could still be released during step 4), R2-F2 (a comment and a note said that press-to-talk "arms nothing" and that its end is an unqualified 700 ms), R2-F3 (section 7 required the type check to run when no gate is running, and the saved record says a gate was running) and R2-F4 (a comment said that an observer that throws "would throw at every pause"). R2-F1 and R2-F3 are repaired in this contract's text (sections 7, 11 and 12), and R2-F2 and R2-F4 also touch two comments of production files, which these two blocks repair. Apply them in order to the files at R1 (`61e536137`), the candidate that section 3a produces. They change comment lines only: each line that `git diff` shows added or removed in the two files starts, after its white space, with `*` or `//`.
+
+**TUN-S1** (`conversationTuning.ts:6-8`, R2-F2)
+```
+<<<<<<< SEARCH
+ * (``ArmOptions.speechEndHangoverMs``) and reads it to show the mic-mode menu's pick. Press-to-talk mode arms
+ * nothing, so its capture's end of speech stays at BF-316's 700 ms.
+=======
+ * (``ArmOptions.speechEndHangoverMs``) and reads it to show the mic-mode menu's pick. Press-to-talk mode does not
+ * arm the conversation controller, so its local capture does not use the setting: its end of speech stays at
+ * BF-316's 700 ms (the browser recognition fallback keeps a gap of its own).
+>>>>>>> REPLACE
+```
+
+**VA-S1** (`voiceActivity.ts:140-141`, R2-F4)
+```
+<<<<<<< SEARCH
+      // Log-and-degrade, once per page: an observer of pauses cannot change the speech boundaries, and an
+      // observer that throws would throw at every pause.
+=======
+      // Log-and-degrade, once per page: an observer of pauses cannot change the speech boundaries, and an
+      // observer that throws may throw again at later pauses.
+>>>>>>> REPLACE
+```
+
+**What each block answers:** TUN-S1 and the contract's section 2.3 (press-to-talk does not arm the controller, so no subscriber asks the tap for the pause and its local capture keeps the tap's 700 ms; the browser recognition fallback's `endOfSpeechGapMs: 1500` is its own); VA-S1 (the interface `PcmTapHandler.onPauseChange` does not make a throw repeat).
 
 ## 4. Tests (counts stated here and in §6 only)
 
