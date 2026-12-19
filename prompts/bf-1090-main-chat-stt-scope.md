@@ -311,7 +311,8 @@ REPLACE
  * BF-1029 slice 3 (#1964): conversation mode hears again after a speech-worker failure once an explicit scoped arm
  * (for example a press-to-talk capture) has loaded the model again. The Conversation-mode button's own recovery is
  * BF-1025 slice 2a's case P10 (ProfileChatTab.pressStop.bf1025s2a.test.tsx). The real controller, speech module
- * and status store; doubles only at the worker, the PCM tap and speech output.
+ * and status store; doubles at the worker, the model-health source, the PCM tap and speech output, and the file
+ * passes the controller its own `submitTranscript` and `canListen`.
  */
 ```
 
@@ -326,7 +327,7 @@ REPLACE
     armTransformersStt(Symbol()); // an explicit scoped arm (for example a press-to-talk capture) starts a new worker
 ```
 
-The unchanged lines of File B were checked: X1's assertions, its title (`:92`, true of a press-to-talk press), and the "doubles only at the worker" sentence (the point of #2034 comment 7852763734, not touched here).
+The unchanged lines of File B were checked: X1's assertions and its title (`:92`, true of a press-to-talk press). F1 also corrects the header's inventory, which said the file doubles only the worker, the PCM tap and speech output: its `beforeEach` also substitutes the model-health source (`_setTransformersHealthSource`, `:80`) and the file passes the controller its own `submitTranscript` and `canListen` (`:93-94`; all line numbers of this paragraph are the base file's); the same inventory is part (a) of F246 (#2034 comment 7852763734).
 
 ## 4. Tests (counts stated here and in section 6 only)
 
@@ -429,12 +430,12 @@ Totals: 3 rows.
 **Verify-first:** `grep -c -F "### BF-1090 -- " DECISIONS.md` prints 0.
 
 1. **This prompt:** append `## Build notes` with M1's results and the campaign of record.
-2. **`PROGRESS.md`:** a new top entry dated with the host's local date: `**BF-1090 (<date>), #1959 -- the main chat's wake-word capture and a profile's open mic no longer turn each other off.**` Bullets:
+2. **`PROGRESS.md`:** a new top entry dated with the host's local date: `**BF-1090 (<date>), #1959 -- the main chat's wake-word capture and a profile's conversation capture no longer turn each other off.**` (the heading says "conversation capture" and not "open mic" because `scripts/gen_ad_ledger.py` reads the whole word `open` in the first 120 characters of a head as the status `allocated-open`, and the ledger then reports a disagreement with the DECISIONS entry) Bullets:
    - Cause (section 1);
    - Change (section 2; rebuild `ui/dist`, no restart);
    - Tests: "section 4's counts; the mutation campaign of record";
    - What the Captain sees (section 12);
-   - "F247 and F248 of #2034 done; F249 filed; #1959 stays open for slices 2b and 2c";
+   - "F247 and F248 of #2034 repaired; F249 recorded in section 9 and filed on #2034 at the merge, as this lane files each follow-up; #1959 stays open for slices 2b and 2c";
    - Contract path.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry. ASCII:
 
@@ -462,9 +463,9 @@ Totals: 3 rows.
 - **The live check (the Captain's actions):**
   1. Rebuild `ui/dist` and hard-refresh. The browser's audio loop must be running: it starts only when `perception.vad_engagement_enabled` is true (`App.tsx:114-124`; it is true in `config/system.yaml` under `perception:`), and with it off no capture hears anything.
   2. With offline speech-to-text on, turn on wake-word mode in the main chat.
-  3. Open a profile, set the mic to Conversation, and let the open mic listen. Speak to the agent once without pressing: the agent receives it and answers (the open mic hears).
+  3. Open a profile, set the mic to Conversation, and let the open mic listen. Speak to the agent once without pressing: the agent receives it and answers (the open mic hears). The open mic releases after 30 s of quiet (`cognitive.conversation_silence_timeout_ms`, 30000 in `config/system.yaml`) and the view then says "Open mic off": do steps 4 and 5 within that time of the agent's last answer, and if "Open mic off" appears, press the mic to arm the open mic again and speak to the agent once before going on.
   4. Turn wake-word mode off. Speak to the agent again without pressing: the agent receives it and answers.
-  5. Press the mic while nothing plays: nothing changes, and the open mic keeps listening.
+  5. Press the mic while nothing plays: nothing changes, and the open mic keeps listening (the view does not say "Open mic off").
   6. Turn wake-word mode on again. End the conversation (switch to press-to-talk, or wait for "Open mic off"), then speak a request to the main chat: it is submitted.
   7. Expected, and not this change's defect: while both are on, speech to the agent also appears in the main chat (F249).
 - **Before the merge:** `scripts/nightly_status.py --check-merge`.
