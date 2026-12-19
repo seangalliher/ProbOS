@@ -601,7 +601,7 @@ REPLACE
 | P4 | 1:1 call in conversation mode, between two sentences: `'start'`, then `'end'` with `final: false`. Press: `stopSpeaking` once. At 499 ms legacy arms are 1; at 500 ms they are 2 and the muted ring is gone. One utterance gives one POST. | red |
 | P5 | 1:1 call in conversation mode. `agentSpeaks(AGENT)`, `heard('echo')`, then press. After 1 ms: legacy arms 2, legacy disarms 1, no scoped arm. `transcribe()` posts nothing. Then `captainSays('After the stop.')` gives exactly one POST carrying that text, with no clock advance. | red: `stopSpeaking` not called |
 | P6 (x2) | Release time 1000 ms (settings snapshot). One turn; advance until the controller is `inactive`: `bf1025-open-mic-released` is shown. Press: state is `listening` again, arms go up by 1, the cue is gone, no scoped arm. | red: no cue |
-| P7 (x2) | An armed open mic; switch to press-to-talk in the mic popover: the controller is `inactive` and no cue is shown. | green (guard) |
+| P7 (x2) | An armed open mic; open the mic popover; pre-empt the open mic with `acquire({ holder: 'press_to_talk', priority: PRIORITY_PRESS_TO_TALK })` and, with no `await` between, switch to press-to-talk in the popover; then flush. The controller is `inactive` and no cue is shown: the pre-emption's `'inactive'` reaches the old arm a microtask late, after the view ended it. | green (guard) |
 | P8 | Press-to-talk, ordinary chat, between two sentences. Press, press again, advance 500 ms: no capture (no scoped arm, no `startListening`), `stopSpeaking` called once. | red: `stopSpeaking` 0 |
 | P9 | Group call (three participants), press-to-talk. A typed send (as `audioControl`'s `sendTyped`); the group reply has one `per_agent_replies` entry. The `speakMeetingReplies` mock captures its hooks, sets `meeting.speaking = PEER` and calls `onUtteranceStart`; `agentSpeaks(PEER)`. Press: `stopSpeaking` once, the hooks' `shouldContinue()` reads false, `typingAgent` is null. 1 ms later there is one capture. | red: `stopSpeaking` 0, `shouldContinue` true |
 
@@ -824,7 +824,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 4. Pending echo jobs pass the open mic's gate after a stop (`restart`).
 5. Stale press-time state in the continuation (it presses again through the button).
 6. A released open mic had no re-arm (press plus cue).
-7. The released cue firing on the view's own dispose (`ending`).
+7. The released cue firing for an arm the view has ended (`ending`): a pre-emption's `'inactive'` comes a microtask late, after the view's dispose and E6's reset (P7). A synchronous dispose cannot show it, because E6's reset in the next run hides it.
 
 ## 15. Verified Against Codebase (2026-12-18, base `e0e7ddf81`, tree `0c16c0ca`; `origin/main` `59093b6a7` differs in these files only by BF-1029 slice 2)
 

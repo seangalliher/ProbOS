@@ -179,7 +179,7 @@ import {
   getConversationState,
   _resetConversationControllerForTests,
 } from '../../../audio/conversationController';
-import { _resetForTests as resetMicArbiter } from '../../../audio/speechRecognitionArbiter';
+import { acquire, PRIORITY_PRESS_TO_TALK, _resetForTests as resetMicArbiter } from '../../../audio/speechRecognitionArbiter';
 
 const AGENT_ID = 'audio-host';
 const PEER_ID = 'audio-peer';
@@ -583,7 +583,8 @@ describe('BF-1025 S2a a mic press while speech plays', () => {
     },
   );
 
-  // P7 (section 4): an armed open mic, ended by the view itself when the mode is switched to press-to-talk.
+  // P7 (section 4): the pre-emption queues the old arm's 'inactive' as a microtask; the view gets it after it ended the arm and E6's reset.
+  // A synchronous dispose cannot show the cue, so only this order tests the ending guard. afterEach's resetMicArbiter() releases the test's lease.
   it.each([['ordinary chat', false], ['call', true]] as Array<[string, boolean]>)(
     'P7 switching to press-to-talk shows no released cue [%s]',
     async (_kind, call) => {
@@ -592,6 +593,7 @@ describe('BF-1025 S2a a mic press while speech plays', () => {
       expect(legacyArmed()).toBe(true);
 
       fireEvent.contextMenu(micButton());
+      acquire({ holder: 'press_to_talk', priority: PRIORITY_PRESS_TO_TALK });
       fireEvent.click(screen.getByTestId('profile-chat-mic-mode-ptt'));
       await act(async () => { await flush(); });
 
