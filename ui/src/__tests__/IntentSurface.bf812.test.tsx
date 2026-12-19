@@ -9,9 +9,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, act, fireEvent, waitFor } from '@testing-library/react';
 import { execFile } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { IntentSurface } from '../components/IntentSurface';
@@ -119,9 +119,66 @@ function parseCalculatorBatch(stdout: string, context: string): { pairs: Calcula
   }
 }
 
+const calculatorRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+
+// BF-1089: the child runs this before anything from tests/ loads. It resolves the archive path the way startup
+// does and exits non-zero unless that path lies inside the fixture's own folder (PROBOS_DATA_DIR).
+const archiveGuardScript = [
+  'import os, sys',
+  'from pathlib import Path',
+  'from probos.config import SystemConfig, resolve_archive_db_path',
+  "owned = Path(os.environ['PROBOS_DATA_DIR']).resolve()",
+  'archive = resolve_archive_db_path(SystemConfig().archive).resolve()',
+  'if not archive.is_relative_to(owned):',
+  "    sys.exit(f'BF-1089: the calculator fixture refuses an archive outside its own folder: {archive}')",
+  "print(f'bf1089-archive={archive}', file=sys.stderr, flush=True)",
+];
+
+// BF-1089: the child's own home inside the fixture folder; every inherited spelling of an owned name is dropped.
+function calculatorChildEnvironment(
+  root: string, temporary: string, base: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const home = join(temporary, 'home');
+  const owned: Record<string, string> = {
+    PYTHONPATH: join(root, 'src'),
+    PROBOS_DATA_DIR: temporary,
+    PROBOS_EMBEDDINGS: 'local',
+    PROBOS_NATS_ENABLED: 'false',
+    HF_HUB_OFFLINE: '1',
+    HOME: home,
+    USERPROFILE: home,
+    XDG_DATA_HOME: join(home, '.local', 'share'),
+  };
+  const names = new Set(Object.keys(owned).map((name) => name.toUpperCase()));
+  const inherited = Object.entries(base).filter(([name]) => !names.has(name.toUpperCase()));
+  return { ...Object.fromEntries(inherited), ...owned };
+}
+
+function reportedArchive(stderr: string, temporary: string): string {
+  const reported = /^bf1089-archive=(.+)$/m.exec(stderr)?.[1]?.trim() ?? '';
+  const segments = reported.split(/[\\/]/);
+  const owner = segments.indexOf(basename(temporary));
+  if (owner < 0 || segments[owner + 1] !== 'home' || segments[segments.length - 1] !== 'archive.db') {
+    throw new Error(`BF-1089: the child reported no archive inside its own home: ${reported || '(none)'}`);
+  }
+  return reported;
+}
+
+async function runArchiveGuard(env: NodeJS.ProcessEnv): Promise<{ code: number; stderr: string }> {
+  const python = await resolveCalculatorPython(calculatorRoot);
+  return new Promise((accept) => {
+    execFile(python, ['-c', archiveGuardScript.join('\n')], {
+      cwd: calculatorRoot, shell: false, timeout: 20_000, killSignal: 'SIGKILL',
+      maxBuffer: 65_536, encoding: 'utf8', env,
+    }, (error, _stdout, stderr) => accept({
+      code: error === null ? 0 : typeof error.code === 'number' ? error.code : -1, stderr,
+    }));
+  });
+}
+
 async function loadCalculatorPairs(): Promise<CalculatorPair[]> {
   const started = Date.now();
-  const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+  const root = calculatorRoot;
   const python = await resolveCalculatorPython(root);
   const input = JSON.stringify(calculatorRequests);
   if (Buffer.byteLength(input) > 65_536) throw new Error('Calculator request batch is too large');
@@ -131,8 +188,10 @@ async function loadCalculatorPairs(): Promise<CalculatorPair[]> {
   try {
     const remaining = 50_000 - (Date.now() - started);
     if (remaining <= 0) throw new Error('Calculator setup exhausted its child-work budget');
+    await mkdir(join(temporary, 'home'));
     const script = [
-      'import json, os, runpy, sys',
+      ...archiveGuardScript,
+      'import json, runpy',
       "with os.fdopen(os.dup(1), 'w', encoding='utf-8') as protocol:",
       '    os.dup2(2, 1)',
       "    os.write(1, b'issue1378-native-stdout-check\\n')",
@@ -150,14 +209,7 @@ async function loadCalculatorPairs(): Promise<CalculatorPair[]> {
         killSignal: 'SIGKILL',
         maxBuffer: 1_048_576,
         encoding: 'utf8',
-        env: {
-          ...process.env,
-          PYTHONPATH: join(root, 'src'),
-          PROBOS_DATA_DIR: temporary,
-          PROBOS_EMBEDDINGS: 'local',
-          PROBOS_NATS_ENABLED: 'false',
-          HF_HUB_OFFLINE: '1',
-        },
+        env: calculatorChildEnvironment(root, temporary),
       }, (error, output, stderr) => {
         const context = `${python}, ${Date.now() - started}ms, exit=${error?.code ?? 0}, `
           + `signal=${error?.signal ?? 'none'}\n${stderr}`;
@@ -175,6 +227,7 @@ async function loadCalculatorPairs(): Promise<CalculatorPair[]> {
     });
     expect(output.stderr).toContain('issue1378-native-stdout-check');
     expect(output.stdout).not.toContain('issue1378-native-stdout-check');
+    reportedArchive(output.stderr, temporary);
     const batch = parseCalculatorBatch(output.stdout, output.context);
     expect(Object.keys(batch)).toEqual(['pairs']);
     expect(batch.pairs).toHaveLength(5);
@@ -490,4 +543,60 @@ describe('Issue 1378 fixture failure diagnostics', () => {
       .toThrow('python-fixture exit=0 signal=none stderr-marker');
     expect(() => parseCalculatorBatch('{} trailing', 'bounded-context')).toThrow('bounded-context');
   });
+});
+
+describe('BF-1089 the calculator child never opens the operator archive', () => {
+  it('A1 gives the child its own home and drops every inherited spelling of it', () => {
+    // A1: the inherited environment names an operator home, one name in mixed case.
+    const base = { HOME: 'operator-home', UserProfile: 'operator-profile', XDG_DATA_HOME: 'operator-data', KEPT: 'kept' };
+    expect(Object.keys(base)).toEqual(['HOME', 'UserProfile', 'XDG_DATA_HOME', 'KEPT']);
+    const temporary = join('owned-root', 'probos-calculator-test-a1');
+    const home = join(temporary, 'home');
+    const env = calculatorChildEnvironment('repository-root', temporary, base);
+    expect(env.HOME).toBe(home);
+    expect(env.USERPROFILE).toBe(home);
+    expect(env.XDG_DATA_HOME).toBe(join(home, '.local', 'share'));
+    expect(env.PROBOS_DATA_DIR).toBe(temporary);
+    expect(env.KEPT).toBe('kept');
+    expect(Object.keys(env).filter((name) => ['HOME', 'USERPROFILE', 'XDG_DATA_HOME'].includes(name.toUpperCase())))
+      .toEqual(['HOME', 'USERPROFILE', 'XDG_DATA_HOME']);
+  });
+
+  it('A2 accepts an archive inside the fixture home and creates nothing', async () => {
+    const temporary = await mkdtemp(join(tmpdir(), 'probos-calculator-test-'));
+    try {
+      await mkdir(join(temporary, 'home'));
+      const env = calculatorChildEnvironment(calculatorRoot, temporary);
+      // A2: the child's home variables point inside the fixture folder.
+      expect(env.USERPROFILE).toBe(join(temporary, 'home'));
+      const guard = await runArchiveGuard(env);
+      expect(guard.code, guard.stderr).toBe(0);
+      expect(reportedArchive(guard.stderr, temporary)).toMatch(/archive\.db$/);
+      expect(await readdir(join(temporary, 'home'))).toEqual([]);
+    } finally {
+      await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }, 30_000);
+
+  it('A3 refuses a home outside the fixture folder before anything is created', async () => {
+    const temporary = await mkdtemp(join(tmpdir(), 'probos-calculator-test-'));
+    const decoy = await mkdtemp(join(tmpdir(), 'probos-calculator-decoy-'));
+    try {
+      const env = {
+        ...calculatorChildEnvironment(calculatorRoot, temporary),
+        HOME: decoy, USERPROFILE: decoy, XDG_DATA_HOME: join(decoy, '.local', 'share'),
+      };
+      // A3: the home the child inherits lies outside the fixture folder, and the child resolves its archive there.
+      expect(decoy.startsWith(temporary)).toBe(false);
+      const guard = await runArchiveGuard(env);
+      expect(guard.stderr).toContain(basename(decoy));
+      expect(guard.code, guard.stderr).toBe(1);
+      expect(guard.stderr).toContain('BF-1089: the calculator fixture refuses an archive outside its own folder');
+      expect(guard.stderr).not.toContain('bf1089-archive=');
+      expect(await readdir(decoy)).toEqual([]);
+    } finally {
+      await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      await rm(decoy, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }, 30_000);
 });
