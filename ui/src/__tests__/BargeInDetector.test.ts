@@ -222,3 +222,69 @@ describe('AD-760 bargeInDetector — RMS dBFS helper', () => {
     expect(db).toBeGreaterThan(-50);
   });
 });
+
+describe('BF-1025 S2b-2 bargeInDetector -- the episode record', () => {
+  const OPTS = {
+    onsetConfidence: 0.80, offsetConfidence: 0.40,
+    debounceFrames: 8, releaseFrames: 3,
+    amplitudeFloorDb: -45, cooldownMs: 500,
+  };
+
+  // D1: eight frames at about -20 dBFS and score 0.95 fire the detector; then it is disarmed twice.
+  it('D1 the first disarm reports one episode with what the detector saw, and a second disarm reports nothing', () => {
+    const onBargeIn = vi.fn();
+    const onEpisode = vi.fn();
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn, onEpisode });
+    const h = captured.handler!;
+    for (let i = 0; i < 8; i++) h.onFrame(loudFrame(0.1), 16000, 0.95);
+    expect(onBargeIn).toHaveBeenCalledTimes(1);
+    expect(onEpisode).not.toHaveBeenCalled();
+
+    disarm();
+    disarm();
+    expect(onEpisode.mock.calls).toEqual([[{
+      fired: true,
+      frames: 8,
+      framesOverFloor: 8,
+      peakScore: 0.95,
+      peakScoreOverFloor: 0.95,
+      peakDbfs: expect.closeTo(-20, 1),
+      onsetsCancelled: 0,
+    }]]);
+  });
+
+  // D2: frames under the floor, an onset cut by a falling score, a cooldown, then an onset cut by a frame under the floor.
+  it('D2 an episode with no fire counts frames over the floor, both kinds of cancelled onset, and both peaks', () => {
+    vi.useFakeTimers();
+    const onBargeIn = vi.fn();
+    const onEpisode = vi.fn();
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn, onEpisode });
+    const h = captured.handler!;
+    for (let i = 0; i < 2; i++) h.onFrame(loudFrame(0.001), 16000, 0.99);
+    for (let i = 0; i < 3; i++) h.onFrame(loudFrame(0.1), 16000, 0.9);
+    h.onFrame(loudFrame(0.1), 16000, 0.1);
+    vi.advanceTimersByTime(600);
+    for (let i = 0; i < 2; i++) h.onFrame(loudFrame(0.1), 16000, 0.9);
+    h.onFrame(loudFrame(0.001), 16000, 0.99);
+    disarm();
+    expect(onBargeIn).not.toHaveBeenCalled();
+    expect(onEpisode.mock.calls).toEqual([[{
+      fired: false,
+      frames: 9,
+      framesOverFloor: 6,
+      peakScore: 0.99,
+      peakScoreOverFloor: 0.9,
+      peakDbfs: expect.closeTo(-20, 1),
+      onsetsCancelled: 2,
+    }]]);
+  });
+
+  // D3: an onEpisode observer that throws.
+  it('D3 an onEpisode that throws does not stop the disarm', () => {
+    const onEpisode = vi.fn((): void => { throw new Error('observer'); });
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode });
+    expect(() => disarm()).not.toThrow();
+    expect(onEpisode).toHaveBeenCalledTimes(1);
+    expect(captured.unsub).toHaveBeenCalledTimes(1);
+  });
+});
