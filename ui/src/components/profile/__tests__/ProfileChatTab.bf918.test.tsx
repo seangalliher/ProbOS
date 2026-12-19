@@ -776,7 +776,8 @@ describe('BF-918 M6 and M7: a reply completes its turn on its own last sentence'
         expect(muted()).toBe(false);
         const info = vi.spyOn(console, 'info');
         fireEvent.click(screen.getByTestId('mic-indicator').closest('button')!);
-        expect(info.mock.calls.some((args) => String(args[0]).includes('mic press ignored for agent a2'))).toBe(false);
+        // BF-1025 S2a (#1959): a press during speech now stops it; a2's view must not take a1's speech for a2's.
+        expect(info.mock.calls.some((args) => String(args[0]).includes('mic press for agent a2 stops speech first'))).toBe(false);
       } finally {
         useStore.setState({ activeProfileAgent: null, agents: new Map() });
       }

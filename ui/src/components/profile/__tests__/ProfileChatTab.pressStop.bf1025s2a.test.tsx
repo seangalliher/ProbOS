@@ -1,0 +1,657 @@
+/** BF-1025 slice 2a (#1959): a mic press while speech plays stops it and listens once the speech has ended; in
+ *  conversation mode the open mic is the only capture, and a press after the controller released it arms it again.
+ *
+ *  Real ProfileChatTab, conversation controller and speech arbiter. Doubles only at the edges: the network, the
+ *  speech-to-text hub (one job per armed capture, delivered to the listeners of its own scope, as transformersStt.ts
+ *  dispatches them), speech output (a bus on which `stopSpeaking` ends what plays) and the meeting voice.
+ */
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+type CaptureScope = symbol | undefined;
+type SpeechEvent = { type: 'start' | 'end'; agent_id: string; utterance_id: number; final?: boolean };
+type SpeechListener = (event: SpeechEvent) => void;
+type GroupReply = { agent_id: string; callsign: string; text: string };
+type MeetingHooks = {
+  shouldContinue: () => boolean;
+  onUtteranceStart: (reply: GroupReply) => void;
+};
+
+/** The speech-to-text hub. `undefined` is the legacy capture's scope (the open mic); a symbol is a press capture's. */
+const stt = vi.hoisted(() => {
+  const captures = new Map<CaptureScope, string[]>();
+  const arms: CaptureScope[] = [];
+  const registrations = new Set<{ scope: CaptureScope; listener: (text: string) => void }>();
+  const counts = { legacyDisarms: 0 };
+  const disarm = (): void => {
+    if (captures.delete(undefined)) counts.legacyDisarms += 1;
+  };
+  return {
+    captures,
+    arms,
+    counts,
+    arm(scope?: symbol): () => void {
+      if (!captures.has(scope)) {
+        captures.set(scope, []);
+        arms.push(scope);
+      }
+      const jobs = captures.get(scope);
+      return scope === undefined ? disarm : () => { if (captures.get(scope) === jobs) captures.delete(scope); };
+    },
+    disarm,
+    listen(listener: (text: string) => void, scope?: symbol): () => void {
+      const registration = { scope, listener };
+      registrations.add(registration);
+      return () => { registrations.delete(registration); };
+    },
+    heard(text: string): void {
+      for (const jobs of captures.values()) jobs.push(text);
+    },
+    transcribe(): void {
+      for (const [scope, jobs] of [...captures]) {
+        for (const text of jobs.splice(0)) {
+          for (const registration of [...registrations]) {
+            if (registration.scope === scope && registrations.has(registration)) registration.listener(text);
+          }
+        }
+      }
+    },
+    reset(): void {
+      captures.clear();
+      arms.length = 0;
+      registrations.clear();
+      counts.legacyDisarms = 0;
+    },
+  };
+});
+
+/** The speech-output bus: every subscriber hears every event; `stop` ends what plays, and emits nothing when nothing plays. */
+const speech = vi.hoisted(() => {
+  const listeners = new Set<SpeechListener>();
+  const playing = new Map<string, number>();
+  let utterances = 0;
+  const emit = (event: SpeechEvent): void => {
+    for (const listener of [...listeners]) listener(event);
+  };
+  return {
+    subscribe(listener: SpeechListener): () => void {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    start(agentId: string): void {
+      utterances += 1;
+      playing.set(agentId, utterances);
+      emit({ type: 'start', agent_id: agentId, utterance_id: utterances });
+    },
+    endSentence(agentId: string): void {
+      const utteranceId = playing.get(agentId) ?? 0;
+      playing.delete(agentId);
+      emit({ type: 'end', agent_id: agentId, utterance_id: utteranceId, final: false });
+    },
+    stop(): void {
+      for (const [agentId, utteranceId] of [...playing]) {
+        playing.delete(agentId);
+        emit({ type: 'end', agent_id: agentId, utterance_id: utteranceId, final: true });
+      }
+    },
+    reset(): void {
+      listeners.clear();
+      playing.clear();
+      utterances = 0;
+    },
+  };
+});
+
+const meeting = vi.hoisted(() => ({ speaking: null as string | null }));
+
+const mocks = vi.hoisted(() => ({
+  speakResponse: vi.fn(),
+  onSpeechEvent: vi.fn<(listener: SpeechListener) => () => void>(),
+  stopSpeaking: vi.fn<() => void>(),
+  stopSpeakingFor: vi.fn(),
+  startListening: vi.fn(),
+  stopListening: vi.fn(),
+  speakMeetingReplies: vi.fn(),
+  startCameraStream: vi.fn(async () => undefined),
+  stopCameraStream: vi.fn(async () => undefined),
+}));
+
+vi.mock('../../../audio/voice', () => ({
+  flushSpeechQueue: vi.fn(),
+  getServerVoiceCatalogue: vi.fn(async () => null),
+  speakResponse: mocks.speakResponse,
+  stopSpeaking: mocks.stopSpeaking,
+  stopSpeakingFor: mocks.stopSpeakingFor,
+  stripMarkdownForSpeech: (text: string) => text,
+  onSpeechEvent: mocks.onSpeechEvent,
+  prewarmTts: vi.fn(),
+}));
+
+vi.mock('../../../audio/speechInput', () => ({
+  isSpeechRecognitionSupported: () => true,
+  startListening: mocks.startListening,
+  stopListening: mocks.stopListening,
+}));
+
+vi.mock('../../../audio/transformersStt', () => ({
+  armTransformersStt: (scope?: symbol) => stt.arm(scope),
+  disarmTransformersStt: () => stt.disarm(),
+  onTransformersTranscript: (listener: (text: string) => void, scope?: symbol) => stt.listen(listener, scope),
+  onTransformersTranscribing: () => () => {},
+  onTransformersProgress: () => () => {},
+}));
+
+vi.mock('../../../audio/voiceActivity', () => ({
+  subscribePcm: () => () => {},
+}));
+
+vi.mock('../../../audio/useMeetingVoice', () => ({
+  useMeetingVoice: () => ({
+    speakReplies: mocks.speakMeetingReplies,
+    speakingAgentId: meeting.speaking,
+  }),
+}));
+
+vi.mock('../../../hooks/useCameraStream', () => ({
+  startCameraStream: mocks.startCameraStream,
+  stopCameraStream: mocks.stopCameraStream,
+}));
+
+vi.mock('../MeetingView', () => ({
+  MeetingView: () => <div data-testid="meeting-view-stub" />,
+}));
+
+vi.mock('../../workspace/WorkspaceFilesRail', () => ({
+  WorkspaceFilesRail: () => <aside data-testid="workspace-files-stub" />,
+}));
+
+import { ProfileChatTab } from '../ProfileChatTab';
+import { useStore, type AD791aChatThreadView } from '../../../store/useStore';
+import { useSettingsStore, type ConfigSnapshot } from '../../../store/useSettingsStore';
+import type { Agent } from '../../../store/types';
+import {
+  getConversationState,
+  _resetConversationControllerForTests,
+} from '../../../audio/conversationController';
+import { _resetForTests as resetMicArbiter } from '../../../audio/speechRecognitionArbiter';
+
+const AGENT_ID = 'audio-host';
+const PEER_ID = 'audio-peer';
+const DM = 'dm';
+const GROUP = 'group';
+const TTS_KEY = `hxi_chat_tts_${AGENT_ID}`;
+const MIC_KEY = `hxi_chat_mic_mode_${AGENT_ID}`;
+const CUE_TEXT = 'Open mic off. Press the mic to turn it back on.';
+
+type JsonValue = Record<string, unknown>;
+
+/** The group reply the next group POST answers with. */
+let groupReplies: GroupReply[];
+let snapshotBefore: ConfigSnapshot | null;
+
+async function renderProfileChat(
+  props: { agentId: string; threadId?: string },
+): Promise<void> {
+  await act(async () => {
+    render(<ProfileChatTab {...props} />);
+    await Promise.resolve();
+  });
+}
+
+function response(body: JsonValue): Response {
+  return {
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve(body),
+  } as Response;
+}
+
+function mkAgent(id: string, callsign: string): Agent {
+  return {
+    id,
+    agentType: 'crew',
+    callsign,
+    displayName: '',
+    pool: 'bridge',
+    state: 'active',
+    confidence: 1,
+    trust: 0.5,
+    tier: 'domain',
+    isCrew: true,
+    position: [0, 0, 0],
+    department: 'science',
+  } as Agent;
+}
+
+function mkThread(
+  id: string,
+  participants: string[],
+  meetingActive = false,
+): AD791aChatThreadView {
+  return {
+    id,
+    title: id,
+    participants,
+    created_at: 1,
+    last_active_at: 1,
+    metadata: {
+      ...(participants.length === 2 ? { is_default: true } : {}),
+      ...(meetingActive ? { meeting_active: true } : {}),
+    },
+  };
+}
+
+/** Every chat and group POST is answered at once. The voice health answer makes the press capture a local one. */
+function installNetwork(): void {
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+
+    if (url === '/api/voice/health') {
+      return Promise.resolve(response({
+        primary_stt: 'transformers',
+        engine: 'transformers',
+        backend_available: true,
+        healthy: true,
+      }));
+    }
+    if (url.endsWith('/chat/history')) return Promise.resolve(response({ memories: [] }));
+    if (/\/api\/threads\/[^/?]+\/messages\?limit=200$/.test(url) && method === 'GET') {
+      const threadId = decodeURIComponent(url.match(/\/api\/threads\/([^/?]+)/)?.[1] ?? '');
+      return Promise.resolve(response({ thread_id: threadId, messages: [] }));
+    }
+    if (/\/api\/threads\/[^/?]+\/messages$/.test(url) && method === 'POST') {
+      const threadId = decodeURIComponent(url.match(/\/api\/threads\/([^/?]+)/)?.[1] ?? '');
+      return Promise.resolve(response({
+        id: 'group-response',
+        thread_id: threadId,
+        per_agent_replies: groupReplies,
+      }));
+    }
+    if (url === `/api/agent/${AGENT_ID}/chat` && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { system_trigger?: boolean };
+      return Promise.resolve(response({ response: body.system_trigger ? 'Greeting response.' : 'Answer.' }));
+    }
+    return Promise.resolve(response({}));
+  }));
+}
+
+function resetStore(): void {
+  useStore.setState({
+    activeProfileAgent: null,
+    activeProfileThreadId: null,
+    activeThreadId: null,
+    agents: new Map(),
+    agentConversations: new Map(),
+    threadIdByAgent: new Map(),
+    chatThreads: new Map(),
+    threadMessages: new Map(),
+    artifactsByThread: new Map(),
+    selectedArtifactId: null,
+    meetingChatVisible: true,
+    callAudioEnabled: true,
+    typingAgent: null,
+    voiceEnabled: false,
+    chatDrafts: {},
+  });
+}
+
+function seed(
+  thread: AD791aChatThreadView,
+  opts: { tts: boolean; callAudio: boolean; conversation?: boolean },
+): void {
+  localStorage.setItem(TTS_KEY, opts.tts ? '1' : '0');
+  if (opts.conversation) localStorage.setItem(MIC_KEY, 'conversation');
+  useStore.setState({
+    activeProfileAgent: AGENT_ID,
+    activeProfileThreadId: null,
+    agents: new Map([
+      [AGENT_ID, mkAgent(AGENT_ID, 'Host')],
+      [PEER_ID, mkAgent(PEER_ID, 'Peer')],
+    ]),
+    agentConversations: new Map(),
+    threadIdByAgent: new Map([[AGENT_ID, thread.id]]),
+    chatThreads: new Map([[thread.id, thread]]),
+    threadMessages: new Map([[thread.id, []]]),
+    callAudioEnabled: opts.callAudio,
+    meetingChatVisible: true,
+    typingAgent: null,
+    voiceEnabled: false,
+  });
+}
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 60; i += 1) await Promise.resolve();
+}
+
+/** The lead's 1:1 chat, in conversation mode or press-to-talk, as an ordinary chat or a live call; startup settled. */
+async function mountDm(conversation: boolean, call: boolean): Promise<void> {
+  seed(mkThread(DM, ['captain', AGENT_ID], call), { tts: false, callAudio: true, conversation });
+  await renderProfileChat({ agentId: AGENT_ID, threadId: DM });
+  await act(async () => { await flush(); });
+  expect(screen.queryByTestId(call ? 'call-end' : 'call-start')).not.toBeNull();
+}
+
+/** A live group call of the lead and a peer, press-to-talk; startup settled. */
+async function mountGroupCall(): Promise<void> {
+  seed(mkThread(GROUP, ['captain', AGENT_ID, PEER_ID], true), { tts: false, callAudio: true });
+  await renderProfileChat({ agentId: AGENT_ID, threadId: GROUP });
+  await act(async () => { await flush(); });
+}
+
+function sendTyped(text = 'Captain message'): void {
+  const input = screen.getByPlaceholderText('Message...');
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+}
+
+function micButton(): HTMLButtonElement {
+  return screen.getByTestId('mic-indicator').closest('button') as HTMLButtonElement;
+}
+
+function pressMic(): void {
+  fireEvent.click(micButton());
+}
+
+function agentSpeaks(agentId: string): void {
+  act(() => { speech.start(agentId); });
+}
+
+function sentenceEnds(agentId: string): void {
+  act(() => { speech.endSentence(agentId); });
+}
+
+/** One utterance heard: a job queued for each armed capture. */
+function heard(text: string): void {
+  stt.heard(text);
+}
+
+/** Every queued job delivered to the listeners of its own capture's scope. */
+async function transcribe(): Promise<void> {
+  await act(async () => { stt.transcribe(); await flush(); });
+}
+
+async function captainSays(text: string): Promise<void> {
+  heard(text);
+  await transcribe();
+}
+
+async function advance(ms: number): Promise<void> {
+  const before = Date.now();
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  expect(Date.now() - before).toBeGreaterThanOrEqual(ms);
+}
+
+async function advanceUntilInactive(): Promise<void> {
+  for (let i = 0; i < 3 && getConversationState() !== 'inactive'; i += 1) await advance(1000);
+}
+
+function postsTo(url: string): Array<Record<string, unknown>> {
+  return vi.mocked(global.fetch).mock.calls
+    .filter(([input, init]) => String(input) === url && init?.method === 'POST')
+    .map(([, init]) => JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+}
+
+/** The Captain's turns posted to the agent's chat endpoint (the call-open trigger is not one). */
+function chatPosts(): Array<Record<string, unknown>> {
+  return postsTo(`/api/agent/${AGENT_ID}/chat`).filter((body) => body.system_trigger !== true);
+}
+
+const legacyArms = (): number => stt.arms.filter((scope) => scope === undefined).length;
+const scopedArms = (): number => stt.arms.filter((scope) => scope !== undefined).length;
+const legacyDisarms = (): number => stt.counts.legacyDisarms;
+const legacyArmed = (): boolean => stt.captures.has(undefined);
+const legacyJobs = (): number => stt.captures.get(undefined)?.length ?? 0;
+const muted = (): boolean => screen.queryByTestId('mic-indicator-ring-muted') !== null;
+const cue = (): HTMLElement | null => screen.queryByTestId('bf1025-open-mic-released');
+
+beforeEach(() => {
+  for (const mock of Object.values(mocks)) mock.mockReset();
+  mocks.onSpeechEvent.mockImplementation((listener) => speech.subscribe(listener));
+  mocks.stopSpeaking.mockImplementation(() => speech.stop());
+  mocks.startCameraStream.mockResolvedValue(undefined);
+  mocks.stopCameraStream.mockResolvedValue(undefined);
+  stt.reset();
+  speech.reset();
+  meeting.speaking = null;
+  groupReplies = [];
+  snapshotBefore = useSettingsStore.getState().snapshot;
+  resetMicArbiter();
+  _resetConversationControllerForTests();
+  localStorage.clear();
+  resetStore();
+  installNetwork();
+  if (!(Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView) {
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    });
+  }
+  // The clock moves only when a case advances it: P4's 499 and 500 ms checks cannot drift with real time.
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  cleanup();
+  _resetConversationControllerForTests();
+  resetMicArbiter();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  resetStore();
+  useSettingsStore.setState({ snapshot: snapshotBefore });
+});
+
+describe('BF-1025 S2a a mic press while speech plays', () => {
+  // P1 (section 4): in an ordinary chat in conversation mode, with the open mic live and nothing playing, a press opens no capture of its own.
+  it('P1 a press in conversation mode opens no second capture: one utterance, one chat POST', async () => {
+    await mountDm(true, false);
+    expect(getConversationState()).toBe('listening');
+    expect(legacyArms()).toBe(1);
+    expect(legacyArmed()).toBe(true);
+    expect(scopedArms()).toBe(0);
+
+    pressMic();
+    await captainSays('One utterance.');
+    await advance(1000);
+
+    expect({
+      posts: chatPosts().map((body) => body.message),
+      scopedArms: scopedArms(),
+      stops: mocks.stopSpeaking.mock.calls.length,
+    }).toEqual({ posts: ['One utterance.'], scopedArms: 0, stops: 0 });
+  });
+
+  // P2 (section 4): the same in a 1:1 call, where the open mic's utterance goes through the call arm's submitTranscript.
+  it('P2 a press in a 1:1 call in conversation mode opens no second capture: one utterance, one chat POST', async () => {
+    await mountDm(true, true);
+    expect(getConversationState()).toBe('listening');
+    expect(legacyArms()).toBe(1);
+    expect(legacyArmed()).toBe(true);
+    expect(scopedArms()).toBe(0);
+
+    pressMic();
+    await captainSays('One utterance.');
+    await advance(1000);
+
+    expect(chatPosts().map((body) => body.message)).toEqual(['One utterance.']);
+  });
+
+  // P3 (section 4): press-to-talk while the agent speaks; the stop's 'end' comes inside stopSpeaking.
+  it('P3 a press while the agent speaks stops it, and the capture starts a moment after the stop', async () => {
+    await mountDm(false, false);
+    expect(getConversationState()).toBe('inactive');
+    expect(legacyArmed()).toBe(false);
+    agentSpeaks(AGENT_ID);
+    expect(muted()).toBe(true);
+    expect(mocks.stopSpeaking).not.toHaveBeenCalled();
+
+    pressMic();
+    expect({
+      stops: mocks.stopSpeaking.mock.calls.length,
+      scopedArms: scopedArms(),
+      startListening: mocks.startListening.mock.calls.length,
+    }).toEqual({ stops: 1, scopedArms: 0, startListening: 0 });
+
+    await advance(1);
+    expect(scopedArms()).toBe(1);
+
+    await captainSays('One utterance.');
+    await advance(1000);
+    expect(chatPosts().map((body) => body.message)).toEqual(['One utterance.']);
+  });
+
+  // P4 (section 4): a 1:1 call, in conversation mode, between two sentences: no 'end' comes after the stop.
+  it('P4 a press between two sentences restarts the open mic 500 ms after the press', async () => {
+    await mountDm(true, true);
+    expect(getConversationState()).toBe('listening');
+    expect(legacyArms()).toBe(1);
+    agentSpeaks(AGENT_ID);
+    sentenceEnds(AGENT_ID);
+    expect(muted()).toBe(true);
+
+    pressMic();
+    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
+
+    await advance(499);
+    expect(legacyArms()).toBe(1);
+    expect(muted()).toBe(true);
+    await advance(1);
+    expect(legacyArms()).toBe(2);
+    expect(muted()).toBe(false);
+
+    await captainSays('One utterance.');
+    await advance(1000);
+    expect(chatPosts().map((body) => body.message)).toEqual(['One utterance.']);
+  });
+
+  // P5 (section 4): a 1:1 call, in conversation mode, while the agent speaks: the open mic has heard an echo of it.
+  it('P5 a press while the agent speaks restarts the open mic, and what it heard before is not sent', async () => {
+    await mountDm(true, true);
+    expect(getConversationState()).toBe('listening');
+    expect(legacyArms()).toBe(1);
+    agentSpeaks(AGENT_ID);
+    heard('echo');
+    expect(legacyJobs()).toBe(1);
+
+    pressMic();
+    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
+
+    await advance(1);
+    expect({
+      arms: legacyArms(),
+      disarms: legacyDisarms(),
+      scopedArms: scopedArms(),
+      jobs: legacyJobs(),
+    }).toEqual({ arms: 2, disarms: 1, scopedArms: 0, jobs: 0 });
+
+    await transcribe();
+    expect(chatPosts()).toEqual([]);
+    await captainSays('After the stop.');
+    expect(chatPosts().map((body) => body.message)).toEqual(['After the stop.']);
+  });
+
+  // P6 (section 4): the controller released the open mic after a turn, at a release time of 1000 ms.
+  it.each([['ordinary chat', false], ['call', true]] as Array<[string, boolean]>)(
+    'P6 after the controller released the open mic the view says so, and a press arms it again [%s]',
+    async (_kind, call) => {
+      useSettingsStore.setState({
+        snapshot: { config: { cognitive: { conversation_silence_timeout_ms: 1000 } } } as unknown as ConfigSnapshot,
+      });
+      await mountDm(true, call);
+      expect(getConversationState()).toBe('listening');
+      expect(legacyArms()).toBe(1);
+
+      await captainSays('One turn.');
+      await advanceUntilInactive();
+      expect(getConversationState()).toBe('inactive');
+      expect(legacyArmed()).toBe(false);
+      expect(cue()?.textContent).toBe(CUE_TEXT);
+
+      pressMic();
+      await act(async () => { await flush(); });
+      expect(getConversationState()).toBe('listening');
+      expect(legacyArms()).toBe(2);
+      expect(cue()).toBeNull();
+      expect(scopedArms()).toBe(0);
+    },
+  );
+
+  // P7 (section 4): an armed open mic, ended by the view itself when the mode is switched to press-to-talk.
+  it.each([['ordinary chat', false], ['call', true]] as Array<[string, boolean]>)(
+    'P7 switching to press-to-talk shows no released cue [%s]',
+    async (_kind, call) => {
+      await mountDm(true, call);
+      expect(getConversationState()).toBe('listening');
+      expect(legacyArmed()).toBe(true);
+
+      fireEvent.contextMenu(micButton());
+      fireEvent.click(screen.getByTestId('profile-chat-mic-mode-ptt'));
+      await act(async () => { await flush(); });
+
+      expect(getConversationState()).toBe('inactive');
+      expect(cue()).toBeNull();
+    },
+  );
+
+  // P8 (section 4): press-to-talk between two sentences, with a second press while the first waits for the stop to settle.
+  it('P8 a second press while the first waits for the stopped speech cancels the wait', async () => {
+    await mountDm(false, false);
+    expect(getConversationState()).toBe('inactive');
+    agentSpeaks(AGENT_ID);
+    sentenceEnds(AGENT_ID);
+    expect(muted()).toBe(true);
+
+    pressMic();
+    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
+    pressMic();
+    await advance(500);
+
+    expect({
+      stops: mocks.stopSpeaking.mock.calls.length,
+      scopedArms: scopedArms(),
+      startListening: mocks.startListening.mock.calls.length,
+    }).toEqual({ stops: 1, scopedArms: 0, startListening: 0 });
+  });
+
+  // P9 (section 4): press-to-talk in a group call while a peer's reply plays.
+  it('P9 a press while a group call speaks ends the batch and stops the speech, and the capture starts after it', async () => {
+    groupReplies = [{ agent_id: PEER_ID, callsign: 'Peer', text: 'Peer reply.' }];
+    mocks.speakMeetingReplies.mockImplementation((replies: GroupReply[], hooks: MeetingHooks) => {
+      meeting.speaking = PEER_ID;
+      hooks.onUtteranceStart(replies[0]);
+    });
+    await mountGroupCall();
+    expect(getConversationState()).toBe('inactive');
+
+    sendTyped('Crew report');
+    await act(async () => { await flush(); });
+    expect(mocks.speakMeetingReplies).toHaveBeenCalledTimes(1);
+    const [, hooks] = mocks.speakMeetingReplies.mock.calls[0] as [GroupReply[], MeetingHooks];
+    expect(hooks.shouldContinue()).toBe(true);
+    expect(useStore.getState().typingAgent).toEqual({
+      threadId: GROUP,
+      agentId: PEER_ID,
+      callsign: 'Peer',
+      verb: 'speaking',
+    });
+    agentSpeaks(PEER_ID);
+    expect(muted()).toBe(false);
+
+    pressMic();
+    expect({
+      stops: mocks.stopSpeaking.mock.calls.length,
+      continues: hooks.shouldContinue(),
+      typingAgent: useStore.getState().typingAgent,
+    }).toEqual({ stops: 1, continues: false, typingAgent: null });
+
+    await advance(1);
+    expect(scopedArms()).toBe(1);
+  });
+});
