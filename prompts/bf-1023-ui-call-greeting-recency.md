@@ -531,3 +531,163 @@ The test files were read at HEAD `1081b2616`. Neither the S2a repair nor S3 touc
 | The component reads `Date.now` for the decision, ids and timestamps only | rg `Date\.now` `ProfileChatTab.tsx` | `:1376` decision; `:1395`, `:1984`, `:2059`, `:2185`, `:2305` ids (random suffix); `:1398`, `:1993`, `:2060`, `:2188`, `:2240`, `:2245`, `:2246`, `:2308` timestamps | yes |
 | The speech owner and the call-live modules read no clock | rg `Date\.now` in `callSpeaker.ts`, `useCallSpeaker.ts`, `callLiveChannel.ts`, `callLiveFence.ts`, `callLiveSync.ts`, `threadApi.ts` | 0 | yes |
 | No elapsed-time read in the ui/src non-test code is on File B's path | rg `Date\.now\(\)\s*[-+<>]\|[-+<>]\s*Date\.now\(\)\|performance\.now` in `ui/src` excluding `__tests__` | hits in camera, screen, canvas, settings save, approvals, ward room, workstation, MCP, work board; `LiveToolProgress.tsx:26` arms only for started tool calls, and File B seeds none | yes |
+
+## Build notes
+
+Written at M3 on 2026-12-19 from the tree at `15de4c9e5e5154d0f8977e234329aef8b52cc0f8` (M1b; branch `fix/bf-1023-ui-call-greeting-recency-20261218`), the Builders' reports and the orchestrator's own runs. Counts of cases, rows and files are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree.
+
+### What was built
+
+| Commit | What it is | Tree | `ui` tree |
+|---|---|---|---|
+| `ab716fb92e26028fca8a017c65fe625ed6ad5dbb` | this prompt: the Architect's draft (`Drafted by: claude-architect`, a read-only consult of 2026-12-19, 04:32Z to 04:46Z, against `1081b2616`), copied byte for byte by the orchestrator's extraction script; its 9 SEARCH blocks each occur once on the tree of its parent | `67d3b10821e2026950571c705ef0a1dd350c7a16` | `53aca5624cb597c38a3af52001405d5eb6122557` |
+| `7f5053051c72d4fe1fbaa7ef47abfadcc1f168c7` | M1 (Builder `bf1023-m1`): the module `callGreetingRecency.ts`, blocks E1 to E4 in `ProfileChatTab.tsx`, Files A and B (new) and the edits of Files C and D (T1 to T5); G2 carries one assertion more than section 4's row (Departures, item 2) | `40fa4b3c2c77d91c3c0dad49b6f244d506149d0c` | `78152fd4c85763aeb0bb3c37f8081c86c2ded5af` |
+| `9b513241ccd7601898bc858dd6d70f25fd8b23e1` | the merge of the slice 3 + slice 2a batch candidate `939da5226760d9d18f86cbf06e9b272982a05b9f` into this branch (one merge commit, no conflict); the candidate of review round 1 | `2d3ac974e695a1c61c0b2e835a4843241dc5b224` | `562ae2c03a14605c0b5e3364828618aec3ec8ac7` |
+| `c7c9eb054b66f79f935e60e683d83ff5746ce08d` | this prompt amended by the Architect's round-1 repair ruling, applied mechanically by the orchestrator's script (23 steps, each old text matching once; one departure, Departures item 3); no `ui` file changes | `a066afbc0bdd172379ef631c41238a6d72ff55a7` | `562ae2c03a14605c0b5e3364828618aec3ec8ac7` |
+| `15de4c9e5e5154d0f8977e234329aef8b52cc0f8` | M1b (Builder `bf1023-m1b`): File A's U7, and File B's fixed clock, G5 and the new case G7; no production line | `c01044215897a615e058003d130bcaa817a4e156` | `5a7bd015c9224e55b0f1acf6d25d940db74e29ff` |
+
+This change's base is the slice 3 + slice 2a batch candidate `939da5226760d9d18f86cbf06e9b272982a05b9f` (its gate, its reviews and its pull request, #2196, are the batch's). `git diff --name-status 939da5226 15de4c9e5 -- ui`, at `15de4c9e5`:
+
+```
+M	ui/src/components/profile/ProfileChatTab.tsx
+M	ui/src/components/profile/__tests__/ProfileChatTab.ad1062.test.tsx
+M	ui/src/components/profile/__tests__/ProfileChatTab.bf1027.test.tsx
+A	ui/src/components/profile/__tests__/ProfileChatTab.callGreeting.bf1023.test.tsx
+A	ui/src/components/profile/__tests__/callGreetingRecency.bf1023.test.ts
+A	ui/src/components/profile/callGreetingRecency.ts
+```
+
+`git diff --numstat 939da5226 15de4c9e5 -- ui`, at `15de4c9e5`:
+
+```
+9	3	ui/src/components/profile/ProfileChatTab.tsx
+3	1	ui/src/components/profile/__tests__/ProfileChatTab.ad1062.test.tsx
+9	0	ui/src/components/profile/__tests__/ProfileChatTab.bf1027.test.tsx
+385	0	ui/src/components/profile/__tests__/ProfileChatTab.callGreeting.bf1023.test.tsx
+109	0	ui/src/components/profile/__tests__/callGreetingRecency.bf1023.test.ts
+24	0	ui/src/components/profile/callGreetingRecency.ts
+```
+
+The module, `ProfileChatTab.tsx`, File C and File D are the contract's blocks byte for byte: the orchestrator's script `check_blocks_bf1023.py` (not in the repository) applied the 9 blocks and the module's text to the files of `ab716fb92` and emitted the expected files, and the files of M1's tree have the same sha256 (module `4505770337BEE48F039530CDAB70E1044116E9823245CB9968F91E5768F7FA9E`, `ProfileChatTab.tsx` `612A83BBFFFEA62A81FD052851B67D0CA94EDED1261414B84A2900466051C143`, File C `03AA5E8A3F47120AD56BFAB9D38BCA1B68EA735881ACEFFF3AFE5327583BBA17`, File D `FC7CB618427BE2FC285D3A5549FE02CF7B28961609FE7B826B1444DA24CAC6E4`; working-tree line endings). After the merge, `ProfileChatTab.tsx` equals the orchestrator's emitted merged view (slice 2a's final view with the 9 blocks applied by the same script), sha256 `2642B668AA7B4E7561C5834544C7CEE31645FEED39169F3682B55909507FCB68`; the module is unchanged. Files A and B are the Builders' work from section 4's tables; M1b's versions equal the two files the orchestrator emitted from the Architect's section 4f (script `make_oracle_bf1023_r1.py`, not in the repository, which asserts every old line it replaces): File A `8D94C99021355CE7B6F19436FB7621D4F76708704E2B27F79D020B82B7CF709B`, File B `635675087C779C625758C2C37E15F01D73CE8AE0662237EF9F21E64FAD85F8A3`. Git blobs, first 12 hex digits (`git rev-parse 15de4c9e5:<path>`):
+
+| Path (under `ui/src/components/profile/`) | at `15de4c9e5` |
+|---|---|
+| `callGreetingRecency.ts` | `d7f9c68e3677` |
+| `ProfileChatTab.tsx` | `abc6f07ab363` |
+| `__tests__/callGreetingRecency.bf1023.test.ts` (File A) | `92fc6b8af7e6` |
+| `__tests__/ProfileChatTab.callGreeting.bf1023.test.tsx` (File B) | `1f113072b578` |
+| `__tests__/ProfileChatTab.bf1027.test.tsx` (File C) | `3874d13fe328` |
+| `__tests__/ProfileChatTab.ad1062.test.tsx` (File D) | `0e065835751b` |
+
+### Red first
+
+M1. The four test files were run before the production change, on the tree of `ab716fb92`: the Builder's run, and the orchestrator's replay on an export of that tree with the four final test files copied in (2026-12-19 05:47Z; its log is not in the repository).
+
+| File | Red, and why | Green there |
+|---|---|---|
+| File A | red as a whole: `Failed to resolve import "../callGreetingRecency"` (the module does not exist) | none |
+| File B | G1 and G4 (one greeting post where none is expected), G5 (two posts at the first reopen where one is expected) | G2, G3, G6 |
+| File C (T3 and T4 applied) | none | all 23 cases, T3's and T4's included (their clock line moves the second Start past the threshold, which the base ignores) |
+| File D (T5 applied) | none | all 12 cases |
+
+The replay printed `Test Files  2 failed | 2 passed (4)` and `Tests  3 failed | 38 passed (41)`. File C passes unedited on the tree of `ab716fb92` (Step 0 of the Builder's brief). Section 7's M1 line expects exactly this pattern. M1b's red first is a mutation, not a missing module: see "Round-1 repair" below.
+
+### Counts on the built tree
+
+Each is a guarded run (`--maxWorkers=1`) of the Builder, except where it says the orchestrator; the start charge is the host's commit charge when the run began, and `peakTreeMB` is the runner's peak reading of the run's process tree.
+
+| What | Command (from `ui/`) and tree | Result |
+|---|---|---|
+| types, M1 | `npx tsc -b` at `7f5053051` | exit 0 (start charge 87.8%, peakTreeMB 1,405, 24.5 s) |
+| the four files, M1 | Files A to D at `7f5053051` (the orchestrator's run, 05:46Z) | 50 passed (9, 6, 23 and 12) |
+| the nine files of section 7's M1 item 6, M1 | Files A to D and `ProfileChatTab.audioControl`, `.threadTranscript`, `.voicewave`, `.a2ui` and `.ad1075` at `7f5053051` | 216 tests passed |
+| profile folder, M1 | `src/components/profile/__tests__` at `7f5053051`, in 7 chunks | 77 files and 968 tests passed; `ConsultedEvidence.test.tsx` is the known cap culprit and the runner excludes it, so it runs once in a window with no gate running |
+| types, M1b | `npx tsc -b` at `15de4c9e5` | exit 0 (peakTreeMB 1,405, 26.4 s) |
+| Files A and B, M1b | the two files at `15de4c9e5`, `--reporter=verbose` (the Builder's run, 11:40Z, and the orchestrator's, 11:43Z) | 16 passed (9 and 7), 0 failed |
+
+The nine-file run and the profile folder of M1 ran before one assertion was added to G2 (Departures, item 2) and before the merge; the four files ran again after G2's assertion. M1b changed Files A and B only.
+
+### The whole UI suite
+
+It has not run on this tree. It runs once, on this change's final candidate (section 12), in a window with no gate running, before the push; its result goes in the PR body. The batch this change sits on was measured by the orchestrator on `939da5226` (558 files, 6,614 tests passed, 1 skipped): that result is in the batch's pull request.
+
+### Campaign of record
+
+The orchestrator's campaign of record (section 6's rules), run in full on the repaired tree: **12 of 12 rows killed by the case each row names; 0 restore failures; baseline: `greet` 16 passed.** It replaces the campaign of M1's tree (10 rows killed of 10, 2026-12-19 05:48Z to 05:51Z, baseline 15 passed), because M1b changed Files A and B and added rows R11 and R12.
+
+- **Candidate.** `15de4c9e5` (tree `c01044215897a615e058003d130bcaa817a4e156`, `ui` tree `5a7bd015c9224e55b0f1acf6d25d940db74e29ff`, both as in the table above), M1b's commit, exported by `git archive` of `ui/` to a scratch directory (`node_modules` a junction into the build work tree's install) and run through the guarded runner one row at a time, 2026-12-19 11:45Z to 11:49Z. The commit that carries these notes changes no `ui` file.
+- **Command.** One command for every row, `greet` = File A and File B (section 6's Run line), with `--maxWorkers=1 --cache=false` and a 1,024 MB cap. The baseline passed first: `Tests  16 passed (16)`. The campaign ran while the main lane's gate (`2075-s2b2-s3`, 4 workers) was running, under the Architect's rulings of 2026-12-18 and 2026-12-19 on #2173 (Departures, item 5).
+- **Rows.** The orchestrator's spec generator (`make_mut_spec_bf1023.py`, not in the repository) checked, before it wrote the spec, that the table has exactly the rows R1 to R12 with the killed-by cells it knows, that each `old` occurs exactly once in its file's blob at the candidate and that each named case's title is in its test file; it took row R4's `new` as the literal line described under Departures, item 1. Each row applied its edit to the export, ran the command and restored the file (0 restore failures). Each row of the table below agrees with section 6 in row id, file and named case (checked at M3).
+- **sha256 of the two mutated files in the export** (working-tree line endings; each restored after every row): `ProfileChatTab.tsx` `2642B668AA7B4E7561C5834544C7CEE31645FEED39169F3682B55909507FCB68`; `callGreetingRecency.ts` `4505770337BEE48F039530CDAB70E1044116E9823245CB9968F91E5768F7FA9E`. M3 re-ran `Get-FileHash -Algorithm SHA256` on those two paths in this work tree and the values are equal.
+- **How a row is read.** A row counts as killed only when its named case is among the failing titles of its own log; a mutant may fail more cases than its named one (the table's last column: R11 also fails G7).
+
+| Row | File | Named case | Result of its command | Other cases that also failed |
+|---|---|---|---|---|
+| R1 | callGreetingRecency.ts | U5 | 2 failed, 14 passed | 1 |
+| R2 | callGreetingRecency.ts | U9 | 1 failed, 15 passed | 0 |
+| R3 | callGreetingRecency.ts | U7 | 2 failed, 14 passed | 1 |
+| R4 | callGreetingRecency.ts | U3 | 1 failed, 15 passed | 0 |
+| R5 | callGreetingRecency.ts | U8 | 1 failed, 15 passed | 0 |
+| R6 | callGreetingRecency.ts | U4 | 1 failed, 15 passed | 0 |
+| R7 | callGreetingRecency.ts | U2 | 6 failed, 10 passed | 5 |
+| R8 | callGreetingRecency.ts | U4 | 1 failed, 15 passed | 0 |
+| R9 | ProfileChatTab.tsx | G1 | 4 failed, 12 passed | 3 |
+| R10 | ProfileChatTab.tsx | G1 | 3 failed, 13 passed | 2 |
+| R11 | callGreetingRecency.ts | U7 | 2 failed, 14 passed | 1 |
+| R12 | callGreetingRecency.ts | U6 | 6 failed, 10 passed | 5 |
+
+### Round-1 repair
+
+Written at M3 on 2026-12-19. The parts above describe M1 (its red first and its counts), the merge and M1b's tree; this part records the repair of review round 1.
+
+Review round 1 (a fresh `Diff Reviewer` on `gpt-6.1-sol`, 2026-12-19 07:35Z to 07:51Z, about 16 minutes; a code review of the whole candidate `9b513241c`, `git diff refs/review/bf1023-base refs/review/bf1023-c1`, 7 files; it ran no test, type check, build or probe, only read-only commands; its report is not in the repository) returned **NOT READY** with `Size findings: 0`. Its properties 1 to 7, 9 and 10 held (the decision, the once-per-call placement, the read source, the module's reach, the exact application of the blocks, the enumerations, the existing tests' premises, the merge scope and the commit messages); property 8 held in part (R1-1 and R1-2). The Architect's repair ruling (a read-only consult, 2026-12-19, 09:58Z to 10:05Z) amended this prompt and M1b built the repair. He ruled that the repair changes no production line and no shared contract, so round 2 reviews the delta, and that this change ships in its own pull request and gate after the slice 3 + slice 2a batch merges (sections 12 and 13).
+
+**The findings and the rulings.**
+
+| Finding | What round 1 said | The Architect's ruling | Where it lives |
+|---|---|---|---|
+| R1-1 (P2, ordinary reach, introduced in the new coverage) | Every case that expects "recent" has a recent agent message, and every Captain message in a fixture is old, so a predicate that counts only agent messages (`if (message.role !== 'agent') continue;`) passes all 15 cases: if the Captain spoke two minutes ago and the agent has not answered, an implementation that ignored him would greet and nothing would fail | Confirmed and repaired twice over: U7's roles are swapped (the Captain's message is the recent one, the agent's the old last row, and both roles are asserted), and a component case G7 checks the whole path (a `captain` row, mapped to `user`, decides); two mutation rows, R11 (agent-only, killed by U7 and G7) and R12 (user-only, killed by U6) | section 4 (U7, G7), section 6 (R11, R12) |
+| R1-2 (P3, ordinary test setup, introduced) | File B uses the real clock, and section 4's justification ("ages only grow", "the shortest margin is G1's 1675 s") is false: `Date.now()` is not monotonic, G2's older message is 1 s past the threshold and G4's margin is 1500 s | Confirmed and repaired: File B installs one `Date.now` spy per case in `beforeEach`, returning `clockMs` (`NOW_MS`), which only G5 moves; every timestamp is relative to `NOW_S`; the Clock paragraph is replaced and a margin table is computed for every case | section 4 (Clock, the margin table, G5) |
+| Noted, not findings (unchanged by the repair) | T4's clock line is redundant today (finding 1 below); G2 carries one assertion more than its row; the held transcript can be absent or stale at a Start, so the call greets (section 9, deferred; it follows section 2); section 6's R4 `new` cell is prose | None needed | Findings recorded, Departures |
+
+**Red first (M1b).** The two files were edited and run against the agent-only mutant R11, which the contract's row 11 gives as one line of `callGreetingRecency.ts` (the role test of line 20, replaced by `if (message.role !== 'agent') continue;`). The Builder's runs and the orchestrator's re-run through the campaign:
+
+| Run | Files | Result |
+|---|---|---|
+| the mutant on the files as they stood at `9b513241c` (before any edit; the Builder, 11:37Z) | Files A and B, 15 cases | all 15 green: the mutant survives, which is R1-1 |
+| the repaired files on the unmutated module (the Builder, 11:40Z; the orchestrator, 11:43Z) | Files A and B, 16 cases | all 16 green |
+| the mutant on the repaired files (the Builder, 11:40Z) | Files A and B, 16 cases | exactly U7 and G7 red (`expected false to be true` at U7's last assertion; `expected 1 to be +0` at G7's last assertion, after its premise assertions passed), the other 14 green |
+
+The module was restored after each mutant run by the exact reverse edit; its sha256 equals `4505770337BEE48F039530CDAB70E1044116E9823245CB9968F91E5768F7FA9E` each time. The orchestrator's campaign (row R11) kills the mutant by U7 and G7 in the same way.
+
+### Departures
+
+**1. Row R4's `new` (the Architect's text, section 6).** The cell reads "the same with `<=`", prose that a harness cannot apply. The orchestrator's generator took the literal line to be R4's own `old` with its comparison made `<=`: `  return latestSec > 0 && Math.abs(nowMs - latestSec * 1000) <= CALL_GREETING_RECENT_MS;`. U3 kills it (section 4's U3 row names the boundary). Section 6 is left as the Architect wrote it.
+
+**2. G2's added assertion (the orchestrator's request, after M1; File B only).** Section 4's G2 row asserts one greeting post and that `GREETING` is in `threadMessages`. The orchestrator asked for one assertion more: after those, `GREETING` is among the texts passed to `speakResponse`. The reason: G1 asserts that the greeting is not spoken, and nothing in File B showed that this harness can observe a spoken greeting, so G1's line could pass vacuously; G2 and G1 share one setup (`seed()`, `mount()`, `startCall()`) and differ only in the ages of the messages, so G2's assertion is the positive control of G1's. The line was green when added; no other case changed. The Architect's round-1 amendment put the same assertion into section 4's G2 row.
+
+**3. M1b step 1's hashes (the orchestrator's, in the amended M1b row).** The Architect's row asked that the sha256 of `ProfileChatTab.tsx` equal "M1's". The merge of slice 2a changed that file, so M1's recorded hash is no longer the file's; the row names the merged candidate's hashes (`45057703...7FA9E` for the module and `2642B668...FCB68` for `ProfileChatTab.tsx`), which the Architect's own round-2 property 7 names. Recorded in the commit message of `c7c9eb054`.
+
+**4. M1b step 5's restore (the orchestrator's brief).** The Architect's row restores the mutated module with `git checkout --`. The lane's Builder rules allow no git write, so the Builder restored it by the exact reverse edit and showed the sha256 equal to the recorded one (twice, Step 1 and Step 4 of its brief).
+
+**5. Section 7's heading, "never while a gate runs".** The Architect's draft predates the rulings of 2026-12-18 and 2026-12-19 on #2173. M1b's runs (11:37Z to 11:43Z) and the campaign ran while the main lane's gate was running, as guarded runs of one worker with a 1,024 MB cap and a start charge of at most 89% (every run's charge and peak are in the lane's run log; the highest start charge was 80.5%, the highest sampled reading 80.8%).
+
+### Readings where this prompt was silent
+
+M1 (the Builder's report):
+
+- File A: the `msg` id is the string `message-N` (the type is `string`); U2 and U5 to U9 assert the ages, roles and timestamps they use before the assertion that matters, and U4 asserts that `nowMs = 60_000` lies within 30 minutes of timestamp 0.
+- File B: `seed()` takes no options and keeps File C's peer agent; `startCall()` begins with `findByTestId('call-start')` so that it waits for the re-render after End; G2 and G3 also assert zero posts before Start; the header names `callGreetingRecency.ts`; File C's `agents.py:3946-3963` reference was not copied.
+- File C and File D: T1 to T5 are copied as PROMPT gives them, so their comment text names `callGreetingRecency.ts`.
+
+M1b (the Builder's report):
+
+- The brief's rule "wait 60 seconds and retry" was automated as a sequential loop that retried only on a refusal for a waiting starter or the host's load (the main lane's gate starter was waiting for its start readings: the first run started 7 minutes 33 seconds after the first refusal).
+- `git grep -c` prints nothing when there is no match, so "prints 0 (exit 1)" was read as empty output with exit status 1.
+- For U7 and for G5's `waitFor` block the Builder edited only the lines that change instead of replacing the whole block; the result equals the expected file byte for byte.
+
+### Findings recorded
+
+**1. T4's clock line is not what keeps its case green today.** With T3's and T4's clock lines removed, T3's case fails (`expected 1 to be 2`: the second Start is within 30 minutes of the first call's greeting and opens silently) and T4's case still passes: when the view shows another thread and returns, it reloads the transcript from the server, whose test double holds no messages, so the second Start sees no recent message whatever the clock says. The line keeps the case valid should the transcript persist; section 7's M1 item 4 says a green there is reported, not a stop. Run: `m1-1023-noclock`, 1 failed and 22 passed in File C (the Builder's run).
+
+**2. M1b's enumeration lists three comment-only hits from M1.** Step 6's last command (`git grep -n -E "hasRecentExchange|callGreetingRecency" -- ui`) prints, besides the module, `ProfileChatTab.tsx` (the import and the one call) and the two new test files, a comment above the call (`ProfileChatTab.tsx:1375`) and one comment each in File C (`:87`) and File D (`:7`); the brief's "nothing else" was too narrow. All three are M1's, as section 5 lists them; M1b changed none of them.
