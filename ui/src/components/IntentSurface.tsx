@@ -302,7 +302,11 @@ export function IntentSurface() {
      browser (privacy invariant). */
   useEffect(() => {
     if (!sttEnabled || !wakeWordEnabled) return;
-    const unarm = armWhisperStt();
+    // BF-1090 (#1959): a capture scope of the main chat's own. The legacy domain is a profile's open mic; sharing
+    // it let turning wake-word mode off cancel that open mic, and the open mic's release cancel this capture,
+    // with no status either way.
+    const scope = Symbol('main chat wake-word STT');
+    const unarm = armWhisperStt(scope);
     const unsubTranscript = onTranscript((text: string) => {
       const trimmed = (text || '').trim();
       if (!trimmed) return;
@@ -312,10 +316,8 @@ export function IntentSurface() {
         const form = inputRef.current?.closest('form');
         if (form) form.requestSubmit();
       }, 50);
-    });
-    const unsubTranscribing = onTranscribing((active: boolean) => {
-      setSttTranscribing(active);
-    });
+    }, scope);
+    const unsubTranscribing = onTranscribing((active: boolean) => setSttTranscribing(active), scope);
     return () => {
       try { unsubTranscript(); } catch { /* Tier-2 */ }
       try { unsubTranscribing(); } catch { /* Tier-2 */ }

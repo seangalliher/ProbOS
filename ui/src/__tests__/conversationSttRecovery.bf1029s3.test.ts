@@ -1,7 +1,9 @@
 /**
- * BF-1029 slice 3 (#1964): conversation mode hears again after a speech-worker failure once a mic press has
- * loaded the model again. The real controller, speech module and status store; doubles only at the worker,
- * the PCM tap and speech output.
+ * BF-1029 slice 3 (#1964): conversation mode hears again after a speech-worker failure once an explicit scoped arm
+ * (for example a press-to-talk capture) has loaded the model again. The Conversation-mode button's own recovery is
+ * BF-1025 slice 2a's case P10 (ProfileChatTab.pressStop.bf1025s2a.test.tsx). The real controller, speech module
+ * and status store; doubles at the worker, the model-health source, the PCM tap and speech output, and the file
+ * passes the controller its own `submitTranscript` and `canListen`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PcmTapHandler } from '../audio/voiceActivity';
@@ -103,7 +105,7 @@ describe('BF-1029 S3 conversation mode across a speech-worker failure', () => {
     expect(hoisted.active.has(conversationTap)).toBe(false);
     expect(getConversationState()).toBe('listening');
 
-    armTransformersStt(Symbol()); // the mic press: an explicit arm starts a new worker
+    armTransformersStt(Symbol()); // an explicit scoped arm (for example a press-to-talk capture) starts a new worker
     expect(FakeWorker.instances).toHaveLength(2);
     const second = FakeWorker.instances[1];
     second.emit({ type: 'progress', event: { status: 'ready', name: MEDIUM } });

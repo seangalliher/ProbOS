@@ -81,6 +81,8 @@ import { MeetingView } from './MeetingView';
 // AD-1058: Teams-style call control + the get-or-create-1:1-thread helper that
 // lets a call start from a fresh chat (no message first), and the shared camera.
 import { CallMenu } from './CallMenu';
+// BF-1023 (#1956): a call reopened soon after the thread's last exchange opens without a greeting.
+import { hasRecentExchange } from './callGreetingRecency';
 import { Button } from '../ui/Button';
 import { repairThreadMessages, setMeetingActive, getOrCreateAgentThread, getThread } from '../sidebar/threadApi';
 import { startCameraStream, stopCameraStream } from '../../hooks/useCameraStream';
@@ -1377,8 +1379,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // flag + stops the camera. Honest-degrade: a null thread aborts quietly.
   const [callBusy, setCallBusy] = useState(false);
   // AD-1062: proactive call-open greeting. ``greetedThreadsRef`` makes it once-per-call — the thread id is
-  // recorded on greet and cleared on End and, since BF-1027 review round 2, at a Start pressed while this view's
-  // copy of the thread is not live, so reopening a call greets again but a mid-call re-render does not.
+  // recorded when the call's greeting is decided and cleared on End and, since BF-1027 review round 2, at a Start
+  // pressed while this view's copy of the thread is not live, so a new call decides again but a mid-call re-render
+  // does not. Whether a new call greets: BF-1023, in ``triggerCallGreeting``.
   // ``greetTokenRef`` is the "yield if the Captain speaks first" guard: sendText
   // bumps it on every Captain send, so a greeting still generating when the
   // Captain has already spoken is dropped (no double-greeting / no talking over).
@@ -1400,6 +1403,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     if (!tid || greetedThreadsRef.current.has(tid)) return;
     const requestAgentId = agentId;
     greetedThreadsRef.current.add(tid);
+    // BF-1023 (#1956): a call opened soon after this thread's last Captain or agent message continues it, so it
+    // opens without a greeting (callGreetingRecency.ts). Read at the Start, from the transcript this view holds.
+    if (hasRecentExchange(useStore.getState().threadMessages.get(tid), Date.now())) return;
     const token = greetTokenRef.current;
     try {
       const res = await fetch(`/api/agent/${requestAgentId}/chat`, {
@@ -1481,7 +1487,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       const updated = await setMeetingActive(activeThreadId, false);
       if (updated) useStore.getState().setChatThread(updated);
       void stopCameraStream();
-      // AD-1062: clear the once-per-call flag so reopening the call greets again.
+      // AD-1062: clear the once-per-call flag, so the next call decides its greeting again (BF-1023).
       greetedThreadsRef.current.delete(activeThreadId);
     } finally {
       setCallBusy(false);
