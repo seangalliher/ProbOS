@@ -31,7 +31,7 @@ export interface BargeInOptions {
   cooldownMs: number;
   /** Fires once per onset transition (``below`` → ``above``). */
   onBargeIn: () => void;
-  /** BF-1025 S2b-2 (#1959): called once, at the first disarm, with what this detector saw. A throw is Tier-2. */
+  /** BF-1025 S2b-2 (#1959): called once, at the first disarm, with what this detector saw. A throw is Tier-2: warned once per page. */
   onEpisode?: (episode: BargeInEpisode) => void;
 }
 
@@ -48,7 +48,8 @@ export interface BargeInEpisode {
   peakScore: number;
   /** Highest score of a scored frame at or above the floor; 0 when none came. */
   peakScoreOverFloor: number;
-  /** Highest RMS dBFS of any scored frame; -120 when none came. */
+  /** Highest RMS dBFS of any scored frame, held at -120 or above (``SILENCE_DBFS``, the module's silence): a frame
+   *  quieter than that, and an episode with no scored frame, read -120. */
   peakDbfs: number;
   /** Onsets that began and were cancelled before ``debounceFrames``: by a frame under the floor or a falling score. */
   onsetsCancelled: number;
@@ -77,6 +78,23 @@ export function _rmsDbfs(frame: Float32Array): number {
   const rms = Math.sqrt(sumSq / frame.length);
   if (rms <= 0) return SILENCE_DBFS;
   return 20 * Math.log10(rms);
+}
+
+/** BF-1025 S2b-2 (#1959): set once an ``onEpisode`` observer has thrown, so the failure is reported once per page. */
+let _episodeObserverFailureReported = false;
+
+/** BF-1025 S2b-2 (#1959): log-and-degrade, once per page. The detector is already detached and only that episode's
+ *  report is lost; an observer that throws may throw again at every later disarm. The warning carries the error only:
+ *  no audio and no words (AD-733c-7). */
+function _reportEpisodeObserverFailure(err: unknown): void {
+  if (_episodeObserverFailureReported) return;
+  _episodeObserverFailureReported = true;
+  console.warn('[voice] BF-1025: a barge-in episode observer failed; the detector is detached and that episode is not reported.', err);
+}
+
+/** BF-1025 S2b-2 (#1959): clears the once-per-page report, for test order. */
+export function _resetBargeInDetectorForTests(): void {
+  _episodeObserverFailureReported = false;
 }
 
 /**
@@ -180,7 +198,7 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
       try { state.unsub(); } catch { /* Tier-2 */ }
       state.unsub = null;
       // BF-1025 S2b-2 (#1959): one episode per detector, at its first disarm.
-      try { opts.onEpisode?.({ ...episode }); } catch { /* Tier-2 */ }
+      try { opts.onEpisode?.({ ...episode }); } catch (err) { _reportEpisodeObserverFailure(err); }
     }
     state.phase = 'below';
     state.onsetCount = 0;
