@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="536" viewBox="0 0 1080 536" role="img"><title>Where does the improvement come from?</title>
+<rect x="1" y="1" width="1078" height="534" rx="20" fill="#061324" stroke="#17314a" stroke-width="1.5"/>
+<text x="36" y="47" font-family="Consolas,monospace" font-size="19" font-weight="500" fill="#ffcb82" text-anchor="start">NOÖPLEX   /   05</text>
+<text x="1042" y="48" font-family="Arial,Helvetica,sans-serif" font-size="26" font-weight="600" fill="#f2f5fa" text-anchor="end">Where does the improvement come from?</text>
+<path d="M36 74H1044" stroke="#29445d" fill="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="36" y="96" width="516" height="75" rx="12" fill="#0d2136" stroke="#29445d" stroke-width="1.5"/>
+<text x="76" y="142" font-family="Arial,Helvetica,sans-serif" font-size="29" font-weight="600" fill="#7de7ed" text-anchor="middle">A</text>
+<text x="113" y="126" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="600" fill="#f2f5fa" text-anchor="start">One agent</text>
+<text x="113" y="154" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="400" fill="#acc2d8" text-anchor="start">Tools and authorized retrieval</text>
+<path d="M555 133 L634 133" stroke="#7de7ed" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M622.0 139.0 L634 133 L622.0 127.0" stroke="#7de7ed" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<rect x="36" y="183" width="516" height="75" rx="12" fill="#0d2136" stroke="#29445d" stroke-width="1.5"/>
+<text x="76" y="229" font-family="Arial,Helvetica,sans-serif" font-size="29" font-weight="600" fill="#7de7ed" text-anchor="middle">B</text>
+<text x="113" y="213" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="600" fill="#f2f5fa" text-anchor="start">Independent teams</text>
+<text x="113" y="241" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="400" fill="#acc2d8" text-anchor="start">Final aggregation only</text>
+<path d="M555 220 L634 220" stroke="#7de7ed" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M622.0 226.0 L634 220 L622.0 214.0" stroke="#7de7ed" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<rect x="36" y="270" width="516" height="75" rx="12" fill="#0d2136" stroke="#29445d" stroke-width="1.5"/>
+<text x="76" y="316" font-family="Arial,Helvetica,sans-serif" font-size="29" font-weight="600" fill="#ffcb82" text-anchor="middle">C</text>
+<text x="113" y="300" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="600" fill="#f2f5fa" text-anchor="start">Shared findings</text>
+<text x="113" y="328" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="400" fill="#acc2d8" text-anchor="start">Versioned claims and challenges</text>
+<path d="M555 307 L634 307" stroke="#ffcb82" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M622.0 313.0 L634 307 L622.0 301.0" stroke="#ffcb82" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<rect x="36" y="357" width="516" height="75" rx="12" fill="#0d2136" stroke="#29445d" stroke-width="1.5"/>
+<text x="76" y="403" font-family="Arial,Helvetica,sans-serif" font-size="29" font-weight="600" fill="#ffcb82" text-anchor="middle">D</text>
+<text x="113" y="387" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="600" fill="#f2f5fa" text-anchor="start">Selective recall</text>
+<text x="113" y="415" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="400" fill="#acc2d8" text-anchor="start">Findings plus granted excerpts</text>
+<path d="M555 394 L634 394" stroke="#ffcb82" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M622.0 400.0 L634 394 L622.0 388.0" stroke="#ffcb82" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<rect x="640" y="96" width="404" height="336" rx="12" fill="#102939" stroke="#7de7ed" stroke-width="1.5"/>
+<text x="842" y="150" font-family="Arial,Helvetica,sans-serif" font-size="25" font-weight="600" fill="#7de7ed" text-anchor="middle">Same cases and budget</text>
+<text x="842" y="205" font-family="Arial,Helvetica,sans-serif" font-size="22" font-weight="400" fill="#f2f5fa" text-anchor="middle">Reproduced diagnoses</text>
+<text x="842" y="248" font-family="Arial,Helvetica,sans-serif" font-size="22" font-weight="400" fill="#f2f5fa" text-anchor="middle">Disclosure violations</text>
+<text x="842" y="291" font-family="Arial,Helvetica,sans-serif" font-size="22" font-weight="400" fill="#f2f5fa" text-anchor="middle">Recovery time</text>
+<text x="842" y="334" font-family="Arial,Helvetica,sans-serif" font-size="22" font-weight="400" fill="#f2f5fa" text-anchor="middle">Human review time</text>
+<text x="842" y="377" font-family="Arial,Helvetica,sans-serif" font-size="22" font-weight="400" fill="#f2f5fa" text-anchor="middle">Total cost</text>
+<text x="540" y="489" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="400" fill="#ffcb82" text-anchor="middle">D versus C isolates the added value of asking for an experience.</text>
+</svg>

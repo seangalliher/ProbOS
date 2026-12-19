@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="520" viewBox="0 0 1080 520" role="img"><title>Four layers, independent owners</title>
+<rect x="1" y="1" width="1078" height="518" rx="20" fill="#061324" stroke="#17314a" stroke-width="1.5"/>
+<text x="36" y="47" font-family="Consolas,monospace" font-size="19" font-weight="500" fill="#ffcb82" text-anchor="start">NOÖPLEX   /   03</text>
+<text x="1042" y="48" font-family="Arial,Helvetica,sans-serif" font-size="26" font-weight="600" fill="#f2f5fa" text-anchor="end">Four layers, independent owners</text>
+<path d="M36 74H1044" stroke="#29445d" fill="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="86" y="110" width="948" height="72" rx="12" fill="#0c2136" stroke="#29445d" stroke-width="1.5"/>
+<text x="111" y="155" font-family="Arial,Helvetica,sans-serif" font-size="25" font-weight="600" fill="#ffcb82" text-anchor="start">People and institutions</text>
+<text x="523" y="155" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="400" fill="#f2f5fa" text-anchor="start">Goals, judgment, consent and appeals</text>
+<circle cx="52.0" cy="146.0" r="6" fill="#ffcb82" opacity="1"/>
+<path d="M52 155v80" stroke="#acc2d8" fill="none" stroke-width="1.4" stroke-dasharray="4 4"/>
+<rect x="86" y="208" width="948" height="72" rx="12" fill="#0c2136" stroke="#29445d" stroke-width="1.5"/>
+<text x="111" y="253" font-family="Arial,Helvetica,sans-serif" font-size="25" font-weight="600" fill="#7de7ed" text-anchor="start">Cognitive meshes</text>
+<text x="523" y="253" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="400" fill="#f2f5fa" text-anchor="start">Local reasoning, memory and records</text>
+<circle cx="52.0" cy="244.0" r="6" fill="#7de7ed" opacity="1"/>
+<path d="M52 253v80" stroke="#acc2d8" fill="none" stroke-width="1.4" stroke-dasharray="4 4"/>
+<rect x="86" y="306" width="948" height="72" rx="12" fill="#0c2136" stroke="#29445d" stroke-width="1.5"/>
+<text x="111" y="351" font-family="Arial,Helvetica,sans-serif" font-size="25" font-weight="600" fill="#7de7ed" text-anchor="start">Core Fabric</text>
+<text x="523" y="351" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="400" fill="#f2f5fa" text-anchor="start">Meaning, routing, trust and correction</text>
+<circle cx="52.0" cy="342.0" r="6" fill="#7de7ed" opacity="1"/>
+<path d="M52 351v80" stroke="#acc2d8" fill="none" stroke-width="1.4" stroke-dasharray="4 4"/>
+<rect x="86" y="404" width="948" height="72" rx="12" fill="#0c2136" stroke="#29445d" stroke-width="1.5"/>
+<text x="111" y="449" font-family="Arial,Helvetica,sans-serif" font-size="25" font-weight="600" fill="#acc2d8" text-anchor="start">Infrastructure</text>
+<text x="523" y="449" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="400" fill="#f2f5fa" text-anchor="start">Identity, storage, transport and recovery</text>
+<circle cx="52.0" cy="440.0" r="6" fill="#acc2d8" opacity="1"/>
+</svg>
