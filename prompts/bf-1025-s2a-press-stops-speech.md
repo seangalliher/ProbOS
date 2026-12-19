@@ -1,6 +1,7 @@
 # BF-1025 slice 2a -- a mic press while speech plays stops it and listens once it has ended; in conversation mode the open mic is the only capture (#1959)
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-18 (review round 1: A1 a worker failure left the open mic reading live (F1), A2 a press capture survived an arm of the open mic (F2), A3 speech starting during the wait (F3), A4 a queued re-arm cleared the cue (F4), A5 a thread switch ruled no change (F5), A6 the continuation's timing wording (F6), A7 the commit-ending wording (F7), A8 C5's observer premise; §2, §3.1 CC-E1 CC-E3 CC-E4, §3.2 E3 E4 E5 E6 E7a E7b E8a E8b E10, §4, §5, §6, §7, §8, §9, §10, §11, §12, §14, §15)
 **Status:** ready to build after #1964 S3 and BF-1029 slice 2 merge. Re-verify §15 against that day's `origin/main` before building.
 **Dependencies:** #1964 S3 (it touches `conversationController.ts` and `ProfileChatTab.tsx`: §15, Re-verify).
 **Estimated tests:** §4.
@@ -36,29 +37,52 @@
 
 **A press, when not already listening:**
 
-1. **A press while an earlier press waits for its stopped speech** cancels that wait. Nothing starts. `cancelCapture` owns the cancel, so an agent or thread switch and an unmount cancel it too.
+1. **A press while an earlier press waits for its stopped speech** cancels that wait. Nothing starts. `cancelCapture` owns the cancel, so an agent or thread switch, an arm of the open mic (`endPressCapture`, below) and an unmount cancel it too.
 2. **Speech plays** (`ttsActiveRef`: this agent's speech; or `speakingAgentIdRef`: a call's crew reply). The press:
    - ends a group call's speech batch (`endGroupSpeech`: the epoch that `ownsSpeech` reads, and the thread's beat);
    - calls `stopSpeaking()`. The device is silent when it returns (`voice.ts:1259-1285`), and the queue is flushed (`:1241-1244`);
-   - then waits. The press continues in a new task after the first `'end'` event from any speaker after the press, or `PRESS_STOP_SETTLE_MS` (500 ms) after the press if no `'end'` comes. A stop between two sentences fires none (BF-918's R25).
+   - then waits. The press continues in a task of its own once an `'end'` event from any speaker comes after the press, or `PRESS_STOP_SETTLE_MS` (500 ms) after the press if none comes. A stop between two sentences fires none (BF-918's R25).
+   - Speech that starts while the press waits (a reply that arrived after the stop, from any speaker) is stopped too, in a microtask once its `'start'` has reached every listener, so it ends before the press continues. That reply's text stays in the thread; it is not spoken.
    - When it continues, it clears BF-300's gate and presses the mic button again, marked as the press after a stop. Going through the button gives the next press the current render's state.
-3. **The controller released this view's open mic:** the press arms it again (`openMicEpoch` re-runs the arm effect), and the cue goes.
-4. **The open mic is live:**
-   - after a stop, the press restarts its capture (`OpenMicCapture.restart`: cancelling the legacy capture settles its jobs, `transformersStt.ts:326-329`, so nothing heard before the restart reaches a transcript);
-   - with nothing stopped, the press does nothing. The open mic already listens.
-5. **Otherwise** (press-to-talk, or conversation mode with no open mic), the press capture runs as today.
+3. **The controller released this view's open mic** (the cue shows): the press arms it again (`openMicEpoch` re-runs the arm effect).
+4. **An arm of this view handed it an open mic** (`OpenMicCapture`):
+   - live, with nothing stopped: the press does nothing. The open mic already listens.
+   - live, after a stop: the press restarts its capture (`restart`: cancelling the legacy capture settles its jobs, `transformersStt.ts:326-329`, so nothing heard before the restart reaches a transcript);
+   - not live because a speech-worker failure cancelled its capture: the press restarts it, and that restart is the explicit arm that retries the model (the table below);
+   - a `restart()` that returns false: item 5.
+5. **Otherwise** (press-to-talk; conversation mode with no open mic of this view; a restart that returned false), the press capture runs as today.
+
+**The open mic is the only capture.** A run of the arm effect that arms an open mic first ends this view's press capture (`endPressCapture`: `cancelCapture`, then the listening and processing visuals). A press capture still listening when the Captain picks Conversation ends silently, and so does one listening when a dependency change re-arms the open mic.
 
 **Where the utterance goes:**
 - Through the open mic (items 3 and 4): the controller handles it. In a call it follows BF-1088's rule: after a stop the turn is over, so it goes at once.
 - From the press capture (item 5): `sendText`, unchanged.
 
-**The cue:** `Open mic off. Press the mic to turn it back on.` It shows when the controller ended an arm that this view did not end. Each run of the arm effect clears it.
+**The cue:** `Open mic off. Press the mic to turn it back on.`
+- It shows when the controller ended an arm that this view did not end (`ending`).
+- It goes when an arm of this view reaches any state other than `inactive`, and when a run of the arm effect arms nothing (press-to-talk; a call with call audio off; a call played in another tab).
+- A re-arm whose lease is queued (a press-to-talk holder elsewhere, `speechInput.ts:128-145`) leaves the controller `inactive` and tells the view nothing (`conversationController.ts:369-383`), so the cue stays; the queued request's later grant is released (`:338-350`), and the next press re-arms.
+
+**The open mic after a speech-worker failure** (BF-1029 S3; the same for the chat arm and the call arm). `live()` is `_owns(owner) && _whisperUnsubArmed !== null && !_sttCaptureLost`.
+
+| Step | Status, or the event | Controller | `live()` | A press with nothing playing |
+|---|---|---|---|---|
+| 0 | `ready`; the capture is tapped | any listening state | true | nothing |
+| 1 | `_failWorker` (`transformersStt.ts:702-715`): `_session` cleared, `error` published (`_onSttStatus` sets `_sttCaptureLost`), then every capture cancelled | state unchanged; `_whisperUnsubArmed` still set | false | `restart()`: `disarmWhisperStt()` finds no legacy capture; `armWhisperStt()` registers one and, with no worker resident, starts one (`:860`), which publishes `loading` (`:553`) or `resolving` (`:566`) inside the call; returns true |
+| 2 | `loading` or `resolving`, inside step 1's arm | `_onSttStatus` clears the flag and queues `_retapAfterFailure`, whose `armWhisperStt()` returns the existing legacy disarm (`:844`): nothing is tapped twice | true | nothing |
+| 3 | `ready` | nothing (the flag is clear) | true | nothing |
+| 4 | `error` again (the new worker fails, or the model id is invalid) | the flag is set; the restarted capture is cancelled | false | step 1 again |
+| 5 | a press during `loading` or `resolving` | - | true | nothing; after a stop, `restart()` re-taps with the worker resident and publishes nothing |
+| 6 | step 1's `armWhisperStt()` throws (the worker factory or wiring in `_createSession`, `:559-565`, before any status write) | `_whisperUnsubArmed` stays null; the arm stops watching the status; one warning | false until the arm ends | `restart()` returns false, so the press opens its own capture (item 5); no later status can make this arm tap beside it |
+| 7 | `idle` (`terminateTransformersStt`: `beforeunload` and the test reset, `:245`, `:956`) | page teardown | - | - |
 
 **Rejected:**
 - A press that takes a mic lease to pre-empt the open mic: the open mic would stay off after one press.
 - Re-arming the controller on every interrupt: it drops held speech (`conversationController.ts:729`).
 - Wrapping the capture start in a function: it re-indents about 150 lines, and the continuation would run with the press render's state.
 - Headset detection: stopping before listening makes it unneeded.
+- Ending a press capture only from the mic-mode menu: a re-arm for any other reason (a call starting, call audio on, the voice profile loading) would open the open mic beside it.
+- Every press restarting the open mic: it would recover any lost capture, but it drops what the open mic heard at every press; a press with nothing stopped keeps doing nothing.
 
 ## 3. The change
 
@@ -93,11 +117,14 @@ REPLACE
 
 /** BF-1025 S2a (#1959): an arm's handle to the open mic's capture (``ArmOptions.onCapture``). */
 export interface OpenMicCapture {
-  /** True while this arm owns the controller and its capture is listening (the mic lease was granted). */
+  /** True while this arm owns the controller and its capture listens: the mic lease was granted, the capture is
+   *  tapped, and no speech-worker failure has cancelled it since (BF-1029 S3's ``_sttCaptureLost``). */
   live(): boolean;
   /** Drops what the capture has heard (an utterance in progress and every utterance not yet transcribed) and
-   *  listens afresh; the arm's transcript and voice-activity subscriptions stay. False when ``live()`` is false
-   *  or the capture could not start again. */
+   *  listens afresh; the arm's transcript and voice-activity subscriptions stay. After a speech-worker failure it
+   *  is the explicit arm that starts a new worker (BF-1011). False when this arm does not own the controller, when
+   *  an earlier restart failed, or when the capture could not start again; after a failed restart the arm captures
+   *  nothing until it ends. */
   restart(): boolean;
 }
 
@@ -136,7 +163,7 @@ REPLACE
   };
   try {
     opts.onCapture?.({
-      live: () => _owns(owner) && _whisperUnsubArmed !== null,
+      live: () => _owns(owner) && _whisperUnsubArmed !== null && !_sttCaptureLost,
       restart: () => _restartCapture(owner),
     });
   } catch {
@@ -154,7 +181,9 @@ function _onVadSpeechStart(owner: ControllerOwner): void {
 REPLACE
 ```ts
 /** BF-1025 S2a (#1959): ``OpenMicCapture.restart``. Cancelling the speech-to-text module's legacy capture settles
- *  its jobs (``transformersStt.ts`` ``_cancelCapture``), so no transcript of audio heard before the restart arrives. */
+ *  its jobs (``transformersStt.ts`` ``_cancelCapture``), so no transcript of audio heard before the restart arrives.
+ *  After a speech-worker failure the capture is already cancelled and no worker is resident, so the arm below starts
+ *  one, and the ``loading`` or ``resolving`` status it publishes clears ``_sttCaptureLost`` (``_onSttStatus``). */
 function _restartCapture(owner: ControllerOwner): boolean {
   if (!_owns(owner) || _whisperUnsubArmed === null) return false;
   disarmWhisperStt();
@@ -162,7 +191,10 @@ function _restartCapture(owner: ControllerOwner): boolean {
   try {
     _whisperUnsubArmed = armWhisperStt();
   } catch {
-    // Tier-2: ``live()`` now reads false, so mic presses open a capture of their own until the arm ends.
+    // Tier-2: ``live()`` now reads false, so mic presses open a capture of their own until the arm ends. The arm also
+    // stops watching the speech model's status, so slice 3's retap cannot tap the legacy capture beside one of them.
+    _sttStatusUnsub?.(); // BF-1025 S2a: no retap after a failed restart
+    _sttStatusUnsub = null;
     console.warn('Open mic capture could not restart; mic presses open a capture of their own until the arm ends.');
     return false;
   }
@@ -219,7 +251,7 @@ REPLACE
 ```tsx
 const PTT_SENTENCE_GAP_MS = 5000;
 
-// BF-1025 S2a (#1959): a press that stopped speech presses again at the first 'end' after the stop, or this long
+// BF-1025 S2a (#1959): a press that stopped speech presses again once an 'end' comes after the stop, or this long
 // after the press when none comes (a stop between two sentences fires none).
 const PRESS_STOP_SETTLE_MS = 500;
 
@@ -274,6 +306,12 @@ REPLACE
     localCaptureReleaseRef.current = null;
     release?.();
   }, [cancelBrowserListening]);
+  // BF-1025 S2a: ends this view's press capture, a press waiting for speech to end, and their visuals (section 2).
+  const endPressCapture = useCallback((): void => {
+    cancelCapture();
+    setListening(false);
+    setProcessing(false);
+  }, [cancelCapture]);
 ```
 
 **E5.** SEARCH
@@ -327,6 +365,11 @@ REPLACE
     pressWaitRef.current = cancel;
     timer = setTimeout(press, PRESS_STOP_SETTLE_MS);
     unsubscribe = onSpeechEvent((event) => {
+      if (event.type === 'start') {
+        // Speech that starts while the press waits is stopped too, once this event has reached every listener.
+        queueMicrotask(() => { if (pressWaitRef.current === cancel) stopSpeaking(); });
+        return;
+      }
       if (event.type !== 'end') return;
       clearTimeout(timer);
       timer = setTimeout(press, 0); // in its own task, after the event that ended the speech
@@ -343,6 +386,25 @@ REPLACE
     const armAgentId = agentId;
     const silenceTimeoutMs = conversationSilenceTimeoutMs(); // BF-1025 S1: the Captain's release time
     if (mode !== 'conversation') {
+      disarmConversationMode();
+      return;
+    }
+
+    // AD-985: in a live meeting, open-mic listening routes to the GROUP
+    // fan-out, not the 1:1 chat endpoint. Gated on the AD-949 call-scoped
+    // ``callAudioEnabled`` (consistent with useMeetingVoice + BF-623's
+    // decoupling from the global Ship's-Computer flag).
+    if (meetingActive) {
+      if (!callAudioEnabled) {
+        disarmConversationMode();
+        return;
+      }
+      // BF-1027 (#1961): only the tab that plays the call keeps an open mic, so two tabs never both send the
+      // Captain's speech. Taking the call moves the mic with the audio.
+      if (callPlaysElsewhere) {
+        disarmConversationMode();
+        return;
+      }
 ```
 REPLACE
 ```tsx
@@ -350,8 +412,29 @@ REPLACE
     const mode = loadMicMode(agentId);
     const armAgentId = agentId;
     const silenceTimeoutMs = conversationSilenceTimeoutMs(); // BF-1025 S1: the Captain's release time
-    setOpenMicReleased(false); // BF-1025 S2a: each run of this effect starts with no release to tell
     if (mode !== 'conversation') {
+      setOpenMicReleased(false); // BF-1025 S2a: no open mic in press-to-talk, so no cue (section 2)
+      disarmConversationMode();
+      return;
+    }
+
+    // AD-985: in a live meeting, open-mic listening routes to the GROUP
+    // fan-out, not the 1:1 chat endpoint. Gated on the AD-949 call-scoped
+    // ``callAudioEnabled`` (consistent with useMeetingVoice + BF-623's
+    // decoupling from the global Ship's-Computer flag).
+    if (meetingActive) {
+      if (!callAudioEnabled) {
+        setOpenMicReleased(false); // BF-1025 S2a: no open mic with call audio off, so no cue (section 2)
+        disarmConversationMode();
+        return;
+      }
+      // BF-1027 (#1961): only the tab that plays the call keeps an open mic, so two tabs never both send the
+      // Captain's speech. Taking the call moves the mic with the audio.
+      if (callPlaysElsewhere) {
+        setOpenMicReleased(false); // BF-1025 S2a: no open mic while the call plays in another tab, so no cue (section 2)
+        disarmConversationMode();
+        return;
+      }
 ```
 
 **E7a.** SEARCH
@@ -363,6 +446,7 @@ REPLACE
 REPLACE
 ```tsx
       console.info(`AD-985: meeting open-mic armed for thread of agent ${agentId}`);
+      endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (call)
       let ending = false; // BF-1025 S2a: set when this view ends the arm
       const disposeConversation = armConversationMode({
         agentId: armAgentId,
@@ -392,6 +476,7 @@ REPLACE
           console.info(`AD-985: meeting conversation state: ${state}`);
           if (state === 'inactive') setHeldUtterance(null); // BF-1088: the arm's held text ends with it
           if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the call's open mic was released
+          if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the call's open mic listens again
         },
       });
       return () => {
@@ -414,6 +499,7 @@ REPLACE
 ```tsx
     let replyTurn = 0;
     let ending = false; // BF-1025 S2a: set when this view ends the arm
+    endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (chat)
     const armOpts: ArmOptions = {
       agentId: armAgentId,
       silenceTimeoutMs,
@@ -451,6 +537,7 @@ REPLACE
         // Nothing re-arms these options, so retiring is enough.
         if (state === 'inactive') retirePendingReplies();
         if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the chat's open mic was released
+        if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the chat's open mic listens again
       },
     };
     console.info(`AD-760: mic mode ${mode} armed for agent ${armAgentId}`);
@@ -465,7 +552,7 @@ REPLACE
       retirePendingReplies();
       disposeConversation();
     };
-  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner, openMicEpoch]);
+  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner, openMicEpoch, endPressCapture]);
 ```
 
 **E9.** SEARCH
@@ -556,8 +643,10 @@ REPLACE
                   setOpenMicEpoch((epoch) => epoch + 1);
                   return;
                 }
+                // A live open mic needs nothing unless the press stopped speech; one whose capture a speech-worker
+                // failure cancelled restarts, and that restart is the explicit arm that retries the model.
                 const openMic = openMicRef.current;
-                if (openMic !== null && openMic.live() && (!afterStop || openMic.restart())) return;
+                if (openMic !== null && ((openMic.live() && !afterStop) || openMic.restart())) return;
                 cancelCapture();
                 const generation = captureGeneration.current;
 ```
@@ -568,8 +657,9 @@ REPLACE
 
 ## 4. Tests (counts stated here and in §6 only)
 
-**File 1 (new):** `ui/src/audio/__tests__/conversationController.capture.bf1025s2a.test.ts`, 5 cases.
-- Harness: copy the module-boundary mocks of `conversationController.heldTurn.bf1088.test.ts:16-60`. The `transformersStt` mock also counts arms and disarms, can be made to throw on arm, and keeps its transcript listener across a disarm.
+**File 1 (new):** `ui/src/audio/__tests__/conversationController.capture.bf1025s2a.test.ts`, 7 cases.
+- Harness: copy the module-boundary mocks of `conversationController.heldTurn.bf1088.test.ts:16-60`. The `transformersStt` mock counts arms and disarms and can be made to throw on arm. It keeps its transcript listener across a disarm. While the legacy capture is armed, an arm returns the existing disarm and counts nothing (`transformersStt.ts:844`). After `failWorker()` (status `error` through the real status module, then no capture and no resident worker), the next arm that taps publishes `loading` (`:860`), after the throw check.
+  - Harness code: add `resident: true` and `publish` to `_stt`. In `armTransformersStt`, first `if (_stt.armed) return disarm;`, then the count and the throw check, then `armed = true`, then `if (!_stt.resident) { _stt.resident = true; _stt.publish({ state: 'loading', model: MODEL, fraction: null }); }`. In `_resetAll`: `_stt.resident = true; _stt.publish = setTransformersSttStatus; _resetTransformersSttStatus();`. Add `const MODEL = 'Xenova/whisper-small.en'`. Add the helper `failWorker()`: `resident = false`, publish `{ state: 'error', model: MODEL, failure: 'inference-failed' }`, then `armed = false`. Import `getTransformersSttStatus`, `setTransformersSttStatus` and `_resetTransformersSttStatus` from `../transformersSttStatus`.
 
 | Case | Steps and assertions | Base |
 |---|---|---|
@@ -577,9 +667,11 @@ REPLACE
 | C2 | A call arm whose turn is pending (as in heldTurn's `pending45`). The first turn is submitted; an utterance at +10 s is held. `restart()` returns true; arms go 1 to 2 and disarms 0 to 1; the same transcript listener and one VAD handler remain; the state stays `silence_pending`. Once the turn is over plus the quiet window, `submitTranscript` gets the held text. | red: no handle |
 | C3 | Arm A, then arm B. A's `live()` is false; A's `restart()` returns false and leaves the arm and disarm counts unchanged. | red |
 | C4 | Arming throws on the next call. `restart()` returns false, `live()` is then false, and `console.warn` is called once with `Open mic capture could not restart`. | red |
-| C5 | An `onCapture` that throws leaves the arm in `listening`. | green (guard) |
+| C5 (amended) | An `onCapture` that throws is called once, and the arm stays in `listening` (add `expect(onCapture).toHaveBeenCalledTimes(1)` after `not.toThrow()`; its comment becomes `// C5: the observer of the capture handle runs and throws, and the arm is wired and listening all the same.`). | red: `onCapture` is never called |
+| C6 | Arm; `live()` true. `failWorker()`. Premise: status `error`, not armed, state `listening`. `live()` is false. `restart()` returns true; status `loading`; armed; arms 2. After `advanceTimersByTimeAsync(0)`, arms are still 2, `live()` is true, the transcript listener is the same and the state is `listening`. | red |
+| C7 | Spy on `console.warn`; arm; `failWorker()`; `throwOnNextArm = true`. `restart()` returns false; `live()` false; warn once; arms 2; status still `error`. Publish `loading`, then `advanceTimersByTimeAsync(0)`: arms still 2, not armed, `live()` false. | red |
 
-**File 2 (new):** `ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx`, 9 cases, 11 test runs (P6 and P7 run once for ordinary chat and once for a 1:1 call).
+**File 2 (new):** `ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx`, 15 cases, 20 test runs (P6, P7, P10, P11 and P13 run once for ordinary chat and once for a 1:1 call).
 - Harness: copy `ProfileChatTab.bf1088.test.tsx:9-285` (real ProfileChatTab, controller and arbiter), with these changes:
   - `/api/voice/health` answers `{primary_stt:'transformers', engine:'transformers', backend_available:true, healthy:true}`.
   - **Speech-output double:** the voice mock keeps a speech bus. `agentSpeaks(id)` emits `'start'` and marks that speaker as playing. `stopSpeaking: vi.fn()` emits `'end'` with `final: true` for whatever is playing; with nothing playing it emits nothing. `stopSpeakingFor: vi.fn()` is added.
@@ -592,6 +684,7 @@ REPLACE
   - **Meeting-voice mock:** `useMeetingVoice` returns a hoisted `meeting.speaking`.
   - **Clock:** fake timers, as `bf1088` uses them.
   - Count chat POSTs as `bf1088`'s `postsTo` does: non-system `/api/agent/<id>/chat` POSTs.
+  - **Round-1 repair additions:** the hub holds `worker = { resident: true, publish }`. `arm()`, when it adds a capture with no worker resident, sets `resident` and publishes `{ state: 'loading', model, fraction: null }`. `failWorker()` clears `resident`, publishes `{ state: 'error', model, failure: 'inference-failed' }`, then `captures.clear()` with no disarm counted (as `_failWorker`, `transformersStt.ts:702-715`). `reset()` sets `resident = true`. `beforeEach` points `stt.worker.publish` at `setTransformersSttStatus` and calls `_resetTransformersSttStatus()`; `afterEach` calls it again. The speech bus gets `isPlaying()`. Add the helper `scopedArmed()`, true when any capture scope is a symbol. Import `release` from the arbiter. P7's two comment lines become: `// P7 (section 4): a pre-emption's 'inactive' reaches the old arm a microtask late, after the view ended it and the press-to-talk run cleared the cue. afterEach's resetMicArbiter() releases the test's lease.`
 
 | Case | Steps and assertions | Base |
 |---|---|---|
@@ -604,6 +697,12 @@ REPLACE
 | P7 (x2) | An armed open mic; open the mic popover; pre-empt the open mic with `acquire({ holder: 'press_to_talk', priority: PRIORITY_PRESS_TO_TALK })` and, with no `await` between, switch to press-to-talk in the popover; then flush. The controller is `inactive` and no cue is shown: the pre-emption's `'inactive'` reaches the old arm a microtask late, after the view ended it. | green (guard) |
 | P8 | Press-to-talk, ordinary chat, between two sentences. Press, press again, advance 500 ms: no capture (no scoped arm, no `startListening`), `stopSpeaking` called once. | red: `stopSpeaking` 0 |
 | P9 | Group call (three participants), press-to-talk. A typed send (as `audioControl`'s `sendTyped`); the group reply has one `per_agent_replies` entry. The `speakMeetingReplies` mock captures its hooks, sets `meeting.speaking = PEER` and calls `onUtteranceStart`; `agentSpeaks(PEER)`. Press: `stopSpeaking` once, the hooks' `shouldContinue()` reads false, `typingAgent` is null. 1 ms later there is one capture. | red: `stopSpeaking` 0, `shouldContinue` true |
+| P10 (x2) | Conversation mode. `failWorker()` inside `act`, then flush. Premise: state `listening`, no legacy capture, status `error`. Press, flush: legacy arms 1 to 2, a legacy capture is armed, no scoped arm, status `loading`. After another flush, legacy arms are still 2. `captainSays('After the failure.')` gives exactly one chat POST with that text. | red: a scoped arm and two POSTs |
+| P11 (x2) | Press-to-talk. Press, then +1 ms. Premise: one scoped arm and a scoped capture armed. Open the menu and pick Conversation, then flush: state `listening`, a legacy capture armed, no scoped capture armed. One utterance gives exactly one chat POST. | red: two POSTs |
+| P12 | Press-to-talk, ordinary chat, between two sentences. Press: `stopSpeaking` once. At +100 ms `agentSpeaks(AGENT)`; premise: `isPlaying()`. Flush: `stopSpeaking` twice, nothing plays, no scoped arm. At +1 ms one scoped arm; one utterance gives one POST. | red: `stopSpeaking` 0 |
+| P13 (x2) | Release time 1000 ms. One turn, until `inactive`; the cue is shown. `acquire` a press-to-talk lease (premise: not null). Press, flush: still `inactive`, cue shown, legacy arms unchanged, no scoped arm. `release(lease)`, flush: still `inactive`, cue shown. Press, flush: `listening`, legacy arms +1, cue gone, no scoped arm. | red: no cue |
+| P14 | Ordinary chat, release time 1000 ms; released; cue shown. Pick press-to-talk: cue gone. Press, then +1 ms: one scoped arm. | red: no cue |
+| P15 | 1:1 call, release time 1000 ms; released; cue shown. `setCallAudioEnabled(false)` inside `act`, then flush: cue gone. | red: no cue |
 
 **File 3 (amended):** `ui/src/__tests__/ProfileChatTab.bf300.test.tsx`.
 - Add `stopSpeakingMock: vi.fn(),` to `mocks` and `stopSpeaking: mocks.stopSpeakingMock,` to the voice mock.
@@ -635,7 +734,20 @@ REPLACE
         expect(info.mock.calls.some((args) => String(args[0]).includes('mic press for agent a2 stops speech first'))).toBe(false);
 ```
 
-**Totals:** 14 new cases (16 runs), 12 red on the base. Two cases amended: B3 red, C22 green.
+**Totals:** 22 new cases (27 runs), 21 red on the base (all but P7). Two cases amended: B3 red, C22 green. On the candidate `4b80a2043`, C6, C7, P10, P11, P12 and P13 are red (9 runs).
+
+**Red on the candidate `4b80a2043`, which is M5's red-first:**
+
+| Case | Why |
+|---|---|
+| C6 | `live()` reads true after the failure |
+| C7 | the retap taps: arms reach 3 |
+| P10 (both runs) | the press returns on a live handle, so legacy arms stay 1 |
+| P11 (both runs) | the scoped capture stays armed |
+| P12 | `stopSpeaking` stays at 1 |
+| P13 (both runs) | the first press clears the cue |
+
+Every other case is green there: C5 because the candidate calls `onCapture`, and P14 and P15 because every run of the candidate's arm effect clears the cue.
 
 ## 5. Enumeration (for the reviewer)
 
@@ -651,6 +763,7 @@ REPLACE
   - `voice.balancedEnd:393-401` still match.
   - The `threadTranscript`, `a2ui`, `ad1062` and `ad1075` scanners pin none of the changed lines (rg for the touched identifiers: 0).
 - **Status-region counts:** the `bf1022` and `bf1029` counts are scoped to the mic corner or to a name. The cue is unnamed and sits above the attachment chips.
+- **`endPressCapture` in the arm effect:** see section 15's Absence row: no test that mocks the controller presses the mic in conversation mode.
 
 ## 6. Mutation table (M3)
 
@@ -667,7 +780,7 @@ REPLACE
 |---|---|---|---|---|
 | S1 | chat | `                if (!afterStop && (ttsActiveRef.current \|\| speakingAgentIdRef.current != null)) {` | `                if (!afterStop && ttsActiveRef.current) {` | P9 |
 | S2 | chat | S1's `old` | `                if (false) {` | P3 |
-| S3 | chat | `                if (openMic !== null && openMic.live() && (!afterStop \|\| openMic.restart())) return;` | (empty) | P1 |
+| S3 | chat | `                if (openMic !== null && ((openMic.live() && !afterStop) \|\| openMic.restart())) return;` | (empty) | P1 |
 | S4 | chat | S3's `old` | `                if (openMic !== null && openMic.live()) return;` | P5 |
 | S5 | chat | `    pressWaitRef.current?.(); // BF-1025 S2a: a press waiting for speech to end starts nothing` | (empty) | P8 |
 | S6 | chat | `      timer = setTimeout(press, 0); // in its own task, after the event that ended the speech` | (empty) | P3 |
@@ -676,18 +789,29 @@ REPLACE
 | S9 | chat | `          if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the call's open mic was released` | `          if (state === 'inactive') setOpenMicReleased(true);` | P7[call] |
 | S10 | chat | `        if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the chat's open mic was released` | `        if (state === 'inactive') setOpenMicReleased(true);` | P7[ordinary chat] |
 | S11 | chat | `                if (openMicReleased) {` | `                if (false) {` | P6[call] |
-| S12 | chat | `ttsKey, callPlaysElsewhere, threadId, speechOwner, openMicEpoch]);` | `ttsKey, callPlaysElsewhere, threadId, speechOwner]);` | P6[call] |
+| S12 | chat | `ttsKey, callPlaysElsewhere, threadId, speechOwner, openMicEpoch, endPressCapture]);` | `ttsKey, callPlaysElsewhere, threadId, speechOwner, endPressCapture]);` | P6[call] |
 | S13 | chat | `      {openMicReleased && (` | `      {false && (` | P6[call] |
-| S14 | chat | `    setOpenMicReleased(false); // BF-1025 S2a: each run of this effect starts with no release to tell` | (empty) | P6[call] |
-| K1 | ctl | `      live: () => _owns(owner) && _whisperUnsubArmed !== null,` | `      live: () => _whisperUnsubArmed !== null,` | C3 |
-| K2 | ctl | K1's `old` | `      live: () => _owns(owner),` | C4 |
+| S14 | chat | `          if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the call's open mic listens again` | (empty) | P6[call] |
+| S15 | chat | `        if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the chat's open mic listens again` | (empty) | P6[ordinary chat] |
+| S16 | chat | `        queueMicrotask(() => { if (pressWaitRef.current === cancel) stopSpeaking(); });` | (empty) | P12 |
+| S17 | chat | S3's `old` | `                if (openMic !== null && openMic.live() && (!afterStop \|\| openMic.restart())) return;` | P10[ordinary chat] |
+| S18 | chat | `      endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (call)` | (empty) | P11[call] |
+| S19 | chat | `    endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (chat)` | (empty) | P11[ordinary chat] |
+| S20 | chat | S18's `old` | `      endPressCapture(); setOpenMicReleased(false);` | P13[call] |
+| S21 | chat | S19's `old` | `    endPressCapture(); setOpenMicReleased(false);` | P13[ordinary chat] |
+| S22 | chat | `      setOpenMicReleased(false); // BF-1025 S2a: no open mic in press-to-talk, so no cue (section 2)` | (empty) | P14 |
+| S23 | chat | `        setOpenMicReleased(false); // BF-1025 S2a: no open mic with call audio off, so no cue (section 2)` | (empty) | P15 |
+| K1 | ctl | `      live: () => _owns(owner) && _whisperUnsubArmed !== null && !_sttCaptureLost,` | `      live: () => _whisperUnsubArmed !== null && !_sttCaptureLost,` | C3 |
+| K2 | ctl | K1's `old` | `      live: () => _owns(owner) && !_sttCaptureLost,` | C4 |
 | K3 | ctl | `  disarmWhisperStt();` | (empty) | C2 |
 | K4 | ctl | `  if (!_owns(owner) \|\| _whisperUnsubArmed === null) return false;` | (empty) | C3 |
 | K5 | ctl | `    opts.onCapture?.({` | `    void ({` | C1 |
+| K6 | ctl | K1's `old` | `      live: () => _owns(owner) && _whisperUnsubArmed !== null,` | C6 |
+| K7 | ctl | `    _sttStatusUnsub?.(); // BF-1025 S2a: no retap after a failed restart` | (empty) | C7 |
 
 - `ctl` = `ui/src/audio/conversationController.ts`; `chat` = `ui/src/components/profile/ProfileChatTab.tsx`.
 - The `\|` in S1, S3 and K4 is a table escape: the file holds a plain `||`.
-- Totals: 19 rows (14 chat, 5 ctl).
+- Totals: 30 rows (23 chat, 7 ctl). Each new `old` appears once in the amended files, by construction: the `(call)` and `(chat)` suffixes, the different indents and the distinct comments keep them apart.
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`)
 
@@ -697,6 +821,9 @@ REPLACE
 | M2 | `ProfileChatTab.tsx`, Files 2 to 4 | First, on M1's tree: P1 to P6, P8 and P9 red for their §4 reasons, P7 green, B3 red, C22 green. A P2 green on the base is reported, not a stop; P1 green is a hard stop. Then E1 to E10; `npx tsc -b`; `npx vitest run src/components/profile/__tests__ src/audio/__tests__ src/__tests__/ProfileChatTab`; then the whole UI suite `npx vitest run --maxWorkers=2` | the same, plus the whole-suite count |
 | M3 | none | §6 | the campaign of record |
 | M4 | Build notes, `PROGRESS.md`, `DECISIONS.md`, ledger pair | §11; `gen_ad_ledger.py --check` | the tracking |
+| M5 | `conversationController.ts`, `ProfileChatTab.tsx`, Files 1 and 2 | First, on a scratch export of `4b80a2043` with the amended Files 1 and 2 copied in: exactly the cases of section 4's candidate list red, for its reasons. Any other result is a hard stop. Then the amended blocks; `npx tsc -b`; `npx vitest run src/audio/__tests__ src/components/profile/__tests__ src/__tests__/ProfileChatTab` (guarded, one worker, in a window with no gate running) | each case's red or green on the candidate; the sha256 of both production files |
+| M6 | none | section 6 in full on M5's tree; both production files change, so every row runs. It replaces the campaign on `4c04e63c5`. | the campaign of record |
+| M7 | Build notes, `PROGRESS.md`, `DECISIONS.md`, ledger pair | section 11 | the tracking |
 
 - **Fake timers:** if `shouldAdvanceTime` fake timers do not work with RTL's `waitFor` in File 2, use real timers with the same waits and record it as a departure.
 - **Readings for the Builder:**
@@ -713,6 +840,7 @@ REPLACE
 - `voice.ts`, `transformersStt.ts`, `voiceActivity.ts`, `useMeetingVoice.ts`, `meetingVoice.ts`, `bargeInDetector.ts`, `MicIndicator.tsx`.
 - The controller's 1:1 POST path and its barge-in detector.
 - S2b: automatic barge-in in calls and its calibration. S2c: config fields and server logging (main lane).
+- A thread switch of one agent re-arms nothing: the arm effect depends on the `threadId` prop, and `AgentProfilePanel.tsx:875` passes none, so the arm, its handle and the cue are the agent's.
 
 ## 9. Follow-ups and inheritance
 
@@ -723,21 +851,23 @@ REPLACE
   - Naming dropped held speech in the cue (BF-1088 §10 item 5).
   - Showing the live open mic on the mic button.
   - `IntentSurface.tsx:305` shares the legacy capture: a restart cancels its pending job, as the controller's teardown already does today.
+  - The main chat's wake-word capture (`IntentSurface.tsx:303-319`) shares the legacy capture. Turning it off cancels the open mic's capture with no status change, so `live()` reads true while nothing listens, until a press after a stop, a re-arm or the release. Telling it needs `transformersStt.ts` (out of scope); recorded on #2034.
+  - Speech that starts after the continuation has pressed is not stopped; BF-300 gates only a capture's start, as before.
 
 ## 10. Review brief (paste to the Diff Reviewer)
 
-> **Change.** BF-1025 slice 2a (#1959), UI only. A mic press while speech plays stops it (and a group call's reply batch) and listens once it has ended: at the first `'end'` after the press, in a new task, or 500 ms after the press. In conversation mode a press never opens a second capture: after a stop it restarts the open mic's capture (`OpenMicCapture.restart`); after the controller released the open mic it re-arms it, and the cue `Open mic off. Press the mic to turn it back on.` shows the release. Contract: `prompts/bf-1025-s2a-press-stops-speech.md`, section 2.
+> **Change.** BF-1025 slice 2a (#1959), UI only. A mic press while speech plays stops it (and a group call's reply batch) and listens once it has ended: once an `'end'` comes after the press, in a new task, or 500 ms after the press. Speech that starts during the wait is stopped too. Arming the open mic ends a press capture. After a speech-worker failure the handle reads not live and a press restarts it. The cue stays until an open mic listens or the view arms none. In conversation mode a press never opens a second capture: after a stop it restarts the open mic's capture (`OpenMicCapture.restart`); after the controller released the open mic it re-arms it, and the cue `Open mic off. Press the mic to turn it back on.` shows the release. Contract: `prompts/bf-1025-s2a-press-stops-speech.md`, section 2.
 >
 > **Verify these properties:**
-> 1. No utterance reaches two captures in conversation mode (P1, P2).
-> 2. No capture starts while speech plays; the continuation's timing statement matches E5.
+> 1. No utterance reaches two captures in conversation mode, including a press capture that is listening when the open mic arms (P1, P2, P11).
+> 2. No capture starts while speech plays, including speech that starts during the wait; the continuation's timing statement matches E5 (P3, P4, P12).
 > 3. A second press, an agent or thread switch, and an unmount cancel a waiting press (`cancelCapture`).
-> 4. The restart drops pending jobs and keeps the arm's subscriptions and held text (C2; `transformersStt.ts:326-329`).
-> 5. The cue shows only when the controller ended an arm this view did not end (P6, P7).
+> 4. The restart drops pending jobs and keeps the arm's subscriptions and held text (C2; `transformersStt.ts:326-329`). After a worker failure, `live()` is false and the press's restart is the explicit arm, with no second tap (C6, P10). A failed restart leaves the arm without a capture or a status watch (C4, C7).
+> 5. The cue shows only when the controller ended an arm this view did not end (P6, P7). It stays through a re-arm that does not reach listening (P13), and goes when an arm listens or a run arms nothing (P6, P14, P15).
 > 6. The `endGroupSpeech` refactor leaves the epoch effect's behaviour unchanged.
 > 7. The press made through `micButtonRef.current.click()` always runs from a timer task, never inside a click, and does nothing when the button is gone.
 >
-> **Consumers.** Both arms of `ProfileChatTab`; the 1:1 and group send paths; the controller test files; the `ProfileChatTab` test files that mock the controller (`git grep -l -E "vi\.mock\([^)]*conversationController" <rev> -- 'ui/src/**/ProfileChatTab*.test.tsx'`; the option is ignored); `bf918` (real controller and voice); `IntentSurface`'s shared legacy capture.
+> **Consumers.** Both arms of `ProfileChatTab`; the 1:1 and group send paths; the controller test files; the `ProfileChatTab` test files that mock the controller (`git grep -l -E "vi\.mock\([^)]*conversationController" <rev> -- 'ui/src/**/ProfileChatTab*.test.tsx'`; the option is ignored); `bf918` (real controller and voice); `IntentSurface`'s shared legacy capture; the controller's status watch (`_wireSubscriptionsAndListen`, `_onSttStatus`, `_retapAfterFailure`, the teardown's `_sttStatusUnsub`); the `ProfileChatTab` test files that mock the controller, as consumers of the arm effect.
 >
 > **Live probes.** None.
 
@@ -747,7 +877,7 @@ REPLACE
 - Note the entry at the top of `PROGRESS.md` and the first `### ` heading under `## Era V` in `DECISIONS.md` on the build day (S3's, if merged).
 - `grep -c -F "### BF-1025 slice 2a -- " DECISIONS.md` prints 0.
 
-1. **This prompt:** append `## Build notes` with the campaign of record and any departures.
+1. **This prompt:** append `## Build notes` with the campaign of record and any departures, plus a `### Round-1 repair` part: M5's red-first and M6's campaign; the earlier campaign is kept, marked superseded.
 2. **`PROGRESS.md`:** a new top entry, dated with the host's local date: `**BF-1025 slice 2a (<date>), #1959 -- a mic press while the agent speaks stops her and listens; in conversation mode one capture, and a released open mic says so.**` Bullets:
    - Cause (§1);
    - Change (§2; rebuild `ui/dist`, no restart);
@@ -758,10 +888,10 @@ REPLACE
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry. ASCII:
 
    ### BF-1025 slice 2a -- a mic press while speech plays stops it and listens once it has ended; in conversation mode the open mic is the only capture (<date>, #1959)
-   - **The rule.** A press while this view's agent or a call's crew member is speaking stops all speech, and a group call's reply batch, and starts listening at the first speech end after the press, or 500 ms after it when none comes; no capture starts while speech plays (BF-300's echo rule, kept). In conversation mode the open mic is the only capture: a press never opens a second one; after a stop it drops what the open mic heard and listens afresh, and after the controller released the open mic it arms it again. "Open mic off. Press the mic to turn it back on." shows the release. An utterance after an interrupt goes at once.
+   - **The rule.** A press while this view's agent or a call's crew member is speaking stops all speech, and a group call's reply batch, and starts listening once a speech end comes after the press, or 500 ms after it when none comes; speech that starts during that wait is stopped too, so no capture starts while speech plays (BF-300's echo rule, kept). In conversation mode the open mic is the only capture: a press never opens a second one, and arming the open mic ends a press capture that is still listening. After a stop a press drops what the open mic heard and listens afresh; after a speech-model failure cancelled the open mic's capture a press restarts it, which is the explicit retry of the model; after the controller released the open mic a press arms it again. "Open mic off. Press the mic to turn it back on." shows the release and stays until an open mic listens or the view arms none. An utterance after an interrupt goes at once.
    - **Why.** The Captain could not interrupt (BF-300 ignored the press), barge-in never attaches in a call, and a press in conversation mode opened a second capture, so one utterance was sent twice.
-   - **Not covered.** Automatic barge-in in calls and its calibration (slice 2b); configuration and server logging (slice 2c); a press-to-talk press while a reply is pending still leaves its text unsent in the composer; a stop between two sentences of a group call's crew reply keeps the call's echo gate closed until that reply's timeout.
-   - **Rejected.** A press that pre-empts the open mic through the mic arbiter (the open mic would stay off after one press); re-arming the controller at every interrupt (drops held speech); headset detection (stopping before listening needs none).
+   - **Not covered.** Automatic barge-in in calls and its calibration (slice 2b); configuration and server logging (slice 2c); a press-to-talk press while a reply is pending still leaves its text unsent in the composer; a stop between two sentences of a group call's crew reply keeps the call's echo gate closed until that reply's timeout; the main chat's wake-word capture shares the open mic's, and turning wake-word mode off cancels it with no status change, so the open mic reads live while nothing listens until a press after a stop or a re-arm.
+   - **Rejected.** A press that pre-empts the open mic through the mic arbiter (the open mic would stay off after one press); re-arming the controller at every interrupt (drops held speech); headset detection (stopping before listening needs none); ending a press capture only from the mic-mode menu (an arm for any other reason would open the open mic beside it).
 4. **`docs/development/roadmap.md`:** no row.
 5. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
 6. **One documents commit:** stage by path.
@@ -779,7 +909,7 @@ REPLACE
 - The live check below.
 - `Refs #1959`, with no closing word. **It closes no issue:** #1959 still has S2b and S2c.
 
-**Commit messages** end with `Refs #1959`.
+**Commit messages** end their prose with `Refs #1959`, before the standard trailers (`Co-authored-by`), which stay last.
 
 **Pre-push scan:** BF-1088 §13's `grep` over the commits, the title and the body prints nothing.
 
@@ -790,6 +920,7 @@ REPLACE
 4. In press-to-talk mode, press while she speaks: she stops, the mic shows listening, and one message is sent.
 5. In conversation mode, press while she is silent: nothing visible happens, and the next thing he says is sent once.
 6. Stay silent past the release time (default 30 s after her reply): `Open mic off. Press the mic to turn it back on.` appears. Press: the line goes, and the next utterance is sent.
+7. In press-to-talk mode, press the mic (it listens), then pick Conversation before speaking: the mic stops listening; say something: it appears once.
 
 Before the merge: `scripts/nightly_status.py --check-merge`.
 
@@ -824,7 +955,12 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 4. Pending echo jobs pass the open mic's gate after a stop (`restart`).
 5. Stale press-time state in the continuation (it presses again through the button).
 6. A released open mic had no re-arm (press plus cue).
-7. The released cue firing for an arm the view has ended (`ending`): a pre-emption's `'inactive'` comes a microtask late, after the view's dispose and E6's reset (P7). A synchronous dispose cannot show it, because E6's reset in the next run hides it.
+7. The released cue firing for an arm the view has ended (`ending`): P7, where a pre-emption's `'inactive'` reaches the old arm a microtask late, after the view ended it and the press-to-talk run cleared the cue.
+8. A worker failure left the open mic reading live (C6, P10).
+9. A failed restart, then slice 3's retap tapping beside a press capture (C7).
+10. A press capture listening when the open mic arms (P11).
+11. Speech that starts during the wait (P12).
+12. A re-arm queued behind a press-to-talk lease (P13).
 
 ## 15. Verified Against Codebase (2026-12-18, base `e0e7ddf81`, tree `0c16c0ca`; `origin/main` `59093b6a7` differs in these files only by BF-1029 slice 2)
 
@@ -872,6 +1008,18 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 1. Every SEARCH block of §3 prints 1 with `grep -c -F` (per line block) in its file.
 2. **S3's `_retapAfterFailure` and `_sttCaptureLost`:** if S3 keeps a "capture lost" flag that its retap clears when it re-arms, `_restartCapture` clears it the same way after a successful `armWhisperStt()`. Take the same reading the retap does, and record it in Build notes.
 3. Re-run §5's two `rg` census commands. A new file that clicks the mic during speech with a voice mock that lacks `stopSpeaking` gets it added.
+
+### Re-verified for the round-1 repair (2026-12-18, candidate `4b80a2043`)
+- conversationController.ts: :162-163 `_sttStatusUnsub`, `_sttCaptureLost`; :327-334 onCapture/live; :338-350 stale grant released; :369-383 queued branch, no notify; :392 arm, :395 status watch; :423-434 `_onSttStatus`; :436-444 `_retapAfterFailure`; :448-460 `_restartCapture`; :800-804 teardown.
+- transformersStt.ts: :542-555 `_startInit` (:553 loading); :558-568 `_createSession` (:559 factory first, :566 resolving); :702-715 `_failWorker` (:704, :708, :711-712); :841-874 arm (:844 existing, :860 session, :862 subscribePcm, :866-869 catch); :892-897 terminate; :245, :956 its production callers.
+- transformersSttStatus.ts:78-87 (no notify on an equal status; listeners caught). voiceActivity.ts:866-874. voice.ts:98-108 (synchronous dispatch), :1012-1019 and :1208 (a 'start' fires from a DOM event).
+- ProfileChatTab.tsx: :437, :510; :547-561; :711-756 BF-300; :1685-1717; :2353-2377; :2378-2421; :3200-3219; :3565-3605 menu items. speechRecognitionArbiter.ts:83, :107, :164-185. AgentProfilePanel.tsx:875. IntentSurface.tsx:303-319. voicewave test :21, :45, :72-74 (still match).
+
+| Claim | Run | Found | Holds |
+|---|---|---|---|
+| No test that mocks the controller presses the mic in conversation mode | Grep `hxi_chat_mic_mode_[^']*', 'conversation'\|mic-mode-conversation\|setItem\([^)]*'conversation'\)` over `ui/src/**/*.test.tsx` (9 files), intersected with D1's list | audioControl (its one press, :725, is press-to-talk), bf918 (real controller), conversationWiring (its presses, :156-188, are in tests that set no mode), bf290 (its presses, :100-157, precede its conversation tests, :164-222), File 2 | yes |
+| `terminateTransformersStt` runs only at page unload or test reset | Grep `terminateTransformersStt` in `ui/src` excluding tests | transformersStt.ts:245, :880 (doc), :892 (def), :956 (beforeunload) | yes |
+| A throw out of `armTransformersStt` precedes any status write | Read transformersStt.ts:542-568, :841-874; voiceActivity.ts:866-874; transformersSttStatus.ts:78-87 | after a status write only `subscribePcm` (Set.add) and `_buildTapHandler` (object literal) run; `postMessage` is caught | yes |
 
 ## Build notes
 
