@@ -1,7 +1,8 @@
 # BF-1089 -- the HXI calculator fixture's Python child gets its own home and refuses any Ship's Archive outside its folder (#2192)
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-19
-**Status:** ready to build on `origin/main` `f686550d2`.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-19 -- round 1 repair of review findings F1-F8: F1, F6 (titles) and F7 change the test file (section 3a); F2, F3, F4, F5, F6 (claims) and F8 are contract text.
+**Status:** M1 built at `12e58217b` on `origin/main` `f686550d2`; section 3a is the round 1 repair (M1b).
 **Dependencies:** none.
 **Branch:** `fix/bf-1089-vitest-fixture-archive-isolation-20261219`.
 **Form:** follows `prompts/bf-1025-s2a-press-stops-speech.md`. The `bf-1023` prompt named in the request is not in this tree.
@@ -32,12 +33,13 @@
    - It contains everything in `base` except keys whose upper-case form is one of the names it sets.
    - It then adds `PYTHONPATH`, `PROBOS_DATA_DIR=temporary`, `PROBOS_EMBEDDINGS=local`, `PROBOS_NATS_ENABLED=false`, `HF_HUB_OFFLINE=1`, `HOME=<temporary>/home`, `USERPROFILE=<temporary>/home` and `XDG_DATA_HOME=<temporary>/home/.local/share`.
    - These are the names `resolve_archive_db_path` reaches on each platform (`config.py:2655-2664`; Python 3.12 `ntpath.py:366`, `posixpath.py:271`).
-   - TEMP, TMP and TMPDIR stay inherited, so the bridge's folder check (`test_hxi_chat_integration.py:337-343`) holds.
+   - TEMP, TMP and TMPDIR stay inherited. Where an inherited one is usable, the child's `tempfile.gettempdir()` matches the fixture's parent and the bridge's folder check (`test_hxi_chat_integration.py:337-343`) holds. On Windows, when none is usable, `tempfile` falls back to `~\AppData\Local\Temp` (Python 3.12 `tempfile.py:156-169`), which moves with `USERPROFILE`; the check then raises and the setup fails visibly.
+   - Scope: the redirect moves the archive, and the other home-derived boot writes (§16), into the fixture folder. It is not a sandbox: the child imports checkout modules, so a bytecode-cache miss can write the checkout's own `__pycache__`, and APPDATA and LOCALAPPDATA keep their inherited values.
 2. **The guard.** The child's first lines (`archiveGuardScript`) run before anything from `tests/` loads.
    - They resolve the archive with the production resolver and the bridge's config (`SystemConfig().archive`).
    - If the path is not inside `PROBOS_DATA_DIR`, the child exits 1 with `BF-1089: the calculator fixture refuses an archive outside its own folder: <path>`.
-   - Otherwise it prints `bf1089-archive=<path>` to stderr.
-3. **The vitest side.** `reportedArchive` requires that marker, with the path's segments running `<basename(temporary)>`, then `home`, and ending at `archive.db`.
+   - Otherwise it prints `bf1089-archive=<the path relative to PROBOS_DATA_DIR, in POSIX form>` to stderr (`archive.relative_to(owned).as_posix()`). The refusal message keeps the absolute path. Containment is proved here, in the child, by `is_relative_to` on resolved paths; `relative_to` with its default `walk_up=False` yields no `..` step.
+3. **The vitest side.** `reportedArchive(stderr)` requires that marker, split on `/` or `\`, to start with the segment `home`, end with `archive.db` and hold no `..` segment. It checks the shape of the child's report: the archive lies under the fixture's `home`, not merely under the folder. It compares no absolute path, so path aliases (8.3 names, junctions, case) and a repeated folder name cannot affect it.
    - A missing or misplaced marker throws, and the throw fails the setup.
    - A failed setup fails every Issue 1378 case in `beforeEach` (`:331-333`).
 4. **Folder.** The home lives inside the fixture folder, so the existing cleanup and its check (`:199-201`) cover it.
@@ -259,16 +261,217 @@ describe('BF-1089 the calculator child never opens the operator archive', () => 
 
 - **Reading for the Builder:** if `npx tsc -b` rejects the type of `error.code` in `runArchiveGuard`, keep the logic and cast to `ExecFileException` from `node:child_process`. Record it as a departure.
 
+## 3a. Round 1 repair (M1b), applied to the file at `12e58217b`
+
+Blocks 1-6 stay as the record of M1. Blocks 7-10 apply on top of them.
+
+**Block 7**
+SEARCH:
+```ts
+// BF-1089: the child runs this before anything from tests/ loads. It resolves the archive path the way startup
+// does and exits non-zero unless that path lies inside the fixture's own folder (PROBOS_DATA_DIR).
+const archiveGuardScript = [
+  'import os, sys',
+  'from pathlib import Path',
+  'from probos.config import SystemConfig, resolve_archive_db_path',
+  "owned = Path(os.environ['PROBOS_DATA_DIR']).resolve()",
+  'archive = resolve_archive_db_path(SystemConfig().archive).resolve()',
+  'if not archive.is_relative_to(owned):',
+  "    sys.exit(f'BF-1089: the calculator fixture refuses an archive outside its own folder: {archive}')",
+  "print(f'bf1089-archive={archive}', file=sys.stderr, flush=True)",
+];
+```
+REPLACE:
+```ts
+// BF-1089: the child runs this before anything from tests/ loads. It resolves the archive path the way startup
+// does and exits non-zero unless that path lies inside the fixture's own folder (PROBOS_DATA_DIR). When it does,
+// the child reports the path relative to that folder, in POSIX form.
+const archiveGuardScript = [
+  'import os, sys',
+  'from pathlib import Path',
+  'from probos.config import SystemConfig, resolve_archive_db_path',
+  "owned = Path(os.environ['PROBOS_DATA_DIR']).resolve()",
+  'archive = resolve_archive_db_path(SystemConfig().archive).resolve()',
+  'if not archive.is_relative_to(owned):',
+  "    sys.exit(f'BF-1089: the calculator fixture refuses an archive outside its own folder: {archive}')",
+  "print(f'bf1089-archive={archive.relative_to(owned).as_posix()}', file=sys.stderr, flush=True)",
+];
+```
+
+**Block 8**
+SEARCH:
+```ts
+function reportedArchive(stderr: string, temporary: string): string {
+  const reported = /^bf1089-archive=(.+)$/m.exec(stderr)?.[1]?.trim() ?? '';
+  const segments = reported.split(/[\\/]/);
+  const owner = segments.indexOf(basename(temporary));
+  if (owner < 0 || segments[owner + 1] !== 'home' || segments[segments.length - 1] !== 'archive.db') {
+    throw new Error(`BF-1089: the child reported no archive inside its own home: ${reported || '(none)'}`);
+  }
+  return reported;
+}
+```
+REPLACE:
+```ts
+// BF-1089: the marker carries the archive path relative to the fixture folder; it must lie under that folder's home.
+function reportedArchive(stderr: string): string {
+  const reported = /^bf1089-archive=(.+)$/m.exec(stderr)?.[1]?.trim() ?? '';
+  const segments = reported.split(/[\\/]/);
+  const inHome = segments[0] === 'home'
+    && segments[segments.length - 1] === 'archive.db'
+    && !segments.includes('..');
+  if (!inHome) {
+    throw new Error(`BF-1089: the child reported no archive inside its own home: ${reported || '(none)'}`);
+  }
+  return reported;
+}
+```
+
+**Block 9**
+SEARCH:
+```ts
+    expect(output.stdout).not.toContain('issue1378-native-stdout-check');
+    reportedArchive(output.stderr, temporary);
+```
+REPLACE:
+```ts
+    expect(output.stdout).not.toContain('issue1378-native-stdout-check');
+    reportedArchive(output.stderr);
+```
+
+**Block 10**
+SEARCH:
+```ts
+  it('A2 accepts an archive inside the fixture home and creates nothing', async () => {
+    const temporary = await mkdtemp(join(tmpdir(), 'probos-calculator-test-'));
+    try {
+      await mkdir(join(temporary, 'home'));
+      const env = calculatorChildEnvironment(calculatorRoot, temporary);
+      // A2: the child's home variables point inside the fixture folder.
+      expect(env.USERPROFILE).toBe(join(temporary, 'home'));
+      const guard = await runArchiveGuard(env);
+      expect(guard.code, guard.stderr).toBe(0);
+      expect(reportedArchive(guard.stderr, temporary)).toMatch(/archive\.db$/);
+      expect(await readdir(join(temporary, 'home'))).toEqual([]);
+    } finally {
+      await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }, 30_000);
+
+  it('A3 refuses a home outside the fixture folder before anything is created', async () => {
+    const temporary = await mkdtemp(join(tmpdir(), 'probos-calculator-test-'));
+    const decoy = await mkdtemp(join(tmpdir(), 'probos-calculator-decoy-'));
+    try {
+      const env = {
+        ...calculatorChildEnvironment(calculatorRoot, temporary),
+        HOME: decoy, USERPROFILE: decoy, XDG_DATA_HOME: join(decoy, '.local', 'share'),
+      };
+      // A3: the home the child inherits lies outside the fixture folder, and the child resolves its archive there.
+      expect(decoy.startsWith(temporary)).toBe(false);
+      const guard = await runArchiveGuard(env);
+      expect(guard.stderr).toContain(basename(decoy));
+      expect(guard.code, guard.stderr).toBe(1);
+      expect(guard.stderr).toContain('BF-1089: the calculator fixture refuses an archive outside its own folder');
+      expect(guard.stderr).not.toContain('bf1089-archive=');
+      expect(await readdir(decoy)).toEqual([]);
+    } finally {
+      await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      await rm(decoy, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }, 30_000);
+});
+```
+REPLACE:
+```ts
+  it('A2 accepts an archive inside the fixture home and leaves that home empty', async () => {
+    const temporary = await mkdtemp(join(tmpdir(), 'probos-calculator-test-'));
+    try {
+      await mkdir(join(temporary, 'home'));
+      const env = calculatorChildEnvironment(calculatorRoot, temporary);
+      // A2: the child's home variables point inside the fixture folder.
+      expect(env.USERPROFILE).toBe(join(temporary, 'home'));
+      const guard = await runArchiveGuard(env);
+      expect(guard.code, guard.stderr).toBe(0);
+      expect(reportedArchive(guard.stderr)).toMatch(/^home\/.+\/archive\.db$/);
+      expect(await readdir(join(temporary, 'home'))).toEqual([]);
+    } finally {
+      await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }, 30_000);
+
+  it('A3 refuses a home outside the fixture folder and leaves that home empty', async () => {
+    const temporary = await mkdtemp(join(tmpdir(), 'probos-calculator-test-'));
+    try {
+      const decoy = await mkdtemp(join(tmpdir(), 'probos-calculator-decoy-'));
+      try {
+        const env = {
+          ...calculatorChildEnvironment(calculatorRoot, temporary),
+          HOME: decoy, USERPROFILE: decoy, XDG_DATA_HOME: join(decoy, '.local', 'share'),
+        };
+        // A3: the home the child inherits lies outside the fixture folder, and the child resolves its archive there.
+        expect(decoy.startsWith(temporary)).toBe(false);
+        const guard = await runArchiveGuard(env);
+        expect(guard.stderr).toContain(basename(decoy));
+        expect(guard.code, guard.stderr).toBe(1);
+        expect(guard.stderr).toContain('BF-1089: the calculator fixture refuses an archive outside its own folder');
+        expect(guard.stderr).not.toContain('bf1089-archive=');
+        expect(await readdir(decoy)).toEqual([]);
+      } finally {
+        await rm(decoy, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      }
+    } finally {
+      await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }, 30_000);
+
+  it.each([
+    ['Windows', 'bf1089-archive=home/AppData/Local/ProbOS/archive/archive.db\r\n',
+      'home/AppData/Local/ProbOS/archive/archive.db'],
+    ['Linux', 'issue1378-native-stdout-check\nbf1089-archive=home/.local/share/ProbOS/archive/archive.db\n',
+      'home/.local/share/ProbOS/archive/archive.db'],
+    ['macOS', 'bf1089-archive=home/Library/Application Support/ProbOS/archive/archive.db\n',
+      'home/Library/Application Support/ProbOS/archive/archive.db'],
+  ])('A4 reads the %s marker as a path inside the fixture home', (_platform, stderr, expected) => {
+    // A4: the stderr text carries the marker line, relative to the fixture folder.
+    expect(stderr).toContain(`bf1089-archive=${expected}`);
+    expect(reportedArchive(stderr)).toBe(expected);
+  });
+
+  it.each([
+    ['no marker', 'issue1378-native-stdout-check\n'],
+    ['an empty marker', 'bf1089-archive=   \n'],
+    ['an absolute POSIX path', 'bf1089-archive=/tmp/probos-calculator-test-a5/home/.local/share/ProbOS/archive/archive.db\n'],
+    ['an absolute Windows path', 'bf1089-archive=C:\\Users\\operator\\AppData\\Local\\ProbOS\\archive\\archive.db\r\n'],
+    ['a path outside the home', 'bf1089-archive=data/ProbOS/archive/archive.db\n'],
+    ['a parent step', 'bf1089-archive=home/../../operator/AppData/Local/ProbOS/archive/archive.db\n'],
+    ['a parent step in Windows form', 'bf1089-archive=home\\..\\..\\operator\\archive.db\n'],
+    ['another file name', 'bf1089-archive=home/AppData/Local/ProbOS/archive/archive.db-journal\n'],
+  ])('A5 refuses %s', (_case, stderr) => {
+    // A5: a well-formed marker is accepted, so the refusal below comes from this text.
+    expect(reportedArchive('bf1089-archive=home/AppData/Local/ProbOS/archive/archive.db\n'))
+      .toBe('home/AppData/Local/ProbOS/archive/archive.db');
+    expect(() => reportedArchive(stderr)).toThrow('BF-1089: the child reported no archive inside its own home');
+  });
+});
+```
+
+Notes for the Builder:
+- `basename` stays used (A3).
+- The `it.each` tuples infer per position: vitest's `each<T extends any[] | [any]>` is at `@vitest/runner` `tasks.d-*.d.ts:696`.
+- If `tsc` rejects them, add `as const` to each table and record it as a departure.
+
 ## 4. Tests (counts stated here and in §6 only)
 
-On the base, the file holds 14 cases; on the candidate it holds 17. The 17 are the base's 14 plus A1, A2 and A3. The count is read from the run's `Tests … (N)` line.
+On the base, the file holds 14 cases; on the candidate it holds 28: the base's 14, A1, A2, A3, A4's 3 rows and A5's 8 rows. The count is read from the run's `Tests … (N)` line. Expected: B0 8 failed and 20 passed; R1 28 passed; each §6 row red by its named case.
 
 | Case | Premise proved first | Assertion | Red in B0 (§7), and why |
 |---|---|---|---|
 | A1 | The inherited environment holds a mixed-case `UserProfile` | Each home name points into `<temporary>/home`; one spelling of each survives; `PROBOS_DATA_DIR` and an unrelated key are kept | red: the redirect lines are gone, so `HOME` stays `operator-home` |
-| A2 | `USERPROFILE` points at `<temporary>/home` | The guard exits 0 with a marker inside the fixture home, and the home stays empty | red: the marker names OUTER |
-| A3 | The decoy is outside the folder, and the child's stderr names the decoy (so the resolver read these variables) | Exit 1, the BF-1089 message, no marker, the decoy empty | red: the neutered guard exits 0 |
-| L1, the setup assertion in `loadCalculatorPairs` | — | `reportedArchive(output.stderr, temporary)` | red: the marker names OUTER, so the setup throws and the 5 Issue 1378 cases fail in `beforeEach` |
+| A2 | `USERPROFILE` points at `<temporary>/home` | The guard exits 0 with a marker `home/<...>/archive.db` in POSIX form, and the home stays empty | red at its premise: `USERPROFILE` is no longer set, so the case fails before the child starts |
+| A3 | The decoy is outside the folder, and the child's stderr names the decoy (so the resolver read these variables) | Exit 1, the BF-1089 message, no marker, the decoy empty | red at its premise: with M1 and M2 applied the child prints nothing, so its stderr does not name the decoy |
+| L1, the setup assertion in `loadCalculatorPairs` | — | `reportedArchive(output.stderr)` | red: the child opens OUTER's archive and prints no marker, so the setup throws and the 5 Issue 1378 cases fail in `beforeEach` |
+| A4 (rows: Windows with CRLF, Linux after another line, macOS with a space) | The text carries the marker line | `reportedArchive` returns the relative path | green in B0 and R1 |
+| A5 (rows: no marker, an empty marker, absolute POSIX, absolute Windows, outside the home, a parent step, a parent step in Windows form, another file name) | A well-formed marker is accepted in the same case | The row's text throws the BF-1089 message | green in B0 and R1 |
 | Green guards | — | the 2 BF-812 cases and the 7 diagnostics cases, unchanged | green in B0 and in R1 |
 
 The base itself never runs with these cases. B0 is the base's child behaviour, so it serves as the red-first run (§7).
@@ -288,7 +491,7 @@ The base itself never runs with these cases. B0 is the base's child behaviour, s
 | `playwright.ad1192.config.ts:98` | `ui/e2e/fixtures/ad1192_backend.py` | no `ProbOSRuntime` |
 | `playwright.ad1174/ad1192/consulted-evidence.config.ts` (`execFileSync`) | `process.execPath -e` (a Node port picker) | not Python |
 
-Across `tests/fixtures`, `ArchiveStore` appears in `archive_isolation.py` and nowhere else.
+`rg -l "ArchiveStore" tests/fixtures` prints `tests/fixtures/archive_isolation.py` alone.
 
 ## 6. Mutation table
 
@@ -302,13 +505,16 @@ Across `tests/fixtures`, `ArchiveStore` appears in `archive_isolation.py` and no
 
 **Run:** §7's command.
 
-| Row | `old` | `new` | Killed by |
+| Row | `old` (once in the repaired file) | `new` | Killed by (where) |
 |---|---|---|---|
-| M1 | `  'if not archive.is_relative_to(owned):',` | `  'if False:',` | A3 |
-| M2 | `  "print(f'bf1089-archive={archive}', file=sys.stderr, flush=True)",` | (empty) | A2 |
-| M3 | `  "owned = Path(os.environ['PROBOS_DATA_DIR']).resolve()",` | `  'owned = Path.home().resolve()',` | A3 |
+| M1 | `  'if not archive.is_relative_to(owned):',` | `  'if False:',` | A3, at the BF-1089 message assertion. `relative_to` raises, so the child exits 1 with a traceback that names the decoy but has no message. |
+| M2 | `  "print(f'bf1089-archive={archive.relative_to(owned).as_posix()}', file=sys.stderr, flush=True)",` | (line deleted) | A2, at `reportedArchive` (no marker) |
+| M3 | `  "owned = Path(os.environ['PROBOS_DATA_DIR']).resolve()",` | `  'owned = Path.home().resolve()',` | A3, at its premise: the child accepts the decoy home and prints a marker relative to it, so stderr does not name the decoy. A2 is red too. |
+| M4 | `  const inHome = segments[0] === 'home'` | `  const inHome = true` | A5, rows "an absolute POSIX path", "an absolute Windows path" and "a path outside the home" |
+| M5 | `    && segments[segments.length - 1] === 'archive.db'` | `    && true` | A5, row "another file name" |
+| M6 | `    && !segments.includes('..');` | `    && true;` | A5, rows "a parent step" and "a parent step in Windows form" |
 
-Totals: 3 rows. B0 (§7) is the red-first run, not a row.
+Totals: 6 rows. B0 (§7) is the red-first run, not a row.
 
 ## 7. Runs and the live archive (the orchestrator; a window with no gate running)
 
@@ -321,34 +527,37 @@ npx vitest run src/__tests__/IntentSurface.bf812.test.tsx --maxWorkers=1
 - `HOME=OUTER`
 - `USERPROFILE=OUTER`
 - `XDG_DATA_HOME=OUTER\.local\share`
-- `PROBOS_TEST_PYTHON=d:/ProbOS/.venv/Scripts/python.exe`, so the resolver never runs `git` under the redirected home.
+- `PROBOS_TEST_PYTHON=d:/ProbOS/.venv/Scripts/python.exe`, so the calculator setup and A2/A3's `resolveCalculatorPython(calculatorRoot)` take the override and run no `git`. The diagnostics cases call the resolver with an empty override map (`:471` and `:520` at `12e58217b` reach its Git fallback) and run `git` directly (`:499-512`) by design; those calls run under OUTER.
 
 **Pre-check, once per OUTER, in the same environment, with `PYTHONPATH=<tree>\src`.** It must print a path under OUTER; otherwise stop.
 ```
 d:/ProbOS/.venv/Scripts/python.exe -c "from probos.config import SystemConfig, resolve_archive_db_path; print(resolve_archive_db_path(SystemConfig().archive))"
 ```
 
+**The live archive (LIVE), once, before any redirect.** In the orchestrator's original environment, with `PYTHONPATH=<tree>\src`, run the pre-check command; the path it prints is LIVE. Record whether LIVE equals `$env:LOCALAPPDATA\ProbOS\archive\archive.db`. LIVE is the file audited.
+
 **Before and after each run, in the orchestrator's own shell:**
-- `(Get-Item "$env:LOCALAPPDATA\ProbOS\archive\archive.db") | Select LastWriteTimeUtc, Length`
+- `(Get-Item LIVE) | Select LastWriteTimeUtc, Length`
 - `Test-Path OUTER\AppData\Local\ProbOS\archive\archive.db`
 
 | Run | Tree | Expected vitest result | Expected OUTER archive |
 |---|---|---|---|
-| B0 | Candidate with three edits: delete `    HOME: home,`, `    USERPROFILE: home,` and `    XDG_DATA_HOME: join(home, '.local', 'share'),` (each prints 1 with `grep -c -F`), and apply M1 | 8 failed (A1, A2, A3 and the 5 Issue 1378 cases, each for its §4 reason), 9 passed | **exists**: the defect, shown on a decoy |
-| R1 | Candidate | 17 passed | absent |
-| M1-M3 | §6 | red by the named case | absent |
+| B0 | Candidate with these scratch edits: delete `    HOME: home,`, `    USERPROFILE: home,` and `    XDG_DATA_HOME: join(home, '.local', 'share'),` (each prints 1 with `grep -c -F`), and apply §6's M1 and M2 (with M1 alone, the marker's `relative_to` raises before the runtime starts, so OUTER's archive would never be opened) | §4's B0 result, each case for its §4 reason | **exists**: the defect, shown on a decoy |
+| R1 | Candidate | §4's R1 result | absent |
+| M1-M6 | §6 | red by the named case | absent |
 
 - **Live file.** It stays unchanged across every run. Other trees' unfixed copies can still change it, so report any change together with the runs active at that time.
 - **Scratch edits.** B0 and the rows are scratch edits; restore the file by its sha256 afterwards.
 - **Whole UI suite.** Run it once on the frozen candidate, also under an outer redirect.
 
-## 8. Milestones (each Builder delegation about 150 tool calls or fewer; none starts Python)
+## 8. Milestones (each Builder delegation about 150 tool calls or fewer; §0's Python rule applies)
 
 | M | Who | Files | Commands | Commit body records |
 |---|---|---|---|---|
 | M1 | Builder | the test file | §3 blocks 1-6; `npx tsc -b` from `ui/`; `grep -c -F` prints 1 for each §6 `old` and each of B0's three lines | the file's sha256; `Refs #2192` |
-| M2 | Orchestrator | none | §7: B0, R1, M1-M3 | the campaign of record |
-| M3 | Builder | Build notes, `PROGRESS.md`, `DECISIONS.md`, ledger pair | §11 | the tracking |
+| M1b | Builder | the test file | §3a blocks 7-10; `npx tsc -b` from `ui/`; `grep -c -F` prints 1 for each §6 `old` and each of B0's three lines | the file's sha256; `Refs #2192` |
+| M2 | Orchestrator | none | §7: B0, R1, M1-M6 | the campaign of record |
+| M3 | Orchestrator | Build notes, `PROGRESS.md`, `DECISIONS.md`, ledger pair | §12 (its script pastes the texts; it runs the ledger commands) | the tracking |
 
 - The Builder never runs this file's vitest cases, because they start Python.
 - No `git stash`. Stage by path, never `git add -A`.
@@ -368,6 +577,10 @@ d:/ProbOS/.venv/Scripts/python.exe -c "from probos.config import SystemConfig, r
 - A shared helper for vitest children that boot the runtime: extract it when a second such site appears.
 - The credential store's `gh auth token` read in the child (`credential_store.py:121`): a read with no keyring write, unchanged by this slice.
 
+**Considered, rejected:**
+- `PYTHONDONTWRITEBYTECODE=1` in the child: it widens this slice toward a process sandboxing it does not need; the write it prevents lands in the checkout's own `__pycache__` (`.gitignore:8`), not in operator data.
+- Comparing the absolute marker with `realpathSync.native(temporary)` on the vitest side: alias and case handling differ by platform; the relative marker (§2, item 2) removes the question.
+
 ## 11. Review brief (paste to the Diff Reviewer)
 
 > **Change.** BF-1089 (#2192), UI test only. The HXI calculator fixture's Python child gets a home inside its own temporary folder. Its first lines check, with the production resolver, that the Ship's Archive lies inside that folder, and exit non-zero otherwise. Contract: `prompts/bf-1089-vitest-calculator-archive-isolation.md`, section 2.
@@ -376,15 +589,16 @@ d:/ProbOS/.venv/Scripts/python.exe -c "from probos.config import SystemConfig, r
 > 1. The child cannot inherit the operator's home under any spelling of `HOME`, `USERPROFILE` or `XDG_DATA_HOME` (A1).
 > 2. The guard runs before `run_path`, so before anything from `tests/` and before `runtime.start()`. It resolves with `SystemConfig().archive`, the config `_calculator_bridge` builds (`test_hxi_chat_integration.py:237-239`), and compares against `PROBOS_DATA_DIR`, never against a value derived from the redirected names (A3).
 > 3. A refusal or a missing marker reaches the Issue 1378 cases as a failure naming BF-1089, never as a skip or a pass (`:331-333`).
-> 4. Everything the child creates stays inside the fixture folder, and the existing removal check (`:199-201`) still covers it.
-> 5. TEMP, TMP and TMPDIR are inherited, so the bridge's folder check (`test_hxi_chat_integration.py:337-343`) holds.
-> 6. The A2 and A3 children are killed before their case's timeout and leave no folder behind.
+> 4. The home and the archive path the fixture's child uses lie inside the fixture folder, and the existing removal check (`existsSync(temporary)` after `cleanupCalculatorDirectory`) still covers them. The redirect is not a sandbox (section 2, item 1, Scope).
+> 5. TEMP, TMP and TMPDIR are inherited, with the premise and the Windows fallback stated in section 2, item 1.
+> 6. The A2 and A3 children are killed before their case's timeout. A3 allocates its decoy inside the `try` that removes the fixture folder and removes the decoy in its own `finally`, so each allocated folder's removal is attempted even when the other's fails.
+> 7. The marker is the archive path relative to the fixture folder (section 2, item 2); `reportedArchive` accepts each A4 row and refuses each A5 row, and each §6 row M4-M6 is killed by its named A5 rows.
 >
 > **Consumers.** The `ui-tests` CI job on Linux (`ci.yml:230-274`); `_calculator_bridge`; the orchestrator's capped runner.
 >
 > **Live probes.** None.
 
-## 12. Tracking (M3, in this order)
+## 12. Tracking (M3, the orchestrator, in this order)
 
 **Verify-first:** `grep -c -F "### BF-1089 -- " DECISIONS.md` prints 0. Note the top entry of `PROGRESS.md` and the first `### ` heading under `## Era V` on the build day.
 
@@ -398,10 +612,10 @@ d:/ProbOS/.venv/Scripts/python.exe -c "from probos.config import SystemConfig, r
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry. ASCII:
 
    ### BF-1089 -- the HXI calculator fixture's Python child gets its own home and refuses any archive outside its folder (<date>, #2192)
-   - **The rule.** A vitest fixture that boots a ProbOS runtime in a Python child gives the child a home inside its own temporary folder (HOME, USERPROFILE and XDG_DATA_HOME, with inherited spellings dropped). Before anything from tests/ loads, the child checks that the production resolver puts the Ship's Archive inside that folder; otherwise it exits non-zero and the fixture fails with the BF-1089 message.
+   - **The rule.** A vitest fixture that boots a ProbOS runtime in a Python child gives the child a home inside its own temporary folder (HOME, USERPROFILE and XDG_DATA_HOME, with inherited spellings dropped). Before anything from tests/ loads, the child checks that the production resolver puts the Ship's Archive inside that folder; otherwise it exits non-zero and the fixture fails with the BF-1089 message. When it is inside, the child reports the path relative to the folder, and the fixture requires that path to lie under home.
    - **Why.** BF-919's guard (#1632) lives in tests/conftest.py, which a runpy child never loads, so the fixture opened the operator's archive on every run.
-   - **Not covered.** APPDATA and LOCALAPPDATA are not redirected; the credential store's read of the GitHub token is unchanged; the other vitest and Playwright Python children boot no runtime at this base (census in the contract, section 5).
-   - **Rejected.** Patching resolve_archive_db_path or ArchiveStore inside the child (it covers the archive alone, not other home readers); setting archive.db_path (the config is built inside tests/ and reads no environment).
+   - **Not covered.** The redirect is not a sandbox: APPDATA, LOCALAPPDATA and the temporary-folder variables are not redirected, a bytecode-cache miss can write the checkout's own __pycache__, and the credential store's read of the GitHub token is unchanged; the other vitest and Playwright Python children boot no runtime at this base (census in the contract, section 5).
+   - **Rejected.** Patching resolve_archive_db_path or ArchiveStore inside the child (it covers the archive alone, not other home readers); setting archive.db_path (the bridge builds its config inside tests/, and ArchiveConfig takes db_path from a plain default, not from the environment); comparing an absolute marker path with the fixture folder on the vitest side (path aliases differ by platform; the child reports the path relative to its folder instead).
 4. **`docs/development/roadmap.md`:** no row.
 5. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
 6. **One documents commit:** stage by path.
@@ -447,7 +661,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 
 **Blind spots, each settled:**
 - Windows environment names are case-insensitive: inherited spellings are dropped (A1).
-- Short (8.3) or case-different temp paths: the marker is compared by path segments, not by prefix.
+- Short (8.3), junction or case-different temp paths: the child compares resolved paths and reports the archive relative to its folder, so the vitest side compares no absolute path (§2, item 3).
 - Git for Windows reads `HOME` (`tests/test_bf892_spawn_env.py:240`): both ProbOS Git stores set their identity per repository (`records_store.py:741`, `knowledge/store.py:1067`).
 - The home sits inside the data folder: R1 is the measured check.
 - Unfixed copies in other trees keep touching the live file until they rebase: §7 treats the live-file check as evidence only in a quiet window.
@@ -477,15 +691,25 @@ d:/ProbOS/.venv/pyvenv.cfg: version_info = 3.12.13, home = <absolute uv path>
 .github/workflows/ci.yml:230-274 ui-tests on ubuntu-latest
 ui/tsconfig.json: target/lib ES2020, include ["src"];  ui/package.json:46 vitest 4.1.12
 ui/node_modules/@types/node/child_process.d.ts:963 ExecFileException code?: string | number | null
+Round 1 (2026-12-19, candidate 12e58217b):
+ui/src/__tests__/IntentSurface.bf812.test.tsx 124-135 archiveGuardScript; 157-165 reportedArchive; 230 setup call;
+  565-602 A2, A3; 471, 520 resolveCalculatorPython(..., {}) reach the Git fallback (75); 499-512 runGit
+cpython-3.12 Lib/pathlib.py:663 relative_to(..., walk_up=False); :682 ValueError "is not in the subpath of"
+cpython-3.12 Lib/tempfile.py:156 _candidate_tempdir_list; :169 expanduser(r'~\AppData\Local\Temp')
+tests/test_hxi_chat_integration.py:337-343 raises ValueError unless the data dir's parent is gettempdir()
+.gitignore:8 __pycache__/
+ui/node_modules/@vitest/runner/dist/tasks.d-*.d.ts:696 each<T extends any[] | [any]> (tuple inference)
 ```
 
 ### Absence Verified (2026-12-19)
 
 ```
-CLAIM: SystemConfig takes no values from the environment
-RUN:   rg -n "class SystemConfig|BaseSettings|env_prefix|env_nested_delimiter" src/probos/config.py
-FOUND: config.py:3928 class SystemConfig(BaseModel)
-HOLDS: yes
+CLAIM: ArchiveConfig takes no value from the environment (SystemConfig as a whole does: the reads below)
+RUN:   rg -n "os\.environ|os\.getenv|BaseSettings|env_prefix" src/probos/config.py src/probos/config_models
+FOUND: config.py:343 PROBOS_LLM_URL; config.py:2660 XDG_DATA_HOME (inside resolve_archive_db_path, a redirected name);
+       config.py:3701 PROBOS_NATS_ENABLED (set by the fixture); config_models: (nothing)
+       config_models/knowledge.py:386-390 class ArchiveConfig(BaseModel): enabled = True, db_path = ""
+HOLDS: yes, for ArchiveConfig
 
 CLAIM: no other ui/ child-process site boots ProbOSRuntime.start()
 RUN:   section 5's two commands
