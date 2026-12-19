@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="506" viewBox="0 0 1080 506" role="img"><title>How far does the evidence reach?</title>
+<rect x="1" y="1" width="1078" height="504" rx="20" fill="#061324" stroke="#17314a" stroke-width="1.5"/>
+<text x="36" y="47" font-family="Consolas,monospace" font-size="19" font-weight="500" fill="#ffcb82" text-anchor="start">NOÖPLEX   /   02</text>
+<text x="1042" y="48" font-family="Arial,Helvetica,sans-serif" font-size="26" font-weight="600" fill="#f2f5fa" text-anchor="end">How far does the evidence reach?</text>
+<path d="M36 74H1044" stroke="#29445d" fill="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="36" y="95" width="1008" height="86" rx="12" fill="#0d2136" stroke="#29445d" stroke-width="1.5"/>
+<circle cx="78.0" cy="138.0" r="25" fill="#7de7ed" opacity="0.13"/>
+<text x="78" y="146" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="400" fill="#7de7ed" text-anchor="middle">A</text>
+<text x="122" y="131" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="600" fill="#f2f5fa" text-anchor="start">One mesh</text>
+<text x="122" y="160" font-family="Consolas,monospace" font-size="17" font-weight="500" fill="#7de7ed" text-anchor="start">ALPHA</text>
+<text x="425" y="146" font-family="Arial,Helvetica,sans-serif" font-size="22" font-weight="400" fill="#acc2d8" text-anchor="start">Agents keep episodes and write durable records.</text>
+<rect x="36" y="193" width="1008" height="86" rx="12" fill="#0d2136" stroke="#29445d" stroke-width="1.5"/>
+<circle cx="78.0" cy="236.0" r="25" fill="#7de7ed" opacity="0.13"/>
+<text x="78" y="244" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="400" fill="#7de7ed" text-anchor="middle">B</text>
+<text x="122" y="229" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="600" fill="#f2f5fa" text-anchor="start">Direct exchange</text>
+<text x="122" y="258" font-family="Consolas,monospace" font-size="17" font-weight="500" fill="#7de7ed" text-anchor="start">BOUNDED TEST</text>
+<text x="425" y="244" font-family="Arial,Helvetica,sans-serif" font-size="22" font-weight="400" fill="#acc2d8" text-anchor="start">Two isolated processes exchange signed messages.</text>
+<rect x="36" y="291" width="1008" height="86" rx="12" fill="#0d2136" stroke="#29445d" stroke-width="1.5"/>
+<circle cx="78.0" cy="334.0" r="25" fill="#ffcb82" opacity="0.13"/>
+<text x="78" y="342" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="400" fill="#ffcb82" text-anchor="middle">C</text>
+<text x="122" y="327" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="600" fill="#f2f5fa" text-anchor="start">Knowledge reuse</text>
+<text x="122" y="356" font-family="Consolas,monospace" font-size="17" font-weight="500" fill="#ffcb82" text-anchor="start">PROPOSED PILOT</text>
+<text x="425" y="342" font-family="Arial,Helvetica,sans-serif" font-size="22" font-weight="400" fill="#acc2d8" text-anchor="start">A peer uses a claim and handles a later correction.</text>
+<rect x="36" y="389" width="1008" height="86" rx="12" fill="#0d2136" stroke="#29445d" stroke-width="1.5"/>
+<circle cx="78.0" cy="432.0" r="25" fill="#ffcb82" opacity="0.13"/>
+<text x="78" y="440" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="400" fill="#ffcb82" text-anchor="middle">D</text>
+<text x="122" y="425" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="600" fill="#f2f5fa" text-anchor="start">Emergence</text>
+<text x="122" y="454" font-family="Consolas,monospace" font-size="17" font-weight="500" fill="#ffcb82" text-anchor="start">RESEARCH QUESTION</text>
+<text x="425" y="440" font-family="Arial,Helvetica,sans-serif" font-size="22" font-weight="400" fill="#acc2d8" text-anchor="start">Does a measurable gain survive matched controls?</text>
+</svg>
