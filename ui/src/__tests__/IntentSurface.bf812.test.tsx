@@ -122,7 +122,8 @@ function parseCalculatorBatch(stdout: string, context: string): { pairs: Calcula
 const calculatorRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
 // BF-1089: the child runs this before anything from tests/ loads. It resolves the archive path the way startup
-// does and exits non-zero unless that path lies inside the fixture's own folder (PROBOS_DATA_DIR).
+// does and exits non-zero unless that path lies inside the fixture's own folder (PROBOS_DATA_DIR). When it does,
+// the child reports the path relative to that folder, in POSIX form.
 const archiveGuardScript = [
   'import os, sys',
   'from pathlib import Path',
@@ -131,7 +132,7 @@ const archiveGuardScript = [
   'archive = resolve_archive_db_path(SystemConfig().archive).resolve()',
   'if not archive.is_relative_to(owned):',
   "    sys.exit(f'BF-1089: the calculator fixture refuses an archive outside its own folder: {archive}')",
-  "print(f'bf1089-archive={archive}', file=sys.stderr, flush=True)",
+  "print(f'bf1089-archive={archive.relative_to(owned).as_posix()}', file=sys.stderr, flush=True)",
 ];
 
 // BF-1089: the child's own home inside the fixture folder; every inherited spelling of an owned name is dropped.
@@ -154,11 +155,14 @@ function calculatorChildEnvironment(
   return { ...Object.fromEntries(inherited), ...owned };
 }
 
-function reportedArchive(stderr: string, temporary: string): string {
+// BF-1089: the marker carries the archive path relative to the fixture folder; it must lie under that folder's home.
+function reportedArchive(stderr: string): string {
   const reported = /^bf1089-archive=(.+)$/m.exec(stderr)?.[1]?.trim() ?? '';
   const segments = reported.split(/[\\/]/);
-  const owner = segments.indexOf(basename(temporary));
-  if (owner < 0 || segments[owner + 1] !== 'home' || segments[segments.length - 1] !== 'archive.db') {
+  const inHome = segments[0] === 'home'
+    && segments[segments.length - 1] === 'archive.db'
+    && !segments.includes('..');
+  if (!inHome) {
     throw new Error(`BF-1089: the child reported no archive inside its own home: ${reported || '(none)'}`);
   }
   return reported;
@@ -227,7 +231,7 @@ async function loadCalculatorPairs(): Promise<CalculatorPair[]> {
     });
     expect(output.stderr).toContain('issue1378-native-stdout-check');
     expect(output.stdout).not.toContain('issue1378-native-stdout-check');
-    reportedArchive(output.stderr, temporary);
+    reportedArchive(output.stderr);
     const batch = parseCalculatorBatch(output.stdout, output.context);
     expect(Object.keys(batch)).toEqual(['pairs']);
     expect(batch.pairs).toHaveLength(5);
@@ -562,7 +566,7 @@ describe('BF-1089 the calculator child never opens the operator archive', () => 
       .toEqual(['HOME', 'USERPROFILE', 'XDG_DATA_HOME']);
   });
 
-  it('A2 accepts an archive inside the fixture home and creates nothing', async () => {
+  it('A2 accepts an archive inside the fixture home and leaves that home empty', async () => {
     const temporary = await mkdtemp(join(tmpdir(), 'probos-calculator-test-'));
     try {
       await mkdir(join(temporary, 'home'));
@@ -571,32 +575,64 @@ describe('BF-1089 the calculator child never opens the operator archive', () => 
       expect(env.USERPROFILE).toBe(join(temporary, 'home'));
       const guard = await runArchiveGuard(env);
       expect(guard.code, guard.stderr).toBe(0);
-      expect(reportedArchive(guard.stderr, temporary)).toMatch(/archive\.db$/);
+      expect(reportedArchive(guard.stderr)).toMatch(/^home\/.+\/archive\.db$/);
       expect(await readdir(join(temporary, 'home'))).toEqual([]);
     } finally {
       await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   }, 30_000);
 
-  it('A3 refuses a home outside the fixture folder before anything is created', async () => {
+  it('A3 refuses a home outside the fixture folder and leaves that home empty', async () => {
     const temporary = await mkdtemp(join(tmpdir(), 'probos-calculator-test-'));
-    const decoy = await mkdtemp(join(tmpdir(), 'probos-calculator-decoy-'));
     try {
-      const env = {
-        ...calculatorChildEnvironment(calculatorRoot, temporary),
-        HOME: decoy, USERPROFILE: decoy, XDG_DATA_HOME: join(decoy, '.local', 'share'),
-      };
-      // A3: the home the child inherits lies outside the fixture folder, and the child resolves its archive there.
-      expect(decoy.startsWith(temporary)).toBe(false);
-      const guard = await runArchiveGuard(env);
-      expect(guard.stderr).toContain(basename(decoy));
-      expect(guard.code, guard.stderr).toBe(1);
-      expect(guard.stderr).toContain('BF-1089: the calculator fixture refuses an archive outside its own folder');
-      expect(guard.stderr).not.toContain('bf1089-archive=');
-      expect(await readdir(decoy)).toEqual([]);
+      const decoy = await mkdtemp(join(tmpdir(), 'probos-calculator-decoy-'));
+      try {
+        const env = {
+          ...calculatorChildEnvironment(calculatorRoot, temporary),
+          HOME: decoy, USERPROFILE: decoy, XDG_DATA_HOME: join(decoy, '.local', 'share'),
+        };
+        // A3: the home the child inherits lies outside the fixture folder, and the child resolves its archive there.
+        expect(decoy.startsWith(temporary)).toBe(false);
+        const guard = await runArchiveGuard(env);
+        expect(guard.stderr).toContain(basename(decoy));
+        expect(guard.code, guard.stderr).toBe(1);
+        expect(guard.stderr).toContain('BF-1089: the calculator fixture refuses an archive outside its own folder');
+        expect(guard.stderr).not.toContain('bf1089-archive=');
+        expect(await readdir(decoy)).toEqual([]);
+      } finally {
+        await rm(decoy, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      }
     } finally {
       await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-      await rm(decoy, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   }, 30_000);
+
+  it.each([
+    ['Windows', 'bf1089-archive=home/AppData/Local/ProbOS/archive/archive.db\r\n',
+      'home/AppData/Local/ProbOS/archive/archive.db'],
+    ['Linux', 'issue1378-native-stdout-check\nbf1089-archive=home/.local/share/ProbOS/archive/archive.db\n',
+      'home/.local/share/ProbOS/archive/archive.db'],
+    ['macOS', 'bf1089-archive=home/Library/Application Support/ProbOS/archive/archive.db\n',
+      'home/Library/Application Support/ProbOS/archive/archive.db'],
+  ])('A4 reads the %s marker as a path inside the fixture home', (_platform, stderr, expected) => {
+    // A4: the stderr text carries the marker line, relative to the fixture folder.
+    expect(stderr).toContain(`bf1089-archive=${expected}`);
+    expect(reportedArchive(stderr)).toBe(expected);
+  });
+
+  it.each([
+    ['no marker', 'issue1378-native-stdout-check\n'],
+    ['an empty marker', 'bf1089-archive=   \n'],
+    ['an absolute POSIX path', 'bf1089-archive=/tmp/probos-calculator-test-a5/home/.local/share/ProbOS/archive/archive.db\n'],
+    ['an absolute Windows path', 'bf1089-archive=C:\\Users\\operator\\AppData\\Local\\ProbOS\\archive\\archive.db\r\n'],
+    ['a path outside the home', 'bf1089-archive=data/ProbOS/archive/archive.db\n'],
+    ['a parent step', 'bf1089-archive=home/../../operator/AppData/Local/ProbOS/archive/archive.db\n'],
+    ['a parent step in Windows form', 'bf1089-archive=home\\..\\..\\operator\\archive.db\n'],
+    ['another file name', 'bf1089-archive=home/AppData/Local/ProbOS/archive/archive.db-journal\n'],
+  ])('A5 refuses %s', (_case, stderr) => {
+    // A5: a well-formed marker is accepted, so the refusal below comes from this text.
+    expect(reportedArchive('bf1089-archive=home/AppData/Local/ProbOS/archive/archive.db\n'))
+      .toBe('home/AppData/Local/ProbOS/archive/archive.db');
+    expect(() => reportedArchive(stderr)).toThrow('BF-1089: the child reported no archive inside its own home');
+  });
 });
