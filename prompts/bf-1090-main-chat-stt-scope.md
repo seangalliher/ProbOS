@@ -557,6 +557,8 @@ Written at M3 on 2026-12-19 from the tree at `b71f1f86a` (branch `fix/bf-1090-ma
 | `0cb593538297e9ca627da052d618c1be12b05f62` | M1b (Builder `bf1090-m1b`): the case ids `U1` and `U2` in the titles of the two edited cases (blocks T2 and T3 as amended) | `114c78c2b57ffa11b32702922f93fcfbdab6ed1d` | `a773589fb7c471050140a1345cc92c9317d392c6` |
 | `b71f1f86a384fbe4fc889245dde5a6b75f030f2f` | the merge of `origin/main` (f83a0eaf1), after the pull request #2198 of the batch of #1956 and #2192; clean: this branch had not yet touched `PROGRESS.md`, `DECISIONS.md` or the ledger pair, so none of them conflicted and this change's documents are written on top of main's entries | `06d223487fd79ed68d22c0e738dec3e945f34e99` | `7e2f56ac7f51e055a985c141b4d1fc93bbc657f9` |
 
+The table is as of the merge `b71f1f86a`. The commits after it: M3 `f19085b2e` (these notes, `PROGRESS.md`, `DECISIONS.md`, the ledger pair), `ea57b9fae` (the documents' repair of review round 2), M1c `357abc6a6` (the header of File B) and the commit that adds the review-round-2 section to these notes.
+
 This change's base is `origin/main` `f83a0eaf1905e4fdd02e941448c0c072e95e04fe`. `git diff --name-status f83a0eaf1 b71f1f86a -- ui`, at `b71f1f86a`:
 
 ```
@@ -573,7 +575,7 @@ M	ui/src/components/IntentSurface.tsx
 7	5	ui/src/components/IntentSurface.tsx
 ```
 
-The three files are the contract's blocks. The orchestrator's script `check_blocks_bf1090.py` (not in the repository) applied the blocks E1, T1 to T5, F1 and F2 (T2 and T3 as amended by review round 1, so that the two edited cases carry the ids U1 and U2) to the base's files and emitted the expected files, asserting that each SEARCH occurs once; the files of the tree of `0cb593538` have the same sha256 (working-tree line endings): `IntentSurface.tsx` `E55EB50AE599D421ED5D078EA98565F5503C423A92020E1263F361ED494C6AAE`, `IntentSurface.audioRender.test.tsx` `DE7616EE344ADDE6C221288BF449B8AFA8E5212CAC1B3FE8F90F009EDC9B2A05` and `conversationSttRecovery.bf1029s3.test.ts` `790682814977A57BB0983D12D34E34BFE23C83DD1F1FD84BA67202800668B0E3`. Before the two titles of M1b, File A's sha256 was `343C2C6E5292D68988E620EE922F28340202A15CAE5F10635ED4C750989ECFA1` (the tree of `4b57db73b`).
+The three files are the contract's blocks. The orchestrator's script `check_blocks_bf1090.py` (not in the repository) applied the blocks E1, T1 to T5, F1 and F2 (T2 and T3 as amended by review round 1, so that the two edited cases carry the ids U1 and U2) to the base's files and emitted the expected files, asserting that each SEARCH occurs once; the files of the tree of `0cb593538` have the same sha256 (working-tree line endings): `IntentSurface.tsx` `E55EB50AE599D421ED5D078EA98565F5503C423A92020E1263F361ED494C6AAE`, `IntentSurface.audioRender.test.tsx` `DE7616EE344ADDE6C221288BF449B8AFA8E5212CAC1B3FE8F90F009EDC9B2A05` and `conversationSttRecovery.bf1029s3.test.ts` `790682814977A57BB0983D12D34E34BFE23C83DD1F1FD84BA67202800668B0E3`. Before the two titles of M1b, File A's sha256 was `343C2C6E5292D68988E620EE922F28340202A15CAE5F10635ED4C750989ECFA1` (the tree of `4b57db73b`). After M1c (`357abc6a6`: the header of File B, review round 2 finding 3) File B's sha256 is `E9696F9FE1F3012AD45BB31387F25B767EC5D53CCB4A8986C13910F01891BDED`, equal to the file the script emits from the contract's blocks as amended in `ea57b9fae`; `IntentSurface.tsx` and File A keep the sha256 above.
 
 ### Red first (M1)
 
@@ -606,15 +608,29 @@ The first review (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the whole candidate 
 | 1 | P2 | The live check omitted the prerequisite that the browser's audio loop runs (it starts only when `perception.vad_engagement_enabled` is true) | Section 12's live check states it and asks for one spoken test before the toggle |
 | 2 | P3 | The titles of the two edited cases U1 and U2 lacked their case ids | Blocks T2 and T3 and File A carry `U1 ` and `U2 ` (M1b) |
 | 3 | P3 | The M1 commit message says that every listed failure follows its premise assertion, while the three runs of U1 fail at their first assertion | Corrected here, and that commit message is not rewritten: U1 fails the scoped-arm assertion, which has no premise before it; S1 to S3 fail after their setup premises |
-| 4 | P3 | The harness inventory ("doubles only at ...") was incomplete | Section 10's property 5 names what `setupCapture` substitutes; File B's header sentence is untouched (it is the point of a separate follow-up on #2034) |
+| 4 | P3 | The harness inventory ("doubles only at ...") was incomplete | Section 10's property 5 names what `setupCapture` substitutes; File B's header sentence, which had the same inventory, was left for a follow-up in this round and is corrected in round 2 (finding 3 below) |
 | 5 | P3 | The main chat's recovery after a speech-worker failure was described as needing a wake-word toggle | The places that said so now say "until its effect runs again (wake-word mode or offline speech-to-text toggled, or the view remounted)" |
 | 6 | P3 | "No outside analogue" had no evidence | Section 14 says that the change reuses ProbOS's existing capture-scope mechanism |
+
+### Review round 2 and its repair
+
+The second review (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the delta of the round-1 repair, the merge of `origin/main` and the documents at `f19085b2e`, a read-only review that ran no test) returned NOT READY with `Size findings: 0` and four findings; each was confirmed by reading and repaired (the documents in `ea57b9fae`, the header of File B in M1c `357abc6a6`, and the commit that wrote this section).
+
+| Finding | Priority | What it was | Resolution |
+|---|---|---|---|
+| 1 | P2 | The live check's spoken test before the toggle started the open mic's release timer, so steps 4 and 5 could test an open mic that had already been released | Steps 3 to 5 of section 12 say that the open mic releases after 30 s of quiet (`cognitive.conversation_silence_timeout_ms`, 30000 in `config/system.yaml:74`), that steps 4 and 5 are done within that time of the agent's last answer, and what to do when "Open mic off" appears |
+| 2 | P3 | The `PROGRESS.md` heading said "open mic" within its first 120 characters, which `scripts/gen_ad_ledger.py` reads as the status `allocated-open`; the ledger reported a disagreement with the DECISIONS entry | The heading (section 11 and `PROGRESS.md`) says "conversation capture"; the ledger pair was regenerated, its check exits 0 and the disagreement line is gone from `docs/development/open-ads-report.md` |
+| 3 | P3 | Finding 4 of round 1 was not completely repaired: File B's header and block F1 still said the file doubles only the worker, the PCM tap and speech output, and this section said that each finding was repaired | Block F1 and File B's header name the model-health source and the callbacks the file supplies (M1c; part (a) of F246 on #2034 is repaired with it); the round-1 table's row 4 is corrected |
+| 4 | P3 | `PROGRESS.md` said F249 was recorded in section 9, while section 11 said "F249 filed", and the M3 commit message called the entries the Architect's text, pasted | Section 11 and `PROGRESS.md` say that F249 is recorded now and filed on #2034 at the merge, as this lane files each follow-up; the departures below say which entry is pasted and which is expanded |
 
 ### Departures
 
 1. PROMPT's M1 step 1 expects HEAD to be `cf1ffd30b`; the tree's HEAD was the contract's own commit `0cd63916d` on top of it (the Builder's brief said so); no block depends on it.
+2. Section 11 item 2 said "F249 filed" in the `PROGRESS.md` entry and put "open mic" in its heading; M3 wrote "recorded in contract section 9" and the first version of the heading, and round 2 (findings 2 and 4) amended section 11 to the wording now in `PROGRESS.md`. The `DECISIONS.md` block is pasted from section 11 item 3 with the date; the `PROGRESS.md` entry is the orchestrator's expansion of section 11 item 2's outline. The M3 commit message, which is not rewritten, calls both pasted.
+3. Block F1 was extended in round 2 (finding 3) beyond F248's two recovery comments: File B's header also names the doubles it had omitted, so File B changed by one more comment line than the contract's first version said.
 
 ### Findings recorded
 
 1. The focused set of the contract's section 7 passes on the unedited tree and with the production block; the two files of the tests-first run fail exactly in the cases of the red-first table above (the Builder's runs).
 2. The whole UI suite and `npx tsc -b` had not been run on this candidate when these notes were written; they run once on the frozen candidate after the review of these documents, and the pull request carries the results.
+3. Part (a) of F246 on #2034 (the inventory of doubles in the header of slice 3's test) is repaired by M1c; F249 (cross-talk while both are on) is filed on #2034 at the merge.
