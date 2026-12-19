@@ -30,7 +30,7 @@
    - It has no imports because the `ProfileChatTab` tests that factory-mock the controller (Absence Verified, row 6) must still get the real default. So the default moves here from the controller, and `CONVERSATION_SPEECH_END_HANGOVER_MS` is removed.
 2. **Margins.** Every choice lies inside the tap's bounds (700 ms floor, 5000 ms cap; `voiceActivity.ts:112-121`). The cue's 700 ms delay is below every choice, so a cue shows for 300 to 2300 ms of a full pause before the turn ends.
 3. **The arm.** `ArmOptions.speechEndHangoverMs?: () => number`.
-   - The controller's tap handler exposes `speechEndHangoverMs` as a getter that calls it. The tap reads it on each frame of a pause (`voiceActivity.ts:227`), so a pick applies at the next frame without a re-arm.
+   - The controller's tap handler exposes `speechEndHangoverMs` as a getter that calls it. The tap reads it at each silent frame of a pause after the first, which only starts the silence clock (`voiceActivity.ts:225-227` in `cf1ffd30b`), so a pick applies at the next such frame without a re-arm.
    - If the getter is absent, throws or returns a non-finite value, the controller asks for `CONVERSATION_PAUSE_DEFAULT_MS`.
    - **A change mid-pause** is measured against the running pause at the next frame: if the pause has already run longer than the new value, the turn ends at that frame.
    - Press-to-talk has no arm, so it keeps 700 ms.
@@ -38,8 +38,8 @@
    - `true` at the frame that starts the silence clock;
    - `false` at the frame of speech that resumes before the hangover runs out;
    - nothing at the end of speech (`onSpeechEnd` says that) or at a loop stop (`onLoopStopped` says that).
-   - The tap's Tier-2 catch keeps a throwing observer from stopping the other subscribers or the speech boundaries.
-   - The controller forwards these as `ArmOptions.onPause?(pausing)`, and also sends `false` from its `onSpeechEnd` and `onLoopStopped`. So `false` can arrive when no pause is running.
+   - The tap's catch keeps a throwing observer from stopping the other subscribers or the speech boundaries, and reports it as §2.7 states.
+   - The controller forwards these as `ArmOptions.onPause?(pausing)`, and also sends `false` from its `onSpeechEnd` and `onLoopStopped`, while the arm owns the controller (§2.7). So `false` can arrive when no pause is running.
 5. **The cue.**
    - The view shows `Still listening...` (`data-testid="bf1025-still-listening"`, `role="status"`, styled like the existing cues) once `onPause(true)` has stood for `STILL_LISTENING_AFTER_MS` (700) with no `false` since.
    - It is not shown while `ttsActive` is true or `speakingAgentId` is set.
@@ -48,7 +48,11 @@
 6. **The control.**
    - In Conversation mode, the mic-mode menu shows a `role="group"` named `Pause before sending`. It holds one `menuitemradio` button per choice, labelled `1 s`, `1.5 s`, `2 s`, `2.5 s` and `3 s`, with `data-testid="profile-chat-pause-<ms>"`.
    - The checked value is re-read from storage each time the menu opens.
-   - A pick stores the choice and closes the menu. It is not in the arm effect's dependencies, so it never re-arms.
+   - A pick that is stored closes the menu (a refused one: §2.7). It is not in the arm effect's dependencies, so it never re-arms.
+7. **Failures (review round 1).**
+   - A pick the browser refuses to store (`setConversationPauseMs` returns `false`) keeps the menu open with the stored pick still checked, and the menu shows `Could not save the pause: this browser refused to store it.` (`role="alert"`, `data-testid="profile-chat-pause-save-failed"`) until it next closes or opens.
+   - Each new catch reports with a `console.warn` line tagged `[voice] BF-1025:`. A refused write is reported at each refusal (a click). Unreadable storage, a throwing pause getter and a throwing pause observer are each reported once per page, because they run at each silent frame or each pause.
+   - The controller forwards `onPause` while the arm owns the controller and drops it after. The tap tells a speech end and a loop stop from a copy of its subscribers (`voiceActivity.ts:569`, `:808` in `c88657eaa`), so a handler removed earlier in that copy is still called.
 
 **Rejected:**
 - A config field: the value belongs to one speaker and room.
@@ -56,6 +60,7 @@
 - Re-arming on a pick: a re-arm drops held speech.
 - A `<select>` inside the `role="menu"` popover: a menu holds menu items.
 - Keeping the default in the controller: §2.1.
+- Applying a refused pick in memory for the session: a second source of truth beside the storage that the arm's getter reads; the menu's notice tells the Captain instead.
 - A tap-level `false` at the end of speech, the reopen flush and the stop: the controller's two forwarders cover those without touching BF-1022's or BF-1032's code.
 
 ## 3. The change
@@ -516,11 +521,627 @@ const STILL_LISTENING_AFTER_MS = 700;
 >>>>>>> REPLACE
 ```
 
+## 3a. Round-1 repair blocks
+
+The Architect's repair of review round 1 (2026-12-19). Apply the blocks in order to the files at `c88657eaa`, the candidate that sections 3 and 4 produce: the test blocks first (milestone R1's first run), then the production blocks.
+
+**T1-R1** (the `voiceActivity.hangover.bf1025` test, F5: V3's title)
+```
+<<<<<<< SEARCH
+  it('V3 the tap reads a subscriber hangover on each frame of a pause', async () => {
+=======
+  it('V3 the tap reads a subscriber hangover at each silent frame of a pause after the first', async () => {
+>>>>>>> REPLACE
+```
+
+**T1-R2** (V4)
+```
+<<<<<<< SEARCH
+    asked = 1000;
+    await pump(SILENCE, 30); // the frame at 1530 ms, past the new 1000 ms
+    expect(asker.ends).toBe(1);
+  });
+});
+=======
+    asked = 1000;
+    await pump(SILENCE, 30); // the frame at 1530 ms, past the new 1000 ms
+    expect(asker.ends).toBe(1);
+  });
+
+  // V4: a subscriber whose onPauseChange throws at each of three pause events.
+  it('V4 an onPauseChange that throws is reported once, not at each pause', async () => {
+    const OBSERVER_FAILED = '[voice] BF-1025: a pause observer of the voice-activity tap failed; the speech boundaries go on.';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let thrown = 0;
+    const thrower = subscribeRecorder();
+    thrower.onPauseChange = () => { thrown += 1; throw new Error('a pause observer failed'); };
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 300);
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 300);
+    expect(thrown).toBe(3);
+    expect(warn.mock.calls.filter(([message]) => message === OBSERVER_FAILED)).toHaveLength(1);
+  });
+});
+>>>>>>> REPLACE
+```
+
+**T2-R1** (the `conversationController.hangover.bf1025` test, import)
+```
+<<<<<<< SEARCH
+  getConversationPauseMs,
+  setConversationPauseMs,
+} from '../conversationTuning';
+=======
+  getConversationPauseMs,
+  setConversationPauseMs,
+  _resetConversationTuningForTests,
+} from '../conversationTuning';
+>>>>>>> REPLACE
+```
+
+**T2-R2**
+```
+<<<<<<< SEARCH
+  _resetArbiter();
+  localStorage.clear();
+  level = SILENCE;
+=======
+  _resetArbiter();
+  localStorage.clear();
+  _resetConversationTuningForTests();
+  level = SILENCE;
+>>>>>>> REPLACE
+```
+
+**T2-R3** (K8, K9, K10)
+```
+<<<<<<< SEARCH
+      ends += 1;
+      expect(probe.ends, label).toBe(ends);
+    }
+  });
+});
+=======
+      ends += 1;
+      expect(probe.ends, label).toBe(ends);
+    }
+  });
+
+  // K8: a subscriber that subscribed before the arm disarms the controller when the loop stops, mid-pause.
+  it('K8 an arm that ends while a loop stop is told hears no pause end from that stop', async () => {
+    await expect(startVoiceActivity()).resolves.toBe(true);
+    let disarms = 0;
+    const disarmer: PcmTapHandler = {
+      onFrame: () => undefined,
+      onLoopStopped: () => { disarms += 1; disarmConversationMode(); },
+    };
+    subscribePcm(disarmer);
+    const heard: boolean[] = [];
+    armWithPause((pausing) => { heard.push(pausing); });
+    expect(_peekPcmSubscriberCount()).toBe(2);
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 300);
+    expect(heard).toEqual([true]);
+
+    stopVoiceActivity();
+    expect(disarms).toBe(1);
+    expect(getConversationState()).toBe('inactive');
+    expect(_peekPcmSubscriberCount()).toBe(1);
+    expect(heard).toEqual([true]);
+  });
+
+  // K9: a stored 2 s pause; storage that refuses writes, then storage that cannot be read, each tried three times.
+  it('K9 the pause store warns at each refused write and once for unreadable storage', () => {
+    const WRITE_REFUSED = '[voice] BF-1025: this browser refused to store the pause before sending; the stored pause stays in force.';
+    const READ_FAILED = '[voice] BF-1025: the stored pause before sending could not be read; conversation mode uses the default pause.';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const said = (text: string): number => warn.mock.calls.filter(([message]) => message === text).length;
+    expect(setConversationPauseMs(2000)).toBe(true);
+    expect(said(WRITE_REFUSED)).toBe(0);
+
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    for (let i = 0; i < 3; i += 1) expect(setConversationPauseMs(3000)).toBe(false);
+    expect(said(WRITE_REFUSED)).toBe(3);
+    expect(getConversationPauseMs()).toBe(2000);
+    expect(said(READ_FAILED)).toBe(0);
+
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    for (let i = 0; i < 3; i += 1) expect(getConversationPauseMs()).toBe(1500);
+    expect(said(READ_FAILED)).toBe(1);
+  });
+
+  // K10: an arm whose pause getter throws at each silent frame of a 1.5 s pause.
+  it('K10 a pause getter that throws is reported once, not at each frame', async () => {
+    const GETTER_FAILED = '[voice] BF-1025: the pause getter of a conversation arm failed; the arm keeps the default pause.';
+    await expect(startVoiceActivity()).resolves.toBe(true);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let reads = 0;
+    armConversationMode({
+      agentId: 'seam-agent',
+      submitTranscript: async () => undefined,
+      speechEndHangoverMs: () => { reads += 1; throw new Error('the pause store failed'); },
+    });
+    expect(getConversationState()).toBe('listening');
+    const probe = subscribeProbe();
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 1530); // frames at 0..1500 ms: the speech ends at 1500
+    expect(probe.ends).toBe(1);
+    expect(reads).toBeGreaterThan(1);
+    expect(warn.mock.calls.filter(([message]) => message === GETTER_FAILED)).toHaveLength(1);
+  });
+});
+>>>>>>> REPLACE
+```
+
+**T4-R1** (the `ProfileChatTab.pressStop.bf1025s2a` test, F2: the double respects the real hook's gate)
+```
+<<<<<<< SEARCH
+vi.mock('../../../audio/useMeetingVoice', () => ({
+  useMeetingVoice: () => ({
+    speakReplies: mocks.speakMeetingReplies,
+    speakingAgentId: meeting.speaking,
+  }),
+}));
+=======
+vi.mock('../../../audio/useMeetingVoice', () => ({
+  // Like the real hook, no crew member speaks outside an active meeting (useMeetingVoice.ts:121-124 settles such a batch at once).
+  useMeetingVoice: (opts: { meetingActive: boolean }) => ({
+    speakReplies: mocks.speakMeetingReplies,
+    speakingAgentId: opts.meetingActive ? meeting.speaking : null,
+  }),
+}));
+>>>>>>> REPLACE
+```
+
+**T4-R2**
+```
+<<<<<<< SEARCH
+const STILL_TEXT = 'Still listening...';
+=======
+const STILL_TEXT = 'Still listening...';
+const SAVE_FAILED_TEXT = 'Could not save the pause: this browser refused to store it.';
+>>>>>>> REPLACE
+```
+
+**T4-R3** (W5 keeps its agent half)
+```
+<<<<<<< SEARCH
+  // W5: a shown cue while the agent's speech plays, then a pause while a call's crew member speaks.
+  it('W5 the cue is not shown while the agent or a crew member speaks', async () => {
+    await mountDm(true, false);
+    pauseChanges(true);
+    await advance(700);
+    expect(stillCue()).not.toBeNull();
+    agentSpeaks(AGENT_ID);
+    expect(stillCue()).toBeNull();
+    act(() => { speech.stop(); });
+    expect(stillCue()).not.toBeNull();
+
+    meeting.speaking = PEER_ID;
+    pauseChanges(true);
+    await advance(700);
+    expect(stillCue()).toBeNull();
+    meeting.speaking = null;
+    pauseChanges(true);
+    await advance(700);
+    expect(stillCue()).not.toBeNull();
+  });
+=======
+  // W5: a shown cue in ordinary chat while the agent's speech plays, then after it stops.
+  it('W5 the cue is not shown while the agent speaks', async () => {
+    await mountDm(true, false);
+    pauseChanges(true);
+    await advance(700);
+    expect(stillCue()).not.toBeNull();
+    agentSpeaks(AGENT_ID);
+    expect(stillCue()).toBeNull();
+    act(() => { speech.stop(); });
+    expect(stillCue()).not.toBeNull();
+  });
+>>>>>>> REPLACE
+```
+
+**T4-R4** (W8, W9)
+```
+<<<<<<< SEARCH
+      expect(cue()?.textContent).toBe(CUE_TEXT);
+      expect(stillCue()).toBeNull();
+    },
+  );
+});
+=======
+      expect(cue()?.textContent).toBe(CUE_TEXT);
+      expect(stillCue()).toBeNull();
+    },
+  );
+
+  // W8: an armed open mic in ordinary chat; the browser refuses to store the pause; 3 s picked; the menu closed and opened again.
+  it('W8 a pick the browser refuses to store keeps the menu open, the stored pick checked, and says so', async () => {
+    await mountDm(true, false);
+    expect(getConversationState()).toBe('listening');
+    expect(openMicTap().speechEndHangoverMs).toBe(1500);
+    const storeItem = Storage.prototype.setItem;
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key: string, value: string) => {
+      if (key === PAUSE_KEY) throw new Error('quota');
+      storeItem.call(localStorage, key, value);
+    });
+    try {
+      toggleMicMenu();
+      fireEvent.click(screen.getByTestId('profile-chat-pause-3000'));
+      const menu = screen.getByTestId('profile-chat-mic-mode-menu');
+      expect(within(menu).getByRole('alert').textContent).toBe(SAVE_FAILED_TEXT);
+      expect(screen.getByTestId('profile-chat-pause-1500').getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByTestId('profile-chat-pause-3000').getAttribute('aria-checked')).toBe('false');
+      expect(localStorage.getItem(PAUSE_KEY)).toBeNull();
+      expect(openMicTap().speechEndHangoverMs).toBe(1500);
+      expect(legacyArms()).toBe(1);
+    } finally {
+      refuse.mockRestore();
+    }
+    toggleMicMenu();
+    expect(screen.queryByTestId('profile-chat-mic-mode-menu')).toBeNull();
+    toggleMicMenu();
+    expect(screen.getByTestId('profile-chat-mic-mode-menu')).not.toBeNull();
+    expect(screen.queryByTestId('profile-chat-pause-save-failed')).toBeNull();
+  });
+
+  // W9: a live group call of the lead and a peer in conversation mode; a typed message whose reply batch the meeting voice speaks as the peer, then the batch ends.
+  it('W9 in a group call the cue is not shown while a crew member speaks', async () => {
+    groupReplies = [{ agent_id: PEER_ID, callsign: 'Peer', text: 'Peer reply.' }];
+    mocks.speakMeetingReplies.mockImplementation((replies: GroupReply[], hooks: MeetingHooks) => {
+      meeting.speaking = PEER_ID;
+      hooks.onUtteranceStart(replies[0]);
+    });
+    seed(mkThread(GROUP, ['captain', AGENT_ID, PEER_ID], true), { tts: false, callAudio: true, conversation: true });
+    await renderProfileChat({ agentId: AGENT_ID, threadId: GROUP });
+    await act(async () => { await flush(); });
+    expect(screen.queryByTestId('meeting-view-stub')).not.toBeNull();
+    expect(getConversationState()).toBe('listening');
+
+    sendTyped('Crew report');
+    await act(async () => { await flush(); });
+    expect(mocks.speakMeetingReplies).toHaveBeenCalledTimes(1);
+    expect((mocks.speakMeetingReplies.mock.calls[0][0] as GroupReply[]).map((reply) => reply.agent_id)).toEqual([PEER_ID]);
+    expect(meeting.speaking).toBe(PEER_ID);
+    pauseChanges(true);
+    await advance(700);
+    expect(stillCue()).toBeNull();
+
+    meeting.speaking = null;
+    pauseChanges(true);
+    await advance(700);
+    expect(stillCue()?.textContent).toBe(STILL_TEXT);
+  });
+});
+>>>>>>> REPLACE
+```
+
+**TUN-R1** (`conversationTuning.ts:6-7`, F5 (i))
+```
+<<<<<<< SEARCH
+ * ship's configuration. The view passes ``getConversationPauseMs`` to the conversation controller's arms
+ * (``ArmOptions.speechEndHangoverMs``); press-to-talk never reads it.
+=======
+ * ship's configuration. The view passes ``getConversationPauseMs`` to the conversation controller's arms
+ * (``ArmOptions.speechEndHangoverMs``) and reads it to show the mic-mode menu's pick. Press-to-talk mode arms
+ * nothing, so its capture's end of speech stays at BF-316's 700 ms.
+>>>>>>> REPLACE
+```
+
+**TUN-R2** (`:22-30`, F5 (ii) and F6 for the read)
+```
+<<<<<<< SEARCH
+/** The stored pick when it is one of the choices written exactly as ``String(ms)``; otherwise the default. Read on
+ *  every call: the controller reads it on each frame of a pause, so a pick applies at the next frame. */
+export function getConversationPauseMs(): number {
+  let stored: string | null;
+  try {
+    stored = localStorage.getItem(CONVERSATION_PAUSE_STORAGE_KEY);
+  } catch {
+    return CONVERSATION_PAUSE_DEFAULT_MS; // Tier-2: storage that cannot be read, or none, keeps the default pause
+  }
+=======
+/** Set once the storage has refused a read, so the failure is reported once per page and not at each silent frame. */
+let _readFailureReported = false;
+
+/** The stored pick when it is one of the choices written exactly as ``String(ms)``; otherwise the default. Read from
+ *  storage on every call: through an arm's getter the tap calls it at each silent frame of a pause after the first,
+ *  so a pick applies at the next such frame. */
+export function getConversationPauseMs(): number {
+  let stored: string | null;
+  try {
+    stored = localStorage.getItem(CONVERSATION_PAUSE_STORAGE_KEY);
+  } catch (err) {
+    // Log-and-degrade, once per page: storage that cannot be read, or none, keeps the default pause.
+    if (!_readFailureReported) {
+      _readFailureReported = true;
+      console.warn('[voice] BF-1025: the stored pause before sending could not be read; conversation mode uses the default pause.', err);
+    }
+    return CONVERSATION_PAUSE_DEFAULT_MS;
+  }
+>>>>>>> REPLACE
+```
+
+**TUN-R3** (`:42-45`, F6 for the write, plus the test hook)
+```
+<<<<<<< SEARCH
+  } catch {
+    return false; // Tier-2: the pick is not kept, and the stored pause stays in force
+  }
+}
+=======
+  } catch (err) {
+    // Log-and-degrade at each refused write (a click, not a frame): the pick is not kept, the stored pause stays in
+    // force, and the mic-mode menu says so.
+    console.warn('[voice] BF-1025: this browser refused to store the pause before sending; the stored pause stays in force.', err);
+    return false;
+  }
+}
+
+/** Test hook: forget that a refused read was reported. */
+export function _resetConversationTuningForTests(): void {
+  _readFailureReported = false;
+}
+>>>>>>> REPLACE
+```
+
+**VA-R1** (`voiceActivity.ts:87-88`, F5 (ii))
+```
+<<<<<<< SEARCH
+   *  subscriber asks, never less than SILENCE_HANGOVER_MS and never more than 5 s. BF-1025 S2b-1: read
+   *  on each frame of a pause, so a getter's change applies at the next frame. */
+=======
+   *  subscriber asks, never less than SILENCE_HANGOVER_MS and never more than 5 s. BF-1025 S2b-1: read
+   *  at each silent frame of a pause after the first, which only starts the silence clock, so a getter's
+   *  change applies at the next such frame. */
+>>>>>>> REPLACE
+```
+
+**VA-R2** (`:129-139`, F6 for the observer)
+```
+<<<<<<< SEARCH
+/** BF-1025 S2b-1 (#1959): tells every subscriber that a pause in speech began or ended (``onPauseChange``). */
+function _tellPause(loop: LoopState, pausing: boolean, now: number): void {
+  for (const handler of _pcmSubscribers) {
+    if (_loopStale(loop)) return;
+    try {
+      handler.onPauseChange?.(pausing, now);
+    } catch {
+      // Tier-2: an observer of pauses cannot change the speech boundaries.
+    }
+  }
+}
+=======
+/** BF-1025 S2b-1 (#1959): set once a pause observer has thrown, so the failure is reported once per page. */
+let _pauseObserverFailureReported = false;
+
+/** BF-1025 S2b-1 (#1959): tells every subscriber that a pause in speech began or ended (``onPauseChange``). */
+function _tellPause(loop: LoopState, pausing: boolean, now: number): void {
+  for (const handler of _pcmSubscribers) {
+    if (_loopStale(loop)) return;
+    try {
+      handler.onPauseChange?.(pausing, now);
+    } catch (err) {
+      // Log-and-degrade, once per page: an observer of pauses cannot change the speech boundaries, and an
+      // observer that throws would throw at every pause.
+      if (!_pauseObserverFailureReported) {
+        _pauseObserverFailureReported = true;
+        console.warn('[voice] BF-1025: a pause observer of the voice-activity tap failed; the speech boundaries go on.', err);
+      }
+    }
+  }
+}
+>>>>>>> REPLACE
+```
+
+**VA-R3** (`:902-905`)
+```
+<<<<<<< SEARCH
+export function _resetPcmSubscribers(): void {
+  _pcmSubscribers.clear();
+  if (_state) _state.tapSpeaking = false;
+}
+=======
+export function _resetPcmSubscribers(): void {
+  _pcmSubscribers.clear();
+  if (_state) _state.tapSpeaking = false;
+  _pauseObserverFailureReported = false; // BF-1025 S2b-1: the once-per-page report, for test order
+}
+>>>>>>> REPLACE
+```
+
+**CC-R1** (`conversationController.ts:139-147`, F3 and F5 (ii))
+```
+<<<<<<< SEARCH
+  /** BF-1025 S2b-1 (#1959): the end-of-speech pause (ms) this arm asks the voice-activity tap for. The tap reads it
+   *  on each frame of a pause, so a change applies at the next frame without a re-arm, and bounds it (BF-316's
+   *  700 ms floor, the 5 s cap). CONVERSATION_PAUSE_DEFAULT_MS when omitted, when it throws, or when it returns
+   *  anything but a finite number. */
+  speechEndHangoverMs?: () => number;
+  /** BF-1025 S2b-1 (#1959): ``true`` when a pause in the Captain's speech begins; ``false`` when speech resumes, when
+   *  the speech ends and when the voice-activity loop stops, so ``false`` can come with no pause running. Heard while
+   *  this arm's tap subscription lasts; the tap's Tier-2 catch keeps an observer that throws from stopping it. */
+  onPause?: (pausing: boolean) => void;
+=======
+  /** BF-1025 S2b-1 (#1959): the end-of-speech pause (ms) this arm asks the voice-activity tap for. The tap reads it
+   *  at each silent frame of a pause after the first, which only starts the silence clock, so a change applies at
+   *  the next such frame without a re-arm; it bounds the value (BF-316's 700 ms floor, the 5 s cap).
+   *  CONVERSATION_PAUSE_DEFAULT_MS when omitted, when it throws (reported once per page), or when it returns
+   *  anything but a finite number. */
+  speechEndHangoverMs?: () => number;
+  /** BF-1025 S2b-1 (#1959): ``true`` when a pause in the Captain's speech begins; ``false`` when speech resumes, when
+   *  the speech ends and when the voice-activity loop stops, so ``false`` can come with no pause running. Heard
+   *  while this arm owns the controller: a speech end or loop stop the tap tells from its copy of the subscribers
+   *  after the arm ended is dropped. The tap reports an observer that throws and goes on. */
+  onPause?: (pausing: boolean) => void;
+>>>>>>> REPLACE
+```
+
+**CC-R2** (`:399-409`, F6 for the getter, and F3's helper)
+```
+<<<<<<< SEARCH
+/** BF-1025 S2b-1 (#1959): the pause this arm asks the tap for: its ``speechEndHangoverMs`` when that returns a
+ *  finite number, else CONVERSATION_PAUSE_DEFAULT_MS (conversationTuning.ts). */
+function _askedPauseMs(owner: ControllerOwner): number {
+  try {
+    const value = owner.opts.speechEndHangoverMs?.();
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  } catch {
+    // Tier-2: a pause getter that throws keeps the default pause.
+  }
+  return CONVERSATION_PAUSE_DEFAULT_MS;
+}
+=======
+/** BF-1025 S2b-1 (#1959): set once an arm's pause getter has thrown, so the failure is reported once per page and
+ *  not at each silent frame. */
+let _pauseGetterFailureReported = false;
+
+/** BF-1025 S2b-1 (#1959): the pause this arm asks the tap for: its ``speechEndHangoverMs`` when that returns a
+ *  finite number, else CONVERSATION_PAUSE_DEFAULT_MS (conversationTuning.ts). */
+function _askedPauseMs(owner: ControllerOwner): number {
+  try {
+    const value = owner.opts.speechEndHangoverMs?.();
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  } catch (err) {
+    // Log-and-degrade, once per page: a pause getter that throws keeps the default pause.
+    if (!_pauseGetterFailureReported) {
+      _pauseGetterFailureReported = true;
+      console.warn('[voice] BF-1025: the pause getter of a conversation arm failed; the arm keeps the default pause.', err);
+    }
+  }
+  return CONVERSATION_PAUSE_DEFAULT_MS;
+}
+
+/** BF-1025 S2b-1 (#1959): ``ArmOptions.onPause``, while this arm owns the controller. The tap tells a speech end
+ *  and a loop stop from a copy of its subscribers, so a handler removed earlier in that copy is still called. */
+function _forwardPause(owner: ControllerOwner, pausing: boolean): void {
+  if (_owns(owner)) owner.opts.onPause?.(pausing);
+}
+>>>>>>> REPLACE
+```
+
+**CC-R3** (`:430-440`, F3 and F5 (ii))
+```
+<<<<<<< SEARCH
+    // BF-1025 S1: conversation mode waits for the Captain's pause before ending his turn. S2b-1: the tap reads
+    // this on each frame of a pause, so a pause picked while armed applies at the next frame.
+    get speechEndHangoverMs(): number {
+      return _askedPauseMs(owner);
+    },
+    // BF-1025 S2b-1 (#1959): ``ArmOptions.onPause``; the end of speech and a stopped loop end a pause too. The
+    // transcript itself still comes from whisperStt's pipeline when the utterance closes.
+    onPauseChange: (pausing: boolean) => owner.opts.onPause?.(pausing),
+    onSpeechEnd: () => owner.opts.onPause?.(false),
+    onLoopStopped: () => owner.opts.onPause?.(false),
+  };
+=======
+    // BF-1025 S1: conversation mode waits for the Captain's pause before ending his turn. S2b-1: the tap reads
+    // this at each silent frame of a pause after the first, so a pause picked while armed applies at the next one.
+    get speechEndHangoverMs(): number {
+      return _askedPauseMs(owner);
+    },
+    // BF-1025 S2b-1 (#1959): ``ArmOptions.onPause``; the end of speech and a stopped loop end a pause too. The
+    // transcript itself still comes from whisperStt's pipeline when the utterance closes.
+    onPauseChange: (pausing: boolean) => _forwardPause(owner, pausing),
+    onSpeechEnd: () => _forwardPause(owner, false),
+    onLoopStopped: () => _forwardPause(owner, false),
+  };
+>>>>>>> REPLACE
+```
+
+**CC-R4** (`:860-864`)
+```
+<<<<<<< SEARCH
+    expectedGeneration: invalidatedGeneration,
+  });
+  _stateListeners.clear();
+}
+=======
+    expectedGeneration: invalidatedGeneration,
+  });
+  _stateListeners.clear();
+  _pauseGetterFailureReported = false; // BF-1025 S2b-1: the once-per-page report, for test order
+}
+>>>>>>> REPLACE
+```
+
+**CH-R1** (`ProfileChatTab.tsx:554`, F1)
+```
+<<<<<<< SEARCH
+  const [pausePickMs, setPausePickMs] = useState(getConversationPauseMs);
+=======
+  const [pausePickMs, setPausePickMs] = useState(getConversationPauseMs);
+  const [pauseSaveFailed, setPauseSaveFailed] = useState(false); // BF-1025 S2b-1: the browser refused the pick (section 2.7)
+>>>>>>> REPLACE
+```
+
+**CH-R2** (`:729-730`)
+```
+<<<<<<< SEARCH
+    if (micMenuOpen) setPausePickMs(getConversationPauseMs());
+  }, [micMenuOpen]);
+=======
+    if (micMenuOpen) setPausePickMs(getConversationPauseMs());
+    setPauseSaveFailed(false); // a refused pick is reported until the menu next closes or opens
+  }, [micMenuOpen]);
+>>>>>>> REPLACE
+```
+
+**CH-R3** (`:3707-3710`)
+```
+<<<<<<< SEARCH
+                        onClick={() => {
+                          setConversationPauseMs(ms);
+                          setMicMenuOpen(false);
+                        }}
+=======
+                        onClick={() => {
+                          // BF-1025 S2b-1 (#1959): a refused save keeps the menu open, with the stored pick checked, and says so.
+                          if (setConversationPauseMs(ms)) setMicMenuOpen(false);
+                          else setPauseSaveFailed(true);
+                        }}
+>>>>>>> REPLACE
+```
+
+**CH-R4** (`:3730-3734`)
+```
+<<<<<<< SEARCH
+                        {`${ms / 1000} s`}
+                      </button>
+                    ))}
+                  </div>
+                )}
+=======
+                        {`${ms / 1000} s`}
+                      </button>
+                    ))}
+                    {pauseSaveFailed && (
+                      <div
+                        data-testid="profile-chat-pause-save-failed"
+                        role="alert"
+                        style={{ color: '#f0b060', fontSize: 11, padding: '4px 12px 6px', whiteSpace: 'normal' }}
+                      >
+                        Could not save the pause: this browser refused to store it.
+                      </div>
+                    )}
+                  </div>
+                )}
+>>>>>>> REPLACE
+```
+
+**What each file gains, and which review line each block answers:**
+- **`conversationTuning.ts`:** the header wording (F5 at `:7`), the read doc and a read catch that warns once per page (F5 at `:23`, F6 at `:28-29`), and a write catch that warns at each refusal plus the test hook (F6 at `:42-43`).
+- **`voiceActivity.ts`:** the doc wording (F5 at `:88`), and `_tellPause`'s catch warns once per page (F6 at `:135-136`).
+- **`conversationController.ts`:** the option docs (F3 and F5 at `:140` and `:144-147`), `_askedPauseMs` warns once (F6 at `:405-406`), `_forwardPause` plus the three forwarders (F3 at `:437-439`; F5 at `:431`), and the test reset.
+- **`ProfileChatTab.tsx`:** a refused pick keeps the menu open and shows the notice (F1 at `:3707-3709`).
+- **Tests:** W5 narrowed and W9 added (F2), W8 (F1), K8 (F3), K9, K10 and V4 (F6), and V3's title (F5).
+
 ## 4. Tests (counts stated here and in §6 only)
 
 On "the base": every case runs on `cf1ffd30b` plus File P1 (`conversationTuning.ts`) only, which is M1's second run. Before P1 exists, File T2 and File T3 do not load.
 
-**File T1 (amended):** `ui/src/audio/__tests__/voiceActivity.hangover.bf1025.test.ts`, 3 new cases.
+**File T1 (amended):** `ui/src/audio/__tests__/voiceActivity.hangover.bf1025.test.ts`, 4 new cases (V4 and V3's title: §3a).
 
 ```
 <<<<<<< SEARCH
@@ -597,7 +1218,7 @@ describe('BF-1025 S2b-1: the PCM tap tells its subscribers when a pause begins a
 >>>>>>> REPLACE
 ```
 
-**File T2 (amended):** `ui/src/audio/__tests__/conversationController.hangover.bf1025.test.ts`, 7 new cases (real controller, real tap, real `conversationTuning`).
+**File T2 (amended):** `ui/src/audio/__tests__/conversationController.hangover.bf1025.test.ts`, 10 new cases (real controller, real tap, real `conversationTuning`; K8 to K10: §3a).
 
 ```
 <<<<<<< SEARCH
@@ -893,7 +1514,7 @@ import { CONVERSATION_PAUSE_DEFAULT_MS } from '../conversationTuning';
 >>>>>>> REPLACE
 ```
 
-**File T4 (amended):** `ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx`, 7 new cases, 11 runs (W2, W3, W6 and W7 run for ordinary chat and for a 1:1 call). The voice-activity mock now keeps its subscribers. No existing case calls them, so P1 to P16 are unchanged.
+**File T4 (amended):** `ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx`, 9 new cases, 13 runs (W2, W3, W6 and W7 run for ordinary chat and for a 1:1 call; W8, W9 and W5's narrowing: §3a). The voice-activity mock now keeps its subscribers; no existing case calls them. The meeting-voice mock reports a speaker in an active meeting and none outside one, as the real hook does (`useMeetingVoice.ts:121-124`); the P case that sets a speaker, P9, runs in a live group call (Absence Verified, row 11). So P1 to P16 are unchanged.
 
 ```
 <<<<<<< SEARCH
@@ -1192,12 +1813,23 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
 | W2 (x2) | red | no `profile-chat-pause-3000` item; its first check of 1500 holds |
 | W3 (x2), W4, W5, W6 (x2), W7 (x2) | red | no cue is ever shown, so each case fails at its first "shown" check |
 
-**Totals:** 17 new cases (21 runs) and 1 amended case (T7). On the base, 12 new cases (16 runs) are red: V1, V2, K1, K3, K4, W1 to W7. The other 5 new cases and the amended T7 are green: V3, K2, K5, K6, K7, and T7.
+**Red or green on the candidate (`c88657eaa`, §3a's test blocks applied, its production blocks not):**
+
+| Case | Candidate | Why |
+|---|---|---|
+| V4 | red | the tap's catch reports nothing |
+| K8 | red | the removed handler, still in the stop's copy of the subscribers, forwards `false`, so `heard` ends `[true, false]` |
+| K9 | red | the store's catches report nothing |
+| K10 | red | the controller's catch reports nothing |
+| W8 | red | the menu closes on a refused pick, so the case fails at its first look-up of the open menu |
+| W9 | green (guard) | the candidate already hides the cue while `speakingAgentId` is set |
+
+**Totals:** 23 new cases (27 runs) and 1 amended case (T7): the 17 cases (21 runs) of the base table and the 6 cases (6 runs) of the candidate table. On the base, 12 of the 17 (16 runs) are red: V1, V2, K1, K3, K4, W1 to W7; the other 5 and T7 are green: V3, K2, K5, K6, K7, T7. On the candidate, 5 of the 6 are red: V4, K8, K9, K10, W8; W9 is green. W5 (narrowed) and V3 (retitled) are green on the candidate.
 
 ## 5. Enumeration (for the reviewer)
 
 - **Tap subscribers that ignore the new optional `onPauseChange`:** `transformersStt.ts:862`, `whisperStt.ts:164`, `bargeInDetector.ts:134` (frames only), `ProfileChatTab.tsx:486` (frames only).
-- **Tests that call `onSpeechEnd` on every tap**, where the controller's new `onSpeechEnd` reaches an `onPause` that was never set: `conversationController.test.ts:168`, `IntentSurface.audioRender.test.tsx:81`, `useMeetingMic.test.tsx:91`.
+- **Tests that call `onSpeechEnd` on every tap subscriber:** `conversationController.test.ts:168` does it over the subscribers its tap double keeps (`:56-61`), the controller's handler among them when its case has armed the controller; those arms set no `onPause`. `IntentSurface.audioRender.test.tsx:81` and `useMeetingMic.test.tsx:91` call it on their own tap doubles and do not arm this controller (Absence Verified, row 10).
 - **The only other `onLoopStopped` implementer:** `transformersStt.ts:675`.
 - **The test files that mock the controller with a factory** (`rg -l "vi\.mock\([^)]*conversationController" ui/src`): they ignore the new options and get the real `conversationTuning.ts`, which has no imports.
 - **`?raw` scanners of `ProfileChatTab.tsx`:**
@@ -1222,17 +1854,17 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
 | A2 | va | `        _tellPause(loop, true, now); // BF-1025 S2b-1 (#1959): a pause in speech began at this frame` | (empty) | V1 |
 | A3 | va | `      handler.onPauseChange?.(pausing, now);` | `      handler.onPauseChange?.(true, now);` | V1 |
 | A4 | va | `      const resumed = loop.tapSilenceStartAt !== null;` | `      const resumed = true;` | V1 |
-| R1 | ctl | `    onPauseChange: (pausing: boolean) => owner.opts.onPause?.(pausing),` | (empty) | K4 |
-| R2 | ctl | `    onSpeechEnd: () => owner.opts.onPause?.(false),` | (empty) | K4 |
-| R3 | ctl | `    onLoopStopped: () => owner.opts.onPause?.(false),` | (empty) | K4 |
+| R1 | ctl | `    onPauseChange: (pausing: boolean) => _forwardPause(owner, pausing),` | (empty) | K4 |
+| R2 | ctl | `    onSpeechEnd: () => _forwardPause(owner, false),` | (empty) | K4 |
+| R3 | ctl | `    onLoopStopped: () => _forwardPause(owner, false),` | (empty) | K4 |
 | R4 | ctl | `      return _askedPauseMs(owner);` | `      return CONVERSATION_PAUSE_DEFAULT_MS;` | K1 |
 | R5 | ctl | `    if (typeof value === 'number' && Number.isFinite(value)) return value;` | `    if (typeof value === 'number') return value;` | K7 |
 | U1 | tun | `  const picked = CONVERSATION_PAUSE_CHOICES_MS.find((ms) => String(ms) === stored);` | `  const picked = CONVERSATION_PAUSE_CHOICES_MS.find((ms) => ms === Number(stored));` | K2 |
 | U2 | tun | `  if (!CONVERSATION_PAUSE_CHOICES_MS.includes(ms)) return false;` | (empty) | K5 |
 | U3 | tun | `export const CONVERSATION_PAUSE_DEFAULT_MS = 1500;` | `export const CONVERSATION_PAUSE_DEFAULT_MS = 2000;` | K5 |
-| U4 | tun | `    return CONVERSATION_PAUSE_DEFAULT_MS; // Tier-2: storage that cannot be read, or none, keeps the default pause` | `    throw new Error('mutant');` | K5 |
+| U4 | tun | `    return CONVERSATION_PAUSE_DEFAULT_MS;` | `    throw new Error('mutant');` | K5 |
 | C1 | chat | `      {stillListening && !ttsActive && speakingAgentId == null && (` | `      {stillListening && speakingAgentId == null && (` | W5 |
-| C2 | chat | C1's `old` | `      {stillListening && !ttsActive && (` | W5 |
+| C2 | chat | C1's `old` | `      {stillListening && !ttsActive && (` | W9 |
 | C3 | chat | `    }, STILL_LISTENING_AFTER_MS);` | `    }, 0);` | W3[ordinary chat] |
 | C4 | chat | `      clearTimeout(stillListeningTimerRef.current);` | (empty) | W3[ordinary chat] |
 | C5 | chat | `    if (!pausing) return;` | (empty) | W3[ordinary chat] |
@@ -1245,14 +1877,26 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
 | C12 | chat | `        if (state === 'inactive') notePause(false); // BF-1025 S2b-1: no pause outlives the arm (chat)` | (empty) | W7[ordinary chat] |
 | C13 | chat | `                {micMode === 'conversation' && (` | `                {(` | W6[ordinary chat] |
 | C14 | chat | `    if (micMenuOpen) setPausePickMs(getConversationPauseMs());` | (empty) | W1 |
-| C15 | chat | `                          setConversationPauseMs(ms);` | (empty) | W2[ordinary chat] |
+| C15 | chat | `                          if (setConversationPauseMs(ms)) setMicMenuOpen(false);` | `                          setMicMenuOpen(false);` | W2[ordinary chat] |
 | C16 | chat | `                        aria-checked={pausePickMs === ms}` | `                        aria-checked={ms === 1500}` | W1 |
-| C17 | chat | `                          setMicMenuOpen(false);` | (empty) | W2[ordinary chat] |
+| C17 | chat | C15's `old` | `                          setConversationPauseMs(ms);` | W2[ordinary chat] |
+| A5 | va | `        console.warn('[voice] BF-1025: a pause observer of the voice-activity tap failed; the speech boundaries go on.', err);` | (empty) | V4 |
+| A6 | va | `        _pauseObserverFailureReported = true;` | (empty) | V4 |
+| R6 | ctl | `  if (_owns(owner)) owner.opts.onPause?.(pausing);` | `  owner.opts.onPause?.(pausing);` | K8 |
+| R7 | ctl | `      console.warn('[voice] BF-1025: the pause getter of a conversation arm failed; the arm keeps the default pause.', err);` | (empty) | K10 |
+| R8 | ctl | `      _pauseGetterFailureReported = true;` | (empty) | K10 |
+| U5 | tun | `    console.warn('[voice] BF-1025: this browser refused to store the pause before sending; the stored pause stays in force.', err);` | (empty) | K9 |
+| U6 | tun | `      console.warn('[voice] BF-1025: the stored pause before sending could not be read; conversation mode uses the default pause.', err);` | (empty) | K9 |
+| U7 | tun | `      _readFailureReported = true;` | (empty) | K9 |
+| C18 | chat | C15's `old` | `                          setConversationPauseMs(ms); setMicMenuOpen(false);` | W8 |
+| C19 | chat | `                          else setPauseSaveFailed(true);` | (empty) | W8 |
+| C20 | chat | `    setPauseSaveFailed(false); // a refused pick is reported until the menu next closes or opens` | (empty) | W8 |
 
-- Totals: 30 rows (4 va, 5 ctl, 4 tun, 17 chat).
+- Totals: 41 rows (6 va, 8 ctl, 7 tun, 20 chat).
 - **Lines with no row:**
-  - The two cleanup `notePause(false)` lines (E6, E9): removing either in turn fails no case of File T4 (the supplementary probes X1 and X2 of the Build notes). They are kept for BF-918's R21, a merged `'inactive'` notice that never reaches the arm.
-  - The Tier-2 catches in `_tellPause` and `_askedPauseMs`: removing the first fails V2 and removing the second fails K7 (the supplementary probes X3 and X4 of the Build notes).
+  - The two cleanup `notePause(false)` lines (E6, E9): removing either in turn fails no case of File T4 (the supplementary probes X1 and X2, re-run on the repaired files: §7). They are kept for BF-918's R21, a merged `'inactive'` notice that never reaches the arm.
+  - The catches in `_tellPause` and `_askedPauseMs`: removing the first try/catch fails V2 and removing the second fails K7 (the supplementary probes X3 and X4, re-run on the repaired files: §7).
+  - The three test-reset lines (`_readFailureReported = false`, `_pauseGetterFailureReported = false`, `_pauseObserverFailureReported = false`) sit in test hooks that no production file calls (Absence Verified, row 12).
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only)
 
@@ -1275,13 +1919,15 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
 - `src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx`
 - `src/__tests__/ProfileChatTab.conversationWiring.test.tsx`
 
-Neither run includes a file on the lane's cap-culprit list. No `tsc` until after the merge.
+Neither run includes a file on the lane's cap-culprit list. `npx tsc -b` runs through the guarded wrapper, when no gate is running, on the repaired candidate before its review, and again in M3.
 
 | M | Who | Files | Commands | Records |
 |---|---|---|---|---|
 | M1 | Builder | T1 to T4, then P1 | Apply T1 to T4. Run the four §4 files: T2 and T3 do not load; V1, V2 and W1 to W7 are red; V3 is green. Write P1 and run them again; §4's table must hold. A red-listed case that is green, or a green-listed case that is red, is a hard stop. | each case's result in both runs |
 | M2 | Builder | `voiceActivity.ts` (VA-E1 to E3), `conversationController.ts` (CC-E1 to E5), `ProfileChatTab.tsx` (E1 to E11) | Run A, then Run B: all green | each run's counts; sha256 of the 4 production files |
 | Campaign | orchestrator | none | §6, guarded, one worker | the campaign of record |
+| R1 | Builder | §3a: the test blocks (T1-R1 to T4-R4), then the production blocks (TUN-R1 to CH-R4) | Apply the test blocks; run T1, T2 and T4: §4's candidate table must hold, and every other case is green. Apply the production blocks; Run A, then Run B: all green. A case off its listed result, or a SEARCH that does not occur exactly once, is a hard stop. | each case's result in both runs; each run's counts; sha256 of the 4 production files |
+| Campaign (round 1) | orchestrator | none | all §6 rows (every production file changed), then the probes X1 to X4; `npx tsc -b`; guarded, one worker | the campaign of record, replacing M2's |
 | M3 | orchestrator, after merging `origin/main` (tracker conflicts at the top of `PROGRESS.md`, `DECISIONS.md` and the ledger pair) | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
 
 - **Readings for the Builder:** apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it; do not adapt it. List any judgement made where this prompt is silent. No `git stash`; stage by path; never `git add -A`.
@@ -1293,6 +1939,7 @@ Neither run includes a file on the lane's cap-culprit list. No `tsc` until after
 - `transformersStt.ts`, `IntentSurface.tsx`, `bargeInDetector.ts`, `useMeetingVoice.ts`, `voice.ts`.
 - BF-1088's hold and timing, the release time, `canListen`, `replyActive`, and 2a's press lifecycle and its cue.
 - The reopen flush and `stopVoiceActivity` (`voiceActivity.ts:543-556`, `:775-795`).
+- The existing silent catches of `voiceActivity.ts`, and `_speechEndHangoverMs`'s unguarded read of each subscriber's value (round 1's F8, a follow-up on #2034).
 
 ## 9. Follow-ups
 
@@ -1300,6 +1947,8 @@ Neither run includes a file on the lane's cap-culprit list. No `tsc` until after
 - An open menu does not refresh when another tab picks a pause. The menu re-reads on open, and the controller reads storage on each frame.
 - `role="status"` on a cue that appears at each long pause may be chatty for a screen reader. It matches 2a's cue; revisit if reported.
 - A semantic end-of-turn model: AD-1389 (#1965).
+- The refused-save notice is a `role="alert"` inside the menu's `role="group"`, which ARIA's menu model does not list as an owned element. It is announced at once, which a refused save warrants; revisit if a screen reader misreads it.
+- A subscriber whose `speechEndHangoverMs` getter throws rejects the frame before the speech-end fan-out (round 1's F8, #2034).
 
 ## 10. Review brief (paste to the Diff Reviewer)
 
@@ -1307,17 +1956,21 @@ Neither run includes a file on the lane's cap-culprit list. No `tsc` until after
 >
 > **Verify these properties:**
 > 1. The tap tells `onPauseChange(true, now)` at the frame that starts the silence clock, and `(false, now)` at the frame of resumed speech inside the hangover. It tells nothing at the end of speech, and a throwing observer stops neither the other subscribers nor the speech boundaries (V1, V2).
-> 2. The hangover an arm asks for is read on each frame of a pause. It comes from the arm's getter, or is `CONVERSATION_PAUSE_DEFAULT_MS` when the getter is absent, throws or returns a non-finite value (K1, K3, K7, T7). Press-to-talk without an arm keeps 700 ms (K6, X1).
+> 2. The hangover an arm asks for is read as §2.3 states. It comes from the arm's getter, or is `CONVERSATION_PAUSE_DEFAULT_MS` when the getter is absent, throws or returns a non-finite value (K1, K3, K7, T7). Press-to-talk without an arm keeps 700 ms (K6, X1).
 > 3. The store accepts a value only when it is exactly `String(ms)` of a choice, and falls back to the default on unreadable storage (K2, K5).
-> 4. A pick never re-arms the controller, and the menu shows the stored pick each time it opens (W1, W2).
-> 5. The cue appears only after 700 ms of a pause and is hidden while speech plays. It clears on resumed speech, end of speech, loop stop, a mode change and the controller's release (W3 to W7, K4).
+> 4. A pick never re-arms the controller, and the menu shows the stored pick each time it opens (W1, W2). A pick the browser refuses to store keeps the menu open, with the stored pick checked, and shows §2.7's notice until the menu next closes or opens (W8).
+> 5. The cue appears after 700 ms of a pause. It is hidden while the agent's speech plays (W5) and while a crew member speaks in a group call (W9; the meeting-voice double reports a speaker in an active meeting and none outside one). It clears on resumed speech, end of speech, loop stop, a mode change and the controller's release (W3, W4, W6, W7, K4).
 > 6. `conversationTuning.ts` imports nothing, and nothing else reads the removed `CONVERSATION_SPEECH_END_HANGOVER_MS` (`rg -n CONVERSATION_SPEECH_END_HANGOVER_MS ui/src` prints nothing).
+> 7. An arm that no longer owns the controller hears no `onPause`, including from a stop the tap tells from its copy of the subscribers (K8).
+> 8. The new catches report as §2.7 states; a once-per-page report appears once across repeated failures (K9, K10, V4).
+>
+> **Round 1.** Review the delta from `c88657eaa` to the repaired candidate against §3a and properties 2, 4, 5, 7 and 8; the findings it answers are round 1's F1 to F7.
 >
 > **Consumers:**
 > - the tap's other subscribers (`transformersStt.ts:862`, `whisperStt.ts:164`, `bargeInDetector.ts:134`, `ProfileChatTab.tsx:486`);
 > - both arms of `ProfileChatTab`;
 > - the test files that factory-mock the controller (`rg -l "vi\.mock\([^)]*conversationController" ui/src`);
-> - tests that call `onSpeechEnd` on every tap (`conversationController.test.ts:168`, `IntentSurface.audioRender.test.tsx:81`, `useMeetingMic.test.tsx:91`);
+> - `conversationController.test.ts:168`, which calls `onSpeechEnd` on every subscriber of its tap double (§5);
 > - the `?raw` scanners of `ProfileChatTab.tsx` (`voicewave`).
 >
 > **Live probes.** None.
@@ -1328,7 +1981,7 @@ Neither run includes a file on the lane's cap-culprit list. No `tsc` until after
 - Note the entry at the top of `PROGRESS.md` and the first `### ` heading under `## Era V` in `DECISIONS.md` on that day.
 - `grep -c -F "### BF-1025 slice 2b-1 -- " DECISIONS.md` prints 0.
 
-1. **This prompt:** append `## Build notes` with M1's red-first, M2's counts, the campaign of record and any departures.
+1. **This prompt:** append `## Build notes` with M1's red-first, M2's counts, R1's red-first and counts, the round-1 campaign of record (it replaces M2's), and the departures: `tsc -b` ran on `c88657eaa` before review under the old §7 rule (exit 0, 18.5 s, guarded wrapper); M1's commit message `2f7187206` cites Build notes that did not exist yet; X5 is superseded by rows C17 and C18.
 2. **`PROGRESS.md`:** a new top entry, dated with the host's local date: `**BF-1025 slice 2b-1 (<date>), #1959 -- conversation mode's pause before sending is a per-browser setting (1 to 3 s), and a long pause says "Still listening...".**` Bullets:
    - **Cause** (§1);
    - **Change** (§2; rebuild `ui/dist`, no restart);
@@ -1339,7 +1992,7 @@ Neither run includes a file on the lane's cap-culprit list. No `tsc` until after
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry. ASCII:
 
    ### BF-1025 slice 2b-1 -- conversation mode's pause before sending is a per-browser setting, and a long pause says "Still listening..." (<date>, #1959)
-   - **The rule.** In conversation mode the Captain's turn ends after the pause he picks in the mic-mode menu ("Pause before sending": 1, 1.5, 2, 2.5 or 3 s; 1.5 s when nothing valid is stored), kept in this browser's localStorage (`hxi_conversation_pause_ms`). The open mic reads it on each frame of a pause, so a pick applies at once without a re-arm; press-to-talk keeps 700 ms. Once a pause has run 700 ms the view says "Still listening..." until speech resumes, the speech ends, the voice-activity loop stops or the open mic ends; it is not shown while the agent or a crew member speaks.
+   - **The rule.** In conversation mode the Captain's turn ends after the pause he picks in the mic-mode menu ("Pause before sending": 1, 1.5, 2, 2.5 or 3 s; 1.5 s when nothing valid is stored), kept in this browser's localStorage (`hxi_conversation_pause_ms`). The open mic reads it at each silent frame of a pause after the first, so a pick applies without a re-arm; a pick the browser refuses to store keeps the menu open and says so; press-to-talk keeps 700 ms. Once a pause has run 700 ms the view says "Still listening..." until speech resumes, the speech ends, the voice-activity loop stops or the open mic ends; it is not shown while the agent or a crew member speaks.
    - **Why.** #1959: thinking pauses in lessons run past 1.5 s, and the right pause depends on the speaker, the microphone and the room.
    - **Not covered.** Automatic barge-in in calls (2b-2), calibration (2b-3), group-call barge-in (2b-4), server logging (2c, 2b-5), a semantic end-of-turn model (AD-1389, #1965).
    - **Rejected.** A config field (the value belongs to one speaker and room); a grace window after the pause (same end time, plus a held-but-not-pending state for BF-1088); re-arming on a pick (drops held speech); a `<select>` in the role="menu" popover; keeping the default in the controller (factory mocks of the controller would throw when the view reads it).
@@ -1354,7 +2007,7 @@ Neither run includes a file on the lane's cap-culprit list. No `tsc` until after
 
 **Body:**
 - UI only; rebuild `ui/dist`, no vessel restart.
-- Decided by the Architect: the choices and the kept 1.5 s default; a getter read on each frame of a pause (no re-arm); the cue's 700 ms rule and when it hides; the default moved to `conversationTuning.ts`.
+- Decided by the Architect: the choices and the kept 1.5 s default; a getter the tap reads during a pause (§2.3; no re-arm); a refused save reported in the menu (§2.7); the cue's 700 ms rule and when it hides; the default moved to `conversationTuning.ts`.
 - Review rounds and `Size findings: <n>`.
 - The gate label (alone `bf-1025-s2b1`; batched with BF-1090, the batch's label), its kind and its worker count.
 - The live check below.
@@ -1364,13 +2017,18 @@ Neither run includes a file on the lane's cap-culprit list. No `tsc` until after
 
 **Pre-push scan:** the scan of `prompts/bf-1025-s2a-press-stops-speech.md` §12, over the commits, the title and the body, prints nothing.
 
-**The live check (the Captain's actions).** Prerequisites: the speech model is loaded (the mic's tooltip shows it ready); Ezri's 1:1 chat is open, not a call; the browser's audio loop is running, which needs `perception.vad_engagement_enabled` to be true in the ship's configuration (the checked-in `config/system.yaml` sets it true under `perception:`, and `ui/src/App.tsx:114-124` starts the loop only then), because the tap's pause events and the pause he picks both live in that loop.
+**The live check (the Captain's actions).** Prerequisites, all of them:
+- The local speech model is loaded: the mic's tooltip shows it ready. The browser's own recognition, the fallback, ends speech after a fixed 1.5 s gap (`ProfileChatTab.tsx:3322`), so this check needs the local model.
+- Ezri's 1:1 chat is open, not a call, and TTS for Ezri is off, so no reply audio hides the cue or holds the open mic.
+- The browser's audio loop is running: `perception.vad_engagement_enabled` is true in the ship's configuration (the checked-in `config/system.yaml` sets it under `perception:`, and `ui/src/App.tsx:114-124` starts the loop only then). The pause events and the pause he picks both live in that loop.
+- The open mic is armed when steps 3 and 4 start. The release time (`cognitive.conversation_silence_timeout_ms`, 30000 in the checked-in `config/system.yaml`) ends it after that much quiet following a turn, and "Open mic off. Press the mic to turn it back on." then shows. Start each of those steps within 30 s of the previous reply, or press the mic first if that line shows.
 1. In `D:\ProbOS`, run `cd ui; npm run build`, then hard-refresh the HXI.
-2. Right-click the mic (or press Shift+F10 on it) and pick **Conversation mode**. Open the menu again: under **Pause before sending**, **1.5 s** is checked.
-3. Say a sentence, stop for about 1.2 seconds, then finish it. "Still listening..." appears during the stop (it shows once the stop has run 0.7 s), goes when he speaks again, and one message is sent about 1.5 s after he finishes.
-4. Pick **3 s**. Say a sentence with a 2-second thinking pause in the middle: one message is sent, about 3 s after he finishes, and "Open mic off" does not appear.
-5. With TTS on for Ezri, pause while she is replying aloud: "Still listening..." does not show while she speaks.
-6. Pick **Press to talk**, press the mic and speak with a 1-second pause: the capture ends at the pause, as before, and "Still listening..." does not show. His pause choice stays in this browser only.
+2. Right-click the mic (or press Shift+F10 on it) and pick **Conversation mode**. Open the menu again and pick **1.5 s** under **Pause before sending** (the menu closes). Open it again: **1.5 s** is checked. Close it.
+3. Say a sentence, stop for about 1.2 s, finish it, then stay silent. During the stop, "Still listening..." appears 0.7 s into it and goes when he speaks again. After he finishes, it appears 0.7 s into the silence and goes 1.5 s after he stopped: the utterance closes then. Once the speech model has transcribed it, one message holding the whole sentence is sent.
+4. Pick **3 s** (open the menu again: **3 s** is checked). Say a sentence with a 2-second pause in the middle, then stay silent. "Still listening..." shows from 0.7 s into the pause until he speaks again; the utterance does not close at the pause. After he finishes, it shows from 0.7 s into the silence until 3 s, when the utterance closes, and one message holding both halves is sent after transcription. "Open mic off" does not appear during this step.
+5. Pick **Press to talk**, press the mic, say a few words, pause for about 1.5 s, then say a few more. The press capture's utterance closes 0.7 s into the pause, as before this change (BF-316), so the message he sends holds the words before the pause and not the words after it. "Still listening..." does not show.
+
+Not in the live check: the cue's hiding while speech plays. In a 1:1 chat his speech over Ezri's stops her (barge-in, `conversationController.ts:497-510`), so it has no reliable stimulus here; W5 and W9 pin it.
 
 Before the merge: `scripts/nightly_status.py --check-merge`.
 
@@ -1378,7 +2036,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 
 1. Each §6 `old` prints 1 with `grep -c -F` in its file.
 2. `git diff --name-only origin/main...HEAD` lists: `ui/src/audio/conversationTuning.ts`, `voiceActivity.ts`, `conversationController.ts`, `ProfileChatTab.tsx`, the four §4 test files, this prompt, `PROGRESS.md`, `DECISIONS.md` and the ledger pair. In a batch, BF-1090's files are added.
-3. M1 and M2 match §4 and §7; `npx tsc -b` and the whole UI suite pass after the merge. Report the whole-suite count.
+3. M1, M2 and R1 match §4 and §7; `npx tsc -b` passes on the repaired candidate and again after the merge, and the whole UI suite passes after the merge. Report the whole-suite count.
 4. The campaign of record shows every §6 row killed by its named case.
 5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1025 slice 2b-1 -- " DECISIONS.md` prints 1.
 6. The broad gate is green with a receipt: `scripts/run_test_gate.py --label <label> --receipt logs/gates/<label>.receipt.json`.
@@ -1387,7 +2045,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 
 ## 14. Prior Art and Blind Spots
 
-**External** (from the 2b plan; no new searches, because this is a UI setting):
+**External** (the sources below come from the 2b plan):
 - [LiveKit turn handling](https://docs.livekit.io/reference/agents/turn-handling-options/) and [Pipecat's Silero VAD analyzer](https://docs.pipecat.ai/api-reference/server/utilities/audio/silero-vad-analyzer.md) both expose the end-of-speech silence as a tunable parameter. **Absorbed:** the pause is a setting, per browser.
 - Semantic end-of-turn detection (LiveKit's turn detector, Pipecat's smart-turn): considered, deferred to AD-1389 (#1965).
 - `docs/research/reference-projects.md`: the Speech and voice rows were last reviewed 2026-11-29 and 2026-12-04 at a 180-day interval, so none is overdue on 2026-12-19. 2a's suggestion of a LiveKit Agents row stands.
@@ -1395,7 +2053,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 **Internal:** BF-316 (the 700 ms floor), BF-1025 S1 (the 1.5 s default and the 5 s cap), BF-918's R21 (a merged `'inactive'` notice), BF-1032 (`onLoopStopped`), BF-1022 (the reopen flush tells `onSpeechEnd`).
 
 **Blind spots settled:**
-1. A cue that lies while the agent or crew speaks (W5).
+1. A cue that lies while the agent speaks (W5) or a crew member speaks in a group call (W9).
 2. A cue stuck after the controller's release (W7), a loop stop or the end of speech (K4, W4).
 3. A pick that re-arms and drops held speech (W2).
 4. A stale tick after another tab's pick (re-read on open, W1).
@@ -1403,6 +2061,9 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 6. Press-to-talk inheriting the stored pause (K6).
 7. Unreadable storage (K5).
 8. A default the view reads from a module that tests factory-mock (§2.1).
+9. A save the browser refuses (W8).
+10. A finished arm hearing a stop told from a copy of the subscribers (K8).
+11. Silent failures in the new catches, without per-frame spam (K9, K10, V4).
 
 ## 15. Verified Against Codebase (2026-12-19, base `origin/main` `cf1ffd30b`, clean)
 
@@ -1452,3 +2113,19 @@ ui/vitest.config.ts:7 environment: 'jsdom'
 | 7 | `onLoopStopped` implementers | `rg -n "onLoopStopped" ui/src -g '!**/__tests__/**'` | `transformersStt.ts:675`, `voiceActivity.ts:94,790` | yes |
 | 8 | The new single-line `old`s of §6 do not exist yet | `rg -n "^\s*\{micMode === 'conversation' && \(\|^    \}, [A-Z_]+\);$\|^\s*if \(micMenuOpen\)" ui/src/components/profile/ProfileChatTab.tsx` | nothing | yes |
 | 9 | `?raw` importers of the changed files | `rg -n "(ProfileChatTab\|voiceActivity\|conversationController)(\.tsx?)?\?raw" ui/src` | 7 files, all `ProfileChatTab.tsx?raw`; their pinned strings are listed in §5 | yes |
+| 10 | The two harnesses of §5 do not arm this controller | `rg -n "armConversationMode\|conversationController" ui/src/__tests__/IntentSurface.audioRender.test.tsx ui/src/audio/__tests__/useMeetingMic.test.tsx` | nothing | yes |
+| 11 | Writers of `meeting.speaking` in T4 (at `c88657eaa`) | `rg -n "meeting\.speaking" ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx` | `:202` (mock), `:506` (reset), `:715` (P9, group call), `:1060`, `:1064` (W5, removed by T4-R3) | yes |
+| 12 | The reset hooks have no production caller | `rg -n "_resetPcmSubscribers\(\|_resetConversationControllerForTests\(" ui/src -g '!**/__tests__/**'` | the two definitions only: `voiceActivity.ts:902`, `conversationController.ts:852` | yes |
+| 13 | No T4 case turns call audio off | `rg -n "callAudio: false\|callAudioEnabled: false" ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx` | nothing | yes |
+| 14 | The round-1 names are new, and no once-per-page warning helper exists | `rg -n "_forwardPause\|_pauseGetterFailureReported\|_readFailureReported\|_pauseObserverFailureReported\|_resetConversationTuningForTests\|pauseSaveFailed\|profile-chat-pause-save-failed\|\[voice\] BF-1025" ui/src`; `rg -n "[wW]arned\b\|warnedOnce\|_warned" ui/src -g '!**/__tests__/**'` | nothing; nothing | yes |
+| 15 | `onPause` setters | `rg -n "onPause[:?(]" ui/src` | `conversationController.ts:147,437-439`; `ProfileChatTab.tsx:2456,2507`; T2 `:164` | yes |
+
+### Verified for the round-1 repair (2026-12-19, candidate `c88657eaa`)
+
+ui/src/audio/voiceActivity.ts      :87-88 hangover doc; :120-127 _speechEndHangoverMs (F8); :129-139 _tellPause; :244-247 first silent frame starts the clock; :563-576 and :807-815 snapshot loops; :886-893 subscribePcm; :902-905 _resetPcmSubscribers
+ui/src/audio/conversationController.ts  :139-147 ArmOptions docs; :223-229 _owns; :399-409 _askedPauseMs; :425-441 vadHandler; :497-510 barge-in; :725-750 disarm bumps the generation; :852-864 reset
+ui/src/audio/conversationTuning.ts  :6-7, :22-33, :37-45
+ui/src/audio/useMeetingVoice.ts     :121-131 the batch gates
+ui/src/components/profile/ProfileChatTab.tsx  :554; :727-730; :812-834 the outside-click close; :2399-2402 press-to-talk disarms; :2409-2471 the call arm (any participant count); :3322; :3352-3367; :3611-3615; :3700-3734
+ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx  :25-29 types; :199-204 mock; :244-246 GROUP, MIC_KEY; :395-408 mountDm, mountGroupCall; :496-535 hooks (no restoreAllMocks); :711-744 P9; :1049-1068 W5; :1106-1112 W7 end
+docs/development/engineering-principles.md :16-22
