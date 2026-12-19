@@ -81,6 +81,7 @@ _PLAN_TEXT = "PLAN: 1. Read the figures. 2. Draft the report. 3. Save it."
 _WITHHELD = frozenset({
     "run_python", "browser", "delegate_task", "publish_finding",
     "claim_work_item", "standing_interest", "find_mcp_tool",
+    "belief_conflicts",  # AD-1427 S2b1: settling changes the caller's working memory
 })
 
 

@@ -1598,7 +1598,9 @@ def test_committed_baseline_records_the_measured_surface(
     # #2116 G1 (BF-1051) adds DreamingConfig.dream_events_enabled (1912 -> 1913).
     # AD-1426 S1 (#2074) adds BeliefRevisionConfig's two fields and SystemConfig.belief_revision (1913 -> 1916).
     # AD-1393 S3a (#1973) adds CognitiveJournalConfig.crew_attention_shadow (1916 -> 1917).
-    assert counts["field_definitions"] == 1917  # AD-1393 S3a (#1973): 1916 -> 1917; AD-1206 intentionally adds github_repository.
+    # AD-1427 S2a (#2075) adds BeliefRevisionConfig.open_conflicts_enabled (1917 -> 1918).
+    # AD-1427 S2b1 (#2075) adds BeliefRevisionConfig.retraction_rule and captain_counts_as_source (1918 -> 1920).
+    assert counts["field_definitions"] == 1920  # AD-1427 S2b1 (#2075): 1918 -> 1920; AD-1206 intentionally adds github_repository.
     assert counts["aliased_fields"] == 1
     # AD-1270 (#1324) slice 4c removes the BootCampPhaseConfig model (names 310 -> 309, models 230 -> 229).
     # AD-1346 M3c (#1604) adds AdmissionConfig (309 -> 310, 229 -> 230).
