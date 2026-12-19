@@ -52,6 +52,17 @@ The conditions, stated here once:
   outcome ``hold`` returned and the number of source ids of each claim. It carries no claim value, no topic and no
   source text. A row the EventLog does not write (the call raises or returns no row id) is logged at WARNING; the
   store's outcome stands, and the tool's answer says the row was not written.
+- **Citable episodes** (AD-1427 S2b3). While ``citations_shown`` is true for ``belief_revision``
+  (``open_conflicts_enabled`` is True and ``retraction_rule`` is ``shadow`` or ``enforce``), the two recall builders
+  of an agent's own episodes (``CognitiveAgent._recall_relevant_memories`` and
+  ``ProactiveCognitiveLoop._gather_context``) set ``EPISODE_CITATION_KEY`` on a recalled episode to
+  ``episode_citation``'s value: ``episode:<id>`` when "An episode" above reads it ``counted`` for that agent's ids at
+  recall time under ``captain_counts_as_source``, and its id is 1 to 64 ASCII letters, digits, ``_`` or ``-``; no
+  key otherwise. ``CognitiveAgent._format_memory_section`` shows a value ``is_episode_citation`` accepts in that
+  episode's header line, ``[direct | verified | episode:<id>]``, and ``EPISODE_CITATION_LEGEND`` once after the marker
+  lines of a section that shows one; with no such value the section is as before. The settlement is judged by
+  ``judge`` on the stores as they are at settle time, so an episode removed or marked in between reads as it reads
+  then. The AD-979d peer recall sets no citation.
 - **Readers of the rows.** AD-541's recall cross-check (``CognitiveAgent._recall_relevant_memories``) marks a
   recalled episode verified when the agent's newest EventLog row other than an ``intended_actions`` row lies within
   120 s of it, whatever that row records: a settlement or hold row and the executor's ``tool_started`` and
@@ -63,6 +74,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -98,6 +110,12 @@ _CAPTAIN_CHANNELS = frozenset({"dm", "feedback"})
 _MESSAGE_CHANNELS = frozenset({"dm", "ward_room", "chat"})
 _UNRESTRICTED_READER = "captain"  # records_store._UNRESTRICTED_READER: read_entry applies no gate to it
 _MAX_EVENT_DIGITS = 18
+# AD-1427 S2b3: the recall memory key the own-episode builders set, the line a memory section shows once when an
+# episode in it carries a citation, the form of an id shown, and the modes that settle (docstring, "Citable episodes").
+EPISODE_CITATION_KEY = "episode_citation"
+EPISODE_CITATION_LEGEND = "episode:<id> = that memory's id, to cite as a source when you settle a belief conflict."
+_CITABLE_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
+_CITING_MODES = ("shadow", "enforce")
 
 
 class SourceKind(StrEnum):
@@ -212,6 +230,43 @@ def _episode_reason(episode: Any, own_ids: frozenset[str], captain_counts: bool)
     if label == MemorySource.UNKNOWN.value:
         return Reason.NO_SOURCE_RECORDED
     return Reason.COUNTED if label in _COUNTED_LABELS else Reason.UNRECOGNISED_LABEL
+
+
+def citations_shown(belief_revision: Any) -> bool:
+    """AD-1427 S2b3: True when ``belief_revision.open_conflicts_enabled`` is True and its ``retraction_rule`` is the
+    str ``shadow`` or ``enforce``; False for any other value, for None and for an object without those attributes."""
+    mode = getattr(belief_revision, "retraction_rule", None)
+    return (
+        getattr(belief_revision, "open_conflicts_enabled", None) is True
+        and type(mode) is str
+        and mode in _CITING_MODES
+    )
+
+
+def episode_citation(episode: Any, own_ids: Iterable[str], *, captain_counts: bool) -> str:
+    """AD-1427 S2b3: ``episode:<id>`` when ``_episode_reason`` reads ``episode`` counted for the non-empty str items of
+    ``own_ids`` with ``captain_counts is True`` and the id has ``_CITABLE_ID``'s form; "" otherwise. A failure to judge
+    the episode is logged at WARNING and gives ""."""
+    try:
+        episode_id = getattr(episode, "id", None)
+        if type(episode_id) is not str or _CITABLE_ID.fullmatch(episode_id) is None:
+            return ""
+        own = frozenset(item for item in own_ids if isinstance(item, str) and item)
+        if _episode_reason(episode, own, captain_counts is True) is not Reason.COUNTED:
+            return ""
+    except Exception:
+        logger.warning("AD-1427: a recalled episode could not be judged for its citation; no id is shown", exc_info=True)
+        return ""
+    return EPISODE_TAG + episode_id
+
+
+def is_episode_citation(value: Any) -> bool:
+    """AD-1427 S2b3: True for a ``str`` (exactly) made of ``EPISODE_TAG`` and an id of ``_CITABLE_ID``'s form."""
+    return (
+        type(value) is str
+        and value.startswith(EPISODE_TAG)
+        and _CITABLE_ID.fullmatch(value[len(EPISODE_TAG):]) is not None
+    )
 
 
 class RetractionRule:

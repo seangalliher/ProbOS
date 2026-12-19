@@ -10848,6 +10848,12 @@ class CognitiveAgent(BaseAgent):
             ]
         # BF-1020 S3 (#1931): at use, as _sensorium_situation_ward_room_activity imports reader_line
         from probos.ward_room.cut_notice import MEMORY_SOURCE_KEY
+        # AD-1427 S2b3 (#2075): at use, as above. A value is_episode_citation refuses adds nothing, so a section with
+        # no citation is the section as before (retraction_rule.py, "Citable episodes").
+        from probos.cognitive.retraction_rule import EPISODE_CITATION_KEY, EPISODE_CITATION_LEGEND, is_episode_citation
+
+        if any(is_episode_citation(mem.get(EPISODE_CITATION_KEY)) for mem in memories):
+            lines[-1:-1] = [EPISODE_CITATION_LEGEND]
 
         for mem in memories:
             # Anchor header line (AD-567b)
@@ -10865,7 +10871,11 @@ class CognitiveAgent(BaseAgent):
 
             source = mem.get("source", "direct")
             verified = "verified" if mem.get("verified") else "unverified"
-            header = f"  [{source} | {verified}]"
+            citation = mem.get(EPISODE_CITATION_KEY)
+            if is_episode_citation(citation):
+                header = f"  [{source} | {verified} | {citation}]"
+            else:
+                header = f"  [{source} | {verified}]"
             if anchor_parts:
                 header += f" [{' | '.join(anchor_parts)}]"
 
@@ -12491,6 +12501,14 @@ class CognitiveAgent(BaseAgent):
                 _outcome_refs_on = _recall_outcome_refs_on(self._runtime)
                 # BF-1020 S3 (#1931): at use, as _sensorium_situation_ward_room_activity imports reader_line
                 from probos.ward_room.cut_notice import MEMORY_SOURCE_KEY, episode_source_notice
+                # AD-1427 S2b3 (#2075): an episode the retraction rule would count carries its citation while
+                # citations_shown is true (retraction_rule.py, "Citable episodes"); otherwise no key is added.
+                from probos.cognitive.retraction_rule import EPISODE_CITATION_KEY, citations_shown, episode_citation
+
+                _belief = getattr(getattr(self._runtime, "config", None), "belief_revision", None)
+                _cite = citations_shown(_belief)
+                _cite_captain = getattr(_belief, "captain_counts_as_source", None) is True
+                _cite_ids = (self.id, _mem_id)
 
                 for ep in episodes:
                     mem = {
@@ -12519,6 +12537,10 @@ class CognitiveAgent(BaseAgent):
                     source_line = episode_source_notice(ep, 200)
                     if source_line:
                         mem[MEMORY_SOURCE_KEY] = source_line
+                    if _cite:
+                        _citation = episode_citation(ep, _cite_ids, captain_counts=_cite_captain)
+                        if _citation:
+                            mem[EPISODE_CITATION_KEY] = _citation
 
                     # AD-541 Pillar 1: Cross-check against EventLog
                     mem["verified"] = False
