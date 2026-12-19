@@ -61,7 +61,7 @@
 **The cue:** `Open mic off. Press the mic to turn it back on.` It belongs to the agent whose open mic was released.
 - It shows when the controller ended an arm that this view did not end (`ending`).
 - It goes when an arm of this view reaches any state other than `inactive`, when a run of the arm effect arms nothing (press-to-talk; a call with call audio off; a call played in another tab), and when the view switches to another agent (the agent-switch hydration effect, E4a). That effect runs when `agentId` changes and never on another run for the same agent, and it runs before the arm effect in the same commit. So a first arm for the new agent that is queued shows no cue, and a press opens the press capture (item 5: the queued arm's handle is not live and its `restart()` returns false). The production mounts keep this view's state across an agent change (§15).
-- A re-arm for the same agent whose lease is queued (a press-to-talk holder elsewhere, `speechInput.ts:128-145`) leaves the controller `inactive` and tells the view nothing (`conversationController.ts:369-383`), so the cue stays; the queued request's later grant is released (`:338-350`), and the next press re-arms.
+- A re-arm for the same agent whose lease is queued (a press-to-talk holder elsewhere, `speechInput.ts:128-145`) leaves the controller `inactive` and tells the view nothing (`conversationController.ts:372-386`), so the cue stays; the queued request's later grant is released (`:342-352`), and the next press re-arms.
 
 **The open mic after a speech-worker failure** (BF-1029 S3; the same for the chat arm and the call arm). `live()` is `_owns(owner) && _whisperUnsubArmed !== null && !_sttCaptureLost`.
 
@@ -1066,11 +1066,11 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 | No production mount keys ProfileChatTab or its panel by agent | Grep `<ProfileChatTab` and `<AgentProfilePanel` in `ui/src` excluding tests | MobileShell.tsx:261, CompactApp.tsx:253, AgentProfilePanel.tsx:875, App.tsx:135; none has `key` | yes |
 | The cue's setters | Grep `setOpenMicReleased` in `ProfileChatTab.tsx` at `98c0a48f9` | :540 (declaration), :2369, :2380, :2387, :2427, :2428, :2624, :2625; after E4a also the hydration effect's line, and the later lines move down by 1 | yes |
 | Only File 2 reads the cue | Grep `bf1025-open-mic-released\|Open mic off` in `ui/src` | ProfileChatTab.tsx, File 2 | yes |
-| No test pins the hydration effect's body | Grep `setMicMode\|loadMicMode\|emptyTranscriptCount\|setMicMenuOpen\|\[agentId\]` in `ui/src/**/*.test.tsx` | bf290:118 (a comment); no `?raw` match | yes |
+| No test pins the hydration effect's body | Grep `setMicMode\|loadMicMode\|emptyTranscriptCount\|setMicMenuOpen\|\[agentId\]` in `ui/src/**/*.test.tsx` | bf290:118 (a comment) and two `[agentId]` array literals that are not the effect (`MobileShell.conversation.ad1308s3b.test.tsx:98`, `ProfileChatTab.personality.test.tsx:36`); none of the seven tests that import `ProfileChatTab.tsx?raw` has a match, and none of them scans the hydration effect or the cue | yes |
 
 ## Build notes
 
-Written at M4 on 2026-12-18 from the tree at `4c04e63c5` (M2c's commit, branch `fix/bf-1025-s2a-press-stops-speech-20261218`, stacked on BF-1029 slice 3's head `6b532a643`), the Builders' commit bodies and the orchestrator's own runs. Counts of cases, rows and files are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree. Updated at M7 on 2026-12-19 for the round-1 repair: see the last part, `### Round-1 repair`.
+Written at M4 on 2026-12-18 from the tree at `4c04e63c5` (M2c's commit, branch `fix/bf-1025-s2a-press-stops-speech-20261218`, stacked on BF-1029 slice 3's head `6b532a643`), the Builders' commit bodies and the orchestrator's own runs. Counts of cases, rows and files are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree. Updated at M7 on 2026-12-19 for the round-1 repair: see `### Round-1 repair`. Updated at M10 on 2026-12-19 for the round-2 repair: see the last part, `### Round-2 repair`.
 
 ### What was built
 
@@ -1659,6 +1659,8 @@ The orchestrator's replay of both files together on the candidate printed `Tests
 | `src/__tests__` | the 16 `ProfileChatTab*` test files, in two runs | 112 tests passed |
 | the consumers of the real controller | `conversationSttRecovery.bf1029s3`, `voiceE2E.preload.bf1029s2`, `voiceE2E.smoke`, `AgentProfilePanel.ad1074a`, `AgentProfilePanel.avatarPlacement` and `AgentProfilePanel.threadKeyed`, in one run | 53 tests passed |
 
+**Superseded by the campaign of the round-2 repair (`### Round-2 repair`, below).** The repair changed `ProfileChatTab.tsx` and File 2, so section 6's 31 rows were run again on the repaired tree. The campaign below and its table are kept as the record of the candidate `3c7fe69e5`.
+
 **Campaign of record.** The orchestrator's campaign of record (section 6's rules), run in full on the repaired tree: **30 of 30 rows killed by the case each row names; 0 restore failures; baseline: `press` 27 passed.** It replaces the campaign of `4c04e63c5` above, because the repair changed both production files and added eleven rows.
 
 - **Candidate.** `3c7fe69e5ce392404d64608280a5dbb73abb61a2` (tree `abcfe8abc527a2c53f0d25d3e968ea7fd38c7d5c`, `ui` tree `53aca5624cb597c38a3af52001405d5eb6122557`, both as in the table above), M5's commit, exported by `git archive` of `ui/` to a scratch directory (`node_modules` a junction into the build work tree's install) and run through the guarded runner one row at a time, 2026-12-19 04:53Z to 05:01Z. The commit that carries these notes changes no `ui` file.
@@ -1712,3 +1714,130 @@ The orchestrator's replay of both files together on the candidate printed `Tests
 
 - F247 on #2034 (the wake-word gap above). The comment is `https://github.com/seangalliher/ProbOS/issues/2034#issuecomment-7861367771`; the pull request number and the merge commit are patched into it after the merge.
 - Every run of File 2 prints one `[live-drop] stale_transcript dropped transcript_repair (... detail=fetch_failed)` line on stdout. It is console output of the harness's network double, not a failure, and the file printed it before the repair.
+
+### Round-2 repair
+
+Written at M10 on 2026-12-19. The parts above describe the candidate `4c04e63c5`, the round-1 repair `3c7fe69e5` and its documents commit `98c0a48f9`; they stay as they were written, except where a sentence there is marked superseded. This part records the repair of review round 2.
+
+Review round 2 (a fresh `Diff Reviewer` on `gpt-6.1-sol`, 2026-12-19, about 14 minutes, a review of the delta from `4b80a2043` to `98c0a48f9`; it ran no test, type check, build or probe, only the three Python document checks its brief allowed, the DECISIONS entry check, the campaign table check and the ledger check, and all three passed; its report is not in the repository) returned **REQUEST CHANGES** with `Size findings: 0`. Its properties 1 to 5, 7 to 10, 12 and 13 held; 6 and 11 did not hold completely (R2-1 and R2-2). The Architect's repair ruling (a read-only consult, 2026-12-19, 05:51Z to 06:01Z) amended this prompt, and M8 built the repair. The Architect ruled that the repair changes no shared contract, so round 3 reviews the delta.
+
+**The findings and the rulings.**
+
+| Finding | What round 2 said | The Architect's ruling | Where it lives |
+|---|---|---|---|
+| R2-1 (P2, ordinary reach, a regression the round-1 repair introduced) | The round-1 repair removed the arm effect's unconditional reset of the cue, and nothing else clears it when the view switches to another agent: the cue is one unkeyed boolean, and no production mount keys the view by agent. So agent A's released cue shows on agent B whose first Conversation arm is queued behind a press-to-talk lease (a queued arm tells the view nothing), and B's press re-arms (queued again) instead of opening a press capture | Repaired: the cue belongs to the agent whose open mic was released, so the agent-switch hydration effect clears it (one added line, E4a). It runs only when `agentId` changes, so no same-agent re-run clears the cue (P13 stays green). Rejected, with reasons in section 2: a cue held per agent, and a reset in the arm effect that compares the previous run's agent | E4a; case P16; row S24; sections 2, 8 and 14 |
+| R2-2 (P3, ordinary reach, a regression of the change's own wording) | `PROGRESS.md`'s Change bullet said the cue "stays until an open mic listens"; turning call audio off, or switching to press-to-talk, clears it with no open mic listening | Repaired: the PROGRESS bullet, the DECISIONS entry and section 10 say "until an open mic listens, the view arms none or the view switches to another agent" | `PROGRESS.md`, `DECISIONS.md`, sections 10 and 11 |
+| Noted, no change (the reviewer's note on tests) | P14 and P15 stay green when the whole round-1 repair is reverted: they defend the relocated resets, not the candidate's unconditional reset | None needed: section 4 says so ("P14, P15 and P16 because every run of the candidate's arm effect clears the cue") | section 4 |
+| Noted, recorded (the reviewer's note on slice 3's test) | `conversationSttRecovery.bf1029s3.test.ts:106` arms a scoped capture and calls it "the mic press"; since slice 2a the Conversation-mode press restarts the open mic's own capture, so that case is not an end-to-end test of the button (P10 is) | Not changed: it is slice 3's file, which this prompt forbids touching; recorded as F248 on #2034 (`https://github.com/seangalliher/ProbOS/issues/2034#issuecomment-7862231453`) | #2034 only |
+
+**What was built.**
+
+| Commit | What it is | Tree | `ui` tree |
+|---|---|---|---|
+| `98c0a48f946940fac7431f34913b8a6928fe412a` | M7: the documents of the round-1 repair, the commit round 2 reviewed | `da6a185d15e6dc03c000563544e4372a087a0182` | `53aca5624cb597c38a3af52001405d5eb6122557` |
+| `f15503ea13956009244138767c3df4acc626a844` | this prompt amended by the Architect's round-2 ruling, applied mechanically by the orchestrator's script (19 steps, each anchor matching once); no `ui` file changes | `09aed873f6b0e6eaedd427e85d2de42541e2b64c` | `53aca5624cb597c38a3af52001405d5eb6122557` |
+| `b9db0f46d04198b6dd41ab67e60e7f61b2dc521f` | M8 (Builder `bf1025s2a-m8`): File 2's harness additions and case P16, then block E4a | `2874e4c482ef4f3abe4c8a1e8c9b44918108ee93` | `19ca3b47e1ce7a9a818d4d4bd68df0eb4e0a1d81` |
+
+`git log --oneline 98c0a48f9..b9db0f46d`, at `b9db0f46d`, prints:
+
+```
+b9db0f46d BF-1025 slice 2a, M8: the round-2 repair: the released-open-mic cue is cleared when the view switches agent (E4a), with case P16
+f15503ea1 BF-1025 slice 2a, round 2: the Architect's repair amendment to the contract
+```
+
+`git diff --name-status 98c0a48f9 b9db0f46d -- ui` prints:
+
+```
+M	ui/src/components/profile/ProfileChatTab.tsx
+M	ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+`git diff --numstat 98c0a48f9 b9db0f46d -- ui` prints:
+
+```
+1	0	ui/src/components/profile/ProfileChatTab.tsx
+54	4	ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+The view is the amended blocks' result byte for byte: the orchestrator's script `s2a_apply_check.py` (not in the repository), run on 2026-12-19 against this work tree at `b9db0f46d` with `--no-s3 --compare`, printed `ok ... applies once` for all 18 blocks on the blobs of `46c88327b`, `ok compare` for both production files and `RESULT: ALL BLOCKS APPLY ON BOTH TREES`; its sibling `check_rows_oracle.py` (also not in the repository) printed `OK: 31 rows, every ... occurs exactly once ... (24 chat, 7 ctl)` against the same two files. The controller is unchanged since `3c7fe69e5`. Case P16 is the Architect's code unchanged (the orchestrator compared it with the text of his answer). Git blobs, first 12 hex digits (`git rev-parse b9db0f46d:<path>`):
+
+| Path (under `ui/`) | at `b9db0f46d` | at `3c7fe69e5` |
+|---|---|---|
+| `src/audio/conversationController.ts` | `09d94eb9dc3c` | `09d94eb9dc3c` |
+| `src/components/profile/ProfileChatTab.tsx` | `409ffaa1dbe2` | `04e32b74e5a6` |
+| `src/audio/__tests__/conversationController.capture.bf1025s2a.test.ts` (File 1) | `c438724d12fe` | `c438724d12fe` |
+| `src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx` (File 2) | `6d8f8f4925e0` | `d9a95456994a` |
+
+**Red first.** File 2 was amended and run before E4a, on the unrepaired view (the candidate `98c0a48f9`'s, byte for byte): the Builder's run (M8, its report) and the orchestrator's replay on an export of `98c0a48f9` with the new File 2 (2026-12-19 06:31Z; its log is not in the repository).
+
+| File | Tree it ran on | Red, and why | Green there |
+|---|---|---|---|
+| File 2 (the harness additions; P16 new) | the candidate's controller and view | P16, at its first assertion after its premises, `expect(cue()).toBeNull()`: agent B's view showed agent A's cue | P1 to P15 (20 runs) |
+
+The orchestrator's replay of both files together on the candidate printed `Tests  1 failed | 27 passed (28)`, and its one failing title is P16, at the line above. After E4a both files pass whole (28 runs). Section 4's "Red on the candidate `98c0a48f9`" table states the same.
+
+**Counts on the repaired tree.** Each is a Builder's guarded run (`--maxWorkers=1`) in M8, on the working tree that became `b9db0f46d`; the start charge is the host's commit charge when the run began, and `peakTreeMB` is the runner's peak reading of the run's process tree.
+
+| What | Command (from `ui/`) | Result |
+|---|---|---|
+| types | `npx tsc -b` | exit 0 (start charge 87.7%, peakTreeMB 1,261, 22.7 s; three earlier tries were refused for a charge above the runner's bound, about three minutes in all) |
+| the two amended files | File 1 and File 2 whole (the orchestrator's own run at 06:31Z agrees) | 28 passed (7 and 21) |
+| audio folder | `src/audio/__tests__`, in 5 chunks | 58 files and 796 tests passed |
+| profile folder | `src/components/profile/__tests__`, in 7 chunks | 75 of its 76 files and 954 tests passed; `ConsultedEvidence.test.tsx` is the 76th, the known cap culprit of the notes above, and runs once in the next window with no gate running |
+| `src/__tests__` | the 16 `ProfileChatTab*` test files, in two runs | 112 tests passed |
+| the consumers of the real controller | `conversationSttRecovery.bf1029s3`, `voiceE2E.preload.bf1029s2`, `voiceE2E.smoke`, `AgentProfilePanel.ad1074a`, `AgentProfilePanel.avatarPlacement` and `AgentProfilePanel.threadKeyed`, in one run | 53 tests passed |
+
+**Campaign of record.** The orchestrator's campaign of record (section 6's rules), run in full on the repaired tree: **31 of 31 rows killed by the case each row names; 0 restore failures; baseline: `press` 28 passed.** It replaces the campaign of `3c7fe69e5` above, because the repair changed `ProfileChatTab.tsx` and added one row (S24).
+
+- **Candidate.** `b9db0f46d04198b6dd41ab67e60e7f61b2dc521f` (tree `2874e4c482ef4f3abe4c8a1e8c9b44918108ee93`, `ui` tree `19ca3b47e1ce7a9a818d4d4bd68df0eb4e0a1d81`, both as in the table above), M8's commit, exported by `git archive` of `ui/` to a scratch directory (`node_modules` a junction into the build work tree's install) and run through the guarded runner one row at a time, 2026-12-19 06:32Z to 06:53Z; the runner refused 24 starts for the host's commit charge (above its 89% bound) and each was waited out for 30 s, about 12 of those 21 minutes. The commit that carries these notes changes no `ui` file.
+- **Command.** One command for every row, `press` = File 1 and File 2 (section 6's Run line), with `--maxWorkers=1 --cache=false` and a 1,024 MB cap. The baseline passed first: `Tests  28 passed (28)`, 6.4 s.
+- **Rows.** The orchestrator's spec generator (`make_mut_spec_bf1025s2a.py`, not in the repository) checked, before it wrote the spec, that the table has exactly the rows S1 to S24 and K1 to K7 with the killed-by cells it knows, that each `old` occurs exactly once in its file's blob at the candidate, and that each named case's title is in its test file. Each row applied its edit to the export, ran the command and restored the file (0 restore failures). Each row of the table below agrees with section 6 in row id, file and named case (checked at M10).
+- **sha256 of the two mutated files in the export** (working-tree line endings; each restored after every row): `ProfileChatTab.tsx` `79ADD8C2706B3591E81213A385ADB0AD430E0AFAFC042802E2963AA8D55DCA1C`; `conversationController.ts` `B58E89CA8904C3952F88A72F51B1AC464918FECE2F0F6045273A401A0F8B1768`. The orchestrator re-ran `Get-FileHash -Algorithm SHA256` on those two paths in the export after the campaign and in this work tree at `b9db0f46d`, and the values are equal; M10 did so again in this work tree.
+- **How a row is read.** A row counts as killed only when its named case is among the failing titles of its own log; a mutant may fail more cases than its named one (the table's last column). Row S24 (the E4a line deleted) fails P16 alone.
+
+| Row | File | Named case | Result of its command | Other cases that also failed |
+|---|---|---|---|---|
+| S1 | ProfileChatTab.tsx | P9 | 1 failed, 27 passed | 0 |
+| S2 | ProfileChatTab.tsx | P3 | 6 failed, 22 passed | 5 |
+| S3 | ProfileChatTab.tsx | P1 | 6 failed, 22 passed | 5 |
+| S4 | ProfileChatTab.tsx | P5 | 4 failed, 24 passed | 3 |
+| S5 | ProfileChatTab.tsx | P8 | 1 failed, 27 passed | 0 |
+| S6 | ProfileChatTab.tsx | P3 | 4 failed, 24 passed | 3 |
+| S7 | ProfileChatTab.tsx | P4 | 1 failed, 27 passed | 0 |
+| S8 | ProfileChatTab.tsx | P9 | 1 failed, 27 passed | 0 |
+| S9 | ProfileChatTab.tsx | P7[call] | 1 failed, 27 passed | 0 |
+| S10 | ProfileChatTab.tsx | P7[ordinary chat] | 1 failed, 27 passed | 0 |
+| S11 | ProfileChatTab.tsx | P6[call] | 4 failed, 24 passed | 3 |
+| S12 | ProfileChatTab.tsx | P6[call] | 4 failed, 24 passed | 3 |
+| S13 | ProfileChatTab.tsx | P6[call] | 7 failed, 21 passed | 6 |
+| S14 | ProfileChatTab.tsx | P6[call] | 2 failed, 26 passed | 1 |
+| S15 | ProfileChatTab.tsx | P6[ordinary chat] | 2 failed, 26 passed | 1 |
+| S16 | ProfileChatTab.tsx | P12 | 1 failed, 27 passed | 0 |
+| S17 | ProfileChatTab.tsx | P10[ordinary chat] | 2 failed, 26 passed | 1 |
+| S18 | ProfileChatTab.tsx | P11[call] | 1 failed, 27 passed | 0 |
+| S19 | ProfileChatTab.tsx | P11[ordinary chat] | 1 failed, 27 passed | 0 |
+| S20 | ProfileChatTab.tsx | P13[call] | 1 failed, 27 passed | 0 |
+| S21 | ProfileChatTab.tsx | P13[ordinary chat] | 1 failed, 27 passed | 0 |
+| S22 | ProfileChatTab.tsx | P14 | 1 failed, 27 passed | 0 |
+| S23 | ProfileChatTab.tsx | P15 | 1 failed, 27 passed | 0 |
+| S24 | ProfileChatTab.tsx | P16 | 1 failed, 27 passed | 0 |
+| K1 | conversationController.ts | C3 | 1 failed, 27 passed | 0 |
+| K2 | conversationController.ts | C4 | 1 failed, 27 passed | 0 |
+| K3 | conversationController.ts | C2 | 4 failed, 24 passed | 3 |
+| K4 | conversationController.ts | C3 | 2 failed, 26 passed | 1 |
+| K5 | conversationController.ts | C1 | 13 failed, 15 passed | 12 |
+| K6 | conversationController.ts | C6 | 3 failed, 25 passed | 2 |
+| K7 | conversationController.ts | C7 | 1 failed, 27 passed | 0 |
+
+**The whole UI suite.** It has not run on the repaired tree. The partial run under "The whole UI suite" above is of `4c04e63c5`. The rest runs once, on the final candidate, in a window with no gate running, before the push, and its result goes in the PR body.
+
+**Readings where this prompt or the brief was silent (the Builder's report and the orchestrator's).**
+
+- M8: `type RenderResult` goes last in the import block, as the file's `type Lease` and `type TransformersSttStatus` do; the two constants sit directly after `MIC_KEY`; `mountDm`'s doc comment is left as it was. The red-first run was in the work tree, as the brief said, where this prompt's M8 row says "scratch export": the view there is byte-identical to the candidate's, because the two commits differ only in this prompt, and the orchestrator's replay ran on an export. The profile folder run covered 75 of 76 files because the runner excludes `ConsultedEvidence.test.tsx`; the Builder found in a search that it does not mention `ProfileChatTab`, `conversationController`, the cue or `armConversationMode`.
+- The orchestrator ran all 31 rows of the campaign, not only S1 to S24: this prompt lets K1 to K7 carry over from the round-1 campaign when `conversationController.ts` and File 1 hash as that campaign recorded (they do), and they were run again anyway, so the campaign of record is one run of one table.
+- The orchestrator made two edits to this prompt's own text after checking its citations against the tree, and nothing else in the text was changed. In section 15's new round-2 table, the row on tests that pin the hydration effect: its command prints three lines (two of them `[agentId]` array literals) and seven tests import `ProfileChatTab.tsx?raw`, none of which scans the hydration effect or the cue; the cell had listed one line. In section 2, the cue's last bullet: the controller's queued branch is `:372-386` and the release of a later grant `:342-352`, which the text had given as `:369-383` and `:338-350`. The view's line numbers in section 15's list are those of the candidate `98c0a48f9`, before E4a: at `b9db0f46d` every line after E4a's (`:699`) is one higher.
+
+**Findings recorded.**
+
+- F248 on #2034 (the slice 3 test comment above). The comment is `https://github.com/seangalliher/ProbOS/issues/2034#issuecomment-7862231453`; the pull request number and the merge commit are patched into it after the merge.
+- Every run of File 2 prints one `[live-drop] stale_transcript dropped transcript_repair (... detail=fetch_failed)` line for each thread it mounts on stdout (P16 mounts two, so the two files print 22 in all). It is console output of the harness's network double, not a failure, as in the round-1 part.
