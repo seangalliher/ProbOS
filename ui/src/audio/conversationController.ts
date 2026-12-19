@@ -63,6 +63,7 @@ import {
 } from './voiceActivity';
 import { stopSpeaking as _stopSpeaking } from './voice';
 import { attachBargeInDetector as _attachBargeInDetector } from './bargeInDetector';
+import { CONVERSATION_PAUSE_DEFAULT_MS } from './conversationTuning';
 
 export type ConversationState =
   | 'inactive'
@@ -135,6 +136,15 @@ export interface ArmOptions {
   /** BF-1025 S2a (#1959): called once per arm with this arm's ``OpenMicCapture``. An observer that throws does
    *  not stop the arm. */
   onCapture?: (capture: OpenMicCapture) => void;
+  /** BF-1025 S2b-1 (#1959): the end-of-speech pause (ms) this arm asks the voice-activity tap for. The tap reads it
+   *  on each frame of a pause, so a change applies at the next frame without a re-arm, and bounds it (BF-316's
+   *  700 ms floor, the 5 s cap). CONVERSATION_PAUSE_DEFAULT_MS when omitted, when it throws, or when it returns
+   *  anything but a finite number. */
+  speechEndHangoverMs?: () => number;
+  /** BF-1025 S2b-1 (#1959): ``true`` when a pause in the Captain's speech begins; ``false`` when speech resumes, when
+   *  the speech ends and when the voice-activity loop stops, so ``false`` can come with no pause running. Heard while
+   *  this arm's tap subscription lasts; the tap's Tier-2 catch keeps an observer that throws from stopping it. */
+  onPause?: (pausing: boolean) => void;
   /** Defaults; tests override. */
   silenceTimeoutMs?: number;
   bargeInEnabled?: boolean;
@@ -196,9 +206,6 @@ const _stateListeners: Set<(s: ConversationState) => void> = new Set();
 // ``voiceActivity.FRAME_SAMPLES``.
 const _FRAME_MS = 30;
 
-/** BF-1025 S1 (#1959): conversation mode ends the Captain's turn after this much silence (BF-316's
- *  700 ms stays for press-to-talk). Thinking pauses run 1 to 2 s; 1.5 s is the issue's upper value. */
-export const CONVERSATION_SPEECH_END_HANGOVER_MS = 1500;
 /** BF-1025 S1: how often a call's release timer reads ``replyActive``. */
 const REPLY_POLL_MS = 1000;
 /** BF-1025 S1: ``replyActive`` keeps a call's open mic for at most this long after the Captain's last
@@ -389,6 +396,18 @@ export function armConversationMode(opts: ArmOptions): () => void {
   };
 }
 
+/** BF-1025 S2b-1 (#1959): the pause this arm asks the tap for: its ``speechEndHangoverMs`` when that returns a
+ *  finite number, else CONVERSATION_PAUSE_DEFAULT_MS (conversationTuning.ts). */
+function _askedPauseMs(owner: ControllerOwner): number {
+  try {
+    const value = owner.opts.speechEndHangoverMs?.();
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  } catch {
+    // Tier-2: a pause getter that throws keeps the default pause.
+  }
+  return CONVERSATION_PAUSE_DEFAULT_MS;
+}
+
 function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
   if (!_owns(owner)) return;
   // STT.
@@ -408,10 +427,16 @@ function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
     // already taps it. We only care about VAD events.
     onFrame: () => undefined,
     onSpeechStart: () => _onVadSpeechStart(owner),
-    // BF-1025 S1: conversation mode waits 1.5 s of silence before ending the Captain's turn.
-    speechEndHangoverMs: CONVERSATION_SPEECH_END_HANGOVER_MS,
-    // onSpeechEnd not required — whisperStt's transcription pipeline
-    // fires onTranscript when the utterance closes.
+    // BF-1025 S1: conversation mode waits for the Captain's pause before ending his turn. S2b-1: the tap reads
+    // this on each frame of a pause, so a pause picked while armed applies at the next frame.
+    get speechEndHangoverMs(): number {
+      return _askedPauseMs(owner);
+    },
+    // BF-1025 S2b-1 (#1959): ``ArmOptions.onPause``; the end of speech and a stopped loop end a pause too. The
+    // transcript itself still comes from whisperStt's pipeline when the utterance closes.
+    onPauseChange: (pausing: boolean) => owner.opts.onPause?.(pausing),
+    onSpeechEnd: () => owner.opts.onPause?.(false),
+    onLoopStopped: () => owner.opts.onPause?.(false),
   };
   _vadUnsub = _subscribePcm(vadHandler);
   if (!_owns(owner)) return;

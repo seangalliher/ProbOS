@@ -84,8 +84,13 @@ export interface PcmTapHandler {
   onSpeechEnd?(now: number): void;
   /** BF-1025 S1 (#1959): the sustained silence (ms) this subscriber needs before ``onSpeechEnd``.
    *  The end of speech is one event for every subscriber, so the tap waits for the longest any
-   *  subscriber asks, never less than SILENCE_HANGOVER_MS and never more than 5 s. */
+   *  subscriber asks, never less than SILENCE_HANGOVER_MS and never more than 5 s. BF-1025 S2b-1: read
+   *  on each frame of a pause, so a getter's change applies at the next frame. */
   speechEndHangoverMs?: number;
+  /** BF-1025 S2b-1 (#1959): ``true`` at the frame that starts the silence clock (a pause in speech began);
+   *  ``false`` at the frame of speech that resumes before the pause reaches the hangover. A pause that reaches
+   *  the hangover ends with ``onSpeechEnd``, and a stopped loop with ``onLoopStopped``: neither tells ``false``. */
+  onPauseChange?(pausing: boolean, now: number): void;
   /** BF-1032 (#1979): the loop was stopped by ``stopVoiceActivity``. Every sample this subscriber holds came
    *  from the stopped loop's microphone: drop it, an utterance in progress included, and dispatch nothing.
    *  No ``onSpeechEnd`` follows for that utterance; the next loop's first speech frame fires ``onSpeechStart``.
@@ -119,6 +124,18 @@ function _speechEndHangoverMs(): number {
     if (typeof asked === 'number' && Number.isFinite(asked) && asked > hangover) hangover = asked;
   }
   return Math.min(hangover, SPEECH_END_HANGOVER_MAX_MS);
+}
+
+/** BF-1025 S2b-1 (#1959): tells every subscriber that a pause in speech began or ended (``onPauseChange``). */
+function _tellPause(loop: LoopState, pausing: boolean, now: number): void {
+  for (const handler of _pcmSubscribers) {
+    if (_loopStale(loop)) return;
+    try {
+      handler.onPauseChange?.(pausing, now);
+    } catch {
+      // Tier-2: an observer of pauses cannot change the speech boundaries.
+    }
+  }
 }
 
 interface LoopState {
@@ -217,13 +234,16 @@ export async function _processFrame(buffer: Float32Array, now: number = Date.now
       // BF-316: ANY new above-threshold frame during speech resets the
       // silence-hangover timer. This lets micro-pauses between syllables
       // pass without ending the utterance.
+      const resumed = loop.tapSilenceStartAt !== null;
       loop.tapSilenceStartAt = null;
+      if (resumed) _tellPause(loop, false, now); // BF-1025 S2b-1 (#1959): speech resumed inside the hangover, so the pause is over
     } else if (!aboveThreshold && loop.tapSpeaking) {
       // BF-316: don't fire onSpeechEnd until the silence has been
       // sustained for SILENCE_HANGOVER_MS. The first sub-threshold
       // frame just starts the clock.
       if (loop.tapSilenceStartAt === null) {
         loop.tapSilenceStartAt = now;
+        _tellPause(loop, true, now); // BF-1025 S2b-1 (#1959): a pause in speech began at this frame
       } else if (now - loop.tapSilenceStartAt >= _speechEndHangoverMs()) {
         loop.tapSpeaking = false;
         loop.tapSilenceStartAt = null;
