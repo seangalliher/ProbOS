@@ -541,3 +541,79 @@ C6 CLAIM: BF-1090 is unused
    RUN:   git log --all --format=%s -i --grep="BF-109[0-9]"; gh issue list --state all --search "BF-1090 in:title"; Glob prompts/bf-109*
    FOUND: nothing in all three
 ```
+
+## Build notes
+
+Written at M3 on 2026-12-19 from the tree at `b71f1f86a` (branch `fix/bf-1090-main-chat-stt-scope-20261219`), the Builders' reports and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree.
+
+### What was built
+
+| Commit | What it is | Tree | `ui` tree |
+|---|---|---|---|
+| `0cd63916d8db38d9b0bb989b5ebb70f71577133a` | this prompt: the Architect's draft (`Drafted by: claude-architect`, a read-only consult of 2026-12-19, 14:38Z to 14:53Z, against `origin/main` `cf1ffd30b`; `Design: revised`), copied byte for byte by the orchestrator's extraction script (`extract_architect_prompt.py`, not in the repository) | `79c6560a7338994ab495cacfc0e929dad2c370ad` | `19ca3b47e1ce7a9a818d4d4bd68df0eb4e0a1d81` |
+| `4b57db73baf4e6acab3741c8b368a17348983eca` | M1 (Builder `bf1090-m1`): the tests first (blocks T1 to T5, F1 and F2), then the production block E1; guarded runs only | `fa1d0c1f19526eb500c5afe43787f5ecafdaa13b` | `f8699a7de3de02440daf44f3800ae4f515898699` |
+| `b99c2dc2b62cbce83f0343ad194c407586bb7300` | the contract's repair of review round 1 (the live check's prerequisite, two case titles, the harness inventory, the recovery wording, one absence claim); no `ui` file changes | `e3befbaa0f658c2400e7bf908bfe0f241db3f6df` | `f8699a7de3de02440daf44f3800ae4f515898699` |
+| `0cb593538297e9ca627da052d618c1be12b05f62` | M1b (Builder `bf1090-m1b`): the case ids `U1` and `U2` in the titles of the two edited cases (blocks T2 and T3 as amended) | `114c78c2b57ffa11b32702922f93fcfbdab6ed1d` | `a773589fb7c471050140a1345cc92c9317d392c6` |
+| `b71f1f86a384fbe4fc889245dde5a6b75f030f2f` | the merge of `origin/main` (f83a0eaf1), after the pull request #2198 of the batch of #1956 and #2192; clean: this branch had not yet touched `PROGRESS.md`, `DECISIONS.md` or the ledger pair, so none of them conflicted and this change's documents are written on top of main's entries | `06d223487fd79ed68d22c0e738dec3e945f34e99` | `7e2f56ac7f51e055a985c141b4d1fc93bbc657f9` |
+
+This change's base is `origin/main` `f83a0eaf1905e4fdd02e941448c0c072e95e04fe`. `git diff --name-status f83a0eaf1 b71f1f86a -- ui`, at `b71f1f86a`:
+
+```
+M	ui/src/__tests__/IntentSurface.audioRender.test.tsx
+M	ui/src/__tests__/conversationSttRecovery.bf1029s3.test.ts
+M	ui/src/components/IntentSurface.tsx
+```
+
+`git diff --numstat f83a0eaf1 b71f1f86a -- ui`, at `b71f1f86a`:
+
+```
+119	7	ui/src/__tests__/IntentSurface.audioRender.test.tsx
+5	4	ui/src/__tests__/conversationSttRecovery.bf1029s3.test.ts
+7	5	ui/src/components/IntentSurface.tsx
+```
+
+The three files are the contract's blocks. The orchestrator's script `check_blocks_bf1090.py` (not in the repository) applied the blocks E1, T1 to T5, F1 and F2 (T2 and T3 as amended by review round 1, so that the two edited cases carry the ids U1 and U2) to the base's files and emitted the expected files, asserting that each SEARCH occurs once; the files of the tree of `0cb593538` have the same sha256 (working-tree line endings): `IntentSurface.tsx` `E55EB50AE599D421ED5D078EA98565F5503C423A92020E1263F361ED494C6AAE`, `IntentSurface.audioRender.test.tsx` `DE7616EE344ADDE6C221288BF449B8AFA8E5212CAC1B3FE8F90F009EDC9B2A05` and `conversationSttRecovery.bf1029s3.test.ts` `790682814977A57BB0983D12D34E34BFE23C83DD1F1FD84BA67202800668B0E3`. Before the two titles of M1b, File A's sha256 was `343C2C6E5292D68988E620EE922F28340202A15CAE5F10635ED4C750989ECFA1` (the tree of `4b57db73b`).
+
+### Red first (M1)
+
+The Builder's guarded runs (`vitest_guarded.ps1`, one worker; each line is the run's `Tests` line from its log):
+
+| Run (label) | What was run | `Test Files` | `Tests` |
+|---|---|---|---|
+| `m1-1090-base` | the six files of the contract's section 7 on the unedited tree of `0cd63916d` | 6 passed (6) | 52 passed (52) |
+| `m1-1090-red` | File A and File B, the tests applied, E1 not: red are the three variants of U1 (`arm-before-subscribe`, before its title carried the id) (3 in the log), S1 (2), S2 (2) and S3 (1); the other cases pass | 1 failed, 1 passed (2) | 8 failed, 7 passed (15) |
+| `m1-1090-green` | the six files with E1 | 6 passed (6) | 57 passed (57) |
+| `m1b-1090` | File A with the case ids in the titles of U1 and U2 | 1 passed (1) | 14 passed (14) |
+
+### Campaign of record (M2)
+
+Each run is `tools/run_bf1090_rows.py` (the orchestrator's script, not in the repository) calling the guarded wrapper once on File A with the row's scratch edit applied to `IntentSurface.tsx`, on the tree of `0cb593538`; the files' sha256 before each run are the expected ones above, and each scratch edit was reverted by restoring the file's bytes and comparing the sha256. A kill counts only when it comes from the case the row names.
+
+| Run | Scratch edit | `Tests` line | Cases that failed (named case in bold) |
+|---|---|---|---|
+| BASE | none (the candidate as built) | 14 passed (14) | none |
+| R1 | the main chat arms in the legacy domain again (`armWhisperStt()`) | 10 failed, 4 passed (14) | **S1**, S2, S3, U1, U2 |
+| R2 | the main chat subscribes to transcripts in the legacy domain | 8 failed, 6 passed (14) | S2, **S3**, U1, U2 |
+| R3 | the main chat subscribes to the transcribing state in the legacy domain | 1 failed, 13 passed (14) | **S3** |
+
+### Review round 1 and its repair
+
+The first review (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the whole candidate at `4b57db73b`, a read-only review that ran no test) returned NOT READY with `Size findings: 0` and the findings 1 to 6; each was confirmed by reading and repaired (the contract's repair is the commit `b99c2dc2b`, the titles are M1b).
+
+| Finding | Priority | What it was | Resolution |
+|---|---|---|---|
+| 1 | P2 | The live check omitted the prerequisite that the browser's audio loop runs (it starts only when `perception.vad_engagement_enabled` is true) | Section 12's live check states it and asks for one spoken test before the toggle |
+| 2 | P3 | The titles of the two edited cases U1 and U2 lacked their case ids | Blocks T2 and T3 and File A carry `U1 ` and `U2 ` (M1b) |
+| 3 | P3 | The M1 commit message says that every listed failure follows its premise assertion, while the three runs of U1 fail at their first assertion | Corrected here, and that commit message is not rewritten: U1 fails the scoped-arm assertion, which has no premise before it; S1 to S3 fail after their setup premises |
+| 4 | P3 | The harness inventory ("doubles only at ...") was incomplete | Section 10's property 5 names what `setupCapture` substitutes; File B's header sentence is untouched (it is the point of a separate follow-up on #2034) |
+| 5 | P3 | The main chat's recovery after a speech-worker failure was described as needing a wake-word toggle | The places that said so now say "until its effect runs again (wake-word mode or offline speech-to-text toggled, or the view remounted)" |
+| 6 | P3 | "No outside analogue" had no evidence | Section 14 says that the change reuses ProbOS's existing capture-scope mechanism |
+
+### Departures
+
+1. PROMPT's M1 step 1 expects HEAD to be `cf1ffd30b`; the tree's HEAD was the contract's own commit `0cd63916d` on top of it (the Builder's brief said so); no block depends on it.
+
+### Findings recorded
+
+1. The focused set of the contract's section 7 passes on the unedited tree and with the production block; the two files of the tests-first run fail exactly in the cases of the red-first table above (the Builder's runs).
+2. The whole UI suite and `npx tsc -b` had not been run on this candidate when these notes were written; they run once on the frozen candidate after the review of these documents, and the pull request carries the results.

@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1090 -- the main chat's wake-word capture gets its own capture scope (2026-12-19, #1959, F247 of #2034)
+- **The rule.** The main chat's always-on offline speech-to-text arms and listens in a capture scope of its own. The legacy capture domain is left to the conversation controller's open mic. Neither can cancel the other's capture.
+- **Why.** Both shared the legacy domain, whose disarm cancels it for everyone with no status. Turning wake-word mode off left a profile's open mic deaf while it still read live, so a mic press did nothing (F247, from BF-1025 slice 2a). The open mic's release left the main chat deaf in the same way.
+- **Not covered.** Cross-talk while both are on (each still hears the microphone; F249); two transcriptions per utterance in that state; the main chat stays off after a speech-worker failure until its effect runs again (wake-word mode or offline speech-to-text toggled, or the view remounted).
+- **Rejected.** A liveness read in the speech module (repairs only the press); a scope for the controller (rewrites slice 2a's restart and slice 3's retap); reference-counting the legacy domain (changes its contract); every press restarts (drops what the open mic heard).
+
 ### BF-1089 -- the HXI calculator fixture's Python child gets its own home and refuses any archive outside its folder (2026-12-19, #2192)
 - **The rule.** A vitest fixture that boots a ProbOS runtime in a Python child gives the child a home inside its own temporary folder (HOME, USERPROFILE and XDG_DATA_HOME, with inherited spellings dropped). Before anything from tests/ loads, the child checks that the production resolver puts the Ship's Archive inside that folder; otherwise it exits non-zero and the fixture fails with the BF-1089 message. When it is inside, the child reports the path relative to the folder, and the fixture requires that path to lie under home.
 - **Why.** BF-919's guard (#1632) lives in tests/conftest.py, which a runpy child never loads, so the fixture opened the operator's archive on every run.
