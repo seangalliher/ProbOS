@@ -33,9 +33,11 @@
  *   (call path, ``replyActive`` given: the 30s counts only quiet after the agent's turn; BF-1025 S1)
  *   (call path: speech while the agent's turn is pending is held and sent as the next turn; BF-1088)
  *
- * Press-to-talk preempts the conversation through the standard
+ * A higher-priority mic holder preempts the conversation through the
  * BF-318 priority order. ``onPreempted`` triggers a clean disarm; the
- * caller may re-arm on the next active-agent signal.
+ * caller may re-arm on the next active-agent signal. ProfileChatTab's mic
+ * press takes no lease: while an arm listens it opens no capture of its
+ * own, and restarts the arm's through ``OpenMicCapture`` (BF-1025 S2a).
  *
  * Privacy invariant (AD-733c-7): no audio bytes leave the browser.
  * The controller only sees transcript text; the only outgoing payload
@@ -69,6 +71,16 @@ export type ConversationState =
   | 'submitted'
   | 'agent_speaking'
   | 'silence_pending';
+
+/** BF-1025 S2a (#1959): an arm's handle to the open mic's capture (``ArmOptions.onCapture``). */
+export interface OpenMicCapture {
+  /** True while this arm owns the controller and its capture is listening (the mic lease was granted). */
+  live(): boolean;
+  /** Drops what the capture has heard (an utterance in progress and every utterance not yet transcribed) and
+   *  listens afresh; the arm's transcript and voice-activity subscriptions stay. False when ``live()`` is false
+   *  or the capture could not start again. */
+  restart(): boolean;
+}
 
 export interface ArmOptions {
   agentId: string;
@@ -117,6 +129,9 @@ export interface ArmOptions {
    *  hears the held text (the utterances so far, joined by one space) on each hold, and ``null`` when
    *  it is submitted. A held text is dropped when the arm ends; this is not called then. */
   onHeldTranscript?: (text: string | null) => void;
+  /** BF-1025 S2a (#1959): called once per arm with this arm's ``OpenMicCapture``. An observer that throws does
+   *  not stop the arm. */
+  onCapture?: (capture: OpenMicCapture) => void;
   /** Defaults; tests override. */
   silenceTimeoutMs?: number;
   bargeInEnabled?: boolean;
@@ -309,6 +324,14 @@ export function armConversationMode(opts: ArmOptions): () => void {
     opts,
     agentId: opts.agentId,
   };
+  try {
+    opts.onCapture?.({
+      live: () => _owns(owner) && _whisperUnsubArmed !== null,
+      restart: () => _restartCapture(owner),
+    });
+  } catch {
+    // Tier-2: an observer that throws must not stop the arm (BF-1025 S2a).
+  }
   const lease = _arbiterAcquire({
     holder: 'conversation',
     priority: PRIORITY_CONVERSATION,
@@ -418,6 +441,22 @@ function _retapAfterFailure(owner: ControllerOwner): void {
   } catch {
     console.warn('Conversation mode could not tap the restarted speech model; switching the mic mode arms it again.');
   }
+}
+
+/** BF-1025 S2a (#1959): ``OpenMicCapture.restart``. Cancelling the speech-to-text module's legacy capture settles
+ *  its jobs (``transformersStt.ts`` ``_cancelCapture``), so no transcript of audio heard before the restart arrives. */
+function _restartCapture(owner: ControllerOwner): boolean {
+  if (!_owns(owner) || _whisperUnsubArmed === null) return false;
+  disarmWhisperStt();
+  _whisperUnsubArmed = null;
+  try {
+    _whisperUnsubArmed = armWhisperStt();
+  } catch {
+    // Tier-2: ``live()`` now reads false, so mic presses open a capture of their own until the arm ends.
+    console.warn('Open mic capture could not restart; mic presses open a capture of their own until the arm ends.');
+    return false;
+  }
+  return true;
 }
 
 function _onVadSpeechStart(owner: ControllerOwner): void {
