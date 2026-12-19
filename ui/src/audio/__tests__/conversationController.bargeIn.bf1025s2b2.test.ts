@@ -267,16 +267,23 @@ describe('BF-1025 S2b-2 (#1959): OpenMicCapture.agentSpeaking', () => {
 
   // S8: a call arm whose onBargeIn throws; the reply plays and the Captain speaks; then the next reply plays.
   it('S8 an onBargeIn that throws leaves the arm listening and the detector detached, and the next report listens again', () => {
-    const call = armCall({ onBargeIn: () => { throw new Error('observer'); } });
+    const onBargeIn = vi.fn((): void => { throw new Error('observer'); });
+    const call = armCall({ onBargeIn });
     call.capture().agentSpeaking(true);
+    expect(_taps.size).toBe(2);
     frames(8, LOUD, 0.95);
-    expect({ state: getConversationState(), taps: _taps.size, lines: bargeInLines() })
-      .toEqual({ state: 'listening', taps: 1, lines: [FIRED_LINE] });
+    expect({
+      observer: onBargeIn.mock.results.map((result) => result.type),
+      state: getConversationState(),
+      taps: _taps.size,
+      lines: bargeInLines(),
+    }).toEqual({ observer: ['throw'], state: 'listening', taps: 1, lines: [FIRED_LINE] });
 
     call.capture().agentSpeaking(true);
     expect(_taps.size).toBe(2);
     frames(8, LOUD, 0.95);
-    expect(bargeInLines()).toEqual([FIRED_LINE, FIRED_LINE]);
+    expect({ observer: onBargeIn.mock.results.map((result) => result.type), lines: bargeInLines() })
+      .toEqual({ observer: ['throw', 'throw'], lines: [FIRED_LINE, FIRED_LINE] });
   });
 
   // S9: a call arm; false with nothing attached, true twice, then false.
