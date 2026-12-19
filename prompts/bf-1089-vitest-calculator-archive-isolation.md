@@ -33,7 +33,7 @@
    - It contains everything in `base` except keys whose upper-case form is one of the names it sets.
    - It then adds `PYTHONPATH`, `PROBOS_DATA_DIR=temporary`, `PROBOS_EMBEDDINGS=local`, `PROBOS_NATS_ENABLED=false`, `HF_HUB_OFFLINE=1`, `HOME=<temporary>/home`, `USERPROFILE=<temporary>/home` and `XDG_DATA_HOME=<temporary>/home/.local/share`.
    - These are the names `resolve_archive_db_path` reaches on each platform (`config.py:2655-2664`; Python 3.12 `ntpath.py:366`, `posixpath.py:271`).
-   - TEMP, TMP and TMPDIR stay inherited. Where an inherited one is usable, the child's `tempfile.gettempdir()` matches the fixture's parent and the bridge's folder check (`test_hxi_chat_integration.py:337-343`) holds. On Windows, when none is usable, `tempfile` falls back to `~\AppData\Local\Temp` (Python 3.12 `tempfile.py:156-169`), which moves with `USERPROFILE`; the check then raises and the setup fails visibly.
+   - TEMP, TMP and TMPDIR stay inherited. The bridge's folder check (`test_hxi_chat_integration.py:337-343`) requires the fixture's parent to equal the directory the child's `tempfile.gettempdir()` selects: the first usable candidate of Python's list, which begins with the inherited variables (Python 3.12 `tempfile.py:156-225`). On Windows the later candidates include `~\AppData\Local\Temp`, which moves with `USERPROFILE`, so Python can select a home-derived directory when no inherited variable is usable; a mismatch makes the check raise and the setup fail visibly.
    - Scope: the redirect moves the archive, and the other home-derived boot writes (§16), into the fixture folder. It is not a sandbox: the child imports checkout modules, so a bytecode-cache miss can write the checkout's own `__pycache__`, and APPDATA and LOCALAPPDATA keep their inherited values.
 2. **The guard.** The child's first lines (`archiveGuardScript`) run before anything from `tests/` loads.
    - They resolve the archive with the production resolver and the bridge's config (`SystemConfig().archive`).
@@ -614,7 +614,7 @@ d:/ProbOS/.venv/Scripts/python.exe -c "from probos.config import SystemConfig, r
    ### BF-1089 -- the HXI calculator fixture's Python child gets its own home and refuses any archive outside its folder (<date>, #2192)
    - **The rule.** A vitest fixture that boots a ProbOS runtime in a Python child gives the child a home inside its own temporary folder (HOME, USERPROFILE and XDG_DATA_HOME, with inherited spellings dropped). Before anything from tests/ loads, the child checks that the production resolver puts the Ship's Archive inside that folder; otherwise it exits non-zero and the fixture fails with the BF-1089 message. When it is inside, the child reports the path relative to the folder, and the fixture requires that path to lie under home.
    - **Why.** BF-919's guard (#1632) lives in tests/conftest.py, which a runpy child never loads, so the fixture opened the operator's archive on every run.
-   - **Not covered.** The redirect is not a sandbox: APPDATA, LOCALAPPDATA and the temporary-folder variables are not redirected, a bytecode-cache miss can write the checkout's own __pycache__, and the credential store's read of the GitHub token is unchanged; the other vitest and Playwright Python children boot no runtime at this base (census in the contract, section 5).
+   - **Not covered.** The redirect is not a sandbox: APPDATA, LOCALAPPDATA and the temporary-folder variables are not redirected, a bytecode-cache miss can write the checkout's own __pycache__, and the credential store's read of the GitHub token is unchanged; the other vitest and Playwright Python children do not call production `ProbOSRuntime.start()` at this base (census in the contract, section 5).
    - **Rejected.** Patching resolve_archive_db_path or ArchiveStore inside the child (it covers the archive alone, not other home readers); setting archive.db_path (the bridge builds its config inside tests/, and ArchiveConfig takes db_path from a plain default, not from the environment); comparing an absolute marker path with the fixture folder on the vitest side (path aliases differ by platform; the child reports the path relative to its folder instead).
 4. **`docs/development/roadmap.md`:** no row.
 5. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
@@ -813,10 +813,19 @@ The first review (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the whole candidate 
 | F7 | P3 | A3 allocated two folders before its `try`, and a failed removal skipped the second | The decoy is allocated inside the fixture folder's `try` and removed in its own `finally` |
 | F8 | P3 | M3 was a Builder milestone that needs Python | M3 is the orchestrator's, and its reference is section 12 |
 
+### Review round 2 and its repair
+
+The second review (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the delta `refs/review/bf1089-c1..refs/review/bf1089-c2` at `810a1de91`, read-only apart from reading the orchestrator's saved run records) returned NOT READY with `Size findings: 0` and the findings F9 to F11, all P3 and documentation only; it held F6 of round 1 open until F9 is repaired. The repair is a documentation-only commit.
+
+| Finding | Priority | What it was | Resolution |
+|---|---|---|---|
+| F9 | P3 | Section 2's sentence on the Windows temporary directory promised an outcome for unusable inherited variables, but Python takes the first usable candidate of a longer list | The sentence states the bridge's requirement (the fixture's parent equals the directory the child's `tempfile.gettempdir()` selects), the selection rule and that a home-derived candidate can be selected, and says that a mismatch fails visibly |
+| F10 | P3 | "The other children boot no runtime" is broader than the census: `ApprovalUiBridge` subclasses `ProbOSRuntime` and has its own `start()` | Section 12's DECISIONS text and `DECISIONS.md` say that the other children do not call production `ProbOSRuntime.start()`, which is what the census in section 5 shows |
+| F11 | P3 | Departure 1 of these notes stated line counts of the orchestrator's briefs without the command or the tree | The departure is deleted |
+
 ### Departures
 
-1. The orchestrator's two briefs gave line counts that were one too high (603 and 639, counted by splitting on LF); the Builders' counts (602 and 638, by line terminators) are right. No block depends on a line count; the sha256 is the check.
-2. No block needed a departure: `tsc` accepted the tuple types of the two `it.each` tables of A4 and A5, so section 3a's fallback (`as const`) was not used.
+1. No block needed a departure: the Builder's guarded `tsc` run (`tsc_guarded.ps1`, exit 0, on the tree of `c4e5c5be7c88c237cccd1f717a11cad411052ff4`) accepted the tuple types of the `it.each` tables of A4 and A5, so section 3a's fallback (`as const`) was not used.
 
 ### Findings recorded
 
