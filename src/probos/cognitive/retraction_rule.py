@@ -36,7 +36,8 @@ The conditions, stated here once:
   reader, and ``record_is_readable`` admits its frontmatter. A record the agent may not read reads ``not_found``,
   as a missing one does. A reader that cannot be named, or that names the unrestricted reader, reads as the
   anonymous reader.
-- **An event** counts when an EventLog row has that id and the row is not a settlement row (``settlement_row``).
+- **An event** counts when an EventLog row has that id and the row's category is not ``SETTLEMENT_CATEGORY``: a
+  settlement row and a hold row (below) read ``settlement_row``.
 - **A lookup** that is not wired reads ``lookup_unavailable``; one that raises reads ``lookup_failed`` and is logged
   at WARNING. Neither counts.
 - **The row** (category ``SETTLEMENT_CATEGORY``, event ``SETTLEMENT_EVENT``) carries the agent id, the conflict id,
@@ -46,10 +47,15 @@ The conditions, stated here once:
   that measure exceeds ``MAX_ROW_BYTES``, the text of the last source still shown is replaced by ``""``; every
   source keeps its kind and reason. It carries no claim value and no topic. A row that cannot be written is logged
   at WARNING and the outcome stands.
-- **Readers of the row.** AD-541's recall cross-check (``CognitiveAgent._recall_relevant_memories``) marks a
+- **The hold row** (AD-1427 S2b2; the same category, event ``HOLD_EVENT``). ``record_hold`` writes it for each
+  hold call of the tool that ``HeldConflicts.hold`` answers, whatever the mode: the agent id, the conflict id, the
+  outcome ``hold`` returned and the number of source ids of each claim. It carries no claim value, no topic and no
+  source text. A row the EventLog does not write (the call raises or returns no row id) is logged at WARNING; the
+  store's outcome stands, and the tool's answer says the row was not written.
+- **Readers of the rows.** AD-541's recall cross-check (``CognitiveAgent._recall_relevant_memories``) marks a
   recalled episode verified when the agent's newest EventLog row other than an ``intended_actions`` row lies within
-  120 s of it, whatever that row records: this row and the executor's ``tool_started`` and ``tool_invoked`` rows of
-  any tool call alike. This module does not change that reader.
+  120 s of it, whatever that row records: a settlement or hold row and the executor's ``tool_started`` and
+  ``tool_invoked`` rows of any tool call alike. This module does not change that reader.
 """
 
 from __future__ import annotations
@@ -76,6 +82,7 @@ logger = logging.getLogger(__name__)
 
 SETTLEMENT_CATEGORY = "belief_revision"
 SETTLEMENT_EVENT = "held_conflict_settle"
+HOLD_EVENT = "held_conflict_hold"  # AD-1427 S2b2: the hold row (module docstring)
 MODES = ("off", "shadow", "enforce")
 MAX_LOGGED_ID_CHARS = 96
 MAX_ROW_BYTES = 3_840  # the governed query keeps a row whole up to 4,096 bytes (event_log.py:36); 256 for the log's columns
@@ -372,3 +379,27 @@ class RetractionRule:
             logger.warning("AD-1427: the settlement row for %s was not written", conflict_id[:64], exc_info=True)
             return False
         return row is not None
+
+    async def record_hold(
+        self, *, agent_id: str, conflict_id: str, outcome: str, own_sources: int, other_sources: int,
+    ) -> bool:
+        """Write the hold row (the module docstring's "The hold row"). True when the EventLog returned a row id; False,
+        logged at WARNING once, when the call raised or returned none; False, writing nothing, without an EventLog."""
+        if self._event_log is None:
+            return False
+        data = {"conflict_id": conflict_id, "outcome": outcome, "own_sources": own_sources, "other_sources": other_sources}
+        error: Exception | None = None
+        try:
+            row = await self._event_log.log(
+                SETTLEMENT_CATEGORY, HOLD_EVENT, agent_id,
+                detail=f"hold {outcome} {own_sources}/{other_sources}", data=data,
+            )
+        except Exception as exc:
+            row, error = None, exc
+        if row is None:
+            logger.warning(
+                "AD-1427: the hold row for %s (outcome %s) was not written; that outcome stands and the tool tells "
+                "the caller the row is missing", conflict_id[:64], outcome[:16], exc_info=error,
+            )
+            return False
+        return True

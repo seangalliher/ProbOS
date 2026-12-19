@@ -3617,10 +3617,14 @@ class ProactiveCognitiveLoop:
                                 )
                             # AD-1427 S2a (#2075): hold the conflict in both agents' working memory before the alert
                             # below is checked. It catches Exception; None (the flag off) leaves this branch as before.
+                            # AD-1427 S3: the report's alert_hold_key goes to the alert check below. No await runs
+                            # between the two: the typed event is emitted synchronously, and the alert method checks
+                            # before its first await.
+                            _alert_hold_key: str | None = None
                             if self._divergence_conflicts is not None:
-                                self._divergence_conflicts.hold_from_divergence(
+                                _alert_hold_key = self._divergence_conflicts.hold_from_divergence(
                                     conv_result, anchor_path=_notebook_path, anchor_holder=callsign,
-                                )
+                                ).alert_hold_key
                             # 1. Emit typed event
                             if hasattr(self._runtime, 'emit_event'):
                                 from probos.events import DivergenceDetectedEvent
@@ -3636,7 +3640,7 @@ class ProactiveCognitiveLoop:
                                     logger.debug("AD-554: Divergence event emission failed", exc_info=True)
 
                             # 2. Bridge Alert
-                            await self._emit_divergence_bridge_alert(conv_result)
+                            await self._emit_divergence_bridge_alert(conv_result, held_key=_alert_hold_key)
 
                             # AD-555: Record divergence for quality metrics
                             _quality_engine = getattr(self._runtime, '_notebook_quality_engine', None)
@@ -4147,8 +4151,11 @@ class ProactiveCognitiveLoop:
             except Exception:
                 logger.debug("AD-583: Wrong convergence alert delivery failed", exc_info=True)
 
-    async def _emit_divergence_bridge_alert(self, conv_result: dict) -> None:
+    async def _emit_divergence_bridge_alert(self, conv_result: dict, *, held_key: str | None = None) -> None:
         """AD-554: Create and deliver a divergence BridgeAlert.
+
+        AD-1427 S3 (#2075): a ``held_key`` that is not None goes to ``check_divergence``; with None the call passes
+        ``conv_result`` alone, as the base does.
 
         BF-1017 S3 (#1909): ``post_bridge_alert`` returns a thread id, the empty string (no readable id) or None.
         ``record_divergence_post`` gets that value, or None for an ``Exception``. #2089 A4: a ``CancelledError`` also
@@ -4162,7 +4169,10 @@ class ProactiveCognitiveLoop:
         if not hasattr(rt, 'ward_room_router') or not rt.ward_room_router:
             return
 
-        alerts = rt.bridge_alerts.check_divergence(conv_result)
+        if held_key is None:
+            alerts = rt.bridge_alerts.check_divergence(conv_result)
+        else:
+            alerts = rt.bridge_alerts.check_divergence(conv_result, held_key=held_key)
         for alert in alerts:
             thread_id: str | None = None
             try:
