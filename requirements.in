@@ -1,0 +1,3 @@
+# #1905 F15: the docs site's one direct requirement (.github/workflows/docs.yml). docs/requirements.txt is
+# compiled from this file with hashes; regenerate it with the command in its header, never by hand.
+mkdocs-material==9.8.2

@@ -1,0 +1,2655 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Probabilistic agent-native OS runtime">
+      
+      
+        <meta name="author" content="Sean Galliher">
+      
+      
+        <link rel="canonical" href="https://probos.dev/architecture/hearing/">
+      
+      
+        <link rel="prev" href="../expressive-output/">
+      
+      
+        <link rel="next" href="../lessons/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Hearing - ProbOS</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#hearing-what-the-faculty-measures-and-does-not-ad-1378-s1" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ProbOS" class="md-header__button md-logo" aria-label="ProbOS" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ProbOS
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Hearing
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/seangalliher/ProbOS" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    seangalliher/ProbOS
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ProbOS" class="md-nav__button md-logo" aria-label="ProbOS" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ProbOS
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/seangalliher/ProbOS" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    seangalliher/ProbOS
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What ProbOS Is
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/shell/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interactive Shell
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../substrate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Substrate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mesh/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mesh
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../consensus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Consensus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognitive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../experience/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experience
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../federation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Federation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../self-perception-framing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-Perception Framing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../expressive-output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Expressive Output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hearing
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hearing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#plain-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plain summary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#architecture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Architecture
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-faculty-perceives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the faculty perceives
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-notes-are-built" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How notes are built
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-read-a-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to read a result
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-privacy-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The privacy model
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The privacy model">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#recording" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recording
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-speech-path-what-is-enforced-what-is-tested-what-is-only-documented" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The speech path: what is enforced, what is tested, what is only documented
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The speech path: what is enforced, what is tested, what is only documented">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-speech-mic-guard-in-the-hxi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The speech-mic guard in the HXI
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#if-your-interface-shows-the-microphone-and-the-instrument-as-one-stereo-device" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        If your interface shows the microphone and the instrument as one stereo device
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#turning-it-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Turning it on
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#operator-steps-in-short" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Operator steps, in short
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lessons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lessons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture-review-2026-10-20/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Review (2026-10-20)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/hxi-glass-bridge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HXI Glass Bridge (Design)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/inventory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Inventory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Key Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/nooplex-readiness/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nooplex Readiness
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/platform-maturity-program/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platform Maturity Program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/composable-cognition/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable Cognition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project Structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/design-principles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design Principles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/deterministic-ship/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Probabilistic Crew, Deterministic Ship
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/ship-ledger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How Literally Should ProbOS Take Ledger?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/config-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/cognitive-jit-procedural-learning-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive JIT & Procedural Learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/emergent-coordination-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Emergent Coordination
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/self-regulation-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive Self-Regulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/crew-capability-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew Capability Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/crew-development-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew Development Framework
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/group-psychometrics-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Group Psychometrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/universal-agent-activation-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Universal Agent Activation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/memvid-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memvid Evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Community
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://discord.gg/cbprTVfsjt" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Discord
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#plain-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plain summary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#architecture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Architecture
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-faculty-perceives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the faculty perceives
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-notes-are-built" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How notes are built
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-read-a-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to read a result
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-privacy-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The privacy model
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The privacy model">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#recording" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recording
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-speech-path-what-is-enforced-what-is-tested-what-is-only-documented" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The speech path: what is enforced, what is tested, what is only documented
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The speech path: what is enforced, what is tested, what is only documented">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-speech-mic-guard-in-the-hxi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The speech-mic guard in the HXI
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#if-your-interface-shows-the-microphone-and-the-instrument-as-one-stereo-device" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        If your interface shows the microphone and the instrument as one stereo device
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#turning-it-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Turning it on
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#operator-steps-in-short" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Operator steps, in short
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="hearing-what-the-faculty-measures-and-does-not-ad-1378-s1">Hearing: what the faculty measures and does not (AD-1378 S1)<a class="headerlink" href="#hearing-what-the-faculty-measures-and-does-not-ad-1378-s1" title="Permanent link">&para;</a></h1>
+<h2 id="plain-summary">Plain summary<a class="headerlink" href="#plain-summary" title="Permanent link">&para;</a></h2>
+<p>A crew member can listen to one phrase of the Captain's instrument input and receive <strong>numbers measured from it</strong>: each note's pitch (the nearest note name and how many cents sharp or flat), when it starts and how long it lasts, and its level at the input. She receives no sound. This is <strong>measured pitch and timing</strong>. It is not hearing in the sense of tone, expression or music: the faculty does not perceive timbre, bow noise, vibrato detail, chords or speech, and she is told so in the tool's description and in every result.</p>
+<p>It is off by default (<code>hearing.enabled: false</code>) and offered to no one until the Captain names the roles in <code>hearing.crew_allowlist</code>. Once enabled, hearing is <strong>on</strong> for an allowlisted crew member until the Captain mutes it (see the privacy model below). The design and its decisions are in the build contract, <a href="https://github.com/seangalliher/ProbOS/blob/main/prompts/ad-1378-s1-hearing-the-violin.md"><code>prompts/ad-1378-s1-hearing-the-violin.md</code></a>; the faculty that plays the instrument is described in <a href="../expressive-output/">expressive output</a>, and hearing does not touch it.</p>
+<h2 id="architecture">Architecture<a class="headerlink" href="#architecture" title="Permanent link">&para;</a></h2>
+<p>Two layers, as for the expressive faculty:</p>
+<ul>
+<li><strong>The faculty, <code>probos.audio.hearing</code>.</strong> General and crew-wide, and pure Python: the worker's wire protocol (<code>protocol</code>), the segmentation of frame measurements into notes and phrases (<code>features</code>), the comparison of an attempt with a model phrase (<code>compare</code>), the listener that supervises the worker process (<code>listener</code>) and the Captain's mute (<code>control</code>). It imports nothing from <code>probos.audio.expressive</code>, <code>probos.skills</code>, <code>probos.voice</code>, <code>probos.routers</code>, <code>probos.threads</code> or <code>probos.cognitive</code> (<code>test_hearing_faculty_imports_no_expressive_skill_voice_router_or_cognitive</code>), and no module under <code>src/probos</code> imports librosa, sounddevice or any other audio or DSP package (<code>test_no_src_module_imports_audio_or_dsp_packages</code>). The package, <code>features</code>, <code>protocol</code> and <code>compare</code> import only the standard library (<code>test_module_imports_stdlib_only</code>); <code>listener</code> and <code>control</code> import no numpy, scipy, librosa or sounddevice either, which was checked by reading the modules on 2026-11-30 and is not held by a test of its own.</li>
+<li><strong>The glue.</strong> The tool <code>listen_to_sound</code> (<code>probos.tools.hearing_tool</code>), the routes under <code>/api/hearing</code> (<code>probos.routers.hearing</code>) and the <code>hearing</code> configuration (<code>HearingConfig</code>).</li>
+</ul>
+<p>Capture and analysis run in a <strong>separate operator worker</strong>, <code>scripts/hearing_worker.py</code>, started once per listen from the operator's own venv (<code>tools/hearing/venv</code>, made by <code>scripts/hearing-fetch.ps1</code>) as <code>python -I scripts/hearing_worker.py --profile &lt;hearing.json&gt;</code>. The venv holds librosa 1.0.1, sounddevice and numpy, is not in <code>pyproject.toml</code>, and cannot import <code>probos</code>; <code>THIRD_PARTY_LICENSES.md</code> records the licences. The worker opens the input only while it listens. ProbOS and the worker exchange one request line in and numbers out, one JSON line each (at most 1 MiB): frame pitches, voicing probabilities, levels and onset times. No audio samples cross the pipe. In a lesson the request also names a file for the worker to write (<code>record_to</code>), and the reply then carries one more field, <code>recording</code>: on a successful write the path it wrote and four integers, still no samples (see <a href="#recording">Recording</a>).</p>
+<p>Pitch comes from librosa's pYIN (voicing and the pitch track) refined by YIN (sub-bin accuracy): where the two agree within 50 cents the frame takes YIN's value, otherwise pYIN's. Onsets come from librosa's onset detector. Analysis runs at the capture rate with no resampling: a frame of 4096 samples above 32 kHz, otherwise 2048, and a hop of an eighth of that (11.6 ms at 44.1 kHz). The notes are then built, in the vessel, by the pure functions of <code>features</code>.</p>
+<p>The input is the operator's <code>tools/hearing/hearing.json</code>. Only the worker opens the audio input and reads the whole profile; the listener passes it the path, and <code>GET /api/hearing/state</code> (<code>_read_input</code> in <code>probos.routers.hearing</code>) reads in the vessel only the profile's <code>label</code>, its <code>device</code> or <code>clip</code> and its channel, to show the HXI, and opens nothing else. The profile holds the capture device by exact name among devices that have input channels, the host API, the channel (counted from 1), an optional exclusive mode, a label for the result, the pitch range (<code>fmin_hz</code>, <code>fmax_hz</code>) and the gate (<code>sound_dbfs</code>, <code>min_sound_s</code>, <code>phrase_gap_s</code>). The profile may name a WAV clip instead of a device, which runs the same chain from a file.</p>
+<h2 id="what-the-faculty-perceives">What the faculty perceives<a class="headerlink" href="#what-the-faculty-perceives" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Number</th>
+<th>Meaning</th>
+<th>Error (how known)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pitch_hz</code>, <code>note</code>, <code>midi</code>, <code>cents</code></td>
+<td>The note's fundamental: the median of its refined frame pitches, excluding the first 50 ms and the last 30 ms. Named against <strong>equal temperament with A4 = 440 Hz</strong>. <code>cents</code> is how far it lies from the nearest named note (sharp is positive).</td>
+<td><strong>±2 cents</strong> on a steady harmonic synthetic tone; <strong>±5 cents</strong> on a bowed-string software instrument's tone (the SWAM violin). Reported to the nearest cent. If the player tunes to A = 442 Hz, every A reads about +8 cents; that is a fact about the tuning, not an error.</td>
+</tr>
+<tr>
+<td><code>pitch_spread_cents</code></td>
+<td>The interquartile range of the note's refined frame pitches: how steady the pitch was.</td>
+<td>It is not a vibrato rate or width, and the faculty does not claim one.</td>
+</tr>
+<tr>
+<td><code>start_s</code>, <code>dur_s</code></td>
+<td>When the note starts and how long it sounds, in seconds from the start of capture.</td>
+<td>One hop is 11.6 ms at 44.1 kHz. <strong>±25 ms</strong> for a struck or re-attacked synthetic note. On the software violin's bowed attacks typically within 25 ms, up to 60 ms. <strong>A slurred change of note:</strong> with a detected onset it is timed by that onset; with none it is timed by its first stable frame and lags by up to about 110 ms; <code>timed_by</code> says which. A note ends where the next one starts, or one hop after its last stable frame; at full precision notes never overlap, but the tool rounds <code>start_s</code> and <code>dur_s</code> to 0.01 s, so a note's delivered <code>start_s + dur_s</code> can pass the next note's delivered <code>start_s</code> by 0.01 s.</td>
+</tr>
+<tr>
+<td><code>onset</code></td>
+<td>What started the note: <code>energy</code> (a detected attack, confirmed by a rise in level), <code>pitch</code> (a change of note under one bow) or <code>voicing</code> (sound after silence). It does not say what timed the note.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>timed_by</code></td>
+<td>What the note's <code>start_s</code> comes from: <code>onset</code> (a detected onset, up to <code>START_REACH_S</code> before the note's first stable frame) or <code>frame</code> (its first stable frame; no onset in reach).</td>
+<td>A <code>frame</code>-timed note may lag its real start by up to about 110 ms (voicing confirms about 100 ms after an attack).</td>
+</tr>
+<tr>
+<td><code>level_dbfs</code>, <code>peak_dbfs</code>, <code>noise_floor_dbfs</code></td>
+<td>Signal level at the interface input in dBFS: the note's median frame level, the window's largest absolute sample, and the 10th percentile of the window's frame levels (-200 for an empty window). A full-scale sine has an RMS of -3 dBFS.</td>
+<td>About ±0.5 dB. It depends on the interface's gain knob, so it compares notes within one listening sitting only. It is not loudness, bow pressure or a dynamic marking.</td>
+</tr>
+<tr>
+<td><code>gate_dbfs</code></td>
+<td>The gate the worker applied to this capture (the profile's <code>gate.sound_dbfs</code>), which also decides which frames count as stable.</td>
+<td>Exact, to 0.1 dB.</td>
+</tr>
+<tr>
+<td>phrases</td>
+<td>Groups of notes separated by at least <code>PHRASE_GAP_S</code> (1.5 s) without a stable frame.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>clipped</code>, <code>overflows</code></td>
+<td>Whether any sample reached 0.999 of full scale or more (at full scale, not near it), and how many capture blocks overflowed.</td>
+<td>Counted, not estimated.</td>
+</tr>
+<tr>
+<td><code>refined_fraction</code> (worker only)</td>
+<td>The share of voiced frames whose pitch took YIN's estimate; 0.0 when no frame is voiced.</td>
+<td>Counted. A diagnostic in the worker's reply (<code>analysis.refined_fraction</code>, printed by <code>scripts/hearing_smoke.py</code>): the tool's result does not carry it, so she never receives it.</td>
+</tr>
+</tbody>
+</table>
+<p>These figures were measured on synthetic clips and on the software violin's rendered audio, <strong>not</strong> on the Captain's own signal path; the contract's live check (section 15) retakes them with his instrument.</p>
+<p><strong>It does not perceive:</strong> timbre or tone quality, bow noise, rosin, vibrato rate or width, chords and double stops (it tracks one pitch; a double stop gives one of them or noise), any channel but the profile's channel, room sound, and anything on the speech microphone. <strong>It hears whatever reaches that channel:</strong> if the Captain's voice or her own instrument leaked into the pickup, they would appear as notes.</p>
+<p><strong>What it keeps:</strong> nothing, outside a lesson the Captain started; inside one, see <a href="#recording">Recording</a>. <strong>Credit:</strong> the measuring is the faculty's; what she makes of it is hers.</p>
+<h2 id="how-notes-are-built">How notes are built<a class="headerlink" href="#how-notes-are-built" title="Permanent link">&para;</a></h2>
+<p><code>features.segment(track, onsets_s, *, gate_dbfs, phrase_gap_s=1.5)</code> turns the worker's frames and onsets into phrases of notes. It is pure and uses the standard library only. <code>gate_dbfs</code> is always the reply's <code>window.gate_dbfs</code>, so the number that ended her window is the number that decides which frames are stable. Every threshold is a module constant of <code>probos/audio/hearing/features.py</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Constant</th>
+<th>Value</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>VOICED_P_MIN</code></td>
+<td>0.5</td>
+<td>A stable frame is voiced: its pitch is not null and its <code>voiced_p</code> is at least this, and its level is at or above <code>gate_dbfs</code>.</td>
+</tr>
+<tr>
+<td><code>NOTE_GAP_FRAMES</code></td>
+<td>3</td>
+<td>This many non-stable frames in a row end a note; a stable frame after them is a <code>voicing</code> start.</td>
+</tr>
+<tr>
+<td><code>PITCH_CHANGE_FRAMES</code></td>
+<td>3</td>
+<td>This many consecutive stable frames off the note's pitch start a new note (a <code>pitch</code> start).</td>
+</tr>
+<tr>
+<td><code>PITCH_CHANGE_CENTS</code></td>
+<td>50.0</td>
+<td>"Off the note's pitch" means more than this from the running median.</td>
+</tr>
+<tr>
+<td><code>ONSET_REACH_HOPS</code></td>
+<td>1.0</td>
+<td>A stable frame is "at an onset" when it lies within this many hops of one.</td>
+</tr>
+<tr>
+<td><code>START_REACH_S</code></td>
+<td>0.15</td>
+<td>An onset up to this long before a note's first stable frame times the note.</td>
+</tr>
+<tr>
+<td><code>REATTACK_RISE_DB</code></td>
+<td>0.8</td>
+<td>The level rise across an onset that confirms a re-attack inside a note.</td>
+</tr>
+<tr>
+<td><code>REATTACK_BEFORE_S</code></td>
+<td>0.05</td>
+<td>The rise's trough is the quietest frame in this long, at and before the onset.</td>
+</tr>
+<tr>
+<td><code>REATTACK_AFTER_S</code></td>
+<td>0.10</td>
+<td>The rise's peak is the loudest frame in this long after the onset.</td>
+</tr>
+<tr>
+<td><code>MIN_NOTE_S</code></td>
+<td>0.06</td>
+<td>A note whose stable span is shorter than this is merged into the note before it, or dropped.</td>
+</tr>
+<tr>
+<td><code>ONSET_TIME_SLACK_S</code></td>
+<td>2e-4</td>
+<td>The worker reports times to 1e-4 s, so a reported time within this of a window edge is on it, and on it is inside.</td>
+</tr>
+<tr>
+<td><code>ATTACK_EXCLUDE_S</code>, <code>RELEASE_EXCLUDE_S</code></td>
+<td>0.05, 0.03</td>
+<td>The first and last parts of a note, left out of its pitch.</td>
+</tr>
+<tr>
+<td><code>MIN_PITCH_FRAMES</code></td>
+<td>5</td>
+<td>Fewer pitch frames than this after the exclusions, and the note's pitch uses all its frames.</td>
+</tr>
+<tr>
+<td><code>PHRASE_GAP_S</code></td>
+<td>1.5</td>
+<td>A gap of at least this without a stable frame starts a new phrase.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>What starts a note</strong> (its <code>onset</code>): a stable frame after at least <code>NOTE_GAP_FRAMES</code> non-stable ones (<code>voicing</code>); a stable frame at a <strong>confirmed re-attack</strong> (<code>energy</code>); or the first of <code>PITCH_CHANGE_FRAMES</code> consecutive stable frames more than <code>PITCH_CHANGE_CENTS</code> from the running median of the current note (<code>pitch</code>). Where two could start a note on one frame, the first of voicing, energy and pitch wins.</p>
+<p><strong>The split rule.</strong> An onset never splits a note on its own: under background noise the detector fires inside steady tones. Inside a note, at a stable frame, an onset <strong>confirms a re-attack</strong> when it is unused, lies within <code>ONSET_REACH_HOPS</code> hops of the frame, lies inside the start window a note starting there would have, and the level rises across it by at least <code>REATTACK_RISE_DB</code> (the quietest frame in the <code>REATTACK_BEFORE_S</code> at and before it, against the loudest in the <code>REATTACK_AFTER_S</code> after it). The note is split only if the note it opens would survive the short-note rule, so two re-attacks closer together than a note can be are heard as one.</p>
+<p><strong>The start rule.</strong> A note's start window runs from the later of <code>START_REACH_S</code> before its first stable frame, one hop before the previous kept note's last stable frame and <code>MIN_NOTE_S</code> after the previous kept note's start, to <code>ONSET_REACH_HOPS</code> hops after its first stable frame. An onset qualifies when it is unused, in the window, and the loudest frame in the <code>REATTACK_AFTER_S</code> after it is at or above the gate (a noise onset before the sound does not reach it). With a qualifying onset the note's <code>start_s</code> is the earliest one and <code>timed_by</code> is <code>onset</code>; without one, <code>start_s</code> is its first stable frame and <code>timed_by</code> is <code>frame</code>. An energy start is always <code>timed_by: onset</code>.</p>
+<p><strong>The end rule.</strong> A note joined to the next (closed by the next note's start, with no gap of <code>NOTE_GAP_FRAMES</code> non-stable frames between them) ends at the next note's <code>start_s</code>; otherwise it ends one hop after its last stable frame. At full precision notes never overlap, and <code>dur_s</code> is <code>end_s - start_s</code>; the tool rounds both to 0.01 s afterwards (see the table above).</p>
+<p><strong>What <code>timed_by</code> means for a reader.</strong> <code>onset</code> says a detected onset timed the start, to within about 25 ms for a struck or re-bowed note and up to about 60 ms for a bowed one. <code>frame</code> says nothing in reach timed it: the start is the first frame the faculty was sure of, and it may be up to about 110 ms late. Rhythm judgements should leave <code>frame</code>-timed notes out or allow them that margin.</p>
+<p>Two more figures bound the wire, not the notes: a listen is 1 to 60 seconds (<code>max_s</code>), and a reply of more than 8,000 frames is refused as <code>unsupported</code>, never truncated (about 68 kHz is the lowest rate that can reach it in 60 s).</p>
+<h2 id="how-to-read-a-result">How to read a result<a class="headerlink" href="#how-to-read-a-result" title="Permanent link">&para;</a></h2>
+<p>Every result of <code>listen_to_sound</code> carries <code>status</code>, <code>hearing</code> and <code>input_read</code>.</p>
+<ul>
+<li><strong><code>hearing</code></strong> is <code>"on"</code> or <code>"muted"</code>: the state of her hearing when the result was built.</li>
+<li><strong><code>input_read</code></strong> is true when the worker opened the input during this call, whatever the outcome. It is false whenever nothing was read: a mute, a busy refusal, or a worker that did not start.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th><code>status</code></th>
+<th><code>reason</code></th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>heard</code></td>
+<td>none</td>
+<td>At least one note. The result has <code>listen_id</code>, <code>input</code> (the profile's label), <code>window</code>, <code>phrases</code>, <code>measured_with</code> (engine, <code>engine_version</code>, method, <code>a4_hz</code>, <code>hop_s</code>), the pinned <code>bandwidth</code> sentence and <code>truncated</code>.</td>
+</tr>
+<tr>
+<td><code>nothing_heard</code></td>
+<td><code>no_sound</code></td>
+<td>The input was read, and no qualifying pitched note was found in the window: no run of stable frames (voiced, at or above the gate) lasted long enough to be a note. Loud but unvoiced sound gives this too.</td>
+</tr>
+<tr>
+<td><code>not_listened</code></td>
+<td><code>muted</code></td>
+<td>The Captain has muted hearing. Nothing was read. Never <code>nothing_heard</code>: a mute that looked like silence would tell her the Captain had not played.</td>
+</tr>
+<tr>
+<td><code>not_listened</code></td>
+<td><code>muted_while_listening</code></td>
+<td>The Captain muted hearing during the listen. What was captured was discarded and no number reaches the result.</td>
+</tr>
+<tr>
+<td><code>not_listened</code></td>
+<td><code>busy</code></td>
+<td>Her instrument is playing, or another listen is running.</td>
+</tr>
+<tr>
+<td><code>not_listened</code></td>
+<td><code>not_enabled</code>, <code>not_in_conversation</code></td>
+<td>Hearing is not enabled for her (reported with <code>hearing: "muted"</code>), or the call is outside a conversation with the Captain.</td>
+</tr>
+<tr>
+<td><code>not_listened</code></td>
+<td><code>host_unavailable</code></td>
+<td>The worker is not installed or did not start. The Captain can run <code>scripts/hearing_smoke.py --devices</code> to check it.</td>
+</tr>
+<tr>
+<td><code>not_listened</code></td>
+<td><code>device_unavailable</code>, <code>device_busy</code>, <code>device_lost</code></td>
+<td>The input was not found (or has no such channel), another program is holding it, or it stopped during the listen (the partial capture is discarded).</td>
+</tr>
+<tr>
+<td><code>not_listened</code></td>
+<td><code>analysis_failed</code>, <code>timeout</code>, <code>shutdown</code></td>
+<td>The worker failed, the listen exceeded its limit, or the vessel is stopping. <code>input_read</code> says whether the input had been opened.</td>
+</tr>
+<tr>
+<td><code>not_listened</code></td>
+<td><code>bad_parameters</code></td>
+<td>She passed a parameter the tool does not declare (it accepts <code>max_seconds</code> and <code>until</code>). Checked before anything else, whether or not hearing is enabled for her; nothing is listened to and <code>input_read</code> is false. The <code>message</code> is the shared helper's refusal followed by the pinned <code>Hearing is on. Nothing was listened to.</code> or <code>Hearing is muted. Nothing was listened to.</code>, and <code>hearing</code> is her state at that moment.</td>
+</tr>
+</tbody>
+</table>
+<p>For the faults (<code>shutdown</code>, <code>timeout</code>, <code>host_unavailable</code>, <code>device_unavailable</code>, <code>device_busy</code>, <code>device_lost</code>, <code>analysis_failed</code>) the tool result's <code>error</code> is <code>"&lt;reason&gt;: &lt;message&gt;"</code>, because the agent sees <code>error</code> alone when it is set. <code>bad_parameters</code> is the one other reason that sets it: <code>error</code> is <code>"bad_parameters: &lt;message&gt;"</code> with the same message the output carries. Every remaining reason leaves <code>error</code> unset and the agent reads the output. The refusal and its two pinned sentences are held by <code>test_undeclared_parameters_are_refused_before_anything_else</code> and <code>test_the_agent_is_shown_the_state_with_an_undeclared_parameter_refusal</code> (<code>tests/test_ad1378_s1_hearing_tool.py</code>). Inside a lesson (see <a href="../lessons/">lessons</a>) a <code>not_listened</code> result can also carry one of the lesson service's reasons, <code>lesson_elsewhere</code>, <code>hearing_muted</code>, <code>busy</code>, <code>out_of_turn</code> or <code>lesson_not_saved</code>, with its sentence in <code>message</code> and <code>input_read</code> false, and a result in a lesson can carry a <code>lesson</code> block.</p>
+<p><strong><code>truncated</code></strong> is true when the result holds only the first 8 phrases and 256 notes in all; the rest were left out.</p>
+<p><strong>What the numbers are not.</strong> Not tone, not vibrato, not chords, not speech. A pitch and a level are measured from one channel; a missing note may be a note under the gate, and an extra one may be sound that leaked into the pickup. She is told to say that she measured the pitch and timing, never that she heard the tone.</p>
+<h2 id="the-privacy-model">The privacy model<a class="headerlink" href="#the-privacy-model" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>On by default, once enabled.</strong> For an allowlisted crew member with <code>hearing.enabled</code> true, hearing is on until the Captain mutes it. The input is opened only while a listen is running: when she calls the tool, for one phrase, and at no other time.</li>
+<li><strong>The Captain's persistent mute.</strong> He mutes and unmutes each crew member's hearing in the HXI (the hearing block, <code>ui/src/components/perception/HearingStatus.tsx</code> with <code>HearingMuteButton.tsx</code> and <code>ui/src/store/useHearingStore.ts</code>, shipped on main with #1987; it is hidden when the vessel has no hearing route or hearing is not enabled, <code>hidden_on_404_from_a_vessel_without_hearing</code> and <code>hidden_on_503_hearing_unavailable</code> in <code>HearingStatus.test.tsx</code>), which calls <code>POST /api/hearing/{agent_id}/mute</code> and <code>/unmute</code> under the crew-scope check, as the camera binding is. The mute is stored as <code>PerceptionProfile.hearing_muted</code> in <code>crew_profiles.db</code>, so it holds across a restart and a reset until he unmutes it. It fails closed: a missing key or an exact <code>false</code> reads as on, and exactly <code>true</code> or any other present value reads as muted. A mute <strong>kills a listen in flight and discards what it captured</strong>, at any point until the result is built. If the mute cannot be written, the agent stays muted until restart and the route answers 503 (<code>mute_not_durable</code>); an unmute that cannot be written leaves her muted (<code>mute_store_write_failed</code>).</li>
+<li><strong>What she is told.</strong> On every run the offered <code>listen_to_sound</code> definition carries a service-written sentence saying whether hearing is on or muted, and <strong>every result states</strong> <code>hearing</code> and <code>input_read</code>. A mute after the offer shows in the next result. Nothing scores her on any of it.</li>
+<li><strong>The indicator.</strong> <code>HearingControl</code> emits <code>hearing_mute_changed</code> and <code>hearing_listening_changed</code>; <code>listening</code> is true from the moment the worker's stream is open until it is closed (before analysis), or until the process ends. <code>GET /api/hearing/state</code> returns the same fields, so a snapshot and the live events agree. <code>HearingStatus</code> shows them as the Captain's controls, and <code>useHearingStore</code> reconciles the live events with that read (<code>listening_indicator_on_and_off_from_event</code>, <code>listening_indicator_from_get_on_load</code> in <code>HearingStatus.test.tsx</code>; <code>load_overtaken_by_event_keeps_event_state_and_rereads</code> in <code>ui/src/store/__tests__/useHearingStore.test.ts</code>). Windows' own microphone-in-use icon may or may not appear for a line input, and is not relied on.</li>
+<li><strong>No audio is stored outside a lesson.</strong> Outside a lesson the capture buffer is the worker's own memory, bounded by the window and freed when the process exits; the wire carries no samples. No take record, no file, no episode of audio. Inside a lesson the Captain started, the worker also writes the capture to a file, and committed recordings stay until the Captain deletes them (see <a href="#recording">Recording</a>). The only other audio file hearing can write is <code>hearing_smoke.py --capture-clip</code>, run by the Captain himself, to the gitignored <code>tools/hearing/clips/</code>, and the vessel never reads it.</li>
+<li><strong>The tool writes nothing.</strong> No thread message, no Ship's Records entry, no file. The tool trace keeps the call and its numbers. Inside a lesson it still writes none of these itself: it passes the lesson's recording path to the worker, which writes the file, and the lesson service writes the lesson's records (see <a href="#recording">Recording</a>).</li>
+<li><strong>The operator's <code>--listen</code> command bypasses the mute, and says so.</strong> <code>scripts/hearing_smoke.py --listen</code> runs one listen through <code>HearingListener</code>, as the tool would, but without the vessel, so it never consults the Captain's mute: the person at the keyboard is the operator, and the mute governs the vessel's agents, not this command. It prints that before it listens.</li>
+</ul>
+<h3 id="recording">Recording<a class="headerlink" href="#recording" title="Permanent link">&para;</a></h3>
+<p>A lesson is the one place hearing records (see <a href="../lessons/">lessons</a>). When the Captain has started a lesson, the lesson service reserves a path for each of her listens in it, and <code>listen_to_sound</code> passes the path to the listener as <code>record_to</code>. Outside a lesson it never passes one. After the analysis has succeeded, and before it sends its reply, the worker writes the captured channel there as a mono 24-bit WAV (to <code>&lt;path&gt;.part</code>, then a rename). On a successful write the reply carries the path and four integers, never samples. A failed write is reported in the reply's <code>recording</code> as <code>{"error": "write_failed", "detail": ...}</code> and does not fail the listen.</p>
+<ul>
+<li><strong>What is kept.</strong> The service commits the file, and writes its sidecar, only when the listen heard at least one note and the Captain's mute still reads unmuted when the result is settled. A listen that failed, heard nothing, was muted, or belonged to a lesson that had ended keeps nothing: the file is discarded; boot recovery after a crash can also adopt a finished file whose beat did not complete.</li>
+<li><strong>Where.</strong> <code>&lt;data dir&gt;/lesson-recordings/&lt;lesson id&gt;/&lt;recording id&gt;.wav</code> by default (<code>lessons.recordings_dir</code>), with a JSON sidecar beside it. No reset tier names that directory.</li>
+<li><strong>For how long, and who deletes.</strong> Until the Captain deletes it, in the HXI, after a confirmation. No tool an agent has can. A removal leaves the sidecar's figures, and the lesson record says "removed by the Captain on" and the date.</li>
+<li><strong>Labelled.</strong> A recording a beat commits is labelled "The Captain's violin"; one adopted after a crash has no label of its own and is listed as "A lesson recording (its beat did not complete)".</li>
+</ul>
+<p>The mute rules above hold unchanged: while hearing is muted the input is not opened, a mute during a listen kills it and the capture is discarded, and nothing in a lesson unmutes it.</p>
+<h2 id="the-speech-path-what-is-enforced-what-is-tested-what-is-only-documented">The speech path: what is enforced, what is tested, what is only documented<a class="headerlink" href="#the-speech-path-what-is-enforced-what-is-tested-what-is-only-documented" title="Permanent link">&para;</a></h2>
+<p>Hearing and speech share a room but not a device. ProbOS enforces its own half; it cannot enforce which device the browser's speech path opens.</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Guarantee</th>
+<th>Enforced by</th>
+<th>Tested</th>
+<th>Only documented</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S-1</td>
+<td>The Captain's speech reaches her as speech while he plays</td>
+<td>Hearing never touches the speech path or the DM route; the listen runs on the tool's own executor</td>
+<td><code>test_captains_speech_reaches_ezri_as_speech_while_he_plays</code> (<code>tests/test_ad1378_s1_e2e.py</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td>S-2</td>
+<td>The instrument never appears in the transcript</td>
+<td>The faculty writes no thread and imports neither <code>probos.voice</code> nor <code>probos.routers</code> (<code>test_hearing_faculty_imports_no_expressive_skill_voice_router_or_cognitive</code>, an AST test); the tool writes no message; in the browser the speech-mic guard refuses to arm speech capture when the opened track's label is the hearing input's device name, and the transcript filter drops a transcript that is only tags and symbols (both below)</td>
+<td><code>test_violin_never_appears_in_the_transcript</code> (the thread holds only the Captain's message after a listen), <code>test_writes_nothing</code>, the boundary test; in the UI, <code>refuses_label_equal_to_input_device</code> and <code>refuses_label_equal_even_when_muted</code> (<code>ui/src/audio/__tests__/speechMicGuard.test.ts</code>) and <code>keeps single-tag and symbol-only rules of BF-309 and BF-315</code> (<code>ui/src/audio/__tests__/transcriptFilter.test.ts</code>)</td>
+<td>The guard compares the label with the profile's device name exactly, so a label the browser words differently is not matched as the hearing input; a profile that names a clip has no device name to match</td>
+</tr>
+<tr>
+<td>S-3</td>
+<td>The quiet acoustic sound of an instrument reaching a nearby microphone is not transcribed</td>
+<td>Only the browser's chain (echo cancellation, noise suppression, Silero VAD, Whisper and a marker filter). ProbOS cannot enforce it</td>
+<td>The filter test pins the marker rules only (<code>transcriptFilter.test.ts</code>)</td>
+<td>Whisper may write fluent words for music; the live check measures it</td>
+</tr>
+<tr>
+<td>S-4</td>
+<td>An interface that shows the microphone and the instrument as one stereo device: speech takes the microphone channel alone</td>
+<td>Not enforceable by ProbOS. The speech-mic guard refuses to arm speech capture on a device whose opened track reports two or more channels (<code>multichannel</code>) or has the hearing input's name (<code>hearing_input</code>), while hearing is enabled; a track that reports no channel count is not refused on channels</td>
+<td><code>refuses_two_channels</code>, <code>arms_label_differs_mono</code> and <code>applies_the_rules_in_order</code> (<code>speechMicGuard.test.ts</code>)</td>
+<td>the guidance below</td>
+</tr>
+<tr>
+<td>S-5</td>
+<td>Hearing never opens the speech microphone</td>
+<td>The worker opens only the profile's named endpoint, by exact name among input devices</td>
+<td><code>test_device_lookup_exact_name_among_inputs_only</code></td>
+<td><code>--devices</code> shows which endpoint the profile resolves to</td>
+</tr>
+<tr>
+<td>S-6</td>
+<td>No audio samples leave the worker through the pipe, and outside a lesson it writes no audio file</td>
+<td>The worker's reply is built from a fixed set of numeric fields with no sample array and at most 8,000 frames, and the line cap is 1 MiB; the decoder keeps only the known fields. In a lesson the worker writes a WAV at the path the request names (<code>record_to</code>), and the reply gains one field, <code>recording</code>: on a successful write that path and four integers (frames, sample rate, channels, bytes), with no samples, and on a failed write <code>{"error": "write_failed", "detail": ...}</code>. <code>listen_to_sound</code> passes <code>record_to</code> only inside a lesson</td>
+<td><code>test_reply_rounding_floor_and_caps</code> (<code>tests/test_ad1378_s1_worker.py</code>) pins the producer: the reply <code>build_reply</code> makes equals exactly the fields it lists, the frame cap and the line size. <code>test_unknown_reply_fields_never_reach_the_result</code> and <code>test_reply_carries_no_samples</code> (<code>tests/test_ad1378_s1_protocol.py</code>) pin the consumer: the decoded result has only the known fields, which include <code>recording</code> (a path and four integers), and sample arrays added to a reply are dropped. <code>test_the_hooks_pass_record_to_in_the_form_each_stand_in_takes_and_only_inside_a_lesson</code> (<code>tests/test_ad1378_s2_tool_hooks.py</code>) pins that the tool passes <code>record_to</code> only inside a lesson, and <code>test_a_listen_without_record_to_sends_s1s_request_and_gets_s1s_reply</code> (<code>tests/test_ad1378_s2_wire_hearing.py</code>) that without it the request and the reply are S1's own</td>
+<td></td>
+</tr>
+<tr>
+<td>S-7</td>
+<td>While muted, the instrument input is never opened</td>
+<td><code>HearingControl.begin_listen</code> refuses while muted, before the listener is called; a mute kills a listen in flight</td>
+<td><code>test_refuses_while_muted_and_reads_nothing</code>, <code>test_mute_kills_listen_in_flight_and_ends_it_once</code>, <code>test_muting_mid_listen_kills_discards_and_tells_her</code> and <code>test_e2e_mute_route_then_offer_says_muted_and_nothing_spawns</code> (<code>tests/test_ad1378_s1_e2e.py</code>)</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>The speech-microphone guarantees do not depend on the mute: the speech path is the browser's whether hearing is on or muted.</p>
+<h3 id="the-speech-mic-guard-in-the-hxi">The speech-mic guard in the HXI<a class="headerlink" href="#the-speech-mic-guard-in-the-hxi" title="Permanent link">&para;</a></h3>
+<p>The guard shipped on main with the HXI lane's S1-H, #1987: <code>ui/src/audio/speechMicGuard.ts</code>, which <code>App.tsx</code> and <code>CompactApp.tsx</code> pass to <code>startVoiceActivity</code>. After the browser opens the microphone it reads the opened track's label and <code>getSettings().channelCount</code> and the hearing state from <code>useHearingStore</code>, and applies these rules in order (<code>applies_the_rules_in_order</code>):</p>
+<ul>
+<li>Hearing not enabled (the state read answers 404 or 503 <code>hearing_unavailable</code>): speech capture is armed (<code>arms_when_hearing_unavailable</code>, <code>arms_when_the_vessel_has_no_hearing_route</code>).</li>
+<li>No hearing state has been read yet, and the first read fails or does not answer within <code>GUARD_LOAD_TIMEOUT_MS</code> (3 s): refused as <code>unchecked</code> (<code>unchecked_when_get_fails</code>, <code>unchecked_on_3s_timeout</code>). This applies to the first check only, while the store holds no state the vessel reported. A read that fails after the store has cached a state keeps that state, and the guard applies the rules to it.</li>
+<li>Hearing enabled, muted or not, and the label equals the profile's device name exactly: refused as <code>hearing_input</code> (<code>refuses_label_equal_to_input_device</code>, <code>refuses_label_equal_even_when_muted</code>).</li>
+<li>Otherwise, a track that reports two or more channels: refused as <code>multichannel</code> (<code>refuses_two_channels</code>). A track that reports no channel count, or one channel, is armed (<code>arms_label_differs_mono</code>).</li>
+</ul>
+<p>A refusal releases the microphone and leaves the loop unarmed; <code>HearingStatus</code> shows the pinned refusal text as an alert (<code>a_refusal_is_an_alert_with_the_pinned_text</code> in <code>HearingStatus.test.tsx</code>). <code>hearingLink.ts</code> re-checks an armed path when the hearing status or input changes and the new status is <code>ready</code> (the vessel answered with a state that passed validation), and stops it if that answer now refuses it (<code>recheck_after_load_stops_voice_activity</code>). A failed read is no answer: the store keeps the state it already holds, marked stale, <code>hearingLink.ts</code> re-checks nothing, and an armed path stays armed (<code>recheck_ignores_a_failed_load</code>). The guard is therefore not a live check: it refuses on a hearing state that could never be read, but it does not stop a path that is already armed because a later read failed. The transcript filter, <code>ui/src/audio/transcriptFilter.ts</code>, drops a Whisper transcript with no letter or digit once its tags are stripped, so repeated markers such as <code>[Music] [Music]</code> are dropped before any consumer sees them.</p>
+<h3 id="if-your-interface-shows-the-microphone-and-the-instrument-as-one-stereo-device">If your interface shows the microphone and the instrument as one stereo device<a class="headerlink" href="#if-your-interface-shows-the-microphone-and-the-instrument-as-one-stereo-device" title="Permanent link">&para;</a></h3>
+<p>The speech path opens the microphone as the browser gives it, and the faculty's worker opens <strong>every input channel the endpoint has</strong> and keeps only the profile's channel, never a mix. An interface that presents the speech microphone and the instrument as the two channels of one Windows device is therefore not supported: the browser's capture of it is not guaranteed to take the microphone channel alone (Chrome's echo cancellation appears to downmix a stereo capture to mono; this was read from older sources and is not confirmed for current Chrome), and the HXI guard refuses to arm speech capture on a device whose opened track reports two or more channels (<code>multichannel</code>, above). Route the microphone to <strong>its own Windows input device</strong> (a separate mono endpoint or a separate interface), name the instrument's endpoint and channel in <code>hearing.json</code>, and keep the speech microphone on the other. The supported setup is separate devices.</p>
+<h2 id="turning-it-on">Turning it on<a class="headerlink" href="#turning-it-on" title="Permanent link">&para;</a></h2>
+<p>The tool needs the worker installed, <code>hearing</code> enabled with a named role, and the conversational agentic path:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nt">hearing</span><span class="p">:</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="nt">crew_allowlist</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">counselor</span><span class="p p-Indicator">]</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="nt">dm_agentic</span><span class="p">:</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+</code></pre></div>
+<p>The other <code>hearing</code> settings keep their defaults: <code>python_path: tools/hearing/venv/Scripts/python</code>, <code>profile_path: tools/hearing/hearing.json</code>, <code>max_listen_seconds: 30</code> (1 to 60). Relative paths anchor to the ProbOS install root, not the working directory. The mute is runtime state in the crew profile, not a config field.</p>
+<h2 id="operator-steps-in-short">Operator steps, in short<a class="headerlink" href="#operator-steps-in-short" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Run <code>scripts/hearing-fetch.ps1</code>. It makes <code>tools/hearing/venv</code>, writes <code>tools/hearing/pins.txt</code> and <code>tools/hearing/hearing.example.json</code>, and never writes your <code>hearing.json</code>.</li>
+<li>Copy the example to <code>tools/hearing/hearing.json</code> and name your capture device, host API, channel, pitch range and gate (<code>hearing_worker.py --level</code> measures the input's noise floor to suggest a gate).</li>
+<li>Check it with <code>scripts/hearing_smoke.py --devices</code> (which endpoint the profile resolves to) before anyone listens.</li>
+<li>Enable <code>hearing</code> as above and restart the vessel.</li>
+</ol>
+<p>Every <code>hearing</code> setting and the profile's keys are documented with their bounds in the contract (section 6) and the configuration reference.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2025-2026 Nooplex LLC
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.expand", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

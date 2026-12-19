@@ -1,0 +1,2540 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Probabilistic agent-native OS runtime">
+      
+      
+        <meta name="author" content="Sean Galliher">
+      
+      
+        <link rel="canonical" href="https://probos.dev/research/whiteboard-time-mixed-team-collaboration/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Whiteboard Time: Mixed-Team Ideation and Balanced Reward - ProbOS</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#whiteboard-time-mixed-team-ideation-and-balanced-reward" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ProbOS" class="md-header__button md-logo" aria-label="ProbOS" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ProbOS
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Whiteboard Time: Mixed-Team Ideation and Balanced Reward
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/seangalliher/ProbOS" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    seangalliher/ProbOS
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ProbOS" class="md-nav__button md-logo" aria-label="ProbOS" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ProbOS
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/seangalliher/ProbOS" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    seangalliher/ProbOS
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What ProbOS Is
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/shell/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interactive Shell
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/substrate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Substrate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/mesh/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mesh
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/consensus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Consensus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/cognitive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/experience/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experience
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/federation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Federation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/self-perception-framing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-Perception Framing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/expressive-output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Expressive Output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/hearing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hearing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/lessons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lessons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/architecture-review-2026-10-20/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Review (2026-10-20)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/hxi-glass-bridge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HXI Glass Bridge (Design)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/inventory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Inventory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Key Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/nooplex-readiness/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nooplex Readiness
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/platform-maturity-program/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platform Maturity Program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/composable-cognition/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable Cognition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project Structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/design-principles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design Principles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/deterministic-ship/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Probabilistic Crew, Deterministic Ship
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/ship-ledger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How Literally Should ProbOS Take Ledger?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/config-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognitive-jit-procedural-learning-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive JIT & Procedural Learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../emergent-coordination-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Emergent Coordination
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../self-regulation-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive Self-Regulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../crew-capability-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew Capability Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../crew-development-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew Development Framework
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../group-psychometrics-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Group Psychometrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../universal-agent-activation-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Universal Agent Activation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memvid-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memvid Evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Community
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://discord.gg/cbprTVfsjt" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Discord
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#purpose" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Purpose
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-what-outside-products-do-november-2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. What outside products do (November 2026)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-what-probos-already-has" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. What ProbOS already has
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-what-the-research-says" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. What the research says
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-the-design-whiteboard-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. The design: Whiteboard Time
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-balanced-reward" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Balanced reward
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-proposed-ads-and-issues" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Proposed ADs and issues
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-the-layers-around-the-board-projects-media-and-vocabulary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. The layers around the board: projects, media and vocabulary
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. The layers around the board: projects, media and vocabulary">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-stack" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The stack
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#media-on-the-board" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Media on the board
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#is-an-ontology-needed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Is an ontology needed?
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#nvidia-auto-ontology-what-to-absorb" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        NVIDIA Auto Ontology: what to absorb
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#added-ads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added ADs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-the-captains-answers-2026-11-28" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. The Captain's answers (2026-11-28)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="whiteboard-time-mixed-team-ideation-and-balanced-reward">Whiteboard Time: Mixed-Team Ideation and Balanced Reward<a class="headerlink" href="#whiteboard-time-mixed-team-ideation-and-balanced-reward" title="Permanent link">&para;</a></h1>
+<p><em>Sean Galliher, 2026-11-28. Drafted by Claude Code (Opus 5.5) from three research passes: outside products, ProbOS's existing work, and the reward and teaming literature.</em>
+<em>Companion to <a href="../collective-reward-balance/">collective-reward-balance.md</a>, which records the reward gaps this proposal acts on.</em>
+<strong>Revised by:</strong> <code>claude-architect</code> (Claude Code, Opus 5.5), 2026-11-28 — repo claims verified against <code>main</code> <code>664520fe</code>; design corrected (sections 2, 4, 6, 7, Decisions).</p>
+<p><strong>Status: a proposal.</strong> <code>scripts/ad_ceiling.py</code> read AD-1364 (GitHub issue titles) on 2026-11-28; the Architect confirmed AD-1365 to AD-1368 below as free. Nothing is filed and nothing here is built.</p>
+<h2 id="purpose">Purpose<a class="headerlink" href="#purpose" title="Permanent link">&para;</a></h2>
+<p>The Captain's direction: <strong>a common whiteboard time where agents and people come together and ideate toward goals that agents then turn into tasks to complete</strong>, with individual and collective rewards balanced, as they are for people. This note:</p>
+<ol>
+<li>records what outside products do and don't do;</li>
+<li>records what ProbOS already has, so the design extends it;</li>
+<li>proposes the design and the ADs that build it.</li>
+</ol>
+<h2 id="1-what-outside-products-do-november-2026">1. What outside products do (November 2026)<a class="headerlink" href="#1-what-outside-products-do-november-2026" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Product</th>
+<th>Launched</th>
+<th>Agents</th>
+<th>From ideas to work</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Claude Whiteboards</strong> (Anthropic, beta)</td>
+<td>2026-11-10</td>
+<td>One assistant, asked for things. Groups notes, turns a spoken plan into a timeline with owners, drafts action items, converts the board to a doc or deck</td>
+<td>Action items stay drafts. Boards export to Lucid, Miro, Zoho</td>
+</tr>
+<tr>
+<td><strong>Copilot Workspaces</strong> (Microsoft, early access)</td>
+<td>Ignite, 2026-11-17</td>
+<td>Agents draft, people comment, an agent picks up the comment. Autopilot has its own Entra Agent ID and a named human manager, but in Workspaces it is "coming soon"</td>
+<td>Summaries of what is unresolved and which actions need owners. No tracked tasks</td>
+</tr>
+<tr>
+<td><strong>FigJam</strong> (Figma)</td>
+<td>MCP skill 2026-04-28</td>
+<td>Outside coding agents read and write boards over MCP</td>
+<td>The closest loop: plan board, human review, the agent implements, the PR links back to the board</td>
+</tr>
+<tr>
+<td><strong>Miro</strong></td>
+<td>Sidekicks, May 2026 (private beta)</td>
+<td>One sidekick per goal; outside agents over MCP</td>
+<td>Flows with a human in the loop; connectors push decisions to Atlassian, GitHub, Slack</td>
+</tr>
+<tr>
+<td><strong>tldraw agent kit</strong></td>
+<td>open source</td>
+<td>Agents act through typed, validated canvas actions and show as cursors</td>
+<td>A toolkit, not a product</td>
+</tr>
+<tr>
+<td><strong>Notion Custom Agents</strong></td>
+<td>2026-02-24</td>
+<td>Autonomous on triggers, with run logs and undo</td>
+<td>No approval step</td>
+</tr>
+</tbody>
+</table>
+<p>Sources: the research pass's citations, kept in the session record. Several details (Figma's parallel agents, Workspaces' December general availability) come from secondary outlets only.</p>
+<p><strong>The three gaps no product fills:</strong></p>
+<ol>
+<li><strong>Named agent peers.</strong> Every product offers one assistant, or outside agents as tools. None has several agents with their own roles, characters and presence ideating beside people.</li>
+<li><strong>Measured collaboration.</strong> None measures or rewards how well the mixed team works: whose idea it was, which ideas survived, how people and agents built on each other.</li>
+<li><strong>Ideas that become verified work.</strong> None closes the loop from an idea on the board to an assigned task, completed work, a checked result, and that result shown back on the board.</li>
+</ol>
+<p>ProbOS has the parts for all three. That is the differentiation.</p>
+<h2 id="2-what-probos-already-has">2. What ProbOS already has<a class="headerlink" href="#2-what-probos-already-has" title="Permanent link">&para;</a></h2>
+<p>No whiteboard or ideation canvas exists, built or planned. The parts do:</p>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Status</th>
+<th>Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>AD-1307 HXI spatial collaboration programme</strong> (#1360)</td>
+<td>planned</td>
+<td><code>docs/development/hxi-spatial-collaboration-program.md</code></td>
+</tr>
+<tr>
+<td><strong>AD-1310 shared evidence and artifact handback canvas</strong> (#1361): claims, questions, dissent, decisions, human challenge, with provenance</td>
+<td>planned</td>
+<td>programme doc <code>:217-230</code></td>
+</tr>
+<tr>
+<td><strong>AD-1289 Typed Mission Blackboard</strong> (#1336): claims, evidence, challenges, decisions, dissent, questions, artifact refs, owned by the CrewSession. Authors are worker attempts/profiles only; no human author, no idea/build-on link, no sealed-until-reveal read (its amendments add <code>disproved</code> evidence and an independence-until-submit read rule)</td>
+<td>planned, no code; depends on AD-1286 (#1333, closed)</td>
+<td><code>docs/development/roadmap.md:529</code>; issue #1336</td>
+</tr>
+<tr>
+<td><strong>AD-1309 progressive intake</strong>: a shared brief (objective, inputs, collaborators, constraints, success evidence)</td>
+<td>planned</td>
+<td>programme doc <code>:102-107</code></td>
+</tr>
+<tr>
+<td><strong>"Collaboration Canvas"</strong> in the Glass Bridge design: a task diagram the human can rearrange, agent notes on the canvas</td>
+<td>designed; shipped read-only (AD-389)</td>
+<td><code>docs/design/hxi-glass-bridge.md:152-158</code></td>
+</tr>
+<tr>
+<td><strong>AD-641d Crew Deliberation Protocol</strong>: the Captain opens, the crew argues, the Captain resolves ADOPTED / REJECTED / DEFERRED</td>
+<td>built, enabled, <strong>dormant</strong>: <code>startup/finalize.py:5484</code> sets <code>runtime.deliberation_protocol</code> and nothing reads it. Sessions live in an in-memory dict (<code>protocol.py:90</code>); resolve authority is a callsign string match (<code>protocol.py:214</code>); OPEN and ENDORSE deferred (<code>protocol.py:23-24</code>)</td>
+<td><code>src/probos/cognitive/deliberation/protocol.py</code>, <code>config/system.yaml:1823</code> (HEAD; <code>:1828</code> in the current uncommitted working copy)</td>
+</tr>
+<tr>
+<td><strong>Meetings</strong> (AD-913 to AD-923, AD-985): crew avatars, ranked turns, voice, open mic</td>
+<td>built; output is an end marker only; LLM summary is the AD-923-1 forward marker (<code>DECISIONS.md:6167</code>), no action items</td>
+<td><code>ui/src/components/profile/MeetingView.tsx</code></td>
+</tr>
+<tr>
+<td><strong>CrewSession</strong> (AD-1124 to AD-1130): states <code>discussing</code>, executing, verifying, blocked_needs_captain, done, failed. <code>discussing</code> can only move to executing, blocked or failed; one session binds to a room thread, and a different goal on that thread is refused (<code>crew_session_thread_task_incompatible</code>)</td>
+<td>built</td>
+<td><code>src/probos/cognitive/crew_session.py:55-97</code>, <code>:3649-3672</code></td>
+</tr>
+<tr>
+<td><strong>Start work</strong> from a room: goal, success criteria, deliverable → <code>CrewSessionService.open_or_resume</code></td>
+<td>built</td>
+<td><code>src/probos/routers/threads.py:266-301</code>; agents via <code>[CREW]</code> (<code>proactive.py</code>)</td>
+</tr>
+<tr>
+<td><strong>Crew collaboration epic</strong> (AD-858 to AD-862): decompose, execute, verify, synthesise with Shapley credit</td>
+<td>built</td>
+<td><code>src/probos/cognitive/crew_*.py</code></td>
+</tr>
+<tr>
+<td><strong>Workstations</strong> (AD-1021 to AD-1023) and CoEdit (AD-1021c: agents propose, the Captain accepts through a governed write)</td>
+<td>built</td>
+<td><code>ui/src/components/workspace/WorkspacePanel.tsx</code>, <code>ui/src/components/workstation/CoEditPanel.tsx</code></td>
+</tr>
+<tr>
+<td><strong>Room Todos</strong> (AD-1081), <strong>Scrumban board</strong> (AD-497)</td>
+<td>built</td>
+<td><code>src/probos/cognitive/dm/todo_extractor.py</code>, <code>ui/src/components/work/WorkBoard.tsx</code></td>
+</tr>
+<tr>
+<td><strong>Elastic teams</strong> (AD-1286 #1333 closed; AD-1287 #1334 closed; AD-1290 #1337 open): AD-1287 keeps raw Beta per <em>execution profile</em>; AD-1290 owns Team Trials (fixed crew vs replicas vs model-diverse, ablations) and slot <code>independence</code></td>
+<td>partly built</td>
+<td><code>src/probos/cognitive/profile_qualification_store.py:44-46</code>, <code>elastic_team.py:255</code></td>
+</tr>
+<tr>
+<td><strong>Ship Trials</strong> (AD-1186 #1123) with human-effort accounting; cooperation-benefit epic #1139 (matched baselines)</td>
+<td>planned</td>
+<td>issues #1123, #1139</td>
+</tr>
+<tr>
+<td>Team-level trust or reward; any measure that includes the Captain</td>
+<td><strong>none</strong> (AD-1287 is per profile, not per team)</td>
+<td>trust is per agent (<code>consensus/trust.py:372</code>); Shapley floor <code>crew_trust.py:303</code>; AD-571 limits emergence to crew (<code>emergence_metrics.py:364</code>)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Constraints the programme already sets</strong> (<code>hxi-spatial-collaboration-program.md:32-37</code>, <code>:83-92</code>), which this design keeps:</p>
+<ul>
+<li>no second task engine, memory store, approval inbox or UI-only server state;</li>
+<li>layout is presentation only and never grants authority;</li>
+<li>human and agent provenance are always kept apart;</li>
+<li>agents decide what work matters (AD-1231); the HXI is not a dispatcher.</li>
+<li>AD-1310's blackboard projection is its <strong>second</strong> slice, after the artifact-handback slice and after the AD-1199 (#1136) and AD-1289 contracts; it depends on the AD-1308 (#1363) host (<code>hxi-spatial-collaboration-program.md:217-224</code>, #1361 "Bounded slices").</li>
+</ul>
+<p>So <strong>the whiteboard is a view over the AD-1289 blackboard, inside a CrewSession in <code>discussing</code>.</strong> The CrewSession service owns the phases; AD-641d contributes its outcome vocabulary and Captain-resolves rule, not its engine. AD-641d's in-memory session store and callsign-string authority would be a second state authority beside CrewSession, which the programme forbids, so AD-1365 retires that store rather than reviving it. The whiteboard adds no store of its own.</p>
+<h2 id="3-what-the-research-says">3. What the research says<a class="headerlink" href="#3-what-the-research-says" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Hinton's argument</strong> (Maxwell Lecture transcript, posted 2026-11-26): hens bred one by one for egg output turned aggressive; breeding whole cages produced cooperative hens (Muir, <em>Poultry Science</em>, 1996: mortality fell from 68% to 8.8%). He applies it to AI: reward collaboration with each other and with people. A TED version is reported secondhand only.</li>
+<li><strong>Balance, not replacement.</strong> The supported pattern mixes an agent's own credit with the team's verified outcome, starting with more individual weight and moving toward the team (OpenAI Five's "team spirit" weight). Team rewards help most when shares follow contribution rather than being equal (Garbers and Konradt, 2014), and loafing falls when individual work stays visible (Karau and Williams, 1993).</li>
+<li><strong>Lazy agents.</strong> Under a shared reward, one agent can stop contributing once another succeeds (the VDN paper names it). ProbOS's 0.1 Shapley floor is a small equal share and should be watched as a lazy-agent signal.</li>
+<li><strong>Mixed teams often lose.</strong> A meta-analysis of 370 results found human-AI teams on average did <em>worse</em> than the better of the two alone (Vaccaro, Almaatouq and Malone, 2024). Synergy appeared in creative work. So the measure must be <strong>the team against the best of crew-alone and Captain-alone</strong>, not agreement or activity.</li>
+<li><strong>Reliance both ways.</strong> Good teams rely on each other when right and override when wrong (Schemmer et al., 2023). The crew should be credited for catching the Captain's errors as much as for following correct direction.</li>
+<li><strong>Agreement is the trap.</strong> Multi-agent debate collapses through sycophancy and conformity. Never reward consensus; reward verified outcomes and <em>correct dissent</em>.</li>
+<li><strong>Brainstorm privately first.</strong> Open groups produce fewer and worse ideas than people working alone and pooling (Diehl and Stroebe, 1987; Mullen et al., 1991), because people block each other. LLM agents on one base model also converge (Doshi and Hauser, 2024). Brainwriting, then reveal, then build, with distinct personas.</li>
+</ul>
+<h2 id="4-the-design-whiteboard-time">4. The design: Whiteboard Time<a class="headerlink" href="#4-the-design-whiteboard-time" title="Permanent link">&para;</a></h2>
+<p>A <strong>whiteboard session</strong> is a CrewSession in <code>discussing</code>, with the Captain and a chosen set of crew. The board shows the session's blackboard entries as cards. It runs in seven phases.</p>
+<ol>
+<li><strong>Frame.</strong> The Captain, or a crew member, states the goal. The AD-1309 shared brief records objective, constraints and what success would look like.</li>
+<li><strong>Diverge in private (brainwriting).</strong> Every participant, the Captain included, writes ideas that the others can't see yet: the same read-exclusion-until-submit rule AD-1289 and AD-1290 already specify for <code>independence</code> slots, extended to a reveal point. Each crew member works from its own role and character; where possible, different crew run on different models.</li>
+<li><strong>Reveal and build.</strong> Cards appear together, each with its author. Participants cluster, merge and build on cards; a build-on link keeps the lineage. The crew show presence on the board, and the session can run as a voiced meeting.</li>
+<li><strong>Challenge.</strong> Anyone can attach evidence or dissent to a card. Dissent is a first-class entry, as AD-1289 already specifies.</li>
+<li><strong>Converge and decide.</strong> Participants endorse (the deferred AD-641d ENDORSE phase). The Captain resolves each candidate: ADOPTED, REJECTED or DEFERRED. Layout never decides; only a resolution does.</li>
+<li><strong>Commit.</strong> The adopted cards become <strong>the whiteboard session's own plan</strong>: each is a child work item with its success criteria, and the session moves <code>discussing</code> → <code>executing</code>. This replaces the decomposer's plan for that session; it does not open a CrewSession per card, because the room thread already holds this session and a second goal on it is refused (<code>crew_session.py:3649-3672</code>), and because <code>discussing</code> has no path to <code>done</code> (<code>:89</code>). A card needing its own room opens a new thread through the existing start-work path. The card keeps a link to its work item.</li>
+<li><strong>Follow through.</strong> The children's state (executing, verifying, done, failed) and verified results flow back onto the cards through the existing verify and synthesise path (Shapley credit included). The board becomes the record of what the session produced. A short retrospective closes the session.</li>
+</ol>
+<p>Every card carries its lineage: who wrote it, who built on it, who challenged it, whether it was adopted, and whether its work was verified. That lineage is what the reward reads.</p>
+<h2 id="5-balanced-reward">5. Balanced reward<a class="headerlink" href="#5-balanced-reward" title="Permanent link">&para;</a></h2>
+<p>Three layers, each starting as measurement only.</p>
+<ol>
+<li><strong>Individual credit, from lineage.</strong> An agent earns credit when an idea it wrote or built on is adopted <em>and its work is verified</em>, and when its dissent proved right. No credit for card counts or for agreeing.</li>
+<li><strong>Team credit.</strong> A trust record for the session's team, earned only from its verified outcomes. An agent's standing blends its own trust with its teams':
+   <code>standing = (1 − τ) · own + τ · team</code>.
+   τ starts low for new crew and rises with tenure. Its values come from Ship Trials, not by hand.</li>
+<li><strong>The mixed team, with the Captain.</strong></li>
+<li><strong>Synergy over best-alone:</strong> on matched trial tasks, the crew-and-Captain outcome against the better of crew-alone and Captain-alone.</li>
+<li><strong>Two-way reliance:</strong> the Captain overriding crew errors and accepting correct crew work; the crew flagging Captain errors and accepting correct direction.</li>
+<li><strong>Process:</strong> the Captain's load and satisfaction per session (AD-1186's human-effort accounting).</li>
+<li>The Captain is measured, never scored: no trust record, standing or agency for the Captain.</li>
+</ol>
+<p><strong>Guards:</strong></p>
+<ul>
+<li>only verified outcomes ever pay;</li>
+<li>AD-557 synergy and the c-factor stay diagnostics; if one ever feeds reward, an alert fires when it moves while verified outcomes don't;</li>
+<li>the Shapley floor becomes a lazy-agent flag: an agent sitting on it repeatedly is surfaced, not paid;</li>
+<li>pairs whose joint credit runs ahead of their independently verified outcomes are flagged for collusion review;</li>
+<li>idea diversity across a session is measured, and the Counselor's groupthink response applies to boards too.</li>
+</ul>
+<h2 id="6-proposed-ads-and-issues">6. Proposed ADs and issues<a class="headerlink" href="#6-proposed-ads-and-issues" title="Permanent link">&para;</a></h2>
+<p>In build order. Numbers confirmed free by the Architect (ceiling AD-1364, 2026-11-28). The original draft's "commit and follow-through" AD is folded into AD-1365: commit is the same seam as resolution (a Captain decision becomes the session's plan), and a protocol that cannot commit fails the Captain's direction on its own.</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Item</th>
+<th>What it delivers</th>
+<th>Depends on</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><strong>AD-1289</strong> (existing, #1336) Typed Mission Blackboard, <strong>amendment</strong></td>
+<td>Idea entries (<code>claim</code> with a <code>proposal</code> marker, following the no-new-kind precedent of its <code>disproved</code> amendment); <code>builds_on</code> links (one or more targets) and merge-by-supersession; a Captain author through <code>CrewSessionPrincipal</code> origin <code>captain</code>, kept apart from agent provenance; a sealed-until-reveal read window. Clusters stay presentation state</td>
+<td>AD-1286 (done)</td>
+</tr>
+<tr>
+<td>2</td>
+<td><strong>AD-1365</strong> Whiteboard session protocol and commit</td>
+<td>Phases inside CrewSession <code>discussing</code>, owned by the CrewSession service: frame, sealed diverge, reveal, build, challenge, endorse (bridging to <code>WardRoomService.endorse</code>), Captain resolution as an AD-1289 governed <code>decision</code> with <code>DeliberationOutcome</code> values; adopted cards become the session's plan (<code>discussing</code> → <code>executing</code>); retires AD-641d's dormant in-memory store. First surface: the room thread, no new canvas</td>
+<td>1</td>
+</tr>
+<tr>
+<td>3</td>
+<td><strong>AD-1310</strong> (existing, #1361) slice 2, whiteboard projection</td>
+<td>Cards, build-on lineage, dissent, presence, Captain resolution controls, each card's work-item state. A view only</td>
+<td>1, 2; AD-1308 (#1363), AD-1199 (#1136), AD-1310 slice 1</td>
+</tr>
+<tr>
+<td>4</td>
+<td><strong>AD-1366</strong> Contribution lineage and collaboration measures</td>
+<td>Per-card lineage credit paid only on verified children; idea diversity; two-way reliance events; Captain load; read-only, on the board and in the Counselor's view</td>
+<td>1, 2</td>
+</tr>
+<tr>
+<td>5</td>
+<td><strong>AD-1367</strong> Team trust and the blend (τ)</td>
+<td>A crew-only team trust record (raw Beta) from verified outcomes; <code>standing</code> blend behind a default-off flag; Shapley floor as a lazy-agent flag; collusion flag</td>
+<td>4</td>
+</tr>
+<tr>
+<td>6</td>
+<td><strong>AD-1368</strong> Mixed-team trials</td>
+<td>Crew-alone, Captain-alone and mixed arms on matched tasks under AD-1186 Ship Trials, child of epic #1139; trials choose τ</td>
+<td>4, 5; AD-1186 (#1123)</td>
+</tr>
+<tr>
+<td>7</td>
+<td><strong>AD-923-1</strong> (existing forward marker) meeting summary into the board</td>
+<td>A voiced meeting's summary and proposed actions land as revealed idea entries for resolution</td>
+<td>2</td>
+</tr>
+<tr>
+<td>—</td>
+<td><strong>AD-641d dormant</strong></td>
+<td>Not a separate issue: an acceptance line of AD-1365</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Smallest useful first step:</strong> item 1 and item 2 on the existing room-thread surface, run as one Captain-and-crew session on a real goal through to verified children. The AD-1310 canvas waits for AD-1308 and AD-1199, per the programme's slice order; it is not on the first step's path. Measures (4 to 6) follow once sessions produce lineage.</p>
+<h2 id="7-the-layers-around-the-board-projects-media-and-vocabulary">7. The layers around the board: projects, media and vocabulary<a class="headerlink" href="#7-the-layers-around-the-board-projects-media-and-vocabulary" title="Permanent link">&para;</a></h2>
+<p><em>Added 2026-11-28 after the Captain's review. The Captain's points: the blackboard was built for elastic teams of agents working toward a goal, and a whiteboard overlaid on it brings a human surface into that work and makes it visible; a whiteboard should carry text, images and sound; ProbOS's Projects resemble Microsoft's Workspaces; and the information gathered in a project may need an ontology.</em></p>
+<h3 id="the-stack">The stack<a class="headerlink" href="#the-stack" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Lifetime</th>
+<th>Holds</th>
+<th>Exists?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Project</strong> (AD-793)</td>
+<td>months</td>
+<td>description, members, pinned files, its threads, and (proposed) its decision log and vocabulary</td>
+<td>built: <code>Project</code>, <code>ProjectStore</code> (<code>src/probos/threads/__init__.py:1671</code>, <code>:1701</code>); the description is injected into every thread in the project</td>
+</tr>
+<tr>
+<td><strong>Whiteboard session</strong></td>
+<td>one goal</td>
+<td>a CrewSession in <code>discussing</code>, in one of the project's threads</td>
+<td>proposed (AD-1365)</td>
+</tr>
+<tr>
+<td><strong>Blackboard</strong> (AD-1289)</td>
+<td>one session</td>
+<td>typed entries: proposals, claims, evidence, dissent, decisions, artifact refs</td>
+<td>planned (#1336)</td>
+</tr>
+<tr>
+<td><strong>Whiteboard</strong> (AD-1310 slice 2)</td>
+<td>a view</td>
+<td>cards drawn from the blackboard, with presence and Captain controls</td>
+<td>planned (#1361)</td>
+</tr>
+<tr>
+<td><strong>Work items</strong></td>
+<td>one task</td>
+<td>the adopted cards, executed and verified</td>
+<td>built (CrewSession, AD-858 to AD-862)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The architecture is right, with one missing layer made explicit.</strong> The blackboard is per session and ends with it. The Project is what makes context persist from one session to the next, and it is the ProbOS counterpart of Copilot Workspaces. AD-793 already holds a project's threads, and each thread can hold one CrewSession, so a project reaches its whiteboard sessions without a new link. What it lacks:</p>
+<ol>
+<li><strong>A decision log across sessions.</strong> Each session's Captain resolutions and verified results should roll up to the project, so the next session starts from what was decided, not from a blank board. This is a read model over the sessions' AD-1289 <code>decision</code> entries, not a new store.</li>
+<li><strong>Members.</strong> A project has no crew list today. The members are the project's standing team, and that team is the natural unit for AD-1367's team trust: a team that works together across sessions has a record worth keeping, where a one-session team mostly doesn't.</li>
+<li><strong>Context beyond the description.</strong> Today the description, written by the Captain, is the only project text injected into its threads. A short project brief built from the decision log and the vocabulary (below) would give the crew the project's state, within a fixed budget.</li>
+<li><strong>A standing board between sessions.</strong> Crew should be able to add a proposal to a project between sessions, during their own proactive time. It waits sealed for the next session's reveal, so the brainwriting rule holds.</li>
+</ol>
+<h3 id="media-on-the-board">Media on the board<a class="headerlink" href="#media-on-the-board" title="Permanent link">&para;</a></h3>
+<p>A whiteboard card can be text, an image, a sketch, a voice note, a document or a link. The blackboard already has an <code>artifact_ref</code> entry kind (#1336), and the AttachmentStore is content-addressed (AD-731, <code>src/probos/attachments/store.py</code>), so the bytes have a home. Four things are missing:</p>
+<ul>
+<li><strong>Every non-text card needs a text form the crew can reason over:</strong> a caption or description for an image, a transcript for a voice note, an extract for a document. Each is a derived entry with its own provenance: who or what produced it, and from which artifact. Images also reach vision-capable models through the existing visual prepend (AD-733a). Agents never see only the derived text without knowing it is derived.</li>
+<li><strong>The crew can add media too:</strong> a diagram (Mermaid or SVG), a chart, a generated image or a spoken summary through the crew voices (AD-738f, AD-738g).</li>
+<li><strong>Retention.</strong> Spoken-reply audio is deleted by age (<code>tts_audio</code>, BF-918). Media on a board must be pinned to its session or project instead.</li>
+<li><strong>Injection.</strong> Every vendor names prompt injection through shared canvases as a risk. A card's content is data, never instructions, and an uploaded file carries the Captain's or an agent's provenance, never the system's.</li>
+</ul>
+<h3 id="is-an-ontology-needed">Is an ontology needed?<a class="headerlink" href="#is-an-ontology-needed" title="Permanent link">&para;</a></h3>
+<p><strong>A small, shared project vocabulary, yes. A formal ontology, no.</strong> ProbOS already has two related layers:</p>
+<ul>
+<li><strong>The vessel ontology</strong> (AD-429a to AD-429e: <code>config/ontology/*.yaml</code>, <code>src/probos/ontology/</code>): the ship itself. Crew, organisation, skills, operations, communication, resources, records, spatial.</li>
+<li><strong>The knowledge edge store</strong> (AD-687 to AD-689: <code>src/probos/knowledge/edges.py</code>), which the Oracle traverses (AD-688). Its entity types are about running the ship (agent, department, incident, decision, duty, finding, capability, standing order; <code>:41-50</code>), and its edges have no project scope (<code>:173-188</code>).</li>
+</ul>
+<p>Neither covers <strong>the domain a project works in.</strong> Say a project is a product launch. Its terms, the things it names, and the relations between them ("pricing tier A replaces B", "the beta cohort is the design partners") exist only in prose scattered across threads. When agents each hold their own reading of a term, they talk past each other, and the board fills with near-duplicate cards.</p>
+<p>The proposal is a <strong>project vocabulary</strong>: terms with definitions and synonyms, the project's named entities, and a few typed relations, scoped to one project. It is drafted by the crew from the project's boards and threads, and certified by the Captain. It would be stored as project-scoped edges in the existing knowledge edge store, with new entity and relation types, not as a new store. A formal ontology language (OWL, RDF) would bring a reasoner ProbOS doesn't need and an authoring cost the Captain would carry; LLM agents need shared words and links, with their evidence.</p>
+<h3 id="nvidia-auto-ontology-what-to-absorb">NVIDIA Auto Ontology: what to absorb<a class="headerlink" href="#nvidia-auto-ontology-what-to-absorb" title="Permanent link">&para;</a></h3>
+<p><a href="https://github.com/NVIDIA/auto-ontology">NVIDIA/auto-ontology</a>, Apache-2.0, read through its README and <code>docs/architecture.md</code> on 2026-11-28. <strong>It is a text-to-SQL semantic layer</strong>: it builds business terms, joins and reusable calculations over SQL databases, so agents can resolve "revenue last quarter" to the right tables before writing SQL. It runs on Postgres with pgvector and FastAPI, uses NVIDIA Nemotron models by default (any OpenAI-compatible endpoint can stand in), and serves agents through read-only MCP tools. Its README reports first place on two text-to-SQL leaderboards (self-reported).</p>
+<p><strong>Not adopted as code:</strong> it is shaped around tables and columns, not project concepts, and it brings a second database. <strong>Six of its patterns are adopted as design for the project vocabulary:</strong></p>
+<ol>
+<li><strong>Drafted and certified tiers.</strong> Machine-drafted entries stay separate from entries an expert certified. In ProbOS the crew drafts and the Captain certifies, the same earned-agency pattern as everywhere else.</li>
+<li><strong>Compile only what is new.</strong> Each pass drafts entries only for items that have none, so human edits survive recompilation.</li>
+<li><strong>Lineage on every entry.</strong> Each term links to its evidence: here, the blackboard entries, threads and decisions it came from.</li>
+<li><strong>An answerability check before asking.</strong> A tool grades how much of a question the vocabulary covers, so an agent knows when to ask the Captain instead of guessing.</li>
+<li><strong>Deterministic guards.</strong> A reference to a term or entity that doesn't exist is refused before use. This catches invented names cheaply.</li>
+<li><strong>Read-only agent tools, with writes through a certified path.</strong></li>
+</ol>
+<p><strong>A later option, outside this proposal:</strong> for a Nooplex deployment over an enterprise's databases, auto-ontology itself could run as an operator-installed MCP tool the crew queries. Its Apache-2.0 licence permits that.</p>
+<h3 id="added-ads">Added ADs<a class="headerlink" href="#added-ads" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Item</th>
+<th>What it delivers</th>
+<th>Depends on</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>8</td>
+<td><strong>AD-1289 amendment, media</strong> (with item 1)</td>
+<td><code>artifact_ref</code> cards for images, sketches, audio and documents; derived text entries (caption, transcript, extract) with their own provenance; media pinned to the session, not aged out</td>
+<td>AD-731</td>
+</tr>
+<tr>
+<td>9</td>
+<td><strong>AD-1369</strong> Projects as workspaces</td>
+<td>AD-793 extended: project members (the standing team AD-1367 records), a decision log read across the project's sessions, a budgeted project brief injected beside the description, and sealed between-session proposals</td>
+<td>AD-1365</td>
+</tr>
+<tr>
+<td>10</td>
+<td><strong>AD-1370</strong> Project vocabulary</td>
+<td>Project-scoped terms, entities and relations in the knowledge edge store; crew-drafted, Captain-certified; compile-only-new; lineage to entries; an answerability check; refusal of unknown references; read-only agent tools</td>
+<td>AD-1369, AD-687</td>
+</tr>
+</tbody>
+</table>
+<p>AD-1369 and AD-1370 are proposed numbers, after the Architect's AD-1365 to AD-1368; <code>scripts/ad_ceiling.py</code> confirms them before filing.</p>
+<h2 id="8-the-captains-answers-2026-11-28">8. The Captain's answers (2026-11-28)<a class="headerlink" href="#8-the-captains-answers-2026-11-28" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Who starts a session?</strong> "The crew can start sessions and collaborate proactively. Humans can also start sessions and they can join sessions started by the crew." So AD-1365 v1 supports both: a crew member opens a session through its own cognition (AD-1231), within its proactive budget, and the Captain can join a crew-started session at any phase. A Captain who joins after the sealed phase contributes from reveal onward.</li>
+<li><strong>Who resolves?</strong> "Department chiefs can decide on ideas in their own department sessions." So the Captain resolves any session, and a department's chief resolves that department's sessions. A session spanning departments is resolved by the Captain. Authority is a principal check (the chief's billet, through the vessel ontology), never a callsign match. Adopted work stays inside the chief's authority ceiling; anything beyond it still goes to the Captain's approvals.</li>
+<li><strong>Models per persona.</strong> "Crew members should run on different models; it's okay to continue testing with Sonnet today, but I would like to try out other combos based on the models available from the proxy." This is <strong>AD-1351</strong> (#1650), already filed and paused under the new-capability pause. On 2026-11-28 the proxy at <code>127.0.0.1:8080</code> listed Claude (Sonnet 5.5, Sonnet 5, Haiku 5.5, Haiku 4.5), GPT (6.2, 6.1, 6, 5.6 and Codex variants), Gemini (3.8 Flash and four 4.x variants), Grok (4.6, 4.7) and MAI Code models. AD-1368's trials are where combinations get compared.</li>
+<li><strong>Trust visibility.</strong> "Crew should know their trust scores, it lets them know where they stand and see the impact of their actions." Crew already see their own trust in context (<code>src/probos/cognitive/cognitive_agent.py:9477</code>, "Your trust: …"). AD-1367 adds their team's trust, their blended standing and the causes of recent changes (the trust deltas episodes already record, AD-295b), so each agent sees the effect of its own actions. Gaming is guarded by paying only on verified outcomes.</li>
+</ol>
+<h2 id="decisions">Decisions<a class="headerlink" href="#decisions" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>The whiteboard is a view over the AD-1289 blackboard in a CrewSession</strong>, whose service runs the phases; AD-641d lends its outcome vocabulary and its dormant store is retired. Adopted ideas become that session's plan. It adds no store, engine or inbox.</li>
+<li><strong>Brainwriting first, then building together,</strong> with distinct personas.</li>
+<li><strong>Rewards blend individual and team credit,</strong> pay only on verified outcomes, never reward agreement, and start as measurement.</li>
+<li><strong>The Captain is inside the measure</strong> from the start, as AD-571 deliberately was not.</li>
+<li><strong>The ADs above are filed</strong> on the Captain's direction of 2026-11-28 ("Move forward with recommendations and file"), after the Architect's confirmation: AD-1365 #1886, AD-1366 #1887, AD-1367 #1888, AD-1368 #1889 (child of #1139), AD-1369 #1890, AD-1370 #1891, AD-923-1 #1892; amendments posted on AD-1289 #1336 and AD-1310 #1361; the models direction recorded on AD-1351 #1650.</li>
+<li><strong>The Project is the persistent layer</strong> above whiteboard sessions; it extends AD-793 rather than adding a workspace concept.</li>
+<li><strong>Board media are artifact references with derived text,</strong> each with its own provenance.</li>
+<li><strong>A project vocabulary, not a formal ontology,</strong> stored in the knowledge edge store; NVIDIA Auto Ontology's drafted/certified, compile-only-new, lineage, answerability and guard patterns are absorbed as design, not code.</li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2025-2026 Nooplex LLC
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.expand", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
