@@ -80,6 +80,9 @@ class _DivergenceStanding:
     ``last_detected`` is the last detection that reached the rule. ``thread_id`` (BF-1017 S3) is the Ward Room
     thread of the advisory: an update's record starts with the thread of the record it replaces, and
     ``record_divergence_post`` sets it to a string that ``post_bridge_alert`` returned (None for the empty string).
+    ``update_unposted`` (AD-1427 S3, #2075) is True on a record ``record_divergence_post`` put back after the failed
+    post of the update that replaced it; ``check_divergence`` does not hold a raise judged against such a record.
+    The mark ends with its record; it is not compared or shown, and ``bridge_alert_state`` does not write it.
     """
 
     departments: tuple[str, ...]
@@ -87,6 +90,7 @@ class _DivergenceStanding:
     raised_at: float
     last_detected: float
     thread_id: str | None = None
+    update_unposted: bool = field(default=False, compare=False, repr=False)
 
     def raise_reason(
         self, now: float, similarity: float, departments: tuple[str, ...], band: float, standing_period: float
@@ -890,8 +894,18 @@ class BridgeAlertService:
         self._record(alert)
         return [alert]
 
-    def check_divergence(self, divergence_data: dict) -> list[BridgeAlert]:
-        """AD-554: Evaluate cross-agent divergence and emit bridge alerts."""
+    def check_divergence(self, divergence_data: dict, *, held_key: str | None = None) -> list[BridgeAlert]:
+        """AD-554: Evaluate cross-agent divergence and emit bridge alerts.
+
+        AD-1427 S3 (#2075): ``held_key`` is the ``HeldReport.alert_hold_key`` of this scan's working-memory holds
+        (``cognitive/divergence_conflicts.py``), or None. The advisory is not raised when all of these hold: the
+        detection passes AD-580 and the cooldown, ``held_key`` is a str equal to this detection's key, the key has a
+        standing record, BF-1017's rule gives a reason to raise, and the record is not marked ``update_unposted``
+        (``record_divergence_post`` put it back after an update's failed post: the retry is raised as BF-1017
+        decides; the mark is not persisted, so a restart drops it). Then the record's ``last_detected`` is set as
+        for a detection the rule holds, and one INFO line with the reason ``held`` gives the key and the rule's
+        reason. In every other case the result is what the call gives with ``held_key`` None.
+        """
         alerts: list[BridgeAlert] = []
         if not divergence_data.get("divergence_detected"):
             return alerts
@@ -922,6 +936,17 @@ class BridgeAlertService:
             reason = record.raise_reason(
                 now, similarity, depts, self._divergence_band, self._divergence_standing_period
             )
+            if (
+                reason is not None and isinstance(held_key, str) and held_key == key
+                and not record.update_unposted
+            ):
+                # AD-1427 S3 (#2075): this scan's holds were all unchanged (the docstring's conditions)
+                record.last_detected = now
+                logger.info(
+                    "AD-1427: divergence advisory %s not raised, reason held: its conflict is held unchanged in "
+                    "working memory (BF-1017 reason %s)", key[:200], reason,
+                )
+                return alerts
             if reason is None:
                 record.last_detected = now
                 return alerts
@@ -956,7 +981,8 @@ class BridgeAlertService:
         (#2089 A4). A string (the id of the thread it counts the alert as posted in, or the empty string): the raise's
         record takes it as its ``thread_id`` (None for the empty string). None: every other in-flight entry whose
         replaced record is this raise's record takes this raise's replaced record instead; then, if this raise's
-        record is still the key's record, the record it replaced is put back unchanged, or the key's record is
+        record is still the key's record, the record it replaced is put back unchanged (AD-1427 S3: but marked
+        ``update_unposted``), or the key's record is
         deleted when there was none. ``check_divergence`` judges a later detection against the key's record only
         when ``_should_emit`` passes that detection (no AD-580 suppression, and ``cooldown_seconds`` since the
         latest ``_recent`` stamp). An alert without an entry here (not raised by ``check_divergence``, or reported
@@ -984,6 +1010,7 @@ class BridgeAlertService:
             del self._divergence_standing[alert.dedup_key]
         else:
             self._divergence_standing[alert.dedup_key] = replaced
+            replaced.update_unposted = True  # AD-1427 S3: check_divergence does not hold its retry
 
     def check_notebook_quality(self, quality_snapshot: dict) -> list[BridgeAlert]:
         """AD-555: Check notebook quality metrics for alert conditions."""
