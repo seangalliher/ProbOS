@@ -1843,6 +1843,7 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
 - Each `old` is one line, and `grep -c -F` prints 1 in its file.
 - The baseline passes first.
 - Restore the file after every row.
+- A scratch edit must still compile: a run that ends in a transform error (no case ran) is not a kill. Rows C15, C17 and C18 keep the `else` of the click handler attached for that reason (their first `new` texts left it dangling: esbuild reported `Unexpected "else"`).
 - Each row runs the file of its named case only; a kill counts only when it comes from that case.
 - Record the base tree and the sha256 of each file; this is the campaign of record.
 
@@ -1877,9 +1878,9 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
 | C12 | chat | `        if (state === 'inactive') notePause(false); // BF-1025 S2b-1: no pause outlives the arm (chat)` | (empty) | W7[ordinary chat] |
 | C13 | chat | `                {micMode === 'conversation' && (` | `                {(` | W6[ordinary chat] |
 | C14 | chat | `    if (micMenuOpen) setPausePickMs(getConversationPauseMs());` | (empty) | W1 |
-| C15 | chat | `                          if (setConversationPauseMs(ms)) setMicMenuOpen(false);` | `                          setMicMenuOpen(false);` | W2[ordinary chat] |
+| C15 | chat | `                          if (setConversationPauseMs(ms)) setMicMenuOpen(false);` | `                          if (ms > 0) setMicMenuOpen(false);` | W2[ordinary chat] |
 | C16 | chat | `                        aria-checked={pausePickMs === ms}` | `                        aria-checked={ms === 1500}` | W1 |
-| C17 | chat | C15's `old` | `                          setConversationPauseMs(ms);` | W2[ordinary chat] |
+| C17 | chat | C15's `old` | `                          if (setConversationPauseMs(ms)) void 0;` | W2[ordinary chat] |
 | A5 | va | `        console.warn('[voice] BF-1025: a pause observer of the voice-activity tap failed; the speech boundaries go on.', err);` | (empty) | V4 |
 | A6 | va | `        _pauseObserverFailureReported = true;` | (empty) | V4 |
 | R6 | ctl | `  if (_owns(owner)) owner.opts.onPause?.(pausing);` | `  owner.opts.onPause?.(pausing);` | K8 |
@@ -1888,7 +1889,7 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
 | U5 | tun | `    console.warn('[voice] BF-1025: this browser refused to store the pause before sending; the stored pause stays in force.', err);` | (empty) | K9 |
 | U6 | tun | `      console.warn('[voice] BF-1025: the stored pause before sending could not be read; conversation mode uses the default pause.', err);` | (empty) | K9 |
 | U7 | tun | `      _readFailureReported = true;` | (empty) | K9 |
-| C18 | chat | C15's `old` | `                          setConversationPauseMs(ms); setMicMenuOpen(false);` | W8 |
+| C18 | chat | C15's `old` | `                          if (setConversationPauseMs(ms), true) setMicMenuOpen(false);` | W8 |
 | C19 | chat | `                          else setPauseSaveFailed(true);` | (empty) | W8 |
 | C20 | chat | `    setPauseSaveFailed(false); // a refused pick is reported until the menu next closes or opens` | (empty) | W8 |
 
