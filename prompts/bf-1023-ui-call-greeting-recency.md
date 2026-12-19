@@ -650,7 +650,7 @@ Review round 1 (a fresh `Diff Reviewer` on `gpt-6.1-sol`, 2026-12-19 07:35Z to 0
 | R1-2 (P3, ordinary test setup, introduced) | File B uses the real clock, and section 4's justification ("ages only grow", "the shortest margin is G1's 1675 s") is false: `Date.now()` is not monotonic, G2's older message is 1 s past the threshold and G4's margin is 1500 s | Confirmed and repaired: File B installs one `Date.now` spy per case in `beforeEach`, returning `clockMs` (`NOW_MS`), which only G5 moves; every timestamp is relative to `NOW_S`; the Clock paragraph is replaced and a margin table is computed for every case | section 4 (Clock, the margin table, G5) |
 | Noted, not findings (unchanged by the repair) | T4's clock line is redundant today (finding 1 below); G2 carries one assertion more than its row; the held transcript can be absent or stale at a Start, so the call greets (section 9, deferred; it follows section 2); section 6's R4 `new` cell is prose | None needed | Findings recorded, Departures |
 
-**Red first (M1b).** The two files were edited and run against the agent-only mutant R11, which the contract's row 11 gives as one line of `callGreetingRecency.ts` (the role test of line 20, replaced by `if (message.role !== 'agent') continue;`). The Builder's runs and the orchestrator's re-run through the campaign:
+**Red first (M1b).** The two files were run, before and after the edits, against the agent-only mutant R11, which the contract's row 11 gives as one line of `callGreetingRecency.ts` (the role test of line 20, replaced by `if (message.role !== 'agent') continue;`). The Builder's runs and the orchestrator's re-run through the campaign:
 
 | Run | Files | Result |
 |---|---|---|
@@ -668,7 +668,7 @@ Written on 2026-12-19, after M3. Review round 2 (a fresh `Diff Reviewer` on `gpt
 |---|---|---|---|
 | R2-1 (P3, ordinary documentation, introduced by the delta) | The Round-1 repair table said that "every Captain message in a fixture is old", which is false of U1's and G1's Captain messages (140 s and 245 s old, each beside an agent message 125 s old); the commit body of `c7c9eb054` says the same | Repaired in this prompt: the table's sentence now says that no case has a recent Captain message without a recent agent message, and gives the two ages. The commit body is not rewritten: Findings recorded, item 3, is its correction. The orchestrator ruled it directly, as a documentation correction that changes no shared contract (the Architect's ruling of round 1: tests and the contract only) | the Round-1 repair table, Findings recorded item 3 |
 
-The repair changes this prompt only, so round 3 reviews the delta: the two hunks and the commit message.
+The repair changes this prompt only, so round 3 reviews the delta: the contract hunks and the commit message.
 
 ### Departures
 
