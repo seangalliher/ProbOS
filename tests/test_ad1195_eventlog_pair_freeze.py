@@ -92,6 +92,9 @@ _RESOLVED_PAIRS: frozenset[tuple[str, str]] = frozenset({
     ('agent_stop', 'agent_stop_lifted'),
     ('backup', 'backup_complete'),
     ('backup', 'backup_failed'),
+    # AD-1427 S2b2 (#2075): a crew member's hold of a belief conflict, through SETTLEMENT_CATEGORY and HOLD_EVENT.
+    # Best effort: the held entry in the agent's working memory is authoritative.
+    ('belief_revision', 'held_conflict_hold'),
     # AD-1427 S2b1 (#2075): a belief-conflict settlement or refusal, through SETTLEMENT_CATEGORY and SETTLEMENT_EVENT.
     # Best effort: the settled entry in the agent's working memory keeps its sources.
     ('belief_revision', 'held_conflict_settle'),

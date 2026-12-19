@@ -71,6 +71,20 @@ class HeldReport:
         """True when at least one side was held and every side's outcome is ``HoldOutcome.UNCHANGED``."""
         return bool(self.outcomes) and all(outcome is HoldOutcome.UNCHANGED for _, outcome in self.outcomes)
 
+    @property
+    def alert_hold_key(self) -> str | None:
+        """AD-1427 S3 (#2075): the key under which ``BridgeAlertService.check_divergence`` may hold this scan's alert.
+
+        ``divergence_key`` when it is a non-empty str, ``unchanged`` is True, and ``refused`` and ``past_limit`` both
+        equal 0; None otherwise. Skipped items and unmatched sides do not count against it: the sides that were held
+        decide. ``check_divergence``'s docstring gives what the alert check does with it.
+        """
+        if not isinstance(self.divergence_key, str) or not self.divergence_key:
+            return None
+        if self.refused != 0 or self.past_limit != 0 or not self.unchanged:
+            return None
+        return self.divergence_key
+
 
 def _named(value: object) -> str | None:
     """``value`` stripped, when it is a str that is not empty after stripping; None otherwise."""

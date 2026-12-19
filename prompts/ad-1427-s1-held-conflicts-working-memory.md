@@ -33,9 +33,9 @@
 | S2 tool, S2 runtime opener | `wm.held_conflicts.hold(agent_id, topic, own: ConflictClaim, other: ConflictClaim, *, settles_by="", divergence_key=None)` | `HoldResult(outcome: HoldOutcome, entry: OpenConflict \| None)`; outcome `added`, `unchanged`, `updated`, `renewed` or `full` (entry None) | `ValueError` for a bad input; nothing is stored |
 | S2 claim construction | `ConflictClaim(value, source_label="unknown", source_ids=())` | a frozen claim, normalised | `ValueError` |
 | S2 retraction rule (after it judges the sources) | `wm.held_conflicts.settle(conflict_id, *, kept: ClaimSide \| "own" \| "other", source_ids=())` | the settled `OpenConflict`, or None when no held entry has the id | `ValueError` for `kept` or `source_ids` |
-| S2 settlement log, S3 hold | `wm.held_conflicts.get(conflict_id)`, `wm.held_conflicts.held()` | `OpenConflict \| None`; `list[OpenConflict]` (held, oldest first) | none |
-| S3 hold (compute without storing) | `conflict_id(agent_id, topic, own_source_ids, other_source_ids)` | 12 hex digits | `ValueError` |
-| S3 "unchanged" check | `entry.divergence_key`, `entry.own.value`, `entry.other.value`, `entry.state` | fields of `OpenConflict` | none |
+| S2 settlement log | `wm.held_conflicts.get(conflict_id)`, `wm.held_conflicts.held()` | `OpenConflict \| None`; `list[OpenConflict]` (held, oldest first) | none |
+| A caller that needs an id without storing | `conflict_id(agent_id, topic, own_source_ids, other_source_ids)` | 12 hex digits | `ValueError` |
+| S3 alert hold (replaced by S3's contract, `prompts/ad-1427-s3-alert-hold-for-held-conflicts.md`) | none of S1's names: S3 reads S2a's per-scan report, `HeldReport.alert_hold_key` (from `divergence_key`, `unchanged`, `refused` and `past_limit`), which S2a builds from `hold`'s outcomes; S3 reads no entry field (S2a decision B) | | |
 | S2 wiring of the flag | `AgentWorkingMemory(show_held_conflicts=...)` or `wm.show_held_conflicts = ...` | | |
 
 S2 has to set the switch in two places, and should prove both with a test of the real path. These are guidance for S2's contract, not S1 decisions:
@@ -1554,7 +1554,7 @@ A9 CLAIM: the metabolism and the salience scorer see no held entry
   1. A downgrade loses held entries (section 3, "An older build").
   2. A crash loses them, as it does all working memory (BF-1047; the crash-safe freeze is S4).
   3. An agent respawned mid-run gets a new memory with the switch false (S2's wiring; section 1).
-  4. Two agents' entries about one divergence have different ids, because the agent is in the hash. S3 matches them by `divergence_key`, not id.
+  4. Two agents' entries about one divergence have different ids, because the agent is in the hash. S3 matches an alert by neither the id nor the stored `divergence_key`: it reads the report of the scan that raised the alert (S2a decision B; S3's contract).
   5. "Unchanged" ignores a changed label or settles-by text with the same values (the decided definition; C12 pins it).
   6. The age shown is from `opened_at`. An `UPDATED` entry keeps its first age.
   7. Prompt injection through a claim's value: values are cut to 32 characters in the render, and S2's tool must treat crew-supplied text as data.

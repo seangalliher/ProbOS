@@ -400,7 +400,7 @@ async def test_an_agent_settles_only_in_its_own_working_memory(tmp_path: Path) -
 _REFUSED = [
     (_settle("abc", extra=1), UNKNOWN_PARAMETER),
     ({}, INVALID_ACTION),
-    (_settle("abc", action="hold"), INVALID_ACTION),
+    (_settle("abc", action="Settle"), INVALID_ACTION),  # AD-1427 S2b2: "hold" is an action now; a case variant is not
     (_settle("abc", action=["settle"]), INVALID_ACTION),
     ({"action": "settle", "kept": "own"}, INVALID_ID),
     (_settle(None), INVALID_ID),
@@ -422,7 +422,7 @@ _REFUSED = [
 @pytest.mark.parametrize(
     ("params", "error"), _REFUSED,
     ids=[
-        "extra", "empty", "hold", "action-list", "no-id", "id-none", "id-blank", "id-int", "id-65", "no-kept",
+        "extra", "empty", "action-case", "action-list", "no-id", "id-none", "id-blank", "id-int", "id-65", "no-kept",
         "kept-both", "kept-upper", "sources-str", "sources-none", "source-int", "source-257", "17-sources", "64-sources",
     ],
 )
@@ -774,7 +774,7 @@ async def test_the_fields_default_off_refuse_other_values_and_registration_refus
 
 @pytest.mark.parametrize("captain", [False, True], ids=["field-false", "field-true"])
 @pytest.mark.parametrize("mode", ["off", "shadow", "enforce"])
-def test_the_description_states_the_mode_and_costs_at_most_260_tokens(mode: str, captain: bool) -> None:
+def test_the_description_states_the_mode_and_costs_at_most_280_tokens(mode: str, captain: bool) -> None:
     text = BeliefConflictsTool(agents=MagicMock(), rule=_bare(mode, captain=captain)).description
     ending = {
         "off": "Settling is not available at present.",
@@ -784,4 +784,4 @@ def test_the_description_states_the_mode_and_costs_at_most_260_tokens(mode: str,
     assert text.endswith(ending)
     assert ("a direct message or correction labelled as the Captain's counts" in text) is captain
     assert "from the Captain" not in text  # a label, not an authenticated sender (review round 1, finding 5)
-    assert len(text) / 4 <= 260  # agent_working_memory.CHARS_PER_TOKEN
+    assert len(text) / 4 <= 280  # agent_working_memory.CHARS_PER_TOKEN; AD-1427 S2b2 adds hold and list (273.25 measured)
