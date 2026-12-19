@@ -138,7 +138,7 @@ function _tellPause(loop: LoopState, pausing: boolean, now: number): void {
       handler.onPauseChange?.(pausing, now);
     } catch (err) {
       // Log-and-degrade, once per page: an observer of pauses cannot change the speech boundaries, and an
-      // observer that throws would throw at every pause.
+      // observer that throws may throw again at later pauses.
       if (!_pauseObserverFailureReported) {
         _pauseObserverFailureReported = true;
         console.warn('[voice] BF-1025: a pause observer of the voice-activity tap failed; the speech boundaries go on.', err);

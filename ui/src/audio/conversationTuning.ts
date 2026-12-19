@@ -4,8 +4,9 @@
  * The pause is how long the Captain may stop speaking before conversation mode ends his turn. The right value
  * depends on the speaker, the microphone and the room, so it lives in this browser's localStorage, not in the
  * ship's configuration. The view passes ``getConversationPauseMs`` to the conversation controller's arms
- * (``ArmOptions.speechEndHangoverMs``) and reads it to show the mic-mode menu's pick. Press-to-talk mode arms
- * nothing, so its capture's end of speech stays at BF-316's 700 ms.
+ * (``ArmOptions.speechEndHangoverMs``) and reads it to show the mic-mode menu's pick. Press-to-talk mode does not
+ * arm the conversation controller, so its local capture does not use the setting: its end of speech stays at
+ * BF-316's 700 ms (the browser recognition fallback keeps a gap of its own).
  *
  * No imports: the ProfileChatTab tests that replace the conversation controller with a factory mock still get
  * this module as it is (prompts/bf-1025-s2b1-conversation-pause.md, section 2).
