@@ -52,12 +52,16 @@
    - It reports `oneToOneCallSpeech = ttsActive && meetingParticipantIds.length < 2`:
      - from an effect on that value;
      - and when the call arm starts, through a ref read in its `onCapture`, so an arm made mid-reply listens too.
+   - `ttsActive` is BF-300's gate, so the detector listens while that gate is closed, and the gate's two timers end the report as they open the call's echo gate: BF-655's 45 s ceiling on an utterance with no `'end'` (`ProfileChatTab.tsx:367`, `:767-776`) and BF-918's 5 s gap between sentences (`:777-793`).
+     - Under AD-1071 sentence pipelining (`tts.sentence_pipelining_enabled`, default false, `experience.py:1134`) each sentence is played by `_playPreparedSpeech` (`voice.ts:716-740`) with its own `'start'` (`:1016`), which re-arms the ceiling.
+     - Without it (the single-call path, `voice.ts:752`) or on the browser fallback (`:1208`), a reply is one utterance: 45 s into a longer reply the report ends, the line logs `missed`, and her voice passes the echo gate, as it does today (§9).
+     - A report of its own that the two timers do not clear is rejected: the detector would listen while the echo gate lets her voice in, and a report stranded by a missed `'end'` would leave a detector attached with nothing playing, whose fire calls `stopSpeaking()`, which flushes the whole speech queue (`voice.ts:1241-1244`).
    - A group call reports `false` (2b-4).
    - `onBargeIn` is `stopSpeechForBargeIn`: `stopSpeaking()`, then `openSpeechGate()`. `openSpeechGate()` clears BF-300's watchdog and sets `ttsActiveRef`/`ttsActive` to false. It runs at once because a stop between two sentences sends no `'end'` (BF-918 R25).
    - `openSpeechGate` is factored out of `stopSpeechThenPress`'s `press()`, which calls it at the same point as before.
-   - No press follows a barge-in: the open mic is already listening. The utterance then passes `canListen` and, with `replyActive` false, goes at once.
+   - No press follows a barge-in: the open mic is already listening. The utterance then passes `canListen`; with `replyActive` false and no earlier speech held, it goes at once. Speech he gave while her answer was pending and that is still held takes the barge-in words with it, and both go after the quiet window: BF-1088's rule (`conversationController.ts:617-623`, `:704-711`, `:776-778`), pinned by `past_the_bound_held_text_goes_and_later_speech_joins_it` (`conversationController.heldTurn.bf1088.test.ts:238-259`) and unchanged here (§0).
 5. **The episode record.**
-   - `BargeInOptions.onEpisode?(episode)` is called once, at the first disarm, inside a Tier-2 catch, with `BargeInEpisode`:
+   - `BargeInOptions.onEpisode?(episode)` is called once, at the first disarm, inside a Tier-2 catch that warns once per page (`[voice] BF-1025: a barge-in episode observer failed; the detector is detached and that episode is not reported.`, with the error; `_resetBargeInDetectorForTests` clears the flag), with `BargeInEpisode`:
 
      | Field | What it holds |
      |---|---|
@@ -66,7 +70,7 @@
      | `framesOverFloor` | of those, frames at or above the floor |
      | `peakScore` | highest score of any frame |
      | `peakScoreOverFloor` | highest score of a frame at or above the floor (0 when none) |
-     | `peakDbfs` | highest RMS dBFS (-120 when none) |
+     | `peakDbfs` | highest RMS dBFS, held at -120 or above (-120 when none came or every frame was quieter) |
      | `onsetsCancelled` | onsets cut by a frame under the floor or by a falling score |
 
    - Every scored frame counts, including frames inside a cooldown.
@@ -74,13 +78,13 @@
    - **Privacy:** numbers and the two enum words only; no audio, no transcript, no agent id (AD-733c-7).
 6. **Margins.**
    - A fire needs 8 consecutive frames of 30 ms (240 ms) at or above the floor with score ≥ 0.80. A frame under the floor or a score below 0.80 during the onset cancels it and starts a 500 ms cooldown; after that, 8 fresh frames are needed.
-   - A reply that starts during his utterance attaches at its `'start'`. It fires only if 240 ms of his speech remain.
+   - A reply that starts during his utterance attaches at its `'start'`. It fires only if 8 qualifying frames reach the detector after the attach (about 240 ms of his speech): a count of frames, not a timed boundary.
    - A reply that ends before a fire logs `missed`. A disarm, a re-arm or a pre-emption logs the episode at teardown.
 
 **Rejected:**
 - Restarting the capture on a fire: it drops his utterance.
 - The controller calling `stopSpeaking` on the call path: the view owns the gate and BF-300's watchdog.
-- Writing the console line inside the detector: the detector does not know the path, and it stays free of logging (2b-5 posts the same record).
+- Writing the console line inside the detector: the detector does not know the path (2b-5 posts the same record). Its one console call is the warning of a failed `onEpisode` (§2.5).
 - `endGroupSpeech` in the barge-in stop: a 1:1 call has no group batch (2b-4).
 - Per-threshold config fields: the values depend on mic and room (2b-3, per browser).
 - Resume after a false interruption: `voice.ts` would need pause and resume.
@@ -665,11 +669,279 @@ function conversationBargeInEnabled(): boolean {
 >>>>>>> REPLACE
 ```
 
+## 3a. Round-1 repair blocks (review round 1 of `fc278ab36`)
+
+Apply in order to the candidate's files (after §3 and §4). The final files are §3 and §4, then these blocks. `conversationController.ts` and `ProfileChatTab.tsx` do not change. BD-R1 documents F6, BD-R2 is F7 (`:51`), BD-R3 and BD-R4 are F6 (`:183`), T1-R2 and T1-R4 are F6 and F7, T1-R3 is F5 and T2-R1 is F4. The cases' red-first reading is in §4.
+
+### `ui/src/audio/bargeInDetector.ts`
+
+**BD-R1**
+```
+<<<<<<< SEARCH
+  onBargeIn: () => void;
+  /** BF-1025 S2b-2 (#1959): called once, at the first disarm, with what this detector saw. A throw is Tier-2. */
+  onEpisode?: (episode: BargeInEpisode) => void;
+=======
+  onBargeIn: () => void;
+  /** BF-1025 S2b-2 (#1959): called once, at the first disarm, with what this detector saw. A throw is Tier-2: warned once per page. */
+  onEpisode?: (episode: BargeInEpisode) => void;
+>>>>>>> REPLACE
+```
+
+**BD-R2**
+```
+<<<<<<< SEARCH
+  peakScoreOverFloor: number;
+  /** Highest RMS dBFS of any scored frame; -120 when none came. */
+  peakDbfs: number;
+=======
+  peakScoreOverFloor: number;
+  /** Highest RMS dBFS of any scored frame, held at -120 or above (``SILENCE_DBFS``, the module's silence): a frame
+   *  quieter than that, and an episode with no scored frame, read -120. */
+  peakDbfs: number;
+>>>>>>> REPLACE
+```
+
+**BD-R3**
+```
+<<<<<<< SEARCH
+  const rms = Math.sqrt(sumSq / frame.length);
+  if (rms <= 0) return SILENCE_DBFS;
+  return 20 * Math.log10(rms);
+}
+=======
+  const rms = Math.sqrt(sumSq / frame.length);
+  if (rms <= 0) return SILENCE_DBFS;
+  return 20 * Math.log10(rms);
+}
+
+/** BF-1025 S2b-2 (#1959): set once an ``onEpisode`` observer has thrown, so the failure is reported once per page. */
+let _episodeObserverFailureReported = false;
+
+/** BF-1025 S2b-2 (#1959): log-and-degrade, once per page. The detector is already detached and only that episode's
+ *  report is lost; an observer that throws may throw again at every later disarm. The warning carries the error only:
+ *  no audio and no words (AD-733c-7). */
+function _reportEpisodeObserverFailure(err: unknown): void {
+  if (_episodeObserverFailureReported) return;
+  _episodeObserverFailureReported = true;
+  console.warn('[voice] BF-1025: a barge-in episode observer failed; the detector is detached and that episode is not reported.', err);
+}
+
+/** BF-1025 S2b-2 (#1959): clears the once-per-page report, for test order. */
+export function _resetBargeInDetectorForTests(): void {
+  _episodeObserverFailureReported = false;
+}
+>>>>>>> REPLACE
+```
+
+**BD-R4**
+```
+<<<<<<< SEARCH
+      state.unsub = null;
+      // BF-1025 S2b-2 (#1959): one episode per detector, at its first disarm.
+      try { opts.onEpisode?.({ ...episode }); } catch { /* Tier-2 */ }
+=======
+      state.unsub = null;
+      // BF-1025 S2b-2 (#1959): one episode per detector, at its first disarm.
+      try { opts.onEpisode?.({ ...episode }); } catch (err) { _reportEpisodeObserverFailure(err); }
+>>>>>>> REPLACE
+```
+
+### `ui/src/__tests__/BargeInDetector.test.ts`
+
+**T1-R1**
+```
+<<<<<<< SEARCH
+import { attachBargeInDetector, _rmsDbfs } from '../audio/bargeInDetector';
+
+/** Build a frame at a known RMS level (linear amplitude). */
+=======
+import { attachBargeInDetector, _resetBargeInDetectorForTests, _rmsDbfs } from '../audio/bargeInDetector';
+
+/** Build a frame at a known RMS level (linear amplitude). */
+>>>>>>> REPLACE
+```
+
+**T1-R2**
+```
+<<<<<<< SEARCH
+    amplitudeFloorDb: -45, cooldownMs: 500,
+  };
+
+  // D1: eight frames at about -20 dBFS and score 0.95 fire the detector; then it is disarmed twice.
+=======
+    amplitudeFloorDb: -45, cooldownMs: 500,
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // D1: eight frames at about -20 dBFS and score 0.95 fire the detector; then it is disarmed twice.
+>>>>>>> REPLACE
+```
+
+**T1-R3**
+```
+<<<<<<< SEARCH
+  // D2: frames under the floor, an onset cut by a falling score, a cooldown, then an onset cut by a frame under the floor.
+  it('D2 an episode with no fire counts frames over the floor, both kinds of cancelled onset, and both peaks', () => {
+    vi.useFakeTimers();
+    const onBargeIn = vi.fn();
+    const onEpisode = vi.fn();
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn, onEpisode });
+    const h = captured.handler!;
+    for (let i = 0; i < 2; i++) h.onFrame(loudFrame(0.001), 16000, 0.99);
+    for (let i = 0; i < 3; i++) h.onFrame(loudFrame(0.1), 16000, 0.9);
+    h.onFrame(loudFrame(0.1), 16000, 0.1);
+    vi.advanceTimersByTime(600);
+    for (let i = 0; i < 2; i++) h.onFrame(loudFrame(0.1), 16000, 0.9);
+    h.onFrame(loudFrame(0.001), 16000, 0.99);
+    disarm();
+    expect(onBargeIn).not.toHaveBeenCalled();
+    expect(onEpisode.mock.calls).toEqual([[{
+      fired: false,
+      frames: 9,
+      framesOverFloor: 6,
+      peakScore: 0.99,
+      peakScoreOverFloor: 0.9,
+      peakDbfs: expect.closeTo(-20, 1),
+      onsetsCancelled: 2,
+    }]]);
+  });
+=======
+  // D2: frames under the floor, an onset cut by a falling score, two louder frames inside its cooldown, then an onset
+  // cut by a frame under the floor.
+  it('D2 an episode with no fire counts frames over the floor, both kinds of cancelled onset, both peaks, and the frames inside a cooldown', () => {
+    vi.useFakeTimers();
+    const onBargeIn = vi.fn();
+    const onEpisode = vi.fn();
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn, onEpisode });
+    const h = captured.handler!;
+    for (let i = 0; i < 2; i++) h.onFrame(loudFrame(0.001), 16000, 0.99);
+    for (let i = 0; i < 3; i++) h.onFrame(loudFrame(0.1), 16000, 0.9);
+    h.onFrame(loudFrame(0.1), 16000, 0.1);
+    for (let i = 0; i < 2; i++) h.onFrame(loudFrame(1), 16000, 0.995);
+    vi.advanceTimersByTime(600);
+    for (let i = 0; i < 2; i++) h.onFrame(loudFrame(0.1), 16000, 0.9);
+    h.onFrame(loudFrame(0.001), 16000, 0.99);
+    disarm();
+    expect(onBargeIn).not.toHaveBeenCalled();
+    expect(onEpisode.mock.calls).toEqual([[{
+      fired: false,
+      frames: 11,
+      framesOverFloor: 8,
+      peakScore: 0.995,
+      peakScoreOverFloor: 0.995,
+      peakDbfs: expect.closeTo(0, 1),
+      onsetsCancelled: 2,
+    }]]);
+  });
+>>>>>>> REPLACE
+```
+
+**T1-R4**
+```
+<<<<<<< SEARCH
+  // D3: an onEpisode observer that throws.
+  it('D3 an onEpisode that throws does not stop the disarm', () => {
+    const onEpisode = vi.fn((): void => { throw new Error('observer'); });
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode });
+    expect(() => disarm()).not.toThrow();
+    expect(onEpisode).toHaveBeenCalledTimes(1);
+    expect(captured.unsub).toHaveBeenCalledTimes(1);
+  });
+});
+=======
+  // D3: three detectors whose onEpisode observer throws; the once-per-page report is cleared before the third.
+  it('D3 an onEpisode that throws does not stop the disarm, and the failure is warned once per page', () => {
+    const WARN = '[voice] BF-1025: a barge-in episode observer failed; the detector is detached and that episode is not reported.';
+    _resetBargeInDetectorForTests();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const onEpisode = vi.fn((): void => { throw new Error('observer'); });
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode });
+    expect(() => disarm()).not.toThrow();
+    expect(onEpisode.mock.results.map((result) => result.type)).toEqual(['throw']);
+    expect(captured.unsub).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls).toEqual([[WARN, expect.any(Error)]]);
+
+    attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode })();
+    expect(onEpisode).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    _resetBargeInDetectorForTests();
+    attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode })();
+    expect(onEpisode).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  // D4: one scored frame quieter than -120 dBFS (amplitude 1e-7, about -140 dBFS), then the disarm.
+  it('D4 a frame quieter than -120 dBFS reads -120 in the record', () => {
+    const quietest = loudFrame(1e-7);
+    expect(_rmsDbfs(quietest)).toBeLessThan(-120);
+    const onEpisode = vi.fn();
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode });
+    captured.handler!.onFrame(quietest, 16000, 0.5);
+    disarm();
+    expect(onEpisode.mock.calls).toEqual([[{
+      fired: false,
+      frames: 1,
+      framesOverFloor: 0,
+      peakScore: 0.5,
+      peakScoreOverFloor: 0,
+      peakDbfs: -120,
+      onsetsCancelled: 0,
+    }]]);
+  });
+});
+>>>>>>> REPLACE
+```
+
+### `ui/src/audio/__tests__/conversationController.bargeIn.bf1025s2b2.test.ts`
+
+**T2-R1**
+```
+<<<<<<< SEARCH
+  it('S8 an onBargeIn that throws leaves the arm listening and the detector detached, and the next report listens again', () => {
+    const call = armCall({ onBargeIn: () => { throw new Error('observer'); } });
+    call.capture().agentSpeaking(true);
+    frames(8, LOUD, 0.95);
+    expect({ state: getConversationState(), taps: _taps.size, lines: bargeInLines() })
+      .toEqual({ state: 'listening', taps: 1, lines: [FIRED_LINE] });
+
+    call.capture().agentSpeaking(true);
+    expect(_taps.size).toBe(2);
+    frames(8, LOUD, 0.95);
+    expect(bargeInLines()).toEqual([FIRED_LINE, FIRED_LINE]);
+  });
+=======
+  it('S8 an onBargeIn that throws leaves the arm listening and the detector detached, and the next report listens again', () => {
+    const onBargeIn = vi.fn((): void => { throw new Error('observer'); });
+    const call = armCall({ onBargeIn });
+    call.capture().agentSpeaking(true);
+    expect(_taps.size).toBe(2);
+    frames(8, LOUD, 0.95);
+    expect({
+      observer: onBargeIn.mock.results.map((result) => result.type),
+      state: getConversationState(),
+      taps: _taps.size,
+      lines: bargeInLines(),
+    }).toEqual({ observer: ['throw'], state: 'listening', taps: 1, lines: [FIRED_LINE] });
+
+    call.capture().agentSpeaking(true);
+    expect(_taps.size).toBe(2);
+    frames(8, LOUD, 0.95);
+    expect({ observer: onBargeIn.mock.results.map((result) => result.type), lines: bargeInLines() })
+      .toEqual({ observer: ['throw', 'throw'], lines: [FIRED_LINE, FIRED_LINE] });
+  });
+>>>>>>> REPLACE
+```
+
 ## 4. Tests (counts stated here and in §6 only)
 
 "The base" means tree `73d738983` with the three test files of this section applied and no production block.
 
-**File T1 (amended):** `ui/src/__tests__/BargeInDetector.test.ts`, 3 new cases.
+**File T1 (amended):** `ui/src/__tests__/BargeInDetector.test.ts`, 4 new cases: D1 to D3 here, D4 in §3a, which also changes D2 and D3.
 ```
 <<<<<<< SEARCH
   it('returns lower value for quieter frame', () => {
@@ -758,7 +1030,7 @@ describe('BF-1025 S2b-2 bargeInDetector -- the episode record', () => {
 >>>>>>> REPLACE
 ```
 
-**File T2 (new):** `ui/src/audio/__tests__/conversationController.bargeIn.bf1025s2b2.test.ts`, 9 cases.
+**File T2 (new):** `ui/src/audio/__tests__/conversationController.bargeIn.bf1025s2b2.test.ts`, 9 cases (§3a changes S8).
 ```ts
 /**
  * BF-1025 slice 2b-2 (#1959): ``OpenMicCapture.agentSpeaking``. A call arm (``submitTranscript`` given) attaches the
@@ -1266,7 +1538,7 @@ describe('BF-1025 S2b-2 barge-in in a 1:1 call', () => {
 
 | Case | Base | Why |
 |---|---|---|
-| D1, D2, D3 | red | the detector ignores `onEpisode`, so the record is never reported |
+| D1–D4 | red | the detector ignores `onEpisode`, so the record is never reported (D3 fails first: `_resetBargeInDetectorForTests` is not exported) |
 | S1–S6, S8, S9 | red | `agentSpeaking` is not a function (S6: the throw in `onCapture` is caught, so no detector attaches) |
 | S7 | green | the throw in `onCapture` is caught and the arm waits for the mic, so nothing attaches on the base either |
 | B1, B3, B4, B7 | red | no detector listens in a call, so nothing stops the reply |
@@ -1275,7 +1547,18 @@ describe('BF-1025 S2b-2 barge-in in a 1:1 call', () => {
 | B8[unset] | red | no episode line |
 | B8[false] | green | no episode line on the base either |
 
-Totals: 20 cases, 21 runs; 17 red and 4 green on the base (from the table).
+Totals: 21 cases, 22 runs; 18 red and 4 green on the base (from the table).
+
+**Red-first on the round-1 candidate `fc278ab36` (§3a's test blocks only)**
+
+| Case | Candidate | Why |
+|---|---|---|
+| D2 (changed) | green | the candidate already counts cooldown frames |
+| D3 (changed) | **red** | `_resetBargeInDetectorForTests` is not a function (Vitest reads a missing named export as undefined); it would also fail on the missing warn |
+| D4 (new) | green | the record already starts at -120 and updates only upward |
+| S8 (changed) | green | the candidate already calls the observer |
+
+If T1 fails to load as a whole instead of D3 failing alone, that is a hard stop.
 
 ## 5. Enumeration (for the reviewer)
 
@@ -1315,7 +1598,7 @@ Totals: 20 cases, 21 runs; 17 red and 4 green on the base (from the table).
 | R7 | bid | `            episode.onsetsCancelled += 1; // a frame under the floor cancelled the onset` | (empty) | D2 |
 | R8 | bid | `          episode.onsetsCancelled += 1; // the score fell before the onset completed` | (empty) | D2 |
 | R9 | bid | `            episode.fired = true;` | (empty) | D1 |
-| R10 | bid | `      try { opts.onEpisode?.({ ...episode }); } catch { /* Tier-2 */ }` | `      opts.onEpisode?.({ ...episode });` | D3 |
+| R10 | bid | `      try { opts.onEpisode?.({ ...episode }); } catch (err) { _reportEpisodeObserverFailure(err); }` | `      opts.onEpisode?.({ ...episode });` | D3 |
 | R11 | bid | R10's `old` | (empty) | D1 |
 | R12 | ctl | `      agentSpeaking: (playing) => _agentSpeaking(owner, playing),` | `      agentSpeaking: () => undefined,` | S1 |
 | R13 | ctl | `  if (owner.opts.submitTranscript === undefined) return; // BF-1025 S2b-2: a 1:1 chat arm's detector follows agent_speaking` | (empty) | S4 |
@@ -1324,7 +1607,7 @@ Totals: 20 cases, 21 runs; 17 red and 4 green on the base (from the table).
 | R16 | ctl | `    _attachBargeIn(owner, 'call', () => _onCallBargeIn(owner));` | (empty) | S1 |
 | R17 | ctl | `    _detachBargeIn(); // BF-1025 S2b-2: the reply ended, or the capture is not tapped yet` | (empty) | S2 |
 | R18 | ctl | `  _detachBargeIn(); // BF-1025 S2b-2: one barge-in per report; the view's next agentSpeaking(true) listens again` | (empty) | S1 |
-| R19 | ctl | `  owner.opts.onBargeIn?.(); // a throw is caught by the detector (Tier-2)` | (empty) | S1 |
+| R19 | ctl | `  owner.opts.onBargeIn?.(); // a throw is caught by the detector (Tier-2)` | (empty) | S8 |
 | R20 | ctl | `  _syncCallBargeIn(owner); // BF-1025 S2b-2: a reply reported before the capture was tapped` | (empty) | S6 |
 | R21 | ctl | `  _agentPlaying = false; // BF-1025 S2b-2: a reported reply belongs to the arm that was told` | (empty) | S5 |
 | R22 | ctl | `    if (!_attachBargeIn(owner, 'chat', () => _onVadSpeechStart(owner))) return false;` | `    if (!_attachBargeIn(owner, 'call', () => _onVadSpeechStart(owner))) return false;` | S4 |
@@ -1348,8 +1631,19 @@ Totals: 20 cases, 21 runs; 17 red and 4 green on the base (from the table).
 | R40 | chat | `    openMicRef.current?.agentSpeaking(oneToOneCallSpeech);` | (empty) | B1 |
 | R41 | chat | `    agentSpeakingRef.current = oneToOneCallSpeech;` | (empty) | B7 |
 | R42 | chat | `          capture.agentSpeaking(agentSpeakingRef.current); // BF-1025 S2b-2: an arm made while the reply plays listens too` | (empty) | B7 |
+| R43 | bid | `      episode.frames += 1;` | `      if (Date.now() >= state.cooldownUntil) episode.frames += 1;` | D2 |
+| R44 | bid | `      if (score > episode.peakScore) episode.peakScore = score;` | `      if (score > episode.peakScore && Date.now() >= state.cooldownUntil) episode.peakScore = score;` | D2 |
+| R45 | bid | `      if (db > episode.peakDbfs) episode.peakDbfs = db;` | `      if (db > episode.peakDbfs && Date.now() >= state.cooldownUntil) episode.peakDbfs = db;` | D2 |
+| R46 | bid | `        episode.framesOverFloor += 1;` | `        if (Date.now() >= state.cooldownUntil) episode.framesOverFloor += 1;` | D2 |
+| R47 | bid | `        if (score > episode.peakScoreOverFloor) episode.peakScoreOverFloor = score;` | `        if (score > episode.peakScoreOverFloor && Date.now() >= state.cooldownUntil) episode.peakScoreOverFloor = score;` | D2 |
+| R48 | bid | `  if (_episodeObserverFailureReported) return;` | (empty) | D3 |
+| R49 | bid | `  _episodeObserverFailureReported = true;` | (empty) | D3 |
+| R50 | bid | `  console.warn('[voice] BF-1025: a barge-in episode observer failed; the detector is detached and that episode is not reported.', err);` | (empty) | D3 |
+| R51 | bid | `  _episodeObserverFailureReported = false;` | (empty) | D3 |
+| R52 | bid | R10's `old` | `      try { opts.onEpisode?.({ ...episode }); } catch { /* Tier-2 */ }` | D3 |
+| R53 | bid | `    peakDbfs: SILENCE_DBFS,` | `    peakDbfs: -Infinity,` | D4 |
 
-- Totals: 42 rows (11 bid, 19 ctl, 12 chat).
+- Totals: 53 rows (22 bid, 19 ctl, 12 chat).
 - **Lines with no row** (their text is not a one-line `old` that occurs once):
   - The `_owns` guards in `_agentSpeaking`, `_syncCallBargeIn` and `_onCallBargeIn`: `grep -c -F "  if (!_owns(owner)) return;" ui/src/audio/conversationController.ts` prints 38 on tree `73d738983`; CC-E5c adds three lines of that text (41 after the blocks).
   - The body of `openSpeechGate`: `grep -c -F "    ttsActiveRef.current = false;"` and `grep -c -F "    setTtsActive(false);"` on `ProfileChatTab.tsx` each print 5 on tree `73d738983`; E3 removes one of each and E2 adds one of each (5 and 5 after the blocks). Supplementary probes, recorded in the Build notes:
@@ -1390,10 +1684,14 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 | M1 | Builder | T1, T2, T3 | Apply them; run the three §4 files. §4's red-first table must hold. A red-listed case that is green, or a green-listed case that is red, is a hard stop. | each case's result |
 | M2 | Builder | `bargeInDetector.ts` (BD-E1 to E4), `conversationController.ts` (CC-E0 to E9), `ProfileChatTab.tsx` (E1 to E10) | Run A, then Run B: all green | each run's counts; sha256 of the 3 production files |
 | Campaign | orchestrator | none | §6 (guarded, one worker) plus probes X1 and X2 | the campaign of record |
+| M1r | Builder | T1, T2 (§3a T1-R1 to T1-R4, T2-R1) | Apply them to the candidate; run T1 and T2. §4's round-1 red-first table must hold, else hard stop. | each case's result |
+| M2r | Builder | `bargeInDetector.ts` (§3a BD-R1 to BD-R4) | Run A, then Run B: all green | each run's counts; sha256 of the 3 production files |
+| Campaign r | orchestrator | none | the round-1 re-run list below | the campaign of record for those rows |
 | M3 | orchestrator, after merging `origin/main` (tracker conflicts at the top of `PROGRESS.md`, `DECISIONS.md` and the ledger pair) | Build notes, trackers, `docs/research/reference-projects.md` | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
 
 - **Readings for the Builder:** apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it; do not adapt it. List any judgement made where this prompt is silent. No `git stash`; stage by path; never `git add -A`.
-- **What the orchestrator re-runs:** if a production file's sha256 changes after the campaign, rerun only that file's rows.
+- **What the orchestrator re-runs:** if a production file's sha256 changes after the campaign, rerun only that file's rows. Round 1: the T1 and T2 baselines, R1–R11, R43–R53 and R19 (its killer changed); the ctl and chat rows, X1 and X2 keep the campaign of record.
+- **The console line in existing tests' output:** real-controller tests whose reply ends with no frames print the line on stdout (§5's `console.info` census lists the spies that see it). The Build notes give any count only as a command and its printed output.
 
 ## 8. What does not change
 
@@ -1411,7 +1709,9 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 - Calibrating the thresholds from the Captain's voice: 2b-3, depending on A1 (§12).
 - Posting the episode record to the server: 2c, then 2b-5.
 - Resume after a false interruption (a cough stops Ezri for good): needs pause and resume in `voice.ts`.
-- A reply that starts within 240 ms of the end of his utterance does not fire, and the echo gate drops that utterance, as it does today.
+- A reply that starts too near the end of his utterance for 8 qualifying frames (about 240 ms) to arrive does not fire, and the echo gate drops that utterance, as it does today.
+- BF-655's 45 s ceiling ends BF-300's gate, the echo gate and the report while one utterance longer than 45 s still plays (§2.4): #2034.
+- The detector's silent AD-760 catches (`onBargeIn`, `unsub`): #2034.
 - An adaptive interruption model: AD-1389 (#1965).
 
 ## 10. Review brief (paste to the Diff Reviewer)
@@ -1422,9 +1722,9 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 > 1. A call arm's detector is attached only while the view reports the reply playing, the arm owns the controller, its capture is tapped and `bargeInEnabled` is not false. It is detached on a `false` report, at a fire and at teardown, and a new arm inherits no report (S1–S3, S5–S7, S9).
 > 2. A fire detaches the detector first and then calls `onBargeIn`; it never restarts the capture and changes neither the state nor held speech; a throwing observer does not stop the arm (S1, S8, B1).
 > 3. A 1:1 chat arm ignores `agentSpeaking`; its `agent_speaking` detector behaves as before and logs `path=chat` (S4, the AD-760 cases in `conversationController.test.ts`).
-> 4. The line holds numbers and the two enum words only; the record is reported once per detector, and a throwing `onEpisode` stops no disarm (S1, S2, D1–D3).
-> 5. The view reports `ttsActive && meetingParticipantIds.length < 2` on each change and when the call arm starts (B1, B6, B7).
-> 6. The barge-in stop opens BF-300's gate at once, also between two sentences, and his words go with no press; the press path behaves as before (B1, B3, P1–P16).
+> 4. The line holds numbers and the two enum words only; the record is reported once per detector, counts frames inside a cooldown and holds `peakDbfs` at -120 or above; a throwing `onEpisode` stops no disarm and is warned once per page with no audio or words (S1, S2, D1–D4).
+> 5. The view reports `ttsActive && meetingParticipantIds.length < 2` on each change and when the call arm starts; the report ends where BF-300's gate opens, its timers included (§2.4) (B1, B6, B7).
+> 6. The barge-in stop opens BF-300's gate at once, also between two sentences, and his words go with no press, under BF-1088's hold (§2.4); the press path behaves as before (B1, B3, P1–P16).
 > 7. Both arms read the setting at each arm; a missing field means on (B5, B8).
 >
 > **Consumers:** §5's enumeration.
@@ -1448,9 +1748,9 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry. ASCII:
 
    ### BF-1025 slice 2b-2 -- speaking over the agent in a 1:1 call stops it, and each barge-in episode logs one line (<date>, #1959)
-   - **The rule.** In a 1:1 call in conversation mode the view tells the open mic when the agent's reply plays; the AD-760 detector listens then (8 frames, 240 ms, at score 0.80 or more over -45 dBFS by default), and a fire stops the reply at once, opens the echo gate and lets the Captain's utterance go as his next turn, with no capture restart. Group calls do not listen yet (2b-4). Both arms read `cognitive.conversation_barge_in_enabled` at each arm (on when missing). Each detector episode logs `BF-1025 barge-in path=... outcome=fired|missed ...` with numbers only.
+   - **The rule.** In a 1:1 call in conversation mode the view tells the open mic when the agent's reply plays; the AD-760 detector listens then (8 frames, about 240 ms, at score 0.80 or more over -45 dBFS by default; it listens while BF-300's gate is closed), and a fire stops the reply at once, opens the echo gate and lets the Captain's utterance go as his next turn, with no capture restart. Group calls do not listen yet (2b-4). Both arms read `cognitive.conversation_barge_in_enabled` at each arm (on when missing). Each detector episode logs `BF-1025 barge-in path=... outcome=fired|missed ...` with numbers only.
    - **Why.** #1959: the Captain could not interrupt Ezri in his video call except by pressing the mic, and barge-in decisions were logged nowhere.
-   - **Not covered.** Calibration (2b-3), group calls (2b-4), server logging (2c, 2b-5), resume after a false interruption.
+   - **Not covered.** Calibration (2b-3), group calls (2b-4), server logging (2c, 2b-5), resume after a false interruption, one utterance longer than BF-655's 45 s ceiling (pipelining off or the browser fallback).
    - **Rejected.** Restarting the capture on a fire (drops his utterance); the controller stopping speech on the call path (the view owns the gate); logging inside the detector (it does not know the path); endGroupSpeech in the barge-in stop (no group batch in a 1:1 call); per-threshold config fields (mic- and room-specific: 2b-3).
 4. **`docs/development/roadmap.md`:** no row.
 5. **`docs/research/reference-projects.md`**, Speech and voice: add two rows:
@@ -1469,7 +1769,7 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 - Decided by the Architect:
   - the call arm attaches on the view's report, and only once the capture is tapped;
   - a fire never restarts the capture;
-  - the view's report rule;
+  - the view's report rule, which ends where BF-300's gate opens (§2.4);
   - the record and the line format (numbers only);
   - the setting is read at each arm.
 - Review rounds and `Size findings: <n>`.
@@ -1491,6 +1791,7 @@ Prerequisites, all of them:
 5. **TTS and the call.** Start a 1:1 video call with Ezri from her chat's call menu. Call audio is on, and the call plays in this tab, not "in another tab": only the tab that plays the call keeps an open mic (`ProfileChatTab.tsx:2425-2429`). In a call her replies are spoken when call audio is on (the BF-671 policy, `ProfileChatTab.tsx:2486-2488`).
 6. **Headphones**, with the BRIO's microphone. On loudspeakers her own voice can reach the mic, and a fire or a miss then says nothing about his voice.
 7. **The console.** DevTools (F12) → Console, levels including Info, filter text `BF-1025 barge-in`.
+8. **Sentence pipelining.** `tts.sentence_pipelining_enabled: true` with a server voice in the ship's live configuration: the Captain's `D:\ProbOS\config\system.yaml` sets `backend: kokoro` (`:1739`) and `sentence_pipelining_enabled: true` (`:1747`); the checked-in file does not set the field (default false). Each sentence then re-arms BF-300's 45 s ceiling, so a minute-long answer stays listened to (§2.4).
 
 **Two rules for every step:**
 - **Arm afresh, then clear.** Each step starts with the open mic armed afresh: right-click the mic (or press Shift+F10 on it), pick **Press to talk**, then right-click it again and pick **Conversation mode**. Then clear the console (Ctrl+L in the Console panel).
@@ -1500,7 +1801,7 @@ Prerequisites, all of them:
 - **Wait for her answer before the next step.** Wait until Ezri's last answer in the step has shown and finished playing. In a call, ending the arm does not drop a reply on its way: the view's send path fetches and speaks it, and calls no controller function (Absence row 13; `ProfileChatTab.tsx:2330-2382`). A reply that lands after the next step's re-arm plays into that step, and its line would be counted as that step's. In ordinary chat it is the other way round (`conversationController.ts:594`), which is why 2b-1's check put the same wait the other way round.
 
 Steps:
-1. Arm afresh and clear the console. Ask Ezri for a long spoken answer (for example "Tell me the history of the violin in about a minute"). About three seconds into her speech, say "Ezri, wait" at normal volume without stopping between the words; that lasts well over the 240 ms the detector needs.
+1. Arm afresh and clear the console. Ask Ezri for a long spoken answer (for example "Tell me the history of the violin in about a minute"), then say nothing until she speaks: words said while her answer is pending are held and would join "Ezri, wait" (§2.4). About three seconds into her speech, say "Ezri, wait" at normal volume without stopping between the words; that lasts well over the 8 frames (about 240 ms) the detector needs.
    - Expected: she stops within about half a second, and one `outcome=fired` line appears. "Ezri, wait" is sent as his next message, and Ezri answers it.
    - Stay silent while her answer plays. When it ends, one `outcome=missed` line follows: that answer's own episode.
    - Wait until her answer has finished, then copy the step's lines.
@@ -1508,18 +1809,28 @@ Steps:
 3. Arm afresh and clear the console. Ask for another long answer, and stay silent until she finishes. Expected: she is not cut off, and one `outcome=missed` line appears when her reply ends. Copy the line.
 4. Paste every step's lines on #1959, labelled by step.
 
-A reply whose next sentence takes more than 5 s to start logs one line per stretch: BF-300's gate reopens after 5 s with no next sentence (`ProfileChatTab.tsx:771-787`). Read two lines for one reply as that reply's result.
+A reply whose next sentence takes more than 5 s to start logs one line per stretch (§2.4). Read two lines for one reply as that reply's result.
 
 What each result decides:
 
 | Result | Decision |
 |---|---|
 | Steps 1 and 2 each show `fired` then `missed`, and step 3 shows one `missed` with no stop | The defaults hold. The Architect rules 2b-3 not needed and records the numbers. |
-| A step 1 or 2 where she did not stop and the first line is `missed` | The line shows which threshold blocked: `peak_dbfs` below `floor_db=-45` (too quiet), `peak_score_over_floor` below `onset=0.8` (not scored as speech), or `onsets_cancelled` above 0 (over both, but never for 8 frames in a row). 2b-3 (calibration) is built. |
+| A step 1 or 2 where she did not stop and the first line is `missed` | 2b-3 (calibration) is built; read the line with the hints below. |
 | She stopped during step 3 (a `fired` line while he was silent) | A false fire (room noise or bleed). 2b-3 is built with the floor in scope. |
 | No lines at all | Check prerequisites 2, 3, 5 and that the mic shows Conversation mode. If they all hold, report it to the Architect as a defect. |
 | She stops but "Ezri, wait" is not sent | If prerequisite 4 holds, a defect in the echo-gate path; report it to the Architect. |
 | "Open mic off" during a step | Not a barge-in result: arm afresh and repeat the step. |
+
+**Hints from a `missed` line, not proof of one cause.** Every field counts each scored frame, those inside a cooldown too, while the onset ignores cooldown frames; a cooldown follows only a cancelled onset; a disarm cancels nothing; scores print rounded to 2 decimals, so `0.80` can be a score just under 0.80.
+
+| The line shows | It suggests |
+|---|---|
+| `frames=0` | no scored frame reached the detector while it listened (the audio loop, prerequisite 2); nothing about volume |
+| `peak_dbfs` below `floor_db` | his voice was too quiet at the mic |
+| `peak_score_over_floor` below `onset`, or printed equal to it | frames loud enough were not scored as speech |
+| `onsets_cancelled` above 0 | onsets over both thresholds were cut before 8 frames by a quieter frame or a falling score; frames in the 500 ms after each cut count in the line but not toward an onset |
+| over both thresholds with `onsets_cancelled=0` | the onset was still short of 8 frames when the reply ended |
 
 Before the merge: `scripts/nightly_status.py --check-merge`.
 
@@ -1531,8 +1842,8 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
    - the three §4 test files;
    - this prompt, `PROGRESS.md`, `DECISIONS.md`, `docs/research/reference-projects.md` and the ledger pair.
    In a batch, the other item's files are added.
-3. M1 and M2 match §4 and §7; `npx tsc -b` and the whole UI suite pass after the merge. Report the whole-suite count.
-4. The campaign of record shows every §6 row killed by its named case, and X1 and X2 are recorded.
+3. M1, M2, M1r and M2r match §4, §3a and §7; `npx tsc -b` and the whole UI suite pass after the merge. Report the whole-suite count.
+4. The campaign of record shows every §6 row killed by its named case (round 1: §7's re-run list on the repaired files), and X1 and X2 are recorded.
 5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1025 slice 2b-2 -- " DECISIONS.md` prints 1.
 6. The broad gate is green with a receipt: `scripts/run_test_gate.py --label <label> --receipt logs/gates/<label>.receipt.json`.
 7. The §12 scan prints nothing.
@@ -1542,7 +1853,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 
 **External:**
 - [LiveKit turn handling](https://docs.livekit.io/reference/agents/turn-handling-options/):
-  - It sets a minimum interruption of 0.5 s. **Adapted:** the 240 ms default stays until A1 measures it.
+  - It sets a minimum interruption of 0.5 s. **Adapted:** the default of 8 frames (about 240 ms) stays until A1 measures it.
   - It resumes after a false interruption (2 s). **Deferred** (§9).
   - Its [adaptive interruption handling](https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling/) collects metrics for each barge-in detection. **Absorbed:** one record per episode.
   - The adaptive model itself: deferred to AD-1389 (#1965).
@@ -1560,6 +1871,8 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 6. The config switch (B5, B8).
 7. Loudspeaker bleed: echo cancellation is on (`voiceActivity.ts:668`), the switch turns barge-in off, and A1 uses headphones.
 8. The detector changing when his speech ends: it asks no hangover (§8).
+9. One utterance longer than BF-655's 45 s ceiling (§2.4, §9).
+10. Speech already held when he barges in (§2.4).
 
 ## 15. Verified Against Codebase (2026-12-19, base: scratch `73d738983` = final 2b-1 candidate `45fd53bf0` + BF-1090 tip `f5fb43c23`, which holds `origin/main` `f83a0eaf1`)
 
@@ -1613,6 +1926,25 @@ ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
   :469-475 legacy counters, muted; :483-487 openMicTap (filters on onSpeechStart); :494-496 toggleMicMenu; :498-537 hooks
   :598-620 P4 (muted false at 500 ms); :948 console.info spy; :1084-1104 W7; :1106-1134 W8; :1136-1162 W9; :1163 file end
 ```
+
+### Round-1 repair, verified (2026-12-19, candidate `fc278ab36`)
+
+```
+ui/src/audio/bargeInDetector.ts  :34 onEpisode doc; :51 peakDbfs doc; :77-80 _rmsDbfs tail; :104 peakDbfs: SILENCE_DBFS; :116-131 accounting before the cooldown return; :181-183 the disarm's silent catch
+ui/src/audio/conversationController.ts  :269 onEpisode -> _logBargeInEpisode; :295-297 toFixed; :617-623 hold while _heldTranscript !== null; :704-711 _holdTranscript; :776-778 send after the quiet window; :327-331 _onCallBargeIn
+ui/src/components/profile/ProfileChatTab.tsx  :367 PTT_TTS_WATCHDOG_MS = 45000; :761-776 'start' re-arms it; :777-793 sentence gap; :1383 the report; :1744-1753 openSpeechGate; :2481 replyActive
+ui/src/audio/voice.ts  :716-740 pipelined queue (_playPreparedSpeech per sentence); :752 single-call path; :887 _playPreparedSpeech; :1016 its 'start'; :1208 browser 'start'; :1241-1244 stopSpeaking flushes the queue
+src/probos/config_models/experience.py  :1134 sentence_pipelining_enabled: bool = False
+D:\ProbOS\config\system.yaml (the Captain's)  :1739 backend: kokoro; :1747 sentence_pipelining_enabled: true
+ui/src/__tests__/BargeInDetector.test.ts  :23 import; :26-30 loudFrame; :227-231 OPTS; :256-280 D2; :282-290 D3
+ui/src/audio/__tests__/conversationController.bargeIn.bf1025s2b2.test.ts  :111-128 armCall (extra overrides onBargeIn); :268-280 S8
+ui/src/audio/__tests__/conversationController.heldTurn.bf1088.test.ts  :238-259 later speech joins held text
+```
+
+| # | Claim | Run | Found | Holds |
+|---|---|---|---|---|
+| R1 | The repair's names do not exist yet | `rg -c "_resetBargeInDetectorForTests\|_reportEpisodeObserverFailure\|_episodeObserverFailureReported\|episode observer failed" ui` | nothing | yes |
+| R2 | The checked-in config leaves pipelining at its default | `rg -n "sentence_pipelining_enabled" config/system.yaml` | nothing | yes |
 
 ### Absence Verified (2026-12-19, tree `73d738983`)
 
