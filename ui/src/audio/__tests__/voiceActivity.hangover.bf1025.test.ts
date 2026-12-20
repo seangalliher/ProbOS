@@ -200,3 +200,77 @@ describe('BF-1025 S1: the PCM tap waits for the longest hangover a subscriber as
     expect(asker.ends).toBe(0);
   });
 });
+
+describe('BF-1025 S2b-1: the PCM tap tells its subscribers when a pause begins and ends', () => {
+  // V1: speech, a 600 ms pause, speech, then silence past the 700 ms hangover.
+  it('V1 the tap tells a pause true at its first silent frame and false at the first frame of resumed speech', async () => {
+    const heard: Array<[boolean, number]> = [];
+    const listener = subscribeRecorder();
+    listener.onPauseChange = (pausing, now) => { heard.push([pausing, now]); };
+    await pump(SPEECH, 300);
+    expect(listener.starts).toBe(1);
+    expect(heard).toEqual([]);
+
+    const pauseAt = clock;
+    await pump(SILENCE, 600);
+    expect(heard).toEqual([[true, pauseAt]]);
+
+    const resumeAt = clock;
+    await pump(SPEECH, 300);
+    expect(heard).toEqual([[true, pauseAt], [false, resumeAt]]);
+
+    await pump(SILENCE, 750); // frames at 0..720 ms of the pause: the speech ends at 720
+    expect(listener.ends).toBe(1);
+    expect(heard).toEqual([[true, pauseAt], [false, resumeAt], [true, resumeAt + 300]]);
+    expect(listener.frames).toBe(pumped);
+  });
+
+  // V2: the first subscriber's onPauseChange throws; a second subscriber listens.
+  it('V2 an onPauseChange that throws does not keep the others from hearing the pause or the end of speech', async () => {
+    const thrower = subscribeRecorder();
+    thrower.onPauseChange = () => { throw new Error('a pause observer failed'); };
+    const heard: boolean[] = [];
+    const listener = subscribeRecorder();
+    listener.onPauseChange = (pausing) => { heard.push(pausing); };
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 300);
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 750);
+    expect(heard).toEqual([true, false, true]);
+    for (const subscriber of [thrower, listener]) {
+      expect(subscriber.frames).toBe(pumped);
+      expect(subscriber.starts).toBe(1);
+      expect(subscriber.ends).toBe(1);
+    }
+  });
+
+  // V3: a subscriber whose asked hangover is a getter that changes during a pause.
+  it('V3 the tap reads a subscriber hangover at each silent frame of a pause after the first', async () => {
+    let asked = 3000;
+    const asker = subscribeRecorder();
+    Object.defineProperty(asker, 'speechEndHangoverMs', { get: () => asked });
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 1530); // frames at 0..1500 ms of the pause
+    expect(asker.starts).toBe(1);
+    expect(asker.ends).toBe(0);
+
+    asked = 1000;
+    await pump(SILENCE, 30); // the frame at 1530 ms, past the new 1000 ms
+    expect(asker.ends).toBe(1);
+  });
+
+  // V4: a subscriber whose onPauseChange throws at each of three pause events.
+  it('V4 an onPauseChange that throws is reported once, not at each pause', async () => {
+    const OBSERVER_FAILED = '[voice] BF-1025: a pause observer of the voice-activity tap failed; the speech boundaries go on.';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let thrown = 0;
+    const thrower = subscribeRecorder();
+    thrower.onPauseChange = () => { thrown += 1; throw new Error('a pause observer failed'); };
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 300);
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 300);
+    expect(thrown).toBe(3);
+    expect(warn.mock.calls.filter(([message]) => message === OBSERVER_FAILED)).toHaveLength(1);
+  });
+});

@@ -60,7 +60,6 @@ vi.mock('../voice', () => ({
 // Imports must come AFTER vi.mock declarations.
 import {
   armConversationMode,
-  CONVERSATION_SPEECH_END_HANGOVER_MS,
   disarmConversationMode,
   getConversationState,
   REPLY_HOLD_MAX_MS,
@@ -70,6 +69,7 @@ import {
 import {
   _resetForTests as _resetArbiter,
 } from '../speechRecognitionArbiter';
+import { CONVERSATION_PAUSE_DEFAULT_MS } from '../conversationTuning';
 
 function _resetAll(): void {
   _resetConversationControllerForTests();
@@ -271,20 +271,20 @@ describe('BF-1025 S1: the call release timer counts only quiet after the agent t
     expectReleased();
   });
 
-  // T7 (section 4).
+  // T7 (section 4), updated by BF-1025 S2b-1 (#1959): the default pause moved to conversationTuning.ts; an arm that passes no pause asks the tap for it.
   it('the_controller_asks_the_tap_for_the_conversation_hangover', () => {
-    expect(CONVERSATION_SPEECH_END_HANGOVER_MS).toBe(1500);
+    expect(CONVERSATION_PAUSE_DEFAULT_MS).toBe(1500);
 
     armCall(); // the call path
     expect(_vadState.handler).not.toBeNull();
-    expect(_vadState.handler?.speechEndHangoverMs).toBe(CONVERSATION_SPEECH_END_HANGOVER_MS);
+    expect(_vadState.handler?.speechEndHangoverMs).toBe(CONVERSATION_PAUSE_DEFAULT_MS);
 
     disarmConversationMode();
     expect(_vadState.handler).toBeNull();
 
     armConversationMode({ agentId: 'thread-host' }); // the 1:1 path
     expect(_vadState.handler).not.toBeNull();
-    expect(_vadState.handler?.speechEndHangoverMs).toBe(CONVERSATION_SPEECH_END_HANGOVER_MS);
+    expect(_vadState.handler?.speechEndHangoverMs).toBe(CONVERSATION_PAUSE_DEFAULT_MS);
   });
 
   // T8 (section 4), updated by BF-1088 (#2183): an utterance while the reply signal says pending is held, not submitted at once; with the signal stuck true it goes 4 s after the last trusted look (179 s), 3 s after the 180 s bound.

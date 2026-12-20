@@ -35,6 +35,11 @@ import {
   type ArmOptions,
   type OpenMicCapture,
 } from '../../audio/conversationController';
+import {
+  CONVERSATION_PAUSE_CHOICES_MS,
+  getConversationPauseMs,
+  setConversationPauseMs,
+} from '../../audio/conversationTuning';
 import { onSpeechEvent } from '../../audio/voice';
 import {
   armTransformersStt as armWhisperStt,
@@ -151,6 +156,10 @@ function conversationSilenceTimeoutMs(): number {
   const value = useSettingsStore.getState().snapshot?.config?.cognitive?.conversation_silence_timeout_ms;
   return typeof value === 'number' && Number.isInteger(value) && value >= 1000 && value <= 300000 ? value : 30000;
 }
+
+/** BF-1025 S2b-1 (#1959): a pause in conversation mode shows "Still listening..." once it has run this long, so the
+ *  cue does not flicker between words. Below every pause the mic-mode menu offers (conversationTuning.ts). */
+const STILL_LISTENING_AFTER_MS = 700;
 
 // BF-1011 (#1898): fractions arrive on a 1% grid and are at most 0.99, so Math.round
 // is exact; Math.floor(0.57 * 100) is 56 by float error.
@@ -541,6 +550,23 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const openMicRef = useRef<OpenMicCapture | null>(null); // the current arm's handle to the open mic's capture
   const [openMicReleased, setOpenMicReleased] = useState(false); // the controller ended the arm, not this view
   const [openMicEpoch, setOpenMicEpoch] = useState(0); // a press after a release arms the open mic again
+  // BF-1025 S2b-1 (#1959): the "Still listening..." cue, and the pause the mic-mode menu shows as picked (section 2).
+  const [stillListening, setStillListening] = useState(false);
+  const stillListeningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [pausePickMs, setPausePickMs] = useState(getConversationPauseMs);
+  const [pauseSaveFailed, setPauseSaveFailed] = useState(false); // BF-1025 S2b-1: the browser refused the pick (section 2.7)
+  const notePause = useCallback((pausing: boolean): void => {
+    if (stillListeningTimerRef.current !== null) {
+      clearTimeout(stillListeningTimerRef.current);
+      stillListeningTimerRef.current = null;
+    }
+    setStillListening(false);
+    if (!pausing) return;
+    stillListeningTimerRef.current = setTimeout(() => {
+      stillListeningTimerRef.current = null;
+      setStillListening(true);
+    }, STILL_LISTENING_AFTER_MS);
+  }, []);
   const cancelBrowserListening = useCallback((): void => {
     const handle = browserListeningRef.current;
     browserListeningRef.current = null;
@@ -700,6 +726,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     emptyTranscriptCountRef.current = 0;
     setOpenMicReleased(false); // BF-1025 S2a: the cue belongs to the agent whose open mic was released (section 2)
   }, [agentId]);
+
+  // BF-1025 S2b-1 (#1959): the mic-mode menu shows this browser's stored pause, read each time it opens.
+  useEffect(() => {
+    if (micMenuOpen) setPausePickMs(getConversationPauseMs());
+    setPauseSaveFailed(false); // a refused pick is reported until the menu next closes or opens
+  }, [micMenuOpen]);
 
   // AD-760/BF-623/AD-985: the natural-conversation arm effect is RELOCATED
   // below ``sendText`` (search "AD-985: arm / disarm") so it can read
@@ -2428,9 +2460,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         },
         // BF-1088 (#2183): speech while the reply is pending is held by the controller and sent when the turn ends.
         onHeldTranscript: (text) => setHeldUtterance(text),
+        speechEndHangoverMs: getConversationPauseMs, // BF-1025 S2b-1: the pause picked in the mic-mode menu (call)
+        onPause: notePause, // BF-1025 S2b-1: the "Still listening..." cue (call)
         onStateChange: (state) => {
           console.info(`AD-985: meeting conversation state: ${state}`);
           if (state === 'inactive') setHeldUtterance(null); // BF-1088: the arm's held text ends with it
+          if (state === 'inactive') notePause(false); // BF-1025 S2b-1: no pause outlives the arm (call)
           if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the call's open mic was released
           if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the call's open mic listens again
         },
@@ -2439,6 +2474,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         ending = true;
         openMicRef.current = null;
         setHeldUtterance(null); // BF-1088: also when the controller's 'inactive' was coalesced (BF-918's R21)
+        notePause(false); // BF-1025 S2b-1: the cue ends with the arm, also when its 'inactive' was coalesced (call)
         disposeConversation();
       };
     }
@@ -2475,6 +2511,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       agentId: armAgentId,
       silenceTimeoutMs,
       onCapture: (capture) => { openMicRef.current = capture; }, // BF-1025 S2a
+      speechEndHangoverMs: getConversationPauseMs, // BF-1025 S2b-1: the pause picked in the mic-mode menu (chat)
+      onPause: notePause, // BF-1025 S2b-1: the "Still listening..." cue (chat)
       historyProvider: () => {
         const conv = useStore.getState().agentConversations.get(armAgentId);
         const msgs = conv?.messages ?? [];
@@ -2628,6 +2666,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         // took it, a pre-emption, the silence timer, or this arm's own dispose).
         // Nothing re-arms these options, so retiring is enough.
         if (state === 'inactive') retirePendingReplies();
+        if (state === 'inactive') notePause(false); // BF-1025 S2b-1: no pause outlives the arm (chat)
         if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the chat's open mic was released
         if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the chat's open mic listens again
       },
@@ -2642,9 +2681,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       ending = true;
       openMicRef.current = null;
       retirePendingReplies();
+      notePause(false); // BF-1025 S2b-1: the cue ends with the arm, also when its 'inactive' was coalesced (chat)
       disposeConversation();
     };
-  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner, openMicEpoch, endPressCapture]);
+  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner, openMicEpoch, endPressCapture, notePause]);
 
   // AD-973: the single mic is the composer mic next to Send (the MicIndicator
   // button below). It already captures one VAD-bounded utterance via the
@@ -2923,6 +2963,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       {heldUtterance !== null && (
         <div data-testid="bf1088-held-utterance" role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>
           {`Held until the reply ends, then sent: "${heldUtterance}"`}
+        </div>
+      )}
+      {/* BF-1025 S2b-1 (#1959): a pause in conversation mode has run STILL_LISTENING_AFTER_MS; the open mic waits for the rest of the turn. Not shown while speech plays. */}
+      {stillListening && !ttsActive && speakingAgentId == null && (
+        <div data-testid="bf1025-still-listening" role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>
+          Still listening...
         </div>
       )}
       {/* BF-1025 S2a (#1959): the controller ended the open mic; this view did not. A mic press arms it again. */}
@@ -3650,6 +3696,60 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                   </svg>
                   Conversation mode
                 </button>
+                {micMode === 'conversation' && (
+                  <div
+                    role="group"
+                    aria-label="Pause before sending"
+                    style={{ borderTop: '1px solid rgba(240, 176, 96, 0.15)', paddingTop: 4 }}
+                  >
+                    <div aria-hidden="true" style={{ color: '#8a8a9a', fontSize: 11, padding: '4px 12px' }}>
+                      Pause before sending
+                    </div>
+                    {CONVERSATION_PAUSE_CHOICES_MS.map((ms) => (
+                      <button
+                        key={ms}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={pausePickMs === ms}
+                        data-testid={`profile-chat-pause-${ms}`}
+                        onClick={() => {
+                          // BF-1025 S2b-1 (#1959): a refused save keeps the menu open, with the stored pick checked, and says so.
+                          if (setConversationPauseMs(ms)) setMicMenuOpen(false);
+                          else setPauseSaveFailed(true);
+                        }}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          textAlign: 'left',
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#e0dcd4',
+                          padding: '6px 12px',
+                          cursor: 'pointer',
+                          fontSize: 12,
+                        }}
+                      >
+                        <svg width="10" height="10" viewBox="0 0 16 16" fill="none"
+                             stroke={pausePickMs === ms ? '#f0b060' : '#444459'}
+                             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M3 8.5L6.5 12 13 4" />
+                        </svg>
+                        {`${ms / 1000} s`}
+                      </button>
+                    ))}
+                    {pauseSaveFailed && (
+                      <div
+                        data-testid="profile-chat-pause-save-failed"
+                        role="alert"
+                        style={{ color: '#f0b060', fontSize: 11, padding: '4px 12px 6px', whiteSpace: 'normal' }}
+                      >
+                        Could not save the pause: this browser refused to store it.
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
