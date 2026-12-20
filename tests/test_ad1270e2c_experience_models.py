@@ -163,7 +163,10 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {
                            'broadcast_weight_trust': 0.1,
                            'scale_aware_facilitation_enabled': False,
                            'facilitation_gate_threshold': 5,
-                           'force_facilitation_min': 0},
+                           'force_facilitation_min': 0,
+                           # AD-1428 S1 (#2076) appended the deliberation shadow's two fields after the move.
+                           'deliberation_metrics_enabled': False,
+                           'deliberation_metrics_retention_days': 90},
     'KnowledgeBrowserConfig': {   'enabled': False,
                                   'max_graph_nodes': 500,
                                   'max_graph_edges': 1000,

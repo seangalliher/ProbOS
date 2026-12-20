@@ -3150,6 +3150,10 @@ class ProbOSRuntime:
         self.belief_shadow = await build_belief_shadow(
             self.config.belief_revision, data_dir=self._data_dir, records_store=self._records_store,
         )
+        # AD-1428 S1 (#2076): the deliberation shadow store. group_chat.deliberation_metrics_enabled off (the default)
+        # builds nothing and creates no file; group_chat_fanout reads this value after its rounds.
+        from probos.cognitive.deliberation_shadow_store import build_deliberation_shadow
+        self.deliberation_shadow = await build_deliberation_shadow(self.config.group_chat, data_dir=self._data_dir)
         self._orientation_service = cog.orientation_service  # AD-567g
         self._oracle_service = cog.oracle_service  # AD-462e
         self.oracle = cog.oracle_service  # AD-686 (public alias; same instance)

@@ -1709,6 +1709,8 @@ async def group_chat_fanout(
         captain_turn=opener_id is None,
     )
     all_replies.extend(round0)
+    # AD-1428 S1 (#2076): where each round's replies end in semantic_replies, for the deliberation shadow.
+    round_ends = [len(semantic_replies)]
 
     # AD-935: bounded synchronous agent-to-agent cascade. Each extra round fans
     # the PREVIOUS round's new agent messages to the crew. Discussion mode
@@ -1844,10 +1846,21 @@ async def group_chat_fanout(
             if not nxt:
                 break  # facilitator converged / suppressed everyone / all declined
             all_replies.extend(nxt)
+            round_ends.append(len(semantic_replies))
             last = nxt
             if broadcast_mode:
                 broadcast_spoke |= {r["agent_id"] for r in nxt if r.get("agent_id")}
             rounds_done += 1
     _record_conversation_trust(runtime, thread, semantic_replies, agent_ids)
     _observe_conversation_corrections(runtime, thread, all_replies, agent_ids)
+    # AD-1428 S1 (#2076): the deliberation shadow, a measurement no agent sees. None while
+    # group_chat.deliberation_metrics_enabled is off (the default), so off adds no await. A task room is not
+    # measured, as AD-958 skips it. record() raises no Exception and is bounded by its own deadline (the store
+    # module docstring states what the deadline cannot interrupt).
+    _shadow = getattr(runtime, "deliberation_shadow", None)
+    if _shadow is not None and getattr(thread, "task_id", None) is None:
+        await _shadow.record(
+            getattr(runtime, "config", None), thread_id=thread_id, replies=semantic_replies,
+            round_ends=round_ends, convergence_window=_CONVERGENCE_WINDOW,
+        )
     return all_replies

@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1918
-  field_definitions: 1920
+  canonical_dump_leaves: 1920
+  field_definitions: 1922
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: 0b9dca650266754b3aa370e8d7603eeb9e453c6592c1bb65f2bff770cd55b8c7
+canonical_dump_sha256: 2b2d4793346303701117e26f90f1a595f9db3c31bc00107c227a85b3454b4a96
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -2074,7 +2074,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: d60356d83b69970e7e5e2b35a231f14bd99d0018766f320b2a2a734b601d39cd
+    schema_sha256: c9783c4c57eb030e2ea537584c4fac0770ef5c60b6974aacdbef55f1f0716269
     fields:
     - {default: '0', name: max_speakers_per_turn}
     - {default: 'True', name: convergence_enabled}
@@ -2112,6 +2112,8 @@ models:
     - {default: 'False', name: scale_aware_facilitation_enabled}
     - {default: '5', name: facilitation_gate_threshold}
     - {default: '0', name: force_facilitation_min}
+    - {default: 'False', name: deliberation_metrics_enabled}
+    - {default: '90', name: deliberation_metrics_retention_days}
   HearingConfig:
     qualname: HearingConfig
     bases:
@@ -3489,7 +3491,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: d43b38dc52dfe75fed47acf7dbacb347077eec473042d4d1f7296541442a25f4
+    schema_sha256: 0f5adcf942733c4b0dcb55b060c8fe41978f2458834b26cd8937257d4e3331aa
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
