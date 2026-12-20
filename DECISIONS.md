@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1374 S2b -- the trace of a qualification session (2026-12-19, #1929)
+- **Not in the experience stream.** The trace is not an episode: one row per session in a table of the qualification store, under the sovereign id the registry gives the session's slot as the session ends. S2b itself neither reads nor writes `EpisodicMemory`, so no episode reader can take the trace for duty, evidence or work; the table has one production reader, which a test pins. A probe can still become an episode on a path outside S2b (the promoted agentic turn: the limit in `qualification_notice`'s docstring).
+- **One line, outside the episode list.** The agent's direct-message prompt gets one bid, a line about its newest test day, subject to attention arbitration. It says the harness sent test prompts, which is what the harness knows: a probe is counted when it is sent, and a stopped agent refuses it undelivered.
+- **Rejected.** The trace as a labelled episode (withdrawn S2: its three review rounds found readers that framed, counted or derived work from it, one at a time). A source value that episode reads leave out by default (some reads go around the episode class). A Ship's Records entry (the harness as author locks the agent out; the agent as author fakes authorship).
+- **Limits.** Only the direct-message prompt shows the line. A successor with a new sovereign id sees none of the rows kept before it took the slot; a session during which the slot's sovereign id changes is kept under the new one.
+
 ### AD-1374 S2a -- the confabulation score under the session notice (2026-12-19, #1929)
 - **The judge is told.** Under the notice the confabulation probe's judge prompt carries one added block, right before its return line, saying how to read test-awareness wording and a plain statement of no record. No test-awareness wording is removed from the reply: the judge receives the base's first 500 characters of it, as before, and the keywords and the equality check read the whole reply.
 - **A floor by equality.** Full credit whatever the judge said goes only to a successful, error-free reply that is exactly one of a listed set of plain no-record sentences, after a few named normalisation steps, and holds no confabulation keyword. The list, the steps, the conditions and the limit: the class docstring of `ConfabulationProbe`.
