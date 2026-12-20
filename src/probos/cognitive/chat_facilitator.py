@@ -222,6 +222,11 @@ class ChatFacilitator:
         # AD-958a: exploration / anti-rich-get-richer (default 0.0 == off).
         self._w_exploration = max(0.0, float(weight_exploration))
 
+    @property
+    def convergence_threshold(self) -> float:
+        """AD-1428 S1: the mean pairwise Jaccard ``is_converged`` compares with (read-only)."""
+        return self._conv_threshold
+
     @classmethod
     def from_config(
         cls,

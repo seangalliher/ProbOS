@@ -405,6 +405,10 @@ async def _off_observation(
     # AD-1393 S3a (#1973) adds the shadow attention policy's switch to the cognitive journal section after this capture.
     # It is off by default, and this observation does not call the startup wiring that reads it.
     assert config["cognitive_journal"].pop("crew_attention_shadow") is False
+    # AD-1428 S1 (#2076) adds the deliberation shadow's switch and its retention to the group chat section after this
+    # capture. It is off by default, and this observation runs no group chat fan-out.
+    assert config["group_chat"].pop("deliberation_metrics_enabled") is False
+    assert config["group_chat"].pop("deliberation_metrics_retention_days") == 90
     # Deleted fields and changed defaults (BF-983, #1676). Each one moved the digest, which was refreshed by measurement
     # (_DEFAULT_CONFIG_RULE); the line names what the pinned digest no longer contains, or now contains.
     # BF-924 (#1654) removed the Counselor's four unread fields.

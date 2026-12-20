@@ -10,6 +10,21 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1428 S3b -- the retraction reading reuses AD-1427's settlement log and S1's store, flag and hook (2026-12-20, #2076)
+- **The rule.** A retraction is a settle row that kept the other claim; without a source is the judgement `no_counted_source`. The reading never writes the event log and carries no claim, source or agent id; every figure is None unless the state is `measured`.
+- **Why.** No second log (the slice plan); the event log's seven-day retention in the repo config cannot hold a baseline, so the reading is stored in S1's file as a second, additive table at schema version 1, under S1's flag (one arming decision, no new setting).
+- **Limits.** A rolling window of the newest 200 settle rows, not a total; not a conformity rate (an agent's own instability is not told apart from a peer's pressure); not tied to the chat that took it. Per-agent stance change between chat rounds remains unowned; it is a candidate for S4.
+
+### AD-1428 S2 -- every call that credits an agent carries a recorded reason, and a new one fails a test until it has one (2026-12-20, #2076)
+- **The rule.** Each call in `src/probos` of `record_outcome`, `record_outcome_once` or `record_interaction` is a row of the credit census with a class and a reason; no row may reward an agent for agreeing or for dissenting, except AD-958's, which is recorded as the exception until the Captain decides.
+- **Why.** Watchman rule 5 and #2076's acceptance. The study missed AD-958, so a reading of the code is not a durable guard; a count per file is.
+- **Limits.** The scan does not see a computed `getattr`, writes through other method names (priors, restores, merges, decay), callers of a wrapper, the values a producer puts into a delivered effect, or code outside `src/probos`.
+
+### AD-1428 S1 -- deliberation is measured on the facilitator's own convergence reading, as a shadow nothing reads (2026-12-20, #2076)
+- **The rule.** While `group_chat.deliberation_metrics_enabled` is on, each group chat fan-out writes at most one row of figures to `deliberation_shadow.db`; no agent reads it and no reply, trust value, weight, turn or ending changes. Convergence is `ChatFacilitator.is_converged` over the window AD-958 reads, so the shadow and the credit cannot disagree. Off builds nothing, creates no file and adds no await.
+- **Why.** A baseline must exist before any enforce arming (#2076). The figures are lexical by the LLM-independence rule, and their limits (wording is not stance; one model makes wording alike) are stated once, in the measure module.
+- **Rejected.** A table in the belief shadow store (its CHECK would widen); replaying the in-round gate (changes the function every round calls); an LLM or embedding stance reading; a writer task (at most one row per fan-out); rows per participant (a dissent list could later be scored); an event-log category (short retention).
+
 ### AD-1374 S2b -- the trace of a qualification session (2026-12-19, #1929)
 - **Not in the experience stream.** The trace is not an episode: one row per session in a table of the qualification store, under the sovereign id the registry gives the session's slot as the session ends. S2b itself neither reads nor writes `EpisodicMemory`, so no episode reader can take the trace for duty, evidence or work; the table has one production reader, which a test pins. A probe can still become an episode on a path outside S2b (the promoted agentic turn: the limit in `qualification_notice`'s docstring).
 - **One line, outside the episode list.** The agent's direct-message prompt gets one bid, a line about its newest test day, subject to attention arbitration. It says the harness sent test prompts, which is what the harness knows: a probe is counted when it is sent, and a stopped agent refuses it undelivered.

@@ -592,6 +592,13 @@ class GroupChatConfig(BaseModel):
     scale_aware_facilitation_enabled: bool = False
     facilitation_gate_threshold: int = Field(default=5, ge=2)
     force_facilitation_min: int = Field(default=0, ge=0)
+    # AD-1428 S1 (#2076): the deliberation shadow. While on, each group chat fan-out that is not a task room writes
+    # at most one deliberation row and (S3b) one reading of AD-1427's settlement log to deliberation_shadow.db
+    # (cognitive/deliberation_metrics.py and cognitive/retraction_measure.py state what they measure and what they
+    # do not). A measurement no agent sees: no reply, trust value, weight, turn, ending or settlement changes. Default
+    # off; the Captain arms it to start the baseline. Rows older than the retention are deleted at each write.
+    deliberation_metrics_enabled: bool = False
+    deliberation_metrics_retention_days: int = Field(default=90, ge=1)
 
     @model_validator(mode="after")
     def _validate_conversation_trust(self) -> "GroupChatConfig":
