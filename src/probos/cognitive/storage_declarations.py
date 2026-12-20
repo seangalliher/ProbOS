@@ -376,16 +376,19 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
         backup="included",
         restore="point-in-time",
         retention_note=(
-            "Append-only: one deliberation_shadow_event row per measured group chat fan-out, and no UPDATE. Each "
-            "append deletes the rows older than group_chat.deliberation_metrics_retention_days (default 90) in the "
-            "same transaction. No reply text, callsign or agent id is stored."
+            "Append-only: per measured group chat fan-out, one deliberation_shadow_event row and (AD-1428 S3b) one "
+            "retraction_shadow_event row, and no UPDATE. Each write deletes its table's rows older than "
+            "group_chat.deliberation_metrics_retention_days (default 90) in the same transaction. No reply text, "
+            "callsign, agent id, claim, source or conflict id is stored."
         ),
         notes=(
             "Built only while group_chat.deliberation_metrics_enabled is true, by build_deliberation_shadow in "
             "ProbOSRuntime.start; group_chat_fanout writes it after its rounds. Opened through the ConnectionFactory "
             "for each call and released before it returns, so shutdown has no step for it. Schema version in PRAGMA "
-            "user_version; a file of another version, or a version-0 file holding schema objects, is never written. "
-            "Reset tier 2 removes it; a soft reset keeps it."
+            "user_version; a file of another version, a version-0 file holding schema objects, or a version-1 file "
+            "whose deliberation table lacks a column the store's statements name is never written; start() adds the "
+            "retraction table to a version-1 file written before AD-1428 S3b. The retraction reading only reads the "
+            "event log. Reset tier 2 removes it; a soft reset keeps it."
         ),
     ),
 )

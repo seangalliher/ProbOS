@@ -1,4 +1,5 @@
-"""AD-1428 S1 (#2076): the deliberation shadow store, one row per measured group chat fan-out.
+"""AD-1428 S1 (#2076): the deliberation shadow store: per measured group chat fan-out, one deliberation row and (S3b)
+one retraction reading.
 
 While ``group_chat.deliberation_metrics_enabled`` is on, each group chat fan-out that is not a task room writes at
 most one ``deliberation_shadow_event`` row: when, the thread id, the counts, the two spreads, the first converged
@@ -8,15 +9,28 @@ write fails, and none when the deadline of ``record()`` passes unless its commit
 below). No column holds reply text, a callsign or an agent id. No agent reads this file, and nothing in it changes a
 reply, a trust value, a weight, a turn or when a chat ends.
 
-The store holds no connection between calls: ``start()``, ``append()`` and ``read()`` each open one through the
-``ConnectionFactory`` with ``PRAGMA busy_timeout`` set to ``BUSY_TIMEOUT_MS`` (``_open``) and release it before
-returning, through ``_release``. ``start()`` reads ``PRAGMA user_version`` before it writes and refuses (False,
-logged) a file of another version, a version-0 file that already holds a schema object, or a version-1 file it
-cannot write (``_WRITE_PROBE``). ``append()`` holds the store's writer lock from its connection to its release, so
-the appends of one store run one after another; it inserts its row and deletes the rows older than the retention in
-one transaction; nothing updates a row. ``record()`` measures on a worker thread and appends, the wait for the lock
-included, inside one ``RECORD_TIMEOUT_SECONDS`` deadline and raises no ``Exception``, so the fan-out that awaits it
-behaves as before whatever the store does.
+AD-1428 S3b: at the same fan-out, ``record_retractions()`` reads AD-1427's settlement rows from the event log and
+writes at most one ``retraction_shadow_event`` row: when, the fan-out's thread id, and the reading
+``retraction_measure`` defines (its module docstring is the one home of what the figures mean and what they do not).
+A read that fails gives a row whose state says so; a write that fails gives no row, and neither does a deadline that
+passes first unless its commit was already running; the limits of the deadline below hold for its write as for an
+append. The deadline never cancels the event log query: a reading stops waiting for it, and the query runs on to its
+end on the event log's own thread. One such query runs at a time per store: a reading that starts while one runs
+waits for that one, within its own deadline, instead of starting another. The store holds the query's task only
+while it runs, so the rows of a finished read are not kept. No column holds a claim, a source, a conflict id or an
+agent id, and the event log is only read.
+
+The store holds no connection between calls: ``start()``, ``append()``, ``record_retractions()`` and ``read()`` each
+open one through the ``ConnectionFactory`` with ``PRAGMA busy_timeout`` set to ``BUSY_TIMEOUT_MS`` (``_open``) and
+release it before returning, through ``_release``. ``start()`` reads ``PRAGMA user_version`` before it writes and
+refuses (False, logged) a file of another version, a version-0 file that already holds a schema object, or a
+version-1 file it cannot write or whose deliberation table lacks a column the store's statements name
+(``_WRITE_PROBE``, which also adds the retraction table to a version-1 file written before S3b). ``append()`` and ``record_retractions()`` hold the store's writer lock from their connection to its
+release, so the writes of one store run one after another; each inserts its row and deletes its table's rows older
+than the retention in one transaction; nothing updates a row. ``record()`` measures on a worker thread and appends,
+the wait for the lock included, inside one ``RECORD_TIMEOUT_SECONDS`` deadline; ``record_retractions()`` reads and
+writes inside its own such deadline. Neither raises an ``Exception``, so the fan-out that awaits them behaves as
+before whatever the store does.
 
 Limits of the deadline, stated once here. A measure that outlasts it is abandoned: ``record()`` returns, and the
 worker thread ends when the measure does, sharing the interpreter lock with the event loop meanwhile. A SQLite call
@@ -34,10 +48,12 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from probos.cognitive.chat_facilitator import ChatFacilitator
 from probos.cognitive.deliberation_metrics import DeliberationMeasure, measure_deliberation
+from probos.cognitive.retraction_measure import COUNTING_MODES, RETRACTION_ROWS_READ, measure_retractions
+from probos.cognitive.retraction_rule import SETTLEMENT_CATEGORY, SETTLEMENT_EVENT
 
 if TYPE_CHECKING:
     from probos.config_models.experience import GroupChatConfig
@@ -52,14 +68,14 @@ SCHEMA_VERSION = 1
 """``PRAGMA user_version`` of a file this code writes. ``start()`` takes 0 (a new, empty file) to it and refuses any other."""
 
 RECORD_TIMEOUT_SECONDS = 2.0
-"""The deadline of ``record()``'s measure and write; past it, ``record()`` logs and returns False (limits: module
-docstring)."""
+"""The deadline of ``record()``'s measure and write and of ``record_retractions()``'s read and write; past it, each
+logs and returns False (limits: module docstring)."""
 
 BUSY_TIMEOUT_MS = 250
-"""``PRAGMA busy_timeout`` of each connection the store opens. The writer lock keeps one store's appends from waiting
+"""``PRAGMA busy_timeout`` of each connection the store opens. The writer lock keeps one store's writes from waiting
 on each other, so a lock met here is held outside it: another process, another store object on the same file, or a
-``read()``, which does not take the writer lock (its callers are the tests and the baseline report). An eighth of the
-deadline lets one statement that meets such a lock fail, and the release that follows it, inside
+``read()``, which does not take the writer lock (only the tests call it; the Captain reads the file directly). An
+eighth of the deadline lets one statement that meets such a lock fail, and the release that follows it, inside
 ``RECORD_TIMEOUT_SECONDS`` instead of waiting out the driver's default."""
 
 _SCHEMA = """
@@ -81,6 +97,28 @@ CREATE TABLE IF NOT EXISTS deliberation_shadow_event (
 );
 CREATE INDEX IF NOT EXISTS deliberation_shadow_event_wall ON deliberation_shadow_event (recorded_wall);
 """
+# AD-1428 S3b (#2076): the retraction reading's table (module docstring). A new file gets it with the rest of the
+# schema; a version-1 file written before it existed gets it from _WRITE_PROBE.
+_RETRACTION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS retraction_shadow_event (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    recorded_wall REAL NOT NULL,
+    thread_id TEXT NOT NULL,
+    rule_mode TEXT NOT NULL,
+    state TEXT NOT NULL,
+    rows_read INTEGER,
+    rows_capped INTEGER,
+    oldest_logged TEXT,
+    newest_logged TEXT,
+    kept_own INTEGER,
+    retracted INTEGER,
+    retracted_without_source INTEGER,
+    refused_without_source INTEGER,
+    unrecognised_rows INTEGER
+);
+CREATE INDEX IF NOT EXISTS retraction_shadow_event_wall ON retraction_shadow_event (recorded_wall);
+"""
+_SCHEMA += _RETRACTION_SCHEMA
 
 _INSERT = (
     "INSERT INTO deliberation_shadow_event (recorded_wall, thread_id, reply_count, participant_count, round_count, "
@@ -88,13 +126,26 @@ _INSERT = (
     "convergence_threshold, convergence_window) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 _PRUNE = "DELETE FROM deliberation_shadow_event WHERE recorded_wall < ?"
-_WRITE_PROBE = "BEGIN IMMEDIATE;\nDELETE FROM deliberation_shadow_event WHERE 0;\nROLLBACK;\n"
-"""Proves a version-1 file can be written and changes nothing: a write transaction that deletes no row, rolled back."""
+_RETRACTION_INSERT = (
+    "INSERT INTO retraction_shadow_event (recorded_wall, thread_id, rule_mode, state, rows_read, rows_capped, "
+    "oldest_logged, newest_logged, kept_own, retracted, retracted_without_source, refused_without_source, "
+    "unrecognised_rows) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_RETRACTION_PRUNE = "DELETE FROM retraction_shadow_event WHERE recorded_wall < ?"
 _SELECT = (
     "SELECT recorded_wall, thread_id, reply_count, participant_count, round_count, round0_spread, final_spread, "
     "first_converged_round, converged_final, dissent_count, spreads_measured, convergence_threshold, "
     "convergence_window FROM deliberation_shadow_event ORDER BY seq"
 )
+_WRITE_PROBE = (
+    f"BEGIN IMMEDIATE;\nDELETE FROM deliberation_shadow_event WHERE 0;\n{_SELECT} LIMIT 0;\n"
+    f"{_RETRACTION_SCHEMA}COMMIT;\n"
+)
+"""Proves a version-1 file can be written and that its deliberation table has every column ``_SELECT`` names (the
+columns ``_INSERT`` names, and ``seq``): a write transaction that deletes no row, then a read of no row, which raises
+on a missing column before anything is created; the release after a raise discards the open transaction. Then, in a
+file that holds the retraction table it changes nothing, and in one written before that table existed it creates it
+(AD-1428 S3b)."""
 
 
 @dataclass(frozen=True)
@@ -155,6 +206,34 @@ async def _open(factory: ConnectionFactory, db_path: str) -> DatabaseConnection:
     return db
 
 
+class SettlementLogReader(Protocol):
+    """AD-1428 S3b: what ``record_retractions()`` needs of the event log (``EventLog`` has both)."""
+
+    @property
+    def is_open(self) -> bool: ...
+
+    async def query_structured(
+        self, *, category: str | None = None, event: str | None = None, limit: int = 100,
+    ) -> list[dict[str, Any]]: ...
+
+
+async def _settlement_rows(event_log: SettlementLogReader | None, rule_mode: str) -> list[dict[str, Any]] | None:
+    """AD-1428 S3b: the newest ``RETRACTION_ROWS_READ`` settle rows of the event log. [] with no read while the rule
+    mode does not settle (``measure_retractions`` reads that state from the mode); None when the event log is not
+    wired, not started or stopped, or when its query raises (logged as a warning). A cancellation propagates."""
+    if rule_mode not in COUNTING_MODES:
+        return []
+    if event_log is None or not event_log.is_open:
+        return None
+    try:
+        return await event_log.query_structured(
+            category=SETTLEMENT_CATEGORY, event=SETTLEMENT_EVENT, limit=RETRACTION_ROWS_READ,
+        )
+    except Exception:
+        logger.warning("AD-1428: the settlement log could not be read for the retraction reading", exc_info=True)
+        return None
+
+
 class DeliberationShadowStore:
     """The deliberation shadow's file (module docstring). Log-and-degrade: only ``read()`` may raise an ``Exception``."""
 
@@ -165,6 +244,8 @@ class DeliberationShadowStore:
         retention_days: int,
         connection_factory: ConnectionFactory | None = None,
         wall_fn: Callable[[], float] = time.time,
+        event_log: SettlementLogReader | None = None,
+        retraction_rule: str = "off",
     ) -> None:
         if connection_factory is None:
             from probos.storage.sqlite_factory import default_factory
@@ -175,7 +256,11 @@ class DeliberationShadowStore:
         self._factory = connection_factory
         self._wall_fn = wall_fn
         self._ready = False
-        self._write_lock = asyncio.Lock()  # held by append() from its connection to its release (module docstring)
+        self._write_lock = asyncio.Lock()  # held by append() and record_retractions() (module docstring)
+        self._event_log = event_log  # AD-1428 S3b: only read, by record_retractions()
+        self._retraction_rule = retraction_rule  # AD-1428 S3b: belief_revision.retraction_rule at boot
+        # AD-1428 S3b: the event log read that runs, else None (record_retractions(); at most one runs at a time).
+        self._settlement_read: asyncio.Task[list[dict[str, Any]] | None] | None = None
 
     @property
     def ready(self) -> bool:
@@ -295,9 +380,58 @@ class DeliberationShadowStore:
             )
             return False
 
+    async def record_retractions(self, *, thread_id: str) -> bool:
+        """AD-1428 S3b (#2076): read the settlement log (``_settlement_rows``), take its reading
+        (``measure_retractions``) and append one ``retraction_shadow_event`` row, deleting that table's rows older
+        than the retention in the same transaction, under the writer lock; the read and the write inside one
+        ``RECORD_TIMEOUT_SECONDS`` deadline. The read runs as a task the store holds until it ends and never cancels;
+        while it runs, a later reading waits for it instead of starting another (module docstring). True when
+        written. False before a ``start()`` that returned True; False, logged as a warning, when the write raises or
+        the deadline passes. Raises no ``Exception``; a cancellation propagates, and the read is not cancelled with
+        it."""
+        if not self._ready:
+            return False
+
+        async def _held_read() -> list[dict[str, Any]] | None:
+            try:
+                return await _settlement_rows(self._event_log, self._retraction_rule)
+            finally:
+                # The store holds only the read that runs, and this is it, so it lets go here, before the task is
+                # done: a finished read and its rows are kept by the readings that awaited it, and by nothing else.
+                self._settlement_read = None
+
+        async def _read_and_append() -> bool:
+            read = self._settlement_read
+            if read is None or read.done():  # done: cancelled before it ran, so _held_read's finally never ran
+                # _settlement_rows logs an Exception and returns None, so a read no reading awaits again leaves
+                # nothing to retrieve; the shield below lets the deadline stop the wait without cancelling it.
+                read = asyncio.create_task(_held_read())
+                self._settlement_read = read
+            rows = await asyncio.shield(read)
+            measure = measure_retractions(rows, rule_mode=self._retraction_rule)
+            async with self._write_lock:
+                db = await _open(self._factory, self._db_path)
+                try:
+                    now = self._wall_fn()
+                    await db.execute(_RETRACTION_INSERT, (now, thread_id, *measure.params()))
+                    await db.execute(_RETRACTION_PRUNE, (now - self._retention_seconds,))
+                    await db.commit()
+                finally:
+                    await _release(db)
+            return True
+
+        try:
+            return await asyncio.wait_for(_read_and_append(), RECORD_TIMEOUT_SECONDS)
+        except Exception:
+            logger.warning(
+                "AD-1428: the retraction reading at thread %s was not recorded; the chat is unaffected", thread_id,
+                exc_info=True,
+            )
+            return False
+
     async def read(self) -> list[DeliberationShadowRow]:
         """Every stored row, oldest first; [] before a ``start()`` that returned True. Raises when the file cannot be
-        read. Callers: the tests and the baseline report."""
+        read. Callers: the tests; the Captain reads the file directly."""
         if not self._ready:
             return []
         db = await _open(self._factory, self._db_path)
@@ -309,16 +443,23 @@ class DeliberationShadowStore:
         return [_row(values) for values in rows]
 
 
-async def build_deliberation_shadow(config: GroupChatConfig, *, data_dir: Path) -> DeliberationShadowStore | None:
+async def build_deliberation_shadow(
+    config: GroupChatConfig, *, data_dir: Path, event_log: SettlementLogReader | None = None,
+    retraction_rule: str = "off",
+) -> DeliberationShadowStore | None:
     """AD-1428 S1: the runtime's store, or None.
 
     None, building nothing and creating no file, unless ``config.deliberation_metrics_enabled is True``; None also
-    when the store refuses to start (``start()`` returns False and logs why).
+    when the store refuses to start (``start()`` returns False and logs why). S3b: ``event_log`` and
+    ``retraction_rule`` are what ``record_retractions()`` reads and the mode it reads under.
     """
     if config.deliberation_metrics_enabled is not True:
         return None
     path = data_dir / DELIBERATION_SHADOW_DB
-    store = DeliberationShadowStore(db_path=str(path), retention_days=config.deliberation_metrics_retention_days)
+    store = DeliberationShadowStore(
+        db_path=str(path), retention_days=config.deliberation_metrics_retention_days, event_log=event_log,
+        retraction_rule=retraction_rule,
+    )
     if not await store.start():
         return None
     logger.info(

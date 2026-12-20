@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**AD-1428 S3b (2026-12-20), #2076 -- at each measured group chat fan-out, the deliberation shadow also stores a reading of AD-1427's settlement log: retractions, those without a counted source, and enforce refusals.**
+- **Cause.** #2076 lists "retraction without a source" among its baseline measures. AD-1427 already logs every settle call in the event log, which the repo config keeps for seven days, so a baseline needs the reading stored.
+- **Change.** New `cognitive/retraction_measure.py` (a pure reading with an explicit state: `rule_off`, `unreadable`, `no_settlements`, `measured`; figures only when measured). S1's store gains the table `retraction_shadow_event` and `record_retractions()`, called by S1's hook after its own row, under S1's flag. Contract `prompts/ad-1428-s3b-retraction-without-source.md`.
+- **The Captain sees.** Nothing changes on the vessel. Arming S1's flag (decision 2 on #2076) also starts this reading; it counts only while `belief_revision.retraction_rule` is `shadow` or `enforce`.
+- **Not here.** Per-agent stance change between chat rounds, which S1's contract pointed at S3b, remains unowned; it is a candidate for S4.
+
 **AD-1428 S2 (2026-12-20), #2076 -- a census test names every call in src that credits an agent, each with the reason it does not reward agreeing or dissenting; the AD-958 credit is recorded as the one exception, pending the Captain.**
 - **Cause.** #2076's acceptance asks for a test that no path rewards an agent for agreeing or for dissenting. The belief-consistency study (`docs/research/crew-belief-consistency.md` section 8) found no such path, but AD-958's conversational trust credits the contributors of a converged chat (up to `conversation_trust_max_outcomes`) and `config/system.yaml` arms it.
 - **Change.** New `tests/test_ad1428_s2_credit_census.py`: an AST scan of `src/probos` counts each call of `record_outcome`, `record_outcome_once` and `record_interaction` (with its `rel_type`) per file, and 26 rows (39 calls) give each a class and a reason. A new call fails with a message that tells its author what to add. AD-958 is the one row of class `pending-captain`; AD-426's endorsement credit (the author, never the voter) is a `peer-judgment` row. Contract `prompts/ad-1428-s2-credit-census.md`.

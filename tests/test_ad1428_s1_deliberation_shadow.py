@@ -35,12 +35,14 @@ from probos.cognitive.deliberation_shadow_store import (
 )
 from probos.cognitive.episodic import EpisodicMemory
 from probos.cognitive.llm_client import MockLLMClient
+from probos.cognitive.retraction_rule import Judgement, Reason, RetractionRule, SourceKind, SourceVerdict
 from probos.config import CommunicationsConfig, GroupChatConfig, SystemConfig
 from probos.consensus.trust import TrustNetwork
 from probos.mesh.intent import IntentBus
 from probos.mesh.signal import SignalManager
 from probos.runtime import ProbOSRuntime
 from probos.storage.sqlite_factory import default_factory
+from probos.substrate.event_log import EventLog
 from probos.threads import ChatThreadStore
 from probos.types import IntentMessage, IntentResult
 
@@ -360,9 +362,11 @@ async def test_a_deadline_during_a_running_statement_returns_only_after_the_rele
     task = asyncio.create_task(
         store.record(None, thread_id="t-1", replies=[_r("a", _CONV)], round_ends=[1], convergence_window=12),
     )
-    await asyncio.wait_for(queued.releasing.wait(), 10)  # a guard against a hang only
-    assert not task.done()  # the deadline cancelled the INSERT's await; the release waits behind the statement
-    queued.finish.set()
+    try:
+        await asyncio.wait_for(queued.releasing.wait(), 10)  # a guard against a hang only
+        assert not task.done()  # the deadline cancelled the INSERT's await; the release waits behind the statement
+    finally:
+        queued.finish.set()  # on every path, so a failed guard or assertion leaves no release waiting in teardown
     assert await task is False and queued.released is True
 
 
@@ -665,3 +669,45 @@ async def test_a_task_room_is_not_measured(tmp_path: Path) -> None:  # C18
     _thread, replies = await _run(store, runtime, ids, task_id="task-1")
     assert replies  # premise: the room answered
     assert await shadow.read() == []
+
+
+async def test_armed_a_real_cascade_also_stores_the_retraction_reading_and_moves_no_trust(tmp_path: Path) -> None:  # S3b-T11
+    log = EventLog(db_path=tmp_path / "events.db")
+    await log.start()
+    try:
+        rule = RetractionRule(
+            mode="shadow", captain_counts=False, episodic_memory=None, records_store=None, reader=None, event_log=log,
+        )
+        none_counted = Judgement((SourceVerdict("hearsay", SourceKind.UNCLASSIFIED, Reason.UNCLASSIFIED),))
+        assert await rule.record(agent_id="a", conflict_id="c1", kept="other", outcome="settled", judgement=none_counted)
+        gc = _cascade_gc(deliberation_metrics_enabled=True)
+        shadow = await build_deliberation_shadow(gc, data_dir=tmp_path, event_log=log, retraction_rule="shadow")
+        store, runtime, tn, ids = _env(tmp_path, gc=gc, shadow=shadow)
+        thread, replies = await _run(store, runtime, ids)
+        assert sorted(r["text"] for r in replies) == sorted(_CASCADE)  # premise: four replies
+        assert [row.thread_id for row in await shadow.read()] == [thread.id]
+        db = await shadow_module._open(default_factory, str(tmp_path / DELIBERATION_SHADOW_DB))
+        try:
+            cursor = await db.execute(
+                "SELECT thread_id, state, retracted, retracted_without_source FROM retraction_shadow_event"
+            )
+            assert [tuple(row) for row in await cursor.fetchall()] == [(thread.id, "measured", 1, 1)]
+        finally:
+            await shadow_module._release(db)
+        assert tn.get_recent_events() == []  # AD-958 is off here, so a trust event would be the reading's
+    finally:
+        await log.stop()
+
+
+async def test_an_append_and_a_retraction_reading_started_together_both_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # S3b-T15
+    factory = _PairFactory()
+    store = await _store(tmp_path, factory=factory)
+    factory.armed = True
+    monkeypatch.setattr(shadow_module, "BUSY_TIMEOUT_MS", 0)  # a second writer on the file fails at once
+    measure = measure_deliberation([_r("a", _CONV)], [1], facilitator=ChatFacilitator(), convergence_window=12)
+    first = asyncio.create_task(store.append(DeliberationShadowRow(_NOW, "t-1", measure)))
+    second = asyncio.create_task(store.record_retractions(thread_id="t-2"))
+    assert await asyncio.wait_for(asyncio.gather(first, second), 10) == [True, True]  # the wait_for is a hang guard
+    assert factory.opened == 2  # premise: each write opened its own connection

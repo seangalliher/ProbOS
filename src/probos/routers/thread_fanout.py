@@ -1863,4 +1863,7 @@ async def group_chat_fanout(
             getattr(runtime, "config", None), thread_id=thread_id, replies=semantic_replies,
             round_ends=round_ends, convergence_window=_CONVERGENCE_WINDOW,
         )
+        # AD-1428 S3b (#2076): the reading of AD-1427's settlement log, at the same fan-out. It only reads that log,
+        # writes only to the shadow store, raises no Exception and has its own deadline.
+        await _shadow.record_retractions(thread_id=thread_id)
     return all_replies
