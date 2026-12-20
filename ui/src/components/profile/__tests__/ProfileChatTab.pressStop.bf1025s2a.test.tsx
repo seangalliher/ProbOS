@@ -4,6 +4,9 @@
  *  Real ProfileChatTab, conversation controller and speech arbiter. Doubles only at the edges: the network, the
  *  speech-to-text hub (one job per armed capture, delivered to the listeners of its own scope, as transformersStt.ts
  *  dispatches them), speech output (a bus on which `stopSpeaking` ends what plays) and the meeting voice.
+ *
+ *  BF-1025 slice 2b-1: the W cases (the pause setting and the "Still listening..." cue) use the same harness; the
+ *  voice-activity mock keeps its subscribers, so a case can tell the open mic's tap handler a pause began or ended.
  */
 import {
   act,
@@ -11,6 +14,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
   type RenderResult,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,6 +26,14 @@ type GroupReply = { agent_id: string; callsign: string; text: string };
 type MeetingHooks = {
   shouldContinue: () => boolean;
   onUtteranceStart: (reply: GroupReply) => void;
+};
+type PcmHandler = {
+  onFrame?: (...args: unknown[]) => void;
+  onSpeechStart?: (now: number) => void;
+  onSpeechEnd?: (now: number) => void;
+  onPauseChange?: (pausing: boolean, now: number) => void;
+  onLoopStopped?: () => void;
+  speechEndHangoverMs?: number;
 };
 
 /** The speech-to-text hub. `undefined` is the legacy capture's scope (the open mic); a symbol is a press capture's.
@@ -131,6 +143,18 @@ const speech = vi.hoisted(() => {
 
 const meeting = vi.hoisted(() => ({ speaking: null as string | null }));
 
+/** The voice-activity tap: it keeps its subscribers, so a case can reach the open mic's handler. */
+const pcm = vi.hoisted(() => {
+  const handlers = new Set<PcmHandler>();
+  return {
+    handlers,
+    subscribe(handler: PcmHandler): () => void {
+      handlers.add(handler);
+      return () => { handlers.delete(handler); };
+    },
+  };
+});
+
 const mocks = vi.hoisted(() => ({
   speakResponse: vi.fn(),
   onSpeechEvent: vi.fn<(listener: SpeechListener) => () => void>(),
@@ -169,13 +193,14 @@ vi.mock('../../../audio/transformersStt', () => ({
 }));
 
 vi.mock('../../../audio/voiceActivity', () => ({
-  subscribePcm: () => () => {},
+  subscribePcm: (handler: PcmHandler) => pcm.subscribe(handler),
 }));
 
 vi.mock('../../../audio/useMeetingVoice', () => ({
-  useMeetingVoice: () => ({
+  // Like the real hook, no crew member speaks outside an active meeting (useMeetingVoice.ts:121-124 settles such a batch at once).
+  useMeetingVoice: (opts: { meetingActive: boolean }) => ({
     speakReplies: mocks.speakMeetingReplies,
-    speakingAgentId: meeting.speaking,
+    speakingAgentId: opts.meetingActive ? meeting.speaking : null,
   }),
 }));
 
@@ -449,6 +474,26 @@ const scopedArmed = (): boolean => [...stt.captures.keys()].some((scope) => type
 const legacyJobs = (): number => stt.captures.get(undefined)?.length ?? 0;
 const muted = (): boolean => screen.queryByTestId('mic-indicator-ring-muted') !== null;
 const cue = (): HTMLElement | null => screen.queryByTestId('bf1025-open-mic-released');
+const STILL_TEXT = 'Still listening...';
+const SAVE_FAILED_TEXT = 'Could not save the pause: this browser refused to store it.';
+const PAUSE_KEY = 'hxi_conversation_pause_ms';
+const stillCue = (): HTMLElement | null => screen.queryByTestId('bf1025-still-listening');
+
+/** The open mic's tap handler: the subscriber that hears speech start (the view's level meter hears frames only). */
+function openMicTap(): PcmHandler {
+  const taps = [...pcm.handlers].filter((handler) => handler.onSpeechStart !== undefined);
+  expect(taps).toHaveLength(1);
+  return taps[0];
+}
+
+/** The open mic's tap tells the arm a pause began (true) or ended (false). */
+function pauseChanges(pausing: boolean): void {
+  act(() => { openMicTap().onPauseChange?.(pausing, Date.now()); });
+}
+
+function toggleMicMenu(): void {
+  fireEvent.contextMenu(micButton());
+}
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
@@ -461,6 +506,7 @@ beforeEach(() => {
   _resetTransformersSttStatus();
   speech.reset();
   meeting.speaking = null;
+  pcm.handlers.clear();
   groupReplies = [];
   snapshotBefore = useSettingsStore.getState().snapshot;
   resetMicArbiter();
@@ -924,5 +970,194 @@ describe('BF-1025 S2a a mic press while speech plays', () => {
     } finally {
       info.mockRestore();
     }
+  });
+});
+
+describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
+  // W1: conversation mode in ordinary chat; the menu opened with nothing stored, then with stored values.
+  it('W1 the menu offers the pause choices in conversation mode and checks the stored one', async () => {
+    await mountDm(true, false);
+    expect(getConversationState()).toBe('listening');
+    toggleMicMenu();
+    const group = screen.getByRole('group', { name: 'Pause before sending' });
+    const items = within(group).getAllByRole('menuitemradio');
+    expect(items.map((item) => item.textContent)).toEqual(['1 s', '1.5 s', '2 s', '2.5 s', '3 s']);
+    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false', 'false', 'false']);
+    toggleMicMenu();
+    for (const [stored, checked] of [['abc', '1500'], ['2500', '2500'], [' 2000', '1500']] as const) {
+      localStorage.setItem(PAUSE_KEY, stored);
+      toggleMicMenu();
+      expect(screen.getByTestId(`profile-chat-pause-${checked}`).getAttribute('aria-checked'), stored).toBe('true');
+      toggleMicMenu();
+    }
+  });
+
+  // W2: an armed open mic; 3 s picked in the menu.
+  it.each([['ordinary chat', false], ['call', true]] as Array<[string, boolean]>)(
+    'W2 picking 3 s stores it and the armed open mic asks the tap for 3000 without re-arming [%s]',
+    async (_kind, call) => {
+      await mountDm(true, call);
+      expect(getConversationState()).toBe('listening');
+      expect(legacyArms()).toBe(1);
+      expect(openMicTap().speechEndHangoverMs).toBe(1500);
+
+      toggleMicMenu();
+      fireEvent.click(screen.getByTestId('profile-chat-pause-3000'));
+      expect(localStorage.getItem(PAUSE_KEY)).toBe('3000');
+      expect(screen.queryByTestId('profile-chat-mic-mode-menu')).toBeNull();
+      expect(openMicTap().speechEndHangoverMs).toBe(3000);
+      expect(legacyArms()).toBe(1);
+      expect(getConversationState()).toBe('listening');
+    },
+  );
+
+  // W3: a 300 ms pause between words, then a pause that runs past 700 ms; speech resumes after each.
+  it.each([['ordinary chat', false], ['call', true]] as Array<[string, boolean]>)(
+    'W3 a pause shows Still listening... once it has run 700 ms, and resumed speech clears it [%s]',
+    async (_kind, call) => {
+      await mountDm(true, call);
+      expect(getConversationState()).toBe('listening');
+      pauseChanges(true);
+      await advance(300);
+      pauseChanges(false);
+      await advance(1000);
+      expect(stillCue()).toBeNull();
+
+      pauseChanges(true);
+      await advance(699);
+      expect(stillCue()).toBeNull();
+      await advance(1);
+      expect(stillCue()?.textContent).toBe(STILL_TEXT);
+      pauseChanges(false);
+      expect(stillCue()).toBeNull();
+    },
+  );
+
+  // W4: a shown cue, then the tap's end of speech; a shown cue, then a stop of the voice-activity loop.
+  it('W4 the end of speech and a loop stop clear the cue', async () => {
+    await mountDm(true, false);
+    for (const end of ['speech end', 'loop stop'] as const) {
+      pauseChanges(true);
+      await advance(700);
+      expect(stillCue(), end).not.toBeNull();
+      act(() => {
+        if (end === 'speech end') openMicTap().onSpeechEnd?.(Date.now());
+        else openMicTap().onLoopStopped?.();
+      });
+      expect(stillCue(), end).toBeNull();
+    }
+  });
+
+  // W5: a shown cue in ordinary chat while the agent's speech plays, then after it stops.
+  it('W5 the cue is not shown while the agent speaks', async () => {
+    await mountDm(true, false);
+    pauseChanges(true);
+    await advance(700);
+    expect(stillCue()).not.toBeNull();
+    agentSpeaks(AGENT_ID);
+    expect(stillCue()).toBeNull();
+    act(() => { speech.stop(); });
+    expect(stillCue()).not.toBeNull();
+  });
+
+  // W6: a shown cue when press-to-talk is picked in the mic-mode menu.
+  it.each([['ordinary chat', false], ['call', true]] as Array<[string, boolean]>)(
+    'W6 picking press-to-talk clears the cue, and the menu then offers no pauses [%s]',
+    async (_kind, call) => {
+      await mountDm(true, call);
+      pauseChanges(true);
+      await advance(700);
+      expect(stillCue()).not.toBeNull();
+
+      toggleMicMenu();
+      fireEvent.click(screen.getByTestId('profile-chat-mic-mode-ptt'));
+      await act(async () => { await flush(); });
+      expect(getConversationState()).toBe('inactive');
+      expect(stillCue()).toBeNull();
+
+      toggleMicMenu();
+      expect(screen.getByTestId('profile-chat-mic-mode-menu')).not.toBeNull();
+      expect(screen.queryByRole('group', { name: 'Pause before sending' })).toBeNull();
+    },
+  );
+
+  // W7: release time 1000 ms; one turn, then a shown cue when the controller releases the open mic.
+  it.each([['ordinary chat', false], ['call', true]] as Array<[string, boolean]>)(
+    'W7 the controller releasing the open mic clears the cue [%s]',
+    async (_kind, call) => {
+      useSettingsStore.setState({
+        snapshot: { config: { cognitive: { conversation_silence_timeout_ms: 1000 } } } as unknown as ConfigSnapshot,
+      });
+      await mountDm(true, call);
+      expect(getConversationState()).toBe('listening');
+      await captainSays('One turn.');
+      expect(getConversationState()).not.toBe('inactive');
+      pauseChanges(true);
+      await advance(700);
+      expect(stillCue()).not.toBeNull();
+
+      await advanceUntilInactive();
+      expect(getConversationState()).toBe('inactive');
+      expect(cue()?.textContent).toBe(CUE_TEXT);
+      expect(stillCue()).toBeNull();
+    },
+  );
+
+  // W8: an armed open mic in ordinary chat; the browser refuses to store the pause; 3 s picked; the menu closed and opened again.
+  it('W8 a pick the browser refuses to store keeps the menu open, the stored pick checked, and says so', async () => {
+    await mountDm(true, false);
+    expect(getConversationState()).toBe('listening');
+    expect(openMicTap().speechEndHangoverMs).toBe(1500);
+    const storeItem = Storage.prototype.setItem;
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key: string, value: string) => {
+      if (key === PAUSE_KEY) throw new Error('quota');
+      storeItem.call(localStorage, key, value);
+    });
+    try {
+      toggleMicMenu();
+      fireEvent.click(screen.getByTestId('profile-chat-pause-3000'));
+      const menu = screen.getByTestId('profile-chat-mic-mode-menu');
+      expect(within(menu).getByRole('alert').textContent).toBe(SAVE_FAILED_TEXT);
+      expect(screen.getByTestId('profile-chat-pause-1500').getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByTestId('profile-chat-pause-3000').getAttribute('aria-checked')).toBe('false');
+      expect(localStorage.getItem(PAUSE_KEY)).toBeNull();
+      expect(openMicTap().speechEndHangoverMs).toBe(1500);
+      expect(legacyArms()).toBe(1);
+    } finally {
+      refuse.mockRestore();
+    }
+    toggleMicMenu();
+    expect(screen.queryByTestId('profile-chat-mic-mode-menu')).toBeNull();
+    toggleMicMenu();
+    expect(screen.getByTestId('profile-chat-mic-mode-menu')).not.toBeNull();
+    expect(screen.queryByTestId('profile-chat-pause-save-failed')).toBeNull();
+  });
+
+  // W9: a live group call of the lead and a peer in conversation mode; a typed message whose reply batch the meeting voice speaks as the peer, then the batch ends.
+  it('W9 in a group call the cue is not shown while a crew member speaks', async () => {
+    groupReplies = [{ agent_id: PEER_ID, callsign: 'Peer', text: 'Peer reply.' }];
+    mocks.speakMeetingReplies.mockImplementation((replies: GroupReply[], hooks: MeetingHooks) => {
+      meeting.speaking = PEER_ID;
+      hooks.onUtteranceStart(replies[0]);
+    });
+    seed(mkThread(GROUP, ['captain', AGENT_ID, PEER_ID], true), { tts: false, callAudio: true, conversation: true });
+    await renderProfileChat({ agentId: AGENT_ID, threadId: GROUP });
+    await act(async () => { await flush(); });
+    expect(screen.queryByTestId('meeting-view-stub')).not.toBeNull();
+    expect(getConversationState()).toBe('listening');
+
+    sendTyped('Crew report');
+    await act(async () => { await flush(); });
+    expect(mocks.speakMeetingReplies).toHaveBeenCalledTimes(1);
+    expect((mocks.speakMeetingReplies.mock.calls[0][0] as GroupReply[]).map((reply) => reply.agent_id)).toEqual([PEER_ID]);
+    expect(meeting.speaking).toBe(PEER_ID);
+    pauseChanges(true);
+    await advance(700);
+    expect(stillCue()).toBeNull();
+
+    meeting.speaking = null;
+    pauseChanges(true);
+    await advance(700);
+    expect(stillCue()?.textContent).toBe(STILL_TEXT);
   });
 });

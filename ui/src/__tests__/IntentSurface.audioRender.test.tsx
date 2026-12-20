@@ -9,6 +9,14 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import * as voiceActivity from '../audio/voiceActivity';
 import * as wakeWord from '../audio/wakeWord';
 import { soundEngine } from '../audio/soundEngine';
+import {
+  armConversationMode,
+  disarmConversationMode,
+  getConversationState,
+  _resetConversationControllerForTests,
+  type OpenMicCapture,
+} from '../audio/conversationController';
+import { _resetForTests as _resetArbiter } from '../audio/speechRecognitionArbiter';
 
 function uploadResponse(mime: string, sha: string) {
   return {
@@ -110,11 +118,14 @@ describe('issue1367 ownership IntentSurface real STT', () => {
     return { stt, taps, jobs, worker, armSpy, subscribeSpy, submissions, start, frame, end, utterance, reply, finish, dispose };
   }
 
-  it.each(['success', 'empty', 'error'] as const)('arm-before-subscribe routes a genuine legacy job: %s', async (outcome) => {
+  it.each(['success', 'empty', 'error'] as const)('U1 arm-before-subscribe routes a job of the main chat scope: %s', async (outcome) => {
     const capture = await setupCapture();
     try {
       render(<IntentSurface />);
-      expect(capture.armSpy).toHaveBeenCalledWith();
+      // U1 (BF-1090): the main chat arms and subscribes in one capture scope of its own, not the legacy domain.
+      const scope = capture.armSpy.mock.calls[0]?.[0];
+      expect(typeof scope).toBe('symbol');
+      expect(capture.subscribeSpy.mock.calls[0]?.[1]).toBe(scope);
       expect(capture.armSpy.mock.invocationCallOrder[0]).toBeLessThan(capture.subscribeSpy.mock.invocationCallOrder[0]);
       expect(capture.stt._isArmed()).toBe(true);
       let posted: PostedJob[] = [];
@@ -149,7 +160,7 @@ describe('issue1367 ownership IntentSurface real STT', () => {
     } finally { capture.dispose(); }
   });
 
-  it.each(['disable', 'unmount'] as const)('%s preserves scoped PCM and fences late legacy replies from the restarted UI', async (shutdown) => {
+  it.each(['disable', 'unmount'] as const)('U2 %s preserves scoped PCM and fences late replies of the cancelled main chat capture from the restarted UI', async (shutdown) => {
     const capture = await setupCapture();
     const releases: Array<() => void> = [];
     try {
@@ -189,12 +200,12 @@ describe('issue1367 ownership IntentSurface real STT', () => {
       let fresh: PostedJob[] = [];
       act(() => { fresh = capture.utterance([0.875]); });
       expect(fresh).toHaveLength(2);
-      const legacy = fresh.find((job) => job.captureId !== survivor.captureId)!;
+      const mainChat = fresh.find((job) => job.captureId !== survivor.captureId)!;
       const sibling = fresh.find((job) => job.captureId === survivor.captureId)!;
-      expect(legacy).toBeDefined();
+      expect(mainChat).toBeDefined();
       expect(sibling).toBeDefined();
-      expect(Array.from(legacy.samples)).toEqual([0.875]);
-      act(() => { capture.finish(legacy, 'fresh surface report'); capture.finish(sibling, 'fresh scoped report'); });
+      expect(Array.from(mainChat.samples)).toEqual([0.875]);
+      act(() => { capture.finish(mainChat, 'fresh surface report'); capture.finish(sibling, 'fresh scoped report'); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(capture.submissions()).toHaveLength(1);
       expect(JSON.parse(String(capture.submissions()[0][1]?.body)).message).toBe('fresh surface report');
@@ -217,6 +228,107 @@ describe('issue1367 ownership IntentSurface real STT', () => {
       await act(async () => { await capture.stt._primeTransformersModel(); });
       expect(capture.worker.postMessage.mock.calls[0][0]).toEqual({ type: 'init', model: 'Xenova/whisper-medium.en' });
     } finally { capture.dispose(); }
+  });
+
+  /** BF-1090: arms the conversation controller as a profile's open mic does, with a call-path submit. */
+  function armOpenMic() {
+    const submitTranscript = vi.fn(async (_text: string, _history: Array<{ role: string; content: string }>) => undefined);
+    const handles: OpenMicCapture[] = [];
+    armConversationMode({ agentId: 'ezri', submitTranscript, onCapture: (handle) => { handles.push(handle); } });
+    expect(handles).toHaveLength(1);
+    return { submitTranscript, openMic: handles[0] };
+  }
+
+  it.each(['wake-word mode first', 'open mic first'] as const)('S1 turning wake-word mode off leaves the open mic hearing (%s)', async (order) => {
+    // S1: with the main chat's wake-word capture and a profile's open mic both armed, turning wake-word mode off
+    // leaves the open mic's capture hearing, and its utterance is submitted.
+    const capture = await setupCapture();
+    try {
+      const surfaceFirst = order === 'wake-word mode first';
+      if (surfaceFirst) render(<IntentSurface />);
+      const { submitTranscript, openMic } = armOpenMic();
+      if (!surfaceFirst) render(<IntentSurface />);
+      expect(getConversationState()).toBe('listening');
+      expect(openMic.live()).toBe(true);
+      expect(capture.stt._isArmed()).toBe(true);
+      act(() => { useStore.setState({ wakeWordEnabled: false }); });
+      expect(openMic.live()).toBe(true);
+      let posted: PostedJob[] = [];
+      act(() => { posted = capture.utterance([0.5, 0.25]); });
+      expect(posted).toHaveLength(1);
+      act(() => { capture.finish(posted[0], 'open mic still hears'); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(submitTranscript).toHaveBeenCalledTimes(1);
+      expect(submitTranscript).toHaveBeenCalledWith('open mic still hears', []);
+      expect(capture.submissions()).toEqual([]);
+    } finally {
+      _resetConversationControllerForTests();
+      _resetArbiter();
+      capture.dispose();
+    }
+  });
+
+  it.each(['wake-word mode first', 'open mic first'] as const)('S2 the open mic ending leaves the main chat hearing (%s)', async (order) => {
+    // S2: with both armed, the open mic's release leaves the main chat's wake-word capture hearing, and its
+    // utterance is submitted to the main chat.
+    const capture = await setupCapture();
+    try {
+      const surfaceFirst = order === 'wake-word mode first';
+      if (surfaceFirst) render(<IntentSurface />);
+      const { submitTranscript, openMic } = armOpenMic();
+      if (!surfaceFirst) render(<IntentSurface />);
+      expect(getConversationState()).toBe('listening');
+      expect(openMic.live()).toBe(true);
+      act(() => { disarmConversationMode(); });
+      expect(getConversationState()).toBe('inactive');
+      expect(openMic.live()).toBe(false);
+      let posted: PostedJob[] = [];
+      act(() => { posted = capture.utterance([0.5, 0.25]); });
+      expect(posted).toHaveLength(1);
+      act(() => { capture.finish(posted[0], 'main chat still hears'); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(capture.submissions()).toHaveLength(1);
+      expect(JSON.parse(String(capture.submissions()[0][1]?.body)).message).toBe('main chat still hears');
+      expect(submitTranscript).not.toHaveBeenCalled();
+    } finally {
+      _resetConversationControllerForTests();
+      _resetArbiter();
+      capture.dispose();
+    }
+  });
+
+  it('S3 with both armed, each owner hears its own capture and the preview follows the main chat only', async () => {
+    // S3: with both armed, one utterance gives one job per owner; each transcript reaches one owner, and the main
+    // chat's preview shows exactly while the main chat's own job is pending.
+    const capture = await setupCapture();
+    try {
+      render(<IntentSurface />);
+      const { submitTranscript, openMic } = armOpenMic();
+      expect(getConversationState()).toBe('listening');
+      expect(openMic.live()).toBe(true);
+      expect(screen.queryByTestId('stt-transcript-preview')).toBeNull();
+      let posted: PostedJob[] = [];
+      act(() => { posted = capture.utterance([0.5, 0.25]); });
+      expect(posted).toHaveLength(2);
+      expect(posted[0].captureId).not.toBe(posted[1].captureId);
+      expect(screen.queryByTestId('stt-transcript-preview')).not.toBeNull();
+      act(() => { capture.finish(posted[0], 'alpha'); });
+      const mainChatHeardFirst = screen.queryByDisplayValue('alpha') !== null;
+      expect(screen.queryByTestId('stt-transcript-preview') === null).toBe(mainChatHeardFirst);
+      act(() => { capture.finish(posted[1], 'bravo'); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(screen.queryByTestId('stt-transcript-preview')).toBeNull();
+      expect(submitTranscript).toHaveBeenCalledTimes(1);
+      expect(capture.submissions()).toHaveLength(1);
+      expect(new Set([
+        submitTranscript.mock.calls[0][0],
+        JSON.parse(String(capture.submissions()[0][1]?.body)).message,
+      ])).toEqual(new Set(['alpha', 'bravo']));
+    } finally {
+      _resetConversationControllerForTests();
+      _resetArbiter();
+      capture.dispose();
+    }
   });
 });
 
