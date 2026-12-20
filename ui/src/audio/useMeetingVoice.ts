@@ -54,6 +54,11 @@ export interface UseMeetingVoiceResult {
   /** The agent currently speaking (``null`` between utterances / when idle).
    *  AD-923 presence-indicator seam. */
   speakingAgentId: string | null;
+  /** BF-1025 S2b-4 (#1959): the Captain spoke over the room. Ends the current batch at once, as a newer batch does:
+   *  ``speakingAgentId`` clears, ``onBatchSettled`` runs, and the sequencer speaks no later reply of it and reveals none
+   *  through ``onUtteranceEnd``. The utterance now playing is the caller's to stop (``stopSpeaking``). Without a batch
+   *  it does nothing. Reference-stable. */
+  stopReplies: () => void;
 }
 
 export function useMeetingVoice(opts: UseMeetingVoiceOptions): UseMeetingVoiceResult {
@@ -178,5 +183,9 @@ export function useMeetingVoice(opts: UseMeetingVoiceOptions): UseMeetingVoiceRe
     }
   }, []);
 
-  return { speakReplies, speakingAgentId };
+  const stopReplies = useCallback((): void => {
+    batchSettledRef.current?.(); // BF-1025 S2b-4: as a newer batch does; settle clears speakingAgentId
+  }, []);
+
+  return { speakReplies, speakingAgentId, stopReplies };
 }

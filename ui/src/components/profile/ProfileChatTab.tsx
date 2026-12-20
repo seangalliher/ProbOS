@@ -1362,7 +1362,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const meetingParticipantIds = (workspaceThread?.participants ?? []).filter(
     (id) => id !== 'captain' && agentsMap.get(id)?.isCrew,
   );
-  const { speakReplies: speakMeetingReplies, speakingAgentId } = useMeetingVoice({
+  const { speakReplies: speakMeetingReplies, speakingAgentId, stopReplies: stopMeetingReplies } = useMeetingVoice({
     meetingActive,
     participantAgentIds: meetingParticipantIds,
     owner: speechOwner,
@@ -1377,15 +1377,16 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   useEffect(() => {
     sendingRef.current = sending;
   }, [sending]);
-  // BF-1025 S2b-2 (#1959): the open mic hears whether this agent's reply plays in a call with one crew member (a group
-  // call's speech is 2b-4's; a 1:1 chat arm ignores it). The call arm reads the ref when it starts, so an arm made
+  // BF-1025 S2b-2/S2b-4 (#1959): the open mic hears what plays in the call: ``true`` while this agent's reply plays in a
+  // call with one crew member (BF-300's gate), ``'group'`` while the meeting voice speaks a crew reply in a group call
+  // (its ``speakingAgentId``). A 1:1 chat arm ignores it. The call arm reads the ref when it starts, so an arm made
   // mid-reply listens too.
-  const oneToOneCallSpeech = ttsActive && meetingParticipantIds.length < 2;
-  const agentSpeakingRef = useRef(false);
+  const callSpeech: boolean | 'group' = meetingParticipantIds.length < 2 ? ttsActive : speakingAgentId != null && 'group';
+  const agentSpeakingRef = useRef<boolean | 'group'>(false);
   useEffect(() => {
-    agentSpeakingRef.current = oneToOneCallSpeech;
-    openMicRef.current?.agentSpeaking(oneToOneCallSpeech);
-  }, [oneToOneCallSpeech]);
+    agentSpeakingRef.current = callSpeech;
+    openMicRef.current?.agentSpeaking(callSpeech);
+  }, [callSpeech]);
   // AD-1058: Teams-style call control. The CallMenu (top of a 1:1 crew chat)
   // starts a call straight from a fresh chat — no message needed.
   // ``handleStartCall`` ensures the canonical 1:1 thread (get-or-create: the SAME
@@ -1751,12 +1752,18 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     ttsActiveRef.current = false;
     setTtsActive(false);
   }, []);
-  // BF-1025 S2b-2 (#1959): the open mic's detector heard the Captain over this agent's reply in a 1:1 call. The open
-  // mic is already listening and his utterance is in progress, so no press follows and nothing waits for an 'end'.
+  // BF-1025 S2b-2 (#1959): the open mic's detector heard the Captain over this agent's reply in a 1:1 call, or (S2b-4)
+  // over a crew reply in a group call. The open mic is already listening and his utterance is in progress, so no press
+  // follows and nothing waits for an 'end'.
   const stopSpeechForBargeIn = useCallback((): void => {
+    // BF-1025 S2b-4: a crew batch is speaking (only a group send starts one): the whole room stops.
+    if (speakingAgentIdRef.current != null) {
+      stopMeetingReplies(); // BF-1025 S2b-4: no later reply is spoken, the replies show as text, the speaker clears
+      endGroupSpeech(transcriptOwnerRef.current.threadId); // BF-1025 S2b-4: an earlier send's answer is not spoken; the speaking beat clears
+    }
     stopSpeaking(); // BF-1025 S2b-2: the reply stops at once; no press follows
     openSpeechGate(); // BF-1025 S2b-2: a stop between two sentences sends no 'end' (R25)
-  }, [openSpeechGate]);
+  }, [openSpeechGate, endGroupSpeech, stopMeetingReplies]);
   // BF-1025 S2a: a press while speech plays stops it, then presses again once it has ended.
   const stopSpeechThenPress = useCallback((): void => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1789,8 +1796,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       timer = setTimeout(press, 0); // in its own task, after the event that ended the speech
     });
     endGroupSpeech(activeThreadId);
+    if (speakingAgentIdRef.current != null) stopMeetingReplies(); // BF-1025 S2b-4: the batch ends now, also where no 'end' comes (R32)
     stopSpeaking();
-  }, [activeThreadId, endGroupSpeech, openSpeechGate]);
+  }, [activeThreadId, endGroupSpeech, openSpeechGate, stopMeetingReplies]);
 
   // BF-764 / AD-1291: a refresh that admits two or more arrivals used to speak
   // them in one synchronous pass, and `speakResponse` CANCELLED in-flight audio
