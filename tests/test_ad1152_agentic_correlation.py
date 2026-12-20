@@ -396,6 +396,9 @@ async def _off_observation(
     # started in ProbOSRuntime.start, which this observation never calls.
     assert config["qualification"].pop("drift_check_settle_seconds") == 900.0
     assert config["qualification"].pop("drift_check_auto_run") is False
+    # AD-1374 S1 (#1929) adds the session notice flag after this capture. Off, no qualification session starts;
+    # this observation runs no qualification test.
+    assert config["qualification"].pop("session_notice_enabled") is False
     # #2116 G1 (BF-1051) adds the dream engine's event flag after this capture. Off, startup hands the dream engine no
     # emitter; this observation builds no dream engine.
     assert config["dreaming"].pop("dream_events_enabled") is False

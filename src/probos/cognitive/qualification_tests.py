@@ -46,12 +46,19 @@ async def _probe_intent_result(agent: Any, message: str) -> Any:
 
     BF-989 round 1 (#1838): split out of ``_send_probe`` so guided reminiscence reads the whole ``IntentResult``
     (success, error, the stop metadata) on the same path and marker. Exceptions propagate.
+    AD-1374 S1 (#1929): in a qualification session the harness's notice travels with the probe in ``NOTICE_PARAM``;
+    outside one the params are the base's.
     """
+    from probos.cognitive.qualification_notice import NOTICE_PARAM, probe_notice
     from probos.types import IntentMessage
 
+    params: dict[str, Any] = {"text": message, "_qualification_test": True}  # BF-109: was "message", but perceive() reads "text"
+    notice = probe_notice()
+    if notice is not None:
+        params[NOTICE_PARAM] = notice
     intent = IntentMessage(
         intent="direct_message",
-        params={"text": message, "_qualification_test": True},  # BF-109: was "message", but perceive() reads "text"
+        params=params,
         target_agent_id=agent.id,
     )
     return await agent.handle_intent(intent)

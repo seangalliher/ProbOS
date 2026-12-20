@@ -334,7 +334,8 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "Started in ProbOSRuntime.start (AD-566a); a start failure leaves the runtime without "
             "the harness and the drift scheduler. Stopped by shutdown() (step 'qualification store "
             "stop'), after the drift scheduler. BF-1019's drift_check_run is created at start when "
-            "missing, so a file from before it gains the table on the next boot."
+            "missing, so a file from before it gains the table on the next boot. AD-1374 S1's "
+            "notice_state column is added at start when missing; rows already there read ''."
         ),
     ),
     StoreDeclaration(

@@ -11354,7 +11354,17 @@ class CognitiveAgent(BaseAgent):
                 if head_to_head_ctx:
                     _emit("head_to_head", [head_to_head_ctx, ""])
 
-            _emit("captain_message", [self._format_direct_message_trigger(params)])
+            # AD-1374 S1 (#1929): a qualification probe's notice (qualification_notice.render_notice) leads the
+            # message in the same bid, so an attention budget keeps or drops both together. Shown only for an
+            # intent marked _qualification_test; without a notice the bid is the base's.
+            from probos.cognitive.qualification_notice import NOTICE_PARAM
+
+            _trigger = self._format_direct_message_trigger(params)
+            _notice = params.get(NOTICE_PARAM) if params.get("_qualification_test") is True else None
+            if isinstance(_notice, str) and _notice.strip():
+                _emit("captain_message", [_notice, "", _trigger])
+            else:
+                _emit("captain_message", [_trigger])
 
             # AD-1031: camera/visual scene as a salience-gated bid. When the
             # camera-scene-bid is ON (default-OFF), the router did NOT prepend

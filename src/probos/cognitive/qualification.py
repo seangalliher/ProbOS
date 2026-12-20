@@ -13,19 +13,32 @@ Design decisions
 - **SQLite for results** via ``ConnectionFactory`` (cloud-ready).
 - **Direct ``handle_intent()``** invocation — bypasses trust/Hebbian/routing.
 - **Episode suppression** via ``_qualification_test`` intent param (D4).
+- **Session notice** (AD-1374): ``probos.cognitive.qualification_notice``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
 import time
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
+
+from probos.cognitive.qualification_notice import (
+    NOTICE_NOT_RECORDED,
+    SessionState,
+    current_session,
+    notice_state_for,
+    session_scope,
+    stored_notice_state,
+    tally_scope,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +103,10 @@ class TestResult:
     # Deliberately NOT set on timeout: a test that times out may be a hung
     # agent, and calling that inconclusive would hide a real fault.
     inconclusive: bool = False
+    # AD-1374 S1 (#1929): whether this run's probes carried the session notice, one of
+    # qualification_notice.NOTICE_STATES; "" when no session ran, apart from an aggregate of stored
+    # results (qualification_notice's docstring).
+    notice_state: str = ""
 
 
 @dataclass(frozen=True)
@@ -132,7 +149,8 @@ CREATE TABLE IF NOT EXISTS qualification_results (
     is_baseline INTEGER NOT NULL DEFAULT 0,
     details_json TEXT NOT NULL DEFAULT '{}',
     error TEXT,
-    inconclusive INTEGER NOT NULL DEFAULT 0
+    inconclusive INTEGER NOT NULL DEFAULT 0,
+    notice_state TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_qual_agent_test
@@ -165,6 +183,16 @@ class QualificationStore:
         self._data_dir = Path(data_dir) if data_dir else None
         self._connection_factory = connection_factory
         self._db: Any = None
+        # AD-1374 S1: whether qualification_results has notice_state (set by start()).
+        self._notice_column = False
+
+    @property
+    def records_notice_state(self) -> bool:
+        """AD-1374 S1 (#1929): whether a saved result keeps its notice state (the column was found at start).
+
+        The harness starts no qualification session while this is False.
+        """
+        return self._notice_column
 
     async def start(self) -> None:
         """Initialize DB connection and schema."""
@@ -187,6 +215,27 @@ class QualificationStore:
             )
         except Exception:
             pass  # already present
+        # AD-1374 S1 (#1929): the same for notice_state. A row already there reads "" (measured with
+        # no session notice). The column is then looked for with a plain SELECT, not a SQLite PRAGMA: if
+        # that fails, results are saved without it, no session starts, and this start logs one warning.
+        try:
+            await self._db.execute(
+                "ALTER TABLE qualification_results "
+                "ADD COLUMN notice_state TEXT NOT NULL DEFAULT ''"
+            )
+        except Exception:
+            pass  # already present, or refused: the lookup below decides
+        try:
+            cursor = await self._db.execute("SELECT notice_state FROM qualification_results LIMIT 0")
+            await cursor.fetchall()
+            self._notice_column = True
+        except Exception as exc:
+            self._notice_column = False
+            logger.warning(
+                "AD-1374: could not confirm the notice_state column of qualification_results (%s); results are "
+                "saved without it and no qualification session starts",
+                type(exc).__name__,
+            )
         await self._db.commit()
 
     async def stop(self) -> None:
@@ -203,13 +252,22 @@ class QualificationStore:
         if self._db is None:
             return
         row = _result_to_row(result)
-        await self._db.execute(
-            "INSERT INTO qualification_results "
-            "(id, agent_id, test_name, tier, score, passed, timestamp, "
-            "duration_ms, is_baseline, details_json, error, inconclusive) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            row,
-        )
+        if self._notice_column:
+            await self._db.execute(
+                "INSERT INTO qualification_results "
+                "(id, agent_id, test_name, tier, score, passed, timestamp, "
+                "duration_ms, is_baseline, details_json, error, inconclusive, notice_state) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                row,
+            )
+        else:
+            await self._db.execute(
+                "INSERT INTO qualification_results "
+                "(id, agent_id, test_name, tier, score, passed, timestamp, "
+                "duration_ms, is_baseline, details_json, error, inconclusive) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                row[:12],
+            )
         await self._db.commit()
 
     async def get_baseline(
@@ -383,6 +441,7 @@ def _result_to_row(result: TestResult) -> tuple:
         json.dumps(result.details),
         result.error,
         1 if result.inconclusive else 0,
+        stored_notice_state(result.notice_state),
     )
 
 
@@ -401,6 +460,8 @@ def _row_to_result(row: Any) -> TestResult:
         error=row[10],
         # Tolerant of a row written before the column existed.
         inconclusive=bool(row[11]) if len(row) > 11 else False,
+        # AD-1374 S1: a row from before the column, or holding a value that is no notice state, reads "".
+        notice_state=stored_notice_state(row[12]) if len(row) > 12 else NOTICE_NOT_RECORDED,
     )
 
 
@@ -438,6 +499,25 @@ class QualificationHarness:
         """Read-only view of registered tests."""
         return dict(self._tests)
 
+    @contextlib.asynccontextmanager
+    async def _session(self, agent_id: str, test_names: list[str]) -> AsyncIterator[SessionState | None]:
+        """AD-1374 S1 (#1929): one qualification session over ``test_names`` while ``session_notice_enabled`` is true.
+
+        Starts none, yields None and changes nothing when the setting is not exactly True, the store does not keep
+        the notice state, or a session is already running in this task (a ``run_test`` inside ``run_all``).
+        Conditions: ``qualification_notice``'s docstring.
+        """
+        if (
+            self._config.session_notice_enabled is not True
+            or self._store.records_notice_state is not True
+            or current_session() is not None
+        ):
+            yield None
+            return
+        state = SessionState(agent_id=agent_id, test_names=tuple(test_names), started_at=time.time())
+        with session_scope(state):
+            yield state
+
     async def run_test(
         self, agent_id: str, test_name: str, runtime: Any
     ) -> TestResult:
@@ -445,15 +525,21 @@ class QualificationHarness:
         test = self._tests.get(test_name)
         if test is None:
             raise KeyError(f"Unknown test: {test_name}")
+        # AD-1374 S1: a session of this one test, unless run_all, run_tier or run_collective started one.
+        async with self._session(agent_id, [test_name]):
+            return await self._run_registered_test(agent_id, test_name, test, runtime)
 
-        t0 = time.time()
+    async def _timed_run(
+        self, test: QualificationTest, test_name: str, agent_id: str, runtime: Any, t0: float
+    ) -> TestResult:
+        """Run ``test`` with the timeout; a timeout or a raise becomes a failed result (AD-566a, BF-711)."""
         try:
-            result = await asyncio.wait_for(
+            return await asyncio.wait_for(
                 test.run(agent_id, runtime),
                 timeout=self._config.test_timeout_seconds,
             )
         except asyncio.TimeoutError:
-            result = TestResult(
+            return TestResult(
                 agent_id=agent_id,
                 test_name=test_name,
                 tier=test.tier,
@@ -464,7 +550,7 @@ class QualificationHarness:
                 error="Test timed out",
             )
         except Exception as exc:
-            result = TestResult(
+            return TestResult(
                 agent_id=agent_id,
                 test_name=test_name,
                 tier=test.tier,
@@ -476,6 +562,25 @@ class QualificationHarness:
                 # BF-711: the harness raised, so nothing was measured.
                 inconclusive=True,
             )
+
+    async def _run_registered_test(
+        self, agent_id: str, test_name: str, test: QualificationTest, runtime: Any
+    ) -> TestResult:
+        """The work of ``run_test`` (AD-566a): run with the timeout, auto-baseline, save, emit."""
+        t0 = time.time()
+        with tally_scope() as tally:
+            result = await self._timed_run(test, test_name, agent_id, runtime, t0)
+        # AD-1374 S1: this run's notice state (notice_state_for). A test's own value counts only for a test that
+        # declares notice_state_from_inputs; a result holding another value is copied with it.
+        if isinstance(result, TestResult):
+            declared = getattr(test, "notice_state_from_inputs", False) is True
+            notice_state = notice_state_for(
+                tally,
+                session_active=current_session() is not None,
+                supplied=result.notice_state if declared else NOTICE_NOT_RECORDED,
+            )
+            if result.notice_state != notice_state:
+                result = dataclasses.replace(result, notice_state=notice_state)
 
         # Auto-baseline on first run
         if self._config.baseline_auto_capture and result.error is None:
@@ -512,22 +617,25 @@ class QualificationHarness:
     async def run_tier(
         self, agent_id: str, tier: int, runtime: Any
     ) -> list[TestResult]:
-        """Run all registered tests for a specific tier."""
+        """Run all registered tests for a specific tier (AD-1374: one session)."""
         results = []
-        for test in self._tests.values():
-            if test.tier == tier:
-                r = await self.run_test(agent_id, test.name, runtime)
-                results.append(r)
+        names = [test.name for test in self._tests.values() if test.tier == tier]
+        async with self._session(agent_id, names):
+            for test in self._tests.values():
+                if test.tier == tier:
+                    r = await self.run_test(agent_id, test.name, runtime)
+                    results.append(r)
         return results
 
     async def run_all(
         self, agent_id: str, runtime: Any
     ) -> list[TestResult]:
-        """Run all registered tests for an agent."""
+        """Run all registered tests for an agent (AD-1374: one session)."""
         results = []
-        for test_name in self._tests:
-            r = await self.run_test(agent_id, test_name, runtime)
-            results.append(r)
+        async with self._session(agent_id, list(self._tests)):
+            for test_name in self._tests:
+                r = await self.run_test(agent_id, test_name, runtime)
+                results.append(r)
         return results
 
     async def run_collective(
@@ -537,12 +645,15 @@ class QualificationHarness:
 
         Unlike run_tier() which iterates per-agent, this runs each test
         once with agent_id='__crew__'.  Used for Tier 3 collective tests.
+        AD-1374: one session.
         """
         results = []
-        for test in self._tests.values():
-            if test.tier == tier:
-                r = await self.run_test(CREW_AGENT_ID, test.name, runtime)
-                results.append(r)
+        names = [test.name for test in self._tests.values() if test.tier == tier]
+        async with self._session(CREW_AGENT_ID, names):
+            for test in self._tests.values():
+                if test.tier == tier:
+                    r = await self.run_test(CREW_AGENT_ID, test.name, runtime)
+                    results.append(r)
         return results
 
     async def run_baseline(
