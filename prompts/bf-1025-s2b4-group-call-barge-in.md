@@ -1047,9 +1047,9 @@ Steps:
 | The speaker stopped, but a voice then read a reply to the first question | defect in the batch stop: paste the lines for the Architect |
 | No lines at all, though a crew voice was heard | check prerequisites 2, 3, 5 and 6; if they all hold, defect |
 | A `path=call` line in the group call | defect in the view's report |
-| No stop, first line `path=group outcome=missed` | decided as A1 decides a missed first line, with its procedure (its rows 1 to 6) |
+| In step 1 or 2: no stop, first line `path=group outcome=missed` | decided as A1 decides a missed first line, with its procedure (its rows 1 to 6) |
 | A fired line in step 3 while he was silent | a false fire: with headphones, 2b-3 with the floor in scope; on loudspeakers, repeat with headphones |
-| Stopped, but "Everyone, wait" not sent | prerequisite 4; if it holds, defect |
+| In step 1 or 2: stopped, but "Everyone, wait" not sent | prerequisite 4; if it holds, defect |
 | Replies missing from the thread after a stop | defect |
 | A voice answers "Everyone, wait" after the stop | expected: the answer batch, not a defect |
 | No crew voice heard in any step | prerequisite 9: the steps say nothing about 2b-4 |
