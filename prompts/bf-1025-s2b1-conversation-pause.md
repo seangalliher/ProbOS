@@ -2174,3 +2174,184 @@ docs/development/engineering-principles.md :16-22
 | 4 | The browser recognition fallback has a gap of its own | `rg -n "endOfSpeechGapMs" ui/src/components/profile/ProfileChatTab.tsx` | `:3324`, `endOfSpeechGapMs: 1500` | yes |
 | 5 | §3b's blocks apply once to R1's files, and the files equal the committed R2 | the orchestrator's oracle script (sections 3, 3a and 3b), then `Get-FileHash` of the two files | `TUN-S1` and `VA-S1` each occur once; sha256 `E7B6FD44DCBF49AB8EDB1490BBC17CA1BDEABF075C6DDE9B202CCE0EFFD8BDB9` (`conversationTuning.ts`) and `76BCAC6C57778E443B64ADE6059AAF8A56BF6CF27CB99CFBE1C558D982893AB8` (`voiceActivity.ts`), equal to the work tree's; each §6 `old` still occurs once | yes |
 | 6 | R2's code delta is comments only | `git diff -U0 088c9a4f7 598bfb5de -- ui \| Select-String '^[+-]' \| Where-Object { $_.Line -notmatch '^(\+\+\+\|---)' -and $_.Line -notmatch '^[+-]\s*(\*\|//)' }` | nothing (the numstat of the two files is `3 2` and `1 1`) | yes |
+
+## Build notes
+
+Written at M3 on 2026-12-19 from the tree at `4c2ec981d` (branch `fix/bf-1025-s2b1-conversation-pause-20261219`), the Builders' reports and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree.
+
+### What was built
+
+| Commit | What it is | Tree | `ui` tree |
+|---|---|---|---|
+| `32977c6b7cd52d12f15995bac6892abda53e8f61` | The build prompt (the contract): conversation mode's pause before sending becomes a per-browser setting, and a long pause says "Still listening..." | `4c79d5dd0cc311bab9b3c10a854e84871b417aa2` | `19ca3b47e1ce7a9a818d4d4bd68df0eb4e0a1d81` |
+| `ba1ea7504cd64fe98b466a8ca4e913495249e27c` | The contract's red-first totals follow the table above them (one case was undercounted) | `2e1bcb15721f3527c0bdfa3d1733c8bd878b07d0` | `19ca3b47e1ce7a9a818d4d4bd68df0eb4e0a1d81` |
+| `2f718720600b48157065eda05298c4cf5c164dcb` | M1: the four test files and the settings module (the pause setting) | `c3588b21ace2f2b2b158ed33ad9304b7631f7912` | `dd468ae5b3910b3984bec840ee2e0ca27f4b3449` |
+| `94756f53e587e737c4426a0f8920524db39009c9` | M2: the production blocks (the tap's pause events, the controller's getter and forwarding, the view's cue and menu control) | `54b0d77fe0b6faf8c1e2e35f69e3ff316a336cec` | `fdb5515f3c93fefeeb51b5e6fdc6433c7225d615` |
+| `c88657eaa66900542fa8f72ce2008ea7e0088794` | The contract's live check names the audio-loop prerequisite, and the menu close on a pick gets a mutation row (C17); the first candidate | `4edc795b7f506bb51f555e25251c9048539cd7e9` | `fdb5515f3c93fefeeb51b5e6fdc6433c7225d615` |
+| `8b71c7a801d6d3cce58dff744243508b34be792a` | The contract takes the Architect's ruling on review round 1 (section 3a's repair blocks, a live check that can be repeated, the added mutation rows) | `3bb106e33a9d2d1ca5a6752fc4a1f33788145c23` | `fdb5515f3c93fefeeb51b5e6fdc6433c7225d615` |
+| `61e5361376a800b829fcb6d29d687583fdcc0238` | R1: the round-1 repair (a refused pick keeps the menu open and says so; the controller forwards a pause only for the arm that owns it; each new catch reports) | `41bff30bdce5fe4374513b2e061d36b85dcc02be` | `bda9295d3ab0cafda615dbf2243df7480dfd8e20` |
+| `088c9a4f724557611f7ae184e98ddc41431cd8b3` | Three mutation rows keep the pick handler's else attached (their first scratch edits did not compile) | `4cf502f7f900629027a20ba6eceec83de40c6cc0` | `bda9295d3ab0cafda615dbf2243df7480dfd8e20` |
+| `aef77a22b76a73063233000b1fe25f77de36b53f` | The contract's section 3b and section 2.3: the two comment repairs of review round 2 | `78c90fa3ef6c31b5eb1df7ae8353874a166fb101` | `bda9295d3ab0cafda615dbf2243df7480dfd8e20` |
+| `598bfb5de41b8a5e4b201536f66b14039616ba6b` | R2: the two comment repairs of review round 2 (press-to-talk does not arm the conversation controller; an observer that throws may throw again) | `a22cf0a8a5bc637b9efef285c4cdd042418092f2` | `30a927a492c889cb88e0f426464c1a47a9d02cb1` |
+| `62cafc7f3d11c92db37fba590a002347e334a084` | The contract answers review round 2: the live check re-arms the open mic before the long steps, section 7's type-check sentence, the press-to-talk wording, the record of what ran, section 15's commands | `8776df51e7f7a482e08c5bf2181303bc57113bf7` | `30a927a492c889cb88e0f426464c1a47a9d02cb1` |
+| `48b35d723dea4ab153dfc8deaa3d32c555202463` | Section 3b names the two lines block TUN-S1 replaces, and the tracking item says each review round | `ab75607ef41be6329d6f76e0a454ae7771139017` | `30a927a492c889cb88e0f426464c1a47a9d02cb1` |
+| `45fd53bf0371d04bce4d637cbaa373cced2c1d7f` | The live check's recovery sentence and review property 2, in the wording of the Architect's round-three ruling (no fourth round) | `1658f4d586889877e3bc51a51c77a4af1f298ab3` | `30a927a492c889cb88e0f426464c1a47a9d02cb1` |
+| `4c2ec981d2725665334d4ee71d551c3fceeeb1d2` | The batch merge: the branch of BF-1090 (f5fb43c23) merged into this branch | `f2f950f0fe08ec6249013856042ce92796610dd6` | `c5c724c14d5b7772c8ce4317e06a5fc879c1c0d6` |
+
+This change's lists below are taken from `f5fb43c23c2cc34d4fee4a4770ec71068fa1a565`, the tip of BF-1090's branch: the batch merge brought it into this branch (together with `origin/main` `f83a0eaf1`, which that branch holds), so the lists show this change's own commits and files. `git diff --name-status f5fb43c23 4c2ec981d -- ui`, at `4c2ec981d`:
+
+```
+M	ui/src/audio/__tests__/conversationController.hangover.bf1025.test.ts
+M	ui/src/audio/__tests__/conversationController.replyHold.bf1025.test.ts
+M	ui/src/audio/__tests__/voiceActivity.hangover.bf1025.test.ts
+M	ui/src/audio/conversationController.ts
+A	ui/src/audio/conversationTuning.ts
+M	ui/src/audio/voiceActivity.ts
+M	ui/src/components/profile/ProfileChatTab.tsx
+M	ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+`git diff --numstat f5fb43c23 4c2ec981d -- ui`, at `4c2ec981d`:
+
+```
+229	0	ui/src/audio/__tests__/conversationController.hangover.bf1025.test.ts
+5	5	ui/src/audio/__tests__/conversationController.replyHold.bf1025.test.ts
+74	0	ui/src/audio/__tests__/voiceActivity.hangover.bf1025.test.ts
+49	7	ui/src/audio/conversationController.ts
+64	0	ui/src/audio/conversationTuning.ts
+31	1	ui/src/audio/voiceActivity.ts
+101	1	ui/src/components/profile/ProfileChatTab.tsx
+238	3	ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+The eight files are the contract's blocks, in two stages. The orchestrator's scripts `check_blocks_bf1025s2b1.py` and `check_blocks_bf1025s2b1_r1.py` (not in the repository) applied the module and the blocks of sections 3 and 4 to the base's files, and then section 3a's repair blocks to the result, asserting that each SEARCH occurs once at its step and that each `old` line of section 6 occurs once in the final text. The files of the tree of `94756f53e` (the first candidate, `c88657eaa`) have the sha256 of the first stage (working-tree line endings): `conversationTuning.ts` `E9083FAD800B5A325D2FF4C883C149F0E24028D2F000239E7C0A78A7D2B621E4`, `voiceActivity.ts` `C32CB313123D990E6EA2EAE15140DE2F8982BBFED5F8A4624C35AB579ABAA55E`, `conversationController.ts` `0E43D83DDFFCD6742E08C3A38A764C533094E834776AF9DE6A3EE594AFF07C1F`, `ProfileChatTab.tsx` `459774B7E3966EAF2B94ECB90074C98B9F56C765EA46BA318499195A101D9199`, `voiceActivity.hangover.bf1025.test.ts` `969F0E440F6B64E850832B70E70B327378EE0401374FECFEF9DEAB9048285FCE`, `conversationController.hangover.bf1025.test.ts` `92C53A1CC58D006467C25FD39A0A0AB381C0A23EB9DD1C30D6CD7A984F9E4112`, `conversationController.replyHold.bf1025.test.ts` `ACF185E584BF8A2DD52EA06B6E3710FD3657816B6599A1B18ADE7158977595E6` and `ProfileChatTab.pressStop.bf1025s2a.test.tsx` `DA57DDDD70F927E4278F764B2045117F2A5DA9F5695B628990FB3D29BC9EA881`. The files of the tree of `61e536137` (the repair, R1) have the sha256 of the second stage: `conversationTuning.ts` `38279054C9D7EDB25D981282704ED49F3E8F75729E6661D7497F21FF3DBDF7FA`, `voiceActivity.ts` `A7D8B0E09F48FA1D5A7563A2FDFE69DFE0D34033C46D7B7E2005E33328B660D6`, `conversationController.ts` `CAED9453AF1B2E85D863AD8FB8985499DADBCE4D1F3CFEAFAE970FA575C64238`, `ProfileChatTab.tsx` `BC386C04220DF46955D265E27A84C9070AA5FAB227C135D5273D6DC9E33F6270`, `voiceActivity.hangover.bf1025.test.ts` `B3E58864C6C41F8053AED2726F142504C78E83C4D22052F1D679BDB141C92CEB`, `conversationController.hangover.bf1025.test.ts` `243CE37766E3D307262B2B0463C639704AC68F33C4D9704BB31DAD3DEBB2F8EB` and `ProfileChatTab.pressStop.bf1025s2a.test.tsx` `19E55400437305A0689ECE67A147BD0D41358AD5150FE4359931F88B27150AB7`; `conversationController.replyHold.bf1025.test.ts` did not change in R1. The files of the tree of `598bfb5de` (the round-2 repair, R2: two comments) have the sha256 of the third stage, and the same two files are in the final tree: `conversationTuning.ts` `E7B6FD44DCBF49AB8EDB1490BBC17CA1BDEABF075C6DDE9B202CCE0EFFD8BDB9` and `voiceActivity.ts` `76BCAC6C57778E443B64ADE6059AAF8A56BF6CF27CB99CFBE1C558D982893AB8`; the other six equal the second stage in the tree of R2. R2's diff shows only lines that start, after their white space, with `*` or `//`. The batch merge then changed one of the six, `ProfileChatTab.tsx` (BF-1090's branch holds main's call-greeting work): its sha256 in the final tree, at `4c2ec981d`, is `F998313D8361A9B1F891EC3658BA9A27EC0C48A9AC637B46CE455AE5F8AFBE02`; the other five are the second stage's.
+
+### Red first (M1), the focused sets (M2) and the repair (R1)
+
+The Builders' guarded runs (`vitest_guarded.ps1`, one worker; each line is the run's `Test Files` and `Tests` lines from its log, and the red cases are the failing case ids with the number of runs of each):
+
+| Run (label) | What was run | `Test Files` | `Tests` | Red cases (runs) |
+|---|---|---|---|---|
+| `m1-2b1-baseA` | Run A (the nine audio and recovery files of the contract's section 7) on the unedited tree | 9 passed (9) | 154 passed (154) | none |
+| `m1-2b1-baseB` | Run B (the six view files of section 7) on the unedited tree | 6 passed (6) | 113 passed (113) | none |
+| `m1-2b1-red` | the four test files with the tests applied and neither the module nor a production block (the two controller files do not load) | 4 failed (4) | 13 failed, 27 passed (40) | V1, V2, W1, W2 x2, W3 x2, W4, W5, W6 x2, W7 x2 |
+| `m1-2b1-p1` | the same four files with the module added and no production block | 3 failed, 1 passed (4) | 16 failed, 42 passed (58) | K1, K3, K4, V1, V2, W1, W2 x2, W3 x2, W4, W5, W6 x2, W7 x2 |
+| `m2-2b1-runA` | Run A with the production blocks (the candidate `c88657eaa`) | 9 passed (9) | 164 passed (164) | none |
+| `m2-2b1-runB` | Run B with the production blocks (the candidate `c88657eaa`) | 6 passed (6) | 124 passed (124) | none |
+| `r1-2b1-red` | R1 part 1a: the repair's test blocks except T2-R1 and T2-R2 on the candidate, no production block (the three files T1, T2 and T4) | 3 failed (3) | 5 failed, 49 passed (54) | K8, K9, K10, V4, W8 |
+| `r1-2b1-t2hook` | R1 part 1b: the file T2 with T2-R1 and T2-R2 added, before the hook exists (TUN-R3 not applied) | 1 failed (1) | 11 failed (11) | K1, K2, K3, K4, K5, K6, K7, K8, K9, K10 |
+| `r1-2b1-runA` | Run A with the repair's production blocks | 9 passed (9) | 168 passed (168) | none |
+| `r1-2b1-runB` | Run B with the repair's production blocks | 6 passed (6) | 126 passed (126) | none |
+
+The first failing assertion of each red case in the run `m1-2b1-p1` (the tests and the module, no production block): V1 and V2 fail where they compare the pauses the tap told with the expected events (the tap told none); K1 fails at its first assertion on the utterance count (the controller ended the utterance inside the 2.5 s pause: two starts instead of one); K3 at the count of ends (an end where none should be yet); K4 at the pauses heard (none); W1 at the missing `Pause before sending` group; W2 at the missing `profile-chat-pause-3000` item; W3 at the missing cue text; W4 to W7 at the cue they expect to see first (not there). In the run `m1-2b1-red` (no module) the two controller test files do not load: `Failed to resolve import "../conversationTuning"`.
+
+The first failing assertion of each red case in the run `r1-2b1-red` (the repair's tests on the candidate, no production block; Part 1a of R1): V4 at the once-per-page filter of the `[voice] BF-1025: a pause observer ...` warnings (none were written; expected a length of 1); K8 at `expect(heard).toEqual([true])` (it was `[true, false]`: the removed arm's handler, still in the stop's copy of the subscribers, forwarded the loop stop's `false`); K9 at the count of refused-write warnings (0 of 3); K10 at the once-per-page filter of the getter's warnings (none were written); W8 at its first look-up of the open menu (`getByTestId('profile-chat-mic-mode-menu')` found nothing: the menu closed on the refused pick). W9, the retitled V3 and the narrowed W5 were green on the candidate, as the contract's table says. In the run `r1-2b1-t2hook` (Part 1b: the two blocks T2-R1 and T2-R2 added, which call the new test hook `_resetConversationTuningForTests` in the file's `beforeEach`, and no production block) every case of the file fails with `TypeError: _resetConversationTuningForTests is not a function`: the hook exists only after block TUN-R3. That is why the Builder applied T2-R1 and T2-R2 after the first run (departure 4 below).
+
+### Campaign of record (round 1)
+
+Each run is `tools/run_bf1025s2b1_rows.py` (the orchestrator's script, not in the repository) calling the guarded wrapper once on the test file of the row's named case, with the row's scratch edit (section 6) applied to its production file; the script asserts the sha256 of the four production files before it starts, and each scratch edit was reverted by restoring the file's bytes and comparing the sha256. Rows R1 to R8 (on `conversationController.ts`) ran on the tree of `61e536137`, where the four production files have the second-stage sha256 above; `conversationController.ts` has the same sha256 in the final tree. The baseline and the rows of the three files that R2 or the batch merge changed (A1 to A6 on `voiceActivity.ts`, U1 to U7 on `conversationTuning.ts`, C1 to C20 on `ProfileChatTab.tsx`) were re-run on the batch tree at `4c2ec981d` (final-tree sha256 above), and those results replace the round-1 runs of the same rows. A kill counts only when it comes from the case the row names. The baseline runs the four test files of section 4. This campaign replaces the first one, which ran on the first candidate (`c88657eaa`): that one had the baseline and 30 rows, each killed by the case it names, and its records are in the orchestrator's session files, not in the repository. Rows C15, C17 and C18 were run more than once: their first `new` texts (section 6 as written for R1) left the pick handler's `else` dangling, so esbuild reported `Unexpected "else"` and no case ran; the contract's commit `088c9a4f7` amended the three `new` texts and the rows were re-run on the tree of `61e536137` and then on the batch tree; the table holds the batch tree's runs.
+
+| Run | File | Named case | `Tests` line | Cases that failed (named case in bold) |
+|---|---|---|---|---|
+| BASE | none | - | 64 passed (64) | none |
+| A1 | voiceActivity.ts | V1 | 3 failed, 6 passed (9) | **V1**, V2, V4 |
+| A2 | voiceActivity.ts | V1 | 3 failed, 6 passed (9) | **V1**, V2, V4 |
+| A3 | voiceActivity.ts | V1 | 2 failed, 7 passed (9) | **V1**, V2 |
+| A4 | voiceActivity.ts | V1 | 3 failed, 6 passed (9) | **V1**, V2, V4 |
+| A5 | voiceActivity.ts | V4 | 1 failed, 8 passed (9) | **V4** |
+| A6 | voiceActivity.ts | V4 | 1 failed, 8 passed (9) | **V4** |
+| R1 | conversationController.ts | K4 | 2 failed, 9 passed (11) | **K4**, K8 |
+| R2 | conversationController.ts | K4 | 1 failed, 10 passed (11) | **K4** |
+| R3 | conversationController.ts | K4 | 1 failed, 10 passed (11) | **K4** |
+| R4 | conversationController.ts | K1 | 3 failed, 8 passed (11) | **K1**, K10, K3 |
+| R5 | conversationController.ts | K7 | 1 failed, 10 passed (11) | **K7** |
+| R6 | conversationController.ts | K8 | 1 failed, 10 passed (11) | **K8** |
+| R7 | conversationController.ts | K10 | 1 failed, 10 passed (11) | **K10** |
+| R8 | conversationController.ts | K10 | 1 failed, 10 passed (11) | **K10** |
+| U1 | conversationTuning.ts | K2 | 1 failed, 10 passed (11) | **K2** |
+| U2 | conversationTuning.ts | K5 | 1 failed, 10 passed (11) | **K5** |
+| U3 | conversationTuning.ts | K5 | 7 failed, 4 passed (11) | K10, K2, K4, **K5**, K7, K9 |
+| U4 | conversationTuning.ts | K5 | 2 failed, 9 passed (11) | **K5**, K9 |
+| U5 | conversationTuning.ts | K9 | 1 failed, 10 passed (11) | **K9** |
+| U6 | conversationTuning.ts | K9 | 1 failed, 10 passed (11) | **K9** |
+| U7 | conversationTuning.ts | K9 | 1 failed, 10 passed (11) | **K9** |
+| C1 | ProfileChatTab.tsx | W5 | 1 failed, 33 passed (34) | **W5** |
+| C2 | ProfileChatTab.tsx | W9 | 1 failed, 33 passed (34) | **W9** |
+| C3 | ProfileChatTab.tsx | W3[ordinary chat] | 2 failed, 32 passed (34) | **W3** |
+| C4 | ProfileChatTab.tsx | W3[ordinary chat] | 2 failed, 32 passed (34) | **W3** |
+| C5 | ProfileChatTab.tsx | W3[ordinary chat] | 4 failed, 30 passed (34) | **W3**, W7 |
+| C6 | ProfileChatTab.tsx | W3[ordinary chat] | 8 failed, 26 passed (34) | **W3**, W4, W6, W7, W9 |
+| C7 | ProfileChatTab.tsx | W2[call] | 1 failed, 33 passed (34) | **W2** |
+| C8 | ProfileChatTab.tsx | W2[ordinary chat] | 1 failed, 33 passed (34) | **W2** |
+| C9 | ProfileChatTab.tsx | W3[call] | 4 failed, 30 passed (34) | **W3**, W6, W7, W9 |
+| C10 | ProfileChatTab.tsx | W3[ordinary chat] | 5 failed, 29 passed (34) | **W3**, W4, W5, W6, W7 |
+| C11 | ProfileChatTab.tsx | W7[call] | 1 failed, 33 passed (34) | **W7** |
+| C12 | ProfileChatTab.tsx | W7[ordinary chat] | 1 failed, 33 passed (34) | **W7** |
+| C13 | ProfileChatTab.tsx | W6[ordinary chat] | 2 failed, 32 passed (34) | **W6** |
+| C14 | ProfileChatTab.tsx | W1 | 1 failed, 33 passed (34) | **W1** |
+| C15 | ProfileChatTab.tsx | W2[ordinary chat] | 3 failed, 31 passed (34) | **W2**, W8 |
+| C16 | ProfileChatTab.tsx | W1 | 1 failed, 33 passed (34) | **W1** |
+| C17 | ProfileChatTab.tsx | W2[ordinary chat] | 2 failed, 32 passed (34) | **W2** |
+| C18 | ProfileChatTab.tsx | W8 | 1 failed, 33 passed (34) | **W8** |
+| C19 | ProfileChatTab.tsx | W8 | 1 failed, 33 passed (34) | **W8** |
+| C20 | ProfileChatTab.tsx | W8 | 1 failed, 33 passed (34) | **W8** |
+
+### Supplementary probes
+
+Section 6's statements about lines with no row rest on these probes (`tools/run_probes_s2b1.py`, the orchestrator's script, not in the repository: the same guarded wrapper, the scratch edit removing the line or its try/catch, the test file of section 4 that exercises it; restored by bytes and checked by sha256), run on the batch tree at `4c2ec981d`. The probes are not rows of the campaign of record. The first campaign's probe X5 (the menu close on a pick) is superseded by rows C17 and C18.
+
+| Probe | Scratch edit | `Tests` line | Cases that failed |
+|---|---|---|---|
+| X1 | the call arm cleanup line (E6) removed | 34 passed (34) | none |
+| X2 | the 1:1 arm cleanup line (E9) removed | 34 passed (34) | none |
+| X3 | _tellPause's try/catch removed | 2 failed, 7 passed (9) | V2, V4 |
+| X4 | _askedPauseMs's try/catch removed | 2 failed, 9 passed (11) | K10, K7 |
+
+### Type check
+
+`npx tsc -b`, through the guarded wrapper: on the first candidate `c88657eaa` before its review: exit 0 in 18.5 s (departure 1 below); on R1's tree `61e536137` (`ui` tree `bda9295d3ab0cafda615dbf2243df7480dfd8e20`): exit 0 in 21.2 s, with a gate running (the wrapper's own output says `gate running True`; departure 7 below); on the final tree `4c2ec981d` (`ui` tree `c5c724c14d5b7772c8ce4317e06a5fc879c1c0d6`): exit 0 in 20.5 s, with no gate running (the wrapper's own output says `gate running False`; peak tree memory 1,418 MB under its 2,048 MB cap).
+
+### Review
+
+Round 1 (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the whole candidate `c88657eaa`, a read-only review that ran no test) returned NOT READY with `Size findings: 0` and nine findings; the orchestrator confirmed F1 to F7 by reading, and the Architect ruled on every finding in a read-only consult (`Design: holds`; no decision for the Captain; no shared contract changes, so the next review read the delta). The repair is the contract's commit `8b71c7a80` (sections 2.7, 3a, 4, 6, 7, 10, 11, 12) and R1 `61e536137` (the seven files).
+
+| Finding | Priority | What it was | Resolution |
+|---|---|---|---|
+| F1 | P2 | The menu ignored the boolean `setConversationPauseMs` returns and closed on a pick the browser refused to store | The menu stays open, the stored pick stays checked and a `role="alert"` notice says "Could not save the pause: this browser refused to store it." until the menu next closes or opens (blocks CH-R1 to CH-R4; case W8) |
+| F2 | P2 | W5's crew half ran a state the real meeting-voice hook cannot produce in a 1:1 chat | The double reports a speaker only when `opts.meetingActive`; W5 keeps its agent half; W9 covers a live group call (blocks T4-R1, T4-R3, T4-R4) |
+| F3 | P2, injected-only, introduced | The controller's three tap-handler forwarders had no `_owns(owner)` check, and the tap's stop and reopen flush iterate copies of the subscriber set | `_forwardPause` checks `_owns` and the three forwarders use it (blocks CC-R2, CC-R3; case K8, row R6) |
+| F4 | P3 | The live check was not repeatable (an assumed first state, message timings that include transcription, an unnamed release time, the browser fallback's fixed gap) | Section 12's prerequisites and step list were rewritten |
+| F5 | P3 | Three literal claims ("press-to-talk never reads it"; "each frame of a pause"; three harnesses reaching the handler) | Wording of the module, tap and controller docs, V3's title and the contract's section 5 (blocks TUN-R1, TUN-R2, VA-R1, CC-R1, CC-R3, T1-R1) |
+| F6 | P3 | The new Tier-2 catches logged nothing | `console.warn` lines tagged `[voice] BF-1025:`: each refused write, and once per page for unreadable storage, a throwing pause getter and a throwing pause observer, with test resets (blocks TUN-R2, TUN-R3, VA-R2, VA-R3, CC-R2, CC-R4; cases K9, K10, V4) |
+| F7 | P3 | "No new searches" had no enumeration behind it | The claim was removed from the contract |
+| F8 | P3, injected-only, not introduced | A throwing direct accessor in `_speechEndHangoverMs` | Not repaired: recorded in contract sections 8 and 9 and filed as F250 on #2034 (comment 7873366431) |
+| F9 | P3 | `tsc -b` ran before the review although section 7 said none, and M1's commit message cites Build notes that did not exist | Recorded in departures 1 and 2 below |
+
+Round 2 (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the delta from `c88657eaa` to `088c9a4f7`, a read-only review that ran no test) returned NOT READY with `Size findings: 0` and four P3 findings, none about what the code does; the orchestrator confirmed each by reading the code. The repair is the contract's commits `aef77a22b` (section 3b and section 2.3), `62cafc7f3` and `48b35d723` (sections 7, 10, 11, 12, 13 and 15) and R2 `598bfb5de` (two comments).
+
+| Finding | Priority | What it was | Resolution |
+|---|---|---|---|
+| R2-F1 | P3, ordinary, not introduced | The live check's rule "start each step within 30 s of the previous reply" did not cover a step longer than the time left: in a 1:1 chat the release timer starts when the reply ends and speech does not refresh it | Section 12: steps 3 and 4 each start with the open mic armed afresh (steps 2 and 4 pick Press to talk and then Conversation mode); section 15's rows 1 to 3 hold the commands that show why |
+| R2-F2 | P3, ordinary, introduced | "Press-to-talk arms nothing" and an unqualified 700 ms (the module's header, the contract and the message of commit `61e536137`): a press capture arms the speech module, and the browser fallback has a gap of its own | Block TUN-S1, section 2.3 and the DECISIONS text: press-to-talk does not arm the conversation controller, its local capture keeps the tap's 700 ms; the commit message is not rewritten (departure 8) |
+| R2-F3 | P3, ordinary, introduced | Section 7 required the type check to run when no gate is running, and the saved record says a gate was running | Section 7's sentence states no gate condition, and departure 7 records the gate |
+| R2-F4 | P3, injected-only, introduced | A comment said that an observer that throws "would throw at every pause" | Block VA-S1: "may throw again at later pauses" |
+
+Round 3 (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the delta from `088c9a4f7` to `48b35d723`, a read-only review that ran no test) returned NOT READY with `Size findings: 0` and two P3 findings, both in the contract's text and none in code; the orchestrator confirmed both by reading. R3-F1: the recovery sentence "begin that step again from its first action" left step 3's open mic released, because step 3's first action is speaking, and a mic press or a mode change is what re-arms a released open mic (`ProfileChatTab.tsx`, the arm effect and the press handler; `conversationController.ts` drops a transcript when the controller is inactive). R3-F2: section 10's property 2 said "Press-to-talk without an arm keeps 700 ms (K6, X1)", which is unqualified, because the browser recognition fallback has its own gap (`endOfSpeechGapMs: 1500`).
+
+**The round-three brake.** A read-only Architect consult (2026-12-19, 19:46Z to 19:49Z; `Design: holds`; no decision for the Captain) ruled that the repair lands as one documents commit with no fourth round, as for BF-1023, BF-1029 slice 3 and BF-1090, and corrected both sentences I had proposed: property 2 must say that the tap ends speech at the longest hangover any subscriber asks for (up to 5 s), so a subscriber that asks for none ends at 700 ms only when no arm asks for more (K6, and X1 after its disarm); and the live check must also say to wait until the agent's reply shows before going on from step 3 or 4, because the next step's pick of Press to talk ends the arm and a reply still on its way is then dropped (`conversationController.ts:594`). The repair is the contract's commit `45fd53bf0`. The conditions the Architect set were shown when it was committed: `git diff --numstat 48b35d723 45fd53bf0` printed one line (the contract, 2 insertions and 2 deletions); `git diff --stat 48b35d723 45fd53bf0 -- ui src tests` printed nothing; `grep -c -F` printed 0 for each of the two old sentences and 1 for each of two fragments of the new ones; the orchestrator's script printed ALL OK; the commit message ends its prose with `Refs #1959`; and the last condition, that the broad gate's receipt covers a tree that includes that commit, is shown with the gate's result in the pull request.
+
+### Departures
+
+1. Section 7 (first version) said "no `tsc` until after the merge"; `npx tsc -b` ran on the first candidate `c88657eaa` before its review (exit 0, 18.5 s, the guarded wrapper). The amended section 7 allows it before review, and it ran again on the repaired candidate.
+2. The commit message of M1 (`2f7187206`) says the sha256 of the files are in Build notes; the notes did not exist until M3. It is not rewritten; these notes hold the hashes.
+3. Probe X5 (the menu close on a pick, first campaign) is superseded by rows C17 and C18 (section 6).
+4. Section 7's R1 row expected "every other case green" after the repair's test blocks and before its production blocks. Block T2-R2 calls the new test hook in the file's `beforeEach`, so with it applied and the hook not yet present every case of file T2 fails (`r1-2b1-t2hook`). The Builder applied T2-R1 and T2-R2 after the red-first run and checked the five red cases (V4, K8, K9, K10, W8) without them; the contract's table "Red or green on the candidate" holds for that order.
+5. The campaign of record is the round-1 one (rows R1 to R8 on the tree of `61e536137`; the baseline and rows A1 to A6, U1 to U7 and C1 to C20 re-run on the batch tree at `4c2ec981d`); the first campaign's records, which are not in the repository, are not the record of this change.
+6. The first run of rows C15, C17 and C18 did not compile (esbuild: `Unexpected "else"`, no case ran); the contract's commit `088c9a4f7` amended the three `new` texts, and the rows were re-run on the same tree.
+7. `npx tsc -b` on R1's tree ran while the main lane's broad gate was running (the wrapper's own output says `gate running True`); the first version of section 7 said it would run when no gate is running, and the amended sentence states no gate condition.
+8. The message of commit `61e536137` says that press-to-talk "arms nothing" (round 2, R2-F2): R2 repairs the comment, and the message is not rewritten.
+
+### Findings recorded
+
+1. Run A and Run B of the contract's section 7 pass on the repaired candidate (the Builder's runs `r1-2b1-runA` and `r1-2b1-runB` above) and on the batch tree at `4c2ec981d` (the window's guarded runs `r2-2b1-runA` (`Test Files` 9 passed (9); `Tests` 168 passed (168)) and `r2-2b1-runB` (`Test Files` 6 passed (6); `Tests` 126 passed (126))); the whole UI suite and the broad gate are reported in the pull request.
+2. F8 of round 1 (a throwing direct accessor in `_speechEndHangoverMs`) is a follow-up, filed as F250 on #2034 (comment 7873366431).

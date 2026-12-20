@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="592" viewBox="0 0 1080 592" role="img"><title>A correction crosses the boundary</title>
+<rect x="1" y="1" width="1078" height="590" rx="20" fill="#061324" stroke="#17314a" stroke-width="1.5"/>
+<text x="36" y="47" font-family="Consolas,monospace" font-size="19" font-weight="500" fill="#ffcb82" text-anchor="start">NOÖPLEX   /   04</text>
+<text x="1042" y="48" font-family="Arial,Helvetica,sans-serif" font-size="26" font-weight="600" fill="#f2f5fa" text-anchor="end">A correction crosses the boundary</text>
+<path d="M36 74H1044" stroke="#29445d" fill="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="170" y="119" font-family="Arial,Helvetica,sans-serif" font-size="25" font-weight="600" fill="#7de7ed" text-anchor="middle">Agent A</text>
+<path d="M170 137V510" stroke="#29445d" fill="none" stroke-width="2" stroke-dasharray="6 5"/>
+<text x="540" y="119" font-family="Arial,Helvetica,sans-serif" font-size="25" font-weight="600" fill="#7de7ed" text-anchor="middle">Agent B</text>
+<path d="M540 137V510" stroke="#29445d" fill="none" stroke-width="2" stroke-dasharray="6 5"/>
+<text x="910" y="119" font-family="Arial,Helvetica,sans-serif" font-size="25" font-weight="600" fill="#7de7ed" text-anchor="middle">Peer lab</text>
+<path d="M910 137V510" stroke="#29445d" fill="none" stroke-width="2" stroke-dasharray="6 5"/>
+<path d="M540 185 L170 185" stroke="#acc2d8" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M182.0 179.0 L170 185 L182.0 191.0" stroke="#acc2d8" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<text x="355.0" y="174" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="400" fill="#acc2d8" text-anchor="middle">Request transcript</text>
+<path d="M170 247 L540 247" stroke="#ff9c98" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M528.0 253.0 L540 247 L528.0 241.0" stroke="#ff9c98" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<text x="355.0" y="236" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="400" fill="#ff9c98" text-anchor="middle">Decline full access</text>
+<path d="M170 309 L540 309" stroke="#ffcb82" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M528.0 315.0 L540 309 L528.0 303.0" stroke="#ffcb82" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<text x="355.0" y="298" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="400" fill="#ffcb82" text-anchor="middle">Grant one reading</text>
+<path d="M540 371 L910 371" stroke="#7de7ed" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M898.0 377.0 L910 371 L898.0 365.0" stroke="#7de7ed" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<text x="725.0" y="360" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="400" fill="#7de7ed" text-anchor="middle">Release reviewed claim v1</text>
+<path d="M910 433 L540 433" stroke="#ffcb82" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M552.0 427.0 L540 433 L552.0 439.0" stroke="#ffcb82" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<text x="725.0" y="422" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="400" fill="#ffcb82" text-anchor="middle">Return firmware finding</text>
+<path d="M540 495 L170 495" stroke="#7de7ed" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M182.0 489.0 L170 495 L182.0 501.0" stroke="#7de7ed" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<text x="355.0" y="484" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="400" fill="#7de7ed" text-anchor="middle">Recheck dependent uses</text>
+<path d="M36 520H1044" stroke="#29445d" fill="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="540" y="562" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="400" fill="#f2f5fa" text-anchor="middle">Both labs record the revised scope and follow up on earlier decisions.</text>
+</svg>

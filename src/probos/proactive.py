@@ -2226,6 +2226,14 @@ class ProactiveCognitiveLoop:
                         include_ts = rt.config.temporal.include_episode_timestamps
 
                     memory_list = []
+                    # AD-1427 S2b3 (#2075): the citation, as CognitiveAgent._recall_relevant_memories sets it
+                    # (retraction_rule.py, "Citable episodes"); otherwise no key is added.
+                    from probos.cognitive.retraction_rule import EPISODE_CITATION_KEY, citations_shown, episode_citation
+
+                    _belief = getattr(getattr(rt, "config", None), "belief_revision", None)
+                    _cite = citations_shown(_belief)
+                    _cite_captain = getattr(_belief, "captain_counts_as_source", None) is True
+                    _cite_ids = (agent.id, _agent_mem_id)
                     for ep in episodes:
                         mem = {
                             "input": (ep.user_input[:500] + " [trimmed]") if ep.user_input and len(ep.user_input) > 500 else (ep.user_input or ""),
@@ -2247,6 +2255,10 @@ class ProactiveCognitiveLoop:
                         source_line = episode_source_notice(ep, 500)
                         if source_line:
                             mem[MEMORY_SOURCE_KEY] = source_line
+                        if _cite:
+                            _citation = episode_citation(ep, _cite_ids, captain_counts=_cite_captain)
+                            if _citation:
+                                mem[EPISODE_CITATION_KEY] = _citation
                         memory_list.append(mem)
 
                     context["recent_memories"] = memory_list

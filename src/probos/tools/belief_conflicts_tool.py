@@ -310,7 +310,7 @@ class BeliefConflictsTool:
             f"claim. sources: at most {MAX_SOURCE_IDS}, each written episode:<id of one of your episodes>, "
             "record:<Ship's Records path> or event:<event log row id>. Who sent a correction is not a source: "
             f"{messages}, a Ward Room post, a chat message or a crew notebook entry does not count. A source that does "
-            "not exist or is not yours to read does not count, and whether a source supports the claim is not checked."
+            "not exist or is not yours to read does not count, and whether a source supports the claim is not judged."
         )
         if self._rule.mode == "enforce":
             return text + (
@@ -487,6 +487,7 @@ class BeliefConflictsTool:
             return ToolResult(error=NOT_HELD, duration_ms=_elapsed(started))
         logged = await self._rule.record(
             agent_id=agent_id, conflict_id=cid, kept=side.value, outcome="settled", judgement=judgement,
+            claim=entry.other.value,  # AD-1427 S4: the support reader (retraction_rule's docstring)
         )
         claim = "your claim" if side is ClaimSide.OWN else "the other claim"
         lines = [f"Settled [{cid}] in favour of {claim}; sources recorded with it: {len(sources)}."]

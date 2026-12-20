@@ -4,7 +4,7 @@
 
 > *"What if an OS didn't execute instructions — it negotiated them?"*
 
-**[Documentation](https://probos.dev)** · **[Quickstart](docs/quickstart.md)** · **[Roadmap](docs/development/roadmap.md)** · **[Nooplex Readiness](docs/development/nooplex-readiness.md)** · **[Discord](https://discord.gg/cbprTVfsjt)**
+**[Documentation](https://probos.dev)** · **[Quickstart](docs/quickstart.md)** · **[Roadmap](docs/development/roadmap.md)** · **[Noöplex paper · both editions](Vibes/README.md)** · **[Nooplex Readiness](docs/development/nooplex-readiness.md)** · **[Discord](https://discord.gg/cbprTVfsjt)**
 
 > **Alpha** — ProbOS is under active development. APIs will change, features may break, and documentation may lag behind the code. The getting-started path is **Beta**: an automated test runs the [quickstart](docs/quickstart.md)'s `probos setup`, `probos doctor` and first conversation end to end; the install step is not part of the test. Contributions and feedback welcome.
 

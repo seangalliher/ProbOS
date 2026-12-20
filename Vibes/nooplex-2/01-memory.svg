@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="488" viewBox="0 0 1080 488" role="img"><title>What leaves the shard?</title>
+<rect x="1" y="1" width="1078" height="486" rx="20" fill="#061324" stroke="#17314a" stroke-width="1.5"/>
+<text x="36" y="47" font-family="Consolas,monospace" font-size="19" font-weight="500" fill="#ffcb82" text-anchor="start">NOÖPLEX   /   01</text>
+<text x="1042" y="48" font-family="Arial,Helvetica,sans-serif" font-size="26" font-weight="600" fill="#f2f5fa" text-anchor="end">What leaves the shard?</text>
+<path d="M36 74H1044" stroke="#29445d" fill="none" stroke-width="2" stroke-dasharray="none"/>
+<circle cx="221.0" cy="183.0" r="59" fill="#7de7ed" opacity="0.07"/>
+<circle cx="221" cy="183" r="51" stroke="#7de7ed" fill="#0b1a2e"/>
+<path d="M259.8 183.0 L248.4 210.4" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M259.8 183.0 L193.6 210.4" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M248.4 210.4 L221.0 221.8" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M248.4 210.4 L182.2 183.0" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M221.0 221.8 L193.6 210.4" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M221.0 221.8 L193.6 155.6" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M193.6 210.4 L182.2 183.0" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M193.6 210.4 L221.0 144.2" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M182.2 183.0 L193.6 155.6" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M182.2 183.0 L248.4 155.6" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M193.6 155.6 L221.0 144.2" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M193.6 155.6 L259.8 183.0" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M221.0 144.2 L248.4 155.6" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M221.0 144.2 L248.4 210.4" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M248.4 155.6 L259.8 183.0" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M248.4 155.6 L221.0 221.8" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<circle cx="259.8" cy="183.0" r="4" fill="#ffcb82" opacity="1"/>
+<circle cx="248.4" cy="210.4" r="4" fill="#7de7ed" opacity="1"/>
+<circle cx="221.0" cy="221.8" r="4" fill="#7de7ed" opacity="1"/>
+<circle cx="193.6" cy="210.4" r="4" fill="#ffcb82" opacity="1"/>
+<circle cx="182.2" cy="183.0" r="4" fill="#7de7ed" opacity="1"/>
+<circle cx="193.6" cy="155.6" r="4" fill="#7de7ed" opacity="1"/>
+<circle cx="221.0" cy="144.2" r="4" fill="#ffcb82" opacity="1"/>
+<circle cx="248.4" cy="155.6" r="4" fill="#7de7ed" opacity="1"/>
+<circle cx="221.0" cy="183.0" r="8" fill="#7de7ed" opacity="1"/>
+<circle cx="221.0" cy="183.0" r="4" fill="#f2f5fa" opacity="1"/>
+<text x="221" y="110" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="600" fill="#7de7ed" text-anchor="middle">Agent A</text>
+<text x="221" y="273" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="400" fill="#f2f5fa" text-anchor="middle">Technician conversation</text>
+<text x="221" y="302" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="400" fill="#acc2d8" text-anchor="middle">Held locally</text>
+<circle cx="859.0" cy="183.0" r="59" fill="#7de7ed" opacity="0.07"/>
+<circle cx="859" cy="183" r="51" stroke="#7de7ed" fill="#0b1a2e"/>
+<path d="M897.8 183.0 L886.4 210.4" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M897.8 183.0 L831.6 210.4" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M886.4 210.4 L859.0 221.8" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M886.4 210.4 L820.2 183.0" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M859.0 221.8 L831.6 210.4" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M859.0 221.8 L831.6 155.6" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M831.6 210.4 L820.2 183.0" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M831.6 210.4 L859.0 144.2" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M820.2 183.0 L831.6 155.6" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M820.2 183.0 L886.4 155.6" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M831.6 155.6 L859.0 144.2" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M831.6 155.6 L897.8 183.0" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M859.0 144.2 L886.4 155.6" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M859.0 144.2 L886.4 210.4" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M886.4 155.6 L897.8 183.0" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<path d="M886.4 155.6 L859.0 221.8" stroke="#29445d" fill="none" stroke-width="1.4" stroke-dasharray="none"/>
+<circle cx="897.8" cy="183.0" r="4" fill="#ffcb82" opacity="1"/>
+<circle cx="886.4" cy="210.4" r="4" fill="#7de7ed" opacity="1"/>
+<circle cx="859.0" cy="221.8" r="4" fill="#7de7ed" opacity="1"/>
+<circle cx="831.6" cy="210.4" r="4" fill="#ffcb82" opacity="1"/>
+<circle cx="820.2" cy="183.0" r="4" fill="#7de7ed" opacity="1"/>
+<circle cx="831.6" cy="155.6" r="4" fill="#7de7ed" opacity="1"/>
+<circle cx="859.0" cy="144.2" r="4" fill="#ffcb82" opacity="1"/>
+<circle cx="886.4" cy="155.6" r="4" fill="#7de7ed" opacity="1"/>
+<circle cx="859.0" cy="183.0" r="8" fill="#7de7ed" opacity="1"/>
+<circle cx="859.0" cy="183.0" r="4" fill="#f2f5fa" opacity="1"/>
+<text x="859" y="110" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="600" fill="#7de7ed" text-anchor="middle">Agent B</text>
+<text x="859" y="273" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="400" fill="#f2f5fa" text-anchor="middle">Test failure log</text>
+<text x="859" y="302" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="400" fill="#acc2d8" text-anchor="middle">Held locally</text>
+<path d="M284 182 L795 182" stroke="#ffcb82" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M783.0 188.0 L795 182 L783.0 176.0" stroke="#ffcb82" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<text x="540" y="156" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="400" fill="#ffcb82" text-anchor="middle">Selected reading</text>
+<text x="540" y="216" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" fill="#acc2d8" text-anchor="middle">One recipient</text>
+<path d="M221 317 L221 370" stroke="#7de7ed" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M215.0 358.0 L221 370 L227.0 358.0" stroke="#7de7ed" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M859 317 L859 370" stroke="#7de7ed" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M853.0 358.0 L859 370 L865.0 358.0" stroke="#7de7ed" fill="none" stroke-width="2.5" stroke-dasharray="none"/>
+<rect x="134" y="376" width="812" height="88" rx="12" fill="#12283a" stroke="#7de7ed" stroke-width="1.5"/>
+<text x="540" y="410" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="600" fill="#7de7ed" text-anchor="middle">Team finding after repeat testing</text>
+<text x="540" y="443" font-family="Arial,Helvetica,sans-serif" font-size="22" font-weight="400" fill="#f2f5fa" text-anchor="middle">The team can share the result under a separate decision.</text>
+</svg>

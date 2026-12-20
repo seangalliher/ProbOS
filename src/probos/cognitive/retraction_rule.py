@@ -4,7 +4,8 @@ The crew tool ``belief_conflicts`` (``tools/belief_conflicts_tool.py``) settles 
 working memory (AD-1427 S1). ``RetractionRule.judge`` decides, source by source, whether each source cited for
 adopting the other claim counts, and ``RetractionRule.record`` writes one EventLog row for each settle call the tool
 makes with a held entry while the rule is not off. The rule checks that a source is of a counted kind, exists and
-is the agent's to read; it does not check that the source supports the claim.
+is the agent's to read. Whether a counted source supports the claim takes no part in that judgement; the support
+reader (below, AD-1427 S4) records in the row whether a counted source's text holds the adopted claim's figures.
 
 The conditions, stated here once:
 
@@ -47,11 +48,41 @@ The conditions, stated here once:
   that measure exceeds ``MAX_ROW_BYTES``, the text of the last source still shown is replaced by ``""``; every
   source keeps its kind and reason. It carries no claim value and no topic. A row that cannot be written is logged
   at WARNING and the outcome stands.
+- **The support reader** (AD-1427 S4). ``record`` adds the key ``support`` to the row when ``kept`` is ``other``,
+  the judgement looked its sources up (``judged``), at least one source counted, and the caller passes the adopted
+  claim's value as a ``str`` (``claim``). ``support`` holds one value per source, in the order of ``sources``: a
+  source that did not count, or a counted one whose text could not be prepared, reads ``not_read``; any other
+  counted one reads ``support(claim, text)``. A claim's figures (``figures``) are its runs of ASCII digits, each with
+  at most one decimal point followed by more digits, read left to right and compared as written: ``3.5`` is not
+  ``3.50``, and ``1,234`` reads as ``1`` and ``234``. A claim with no figure reads ``no_figure``; one each of whose
+  figures is a figure of the source's text reads ``contains``; any other reads ``lacks``. The text is, for an
+  episode, its ``user_input`` and ``reflection``; for a record, the ``content`` that ``RecordsStore.read_entry``
+  returned; for an event, the row's ``detail`` and its ``data`` as JSON; the parts joined by a line break. A text
+  longer than ``MAX_READ_CHARS`` characters is cut to that many, and the run of digits and points at the end of what
+  remains is dropped: a figure that occurs only past the cut, or only in the dropped run, reads as absent, and every
+  figure read is a figure of the whole text. The whole text is built before the cut: ``MAX_READ_CHARS`` bounds what
+  is kept and scanned, not what is built. The text comes from the lookup ``judge`` makes and is kept on the verdict
+  in memory; the support reader writes it to no row and no log line. ``support`` changes no judgement, no outcome
+  and no answer to the agent, in either mode. A text that cannot be prepared is logged at WARNING with the source's
+  kind and the exception's class; a failure to compute ``support`` is logged at WARNING with the conflict's id and
+  the exception's class, and the row is written without ``support``. Neither line carries the exception's message
+  or traceback.
 - **The hold row** (AD-1427 S2b2; the same category, event ``HOLD_EVENT``). ``record_hold`` writes it for each
   hold call of the tool that ``HeldConflicts.hold`` answers, whatever the mode: the agent id, the conflict id, the
   outcome ``hold`` returned and the number of source ids of each claim. It carries no claim value, no topic and no
   source text. A row the EventLog does not write (the call raises or returns no row id) is logged at WARNING; the
   store's outcome stands, and the tool's answer says the row was not written.
+- **Citable episodes** (AD-1427 S2b3). While ``citations_shown`` is true for ``belief_revision``
+  (``open_conflicts_enabled`` is True and ``retraction_rule`` is ``shadow`` or ``enforce``), the two recall builders
+  of an agent's own episodes (``CognitiveAgent._recall_relevant_memories`` and
+  ``ProactiveCognitiveLoop._gather_context``) set ``EPISODE_CITATION_KEY`` on a recalled episode to
+  ``episode_citation``'s value: ``episode:<id>`` when "An episode" above reads it ``counted`` for that agent's ids at
+  recall time under ``captain_counts_as_source``, and its id is 1 to 64 ASCII letters, digits, ``_`` or ``-``; no
+  key otherwise. ``CognitiveAgent._format_memory_section`` shows a value ``is_episode_citation`` accepts in that
+  episode's header line, ``[direct | verified | episode:<id>]``, and ``EPISODE_CITATION_LEGEND`` once after the marker
+  lines of a section that shows one; with no such value the section is as before. The settlement is judged by
+  ``judge`` on the stores as they are at settle time, so an episode removed or marked in between reads as it reads
+  then. The AD-979d peer recall sets no citation.
 - **Readers of the rows.** AD-541's recall cross-check (``CognitiveAgent._recall_relevant_memories``) marks a
   recalled episode verified when the agent's newest EventLog row other than an ``intended_actions`` row lies within
   120 s of it, whatever that row records: a settlement or hold row and the executor's ``tool_started`` and
@@ -63,8 +94,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -86,6 +118,8 @@ HOLD_EVENT = "held_conflict_hold"  # AD-1427 S2b2: the hold row (module docstrin
 MODES = ("off", "shadow", "enforce")
 MAX_LOGGED_ID_CHARS = 96
 MAX_ROW_BYTES = 3_840  # the governed query keeps a row whole up to 4,096 bytes (event_log.py:36); 256 for the log's columns
+MAX_READ_CHARS = 65_536  # AD-1427 S4: the characters of a counted source's text the support reader reads (docstring)
+_FIGURE = re.compile(r"[0-9]+(?:\.[0-9]+)?")  # AD-1427 S4: one figure (docstring, "The support reader")
 NOTEBOOKS_DIR = "notebooks"  # RecordsStore.write_notebook writes notebooks/{callsign}/{topic_slug}.md
 EPISODE_TAG = "episode:"
 RECORD_TAG = "record:"
@@ -98,6 +132,12 @@ _CAPTAIN_CHANNELS = frozenset({"dm", "feedback"})
 _MESSAGE_CHANNELS = frozenset({"dm", "ward_room", "chat"})
 _UNRESTRICTED_READER = "captain"  # records_store._UNRESTRICTED_READER: read_entry applies no gate to it
 _MAX_EVENT_DIGITS = 18
+# AD-1427 S2b3: the recall memory key the own-episode builders set, the line a memory section shows once when an
+# episode in it carries a citation, the form of an id shown, and the modes that settle (docstring, "Citable episodes").
+EPISODE_CITATION_KEY = "episode_citation"
+EPISODE_CITATION_LEGEND = "episode:<id> = that memory's id, to cite as a source when you settle a belief conflict."
+_CITABLE_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
+_CITING_MODES = ("shadow", "enforce")
 
 
 class SourceKind(StrEnum):
@@ -124,13 +164,25 @@ class Reason(StrEnum):
     NOT_JUDGED = "not_judged"
 
 
+class Support(StrEnum):
+    """AD-1427 S4: what the support reader records for one source (the module docstring's "The support reader")."""
+
+    CONTAINS = "contains"
+    LACKS = "lacks"
+    NO_FIGURE = "no_figure"
+    NOT_READ = "not_read"
+
+
 @dataclass(frozen=True)
 class SourceVerdict:
-    """One source as given, its kind and the reason it counts or does not."""
+    """One source as given, its kind and the reason it counts or does not. ``text`` is a counted source's text for the
+    support reader, None when that text could not be prepared, "" for any other source; it takes no part in equality
+    or ``repr``, and ``record`` does not write it."""
 
     source_id: str
     kind: SourceKind
     reason: Reason
+    text: str | None = field(default="", compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -166,6 +218,63 @@ def not_judged(source_ids: Iterable[str]) -> Judgement:
         tuple(SourceVerdict(source_id, classify(source_id)[0], Reason.NOT_JUDGED) for source_id in source_ids),
         judged=False,
     )
+
+
+def figures(text: str) -> frozenset[str]:
+    """AD-1427 S4: the figures of ``text`` as written (the module docstring's "The support reader"); none for a value
+    that is not a ``str``."""
+    return frozenset(_FIGURE.findall(text)) if type(text) is str else frozenset()
+
+
+def support(claim: str, text: str) -> Support:
+    """AD-1427 S4: ``NO_FIGURE`` when ``claim`` has no figure; ``CONTAINS`` when each of its figures is a figure of
+    ``text``; ``LACKS`` otherwise. A value that is not a ``str`` has no figure."""
+    wanted = figures(claim)
+    if not wanted:
+        return Support.NO_FIGURE
+    return Support.CONTAINS if wanted <= figures(text) else Support.LACKS
+
+
+def _joined(*parts: Any) -> str:
+    """The ``str`` parts joined by a line break (a part of any other type is left out). A text longer than
+    ``MAX_READ_CHARS`` is cut to that many characters and the run of digits and points it then ends in is dropped, so
+    no figure the cut shortened is read (the module docstring's "The support reader")."""
+    text = "\n".join(part for part in parts if type(part) is str)
+    return text if len(text) <= MAX_READ_CHARS else text[:MAX_READ_CHARS].rstrip("0123456789.")
+
+
+def _text_of(kind: SourceKind, make: Callable[[Any], str], value: Any) -> str | None:
+    """AD-1427 S4: ``make(value)``, a counted source's text for the support reader; None when ``make`` raises, with one
+    WARNING that names the source's kind and the exception's class only (no message, no traceback)."""
+    try:
+        return make(value)
+    except Exception as error:
+        logger.warning(
+            "AD-1427: the support reader could not prepare the text of a counted %s source (%s)",
+            kind.value, type(error).__name__[:64],
+        )
+        return None
+
+
+def _record_text(entry: Mapping[str, Any]) -> str:
+    """AD-1427 S4: a record's text for the support reader: the ``content`` that ``read_entry`` returned."""
+    return _joined(entry.get("content"))
+
+
+def _episode_text(episode: Any) -> str:
+    """AD-1427 S4: an episode's text for the support reader: its ``user_input`` and ``reflection``."""
+    return _joined(getattr(episode, "user_input", None), getattr(episode, "reflection", None))
+
+
+def _event_text(row: Mapping[str, Any]) -> str:
+    """AD-1427 S4: an event row's text for the support reader: its ``detail`` and its ``data`` as JSON (sorted keys,
+    no ASCII escaping); data that cannot be written as JSON is left out."""
+    data = row.get("data")
+    try:
+        shown = None if data is None else json.dumps(data, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        shown = None
+    return _joined(row.get("detail"), shown)
 
 
 def _row_bytes(agent_id: str, detail: str, data: Mapping[str, Any]) -> int:
@@ -214,6 +323,43 @@ def _episode_reason(episode: Any, own_ids: frozenset[str], captain_counts: bool)
     return Reason.COUNTED if label in _COUNTED_LABELS else Reason.UNRECOGNISED_LABEL
 
 
+def citations_shown(belief_revision: Any) -> bool:
+    """AD-1427 S2b3: True when ``belief_revision.open_conflicts_enabled`` is True and its ``retraction_rule`` is the
+    str ``shadow`` or ``enforce``; False for any other value, for None and for an object without those attributes."""
+    mode = getattr(belief_revision, "retraction_rule", None)
+    return (
+        getattr(belief_revision, "open_conflicts_enabled", None) is True
+        and type(mode) is str
+        and mode in _CITING_MODES
+    )
+
+
+def episode_citation(episode: Any, own_ids: Iterable[str], *, captain_counts: bool) -> str:
+    """AD-1427 S2b3: ``episode:<id>`` when ``_episode_reason`` reads ``episode`` counted for the non-empty str items of
+    ``own_ids`` with ``captain_counts is True`` and the id has ``_CITABLE_ID``'s form; "" otherwise. A failure to judge
+    the episode is logged at WARNING and gives ""."""
+    try:
+        episode_id = getattr(episode, "id", None)
+        if type(episode_id) is not str or _CITABLE_ID.fullmatch(episode_id) is None:
+            return ""
+        own = frozenset(item for item in own_ids if isinstance(item, str) and item)
+        if _episode_reason(episode, own, captain_counts is True) is not Reason.COUNTED:
+            return ""
+    except Exception:
+        logger.warning("AD-1427: a recalled episode could not be judged for its citation; no id is shown", exc_info=True)
+        return ""
+    return EPISODE_TAG + episode_id
+
+
+def is_episode_citation(value: Any) -> bool:
+    """AD-1427 S2b3: True for a ``str`` (exactly) made of ``EPISODE_TAG`` and an id of ``_CITABLE_ID``'s form."""
+    return (
+        type(value) is str
+        and value.startswith(EPISODE_TAG)
+        and _CITABLE_ID.fullmatch(value[len(EPISODE_TAG):]) is not None
+    )
+
+
 class RetractionRule:
     """Judges the sources of a settlement and records it; the module docstring states the conditions."""
 
@@ -237,14 +383,15 @@ class RetractionRule:
         self._event_log = event_log
 
     async def judge(self, agent_id: str, own_ids: Iterable[str], source_ids: Iterable[str]) -> Judgement:
-        """Each source's verdict, in the order given. ``own_ids`` are the ids the agent's episodes may carry."""
+        """Each source's verdict, in the order given. ``own_ids`` are the ids the agent's episodes may carry. A counted
+        source's verdict carries its text (the module docstring's "The support reader")."""
         own = frozenset(item for item in own_ids if isinstance(item, str) and item)
         classified = [(source_id, *classify(source_id)) for source_id in source_ids]
         found = await self._fetch_episodes([body for _, kind, body in classified if kind is SourceKind.EPISODE and body])
-        verdicts = [
-            SourceVerdict(source_id, kind, await self._reason(agent_id, own, kind, body, found))
-            for source_id, kind, body in classified
-        ]
+        verdicts: list[SourceVerdict] = []
+        for source_id, kind, body in classified:
+            reason, text = await self._reason(agent_id, own, kind, body, found)
+            verdicts.append(SourceVerdict(source_id, kind, reason, text))
         return Judgement(tuple(verdicts))
 
     async def _fetch_episodes(self, ids: list[str]) -> Mapping[str, Any] | None:
@@ -260,24 +407,27 @@ class RetractionRule:
 
     async def _reason(
         self, agent_id: str, own: frozenset[str], kind: SourceKind, body: str, found: Mapping[str, Any] | None,
-    ) -> Reason:
+    ) -> tuple[Reason, str | None]:
+        """The source's reason, and its text when the reason is ``COUNTED`` (None if it could not be prepared; ""
+        for any other reason)."""
         if kind is SourceKind.UNCLASSIFIED:
-            return Reason.UNCLASSIFIED
+            return Reason.UNCLASSIFIED, ""
         if not body:
-            return Reason.MALFORMED
+            return Reason.MALFORMED, ""
         if kind is SourceKind.EPISODE:
             if self._episodes is None:
-                return Reason.LOOKUP_UNAVAILABLE
+                return Reason.LOOKUP_UNAVAILABLE, ""
             if found is None:
-                return Reason.LOOKUP_FAILED
+                return Reason.LOOKUP_FAILED, ""
             episode = found.get(body)
             if episode is None:
-                return Reason.NOT_FOUND
+                return Reason.NOT_FOUND, ""
             try:
-                return _episode_reason(episode, own, self.captain_counts)
+                reason = _episode_reason(episode, own, self.captain_counts)
             except Exception:
                 logger.warning("AD-1427: episode %s could not be judged", body[:MAX_LOGGED_ID_CHARS], exc_info=True)
-                return Reason.LOOKUP_FAILED
+                return Reason.LOOKUP_FAILED, ""
+            return reason, _text_of(kind, _episode_text, episode) if reason is Reason.COUNTED else ""
         if kind is SourceKind.RECORD:
             return await self._record_reason(agent_id, body)
         return await self._event_reason(body)
@@ -296,23 +446,23 @@ class RetractionRule:
             return "", ""
         return reader[0], reader[1]
 
-    async def _record_reason(self, agent_id: str, body: str) -> Reason:
+    async def _record_reason(self, agent_id: str, body: str) -> tuple[Reason, str | None]:
         if self._records is None:
-            return Reason.LOOKUP_UNAVAILABLE
+            return Reason.LOOKUP_UNAVAILABLE, ""
         path = body.replace("\\", "/")
         if path.startswith("/") or ":" in path:
-            return Reason.NOT_FOUND
+            return Reason.NOT_FOUND, ""
         try:
             root = Path(os.path.realpath(self._records.repo_path))
         except Exception:
             logger.warning("AD-1427: the records tree could not be located for a settlement", exc_info=True)
-            return Reason.LOOKUP_FAILED
+            return Reason.LOOKUP_FAILED, ""
         try:
             target = Path(os.path.realpath(root / path))  # links followed; on Windows case, trailing dots, 8.3 names folded
         except (OSError, RuntimeError, ValueError):  # a name the filesystem refuses (a NUL), a link loop
-            return Reason.NOT_FOUND
+            return Reason.NOT_FOUND, ""
         if not target.is_relative_to(root) or not target.is_file():
-            return Reason.NOT_FOUND
+            return Reason.NOT_FOUND, ""
         canonical = target.relative_to(root).as_posix()
         try:
             in_notebooks = _in_notebooks(target, root)
@@ -321,45 +471,50 @@ class RetractionRule:
                 "AD-1427: whether record %s is a notebook could not be read for a settlement",
                 canonical[:MAX_LOGGED_ID_CHARS], exc_info=True,
             )
-            return Reason.LOOKUP_FAILED
+            return Reason.LOOKUP_FAILED, ""
         if in_notebooks:
-            return Reason.NOTEBOOK
+            return Reason.NOTEBOOK, ""
         reader_id, department = self._reader_for(agent_id)
         try:
             entry = await self._records.read_entry(canonical, reader_id, department)
         except Exception:
             logger.warning("AD-1427: record %s could not be read for a settlement", canonical[:MAX_LOGGED_ID_CHARS], exc_info=True)
-            return Reason.LOOKUP_FAILED
+            return Reason.LOOKUP_FAILED, ""
         frontmatter = entry.get("frontmatter") if type(entry) is dict else None
         if not isinstance(frontmatter, dict) or not record_is_readable(
             frontmatter, scope="fleet", reader_id=reader_id, reader_department=department,
         ):
-            return Reason.NOT_FOUND
-        return Reason.COUNTED
+            return Reason.NOT_FOUND, ""
+        return Reason.COUNTED, _text_of(SourceKind.RECORD, _record_text, entry)
 
-    async def _event_reason(self, body: str) -> Reason:
+    async def _event_reason(self, body: str) -> tuple[Reason, str | None]:
         if self._event_log is None:
-            return Reason.LOOKUP_UNAVAILABLE
+            return Reason.LOOKUP_UNAVAILABLE, ""
         if not (body.isascii() and body.isdigit()) or len(body) > _MAX_EVENT_DIGITS:
-            return Reason.MALFORMED
+            return Reason.MALFORMED, ""
         try:
             rows = await self._event_log.get_event_chain(int(body), max_depth=1)
         except Exception:
             logger.warning("AD-1427: event %s could not be read for a settlement", body, exc_info=True)
-            return Reason.LOOKUP_FAILED
+            return Reason.LOOKUP_FAILED, ""
         if not rows:
-            return Reason.NOT_FOUND
-        return Reason.SETTLEMENT_ROW if rows[-1].get("category") == SETTLEMENT_CATEGORY else Reason.COUNTED
+            return Reason.NOT_FOUND, ""
+        if rows[-1].get("category") == SETTLEMENT_CATEGORY:
+            return Reason.SETTLEMENT_ROW, ""
+        return Reason.COUNTED, _text_of(SourceKind.EVENT, _event_text, rows[-1])
 
-    async def record(self, *, agent_id: str, conflict_id: str, kept: str, outcome: str, judgement: Judgement) -> bool:
-        """Write the settlement row (the module docstring's "The row"). True when the EventLog returned a row id."""
+    async def record(
+        self, *, agent_id: str, conflict_id: str, kept: str, outcome: str, judgement: Judgement, claim: str | None = None,
+    ) -> bool:
+        """Write the settlement row (the module docstring's "The row" and "The support reader"). True when the EventLog
+        returned a row id. ``claim`` is the adopted claim's value; without it the support reader reads nothing."""
         if self._event_log is None:
             return False
         sources = [
             [verdict.source_id[:MAX_LOGGED_ID_CHARS], verdict.kind.value, verdict.reason.value]
             for verdict in judgement.verdicts
         ]
-        data = {
+        data: dict[str, Any] = {
             "conflict_id": conflict_id,
             "mode": self.mode,
             "kept": kept,
@@ -368,6 +523,18 @@ class RetractionRule:
             "counted": judgement.counted,
             "sources": sources,
         }
+        if kept == "other" and judgement.judged and judgement.counted and type(claim) is str:
+            try:
+                data["support"] = [
+                    support(claim, verdict.text).value
+                    if verdict.reason is Reason.COUNTED and type(verdict.text) is str else Support.NOT_READ.value
+                    for verdict in judgement.verdicts
+                ]
+            except Exception as error:
+                logger.warning(
+                    "AD-1427: the support of the sources for %s was not read (%s); the row is written without it",
+                    conflict_id[:64], type(error).__name__[:64],
+                )
         detail = f"{outcome} {kept} {judgement.label} {judgement.counted}/{len(judgement.verdicts)}"
         try:
             shown = len(sources)
