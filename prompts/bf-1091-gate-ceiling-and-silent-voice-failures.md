@@ -834,3 +834,95 @@ BF ceiling: git log --all subjects matching BF-109[1-9]|BF-11xx: none; prompts/*
 | 7 | The new identifiers do not exist on the base | `rg -c "ceilingMs\|ttsWatchdogCeilingMs\|PTT_TTS_WATCHDOG_MAX_MS\|_hangoverReadFailureReported\|_callbackFailuresReported\|_reportCallbackFailure\|BF-1091" ui/src` | 0 | yes |
 | 8 | No console guard in the test setup, so S8's new warning fails nothing | `grep -n "console\|afterEach\|beforeEach" ui/src/test/setup.ts` | `:2` (import), `:32` (`beforeEach`) | yes |
 | 9 | The T6 anchors occur once | `rg -n "type SpeechListener\|final\?: boolean;\|await submit\('three'\);\|toBe\(2\)\);" ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx` | `:1073`, `:1077`, `:1261`, `:1262` | yes |
+
+## Build notes
+
+Written at M3 on 2026-12-20 from the tree at `9bebf20b0` (branch `fix/bf-1025-s2b4-bf-1091-batch-20261220`), the Builders' reports and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree. This change was built, reviewed and gated in one wave with BF-1025 slice 2b-4 (`prompts/bf-1025-s2b4-group-call-barge-in.md`), whose Build notes carry the other half and the wave's review accounting.
+
+### What was built
+
+- `b0fa3cb13` BF-1091: the build prompt (BF-655's ceiling follows a server chunk's expected length, and three silent voice failures log once)
+- `538c0a3fc` BF-1091, C1: the four test files (red first on the tree with slice 2b-4's build)
+- `43fb3534d` BF-1091, C2: the production blocks (the ceiling follows a server chunk's expected length, the tap skips an unreadable asked pause, the detector's two silent catches warn once)
+- `422848028` BF-1025 slice 2b-4 and BF-1091: the contracts take review round 1's repairs (six pairs of text, no code)
+- `9bebf20b0` Merge origin/main (56a086f07) into the branch of BF-1025 slice 2b-4 and BF-1091 before its broad gate
+- the documents commit that carries these Build notes (section 11 of both contracts: the Build notes, PROGRESS, DECISIONS, the reference-projects row and the regenerated ledger pair)
+
+The base of this change is `cc24fe4a8` (slice 2b-4's M2, on `88898e751`, the merge of slice 2b-2); the contract's blocks anchor on lines that no slice-2b-4 block touches (section 5). `git diff --numstat cc24fe4a8 43fb3534d -- ui`, at `43fb3534d` (C1 and C2; the files are unchanged by the later commits):
+
+```
+68	0	ui/src/__tests__/BargeInDetector.test.ts
+11	3	ui/src/audio/__tests__/voice.balancedEnd.test.tsx
+48	0	ui/src/audio/__tests__/voiceActivity.hangover.bf1025.test.ts
+24	7	ui/src/audio/bargeInDetector.ts
+16	1	ui/src/audio/voiceActivity.ts
+23	7	ui/src/components/profile/ProfileChatTab.tsx
+94	0	ui/src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx
+```
+
+The seven files are the contract's 14 blocks. The orchestrator's script `check_blocks_s2b4.py` (not in the repository) dry-applied both contracts' blocks to the base's files in memory (every SEARCH once at its step; every `old` line of section 6 once; both orders pass, so the two contracts' blocks are disjoint) and emitted the expected files. The sha256 of each file at the stages (working-tree line endings), which the seven files in the tree equal:
+
+| File | Base (`88898e751`) | After slice 2b-4's M2 | After C1 (tests) | After C2 (final) |
+|---|---|---|---|---|
+| `voiceActivity.ts` | `76BCAC6C57778E443B64ADE6059AAF8A56BF6CF27CB99CFBE1C558D982893AB8` | same | same | `92B122013EC18E93E8934720A6D265BD8EE8A44787459A5DAB4727F5EC90EA1F` |
+| `bargeInDetector.ts` | `E39BC68E6D3DF3C5F2CBE9324569339D4AC565F74A6F51129EC3885331A6C8AF` | same | same | `268AA768C2ED6EFF2A0D5546AC781FA3151415125CE2D5A188858DD89FEB12D8` |
+| `ProfileChatTab.tsx` | `480231C49DF60A18305CBBEA59628B800A2C1E1B63A0601711CB3B20AEBCAC65` | `55ABB921231BC0C2D78F40DF9001C3A29B2651CED1D0E17F8D242E630E16FC73` | same | `F56DD9A8DA209563764182DEC57018C02B7BF00F369C5FC6D058FAA0EBED0F83` |
+| `voiceActivity.hangover.bf1025.test.ts` | `B3E58864C6C41F8053AED2726F142504C78E83C4D22052F1D679BDB141C92CEB` | same | `34555E711C95A6BD29F6FC1E68437A09D9AFD4862CC7C11EFB78F415A6F78729` | same |
+| `BargeInDetector.test.ts` | `132F6B715AB4D1DBFD316D00F6502FC81E63DD561FB165D2E0F79D929FA2D73B` | same | `ABC278C93696AC2593D265B7834E19D88495779D60297643B83859DDEFA3FA0E` | same |
+| `ProfileChatTab.audioControl.test.tsx` | `91754E8DAA60EA6003E19F52D9964FB3C685E760D7CA9D4EEEE802287768303D` | same | `DD72A50DAF415E825EEA857B7D02A3DB46C3D5034C4FBAF6EC814B56BB3122AB` | same |
+| `voice.balancedEnd.test.tsx` | `F8151C0A03347E8BC8A4AFC7A5840FCB1E147F13C45F5813603EA89B0A2D9E1B` | same | `2F087E43956D6A2D3AB8E05BD3B0F17A3749DF041C08685F6720977BEA9AD3A5` | same |
+
+### Red first (C1) and the focused sets (C2)
+
+The Builder's guarded runs (`vitest_guarded.ps1`, one worker; each row is the run's `Test Files` and `Tests` summary lines, read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`, `c1-1091-*` and `c2-1091-*`), on the tree with slice 2b-4's build:
+
+| Run (label) | What was run | `Test Files` | `Tests` | Red cases |
+|---|---|---|---|---|
+| `c1-1091-baseC` | Run C (8 files of section 7) on the unedited tree | 8 passed (8) | 79 passed (79) | none |
+| `c1-1091-baseD` | Run D (5 files) on the unedited tree | 5 passed (5) | 89 passed (89) | none |
+| `c1-1091-red` | C1: the four test files of section 4, no production block | 4 failed (4) | 7 failed, 76 passed (83) | V5, V6, D5, D6, W1, W4 and the updated source-level case of `voice.balancedEnd.test.tsx` |
+| `c2-1091-runC` | C2: Run C with the production blocks | 8 passed (8) | 83 passed (83) | none |
+| `c2-1091-runD` | C2: Run D with the production blocks | 5 passed (5) | 93 passed (93) | none |
+
+The 7 red cases are the ones section 4's table lists; W2, W3, the BF-655 mirror cases and the cases the files already had stayed green. The first failing assertion of each, from the saved red log and the Builder's report: V5 and V6 `Error: the pause store failed`, thrown by the test's getter through `voiceActivity.ts:124` (the frame's promise rejected at the read, so `pump` throws); D5 `BargeInDetector.test.ts:357`, `expect(warn.mock.calls).toEqual([[BARGE_IN_FAILED, ...]])` got `[]`; D6 `:380`, the same expectation, which is D6's premise line (on the base D6 never reaches its unsubscribe half); W1 `ProfileChatTab.audioControl.test.tsx:1298`, `expect(canListen()).toBe(false)` after `advance(45_000)` got true; W4 `:1350`, the same after `advance(299_999)`; the updated case `voice.balancedEnd.test.tsx:405`, the `toMatch` of `const ceilingMs = ttsWatchdogCeilingMs(event.expected_ms);` failed. The Builder found no blocker, no finding and no departure; the warnings of Run D equal the base's (act(...) and the three.js duplicate-instance notice), and S8 of `conversationController.bargeIn.bf1025s2b2.test.ts` now prints one BF-1091 barge-in warning and asserts none, as section 4 says.
+
+### Campaign of record
+
+The joint campaign of both contracts' section 6 (27 rows, 16 of this slice), run by the orchestrator through the guarded wrapper with one worker on the final code (`tools/run_wave2_rows.py`, not in the repository; the wrapper's start bound was set to 84% commit charge). Each run applies the row's scratch edit to the bytes of its production file, runs the test file of the row's named case once, and restores the file by sha256; a row counts as killed only when its named case is among the failed cases. Row A4's named case V6 is killed while V5 (which runs first in file order) spends the report, as the table says. The record has 29 runs, 0 restore failures and none not as expected; this slice's part:
+
+| Run | File | Named case | `Tests` line | Cases that failed (named case in bold) |
+|---|---|---|---|---|
+| BASE-B | none (baseline: the four test files of BF-1091) | none | 83 passed (83) | none |
+| BF-1091 A1 | `voiceActivity.ts` | V5 | 2 failed, 9 passed (11) | **V5**, V6 |
+| BF-1091 A2 | `voiceActivity.ts` | V6 | 1 failed, 10 passed (11) | **V6** |
+| BF-1091 A3 | `voiceActivity.ts` | V5 | 2 failed, 9 passed (11) | **V5**, V6 |
+| BF-1091 A4 | `voiceActivity.ts` | V6 | 1 failed, 10 passed (11) | **V6** |
+| BF-1091 B1 | `bargeInDetector.ts` | D5 | 2 failed, 14 passed (16) | **D5**, D6 |
+| BF-1091 B2 | `bargeInDetector.ts` | D6 | 1 failed, 15 passed (16) | **D6** |
+| BF-1091 B3 | `bargeInDetector.ts` | D6 | 1 failed, 15 passed (16) | **D6** |
+| BF-1091 B4 | `bargeInDetector.ts` | D5 | 2 failed, 14 passed (16) | **D5**, D6 |
+| BF-1091 B5 | `bargeInDetector.ts` | D5 | 2 failed, 14 passed (16) | **D5**, D6 |
+| BF-1091 R1 | `ProfileChatTab.tsx` | W1 | 2 failed, 44 passed (46) | **W1**, W4 |
+| BF-1091 R2 | `ProfileChatTab.tsx` | W3 | 1 failed, 45 passed (46) | **W3** |
+| BF-1091 R3 | `ProfileChatTab.tsx` | W4 | 1 failed, 45 passed (46) | **W4** |
+| BF-1091 R4 | `ProfileChatTab.tsx` | W3 | 1 failed, 45 passed (46) | **W3** |
+| BF-1091 R5 | `ProfileChatTab.tsx` | W1 | 1 failed, 45 passed (46) | **W1** |
+| BF-1091 R6 | `ProfileChatTab.tsx` | W1 | 1 failed, 45 passed (46) | **W1** |
+| BF-1091 R7 | `ProfileChatTab.tsx` | W1 | 1 failed, 45 passed (46) | **W1** |
+
+### Type check and the whole UI suite
+
+`npx tsc -b` exited 0 in 22.2 s (peak 1,353 MB) through the guarded wrapper (`tsc_guarded.ps1`, milestone `wave2-final`, no gate running) on the tree at `8500efaed`. The whole UI suite: `npx vitest run --maxWorkers=2 --cache=false` through the capped runner (`run_suite_bf1089.ps1`: 2 workers, a 2,560 MB tree cap, 900 s wall) on the same tree, whose `ui` tree (`dfd9974baa488182b12eff9bb5d5fad0f574d88c`) is the code candidate's: `Test Files` 561 passed (561), `Tests` 6717 passed | 1 skipped (6718), exit 0 in 540.9 s with a peak tree memory of 2,523 MB (37 MB under the cap), and the operator's archive file unchanged by the run (BF-1089's check). The count is slice 2b-2's whole-suite count (6698 passed | 1 skipped) plus this wave's 19 new cases (11 and 8). The merge of `origin/main` (`56a086f07`: pull requests #2206 and #2208, nothing under `ui/`) left the `ui` tree of the head unchanged (`git rev-parse 9bebf20b0:ui` prints `dfd9974baa488182b12eff9bb5d5fad0f574d88c`), so both results stand for the merged head.
+
+### Review
+
+The review of this change is part of the wave's: the accounting by finding id and disposition is in slice 2b-4's Build notes (`prompts/bf-1025-s2b4-group-call-barge-in.md`, section "Review"), where each of the pre-build reviews, the three code-review rounds and the Architect's rulings is listed once. The findings that changed this contract's text: pre-build F4 (the cap's universal claim), F6 (the press reopens the gate in its continuation), F9 (S8 does not inspect warnings), S1 to S3 (the warning texts' continuation, the narrowed claim about `_detachBargeIn`'s catch, F251's scope in section 12), R2-4 (the closing sentence of the unsubscribe text) and R2-5 (the ceiling is only a self-heal allowance); code-review round 1's F3 (Absence row 5 names the single-entry guard's glob) and F5 (commit messages end with `Refs #2034`, then `Refs #1959`), and one self-audit pair in section 12 (the live-check sentence names A1 only).
+
+### Departures
+
+None from the contract's blocks or its tests: every SEARCH occurred once and was applied as written, and the seven files equal the oracle's stages. The Builder's one reading: vitest does not type-check, so whether `event.expected_ms` type-checks was left to `tsc -b`, which passed (above).
+
+### Findings recorded
+
+- Section 9's deferrals stay where they are: a browser-spoken chunk over 45 s, a first-sound hold longer than the margin, a server chunk that plays longer than 5 min (the cap) and the silent catch in the controller's `_detachBargeIn`; they are recorded in section 9 and in DECISIONS. F253 of #2034 (a browser-spoken piece of a pipelined reply is not awaited) stays open there.
+- Review round 1's F4 and F6 are in slice 2b-4's Build notes (section "Review").

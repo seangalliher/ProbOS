@@ -1114,3 +1114,117 @@ d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py
 | 7 | Only T3 cites a line of `useMeetingVoice.ts`; nothing cites `ProfileChatTab.tsx` by line | `rg -n "useMeetingVoice\.ts:\d" ui/src`; `rg -n "ProfileChatTab\.tsx:\d" ui/src` | T3 `:203`; nothing | yes |
 | 8 | All uses of `oneToOneCallSpeech` and `agentSpeakingRef` | `rg -n "oneToOneCallSpeech\|agentSpeakingRef" ui/src` | `ProfileChatTab.tsx:1383,1384,1386,1387,1388,2464` | yes |
 | 9 | No stand-in for the controller hands out a capture that calls `agentSpeaking`, apart from T2 | `rg -c "agentSpeaking\(\|stopReplies" ui/src` | `conversationController.ts:4`, T2 `:17`, `ProfileChatTab.tsx:2` | yes |
+
+## Build notes
+
+Written at M3 on 2026-12-20 from the tree at `9bebf20b0` (branch `fix/bf-1025-s2b4-bf-1091-batch-20261220`), the Builders' reports and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree. This slice was built, reviewed and gated in one wave with BF-1091 (`prompts/bf-1091-gate-ceiling-and-silent-voice-failures.md`), whose Build notes carry the other half.
+
+### What was built
+
+- `73a0b2d94` BF-1025 slice 2b-4: the build prompt (speaking over the crew in a group call stops the whole room)
+- `b0fa3cb13` BF-1091: the build prompt (the companion slice's contract)
+- `54fa77fce` BF-1025 slice 2b-4, M1: the three test files (red first on the base)
+- `cc24fe4a8` BF-1025 slice 2b-4, M2: the production blocks (stopReplies, the group report with its path, and the view's report and stops)
+- `538c0a3fc` and `43fb3534d`: BF-1091's C1 (four test files) and C2 (three production files; its Build notes)
+- `422848028` BF-1025 slice 2b-4 and BF-1091: the contracts take review round 1's repairs (six pairs of text, no code)
+- `c4f20fd07` BF-1025 slice 2b-4: the contract's group-call decision table names the steps its rows apply to (review round 2: R2-2 and one self-audit row)
+- `9bebf20b0` Merge origin/main (56a086f07) into the branch of BF-1025 slice 2b-4 and BF-1091 before its broad gate
+- the documents commit that carries these Build notes (section 11 of both contracts: the Build notes, PROGRESS, DECISIONS, the reference-projects row and the regenerated ledger pair)
+
+The base of this change is `88898e751` (the merge of slice 2b-2), so the lists below show the wave's files, three of them this slice's alone. `git diff --name-status 88898e751 9bebf20b0 -- ui`, at `9bebf20b0` (the five other files are BF-1091's):
+
+```
+M	ui/src/audio/__tests__/conversationController.bargeIn.bf1025s2b2.test.ts
+M	ui/src/audio/__tests__/useMeetingVoice.test.tsx
+M	ui/src/audio/conversationController.ts
+M	ui/src/audio/useMeetingVoice.ts
+M	ui/src/components/profile/ProfileChatTab.tsx
+M	ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+`git diff --numstat 54fa77fce^ cc24fe4a8 -- ui` (this slice's two commits; `ProfileChatTab.tsx` is also changed by BF-1091's C2 in other lines):
+
+```
+49	0	ui/src/audio/__tests__/conversationController.bargeIn.bf1025s2b2.test.ts
+63	0	ui/src/audio/__tests__/useMeetingVoice.test.tsx
+14	8	ui/src/audio/conversationController.ts
+10	1	ui/src/audio/useMeetingVoice.ts
+20	12	ui/src/components/profile/ProfileChatTab.tsx
+194	37	ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+The six files are the contract's 25 blocks, in two stages. The orchestrator's script `check_blocks_s2b4.py` (not in the repository) dry-applied both contracts' blocks to the base's files in memory (every SEARCH once at its step; every `old` line of section 6 once in the final text; both orders pass, so the two contracts' blocks are disjoint) and emitted the expected files. The sha256 of each file at the two stages (working-tree line endings), which the six files in the tree equal:
+
+| File | Base (`88898e751`) | After M1 (tests) | After M2 (final) |
+|---|---|---|---|
+| `useMeetingVoice.ts` | `37CFBEDCE99A716F148A91EA1E679263EA0F9F2F78E437A38C6A197525330005` | same | `9E7AC628F9B04F94BDF0FBE39C6BA26D7FE90FD09105F9EDC33A3D7F9FDDF71F` |
+| `conversationController.ts` | `522BA3C0A733A77D8E09B705F097071C66265F7FB4EC77C8851543A332B16E7A` | same | `4F2401EE3595478B7EB8568E73481D66F02B88F5E8890132CE3365997D46C013` |
+| `ProfileChatTab.tsx` | `480231C49DF60A18305CBBEA59628B800A2C1E1B63A0601711CB3B20AEBCAC65` | same | `55ABB921231BC0C2D78F40DF9001C3A29B2651CED1D0E17F8D242E630E16FC73` (this slice alone; `F56DD9A8DA209563764182DEC57018C02B7BF00F369C5FC6D058FAA0EBED0F83` with BF-1091's C2) |
+| `useMeetingVoice.test.tsx` | `F9D3CD2234C0AC49BD663ECD17F0DA002AA56FF07B5DC10D1EAA03EE11651243` | `164FFD0407B29350E9893FE61FDE221A3F216C5D365FFD27900B651DD76FB836` | same |
+| `conversationController.bargeIn.bf1025s2b2.test.ts` | `73BBF627FA84A65E84498FD7C12C0B01562BEAC2CF1BCF6D893257393B0FA930` | `F879A2A608E2B134C3AAC764DDFA576C0B12483F15B22599EC5E07779136F42B` | same |
+| `ProfileChatTab.pressStop.bf1025s2a.test.tsx` | `63F28E8477F8ACA5C3B70335F00A97C9B65E58AB250696FF3BA9F7A42F3DB8E7` | `FBE8C3D9B94A773C65C8E63EBBDC35B3E4EFC95D0D3251BA81359143BB7B28D8` | same |
+
+### Red first (M1) and the focused sets (M2)
+
+The Builder's guarded runs (`vitest_guarded.ps1`, one worker; each row is the run's `Test Files` and `Tests` summary lines, read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`, `m1-2b4-*` and `m2-2b4-*`):
+
+| Run (label) | What was run | `Test Files` | `Tests` | Red cases |
+|---|---|---|---|---|
+| `m1-2b4-baseA` | Run A (10 files of section 7) on the unedited tree | 10 passed (10) | 187 passed (187) | none |
+| `m1-2b4-baseB` | Run B (12 files) on the unedited tree | 12 passed (12) | 187 passed (187) | none |
+| `m1-2b4-red` | M1: the three test files of section 4, no production block | 3 failed (3) | 8 failed, 84 passed (92) | M1, M2, S10, S12, G1, G3, G4, G6 |
+| `m2-2b4-runA` | M2: Run A with the production blocks | 10 passed (10) | 192 passed (192) | none |
+| `m2-2b4-runB` | M2: Run B with the production blocks | 12 passed (12) | 193 passed (193) | none |
+
+The 8 red cases are the ones section 4's table lists; S11, G2, G5 and the 81 cases the files already had stayed green. The first failing assertion of each, from the saved red log: M1 and M2 `stopReplies is not a function`; S10 the logged line reads `path=call` where `path=group` is expected; S12 the same; G1, G4 and G6 the tap-subscriber count is 1 where 2 is expected (a group call attaches no detector on the base); G3 `stopSpeaking` was called 0 times where once is expected. T3-E4's one reading (the line number of its comment text) printed `126:`, so the comment text stands. The Builder found no blocker and no departure; the warnings of Run A and Run B equal the base's.
+
+### Campaign of record
+
+The joint campaign of both contracts' section 6 (27 rows, 11 of this slice), run by the orchestrator through the guarded wrapper with one worker on the final code (`tools/run_wave2_rows.py`, not in the repository; the wrapper's start bound was set to 84% commit charge). Each run applies the row's scratch edit to the bytes of its production file, runs the test file of the row's named case once, and restores the file by sha256; a row counts as killed only when its named case is among the failed cases. The probe asserts its premises (every `old` once in its file, every killer case present in its test file, the five production files at the expected hashes). The record has 29 runs, 0 restore failures and none not as expected; this slice's part:
+
+| Run | File | Named case | `Tests` line | Cases that failed (named case in bold) |
+|---|---|---|---|---|
+| BASE-A | none (baseline: the three test files of slice 2b-4) | none | 92 passed (92) | none |
+| 2b-4 C1 | `conversationController.ts` | S10 | 2 failed, 10 passed (12) | **S10**, S12 |
+| 2b-4 C2 | `conversationController.ts` | S1 | 4 failed, 8 passed (12) | **S1**, S2, S5, S8 |
+| 2b-4 U1 | `useMeetingVoice.ts` | M1 | 1 failed, 30 passed (31) | **M1** |
+| 2b-4 V1 | `ProfileChatTab.tsx` | G1 | 4 failed, 45 passed (49) | **G1**, G3, G4, G6 |
+| 2b-4 V2 | `ProfileChatTab.tsx` | B6 | 1 failed, 48 passed (49) | **B6** |
+| 2b-4 V3 | `ProfileChatTab.tsx` | G5 | 1 failed, 48 passed (49) | **G5** |
+| 2b-4 V4 | `ProfileChatTab.tsx` | G4 | 2 failed, 47 passed (49) | G1, **G4** |
+| 2b-4 V5 | `ProfileChatTab.tsx` | G1 | 2 failed, 47 passed (49) | **G1**, G3 |
+| 2b-4 V6 | `ProfileChatTab.tsx` | B7 | 1 failed, 48 passed (49) | **B7** |
+| 2b-4 V7 | `ProfileChatTab.tsx` | G6 | 1 failed, 48 passed (49) | **G6** |
+| 2b-4 V8 | `ProfileChatTab.tsx` | B1 | 9 failed, 40 passed (49) | **B1**, B2, B3, B4, G1, G3, G4, G5, G6 |
+
+Row V7 is what shows that G6 pins the press stop: on the base G6 fails earlier, at its detector premise (section 4's cell was corrected in review round 1, finding F2).
+
+### Type check and the whole UI suite
+
+`npx tsc -b` exited 0 in 22.2 s (peak 1,353 MB) through the guarded wrapper (`tsc_guarded.ps1`, milestone `wave2-final`, no gate running) on the tree at `8500efaed`. The whole UI suite: `npx vitest run --maxWorkers=2 --cache=false` through the capped runner (`run_suite_bf1089.ps1`: 2 workers, a 2,560 MB tree cap, 900 s wall) on the same tree, whose `ui` tree (`dfd9974baa488182b12eff9bb5d5fad0f574d88c`) is the code candidate's: `Test Files` 561 passed (561), `Tests` 6717 passed | 1 skipped (6718), exit 0 in 540.9 s with a peak tree memory of 2,523 MB (37 MB under the cap), and the operator's archive file unchanged by the run (BF-1089's check). The count is slice 2b-2's whole-suite count (6698 passed | 1 skipped) plus this wave's 19 new cases (11 and 8). The merge of `origin/main` (`56a086f07`: pull requests #2206 and #2208, nothing under `ui/`) left the `ui` tree of the head unchanged (`git rev-parse 9bebf20b0:ui` prints `dfd9974baa488182b12eff9bb5d5fad0f574d88c`), so both results stand for the merged head.
+
+### Review
+
+Every review was by reading (no review ran code); each reviewer was a fresh `Diff Reviewer` on `gpt-6.1-sol`, a different model family from the Builders and the author, briefed with properties to verify. The reports are kept in the orchestrator's session records (`files/hxi/review-wave2-preview.out.md`, `review-wave2-preview-r2.out.md`, `review-wave2-r1.out.md`, `review-wave2-r2.out.md`, `review-wave2-r3.out.md`) with the Architect's answers beside them (`architect-wave2-repair.out.txt`, `architect-wave2-repair2.out.txt`, `architect-wave2-r1repair.out.txt`, `architect-wave2-r2repair.out.txt`, `architect-wave2-brake.out.txt`). This section is the accounting by finding id and disposition; the orchestrator verified each finding by reading before it was acted on, and the commit messages of the two contract commits, which state counts of the two pre-build reviews, are history of local commits and rest on this list.
+
+**Before any code was built (the two contracts as drafted, with the code their blocks give).**
+
+- **Pre-build review 1:** NOT READY, nine findings F1 to F9 and three suggestions S1 to S3, all settled by the Architect's repair 1 (39 pairs). F1 (the echo gate's ref is not cleared synchronously by the stop): adopted as wording only, the code change declined (no case can tell the clear from the mirror effect, and clearing it would pass a transcript the gate held a moment before: section 2.3 and its "Rejected" list). F2 (his words are held, not sent at once, when a newer send is pending): adopted as wording, the extra test case declined (BF-1088's own cases pin the held path). F3 (the speech double returned no utterance id, so the sequencer matched by agent): adopted, the new block T3-E9. F4 (the 5 min cap cannot protect every legitimate chunk) and F6 (a press reopens the gate in its continuation, not at once): adopted, BF-1091's text. F5 (the live check could class the answer batch's speech as a stop defect): adopted. F7 (one detector per reply is not guaranteed): adopted, section 2.2. F8 (the base's batch-ending census said "only"): adopted. F9 (S8 was reported as asserting no warning): adopted. S1 (the warning texts name what still happens) and S2 (the claim about `_detachBargeIn`'s catch): adopted, modified; S3 (the scope of F251's sentence in section 12): adopted.
+- **Pre-build review 2** (of repair 1's delta): NOT READY, six findings R2-1 to R2-6 (three P2, three P3), every one introduced by repair 1's own new text: R2-1 (his words go at once only when no turn is pending and no speech is held), R2-2 (the live check's labelling of the answer batch), R2-3 (two decision rows for one observation), R2-4 (the unsubscribe text's closing sentence), R2-5 (the ceiling is only a self-heal allowance: a terminal `'end'` opens the gate at once), R2-6 (two test comments naming a block id or a slice). Settled by the Architect's repair 2 (14 pairs, deleting or narrowing only: A22 to A30 and B17 to B21). No third pre-build review was run.
+
+**After the build (three rounds on the candidate and its repairs; no finding changed the code).**
+
+- **Round 1** (the whole candidate `43fb3534d`): NOT READY, six findings F1 to F6 (one P2, five P3), `Size findings: 0`, and every one of the 15 code properties held. F1 (section 12's decision row routed every missed group line to 2b-3), F2 (G6's red-first cell named a failure the base never reaches), F3 (BF-1091's Absence row 5 said no scanner reads the tap or the detector) and F5 (BF-1091's instruction on how commits end): repaired by the Architect's pairs A31, A32, B22 and B23, with two self-audit pairs, A33 (Absence row 6) and B24 (the live-check sentence names A1 only). F4 (the updated source-level case of `voice.balancedEnd.test.tsx` has no case id in its title): declined, because it is an existing case identified by its title. F6 (the review counts of the two contract commits): answered by this section.
+- **Round 2** (the six-line delta `e23917bd5`): NOT READY, two P3 findings. R2-1 (that commit's own reference lines ran in the wrong order): repaired by amending its message. R2-2 (the row for a first missed group line had no step qualifier): pair A34, with the self-audit pair A35 on the row "Stopped, but "Everyone, wait" not sent".
+- **Round 3** (the delta `c4f20fd07`): NOT READY, two P3 findings, neither introduced by the delta. R3-1 (the decision table has no rule for a result that matches more than one row) and R3-2 (slice 2b-2's A1 table has the unqualified "not sent" row): at the round-three brake the Architect ruled rescope, no fourth round, and wrote A36 (one reading rule above the table) and C1 ("In step 1 or 2:" on A1's row), text only (commit `8500efaed`). R3-1 is rescoped by A36, R3-2 by C1.
+- **Totals:** ten findings in the three rounds (6, 2 and 2), none about the code; each round ended `Size findings: 0`.
+
+### Departures
+
+None from the contract's blocks or its tests: every SEARCH occurred once and was applied as written, and the six files equal the oracle's stages. Two readings, neither a departure: (1) on the base G6 fails at its detector premise (the tap-subscriber count is 1 where 2 is expected) before it reaches the press, so section 4's cell for G6 was corrected in review round 1 (finding F2), and row V7 is what shows that G6 pins the press stop; (2) section 5's census counts are base counts: after the build `rg -c "agentSpeaking\(|stopReplies" ui/src` prints 5, 3, 25, 7, 3 and 1 lines in `conversationController.ts`, `useMeetingVoice.ts`, `conversationController.bargeIn.bf1025s2b2.test.ts`, `useMeetingVoice.test.tsx`, `ProfileChatTab.tsx` and `ProfileChatTab.pressStop.bf1025s2a.test.tsx` (the Builder's count; section 5's 4, 17 and 2 are the base's), and `useMeetingVoice(` is defined at `useMeetingVoice.ts:64`, five lines later than the base's 59, because UMV-E1 adds five lines.
+
+### Findings recorded
+
+- Review round 1's F4 (the updated source-level case of `voice.balancedEnd.test.tsx` has no case id in its title): declined and not filed, because it is an existing case identified by its title.
+- Slice 2b-2's A1 table: its row "She stops but "Ezri, wait" is not sent" now applies to steps 1 and 2 only (C1, review round 3's R3-2); the body of the merged pull request #2205 keeps the old wording.
+- Nothing else is filed: section 9's deferrals stay where they are (slices 2b-3, 2c and 2b-5 on #1959; #2034's F253).
