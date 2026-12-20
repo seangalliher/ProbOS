@@ -115,6 +115,7 @@ STORE_WRITE_FILES: Final[dict[str, Pending | System | OutsideRuntime]] = {
     "src/probos/cognitive/belief_shadow_store.py": System(SHIP, "the belief revision shadow ledger: each change a revision hook would make (AD-1426)"),
     "src/probos/cognitive/clinical_audit_store.py": System(SHIP, "the clinical audit log"),
     "src/probos/cognitive/counselor.py": System(SHIP, "cognitive profiles and assessments, keyed by the agent assessed (D239)"),
+    "src/probos/cognitive/deliberation_shadow_store.py": System(SHIP, "the deliberation shadow: how each group chat fan-out spread and converged (AD-1428)"),
     "src/probos/cognitive/drill_calendar_store.py": System(SHIP, "the drill calendar's change record: each drill scheduled, executed or marked missed (AD-628i)"),
     "src/probos/cognitive/elastic_team_store.py": System(SHIP, "elastic team specs, worker slots, attempts and their outcomes"),
     "src/probos/cognitive/journal.py": System(SHIP, "the cognitive journal: model-call metrics, chain traces, causal templates, optimisation records"),

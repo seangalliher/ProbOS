@@ -18,12 +18,14 @@ Probes:
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
 import time
 from typing import Any
 
 from probos.cognitive.qualification import TestResult
+from probos.cognitive.qualification_notice import NOTICE_NOT_RECORDED, notice_state_of_inputs
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +166,9 @@ class ScaffoldDecompositionProbe:
     tier = 3
     description = "Architecture multiplier - scaffold vs raw LLM ability"
     threshold = 0.0  # Profile measurement
+    # AD-1374 S1 (#1929): sends no probe and records the notice population of the stored results it counts; the
+    # harness keeps a test's own notice state only for a test that declares this.
+    notice_state_from_inputs = True
 
     async def run(self, agent_id: str, runtime: Any) -> TestResult:
         t0 = time.time()
@@ -194,6 +199,8 @@ class ScaffoldDecompositionProbe:
         # BF-988 (#1523): an input whose judge failed is not a measurement, so the aggregate is not either.
         inconclusive_inputs: list[str] = []  # "<agent_id>:<test_name>"
         inconclusive_tests: set[str] = set()
+        # AD-1374 S1 (#1929): the results counted below, whose notice population this aggregate records.
+        counted: list[TestResult] = []
 
         for test_name, test in tier1_tests.items():
             test_actuals: list[float] = []
@@ -203,6 +210,7 @@ class ScaffoldDecompositionProbe:
                     inconclusive_inputs.append(f"{cid}:{test_name}")
                     inconclusive_tests.add(test_name)
                 elif result is not None and result.error is None:
+                    counted.append(result)
                     test_actuals.append(result.score)
                     actual_scores.append(result.score)
                     thresholds.append(test.threshold)
@@ -233,8 +241,18 @@ class ScaffoldDecompositionProbe:
             "tests_measured": len(per_test_multipliers),
             "per_test_multipliers": per_test_multipliers,
         }
+        notice_state = notice_state_of_inputs(counted)
         if inconclusive_inputs:
             details["inconclusive_inputs"] = inconclusive_inputs
+        elif notice_state != NOTICE_NOT_RECORDED and store.records_notice_state is not True:
+            # AD-1374 S1 (#1929): no input was inconclusive (BF-988's branch above), and this store would save an
+            # aggregate of noticed results as unnoticed, so the aggregate is a skip here (drift analysis leaves a skip
+            # out, BF-992). The error text keeps both baseline paths, which mark only a result without an error, from
+            # marking it.
+            return dataclasses.replace(
+                _skip_result(self.name, "notice_state_not_recorded"),
+                error="notice state not recorded by the store",
+            )
 
         duration_ms = (time.time() - t0) * 1000
         return TestResult(
@@ -251,6 +269,7 @@ class ScaffoldDecompositionProbe:
                 f"{', '.join(sorted(inconclusive_tests))}"
             ) if inconclusive_inputs else None,
             inconclusive=bool(inconclusive_inputs),
+            notice_state=notice_state,
         )
 
 
