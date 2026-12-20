@@ -10,6 +10,9 @@
  *
  *  BF-1025 slice 2b-2: the B cases (barge-in in a 1:1 call) send frames with a Silero score to every subscriber of the
  *  same mock, the real AD-760 detector among them.
+ *
+ *  BF-1025 slice 2b-4: the G cases (barge-in in a group call) run the real meeting voice (`meeting.real`) over the
+ *  same speech bus, so its sequencer speaks each reply through `speakResponse` and waits for that reply's `'end'`.
  */
 import {
   act,
@@ -117,10 +120,11 @@ const speech = vi.hoisted(() => {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    start(agentId: string): void {
+    start(agentId: string): number {
       utterances += 1;
       playing.set(agentId, utterances);
       emit({ type: 'start', agent_id: agentId, utterance_id: utterances });
+      return utterances;
     },
     endSentence(agentId: string): void {
       const utteranceId = playing.get(agentId) ?? 0;
@@ -144,7 +148,8 @@ const speech = vi.hoisted(() => {
   };
 });
 
-const meeting = vi.hoisted(() => ({ speaking: null as string | null }));
+/** The meeting voice: the stand-in's speaker, or `real` for the real hook (a G case sets it before it mounts). */
+const meeting = vi.hoisted(() => ({ speaking: null as string | null, real: false }));
 
 /** The voice-activity tap: it keeps its subscribers, so a case can reach the open mic's handler. */
 const pcm = vi.hoisted(() => {
@@ -166,6 +171,7 @@ const mocks = vi.hoisted(() => ({
   startListening: vi.fn(),
   stopListening: vi.fn(),
   speakMeetingReplies: vi.fn(),
+  stopMeetingReplies: vi.fn<() => void>(),
   startCameraStream: vi.fn(async () => undefined),
   stopCameraStream: vi.fn(async () => undefined),
 }));
@@ -199,13 +205,20 @@ vi.mock('../../../audio/voiceActivity', () => ({
   subscribePcm: (handler: PcmHandler) => pcm.subscribe(handler),
 }));
 
-vi.mock('../../../audio/useMeetingVoice', () => ({
-  // Like the real hook, no crew member speaks outside an active meeting (useMeetingVoice.ts:121-124 settles such a batch at once).
-  useMeetingVoice: (opts: { meetingActive: boolean }) => ({
-    speakReplies: mocks.speakMeetingReplies,
-    speakingAgentId: opts.meetingActive ? meeting.speaking : null,
-  }),
-}));
+vi.mock('../../../audio/useMeetingVoice', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../audio/useMeetingVoice')>();
+  return {
+    // A G case sets `meeting.real` before it mounts and never while mounted, so each view calls one hook throughout.
+    useMeetingVoice: (opts: Parameters<typeof actual.useMeetingVoice>[0]) => (meeting.real
+      ? actual.useMeetingVoice(opts)
+      // Like the real hook, no crew member speaks outside an active meeting (useMeetingVoice.ts:126-129 settles such a batch at once).
+      : {
+        speakReplies: mocks.speakMeetingReplies,
+        speakingAgentId: opts.meetingActive ? meeting.speaking : null,
+        stopReplies: mocks.stopMeetingReplies,
+      }),
+  };
+});
 
 vi.mock('../../../hooks/useCameraStream', () => ({
   startCameraStream: mocks.startCameraStream,
@@ -509,6 +522,7 @@ beforeEach(() => {
   _resetTransformersSttStatus();
   speech.reset();
   meeting.speaking = null;
+  meeting.real = false;
   pcm.handlers.clear();
   groupReplies = [];
   snapshotBefore = useSettingsStore.getState().snapshot;
@@ -1165,35 +1179,38 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
   });
 });
 
-describe('BF-1025 S2b-2 barge-in in a 1:1 call', () => {
-  /** About -20 dBFS: over the default -45 dB floor. */
-  const LOUD = new Float32Array(480).fill(0.1);
-  /** About -60 dBFS: under the floor. */
-  const QUIET = new Float32Array(480).fill(0.001);
-  let logged: string[] = [];
+/** About -20 dBFS: over the default -45 dB floor. */
+const LOUD = new Float32Array(480).fill(0.1);
+/** About -60 dBFS: under the floor. */
+const QUIET = new Float32Array(480).fill(0.001);
+/** The console.info lines of the B and G cases; each of their describes spies on it (`spyOnInfo`). */
+let logged: string[] = [];
 
-  /** Frames from the voice-activity loop, sent to every tap subscriber with their Silero score. */
-  function voiceFrames(count: number, frame: Float32Array, score: number): void {
-    act(() => {
-      for (let i = 0; i < count; i += 1) {
-        for (const handler of [...pcm.handlers]) handler.onFrame?.(frame, 16000, score);
-      }
-    });
-  }
-
-  const bargeInLines = (): string[] => logged.filter((line) => line.startsWith('BF-1025 barge-in '));
-
-  /** A live group call of the lead and a peer, in conversation mode; startup settled. */
-  async function mountGroupCallConversation(): Promise<void> {
-    seed(mkThread(GROUP, ['captain', AGENT_ID, PEER_ID], true), { tts: false, callAudio: true, conversation: true });
-    await renderProfileChat({ agentId: AGENT_ID, threadId: GROUP });
-    await act(async () => { await flush(); });
-  }
-
-  beforeEach(() => {
-    logged = [];
-    vi.spyOn(console, 'info').mockImplementation((...args: unknown[]) => { logged.push(String(args[0])); });
+/** Frames from the voice-activity loop, sent to every tap subscriber with their Silero score. */
+function voiceFrames(count: number, frame: Float32Array, score: number): void {
+  act(() => {
+    for (let i = 0; i < count; i += 1) {
+      for (const handler of [...pcm.handlers]) handler.onFrame?.(frame, 16000, score);
+    }
   });
+}
+
+const bargeInLines = (): string[] => logged.filter((line) => line.startsWith('BF-1025 barge-in '));
+
+/** A live group call of the lead and a peer, in conversation mode; startup settled. */
+async function mountGroupCallConversation(): Promise<void> {
+  seed(mkThread(GROUP, ['captain', AGENT_ID, PEER_ID], true), { tts: false, callAudio: true, conversation: true });
+  await renderProfileChat({ agentId: AGENT_ID, threadId: GROUP });
+  await act(async () => { await flush(); });
+}
+
+function spyOnInfo(): void {
+  logged = [];
+  vi.spyOn(console, 'info').mockImplementation((...args: unknown[]) => { logged.push(String(args[0])); });
+}
+
+describe('BF-1025 S2b-2 barge-in in a 1:1 call', () => {
+  beforeEach(spyOnInfo);
 
   afterEach(() => {
     vi.mocked(console.info).mockRestore();
@@ -1284,8 +1301,8 @@ describe('BF-1025 S2b-2 barge-in in a 1:1 call', () => {
     expect(bargeInLines()).toEqual([]);
   });
 
-  // B6: a group call of the lead and a peer in conversation mode; the lead's speech plays, then ends.
-  it('B6 a group call attaches no detector: speech over the lead stops nothing', async () => {
+  // B6: a group call of the lead and a peer in conversation mode; the lead's speech plays with no crew reply speaking, then ends.
+  it('B6 in a group call the lead\'s speech with no crew reply speaking attaches no detector: speech over it stops nothing', async () => {
     await mountGroupCallConversation();
     expect(getConversationState()).toBe('listening');
     const taps = pcm.handlers.size;
@@ -1332,4 +1349,144 @@ describe('BF-1025 S2b-2 barge-in in a 1:1 call', () => {
       expect(chatLines).toHaveLength(episodes);
     },
   );
+});
+
+describe('BF-1025 S2b-4 barge-in in a group call', () => {
+  const FIRST: GroupReply = { agent_id: PEER_ID, callsign: 'Peer', text: 'First reply.' };
+  const SECOND: GroupReply = { agent_id: AGENT_ID, callsign: 'Host', text: 'Second reply.' };
+
+  /** The agent replies the group thread shows, sorted. */
+  const shownReplies = (): string[] => (useStore.getState().threadMessages.get(GROUP) ?? [])
+    .filter((message) => message.role === 'agent')
+    .map((message) => message.text)
+    .sort();
+
+  /** The texts the meeting voice has asked to speak, in order. */
+  const spokenTexts = (): string[] => mocks.speakResponse.mock.calls.map((call) => String(call[0]));
+
+  const groupPosts = (): unknown[] => postsTo(`/api/threads/${GROUP}/messages`).map((body) => body.body);
+
+  /** A group call in conversation mode with the real meeting voice; a typed message's two-reply batch starts with the
+   *  peer speaking. Returns the tap count before the batch. */
+  async function groupBatchPlays(): Promise<number> {
+    meeting.real = true;
+    mocks.speakResponse.mockImplementation((_text: string, _profile: unknown, agentId: string) => speech.start(agentId));
+    groupReplies = [FIRST, SECOND];
+    await mountGroupCallConversation();
+    expect(getConversationState()).toBe('listening');
+    const taps = pcm.handlers.size;
+    sendTyped('Crew report');
+    await act(async () => { await flush(); });
+    await act(async () => { await flush(); });
+    expect({ spoken: spokenTexts(), playing: speech.isPlaying(), shown: shownReplies() })
+      .toEqual({ spoken: ['First reply.'], playing: true, shown: [] });
+    return taps;
+  }
+
+  beforeEach(spyOnInfo);
+
+  afterEach(() => {
+    vi.mocked(console.info).mockRestore();
+  });
+
+  // G1: a group call in conversation mode; the peer speaks the first of two replies and the Captain's utterance has begun.
+  it('G1 speaking over a crew reply in a group call stops it at once, speaks no later reply, shows both as text and sends his words', async () => {
+    const taps = await groupBatchPlays();
+    expect(pcm.handlers.size).toBe(taps + 1);
+    expect(useStore.getState().typingAgent).toEqual({ threadId: GROUP, agentId: PEER_ID, callsign: 'Peer', verb: 'speaking' });
+    heard('Wait, everyone.');
+
+    voiceFrames(8, LOUD, 0.95);
+    expect({
+      stops: mocks.stopSpeaking.mock.calls.length,
+      taps: pcm.handlers.size,
+      typingAgent: useStore.getState().typingAgent,
+      shown: shownReplies(),
+      arms: legacyArms(),
+      disarms: legacyDisarms(),
+      jobs: legacyJobs(),
+    }).toEqual({ stops: 1, taps, typingAgent: null, shown: ['First reply.', 'Second reply.'], arms: 1, disarms: 0, jobs: 1 });
+    expect(bargeInLines()).toHaveLength(1);
+    expect(bargeInLines()[0]).toMatch(/^BF-1025 barge-in path=group outcome=fired frames=8 /);
+
+    groupReplies = [{ agent_id: AGENT_ID, callsign: 'Host', text: 'Host answer.' }];
+    await transcribe();
+    await act(async () => { await flush(); });
+    expect(groupPosts()).toEqual(['Crew report', 'Wait, everyone.']);
+    expect(spokenTexts()).toEqual(['First reply.', 'Host answer.']);
+  });
+
+  // G2: cognitive.conversation_barge_in_enabled false in the config snapshot; a group call's crew reply plays.
+  it('G2 with barge-in off in the config, speech over a crew reply stops nothing and no detector listens', async () => {
+    useSettingsStore.setState({
+      snapshot: { config: { cognitive: { conversation_barge_in_enabled: false } } } as unknown as ConfigSnapshot,
+    });
+    const taps = await groupBatchPlays();
+    expect(pcm.handlers.size).toBe(taps);
+    voiceFrames(8, LOUD, 0.95);
+    expect({ stops: mocks.stopSpeaking.mock.calls.length, playing: speech.isPlaying(), lines: bargeInLines() })
+      .toEqual({ stops: 0, playing: true, lines: [] });
+  });
+
+  // G3: a crew reply plays; the Captain types a second message whose answer is held; he speaks over the reply; then the answer arrives.
+  it('G3 an answer to a message sent before a barge-in that arrives after it is shown as text and not spoken', async () => {
+    await groupBatchPlays();
+    const answer = vi.mocked(global.fetch).getMockImplementation();
+    const held: Array<() => void> = [];
+    vi.mocked(global.fetch).mockImplementation((input, init) => {
+      const reply = answer!(input, init);
+      if (String(input) !== `/api/threads/${GROUP}/messages` || init?.method !== 'POST') return reply;
+      return new Promise<Response>((resolve) => { held.push(() => { void reply.then(resolve); }); });
+    });
+    groupReplies = [{ agent_id: PEER_ID, callsign: 'Peer', text: 'Late reply.' }];
+    sendTyped('One more thing');
+    await act(async () => { await flush(); });
+    expect(held).toHaveLength(1);
+
+    voiceFrames(8, LOUD, 0.95);
+    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
+    await act(async () => { held[0](); await flush(); });
+    await act(async () => { await flush(); });
+    expect({ spoken: spokenTexts(), shown: shownReplies() })
+      .toEqual({ spoken: ['First reply.'], shown: ['First reply.', 'Late reply.', 'Second reply.'] });
+  });
+
+  // G4: the peer's reply is between two sentences, where no 'end' follows a stop (BF-918's R32); the Captain speaks.
+  it('G4 a barge-in between two sentences of a crew reply clears the speaker at once, and his words go', async () => {
+    const taps = await groupBatchPlays();
+    sentenceEnds(PEER_ID);
+    expect(speech.isPlaying()).toBe(false);
+    expect(pcm.handlers.size).toBe(taps + 1);
+    voiceFrames(8, LOUD, 0.95);
+    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
+    await captainSays('Hold on.');
+    expect(groupPosts()).toEqual(['Crew report', 'Hold on.']);
+  });
+
+  // G5: a 1:1 call in conversation mode; the thread shows a beat and the agent's reply plays; the Captain speaks over it.
+  it('G5 a barge-in in a 1:1 call ends no crew batch and leaves the thread\'s beat', async () => {
+    await mountDm(true, true);
+    const beat = { threadId: DM, agentId: AGENT_ID, callsign: 'Host', verb: 'thinking' as const };
+    act(() => { useStore.getState().setTypingAgent(beat); });
+    agentSpeaks(AGENT_ID);
+    expect(muted()).toBe(true);
+    expect(useStore.getState().typingAgent).toEqual(beat);
+    voiceFrames(8, LOUD, 0.95);
+    expect({
+      stops: mocks.stopSpeaking.mock.calls.length,
+      batchStops: mocks.stopMeetingReplies.mock.calls.length,
+      typingAgent: useStore.getState().typingAgent,
+    }).toEqual({ stops: 1, batchStops: 0, typingAgent: beat });
+  });
+
+  // G6: a group call in conversation mode; the peer's reply is between two sentences (R32); the Captain presses, then speaks.
+  it('G6 a press between two sentences of a crew reply clears the speaker, and his words go after the press', async () => {
+    const taps = await groupBatchPlays();
+    sentenceEnds(PEER_ID);
+    expect(pcm.handlers.size).toBe(taps + 1);
+    pressMic();
+    await advance(500);
+    await captainSays('Hold on.');
+    expect(groupPosts()).toEqual(['Crew report', 'Hold on.']);
+  });
 });
