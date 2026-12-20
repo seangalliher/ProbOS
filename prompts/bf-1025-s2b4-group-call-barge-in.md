@@ -1041,6 +1041,8 @@ Steps:
 3. Ask the same question and stay silent until every reply has finished. Expected: no one is cut off, and only `path=group outcome=missed` lines appear.
 4. Paste every step's lines on #1959, labelled by step. A batch can log more than one line; read the lines of one batch together.
 
+A result that matches more than one row, or a row and a repeat in the steps, is decided by the Architect from the pasted lines, reading the matching rows together.
+
 | Result | Decision |
 |---|---|
 | Steps 1 and 2: a stop, no further reply to the first question spoken, those replies as text, one fired `path=group` line before his message, and the answer to "Everyone, wait" spoken; step 3 only missed lines | 2b-4 holds |
