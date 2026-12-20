@@ -2055,3 +2055,205 @@ Sources:
 - [LiveKit adaptive interruption handling](https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling/)
 - [LiveKit turn-taking tuning](https://docs.livekit.io/agents/logic/turns/tuning/)
 - [Pipecat Silero VAD analyzer](https://docs.pipecat.ai/api-reference/server/utilities/audio/silero-vad-analyzer.md)
+
+## Build notes
+
+Written at M3 on 2026-12-19 from the tree at `b5ed500ed` (branch `fix/bf-1025-s2b2-auto-barge-in-20261219`), the Builders' reports and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's, stated there once; the figures below are measurements, each labelled with its command and tree.
+
+### What was built
+
+- `a8d0e301a` BF-1025 slice 2b-2: the build prompt (speaking over the agent in a 1:1 call stops it, each barge-in episode logs one line, and the HXI reads conversation_barge_in_enabled)
+- `91a969a51` BF-1025 slice 2b-2, M1: the three test files (red first on the base)
+- `fc278ab36` BF-1025 slice 2b-2, M2: the production blocks (the detector's episode record, the controller's report from the view and its episode line, the view's report and stop)
+- `4aeed5320` BF-1025 slice 2b-2: the contract takes the Architect's ruling on review round 1 (section 3a's repair blocks, rows R43 to R53, the 45 s limit and the live check's hints)
+- `5517c6672` BF-1025 slice 2b-2, R1 tests: D2 with frames inside a cooldown, D3 with the once-per-page warning, the new D4, and S8 with a spy (the test blocks of section 3a)
+- `03d8deea8` BF-1025 slice 2b-2, R1 production: a failed onEpisode observer is warned once per page, and two doc lines of bargeInDetector.ts (blocks BD-R1 to BD-R4 of section 3a)
+- `62c02546e` BF-1025 slice 2b-2: the contract takes the Architect's ruling on review round 2 (section 3b's three comment blocks, section 2.4's playback chunks, the procedure for reading a missed line)
+- `bfebeefba` BF-1025 slice 2b-2, R2 production: three comment-only blocks of bargeInDetector.ts say what the code does (blocks BD-S1 to BD-S3 of section 3b)
+- `db0fc618a` BF-1025 slice 2b-2: the contract takes the Architect's round-three ruling (rescope: nine pairs for R3-1 to R3-6, the contract only, no fourth review round)
+
+The base of this change is `4c2ec981d` (BF-1090's tip merged into slice 2b-1's reviewed head), so the lists below show this change's own files. `git diff --name-status 4c2ec981d b5ed500ed -- ui`, at `b5ed500ed`:
+
+```
+M	ui/src/__tests__/BargeInDetector.test.ts
+A	ui/src/audio/__tests__/conversationController.bargeIn.bf1025s2b2.test.ts
+M	ui/src/audio/bargeInDetector.ts
+M	ui/src/audio/conversationController.ts
+M	ui/src/components/profile/ProfileChatTab.tsx
+M	ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+`git diff --numstat 4c2ec981d b5ed500ed -- ui`, at `b5ed500ed`:
+
+```
+105	1	ui/src/__tests__/BargeInDetector.test.ts
+301	0	ui/src/audio/__tests__/conversationController.bargeIn.bf1025s2b2.test.ts
+73	4	ui/src/audio/bargeInDetector.ts
+75	9	ui/src/audio/conversationController.ts
+42	9	ui/src/components/profile/ProfileChatTab.tsx
+172	0	ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx
+```
+
+The six files are the contract's blocks, in three stages. The orchestrator's script `check_blocks_bf1025s2b2_r1.py` (not in the repository) applied sections 3 and 4 to the base's files (candidate 1), then section 3a (the round-1 repair: candidate 2) and section 3b (the round-2 repair, three comment blocks: candidate 3), asserting that each SEARCH occurs once at its step and that each `old` line of section 6 occurs once in the final text. The sha256 of each file at the three candidates (from `git archive <commit> <path>`, which applies the working-tree line endings, by the orchestrator's script `stage_hashes_s2b2.py`, not in the repository; the same values hold at `b5ed500ed`, whose `ui` tree is `64120aef72a6c41d328ac07e10b92d794fe13362`):
+
+| File | Candidate 1 (M1 and M2) | Candidate 2 (R1) | Candidate 3 (R2) |
+|---|---|---|---|
+| `bargeInDetector.ts` | `951916DB6021D21E99655CF5FC60DC2EA705BF69C5251F35D6D1DCC136B54702` | `58603335635582A28C86E88AC730760D61A0D9FD47187B67BC64E4010990E586` | `E39BC68E6D3DF3C5F2CBE9324569339D4AC565F74A6F51129EC3885331A6C8AF` |
+| `conversationController.ts` | `522BA3C0A733A77D8E09B705F097071C66265F7FB4EC77C8851543A332B16E7A` | same | same |
+| `ProfileChatTab.tsx` | `480231C49DF60A18305CBBEA59628B800A2C1E1B63A0601711CB3B20AEBCAC65` | same | same |
+| `BargeInDetector.test.ts` | `CAB571BD1017D59B2038C0856F4B65370A90867BE459D43147E205DF14A96243` | `132F6B715AB4D1DBFD316D00F6502FC81E63DD561FB165D2E0F79D929FA2D73B` | same |
+| `conversationController.bargeIn.bf1025s2b2.test.ts` | `18A7612FFFDAD251A93547168FE2417A7FC82B6C2318E8D771B8379592CB689B` | `73BBF627FA84A65E84498FD7C12C0B01562BEAC2CF1BCF6D893257393B0FA930` | same |
+| `ProfileChatTab.pressStop.bf1025s2a.test.tsx` | `63F28E8477F8ACA5C3B70335F00A97C9B65E58AB250696FF3BA9F7A42F3DB8E7` | same | same |
+
+Candidate 1 is `fc278ab36` (M1 `91a969a51`, M2 `fc278ab36`), candidate 2 is `03d8deea8` (R1 tests `5517c6672`, R1 production `03d8deea8`) and candidate 3 is `bfebeefba` (R2: three comment blocks, whose 16 changed lines all start, after their white space, with `*` or `//`). The contract's commits `4aeed5320`, `62c02546e` and `db0fc618a` change no code.
+
+### Red first (M1), the focused sets (M2) and the repairs (R1, R2)
+
+The Builders' guarded runs (`vitest_guarded.ps1`, one worker; each row is the run's `Test Files` and `Tests` summary lines and the ids of the failing cases, read from the saved logs by the orchestrator's script `redfirst_s2b2.py`, not in the repository):
+
+| Run (label) | What was run | `Test Files` | `Tests` | Red cases |
+|---|---|---|---|---|
+| `m1-2b2-baseA` | Run A (the audio and recovery files of the contract's section 7 that exist before this change: 11 of its 12) on the unedited tree | 11 passed (11) | 147 passed (147) | none |
+| `m1-2b2-baseB` | Run B (the nine view files of section 7) on the unedited tree | 9 passed (9) | 148 passed (148) | none |
+| `m1-2b2-red` | M1: the three test files of section 4 with the tests applied and no production block | 3 failed (3) | 17 failed, 48 passed (65) | B1, B2, B3, B4, B7, B8, D1, D2, D3, S1, S2, S3, S4, S5, S6, S8, S9 |
+| `m2-2b2-runA` | M2: Run A with the production blocks (candidate 1, `fc278ab36`) | 12 passed (12) | 159 passed (159) | none |
+| `m2-2b2-runB` | M2: Run B with the production blocks (candidate 1) | 9 passed (9) | 157 passed (157) | none |
+| `r1-2b2-red` | M1r: the repair's test blocks (T1-R1 to T1-R4, T2-R1) on candidate 1, no production block (the two files T1 and T2) | 1 failed, 1 passed (2) | 1 failed, 22 passed (23) | D3 |
+| `r1-2b2-runA` | M2r: Run A with the repair's production blocks (candidate 2, `03d8deea8`) | 12 passed (12) | 160 passed (160) | none |
+| `r1-2b2-runB` | M2r: Run B (candidate 2) | 9 passed (9) | 157 passed (157) | none |
+| `r2-2b2-runA` | M2r2: Run A with the round-2 comment blocks (candidate 3, `bfebeefba`) | 12 passed (12) | 160 passed (160) | none |
+
+The 17 red cases of `m1-2b2-red` are the cases that section 4's red-first table lists for the tests as they stood at M1 (D4 came with the repair); S7, B5, B6 and B8[false] were green, as the table says, and all 44 existing cases stayed green. The first failing assertion of each red case, from the Builder's report: D1 and D2 `expected [] to deeply equal [ ... ]` (the detector never reported an episode); D3 `expected "vi.fn()" to be called 1 times, but got 0 times`; S1 to S5, S8 and S9 `TypeError: ... agentSpeaking is not a function`; S6 `expected 1 to be 2`; B1 `expected 1 to be 2`; B2 and B8[unset] `expected [] to have a length of 1 but got +0` (no episode line); B3, B4 and B7 `expected "vi.fn()" to be called 1 times, but got 0 times` (nothing stopped the reply). The repair's red-first run `r1-2b2-red` (the repair's test blocks on candidate 1, no production block) has D3 red alone (`_resetBargeInDetectorForTests` is not a function) and D2, D4 and S8 green, as section 4's second table says.
+
+Console lines in the existing tests' output, as commands and their printed output (section 7's rule; the Builder's own report said 51 and 156, which review round 1 found to be wrong): `rg -c "BF-1025 barge-in path=" m2-2b2-runA-20261219-142023.out.txt` prints 17 and `rg -c "BF-1025 barge-in path=" m2-2b2-runB-20261219-142057.out.txt` prints 52; the logs of R1's runs (`r1-2b2-runA-20261219-154539.out.txt`, `r1-2b2-runB-20261219-154614.out.txt`) print 17 and 52 and the log of R2's Run A (`r2-2b2-runA-20261219-163643.out.txt`) prints 17.
+
+### Campaign of record
+
+Each run is `tools/run_bf1025s2b2_rows.py` (the orchestrator's script, not in the repository) calling the guarded wrapper once on the test file of the row's named case, with the row's scratch edit (section 6) applied to its production file; the script asserts the sha256 of the three production files before it starts, and each scratch edit was reverted by restoring the file's bytes and comparing the sha256. A kill counts only when it comes from the case the row names. The baseline runs the three test files of section 4. The record of the 54 runs merges three campaigns by the rule of section 7 (a production file whose sha256 changed has its rows re-run; the other rows keep the campaign of record), by the orchestrator's script `campaign_s2b2_final.py` (not in the repository), and the last column names the candidate each run was made on: the baseline and the 22 rows that mutate `bargeInDetector.ts` (R1 to R11 and R43 to R53) on candidate 3, R19 on candidate 2 (its named case S8 changed in round 1), and R12 to R42 except R19 on candidate 1 (`conversationController.ts` and `ProfileChatTab.tsx` have the same sha256 at all three candidates, as does the view's test file; the controller's test file changed in round 1 in S8 only).
+
+| Run | File | Named case | `Tests` line | Cases that failed (named case in bold) | Tree |
+|---|---|---|---|---|---|
+| BASE | none | - | 66 passed (66) | none | `bfebeefba` |
+| R1 | bargeInDetector.ts | D1 | 3 failed, 11 passed (14) | **D1**, D2, D4 | `bfebeefba` |
+| R2 | bargeInDetector.ts | D1 | 3 failed, 11 passed (14) | **D1**, D2, D4 | `bfebeefba` |
+| R3 | bargeInDetector.ts | D1 | 2 failed, 12 passed (14) | **D1**, D2 | `bfebeefba` |
+| R4 | bargeInDetector.ts | D2 | 3 failed, 11 passed (14) | **D2**, D4 | `bfebeefba` |
+| R5 | bargeInDetector.ts | D1 | 2 failed, 12 passed (14) | **D1**, D2 | `bfebeefba` |
+| R6 | bargeInDetector.ts | D1 | 2 failed, 12 passed (14) | **D1**, D2 | `bfebeefba` |
+| R7 | bargeInDetector.ts | D2 | 1 failed, 13 passed (14) | **D2** | `bfebeefba` |
+| R8 | bargeInDetector.ts | D2 | 1 failed, 13 passed (14) | **D2** | `bfebeefba` |
+| R9 | bargeInDetector.ts | D1 | 1 failed, 13 passed (14) | **D1** | `bfebeefba` |
+| R10 | bargeInDetector.ts | D3 | 1 failed, 13 passed (14) | **D3** | `bfebeefba` |
+| R11 | bargeInDetector.ts | D1 | 4 failed, 10 passed (14) | **D1**, D2, D3, D4 | `bfebeefba` |
+| R12 | conversationController.ts | S1 | 6 failed, 3 passed (9) | **S1**, S2, S5, S6, S8, S9 | `fc278ab36` |
+| R13 | conversationController.ts | S4 | 1 failed, 8 passed (9) | **S4** | `fc278ab36` |
+| R14 | conversationController.ts | S1 | 6 failed, 3 passed (9) | **S1**, S2, S5, S6, S8, S9 | `fc278ab36` |
+| R15 | conversationController.ts | S7 | 1 failed, 8 passed (9) | **S7** | `fc278ab36` |
+| R16 | conversationController.ts | S1 | 6 failed, 3 passed (9) | **S1**, S2, S5, S6, S8, S9 | `fc278ab36` |
+| R17 | conversationController.ts | S2 | 2 failed, 7 passed (9) | **S2**, S9 | `fc278ab36` |
+| R18 | conversationController.ts | S1 | 2 failed, 7 passed (9) | **S1**, S8 | `fc278ab36` |
+| R19 | conversationController.ts | S8 | 3 failed, 6 passed (9) | S1, S6, **S8** | `03d8deea8` |
+| R20 | conversationController.ts | S6 | 1 failed, 8 passed (9) | **S6** | `fc278ab36` |
+| R21 | conversationController.ts | S5 | 2 failed, 7 passed (9) | **S5**, S9 | `fc278ab36` |
+| R22 | conversationController.ts | S4 | 1 failed, 8 passed (9) | **S4** | `fc278ab36` |
+| R23 | conversationController.ts | S9 | 1 failed, 8 passed (9) | **S9** | `fc278ab36` |
+| R24 | conversationController.ts | S1 | 6 failed, 3 passed (9) | **S1**, S2, S4, S5, S8, S9 | `fc278ab36` |
+| R25 | conversationController.ts | S1 | 5 failed, 4 passed (9) | **S1**, S2, S4, S5, S8 | `fc278ab36` |
+| R26 | conversationController.ts | S2 | 1 failed, 8 passed (9) | **S2** | `fc278ab36` |
+| R27 | conversationController.ts | S2 | 1 failed, 8 passed (9) | **S2** | `fc278ab36` |
+| R28 | conversationController.ts | S1 | 3 failed, 6 passed (9) | **S1**, S2, S8 | `fc278ab36` |
+| R29 | conversationController.ts | S1 | 3 failed, 6 passed (9) | **S1**, S2, S8 | `fc278ab36` |
+| R30 | conversationController.ts | S3 | 1 failed, 8 passed (9) | **S3** | `fc278ab36` |
+| R31 | ProfileChatTab.tsx | B8[unset] | 6 failed, 37 passed (43) | B1, B2, B3, B4, B7, **B8** | `fc278ab36` |
+| R32 | ProfileChatTab.tsx | B5 | 2 failed, 41 passed (43) | **B5**, B8 | `fc278ab36` |
+| R33 | ProfileChatTab.tsx | B5 | 1 failed, 42 passed (43) | **B5** | `fc278ab36` |
+| R34 | ProfileChatTab.tsx | B8[false] | 1 failed, 42 passed (43) | **B8** | `fc278ab36` |
+| R35 | ProfileChatTab.tsx | B1 | 4 failed, 39 passed (43) | **B1**, B3, B4, B7 | `fc278ab36` |
+| R36 | ProfileChatTab.tsx | B1 | 4 failed, 39 passed (43) | **B1**, B3, B4, B7 | `fc278ab36` |
+| R37 | ProfileChatTab.tsx | B3 | 1 failed, 42 passed (43) | **B3** | `fc278ab36` |
+| R38 | ProfileChatTab.tsx | P4 | 1 failed, 42 passed (43) | **P4** | `fc278ab36` |
+| R39 | ProfileChatTab.tsx | B6 | 1 failed, 42 passed (43) | **B6** | `fc278ab36` |
+| R40 | ProfileChatTab.tsx | B1 | 4 failed, 39 passed (43) | **B1**, B2, B3, B4 | `fc278ab36` |
+| R41 | ProfileChatTab.tsx | B7 | 1 failed, 42 passed (43) | **B7** | `fc278ab36` |
+| R42 | ProfileChatTab.tsx | B7 | 1 failed, 42 passed (43) | **B7** | `fc278ab36` |
+| R43 | bargeInDetector.ts | D2 | 1 failed, 13 passed (14) | **D2** | `bfebeefba` |
+| R44 | bargeInDetector.ts | D2 | 1 failed, 13 passed (14) | **D2** | `bfebeefba` |
+| R45 | bargeInDetector.ts | D2 | 1 failed, 13 passed (14) | **D2** | `bfebeefba` |
+| R46 | bargeInDetector.ts | D2 | 1 failed, 13 passed (14) | **D2** | `bfebeefba` |
+| R47 | bargeInDetector.ts | D2 | 1 failed, 13 passed (14) | **D2** | `bfebeefba` |
+| R48 | bargeInDetector.ts | D3 | 1 failed, 13 passed (14) | **D3** | `bfebeefba` |
+| R49 | bargeInDetector.ts | D3 | 1 failed, 13 passed (14) | **D3** | `bfebeefba` |
+| R50 | bargeInDetector.ts | D3 | 1 failed, 13 passed (14) | **D3** | `bfebeefba` |
+| R51 | bargeInDetector.ts | D3 | 1 failed, 13 passed (14) | **D3** | `bfebeefba` |
+| R52 | bargeInDetector.ts | D3 | 1 failed, 13 passed (14) | **D3** | `bfebeefba` |
+| R53 | bargeInDetector.ts | D4 | 1 failed, 13 passed (14) | **D4** | `bfebeefba` |
+
+Restore failures: 0 (each run restored the file's bytes and compared the sha256).
+
+### Supplementary probes
+
+Section 6 names two supplementary probes for the body of `openSpeechGate` (no row pins its lines): X1 removes `ttsActiveRef.current = false;` and X2 removes `setTtsActive(false);`, each inside `openSpeechGate` only, and runs T3, the view's test file, to record the failing cases. They were run by the orchestrator's script `run_probes_s2b2.py` (not in the repository: the same guarded wrapper, the scratch edit, restored by bytes and checked by sha256) on candidate 1; the two files they touch have the same sha256 at all three candidates (table above). The probes are not rows of the campaign of record.
+
+| Probe | Scratch edit | `Tests` line | Cases that failed |
+|---|---|---|---|
+| X1 | `ttsActiveRef.current = false;` removed inside `openSpeechGate` only | 2 failed, 41 passed (43) | B3, P4 |
+| X2 | `setTtsActive(false);` removed inside `openSpeechGate` only | 2 failed, 41 passed (43) | B3, P4 |
+
+### Type check and the whole UI suite
+
+`npx tsc -b`, through the guarded wrapper, at `b5ed500ed` (`ui` tree `64120aef72a6c41d328ac07e10b92d794fe13362`): exit 0 in 24.3 s through the guarded wrapper with no gate running (peak tree memory 1,394 MB); the same command on the tree of `db0fc618a` (the same `ui` tree), while a gate was running, exited 0 in 37.1 s
+
+The whole UI suite (`npx vitest run --maxWorkers=2 --cache=false` through the capped runner), on the tree of `db0fc618a` (the last commit before the merge of `origin/main`; its `ui` tree, `64120aef72a6c41d328ac07e10b92d794fe13362`, is the one of `b5ed500ed`): `Test Files` 561 passed (561), `Tests` 6698 passed | 1 skipped (6699), exit 0 in 626.8 s (vitest's own `Duration` 621.63 s; 900 s wall limit, 2 workers) with a peak tree memory of 2,554 MB (6 MB under the 2,560 MB cap), and the operator's archive file unchanged by the run (BF-1089's check). The batch's suite (560 files, 6676 tests, peak 2,534 MB) was run on 12-19 on the batch merge; this slice adds one test file and 22 cases.
+
+### Review
+
+Round 1 (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the whole candidate 1, a read-only review that ran no test, 28 minutes) returned NOT READY with `Size findings: 0` and nine findings; the Architect ruled on every finding in a read-only consult (`Design: holds`; no decision for the Captain). The repair is the contract's commit `4aeed5320` (section 3a and the amendments), R1's tests `5517c6672` and R1's production `03d8deea8`.
+
+| Finding | Priority | What it was | Resolution |
+|---|---|---|---|
+| F1 | P2 | The report ends at BF-655's 45 s ceiling even while speech continues | The rule is kept (a separate report was rejected) and stated once, in section 2.4, with BF-918's 5 s gap; the limit is recorded for #2034 (F-a) |
+| F2 | P2, introduced by the contract's claim | `replyActive === false` does not guarantee immediate delivery (BF-1088's hold) | Section 2.4: held speech joins the barge-in words and both go after the quiet window |
+| F3 | P2 | The live-check fields could not name the blocking threshold | Section 12's hints (round 1), then a six-row first-match procedure (round 2, N2 and N3) |
+| F4 | P2, a test defect | S8 did not prove that its throwing observer ran | S8 uses a spy that throws and asserts its results |
+| F5 | P2 | No assertion covered frames inside a cooldown | D2 sends two frames inside its cooldown |
+| F6 | P2, injected-only | The Tier-2 catch around `onEpisode` was silent | One warning per page, a test hook, and D3; the other silent AD-760 catches (`onBargeIn`, `unsub`) are recorded for #2034 (F-b) |
+| F7 | P3 | `peakDbfs` was not always the highest level (it starts at -120) | The doc line says it is held at -120 or above; D4 |
+| F8 | P3, introduced by the contract's claim | The 240 ms cutoff is a frame count, not a timed boundary | Section 2.6 says 8 qualifying frames after the attach |
+| F9 | P3, not a code regression | The console-line counts in the orchestrator's review brief contradicted the saved outputs | Corrected; the counts are given above as commands |
+
+Round 2 (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the delta from candidate 1 to candidate 2, 24 minutes) returned NOT READY with `Size findings: 0`: six findings and one evidence correction, all about the text and comments that round 1's repair added, none about what the code does (D2's and D3's traces and all 53 rows held). The Architect ruled in a read-only consult (`Design: holds`; no decision for the Captain). The repair is the contract's commit `62c02546e` (section 3b, the amendments to sections 2.4, 2.5 and 7 to 15) and R2 `bfebeefba` (three comment blocks).
+
+| Finding | Priority | What it was | Resolution |
+|---|---|---|---|
+| N1 | P2 | Pipelining does not guarantee that a minute-long answer stays monitored | Section 2.4 states, once and per playback chunk, when the report ends; prerequisite 8 and A1 refer to it |
+| N2 | P2 | The hints read the line with conditions it does not have | Section 12's hints are a six-row first-match procedure, each row with what the record means and what the Captain does |
+| N3 | P2 | A zero-input miss still decided that 2b-3 is built | Only a threshold row builds 2b-3; missing input or an inconclusive line goes to the Architect after one repeat |
+| N4 | P2, injected-only | The warning's content-free claim was not enforced | The warning keeps passing the thrown value, and the claim says what the code guarantees (fixed text; the record handed to the observer is numbers and one boolean) |
+| N5 | P3 | "Every field counts each scored frame" was false | Section 2.5 and a comment say which fields take a frame inside a cooldown |
+| N6 | P3, injected-only | The docblock denied the module-global warning flag | The docblock names the flag as shared |
+| E1 | P3, evidence | The brief's "every section 15 anchor holds on candidate 2" was false | Section 15 labels the candidate-1 table and adds a candidate-2 table |
+
+Round 3 (a fresh `Diff Reviewer` on `gpt-6.1-sol`, the delta from candidate 2 to candidate 3, 18 minutes) returned NOT READY with `Size findings: 0`: six findings (three P2, three P3), all in the contract's prose that round 2's repair added; the code, the three comment blocks and section 2.5 held, N3 to N6 were resolved, and no shared contract changed. At the round-three brake the Architect decided, in a read-only consult (`Design: holds`; nothing for the Captain), to **rescope with no fourth review round**: the code and tests land as candidate 3, and the contract takes nine edits that only narrow or delete wording (commit `db0fc618a`; the orchestrator's check found each old text once, each new text once, only the contract changed and the detector's sha256 unchanged).
+
+| Finding | Priority | What it was | Resolution |
+|---|---|---|---|
+| R3-1 | P2 | Prerequisite 8 still promised that a long answer stays listened to | The promise is deleted: a reply cut into several pieces plays as several chunks, which does not ensure the whole answer is listened to |
+| R3-2 | P2 | The procedure asserted timing the record does not hold ("began again", "ended while he spoke") | A line before his words means an episode ended, and the record does not show whether a detector listened while he spoke; row 6 asks for both lines |
+| R3-3 | P2 | Not every playback failure invokes the browser fallback | Section 2.4 says some failures have the browser speak the piece and others (an audio `'error'` after the start) end it with no browser speech |
+| R3-4 | P3 | The "sole" report-end rule omitted the view's cleanup and the controller's teardown | The rule is the view's report; the cleanup is named as a further opening of the gate and the teardown as a further end of the episode |
+| R3-5 | P3 | Row 2 read the clamped peak as the loudest level | Row 2 says the peak is held at -120 or above |
+| R3-6 | P3 | The cumulative anchor shifts of section 15 were wrong | The six measured pairs and the command that prints them |
+
+### Departures
+
+1. The M1 and M2 Builder reported 51 and 156 console lines in Run A and Run B; the saved logs hold 17 and 52 (the commands above). Review round 1 found it (F9) and the orchestrator's brief was corrected.
+2. The guarded wrapper's refusals, during gates, read `refused: only N MB of physical memory is free (limit 6,144 MB)` (an exception), not a line starting `REFUSED`; the Builders waited 60 s and retried, and the orchestrator's script treats both forms as a refusal.
+3. The comments `(R25)` in `ProfileChatTab.tsx` and the pressStop test mean BF-918's R25 (section 2.4 and the existing file say so), and section 6 also has a row R25; the text was applied unchanged.
+4. Two readings of the brake ruling's text (commit `db0fc618a`): prerequisite 8 says "With the field true" where the ruling says "With it", and the census command of section 15 is written with `rg -n` where the ruling says `grep -n -E` (grep is not on the host).
+5. The campaign of record merges runs on three candidates by the rule of section 7 (the last column of the table).
+
+### Findings recorded
+
+1. Run A and Run B of section 7 pass on candidate 3 (the Builders' runs above: Run A 12 files and 160 cases at R2; Run B 9 files and 157 cases at R1, which R2 does not touch); the broad gate is reported in the pull request.
+2. Filed on #2034 as checklist items with their evidence and a duplicate search: **F251** (comment 7880667906), BF-655's 45 s ceiling ends BF-300's gate, the echo gate and the report while a playback chunk longer than 45 s still plays (section 2.4, section 9; a candidate fix reads `expected_ms` from the `'start'` event); **F252** (comment 7880668781), the detector's silent AD-760 catches around `onBargeIn` and `unsub`; **F253** (comment 7880669285), a browser-spoken piece of a pipelined reply is not awaited (`_playPreparedSpeech` returns right after `_speakBrowserFallback`, `voice.ts:914-915`, `:1103-1104`, `:1111-1112`; the queue starts the next piece as soon as the previous one resolves, `voiceChunking.ts:80`), existing code that review round 3 found, a hypothesis from reading, to be reproduced first.
+3. For slice 2c: the episode record has no end reason and no timestamp, so a `missed` line cannot say when or why its episode ended; consider adding an end reason when the record is posted.
