@@ -360,11 +360,25 @@ const CALL_OPEN_TRIGGER =
   'would at the start of a call. Keep it to a sentence or two.)';
 
 // BF-655: bounded ceiling for the PTT TTS-gate self-heal watchdog. This is a
-// safety net, not a precise timer: it must be longer than any single legitimate
-// utterance (so it never cuts a real one) but bounded (so a stranded gate
-// self-heals). The SpeechEvent carries no audio duration, so a fixed ceiling
-// re-armed on every fresh 'start' is the minimal robust choice.
+// safety net, not a precise timer: it is meant to outlast a legitimate utterance (so
+// it does not cut a real one) but stay bounded (so a stranded gate
+// self-heals). It is re-armed on every fresh 'start'. A 'start' without a duration
+// (every browser-spoken chunk, and a server chunk of unknown length) gets this one.
 const PTT_TTS_WATCHDOG_MS = 45000;
+
+// BF-1091 (#2034 F251): a server-path 'start' carries `expected_ms` (AD-1378 S2-H, voice.ts), the synthesizer's
+// duration at the profile's rate. Emotional modulation at play time can slow the rate to 0.92 of that (the blocked
+// rule, modulation_manifest.json), and the first sound can lag the 'start', so such a chunk's ceiling is its expected
+// time plus a quarter plus 5 s. It is never shorter than BF-655's 45 s, and never longer than 5 min, so a bad value
+// cannot keep the gate closed for long. Above an expected 236 s the cap, not the margin, sets the ceiling, so a
+// legitimate chunk that plays longer than 5 min (an 80 s recording at the slowest playback rate, 0.25, expects 320 s)
+// frees the gate before it ends. A value that is missing or not a finite number keeps 45 s; zero or a negative one
+// gets 45 s through the floor.
+const PTT_TTS_WATCHDOG_MAX_MS = 300000;
+function ttsWatchdogCeilingMs(expectedMs: number | undefined): number {
+  if (typeof expectedMs !== 'number' || !Number.isFinite(expectedMs)) return PTT_TTS_WATCHDOG_MS;
+  return Math.min(PTT_TTS_WATCHDOG_MAX_MS, Math.max(PTT_TTS_WATCHDOG_MS, Math.round(expectedMs * 1.25) + 5000));
+}
 
 // BF-918 M7 (#1626, R25): under AD-1071 pipelining the PTT gate stays closed between
 // two sentences of one reply, for at most this long after a sentence's 'end' with
@@ -762,7 +776,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         ttsActiveRef.current = true;
         setTtsActive(true);
         // BF-655: (re)arm the bounded self-heal watchdog. Clear any prior timer
-        // first so a fresh utterance resets the ceiling.
+        // first so a fresh utterance resets the ceiling. BF-1091 (#2034 F251): the
+        // ceiling follows the chunk's expected length when the 'start' carries one.
+        const ceilingMs = ttsWatchdogCeilingMs(event.expected_ms);
         if (ttsWatchdogRef.current !== null) clearTimeout(ttsWatchdogRef.current);
         ttsWatchdogRef.current = setTimeout(() => {
           ttsWatchdogRef.current = null;
@@ -770,10 +786,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           setTtsActive(false);
           console.warn(
             '[ProfileChatTab] BF-655: PTT TTS gate self-healed after ' +
-            `${PTT_TTS_WATCHDOG_MS}ms with no terminal 'end' — clearing the mic ` +
+            `${ceilingMs}ms with no terminal 'end' — clearing the mic ` +
             'lockout so the Captain is not stranded (a producer end was missed).',
           );
-        }, PTT_TTS_WATCHDOG_MS);
+        }, ceilingMs);
       } else if (event.type === 'end' && event.final === false) {
         // BF-918 M7 (#1626, R25): an AD-1071 sentence has ended and more of the same
         // reply will play (M5's `final`). Keep the gate closed across the gap: a press
