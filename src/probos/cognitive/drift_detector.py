@@ -20,6 +20,8 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
+from probos.cognitive.qualification_notice import notice_was_given
+
 if TYPE_CHECKING:
     from probos.cognitive.qualification import QualificationStore
     from probos.substrate.vessel_clock import VesselClock
@@ -160,6 +162,12 @@ class DriftDetector:
             r for r in history
             if not (isinstance(getattr(r, "details", None), dict) and r.details.get("skipped") is True)
         ]
+        # AD-1374 S1 (#1929): a result measured with the session notice and one measured without it saw different
+        # prompts, so the newest result is compared only with its own population. With no notice ever given every
+        # row is in one population and the window is the base's.
+        if history:
+            newest_noticed = notice_was_given(history[0])
+            history = [r for r in history if notice_was_given(r) == newest_noticed]
 
         # Get baseline
         baseline = await self._store.get_baseline(agent_id, test_name)

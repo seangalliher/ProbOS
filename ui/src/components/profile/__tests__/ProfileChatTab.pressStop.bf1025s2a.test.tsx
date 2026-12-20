@@ -7,6 +7,9 @@
  *
  *  BF-1025 slice 2b-1: the W cases (the pause setting and the "Still listening..." cue) use the same harness; the
  *  voice-activity mock keeps its subscribers, so a case can tell the open mic's tap handler a pause began or ended.
+ *
+ *  BF-1025 slice 2b-2: the B cases (barge-in in a 1:1 call) send frames with a Silero score to every subscriber of the
+ *  same mock, the real AD-760 detector among them.
  */
 import {
   act,
@@ -1160,4 +1163,173 @@ describe('BF-1025 S2b-1 the pause setting and the still-listening cue', () => {
     await advance(700);
     expect(stillCue()?.textContent).toBe(STILL_TEXT);
   });
+});
+
+describe('BF-1025 S2b-2 barge-in in a 1:1 call', () => {
+  /** About -20 dBFS: over the default -45 dB floor. */
+  const LOUD = new Float32Array(480).fill(0.1);
+  /** About -60 dBFS: under the floor. */
+  const QUIET = new Float32Array(480).fill(0.001);
+  let logged: string[] = [];
+
+  /** Frames from the voice-activity loop, sent to every tap subscriber with their Silero score. */
+  function voiceFrames(count: number, frame: Float32Array, score: number): void {
+    act(() => {
+      for (let i = 0; i < count; i += 1) {
+        for (const handler of [...pcm.handlers]) handler.onFrame?.(frame, 16000, score);
+      }
+    });
+  }
+
+  const bargeInLines = (): string[] => logged.filter((line) => line.startsWith('BF-1025 barge-in '));
+
+  /** A live group call of the lead and a peer, in conversation mode; startup settled. */
+  async function mountGroupCallConversation(): Promise<void> {
+    seed(mkThread(GROUP, ['captain', AGENT_ID, PEER_ID], true), { tts: false, callAudio: true, conversation: true });
+    await renderProfileChat({ agentId: AGENT_ID, threadId: GROUP });
+    await act(async () => { await flush(); });
+  }
+
+  beforeEach(() => {
+    logged = [];
+    vi.spyOn(console, 'info').mockImplementation((...args: unknown[]) => { logged.push(String(args[0])); });
+  });
+
+  afterEach(() => {
+    vi.mocked(console.info).mockRestore();
+  });
+
+  // B1: a 1:1 call in conversation mode; the agent's reply plays and the Captain's utterance has begun.
+  it('B1 speaking over the reply in a 1:1 call stops it at once, restarts no capture, and sends his words at once', async () => {
+    await mountDm(true, true);
+    expect(getConversationState()).toBe('listening');
+    const taps = pcm.handlers.size;
+    agentSpeaks(AGENT_ID);
+    expect(muted()).toBe(true);
+    expect(pcm.handlers.size).toBe(taps + 1);
+    heard('Ezri, wait.');
+
+    voiceFrames(8, LOUD, 0.95);
+    expect({
+      stops: mocks.stopSpeaking.mock.calls.length,
+      muted: muted(),
+      taps: pcm.handlers.size,
+      arms: legacyArms(),
+      disarms: legacyDisarms(),
+      jobs: legacyJobs(),
+    }).toEqual({ stops: 1, muted: false, taps, arms: 1, disarms: 0, jobs: 1 });
+    expect(bargeInLines()).toHaveLength(1);
+    expect(bargeInLines()[0]).toMatch(/^BF-1025 barge-in path=call outcome=fired frames=8 /);
+
+    await transcribe();
+    expect(chatPosts().map((body) => body.message)).toEqual(['Ezri, wait.']);
+  });
+
+  // B2: a 1:1 call; frames over the onset score but under the -45 dB floor while the reply plays; then the reply ends.
+  it('B2 speech under the floor does not stop the reply, and the reply\'s end logs a missed episode', async () => {
+    await mountDm(true, true);
+    agentSpeaks(AGENT_ID);
+    expect(muted()).toBe(true);
+    voiceFrames(20, QUIET, 0.99);
+    expect(mocks.stopSpeaking).not.toHaveBeenCalled();
+    expect(muted()).toBe(true);
+    expect(bargeInLines()).toEqual([]);
+
+    act(() => { speech.stop(); });
+    expect(muted()).toBe(false);
+    expect(bargeInLines()).toHaveLength(1);
+    expect(bargeInLines()[0]).toMatch(/^BF-1025 barge-in path=call outcome=missed frames=20 frames_over_floor=0 /);
+  });
+
+  // B3: a 1:1 call between two sentences of the reply, where no 'end' follows a stop (R25); the Captain speaks.
+  it('B3 a barge-in between two sentences opens the echo gate at once, and his words go', async () => {
+    await mountDm(true, true);
+    agentSpeaks(AGENT_ID);
+    sentenceEnds(AGENT_ID);
+    expect(muted()).toBe(true);
+    voiceFrames(8, LOUD, 0.95);
+    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
+    expect(muted()).toBe(false);
+    await captainSays('Wait.');
+    expect(chatPosts().map((body) => body.message)).toEqual(['Wait.']);
+  });
+
+  // B4: a 1:1 call; after a barge-in the next reply starts while the Captain is still speaking.
+  it('B4 a reply that starts after a barge-in is listened to again and stopped again', async () => {
+    await mountDm(true, true);
+    agentSpeaks(AGENT_ID);
+    voiceFrames(8, LOUD, 0.95);
+    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
+    expect(muted()).toBe(false);
+    agentSpeaks(AGENT_ID);
+    expect(muted()).toBe(true);
+    voiceFrames(8, LOUD, 0.95);
+    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(2);
+    expect(bargeInLines().filter((line) => line.includes(' outcome=fired '))).toHaveLength(2);
+  });
+
+  // B5: cognitive.conversation_barge_in_enabled false in the config snapshot; a 1:1 call; the reply plays, then ends.
+  it('B5 with barge-in off in the config, speech over the reply stops nothing and no detector listens', async () => {
+    useSettingsStore.setState({
+      snapshot: { config: { cognitive: { conversation_barge_in_enabled: false } } } as unknown as ConfigSnapshot,
+    });
+    await mountDm(true, true);
+    const taps = pcm.handlers.size;
+    agentSpeaks(AGENT_ID);
+    expect(muted()).toBe(true);
+    expect(pcm.handlers.size).toBe(taps);
+    voiceFrames(8, LOUD, 0.95);
+    expect(mocks.stopSpeaking).not.toHaveBeenCalled();
+    act(() => { speech.stop(); });
+    expect(bargeInLines()).toEqual([]);
+  });
+
+  // B6: a group call of the lead and a peer in conversation mode; the lead's speech plays, then ends.
+  it('B6 a group call attaches no detector: speech over the lead stops nothing', async () => {
+    await mountGroupCallConversation();
+    expect(getConversationState()).toBe('listening');
+    const taps = pcm.handlers.size;
+    agentSpeaks(AGENT_ID);
+    expect(pcm.handlers.size).toBe(taps);
+    voiceFrames(8, LOUD, 0.95);
+    expect(mocks.stopSpeaking).not.toHaveBeenCalled();
+    act(() => { speech.stop(); });
+    expect(bargeInLines()).toEqual([]);
+  });
+
+  // B7: a 1:1 call in press-to-talk while the reply plays; the Captain picks Conversation mode mid-reply.
+  it('B7 an open mic armed while the reply plays listens for barge-in', async () => {
+    await mountDm(false, true);
+    expect(getConversationState()).toBe('inactive');
+    agentSpeaks(AGENT_ID);
+    expect(muted()).toBe(true);
+    toggleMicMenu();
+    fireEvent.click(screen.getByTestId('profile-chat-mic-mode-conversation'));
+    await act(async () => { await flush(); });
+    expect(getConversationState()).toBe('listening');
+    expect(muted()).toBe(true);
+    voiceFrames(8, LOUD, 0.95);
+    expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
+  });
+
+  // B8: an ordinary 1:1 chat in conversation mode; one turn and its reply (TTS off, so the reply completes at once).
+  it.each([['unset', 1], ['false', 0]] as Array<[string, number]>)(
+    'B8 the ordinary chat open mic reads conversation_barge_in_enabled at the arm: a reply logs a chat episode unless it is false [%s]',
+    async (setting, episodes) => {
+      useSettingsStore.setState({
+        snapshot: {
+          config: { cognitive: setting === 'false' ? { conversation_barge_in_enabled: false } : {} },
+        } as unknown as ConfigSnapshot,
+      });
+      await mountDm(true, false);
+      expect(getConversationState()).toBe('listening');
+      await captainSays('Hello.');
+      await advance(1000);
+      expect(chatPosts().map((body) => body.message)).toEqual(['Hello.']);
+      expect(getConversationState()).toBe('silence_pending');
+      const chatLines = bargeInLines()
+        .filter((line) => line.startsWith('BF-1025 barge-in path=chat outcome=missed frames=0 '));
+      expect(chatLines).toHaveLength(episodes);
+    },
+  );
 });

@@ -11250,6 +11250,17 @@ class CognitiveAgent(BaseAgent):
             if _recent_outputs:
                 _emit("recent_outputs", _recent_outputs)
 
+            # AD-1374 S2b (#1929): the qualification harness's line about this agent's kept sessions, a bid of its own
+            # after the episode list (conditions: qualification_notice's docstring). Never for a qualification probe,
+            # so a probe's prompt is S1's.
+            if params.get("_qualification_test") is not True:
+                from probos.cognitive.qualification import session_trace_line
+
+                _harness = getattr(getattr(self, "_runtime", None), "qualification_harness", None)
+                _trace_line = await session_trace_line(_harness, getattr(self, "sovereign_id", ""))
+                if _trace_line:
+                    _emit("harness_record", [_trace_line, ""])
+
             # AD-981b: own recall-confidence cue — rendered only when the gating
             # flag set a weak/none band on this observation; OFF => segment None
             # => no emit => byte-identical.
@@ -11354,7 +11365,17 @@ class CognitiveAgent(BaseAgent):
                 if head_to_head_ctx:
                     _emit("head_to_head", [head_to_head_ctx, ""])
 
-            _emit("captain_message", [self._format_direct_message_trigger(params)])
+            # AD-1374 S1 (#1929): a qualification probe's notice (qualification_notice.render_notice) leads the
+            # message in the same bid, so an attention budget keeps or drops both together. Shown only for an
+            # intent marked _qualification_test; without a notice the bid is the base's.
+            from probos.cognitive.qualification_notice import NOTICE_PARAM
+
+            _trigger = self._format_direct_message_trigger(params)
+            _notice = params.get(NOTICE_PARAM) if params.get("_qualification_test") is True else None
+            if isinstance(_notice, str) and _notice.strip():
+                _emit("captain_message", [_notice, "", _trigger])
+            else:
+                _emit("captain_message", [_trigger])
 
             # AD-1031: camera/visual scene as a salience-gated bid. When the
             # camera-scene-bid is ON (default-OFF), the router did NOT prepend

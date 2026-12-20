@@ -20,7 +20,7 @@ vi.mock('../audio/voiceActivity', () => ({
   },
 }));
 
-import { attachBargeInDetector, _rmsDbfs } from '../audio/bargeInDetector';
+import { attachBargeInDetector, _resetBargeInDetectorForTests, _rmsDbfs } from '../audio/bargeInDetector';
 
 /** Build a frame at a known RMS level (linear amplitude). */
 function loudFrame(amplitude = 0.5): Float32Array {
@@ -220,5 +220,109 @@ describe('AD-760 bargeInDetector — RMS dBFS helper', () => {
     const db = _rmsDbfs(f);
     expect(db).toBeLessThan(-30);
     expect(db).toBeGreaterThan(-50);
+  });
+});
+
+describe('BF-1025 S2b-2 bargeInDetector -- the episode record', () => {
+  const OPTS = {
+    onsetConfidence: 0.80, offsetConfidence: 0.40,
+    debounceFrames: 8, releaseFrames: 3,
+    amplitudeFloorDb: -45, cooldownMs: 500,
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // D1: eight frames at about -20 dBFS and score 0.95 fire the detector; then it is disarmed twice.
+  it('D1 the first disarm reports one episode with what the detector saw, and a second disarm reports nothing', () => {
+    const onBargeIn = vi.fn();
+    const onEpisode = vi.fn();
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn, onEpisode });
+    const h = captured.handler!;
+    for (let i = 0; i < 8; i++) h.onFrame(loudFrame(0.1), 16000, 0.95);
+    expect(onBargeIn).toHaveBeenCalledTimes(1);
+    expect(onEpisode).not.toHaveBeenCalled();
+
+    disarm();
+    disarm();
+    expect(onEpisode.mock.calls).toEqual([[{
+      fired: true,
+      frames: 8,
+      framesOverFloor: 8,
+      peakScore: 0.95,
+      peakScoreOverFloor: 0.95,
+      peakDbfs: expect.closeTo(-20, 1),
+      onsetsCancelled: 0,
+    }]]);
+  });
+
+  // D2: frames under the floor, an onset cut by a falling score, two louder frames inside its cooldown, then an onset
+  // cut by a frame under the floor.
+  it('D2 an episode with no fire counts frames over the floor, both kinds of cancelled onset, both peaks, and the frames inside a cooldown', () => {
+    vi.useFakeTimers();
+    const onBargeIn = vi.fn();
+    const onEpisode = vi.fn();
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn, onEpisode });
+    const h = captured.handler!;
+    for (let i = 0; i < 2; i++) h.onFrame(loudFrame(0.001), 16000, 0.99);
+    for (let i = 0; i < 3; i++) h.onFrame(loudFrame(0.1), 16000, 0.9);
+    h.onFrame(loudFrame(0.1), 16000, 0.1);
+    for (let i = 0; i < 2; i++) h.onFrame(loudFrame(1), 16000, 0.995);
+    vi.advanceTimersByTime(600);
+    for (let i = 0; i < 2; i++) h.onFrame(loudFrame(0.1), 16000, 0.9);
+    h.onFrame(loudFrame(0.001), 16000, 0.99);
+    disarm();
+    expect(onBargeIn).not.toHaveBeenCalled();
+    expect(onEpisode.mock.calls).toEqual([[{
+      fired: false,
+      frames: 11,
+      framesOverFloor: 8,
+      peakScore: 0.995,
+      peakScoreOverFloor: 0.995,
+      peakDbfs: expect.closeTo(0, 1),
+      onsetsCancelled: 2,
+    }]]);
+  });
+
+  // D3: three detectors whose onEpisode observer throws; the once-per-page report is cleared before the third.
+  it('D3 an onEpisode that throws does not stop the disarm, and the failure is warned once per page', () => {
+    const WARN = '[voice] BF-1025: a barge-in episode observer failed; the detector is detached and that episode is not reported.';
+    _resetBargeInDetectorForTests();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const onEpisode = vi.fn((): void => { throw new Error('observer'); });
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode });
+    expect(() => disarm()).not.toThrow();
+    expect(onEpisode.mock.results.map((result) => result.type)).toEqual(['throw']);
+    expect(captured.unsub).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls).toEqual([[WARN, expect.any(Error)]]);
+
+    attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode })();
+    expect(onEpisode).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    _resetBargeInDetectorForTests();
+    attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode })();
+    expect(onEpisode).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  // D4: one scored frame quieter than -120 dBFS (amplitude 1e-7, about -140 dBFS), then the disarm.
+  it('D4 a frame quieter than -120 dBFS reads -120 in the record', () => {
+    const quietest = loudFrame(1e-7);
+    expect(_rmsDbfs(quietest)).toBeLessThan(-120);
+    const onEpisode = vi.fn();
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode });
+    captured.handler!.onFrame(quietest, 16000, 0.5);
+    disarm();
+    expect(onEpisode.mock.calls).toEqual([[{
+      fired: false,
+      frames: 1,
+      framesOverFloor: 0,
+      peakScore: 0.5,
+      peakScoreOverFloor: 0,
+      peakDbfs: -120,
+      onsetsCancelled: 0,
+    }]]);
   });
 });

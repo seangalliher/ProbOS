@@ -157,6 +157,12 @@ function conversationSilenceTimeoutMs(): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1000 && value <= 300000 ? value : 30000;
 }
 
+/** BF-1025 S2b-2 (#1959): the Captain's `cognitive.conversation_barge_in_enabled`; on unless the snapshot says false
+ *  (the config default is true). Read when the controller is armed, so a change applies at the next arm. */
+function conversationBargeInEnabled(): boolean {
+  return useSettingsStore.getState().snapshot?.config?.cognitive?.conversation_barge_in_enabled !== false;
+}
+
 /** BF-1025 S2b-1 (#1959): a pause in conversation mode shows "Still listening..." once it has run this long, so the
  *  cue does not flicker between words. Below every pause the mic-mode menu offers (conversationTuning.ts). */
 const STILL_LISTENING_AFTER_MS = 700;
@@ -1371,6 +1377,15 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   useEffect(() => {
     sendingRef.current = sending;
   }, [sending]);
+  // BF-1025 S2b-2 (#1959): the open mic hears whether this agent's reply plays in a call with one crew member (a group
+  // call's speech is 2b-4's; a 1:1 chat arm ignores it). The call arm reads the ref when it starts, so an arm made
+  // mid-reply listens too.
+  const oneToOneCallSpeech = ttsActive && meetingParticipantIds.length < 2;
+  const agentSpeakingRef = useRef(false);
+  useEffect(() => {
+    agentSpeakingRef.current = oneToOneCallSpeech;
+    openMicRef.current?.agentSpeaking(oneToOneCallSpeech);
+  }, [oneToOneCallSpeech]);
   // AD-1058: Teams-style call control. The CallMenu (top of a 1:1 crew chat)
   // starts a call straight from a fresh chat — no message needed.
   // ``handleStartCall`` ensures the canonical 1:1 thread (get-or-create: the SAME
@@ -1726,6 +1741,22 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     }
   }, []);
   useEffect(() => () => endGroupSpeech(activeThreadId), [activeThreadId, meetingActive, callAudioEnabled, endGroupSpeech]);
+  // BF-1025 S2b-2 (#1959): nothing of this agent plays now, so BF-300's gate opens and the call's echo gate with it
+  // (``canListen`` reads ``ttsActiveRef``), also where no 'end' came. Shared by a press after a stop and a barge-in.
+  const openSpeechGate = useCallback((): void => {
+    if (ttsWatchdogRef.current !== null) {
+      clearTimeout(ttsWatchdogRef.current);
+      ttsWatchdogRef.current = null;
+    }
+    ttsActiveRef.current = false;
+    setTtsActive(false);
+  }, []);
+  // BF-1025 S2b-2 (#1959): the open mic's detector heard the Captain over this agent's reply in a 1:1 call. The open
+  // mic is already listening and his utterance is in progress, so no press follows and nothing waits for an 'end'.
+  const stopSpeechForBargeIn = useCallback((): void => {
+    stopSpeaking(); // BF-1025 S2b-2: the reply stops at once; no press follows
+    openSpeechGate(); // BF-1025 S2b-2: a stop between two sentences sends no 'end' (R25)
+  }, [openSpeechGate]);
   // BF-1025 S2a: a press while speech plays stops it, then presses again once it has ended.
   const stopSpeechThenPress = useCallback((): void => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1737,12 +1768,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     };
     const press = (): void => {
       cancel();
-      if (ttsWatchdogRef.current !== null) {
-        clearTimeout(ttsWatchdogRef.current);
-        ttsWatchdogRef.current = null;
-      }
-      ttsActiveRef.current = false; // BF-1025 S2a: nothing plays now, so BF-300's gate opens, also where no 'end' came
-      setTtsActive(false);
+      openSpeechGate(); // BF-1025 S2a: nothing plays now, so BF-300's gate opens, also where no 'end' came
       pressAfterStopRef.current = true;
       try {
         micButtonRef.current?.click();
@@ -1764,7 +1790,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     });
     endGroupSpeech(activeThreadId);
     stopSpeaking();
-  }, [activeThreadId, endGroupSpeech]);
+  }, [activeThreadId, endGroupSpeech, openSpeechGate]);
 
   // BF-764 / AD-1291: a refresh that admits two or more arrivals used to speak
   // them in one synchronous pass, and `speakResponse` CANCELLED in-flight audio
@@ -2404,6 +2430,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     const mode = loadMicMode(agentId);
     const armAgentId = agentId;
     const silenceTimeoutMs = conversationSilenceTimeoutMs(); // BF-1025 S1: the Captain's release time
+    const bargeInEnabled = conversationBargeInEnabled(); // BF-1025 S2b-2: read at each arm, like the release time
     if (mode !== 'conversation') {
       setOpenMicReleased(false); // BF-1025 S2a: no open mic in press-to-talk, so no cue (section 2)
       disarmConversationMode();
@@ -2432,7 +2459,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       let ending = false; // BF-1025 S2a: set when this view ends the arm
       const disposeConversation = armConversationMode({
         agentId: armAgentId,
-        onCapture: (capture) => { openMicRef.current = capture; }, // BF-1025 S2a
+        onCapture: (capture) => {
+          openMicRef.current = capture; // BF-1025 S2a
+          capture.agentSpeaking(agentSpeakingRef.current); // BF-1025 S2b-2: an arm made while the reply plays listens too
+        },
         historyProvider: () => {
           const conv = useStore.getState().agentConversations.get(armAgentId);
           const msgs = conv?.messages ?? [];
@@ -2462,6 +2492,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         onHeldTranscript: (text) => setHeldUtterance(text),
         speechEndHangoverMs: getConversationPauseMs, // BF-1025 S2b-1: the pause picked in the mic-mode menu (call)
         onPause: notePause, // BF-1025 S2b-1: the "Still listening..." cue (call)
+        bargeInEnabled, // BF-1025 S2b-2: cognitive.conversation_barge_in_enabled (call)
+        onBargeIn: stopSpeechForBargeIn, // BF-1025 S2b-2: the Captain spoke over the reply (call)
         onStateChange: (state) => {
           console.info(`AD-985: meeting conversation state: ${state}`);
           if (state === 'inactive') setHeldUtterance(null); // BF-1088: the arm's held text ends with it
@@ -2513,6 +2545,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       onCapture: (capture) => { openMicRef.current = capture; }, // BF-1025 S2a
       speechEndHangoverMs: getConversationPauseMs, // BF-1025 S2b-1: the pause picked in the mic-mode menu (chat)
       onPause: notePause, // BF-1025 S2b-1: the "Still listening..." cue (chat)
+      bargeInEnabled, // BF-1025 S2b-2: cognitive.conversation_barge_in_enabled (chat)
       historyProvider: () => {
         const conv = useStore.getState().agentConversations.get(armAgentId);
         const msgs = conv?.messages ?? [];
@@ -2684,7 +2717,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       notePause(false); // BF-1025 S2b-1: the cue ends with the arm, also when its 'inactive' was coalesced (chat)
       disposeConversation();
     };
-  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner, openMicEpoch, endPressCapture, notePause]);
+  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner, openMicEpoch, endPressCapture, notePause, stopSpeechForBargeIn]);
 
   // AD-973: the single mic is the composer mic next to Send (the MicIndicator
   // button below). It already captures one VAD-bounded utterance via the

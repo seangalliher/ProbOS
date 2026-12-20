@@ -1600,8 +1600,9 @@ def test_committed_baseline_records_the_measured_surface(
     # AD-1393 S3a (#1973) adds CognitiveJournalConfig.crew_attention_shadow (1916 -> 1917).
     # AD-1427 S2a (#2075) adds BeliefRevisionConfig.open_conflicts_enabled (1917 -> 1918).
     # AD-1427 S2b1 (#2075) adds BeliefRevisionConfig.retraction_rule and captain_counts_as_source (1918 -> 1920).
-    # AD-1428 S1 (#2076) adds GroupChatConfig's deliberation_metrics_enabled and deliberation_metrics_retention_days (1920 -> 1922).
-    assert counts["field_definitions"] == 1922  # AD-1428 S1 (#2076): 1920 -> 1922; AD-1206 intentionally adds github_repository.
+    # AD-1374 S1 (#1929) adds QualificationConfig.session_notice_enabled (1920 -> 1921).
+    # AD-1428 S1 (#2076) adds GroupChatConfig's deliberation_metrics_enabled and deliberation_metrics_retention_days (1921 -> 1923).
+    assert counts["field_definitions"] == 1923  # AD-1374 S1 (#1929): +1; AD-1428 S1 (#2076): +2; both from 1920; AD-1206 intentionally adds github_repository.
     assert counts["aliased_fields"] == 1
     # AD-1270 (#1324) slice 4c removes the BootCampPhaseConfig model (names 310 -> 309, models 230 -> 229).
     # AD-1346 M3c (#1604) adds AdmissionConfig (309 -> 310, 229 -> 230).

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from probos.cognitive.qualification import TestResult
+from probos.cognitive.qualification_notice import note_probe_without_notice
 from probos.types import IntentMessage, LLMRequest
 from probos.utils.json_extract import extract_json
 
@@ -207,6 +208,8 @@ async def _send_chain_probe(
     }
     if extra_params:
         params.update(extra_params)
+    # AD-1374 S1 (#1929): this Ward Room path does not show the session notice, so the probe counts as sent without it.
+    note_probe_without_notice()
 
     intent = IntentMessage(
         intent="ward_room_notification",
