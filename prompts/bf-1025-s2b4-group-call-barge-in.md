@@ -338,7 +338,7 @@ REPLACE:
 |---|---|---|---|
 | T1 `ui/src/audio/__tests__/useMeetingVoice.test.tsx` | M1, M2 | M1, M2: `stopReplies` does not exist (TypeError) | none |
 | T2 `ui/src/audio/__tests__/conversationController.bargeIn.bf1025s2b2.test.ts` | S10, S11, S12 | S10, S12: `'group'` attaches with `path=call` | S11 (the flag check is shared) |
-| T3 `ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx` | G1–G6; B6 retitled | G1, G3, G4: a group call attaches no detector. G6: the speaker stays set after a press between two sentences, so his words are dropped | G2 (nothing listens on the base either), G5 (the base's 1:1 stop has no group half), B6 |
+| T3 `ui/src/components/profile/__tests__/ProfileChatTab.pressStop.bf1025s2a.test.tsx` | G1–G6; B6 retitled | G1, G3, G4, G6: a group call attaches no detector. Row V7 (§6) shows that G6 pins the press | G2 (nothing listens on the base either), G5 (the base's 1:1 stop has no group half), B6 |
 
 - Totals: 11 new cases, 11 runs. 8 are red on the base (M1, M2, S10, S12, G1, G3, G4, G6); 3 are green (S11, G2, G5).
 - B6 changes its title and comment only. Its premise and assertions stay; it now guards that a group call's report ignores `ttsActive`.
@@ -1047,7 +1047,7 @@ Steps:
 | The speaker stopped, but a voice then read a reply to the first question | defect in the batch stop: paste the lines for the Architect |
 | No lines at all, though a crew voice was heard | check prerequisites 2, 3, 5 and 6; if they all hold, defect |
 | A `path=call` line in the group call | defect in the view's report |
-| No stop, first line `path=group outcome=missed` | read it with A1's procedure (its rows 1 to 6): the thresholds are shared, so this feeds 2b-3, not 2b-4 |
+| No stop, first line `path=group outcome=missed` | decided as A1 decides a missed first line, with its procedure (its rows 1 to 6) |
 | A fired line in step 3 while he was silent | a false fire: with headphones, 2b-3 with the floor in scope; on loudspeakers, repeat with headphones |
 | Stopped, but "Everyone, wait" not sent | prerequisite 4; if it holds, defect |
 | Replies missing from the thread after a stop | defect |
@@ -1108,7 +1108,7 @@ d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py
 | 3 | `useMeetingVoice` has no caller-facing stop | `rg -n -i "stop\|cancel\|barge\|abort\|interrupt\|clear\|flush\|queue" ui/src/audio/useMeetingVoice.ts`; `rg -n "batchSettledRef\.current\?\.\(\)\|genRef\.current \+= 1\|\+\+genRef\.current" ui/src/audio/useMeetingVoice.ts` | `:9`, `:24`, `:25` (comment), `:90`; `:86`, `:88`, `:132`, `:133` | yes |
 | 4 | Every `useMeetingVoice` stand-in except T3's returns `speakingAgentId: null` | `rg -n "speakingAgentId: " ui/src -g "*.test.*"` | 19 lines; 18 `null`, and T3 `:206` | yes |
 | 5 | No stand-in file other than T3 sends scored frames | `rg -l "onFrame\??\.?\(" ui/src -g "*.test.tsx"`, against `rg -l "vi\.mock\(['\"][./]*(audio/)?useMeetingVoice['\"]" ui/src` | 9 files and 19 files; the only file in both is `ProfileChatTab.pressStop.bf1025s2a.test.tsx` | yes |
-| 6 | No `?raw` scanner matches a changed line | `rg -n "(ProfileChatTab\|conversationController\|useMeetingVoice)(\.tsx?)?\?raw" ui/src` (8 files), then `rg -n "speakMeetingReplies\|speakingAgentId\|stopSpeaking\|oneToOneCallSpeech\|agentSpeaking\|stopSpeechForBargeIn\|endGroupSpeech\|useMeetingVoice\("` over them | audioControl `:27,63,64,973,974,1005,1025,1068`; voicewave `:48,49,60,61`. `:1068`'s regex needs `toggleOutputAudio` within 500 characters before `stopSpeaking`; `toggleOutputAudio` sits at `:1198` and `:3222`, far from the edits near `:1756-1793`. voicewave `:49` (`canListen`) and `:61` (the mirror) are unchanged | yes |
+| 6 | No `?raw` import that names `ProfileChatTab`, `conversationController` or `useMeetingVoice` matches a changed line | `rg -n "(ProfileChatTab\|conversationController\|useMeetingVoice)(\.tsx?)?\?raw" ui/src` (8 files), then `rg -n "speakMeetingReplies\|speakingAgentId\|stopSpeaking\|oneToOneCallSpeech\|agentSpeaking\|stopSpeechForBargeIn\|endGroupSpeech\|useMeetingVoice\("` over them | audioControl `:27,63,64,973,974,1005,1025,1068`; voicewave `:48,49,60,61`. `:1068`'s regex needs `toggleOutputAudio` within 500 characters before `stopSpeaking`; `toggleOutputAudio` sits at `:1198` and `:3222`, far from the edits near `:1756-1793`. voicewave `:49` (`canListen`) and `:61` (the mirror) are unchanged | yes |
 | 7 | Only T3 cites a line of `useMeetingVoice.ts`; nothing cites `ProfileChatTab.tsx` by line | `rg -n "useMeetingVoice\.ts:\d" ui/src`; `rg -n "ProfileChatTab\.tsx:\d" ui/src` | T3 `:203`; nothing | yes |
 | 8 | All uses of `oneToOneCallSpeech` and `agentSpeakingRef` | `rg -n "oneToOneCallSpeech\|agentSpeakingRef" ui/src` | `ProfileChatTab.tsx:1383,1384,1386,1387,1388,2464` | yes |
 | 9 | No stand-in for the controller hands out a capture that calls `agentSpeaking`, apart from T2 | `rg -c "agentSpeaking\(\|stopReplies" ui/src` | `conversationController.ts:4`, T2 `:17`, `ProfileChatTab.tsx:2` | yes |
