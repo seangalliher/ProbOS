@@ -32,6 +32,7 @@
  *     → user speech         ⇒ listening
  *   (call path, ``replyActive`` given: the 30s counts only quiet after the agent's turn; BF-1025 S1)
  *   (call path: speech while the agent's turn is pending is held and sent as the next turn; BF-1088)
+ *   (call path: while the view reports the reply playing, the AD-760 detector listens; a fire stops the reply; BF-1025 S2b-2)
  *
  * A higher-priority mic holder preempts the conversation through the
  * BF-318 priority order. ``onPreempted`` triggers a clean disarm; the
@@ -62,7 +63,7 @@ import {
   type PcmTapHandler,
 } from './voiceActivity';
 import { stopSpeaking as _stopSpeaking } from './voice';
-import { attachBargeInDetector as _attachBargeInDetector } from './bargeInDetector';
+import { attachBargeInDetector as _attachBargeInDetector, type BargeInEpisode } from './bargeInDetector';
 import { CONVERSATION_PAUSE_DEFAULT_MS } from './conversationTuning';
 
 export type ConversationState =
@@ -84,6 +85,12 @@ export interface OpenMicCapture {
    *  an earlier restart failed, or when the capture could not start again; after a failed restart the arm captures
    *  nothing until it ends. */
   restart(): boolean;
+  /** BF-1025 S2b-2 (#1959): the view reports whether the agent's reply is playing. For a call arm (``submitTranscript``
+   *  given) that owns the controller, ``true`` attaches the AD-760 detector once the capture is tapped, unless
+   *  ``bargeInEnabled`` is false, and ``false`` detaches it. A fire detaches it and calls ``ArmOptions.onBargeIn``; the
+   *  next ``true`` attaches it again. Ignored by an arm that does not own the controller and by a 1:1 chat arm, whose
+   *  detector follows ``agent_speaking``. */
+  agentSpeaking(playing: boolean): void;
 }
 
 export interface ArmOptions {
@@ -147,8 +154,13 @@ export interface ArmOptions {
    *  while this arm owns the controller: a speech end or loop stop the tap tells from its copy of the subscribers
    *  after the arm ended is dropped. The tap reports an observer that throws and goes on. */
   onPause?: (pausing: boolean) => void;
+  /** BF-1025 S2b-2 (#1959): a call arm's detector fired (``OpenMicCapture.agentSpeaking``): the Captain spoke over the
+   *  reply. The view stops the speech. The capture is not restarted, so his utterance in progress is kept. A throw is
+   *  caught by the detector (Tier-2), after the detector has detached. */
+  onBargeIn?: () => void;
   /** Defaults; tests override. */
   silenceTimeoutMs?: number;
+  /** ``cognitive.conversation_barge_in_enabled`` (the view reads it at each arm); ``false`` attaches no detector. */
   bargeInEnabled?: boolean;
   /** AD-760: Schmitt-trigger barge-in detector tuning. All optional;
    *  defaults applied at the controller read site so existing callers
@@ -174,6 +186,7 @@ let _idleSince = 0; // BF-1025 S1: Date.now() when the call last had a pending r
 let _heldTranscript: string | null = null; // BF-1088: the Captain's call speech waiting for the agent's turn to end
 let _opts: ArmOptions | null = null;
 let _bargeInDisarm: (() => void) | null = null;
+let _agentPlaying = false; // BF-1025 S2b-2: the call arm's view reports the agent's reply playing (agentSpeaking)
 let _sttStatusUnsub: (() => void) | null = null; // BF-1029 S3: this arm's watch on the speech model's status
 let _sttCaptureLost = false; // BF-1029 S3: a speech-worker failure cancelled this arm's capture
 let _ownershipGeneration = 0;
@@ -230,7 +243,9 @@ function _owns(owner: ControllerOwner): boolean {
   );
 }
 
-function _attachBargeInForAgentSpeaking(owner: ControllerOwner): boolean {
+/** AD-760: attach the detector for this owner unless one listens or ``bargeInEnabled`` is false. ``path`` names the arm
+ *  in the episode line: ``chat`` (``agent_speaking``) or ``call`` (BF-1025 S2b-2, ``OpenMicCapture.agentSpeaking``). */
+function _attachBargeIn(owner: ControllerOwner, path: 'call' | 'chat', onBargeIn: () => void): boolean {
   if (!_owns(owner)) return false;
   if (_bargeInDisarm !== null) return true;
   if (owner.opts.bargeInEnabled === false) return true;
@@ -250,12 +265,8 @@ function _attachBargeInForAgentSpeaking(owner: ControllerOwner): boolean {
     releaseFrames,
     amplitudeFloorDb,
     cooldownMs,
-    onBargeIn: () => {
-      // SRP: detector fires the user-spoke event; the controller's
-      // existing _onVadSpeechStart branch handles state transition +
-      // _stopSpeaking + silence-timer cancel.
-      _onVadSpeechStart(owner);
-    },
+    onBargeIn,
+    onEpisode: (episode) => _logBargeInEpisode(path, episode, { onset, floorDb: amplitudeFloorDb, debounceFrames }),
   });
   if (_owns(owner)) return true;
   _detachBargeIn();
@@ -269,6 +280,56 @@ function _detachBargeIn(): void {
   }
 }
 
+/** BF-1025 S2b-2 (#1959): one console line per detector episode, so the Captain can tune barge-in by ear. Numbers
+ *  only: no audio and no words (AD-733c-7). */
+function _logBargeInEpisode(
+  path: 'call' | 'chat',
+  episode: BargeInEpisode,
+  tuning: Readonly<{ onset: number; floorDb: number; debounceFrames: number }>,
+): void {
+  const fields: Array<[string, string | number]> = [
+    ['path', path],
+    ['outcome', episode.fired ? 'fired' : 'missed'],
+    ['frames', episode.frames],
+    ['frames_over_floor', episode.framesOverFloor],
+    ['peak_score', episode.peakScore.toFixed(2)],
+    ['peak_score_over_floor', episode.peakScoreOverFloor.toFixed(2)],
+    ['peak_dbfs', episode.peakDbfs.toFixed(1)],
+    ['onsets_cancelled', episode.onsetsCancelled],
+    ['onset', tuning.onset],
+    ['floor_db', tuning.floorDb],
+    ['debounce_frames', tuning.debounceFrames],
+  ];
+  console.info(['BF-1025 barge-in', ...fields.map(([name, value]) => `${name}=${value}`)].join(' '));
+}
+
+/** BF-1025 S2b-2 (#1959): ``OpenMicCapture.agentSpeaking``. */
+function _agentSpeaking(owner: ControllerOwner, playing: boolean): void {
+  if (!_owns(owner)) return;
+  if (owner.opts.submitTranscript === undefined) return; // BF-1025 S2b-2: a 1:1 chat arm's detector follows agent_speaking
+  _agentPlaying = playing;
+  _syncCallBargeIn(owner);
+}
+
+/** BF-1025 S2b-2 (#1959): a call arm's detector listens while its reply is reported playing and its capture is tapped
+ *  (the voice-activity subscription exists only once the mic lease is granted). */
+function _syncCallBargeIn(owner: ControllerOwner): void {
+  if (!_owns(owner)) return;
+  if (_agentPlaying && _vadUnsub !== null) {
+    _attachBargeIn(owner, 'call', () => _onCallBargeIn(owner));
+  } else {
+    _detachBargeIn(); // BF-1025 S2b-2: the reply ended, or the capture is not tapped yet
+  }
+}
+
+/** BF-1025 S2b-2 (#1959): the Captain spoke over the reply in a call. The capture is not restarted: that would drop
+ *  his utterance in progress (BF-1025 S2a). */
+function _onCallBargeIn(owner: ControllerOwner): void {
+  if (!_owns(owner)) return;
+  _detachBargeIn(); // BF-1025 S2b-2: one barge-in per report; the view's next agentSpeaking(true) listens again
+  owner.opts.onBargeIn?.(); // a throw is caught by the detector (Tier-2)
+}
+
 function _setState(owner: ControllerOwner, next: ConversationState): boolean {
   if (!_owns(owner)) return false;
   if (_state === next) return true;
@@ -278,7 +339,9 @@ function _setState(owner: ControllerOwner, next: ConversationState): boolean {
   // agent_speaking entry/exit. Detector subscribes to the PCM tap and
   // delivers Silero score + RMS-derived dBFS via per-frame onFrame.
   if (next === 'agent_speaking') {
-    if (!_attachBargeInForAgentSpeaking(owner)) return false;
+    // SRP: the detector fires the user-spoke event; _onVadSpeechStart handles the transition, _stopSpeaking and the
+    // silence-timer cancel.
+    if (!_attachBargeIn(owner, 'chat', () => _onVadSpeechStart(owner))) return false;
   } else if (prev === 'agent_speaking') {
     _detachBargeIn();
   }
@@ -340,6 +403,7 @@ export function armConversationMode(opts: ArmOptions): () => void {
     opts.onCapture?.({
       live: () => _owns(owner) && _whisperUnsubArmed !== null && !_sttCaptureLost,
       restart: () => _restartCapture(owner),
+      agentSpeaking: (playing) => _agentSpeaking(owner, playing),
     });
   } catch {
     // Tier-2: an observer that throws must not stop the arm (BF-1025 S2a).
@@ -457,6 +521,7 @@ function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
   _vadUnsub = _subscribePcm(vadHandler);
   if (!_owns(owner)) return;
   _setState(owner, 'listening');
+  _syncCallBargeIn(owner); // BF-1025 S2b-2: a reply reported before the capture was tapped
 }
 
 /** BF-1029 slice 3 (#1964): a failed speech worker cancels every capture, this arm's too (transformersStt's
@@ -855,6 +920,7 @@ function _teardownInvalidatedOwner(options: {
   _agentId = null;
   _lease = null;
   _heldTranscript = null; // BF-1088: a held utterance belongs to the arm that heard it
+  _agentPlaying = false; // BF-1025 S2b-2: a reported reply belongs to the arm that was told
   _state = 'inactive';
   if (options.releaseLease && oldLease !== null) {
     _arbiterRelease(oldLease);

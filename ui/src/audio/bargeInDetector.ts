@@ -31,6 +31,28 @@ export interface BargeInOptions {
   cooldownMs: number;
   /** Fires once per onset transition (``below`` → ``above``). */
   onBargeIn: () => void;
+  /** BF-1025 S2b-2 (#1959): called once, at the first disarm, with what this detector saw. A throw is Tier-2: warned once per page. */
+  onEpisode?: (episode: BargeInEpisode) => void;
+}
+
+/** BF-1025 S2b-2 (#1959): what one detector saw between its attach and its first disarm. Numbers only: no audio and
+ *  no words (AD-733c-7). */
+export interface BargeInEpisode {
+  /** ``onBargeIn`` fired at least once. */
+  fired: boolean;
+  /** Frames that carried a score. */
+  frames: number;
+  /** Scored frames at or above ``amplitudeFloorDb``. */
+  framesOverFloor: number;
+  /** Highest score of any scored frame; 0 when none came. */
+  peakScore: number;
+  /** Highest score of a scored frame at or above the floor; 0 when none came. */
+  peakScoreOverFloor: number;
+  /** Highest RMS dBFS of any scored frame, held at -120 or above (``SILENCE_DBFS``, the module's silence): a frame
+   *  quieter than that, and an episode with no scored frame, read -120. */
+  peakDbfs: number;
+  /** Onsets that began and were cancelled before ``debounceFrames``: by a frame under the floor or a falling score. */
+  onsetsCancelled: number;
 }
 
 interface InternalState {
@@ -58,13 +80,35 @@ export function _rmsDbfs(frame: Float32Array): number {
   return 20 * Math.log10(rms);
 }
 
+/** BF-1025 S2b-2 (#1959): set once an ``onEpisode`` observer has thrown, so the failure is reported once per page. */
+let _episodeObserverFailureReported = false;
+
+/** BF-1025 S2b-2 (#1959): log-and-degrade, once per page. The detector is already detached and only that episode's
+ *  report is lost; an observer that throws may throw again at every later disarm. The warning's text is fixed and
+ *  holds no audio, no transcript and no agent id; its second argument is the observer's own thrown value, passed as it
+ *  is (the record the detector hands the observer is numbers and one boolean). */
+function _reportEpisodeObserverFailure(err: unknown): void {
+  if (_episodeObserverFailureReported) return;
+  _episodeObserverFailureReported = true;
+  console.warn('[voice] BF-1025: a barge-in episode observer failed; the detector is detached and that episode is not reported.', err);
+}
+
+/** BF-1025 S2b-2 (#1959): clears the once-per-page report, for test order. */
+export function _resetBargeInDetectorForTests(): void {
+  _episodeObserverFailureReported = false;
+}
+
 /**
  * Attach a Schmitt-trigger barge-in detector to the voice-activity
  * PCM tap. Returns a disarm function that detaches the detector and
  * clears its cooldown.
  *
- * Detector instance state is fully local — two simultaneously-armed
- * detectors share no module-global suppression state.
+ * Each detector's phase, onset, release, cooldown and episode state is
+ * local to it: two simultaneously-armed detectors share none of it. They
+ * do share the module's once-per-page warning flag
+ * (``_episodeObserverFailureReported``): once one detector's
+ * ``onEpisode`` has thrown, a later detector's failure is not warned
+ * (``_resetBargeInDetectorForTests`` clears the flag, for test order).
  */
 export function attachBargeInDetector(opts: BargeInOptions): () => void {
   const state: InternalState = {
@@ -73,6 +117,15 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
     releaseCount: 0,
     cooldownUntil: 0,
     unsub: null,
+  };
+  const episode: BargeInEpisode = {
+    fired: false,
+    frames: 0,
+    framesOverFloor: 0,
+    peakScore: 0,
+    peakScoreOverFloor: 0,
+    peakDbfs: SILENCE_DBFS,
+    onsetsCancelled: 0,
   };
 
   const handler: PcmTapHandler = {
@@ -83,6 +136,18 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
       // affordance.
       if (typeof score !== 'number') return;
 
+      // BF-1025 S2b-2 (#1959): the record's frame and peak accounting comes before the cooldown's return below, so a
+      // frame inside a cooldown reaches it like any other frame; the onset and release logic ignores it.
+      const db = _rmsDbfs(frame);
+      const underFloor = db < opts.amplitudeFloorDb;
+      episode.frames += 1;
+      if (score > episode.peakScore) episode.peakScore = score;
+      if (db > episode.peakDbfs) episode.peakDbfs = db;
+      if (!underFloor) {
+        episode.framesOverFloor += 1;
+        if (score > episode.peakScoreOverFloor) episode.peakScoreOverFloor = score;
+      }
+
       const now = Date.now();
       if (now < state.cooldownUntil) {
         // Suppression window after a cancelled onset.
@@ -92,12 +157,12 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
       if (state.phase === 'below') {
         // Amplitude floor guards against high-score low-RMS frames
         // (steady noise, fan, HVAC).
-        const db = _rmsDbfs(frame);
-        if (db < opts.amplitudeFloorDb) {
+        if (underFloor) {
           // Cancel any partial onset that was building.
           if (state.onsetCount > 0) {
             state.onsetCount = 0;
             state.cooldownUntil = now + opts.cooldownMs;
+            episode.onsetsCancelled += 1; // a frame under the floor cancelled the onset
           }
           return;
         }
@@ -107,6 +172,7 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
             state.phase = 'above';
             state.onsetCount = 0;
             state.releaseCount = 0;
+            episode.fired = true;
             try { opts.onBargeIn(); } catch { /* Tier-2 */ }
           }
         } else if (state.onsetCount > 0) {
@@ -114,6 +180,7 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
           // cancel and enter cooldown.
           state.onsetCount = 0;
           state.cooldownUntil = now + opts.cooldownMs;
+          episode.onsetsCancelled += 1; // the score fell before the onset completed
         }
       } else {
         // phase === 'above'
@@ -136,6 +203,8 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
     if (state.unsub) {
       try { state.unsub(); } catch { /* Tier-2 */ }
       state.unsub = null;
+      // BF-1025 S2b-2 (#1959): one episode per detector, at its first disarm.
+      try { opts.onEpisode?.({ ...episode }); } catch (err) { _reportEpisodeObserverFailure(err); }
     }
     state.phase = 'below';
     state.onsetCount = 0;
