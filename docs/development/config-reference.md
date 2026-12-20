@@ -2498,6 +2498,7 @@ Configuration for the Crew Qualification Battery (AD-566).
 | `drift_check_tiers` | `list[int]` | `[1, 2, 3]` | — |  |
 | `drift_check_settle_seconds` | `float` | `900.0` | > 0.0, ≤ 86400.0 |  |
 | `drift_check_auto_run` | `bool` | `False` | — |  |
+| `session_notice_enabled` | `bool` | `False` | — |  |
 | `peer_observation_module_path` | `str` | `'config/manuals/peer_observation_conduct.yaml'` | — | AD-729b: training module YAML path. Loaded at Boot Camp graduation gate when peer_observation_certification_required is True. |
 | `peer_observation_certification_required` | `bool` | `False` | — | AD-729b: when True, Boot Camp / Qualification gates block advancement unless the peer-observation conduct module is passed. Default False — flips to True after AD-729a Standing Orders ship. |
 

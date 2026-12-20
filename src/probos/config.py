@@ -3665,6 +3665,10 @@ class QualificationConfig(BaseModel):
     # qualification test reaches the crew without the trial disclosure AD-1374 (#1929) adds,
     # so the default is false; /qualify run starts a check by hand.
     drift_check_auto_run: bool = False
+    # AD-1374 S1 (#1929): when true, a qualification session tells the agent it is a test and each
+    # result row records whether its probes carried that notice. Conditions: the module docstring of
+    # probos.cognitive.qualification_notice. Arming it changes what the crew is shown: the Captain's call.
+    session_notice_enabled: bool = False
 
     # AD-729b: peer-observation conduct training module path + gate.
     peer_observation_module_path: str = Field(

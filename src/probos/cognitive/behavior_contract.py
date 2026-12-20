@@ -171,4 +171,6 @@ async def evaluate_contract(
         "error": last_error if any_case_errored else None,
         # AD-1186 (#1123): BF-711 -- an invoker exception measured nothing.
         "inconclusive": any_case_errored,
+        # AD-1374 S1 (#1929): a contract run is not a qualification session, so it records no notice state.
+        "notice_state": "",
     }
