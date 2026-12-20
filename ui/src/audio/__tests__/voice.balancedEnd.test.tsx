@@ -304,7 +304,10 @@ const PTT_TTS_WATCHDOG_MS = 45000;
 /** Faithful mirror of the ProfileChatTab BF-300 gate + BF-655 watchdog.
  *  ``selfHeals`` counts watchdog firings so tests can prove the timer was
  *  cleared on re-arm / 'end' / cleanup. If production changes, update this
- *  mirror — the source-level suite below fails loud if the wiring disappears. */
+ *  mirror — the source-level suite below fails loud if the wiring disappears.
+ *  BF-1091 (#2034 F251): it mirrors a 'start' without ``expected_ms`` (45 s); a
+ *  'start' that carries one is tested on the real view
+ *  (ProfileChatTab.audioControl.test.tsx, W1 to W4). */
 function makeWatchdogGate() {
   const ttsActiveRef = { current: false };
   let ttsActive = false;
@@ -395,8 +398,13 @@ describe('BF-655 PTT watchdog (production wiring, source-level)', () => {
 
   it('arms the watchdog on start and clears it on end and on cleanup', () => {
     expect(profileChatSource).toMatch(/ttsWatchdogRef/);
-    // Armed via setTimeout(..., PTT_TTS_WATCHDOG_MS).
-    expect(profileChatSource).toMatch(/setTimeout\([\s\S]*?PTT_TTS_WATCHDOG_MS\)/);
+    // BF-1091 (#2034 F251): armed at the chunk's ceiling, setTimeout(..., ceilingMs), where ceilingMs is
+    // ttsWatchdogCeilingMs(event.expected_ms), 45 s without the field. This assertion used to pin
+    // setTimeout(..., PTT_TTS_WATCHDOG_MS), the fixed ceiling F251 replaced; the ceiling's values are tested on the
+    // real view (ProfileChatTab.audioControl.test.tsx, W1 to W4).
+    expect(profileChatSource).toMatch(
+      /const ceilingMs = ttsWatchdogCeilingMs\(event\.expected_ms\);[\s\S]*?ttsWatchdogRef\.current = setTimeout\([\s\S]*?\}, ceilingMs\);/,
+    );
     // Cleared (on re-arm, on 'end', and on effect cleanup).
     expect(profileChatSource).toMatch(/clearTimeout\(ttsWatchdogRef\.current\)/);
   });
