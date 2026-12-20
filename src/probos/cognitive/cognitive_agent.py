@@ -11250,6 +11250,17 @@ class CognitiveAgent(BaseAgent):
             if _recent_outputs:
                 _emit("recent_outputs", _recent_outputs)
 
+            # AD-1374 S2b (#1929): the qualification harness's line about this agent's kept sessions, a bid of its own
+            # after the episode list (conditions: qualification_notice's docstring). Never for a qualification probe,
+            # so a probe's prompt is S1's.
+            if params.get("_qualification_test") is not True:
+                from probos.cognitive.qualification import session_trace_line
+
+                _harness = getattr(getattr(self, "_runtime", None), "qualification_harness", None)
+                _trace_line = await session_trace_line(_harness, getattr(self, "sovereign_id", ""))
+                if _trace_line:
+                    _emit("harness_record", [_trace_line, ""])
+
             # AD-981b: own recall-confidence cue — rendered only when the gating
             # flag set a weak/none band on this observation; OFF => segment None
             # => no emit => byte-identical.

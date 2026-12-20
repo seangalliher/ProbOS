@@ -335,7 +335,10 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "the harness and the drift scheduler. Stopped by shutdown() (step 'qualification store "
             "stop'), after the drift scheduler. BF-1019's drift_check_run is created at start when "
             "missing, so a file from before it gains the table on the next boot. AD-1374 S1's "
-            "notice_state column is added at start when missing; rows already there read ''."
+            "notice_state column is added at start when missing; rows already there read ''. "
+            "AD-1374 S2b's qualification_session_trace is created at start when missing too: one "
+            "row per qualification session of an agent with a sovereign id, append-only, no probe "
+            "text; its one reader is qualification.session_trace_line."
         ),
     ),
     StoreDeclaration(

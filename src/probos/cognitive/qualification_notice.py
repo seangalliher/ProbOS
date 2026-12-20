@@ -28,6 +28,21 @@ Conditions, stated once (the trackers and the PR point here):
   whatever the setting: rows measured with the notice stay a population of their own after it is turned off.
 - The notice holds the session's start time and test names and the sentences ``render_notice`` writes; it holds no
   probe text.
+- AD-1374 S2b: as a session ends, by its last test, an exception or a cancellation, ``QualificationHarness`` keeps one
+  trace row in its store (``QualificationStore.save_session``) under the sovereign id the runtime's registry gives the
+  session's slot at that moment; the crew collective, an agent without one, a runtime without a registry and
+  ``run_baseline`` keep none. If the slot's sovereign id changes during the session, the row is kept under the new
+  one. The row holds the session's id, the agent's sovereign and slot ids, the start and end times, the test names,
+  the probe count and how the session ended; no probe text, reply or score.
+- AD-1374 S2b itself neither reads nor writes ``EpisodicMemory``. Outside it: a probe that the direct-message agentic
+  loop runs and promotes to a background task is stored as an episode by ``turn_promotion``, which does not read the
+  ``_qualification_test`` marker.
+- AD-1374 S2b: ``CognitiveAgent._build_user_message`` submits for an agent, on the direct-message path and never for
+  an intent marked ``_qualification_test``, one bid, ``harness_record``: a line about the newest UTC day of its kept
+  sessions that sent it a probe (``render_session_trace``, read by ``qualification.session_trace_line``, the table's
+  one reader). Like any unpinned bid, attention arbitration can leave it out of the prompt. The line is a record the
+  harness kept, not a memory: it names tests, not their prompts, and holds no reply or score. The Ward Room and
+  proactive prompts do not show it. A cancellation that arrives while the row is written can leave none.
 """
 
 from __future__ import annotations
@@ -126,12 +141,18 @@ def tally_scope() -> Iterator[ProbeTally]:
         _TALLY.reset(token)
 
 
-def _shown_names(test_names: Iterable[Any]) -> str:
+def _distinct_names(test_names: Iterable[Any]) -> list[str]:
+    """Each name whitespace-collapsed and cut to ``MAX_NAME_CHARS``; empty ones dropped; each kept once, in order."""
     names: list[str] = []
     for raw in test_names:
         name = " ".join(str(raw).split())[:MAX_NAME_CHARS]
         if name and name not in names:
             names.append(name)
+    return names
+
+
+def _shown_names(test_names: Iterable[Any]) -> str:
+    names = _distinct_names(test_names)
     if not names:
         return "none named"
     shown = ", ".join(names[:MAX_NAMES_SHOWN])
@@ -151,6 +172,34 @@ def render_notice(state: SessionState) -> str:
         "records, and say so when you have no record of something.",
         "The session ends when its last test finishes.",
     ))
+
+
+#: AD-1374 S2b (#1929): the first words of the harness line, which mark it as a record, not a memory.
+TRACE_HEADER = "[Harness record, not a memory of duty]"
+
+
+def _trace_day(timestamp: float) -> str:
+    return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%d")
+
+
+def render_session_trace(sessions: list[tuple[float, Iterable[Any]]]) -> str | None:
+    """AD-1374 S2b (#1929): the one line an agent is shown about its qualification sessions; None for none.
+
+    ``sessions`` are (start time, test names) pairs, newest first, of sessions that sent the agent a probe. The line
+    names the UTC day of the newest and the tests of every session that started on that day, as the notice names
+    them (``_shown_names``), with their count. It holds no probe text, reply or score.
+    """
+    if not sessions:
+        return None
+    day = _trace_day(sessions[0][0])
+    names = _distinct_names(
+        name for started_at, test_names in sessions if _trace_day(started_at) == day for name in test_names
+    )
+    return (
+        f"{TRACE_HEADER} On {day} UTC the ship's qualification harness sent you test prompts; its tests that day: "
+        f"{_shown_names(names)} ({len(names)} in all). The prompts were test material; nothing they described "
+        "happened to you, and their content is not delivered here."
+    )
 
 
 def probe_notice() -> str | None:

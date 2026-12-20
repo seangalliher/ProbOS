@@ -35,6 +35,7 @@ from probos.cognitive.qualification_notice import (
     SessionState,
     current_session,
     notice_state_for,
+    render_session_trace,
     session_scope,
     stored_notice_state,
     tally_scope,
@@ -165,7 +166,52 @@ CREATE TABLE IF NOT EXISTS drift_check_run (
     run_kind TEXT NOT NULL,
     agent_count INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS qualification_session_trace (
+    session_id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
+    slot_id TEXT NOT NULL,
+    started_at REAL NOT NULL,
+    ended_at REAL NOT NULL,
+    test_names_json TEXT NOT NULL,
+    probes_sent INTEGER NOT NULL,
+    outcome TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_qual_trace_agent
+    ON qualification_session_trace(agent_id, started_at);
 """
+
+#: AD-1374 S2b (#1929): how a qualification session ended, as its trace row records it.
+SESSION_COMPLETED = "completed"
+SESSION_ERROR = "error"
+SESSION_CANCELLED = "cancelled"
+#: AD-1374 S2b: how far before the newest probed session one read reaches. A UTC day is at most this long (Unix time
+#: counts no leap seconds), so the read holds the newest session's whole UTC day, with no row cap.
+SESSION_TRACE_WINDOW_SECONDS = 86400.0
+
+
+@dataclass(frozen=True)
+class SessionTrace:
+    """AD-1374 S2b (#1929): one kept qualification session (conditions: ``qualification_notice``'s docstring).
+
+    ``agent_id`` is the agent's sovereign id; ``slot_id`` is the id the harness ran the session under.
+    """
+
+    session_id: str
+    agent_id: str
+    slot_id: str
+    started_at: float
+    ended_at: float
+    test_names: tuple[str, ...]
+    probes_sent: int
+    outcome: str
+
+
+class SessionTraceReader(Protocol):
+    """AD-1374 S2b (#1929): the one read of the session trace that ``QualificationHarness.session_traces`` exposes."""
+
+    async def recent_probed_sessions(self, agent_id: str) -> list[SessionTrace]: ...
 
 
 class QualificationStore:
@@ -425,6 +471,103 @@ class QualificationStore:
             "latest_results": latest_results,
         }
 
+    async def save_session(self, trace: SessionTrace) -> None:
+        """AD-1374 S2b (#1929): keep one session's trace row.
+
+        A store that is not started keeps none; a database error propagates to the caller (``_save_session_trace``).
+        """
+        if self._db is None:
+            return
+        await self._db.execute(
+            "INSERT INTO qualification_session_trace "
+            "(session_id, agent_id, slot_id, started_at, ended_at, test_names_json, probes_sent, outcome) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                trace.session_id, trace.agent_id, trace.slot_id, trace.started_at, trace.ended_at,
+                json.dumps(list(trace.test_names)), trace.probes_sent, trace.outcome,
+            ),
+        )
+        await self._db.commit()
+
+    async def recent_probed_sessions(self, agent_id: str) -> list[SessionTrace]:
+        """AD-1374 S2b (#1929): the trace rows kept under ``agent_id`` (a sovereign id) of sessions that sent the agent
+        a probe and started at most ``SESSION_TRACE_WINDOW_SECONDS`` before the newest such row, newest first.
+
+        No row cap. Its one production caller is ``session_trace_line`` (tests/test_ad1374_s2b_session_trace.py pins
+        it). A store that is not started returns []; a database error propagates to the caller.
+        """
+        if self._db is None:
+            return []
+        cursor = await self._db.execute(
+            "SELECT session_id, agent_id, slot_id, started_at, ended_at, test_names_json, probes_sent, outcome "
+            "FROM qualification_session_trace WHERE agent_id = ? AND probes_sent > 0 AND started_at >= ("
+            "SELECT MAX(started_at) FROM qualification_session_trace WHERE agent_id = ? AND probes_sent > 0) - ? "
+            "ORDER BY started_at DESC",
+            (agent_id, agent_id, SESSION_TRACE_WINDOW_SECONDS),
+        )
+        rows = await cursor.fetchall()
+        return [
+            SessionTrace(
+                session_id=row[0], agent_id=row[1], slot_id=row[2], started_at=row[3], ended_at=row[4],
+                test_names=tuple(json.loads(row[5])), probes_sent=row[6], outcome=row[7],
+            )
+            for row in rows
+        ]
+
+
+async def _save_session_trace(store: QualificationStore, state: SessionState, runtime: Any, outcome: str) -> None:
+    """AD-1374 S2b (#1929): keep ``state``'s trace row as the session ends, under the sovereign id the registry gives
+    ``state.agent_id`` (the slot) at that moment.
+
+    No row when ``runtime``'s registry gives no agent for ``state.agent_id`` or the agent's ``sovereign_id`` is not a
+    non-empty str. An ``Exception`` raised here, the registry lookup included, is logged (one WARNING naming the
+    session and the exception's type) and not raised, so the session's result rows stand; a cancellation propagates.
+    """
+    try:
+        registry = getattr(runtime, "registry", None)
+        agent = registry.get(state.agent_id) if registry is not None else None
+        sovereign_id = getattr(agent, "sovereign_id", "")
+        if not isinstance(sovereign_id, str) or not sovereign_id:
+            return
+        await store.save_session(SessionTrace(
+            session_id=state.session_id,
+            agent_id=sovereign_id,
+            slot_id=state.agent_id,
+            started_at=state.started_at,
+            ended_at=time.time(),
+            test_names=state.test_names,
+            probes_sent=state.probes_sent,
+            outcome=outcome,
+        ))
+    except Exception as exc:
+        logger.warning(
+            "AD-1374: the trace of qualification session %s was not saved (%s); its result rows stand",
+            state.session_id, type(exc).__name__,
+        )
+
+
+async def session_trace_line(harness: Any, sovereign_id: Any) -> str | None:
+    """AD-1374 S2b (#1929): the harness line for the agent whose sovereign id is ``sovereign_id``, or None.
+
+    The session trace's one production reader (``harness.session_traces.recent_probed_sessions``); its one production
+    caller is ``CognitiveAgent._build_user_message``. None when ``harness`` is not a ``QualificationHarness``, the id
+    is not a non-empty str, or no session that sent the agent a probe is kept. A read or a rendering that raises an
+    ``Exception`` is logged (one WARNING naming the sovereign id and the exception's type, not its text; no session
+    id, as a read that fails has returned none) and gives None.
+    """
+    if not isinstance(harness, QualificationHarness) or not isinstance(sovereign_id, str) or not sovereign_id:
+        return None
+    try:
+        traces = await harness.session_traces.recent_probed_sessions(sovereign_id)
+        return render_session_trace([(trace.started_at, trace.test_names) for trace in traces])
+    except Exception as exc:
+        logger.warning(
+            "AD-1374: could not read the qualification session trace of %s (%s); "
+            "the harness line is left out of this prompt",
+            sovereign_id, type(exc).__name__,
+        )
+        return None
+
 
 def _result_to_row(result: TestResult) -> tuple:
     """Convert TestResult to SQLite INSERT tuple."""
@@ -485,6 +628,8 @@ class QualificationHarness:
     ) -> None:
         from probos.config import QualificationConfig
         self._store = store
+        #: AD-1374 S2b (#1929): the trace read ``session_trace_line`` uses, and no other part of the store.
+        self.session_traces: SessionTraceReader = store
         self._emit_event_fn = emit_event_fn
         self._config: QualificationConfig = config or QualificationConfig()
         self._tests: dict[str, QualificationTest] = {}
@@ -500,12 +645,16 @@ class QualificationHarness:
         return dict(self._tests)
 
     @contextlib.asynccontextmanager
-    async def _session(self, agent_id: str, test_names: list[str]) -> AsyncIterator[SessionState | None]:
+    async def _session(
+        self, agent_id: str, test_names: list[str], runtime: Any
+    ) -> AsyncIterator[SessionState | None]:
         """AD-1374 S1 (#1929): one qualification session over ``test_names`` while ``session_notice_enabled`` is true.
 
         Starts none, yields None and changes nothing when the setting is not exactly True, the store does not keep
         the notice state, or a session is already running in this task (a ``run_test`` inside ``run_all``).
-        Conditions: ``qualification_notice``'s docstring.
+        AD-1374 S2b: as the session ends, by its body's end, an exception or a cancellation, ``_save_session_trace``
+        keeps its trace row (``runtime`` gives the registry); the exception propagates. Conditions:
+        ``qualification_notice``'s docstring.
         """
         if (
             self._config.session_notice_enabled is not True
@@ -515,8 +664,16 @@ class QualificationHarness:
             yield None
             return
         state = SessionState(agent_id=agent_id, test_names=tuple(test_names), started_at=time.time())
-        with session_scope(state):
-            yield state
+        outcome = SESSION_ERROR
+        try:
+            with session_scope(state):
+                yield state
+            outcome = SESSION_COMPLETED
+        except asyncio.CancelledError:
+            outcome = SESSION_CANCELLED
+            raise
+        finally:
+            await _save_session_trace(self._store, state, runtime, outcome)
 
     async def run_test(
         self, agent_id: str, test_name: str, runtime: Any
@@ -526,7 +683,7 @@ class QualificationHarness:
         if test is None:
             raise KeyError(f"Unknown test: {test_name}")
         # AD-1374 S1: a session of this one test, unless run_all, run_tier or run_collective started one.
-        async with self._session(agent_id, [test_name]):
+        async with self._session(agent_id, [test_name], runtime):
             return await self._run_registered_test(agent_id, test_name, test, runtime)
 
     async def _timed_run(
@@ -620,7 +777,7 @@ class QualificationHarness:
         """Run all registered tests for a specific tier (AD-1374: one session)."""
         results = []
         names = [test.name for test in self._tests.values() if test.tier == tier]
-        async with self._session(agent_id, names):
+        async with self._session(agent_id, names, runtime):
             for test in self._tests.values():
                 if test.tier == tier:
                     r = await self.run_test(agent_id, test.name, runtime)
@@ -632,7 +789,7 @@ class QualificationHarness:
     ) -> list[TestResult]:
         """Run all registered tests for an agent (AD-1374: one session)."""
         results = []
-        async with self._session(agent_id, list(self._tests)):
+        async with self._session(agent_id, list(self._tests), runtime):
             for test_name in self._tests:
                 r = await self.run_test(agent_id, test_name, runtime)
                 results.append(r)
@@ -649,7 +806,7 @@ class QualificationHarness:
         """
         results = []
         names = [test.name for test in self._tests.values() if test.tier == tier]
-        async with self._session(CREW_AGENT_ID, names):
+        async with self._session(CREW_AGENT_ID, names, runtime):
             for test in self._tests.values():
                 if test.tier == tier:
                     r = await self.run_test(CREW_AGENT_ID, test.name, runtime)
