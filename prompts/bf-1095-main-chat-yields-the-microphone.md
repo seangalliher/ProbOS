@@ -31,11 +31,11 @@
    - the capture is not armed, so nothing is transcribed or submitted from it in the main chat (S3, Y3);
    - the notice `Hands-free listening paused: <name> has the microphone.` shows, where `<name>` is `a conversation`, `press-to-talk`, or any other holder's name as the arbiter knows it (S3, Y3);
    - an utterance being transcribed for the main chat when the yield starts is cancelled, as when wake-word mode is turned off (BF-1090 U2), and the "transcribing…" preview clears at once (Y2);
-   - at the release the capture is armed again and the notice clears (Y1).
-   - **The four bullets above follow the main chat's render:** they take effect when the main chat next renders after the grant. A lease granted and released before that render (for example, both inside one task) shows no notice and disarms and cancels nothing (Y9 for the notice); an utterance being transcribed across it is delivered after the release and judged by the next bullet like any other.
+   - a render that sees no such holder clears the notice and, with both modes still on, arms the capture again (Y1).
+   - **The four bullets above follow the main chat's render:** each render of the main chat acts on the holder it sees, so the first three take effect at a render that sees the holder and the fourth at a render that sees none. A lease granted and released before the main chat next renders (for example, both inside one task) shows no notice and disarms and cancels nothing (Y9 for the notice); an utterance being transcribed across it is judged at its delivery by the next bullet, like any other.
    - **The two delivery checks act at the grant itself,** a grant being one that the arbiter's observers see (§2.6). A transcript of the main chat's capture is shown and submitted only if no holder above the wake word holds the microphone when it is delivered (Y7). Its 50 ms submit then goes out only if no such holder has been granted since the delivery, whether or not that holder still holds the microphone when the 50 ms end (Y8, Y9). A dropped submit leaves its text in the input, unsent, until the Captain edits, sends or clears it or a later transcript replaces it.
    - **A lease released inside its own grant callback is not a grant to these checks.** Both of the arbiter's notifications for it run after that release (§2.6), so no observer sees it. Among such leases: a press-to-talk start whose `recognition.start()` throws (`speechInput.ts:249-253`, whose `cancel()` releases the lease at `:165`, inside `onAcquired`), and the stale-grant guards (`speechInput.ts:133-136`, `conversationController.ts:420-430`). Such a lease captured no audio, and a submit pending across it goes out.
-   - **A mode switched during a lease acts at the main chat's next render, as a grant does.** Switching offline speech-to-text or wake-word mode off ends the yield: the notice clears, and the capture stays unarmed while that mode is off, the release included, as with that mode off before this change. Switching on whichever mode was off, while a holder holds, starts the yield: the notice shows, and the capture stays unarmed until the release, so nothing of it is being transcribed. S1 shows the capture unarmed after wake-word mode is switched off under a holder (one job, the open mic's); the rest is by reading `IntentSurface.tsx:340`, `:365` and `:1046`, and no case pins it.
+   - **A mode switched during a lease takes effect at the main chat's next render, as a grant does, and each render acts on the modes it sees.** A render that sees offline speech-to-text or wake-word mode off shows no notice and leaves the capture unarmed, whether or not a holder holds, as with that mode off before this change. A render that sees both modes on and a holder above the wake word shows the notice and leaves the capture unarmed. A switch undone before the main chat renders changes neither the notice nor the capture. S1 shows the capture unarmed after wake-word mode is switched off under a holder (one job, the open mic's); the rest is by reading `IntentSurface.tsx:340`, `:365` and `:1046`, and no case pins it.
 3. **The wake-word loop's own holder** (`'wake_word'` at `PRIORITY_WAKE_WORD`) does not pause it (Y4).
 4. **A main chat mounted while a holder yields it** does not arm until the release (Y6; the release is Y1's open-mic-first order).
 5. **With wake-word mode off,** no notice shows (Y5).
@@ -879,6 +879,32 @@ REPLACE:
   });
 ```
 
+**T2-E5** (S1's opening comment; comments only; at c5 `:253-254`)
+
+SEARCH:
+```ts
+    // S1: with the main chat's wake-word capture and a profile's open mic both armed, turning wake-word mode off
+    // leaves the open mic's capture hearing, and its utterance is submitted.
+```
+REPLACE:
+```ts
+    // S1: with a profile's open mic armed and the main chat's wake-word capture yielded to it (BF-1095), turning
+    // wake-word mode off leaves the open mic's capture hearing, and its utterance is submitted.
+```
+
+**T2-E6** (S2's opening comment; comments only; at c5 `:282-283`)
+
+SEARCH:
+```ts
+    // S2: with both armed, the open mic's release leaves the main chat's wake-word capture hearing, and its
+    // utterance is submitted to the main chat.
+```
+REPLACE:
+```ts
+    // S2: with a profile's open mic armed and the main chat's wake-word capture yielded to it (BF-1095), the main
+    // chat's capture hears again after the open mic's release, and its utterance is submitted to the main chat.
+```
+
 **Red first and green guards.** "Base" = the test blocks on the base with no production block. "c2" = this round's test blocks on candidate c2 (`refs/review/bf1095-c2`, `cd07df966`) with c2's production files (§7 D3). Round 2's red-on-c1 set is recorded below and in §7 D1.
 
 | Case | Base | c2 | First failing assertion, and why |
@@ -895,7 +921,7 @@ REPLACE:
 | Y9 | red | red | base and c2: one `/api/chat` submission: the base has no fence, and c2's 50 ms timer reads the holder when it fires, after the lease is gone |
 | Y4 | green | green | guard: the wake word's own holder pauses nothing |
 | Y5 | green | green | guard: no notice with wake-word mode off |
-| S1, S2 (with T2-E2, T2-E3) | green | green | unchanged assertions |
+| S1, S2 (with T2-E2, T2-E3; comments T2-E5, T2-E6) | green | green | unchanged assertions; T2-E5 and T2-E6 change their opening comments only |
 
 - **New test instances** (from the table): 19 = T1's 8 (H1–H8) + T2's 11 (Y1 ×2, Y2, Y3 ×2, Y4, Y5, Y6, Y7, Y8, Y9).
 - **Red on the base:** 18 = 17 new (H1–H8, Y1 ×2, Y2, Y3 ×2, Y6, Y7, Y8, Y9) + the rewritten S3. Y4 and Y5 are green guards.
@@ -969,6 +995,7 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 | D3 | Builder (round 3, on c2) | the parts of T1-E2 (H8) and T2-E4 (Y9) that differ from c2 | Apply them to c2's test files; run T1 and T2. §4's c2 column must hold: H8 and Y9 red, every other case green; any departure is a hard stop. | each case's result and first failing assertion |
 | D4 | Builder (round 3) | the parts of ARB-E3, ARB-E4, IS-E3 and IS-E7 that differ from c2 | Run A, then Run B: all green | each run's counts and warning lines against D2's; sha256 of the 2 production files and the 2 test files |
 | Campaign 3 | orchestrator | none | every §6 row (both production files change); not probe P1 | the campaign of record for the repaired candidate |
+| D5 | Builder (round 5, on c5) | T2-E5, T2-E6 (comments only) | Apply them to c5's T2 file; run T2: every case green. `git diff --stat` of T2 against c5 shows 4 insertions and 4 deletions, and every changed line is a `//` comment line. | T2's result; the diff's counts; sha256 of T2 before and after |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
 
 - **Readings for the Builder:**
@@ -979,12 +1006,13 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 - **Re-runs:** if a production file's sha256 changes after the campaign, rerun only that file's rows.
 - **Round 2:** §3 and §4's blocks applied to the base give the final files; D1 and D2 apply only what differs from c1. Campaign 2 replaces the first campaign as the record; P1's recorded result stands.
 - **Round 3:** the same from c2: D3 and D4 apply only what differs from c2, and Campaign 3 replaces Campaign 2 as the record; P1's recorded result stands (its line and premise are unchanged).
+- **Round 5:** T2-E5 and T2-E6 change two comments in T2 and nothing else, so no §6 row is rerun (the re-run rule above names production files, and no kill depends on a comment) and Campaign 3 stays the record; §4's red/green table and counts are unchanged, and no red-on-base result is regenerated. The Build notes record T2's sha256 before and after D5.
 
 ## 8. What does not change
 
 - The arbiter's grant, queue, preempt and promotion rules (the existing T1 cases).
 - The wake-word loop, its park and its indicator; `speechInput.ts`; the conversation controller and its lease.
-- The main chat's hands-free capture while no holder above the wake word is granted (U1, U2, S1, S2, Y4): it is armed whenever the main chat's last render saw offline speech-to-text and wake-word mode both on and no such holder (§2.2's premise; with either mode off it is not armed, as before, and no notice shows: `IntentSurface.tsx:340`, `:1046`, Y5), and a transcript delivered while none holds the microphone is shown and submitted as before if none is granted (a grant in §2.2's sense) before its 50 ms submit. A holder-free state reached through such a grant differs in three ways, each stated in §2.2: a submit pending across the grant stays unsent in the input (Y9), an utterance cancelled by the yield is not delivered later (Y2), and the capture is armed again, and the notice clears, only at the main chat's first render after the release (Y1, S2), unless a mode was switched off during the lease, which clears the notice at an earlier render and leaves the capture unarmed while that mode is off (§2.2).
+- The main chat's hands-free capture, apart from what §2.2 states (U1, U2, S1, S2, Y4): its arming still requires offline speech-to-text and wake-word mode both on (`IntentSurface.tsx:340`; with either mode off it is not armed, as before, and no notice shows: `:1046`, Y5), it still captures in BF-1090's own scope (`:341-345`), and a transcript it delivers is still shown and submitted as before unless one of §2.2's delivery checks drops it. Everything a holder above the wake word changes, while it holds and after its release, a mode switched during its lease included, is stated in §2.2 only.
 - `transformersStt.ts`, `ProfileChatTab.tsx`, `voice.ts`.
 
 ## 9. Follow-ups
@@ -1011,7 +1039,7 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 > **Verify these properties:**
 > 1. `onHolderChange` notifies after a grant and after a release that frees the active lease, with the state settled. It notifies no one for a queued acquire or a stale release. A throwing listener is skipped and reported once per page with a fixed text and the thrown value; the report is best effort, so a console that throws stops neither the grant, the release nor the other listeners; unsubscribe works; the test reset clears the listeners and the report's latch (H1–H8). No listener sees a lease that its own grant callback released (§2.6). It is a level signal: a listener may run more than once for one change (§2.6), which is not a finding. Grant, queue and preempt behaviour is unchanged.
 > 2. The main chat's capture yields exactly under §2.1's rule, which is the wake-word loop's (`wakeWord.ts:330-333`), and not to the loop's own holder (S3, Y3, Y4).
-> 3. While it yields (from the main chat's next render after the grant), nothing from this capture is transcribed or submitted, the notice names the holder, and a pending transcription is cancelled with its preview cleared. At the release it re-arms and the notice clears; a main chat mounted while a holder yields it does not arm until the release; there is no notice with wake-word mode off (S3, Y1–Y3, Y5, Y6). The two delivery checks act at the grant: a transcript delivered while a holder above the wake word holds the microphone is neither shown nor submitted, and a submit pending when such a holder is granted is dropped with its text left in the input, even if that holder has released when the 50 ms end (§2.2; Y7, Y8, Y9). Two stated limits are not findings (§2.2, §9): a lease shorter than a render disarms and cancels nothing, and a lease released inside its own grant callback is seen by no observer and drops nothing. The press-to-talk and `onWake` submits are outside this (§2.7, §9).
+> 3. While it yields (at each main-chat render that sees such a holder), nothing from this capture is transcribed or submitted, the notice names the holder, and a pending transcription is cancelled with its preview cleared. A render that sees no such holder clears the notice and re-arms the capture; a main chat mounted while a holder yields it does not arm until the release; there is no notice with wake-word mode off (S3, Y1–Y3, Y5, Y6). The two delivery checks act at the grant: a transcript delivered while a holder above the wake word holds the microphone is neither shown nor submitted, and a submit pending when such a holder is granted is dropped with its text left in the input, even if that holder has released when the 50 ms end (§2.2; Y7, Y8, Y9). Two stated limits are not findings (§2.2, §9): a lease shorter than a render disarms and cancels nothing, and a lease released inside its own grant callback is seen by no observer and drops nothing. The press-to-talk and `onWake` submits are outside this (§2.7, §9).
 > 4. The rewritten S3 states its own premise and what changed. S1 and S2 keep their assertions.
 >
 > **Consumers:** §5. **Live probes:** none.
@@ -1031,7 +1059,7 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1095 -- the main chat's hands-free listening pauses while a conversation or press-to-talk has the microphone (<date>, #2034 F249)
-   - **The rule.** While offline speech-to-text and wake-word mode are both on, the main chat's hands-free capture follows the wake-word loop's BF-318 rule: it is armed only while no speech-arbiter holder above PRIORITY_WAKE_WORD holds the microphone. While one does (from the main chat's next render after the grant, or after the second mode is switched on while it holds), the main chat shows "Hands-free listening paused: <holder> has the microphone.", transcribes nothing and submits nothing from that capture; a pending transcription is cancelled, as when wake-word mode is turned off. From the grant itself, a transcript delivered while such a holder holds the microphone is not submitted, and a submit still pending at the grant is dropped even if the holder releases within its 50 ms; a lease released inside its own grant callback is seen by no observer and drops nothing. It re-arms at the release if both modes are still on; with either mode off it is not armed, as before, and no notice shows. The arbiter gains `onHolderChange`, whose failing observers are reported once per page, best effort.
+   - **The rule.** While offline speech-to-text and wake-word mode are both on, the main chat's hands-free capture follows the wake-word loop's BF-318 rule: it is armed only while no speech-arbiter holder above PRIORITY_WAKE_WORD holds the microphone. Each main-chat render acts on what it sees: a render that sees such a holder, with both modes on, shows "Hands-free listening paused: <holder> has the microphone." and leaves that capture unarmed, so nothing from it is transcribed or submitted, and a pending transcription is cancelled, as when wake-word mode is turned off; a lease granted and released before the main chat renders shows no notice and disarms and cancels nothing. From the grant itself, a transcript delivered while such a holder holds the microphone is not submitted, and a submit still pending at the grant is dropped even if the holder releases within its 50 ms; a lease released inside its own grant callback is seen by no observer and drops nothing. A render that sees no such holder, with both modes on, leaves the capture armed, arming it again after a yield; with either mode off it is not armed, as before, and no notice shows. The arbiter gains `onHolderChange`, whose failing observers are reported once per page, best effort.
    - **Why.** #2034 F249: with wake-word mode on, a sentence meant for a profile's conversation was also submitted to the main chat.
    - **Not covered.** A profile's local press-to-talk capture, which takes no lease; the wake-word indicator's silent park; a wake-phrase command already being captured when the wake-word loop is preempted.
    - **Rejected.** A lease for the main chat (it would queue behind the wake-word loop's own lease); dropping transcripts on arrival (double transcription, a false preview); polling the holder.
@@ -1097,7 +1125,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 
 ## 14. Prior Art and Blind Spots
 
-- [Android, "Respecting Audio Focus"](https://android-developers.googleblog.com/2013/08/respecting-audio-focus.html?hl=en): on a transient loss an app suspends its use of audio until focus returns, and may keep its resources. **Absorbed:** with offline speech-to-text and wake-word mode on, the capture pauses while held and re-arms at the release (§2.2), and the model stays resident (`transformersStt.ts:835-837`).
+- [Android, "Respecting Audio Focus"](https://android-developers.googleblog.com/2013/08/respecting-audio-focus.html?hl=en): on a transient loss an app suspends its use of audio until focus returns, and may keep its resources. **Absorbed:** with offline speech-to-text and wake-word mode on, the capture pauses at a render that sees a holder and re-arms at a render that sees none (§2.2), and the model stays resident (`transformersStt.ts:835-837`).
 - [W3C Audio Session](https://w3c.github.io/audio-session/) and [MDN `AudioSession.state`](https://developer.mozilla.org/en-US/docs/Web/API/AudioSession/state): an `interrupted` state that is visible to the page. **Absorbed** as a visible paused state. The API is **not adopted**: it is page-level and experimental, and this conflict is between two captures inside one page.
 - `docs/research/reference-projects.md`, judged on 2026-12-20: no Speech and voice row is overdue.
 - Internal: BF-318 (the arbiter; the wake word yields), AD-705 and AD-705a (wake-word mode and offline speech-to-text), BF-320 (cheap re-arm), BF-1090 (capture scopes; U2's cancel).
@@ -1180,3 +1208,4 @@ d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py
 - Round 3: the new deferral (§9) goes to #2034 with the other three (§11 step 8); the speech line is described as admission, with step 1 as the proof (§12).
 - Round 3, R4: §8's capture bullet now says the capture is as before only while no holder above the wake word is granted, and names the three ways a holder-free state reached through a grant differs, each already stated in §2.2 (Y9; Y2; Y1, S2). §2.2, §9, §10, §13 and §15 needed no change with it: §2.2's render and delivery bullets state all three, §9 and §10 refer to §2.2, §13 makes no behavioural promise, and §15 records base, c1 and c2 state.
 - Round 4, R5: every sentence that says the capture is armed, re-arms, shows or clears now states offline speech-to-text and wake-word mode on, in itself or in its own paragraph or list: §8 and §11 steps 2, 3 and 8, §12's body and §14 now state it; §1 item 1, §2.2's header (which §2.3 to §2.5 use through "yields"), §9's park bullet, §10's Change paragraph, §12's prerequisites 3 and 5 and the code and test comments already did. A mode switched during a lease is stated once, in §2.2's last bullet, by reading `IntentSurface.tsx:340`, `:365`, `:1046`, with S1 for the capture; §8 refers to it.
+- Round 5, R6 and O1: every sentence that told when the capture re-arms or the notice clears, outside §2.2's delivery checks, now says what a render that sees the holder or the modes does: §2.2's fourth, render and mode-switch bullets, §10 property 3, §11 step 3, §14 and the PROGRESS Change; §8's capture bullet is a pointer to §2.2 with no timing claim. The only order words left, "next render" and "before the main chat (next) renders", were checked against a mode change and the release in one batch, two grants in one batch, a grant, a release and a mode change in one batch, a mode switched on and off within a lease, and a release and a new grant in one batch. §2.1 and §9 refer to §2.2; §2.4's "does not arm until the release" is a necessary condition. S1's and S2's opening comments now state the yield (T2-E5, T2-E6, D5); the code comment at `IntentSurface.tsx:338-339` is left, the guard beside it being the rule.
