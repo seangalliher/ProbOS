@@ -13,6 +13,11 @@ import {
   onTransformersTranscript as onTranscript,
   onTransformersTranscribing as onTranscribing,
 } from '../audio/transformersStt';
+import {
+  currentHolder as currentMicHolder,
+  onHolderChange as onMicHolderChange,
+  PRIORITY_WAKE_WORD,
+} from '../audio/speechRecognitionArbiter';
 import { useSettingsStore } from '../store/useSettingsStore';
 import {
   startWakeWordLoop,
@@ -34,6 +39,20 @@ import { AgentAvatarBadge } from './AgentAvatarBadge';
 import { denialNotice, policyDenialOf } from '../chat/policyDenial';
 import { approveQueuedBuild } from '../store/buildQueueApprove';
 import { BuildReviewLists } from './chat/BuildReviewLists';
+
+/** BF-1095 (#2034 F249): the holder the main chat's hands-free capture yields to, or null. The rule is the wake-word
+ *  loop's (BF-318, `wakeWord.ts` `_startContinuousRecognition`): a holder above PRIORITY_WAKE_WORD has the microphone. */
+function micHolderAboveWakeWord(): string | null {
+  const holder = currentMicHolder();
+  return holder !== null && holder.priority > PRIORITY_WAKE_WORD ? holder.holder : null;
+}
+
+/** BF-1095: the holder as the pause notice names it. */
+function micHolderLabel(holder: string): string {
+  if (holder === 'conversation') return 'a conversation';
+  if (holder === 'press_to_talk') return 'press-to-talk';
+  return holder; // BF-1095: named as the arbiter knows it
+}
 
 /* ── spring easing ── */
 const spring = 'cubic-bezier(0.34, 1.56, 0.64, 1)';
@@ -115,6 +134,14 @@ export function IntentSurface() {
     Boolean(s.snapshot?.config?.cognitive?.offline_stt_enabled),
   );
   const [sttTranscribing, setSttTranscribing] = useState(false);
+  // BF-1095 (#2034 F249): the holder above the hands-free capture (null when none), read at the first render and at
+  // every change of the arbiter's holder.
+  const [micHeldBy, setMicHeldBy] = useState<string | null>(() => micHolderAboveWakeWord());
+  useEffect(() => {
+    setMicHeldBy(micHolderAboveWakeWord()); // BF-1095: a change between the first render and this subscription
+    return onMicHolderChange(() => setMicHeldBy(micHolderAboveWakeWord()));
+  }, []);
+  const sttYielded = micHeldBy !== null;
   const transporterProgress = useStore((s) => s.transporterProgress);
   const buildQueue = useStore((s) => s.buildQueue);
   const bridgeOpen = useStore((s) => s.bridgeOpen);
@@ -301,7 +328,9 @@ export function IntentSurface() {
      hands-free always-on operation only. Audio bytes never leave the
      browser (privacy invariant). */
   useEffect(() => {
-    if (!sttEnabled || !wakeWordEnabled) return;
+    // BF-1095 (#2034 F249): not armed while a holder above the wake word has the microphone, so what the Captain says
+    // to a conversation or by press-to-talk is neither transcribed nor submitted here; armed again at the release.
+    if (!sttEnabled || !wakeWordEnabled || sttYielded) return;
     // BF-1090 (#1959): a capture scope of the main chat's own. The legacy domain is a profile's open mic; sharing
     // it let turning wake-word mode off cancel that open mic, and the open mic's release cancel this capture,
     // with no status either way.
@@ -323,7 +352,7 @@ export function IntentSurface() {
       try { unsubTranscribing(); } catch { /* Tier-2 */ }
       try { unarm(); } catch { /* Tier-2 */ }
     };
-  }, [sttEnabled, wakeWordEnabled]);
+  }, [sttEnabled, wakeWordEnabled, sttYielded]);
 
   /* ── DAG progress text ── */
   const dagProgress = activeDag && activeDag.length > 0
@@ -1001,6 +1030,30 @@ export function IntentSurface() {
           }}
         >
           transcribing…
+        </div>
+      )}
+      {/* BF-1095 (#2034 F249): the hands-free capture is paused while a holder above the wake word has the microphone. */}
+      {sttEnabled && wakeWordEnabled && micHeldBy !== null && (
+        <div
+          data-testid="stt-main-chat-yielded"
+          role="status"
+          style={{
+            position: 'fixed',
+            top: 12,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 200,
+            padding: '4px 12px',
+            borderRadius: 12,
+            background: 'rgba(20, 22, 30, 0.85)',
+            border: '1px solid #666680',
+            color: '#aaaabb',
+            fontSize: 12,
+            letterSpacing: '0.05em',
+            pointerEvents: 'none',
+          }}
+        >
+          {`Hands-free listening paused: ${micHolderLabel(micHeldBy)} has the microphone.`}
         </div>
       )}
       {/* ── Bridge launcher (AD-325; AD-1202 1a: shared Button, aria-expanded,

@@ -69,6 +69,8 @@ let _nextLeaseId = 1;
 let _activeLease: Lease | null = null;
 let _activeOpts: AcquireOptions | null = null;
 let _queue: QueuedRequest[] = [];
+// BF-1095 (#2034 F249): observers of the holder (the main chat's hands-free capture yields while one is above it).
+const _holderListeners = new Set<() => void>();
 
 /** Acquire the SR singleton.
  *
@@ -122,6 +124,7 @@ export function release(lease: Lease): void {
   // Promote the highest-priority queued waiter, if any survived the
   // snapshot phase (they may have self-promoted via a new acquire()).
   _promoteNext();
+  _notifyHolderChange(); // BF-1095: after the release and any promotion
 }
 
 /** Read-only observer (HXI / tests). */
@@ -130,12 +133,21 @@ export function currentHolder(): { holder: string; priority: number } | null {
   return { holder: _activeLease.holder, priority: _activeLease.priority };
 }
 
-/** Reset all state. Tests only. */
+/** BF-1095 (#2034 F249): run ``listener`` after an ``acquire`` that grants and after a ``release`` that frees the
+ *  active lease, once the state is settled, so it reads the holder with ``currentHolder()``. A queued acquire or a
+ *  stale release notifies no one. A listener that throws is skipped. Returns the unsubscribe. */
+export function onHolderChange(listener: () => void): () => void {
+  _holderListeners.add(listener);
+  return () => { _holderListeners.delete(listener); };
+}
+
+/** Reset all state, the holder's observers included. Tests only. */
 export function _resetForTests(): void {
   _activeLease = null;
   _activeOpts = null;
   _queue = [];
   _nextLeaseId = 1;
+  _holderListeners.clear(); // BF-1095: an observer of one case is not the next case's
 }
 
 /** Internal: grant a fresh lease synchronously. */
@@ -150,7 +162,15 @@ function _grantSync(opts: AcquireOptions): Lease {
   // Fire onAcquired AFTER state is committed so handlers see
   // currentHolder() returning the new holder.
   opts.onAcquired?.(lease);
+  _notifyHolderChange(); // BF-1095: after the grant's own callback
   return lease;
+}
+
+/** Internal (BF-1095): tell every observer the holder may have changed. */
+function _notifyHolderChange(): void {
+  for (const listener of [..._holderListeners]) {
+    try { listener(); } catch { /* Tier-2: one observer cannot stop the others or the grant */ }
+  }
 }
 
 /** Internal: invalidate the active holder. */
