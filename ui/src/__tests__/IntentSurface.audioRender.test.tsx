@@ -515,6 +515,35 @@ describe('issue1367 ownership IntentSurface real STT', () => {
       capture.dispose();
     }
   });
+
+  it('Y9 a holder granted and released within the 50 ms still stops the pending submit, and leaves no notice', async () => {
+    // Y9: the transcript is in the main chat's input with its 50 ms submit pending; press-to-talk is granted and
+    // released in one act, so no holder is left when the 50 ms end. The text stays in the input, unsent.
+    const capture = await setupCapture();
+    try {
+      render(<IntentSurface />);
+      let posted: PostedJob[] = [];
+      act(() => { posted = capture.utterance([0.25]); });
+      expect(posted).toHaveLength(1);
+      act(() => { capture.finish(posted[0], 'said before a short lease'); });
+      expect(screen.queryByDisplayValue('said before a short lease')).not.toBeNull();
+      const leases: Lease[] = [];
+      act(() => {
+        const granted = acquire({ holder: 'press_to_talk', priority: PRIORITY_PRESS_TO_TALK });
+        if (granted !== null) { leases.push(granted); release(granted); }
+      });
+      expect(leases).toHaveLength(1);
+      expect(currentHolder()).toBeNull();
+      expect(screen.queryByTestId('stt-main-chat-yielded')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(capture.submissions()).toEqual([]);
+      expect(screen.queryByDisplayValue('said before a short lease')).not.toBeNull();
+    } finally {
+      act(() => { _resetConversationControllerForTests(); });
+      _resetArbiter();
+      capture.dispose();
+    }
+  });
 });
 
 beforeEach(() => {

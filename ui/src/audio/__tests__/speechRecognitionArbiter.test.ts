@@ -242,4 +242,29 @@ describe('BF-1095 onHolderChange', () => {
       warn.mockRestore();
     }
   });
+
+  it('H8 a console that throws while reporting stops neither the grant, the release nor the next listener', () => {
+    // H8: the report is best effort. The warning sink itself throws, first at a grant and then, after the reset, at a
+    // release; each call returns, the state is settled, and the later observer reads the holder.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => { throw new Error('console failed'); });
+    try {
+      onHolderChange(() => { throw new Error('observer failed'); });
+      const granted = watch();
+      const lease = acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+      expect(lease).not.toBeNull();
+      expect(currentHolder()?.holder).toBe('conversation');
+      expect(granted).toEqual(['conversation']);
+      expect(warn).toHaveBeenCalledTimes(1);
+      _resetForTests();
+      const held = acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+      onHolderChange(() => { throw new Error('observer failed at the release'); });
+      const released = watch();
+      release(held!);
+      expect(currentHolder()).toBeNull();
+      expect(released).toEqual([null]);
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
