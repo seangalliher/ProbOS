@@ -2,6 +2,7 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-20
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-20 (round-1 review repairs F1 to F6; candidate c1 `9dac5f543`)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-20 (round-2 review repairs R1 to R3; candidate c2 `cd07df966`)
 **Status:** ready to build after wave 2 (BF-1025 slice 2b-4 and BF-1091) merges. Every block is written against tree `5b999c8061a3690168aa200bb33159307868251c`; none of the four files this change edits is changed by wave 2 (`git diff --stat origin/main HEAD --` over them prints nothing). If main moves an anchor line, re-anchor mechanically; ask the Architect only if a design point moves.
 **Dependencies:** none in code. Wave 2 merged first (one wave at a time).
 **Estimated tests:** §4.
@@ -25,22 +26,24 @@
 
 ## 2. Solution (the rule is stated here only; every other mention refers to this section)
 
-1. **The yield rule.** The main chat's hands-free capture is armed only while no arbiter holder has a priority above `PRIORITY_WAKE_WORD`. That is the wake-word loop's rule (`wakeWord.ts:330-333`). Among such holders are a conversation's open mic (`conversationController.ts:418-419`) and press-to-talk through `startListening` (`speechInput.ts:130-132`), the main chat's own mic button included (`IntentSurface.tsx:2481`).
+1. **The yield rule.** The main chat's hands-free capture is armed only while no arbiter holder has a priority above `PRIORITY_WAKE_WORD`. That is the wake-word loop's rule (`wakeWord.ts:330-333`). The arming follows the main chat's render of the holder; item 2 says what follows the render and what acts at the grant itself. Among such holders are a conversation's open mic (`conversationController.ts:418-419`) and press-to-talk through `startListening` (`speechInput.ts:130-132`), the main chat's own mic button included (`IntentSurface.tsx:2481`).
 2. **While a holder yields it** (`sttEnabled && wakeWordEnabled` and a holder above the wake word):
-   - the capture is not armed, so nothing is transcribed or submitted in the main chat (S3, Y3);
+   - the capture is not armed, so nothing is transcribed or submitted from it in the main chat (S3, Y3);
    - the notice `Hands-free listening paused: <name> has the microphone.` shows, where `<name>` is `a conversation`, `press-to-talk`, or any other holder's name as the arbiter knows it (S3, Y3);
    - an utterance being transcribed for the main chat when the yield starts is cancelled, as when wake-word mode is turned off (BF-1090 U2), and the "transcribing…" preview clears at once (Y2);
    - at the release the capture is armed again and the notice clears (Y1).
-   - **the yield begins at the arbiter's grant, not at the main chat's next render.** A transcript of the main chat's capture delivered after the grant is neither shown nor submitted (Y7). A transcript delivered before the grant whose 50 ms submit is still pending is not submitted; its text stays in the input, unsent, for the Captain to send or clear (Y8). This carries Y2's rule to the two later moments: speech that ended before the grant reaches `POST /api/chat` from this capture only if it was submitted before the grant.
+   - **The four bullets above follow the main chat's render:** they take effect when the main chat next renders after the grant. A lease granted and released before that render (for example, both inside one task) shows no notice and disarms and cancels nothing (Y9 for the notice); an utterance being transcribed across it is delivered after the release and judged by the next bullet like any other.
+   - **The two delivery checks act at the grant itself,** a grant being one that the arbiter's observers see (§2.6). A transcript of the main chat's capture is shown and submitted only if no holder above the wake word holds the microphone when it is delivered (Y7). Its 50 ms submit then goes out only if no such holder has been granted since the delivery, whether or not that holder still holds the microphone when the 50 ms end (Y8, Y9). A dropped submit leaves its text in the input, unsent, until the Captain edits, sends or clears it or a later transcript replaces it.
+   - **A lease released inside its own grant callback is not a grant to these checks.** Both of the arbiter's notifications for it run after that release (§2.6), so no observer sees it. Among such leases: a press-to-talk start whose `recognition.start()` throws (`speechInput.ts:249-253`, whose `cancel()` releases the lease at `:165`, inside `onAcquired`), and the stale-grant guards (`speechInput.ts:133-136`, `conversationController.ts:420-430`). Such a lease captured no audio, and a submit pending across it goes out.
 3. **The wake-word loop's own holder** (`'wake_word'` at `PRIORITY_WAKE_WORD`) does not pause it (Y4).
-4. **A main chat mounted while a holder yields it** never arms (Y6).
+4. **A main chat mounted while a holder yields it** does not arm until the release (Y6; the release is Y1's open-mic-first order).
 5. **With wake-word mode off,** no notice shows (Y5).
 6. **The arbiter observer.** `onHolderChange(listener): () => void`.
    - It runs after an `acquire` that grants (immediate grant or preemption) and after a `release` that frees the active lease, once the state is settled. The listener reads `currentHolder()` (H1–H4).
    - A queued `acquire` and a stale `release` notify no one (H2, H4).
-   - A listener that throws is skipped; the grant and the other listeners go on. The failure is reported once per page with a fixed text and the thrown value (log-and-degrade, BF-1091's pattern for the barge-in detector's callbacks) (H5, H7).
+   - A listener that throws is skipped; the grant and the other listeners go on. The failure is reported once per page with a fixed text and the thrown value (log-and-degrade, BF-1091's pattern for the barge-in detector's callbacks) (H5, H7). The report is best effort: a console that throws is ignored, so the grant, the release and the other listeners still go on (H8).
    - The returned unsubscribe works (H5); `_resetForTests` clears the listeners and the report's latch (H6, H7).
-   - It is a level signal, not a stream of transitions: a listener reads `currentHolder()` and may run more than once for one change, for example when a grant's own callback releases the lease (the stale-grant guards at `conversationController.ts:420-430` and `speechInput.ts:133-136`). The one listener, a React state setter, is idempotent; no case pins the count.
+   - It is a level signal, not a stream of transitions: a listener reads `currentHolder()` and may run more than once for one change, for example when a grant's own callback releases the lease (the stale-grant guards at `conversationController.ts:420-430` and `speechInput.ts:133-136`). Both of those runs come after that release, so no listener sees a lease that its own grant callback released (§2.2). The one listener, the main chat's, sets React state and counts the runs that see a holder above the wake word; its consumer asks only whether the count moved, so neither depends on how many runs one change makes. No case pins the count.
 7. **Scope of the guarantee.** Items 1 to 5 govern the main chat's offline speech-to-text capture. The main chat's press-to-talk submit and the AD-705 wake-phrase submit (`onWake` in the main chat's wake-word effect) are not this capture's; the second is gated by the wake-word loop's own BF-318 park and is unchanged here (§9).
 
 **Rejected:**
@@ -120,7 +123,8 @@ export function currentHolder(): { holder: string; priority: number } | null {
 /** BF-1095 (#2034 F249): run ``listener`` after an ``acquire`` that grants and after a ``release`` that frees the
  *  active lease, once the state is settled, so it reads the holder with ``currentHolder()``. A queued acquire or a
  *  stale release notifies no one. A listener that throws is skipped and reported once per page. It is a level signal:
- *  a listener may run more than once for one change (a grant's own callback that releases). Returns the unsubscribe. */
+ *  a listener may run more than once for one change (a grant's own callback that releases), and no listener sees a
+ *  lease that its own grant callback released, since both runs come after that release. Returns the unsubscribe. */
 export function onHolderChange(listener: () => void): () => void {
   _holderListeners.add(listener);
   return () => { _holderListeners.delete(listener); };
@@ -158,8 +162,9 @@ REPLACE:
 
 /** Internal (BF-1095): tell every observer the holder may have changed. A listener that throws is skipped, so the
  *  others and the grant go on, and is reported once per page (log-and-degrade, as BF-1091 reports the barge-in
- *  detector's callbacks). The text is fixed and holds no audio, no transcript and no agent id; the second argument is
- *  the thrown value, passed as it is. */
+ *  detector's callbacks). The report is best effort: a console that throws is ignored, so it cannot undo the grant or
+ *  the release or skip the other observers. The text is fixed and holds no audio, no transcript and no agent id; the
+ *  second argument is the thrown value, passed as it is. */
 function _notifyHolderChange(): void {
   for (const listener of [..._holderListeners]) {
     try { listener(); } catch (err) { _reportHolderListenerFailure(err); } // BF-1095: the others and the grant go on
@@ -169,7 +174,7 @@ function _notifyHolderChange(): void {
 function _reportHolderListenerFailure(err: unknown): void {
   if (_holderListenerFailureReported) return;
   _holderListenerFailureReported = true;
-  console.warn('[voice] BF-1095: a speech-arbiter holder observer failed; the grant and the other observers went on, and that observer may show a stale holder.', err);
+  try { console.warn('[voice] BF-1095: a speech-arbiter holder observer failed; the grant and the other observers went on, and that observer may show a stale holder.', err); } catch { /* BF-1095: best effort; a failing console must not undo the grant or skip the other observers */ }
 }
 ```
 
@@ -243,9 +248,16 @@ REPLACE:
   // BF-1095 (#2034 F249): the holder above the hands-free capture (null when none), read at the first render and at
   // every change of the arbiter's holder.
   const [micHeldBy, setMicHeldBy] = useState<string | null>(() => micHolderAboveWakeWord());
+  // BF-1095: the arbiter's notifications that saw a holder above the wake word, counted as they run; a pending
+  // hands-free submit is dropped when the count moves, even if that holder released before React rendered it.
+  const micGrantsSeenRef = useRef(0);
   useEffect(() => {
     setMicHeldBy(micHolderAboveWakeWord()); // BF-1095: a change between the first render and this subscription
-    return onMicHolderChange(() => setMicHeldBy(micHolderAboveWakeWord()));
+    return onMicHolderChange(() => {
+      const heldBy = micHolderAboveWakeWord();
+      if (heldBy !== null) micGrantsSeenRef.current += 1; // BF-1095: counted inside the arbiter's notification, before React renders
+      setMicHeldBy(heldBy);
+    });
   }, []);
   const sttYielded = micHeldBy !== null;
   const transporterProgress = useStore((s) => s.transporterProgress);
@@ -347,8 +359,9 @@ REPLACE:
       if (micHolderAboveWakeWord() !== null) return; // BF-1095: delivered after the grant, before this effect's cleanup
       setActive(true);
       setInput(trimmed);
+      const grantsAtDelivery = micGrantsSeenRef.current; // BF-1095: a holder granted after this drops the submit
       setTimeout(() => {
-        if (micHolderAboveWakeWord() !== null) return; // BF-1095: a holder took the microphone within the 50 ms; unsent
+        if (micGrantsSeenRef.current !== grantsAtDelivery) return; // BF-1095: a holder was granted within the 50 ms; unsent
         const form = inputRef.current?.closest('form');
         if (form) form.requestSubmit();
       }, 50);
@@ -500,6 +513,31 @@ describe('BF-1095 onHolderChange', () => {
       _resetForTests();
       onHolderChange(thrower);
       acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('H8 a console that throws while reporting stops neither the grant, the release nor the next listener', () => {
+    // H8: the report is best effort. The warning sink itself throws, first at a grant and then, after the reset, at a
+    // release; each call returns, the state is settled, and the later observer reads the holder.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => { throw new Error('console failed'); });
+    try {
+      onHolderChange(() => { throw new Error('observer failed'); });
+      const granted = watch();
+      const lease = acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+      expect(lease).not.toBeNull();
+      expect(currentHolder()?.holder).toBe('conversation');
+      expect(granted).toEqual(['conversation']);
+      expect(warn).toHaveBeenCalledTimes(1);
+      _resetForTests();
+      const held = acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+      onHolderChange(() => { throw new Error('observer failed at the release'); });
+      const released = watch();
+      release(held!);
+      expect(currentHolder()).toBeNull();
+      expect(released).toEqual([null]);
       expect(warn).toHaveBeenCalledTimes(2);
     } finally {
       warn.mockRestore();
@@ -809,30 +847,60 @@ REPLACE:
       capture.dispose();
     }
   });
+
+  it('Y9 a holder granted and released within the 50 ms still stops the pending submit, and leaves no notice', async () => {
+    // Y9: the transcript is in the main chat's input with its 50 ms submit pending; press-to-talk is granted and
+    // released in one act, so no holder is left when the 50 ms end. The text stays in the input, unsent.
+    const capture = await setupCapture();
+    try {
+      render(<IntentSurface />);
+      let posted: PostedJob[] = [];
+      act(() => { posted = capture.utterance([0.25]); });
+      expect(posted).toHaveLength(1);
+      act(() => { capture.finish(posted[0], 'said before a short lease'); });
+      expect(screen.queryByDisplayValue('said before a short lease')).not.toBeNull();
+      const leases: Lease[] = [];
+      act(() => {
+        const granted = acquire({ holder: 'press_to_talk', priority: PRIORITY_PRESS_TO_TALK });
+        if (granted !== null) { leases.push(granted); release(granted); }
+      });
+      expect(leases).toHaveLength(1);
+      expect(currentHolder()).toBeNull();
+      expect(screen.queryByTestId('stt-main-chat-yielded')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(capture.submissions()).toEqual([]);
+      expect(screen.queryByDisplayValue('said before a short lease')).not.toBeNull();
+    } finally {
+      act(() => { _resetConversationControllerForTests(); });
+      _resetArbiter();
+      capture.dispose();
+    }
+  });
 ```
 
-**Red first and green guards.** "Base" = the test blocks on the base with no production block. "c1" = this round's test blocks on candidate c1 (`refs/review/bf1095-c1`, `9dac5f543`) with c1's production files (§7 D1).
+**Red first and green guards.** "Base" = the test blocks on the base with no production block. "c2" = this round's test blocks on candidate c2 (`refs/review/bf1095-c2`, `cd07df966`) with c2's production files (§7 D3). Round 2's red-on-c1 set is recorded below and in §7 D1.
 
-| Case | Base | c1 | First failing assertion, and why |
+| Case | Base | c2 | First failing assertion, and why |
 |---|---|---|---|
-| H1–H4, H6 | red | green | base: `onHolderChange is not a function`: the export does not exist |
-| H5 | red | red | base: as H1; c1: `warn` called 0 times: c1's catch reports nothing |
-| H7 | red | red | base: as H1; c1: `warn` called 0 times |
+| H1–H7 | red | green | base: `onHolderChange is not a function`: the export does not exist |
+| H8 | red | red | base: as H1; c2: the first `acquire` throws `console failed`: c2's report calls `console.warn` unguarded inside the catch |
 | S3 | red | green | base: `getByTestId('stt-main-chat-yielded')` throws: no notice; the main chat stays armed |
 | Y1 (both orders) | red | green | base: the notice is null where it is expected |
 | Y2 | red | green | base: the preview stays: the main chat's job is still subscribed |
 | Y3 (both params) | red | green | base: `getByTestId('stt-main-chat-yielded')` throws |
 | Y6 | red | green | base: the notice is null after the render |
-| Y7 | red | red | base: the notice is null; c1: the input shows `heard as the pause began`: c1's listener does not read the arbiter |
-| Y8 | red | red | base: the notice is null; c1: one `/api/chat` submission: c1's 50 ms timer does not read the arbiter |
+| Y7 | red | green | base: the notice is null |
+| Y8 | red | green | base: the notice is null |
+| Y9 | red | red | base and c2: one `/api/chat` submission: the base has no fence, and c2's 50 ms timer reads the holder when it fires, after the lease is gone |
 | Y4 | green | green | guard: the wake word's own holder pauses nothing |
 | Y5 | green | green | guard: no notice with wake-word mode off |
 | S1, S2 (with T2-E2, T2-E3) | green | green | unchanged assertions |
 
-- **New test instances** (from the table): 17 = T1's 7 (H1–H7) + T2's 10 (Y1 ×2, Y2, Y3 ×2, Y4, Y5, Y6, Y7, Y8).
-- **Red on the base:** 16 = 15 new (H1–H7, Y1 ×2, Y2, Y3 ×2, Y6, Y7, Y8) + the rewritten S3. Y4 and Y5 are green guards.
-- **Red on c1 (D1):** 4 = H5, H7, Y7, Y8.
-- S3 is rewritten in place (and H5 in this round), so neither changes a count.
+- **New test instances** (from the table): 19 = T1's 8 (H1–H8) + T2's 11 (Y1 ×2, Y2, Y3 ×2, Y4, Y5, Y6, Y7, Y8, Y9).
+- **Red on the base:** 18 = 17 new (H1–H8, Y1 ×2, Y2, Y3 ×2, Y6, Y7, Y8, Y9) + the rewritten S3. Y4 and Y5 are green guards.
+- **Red on c2 (D3):** 2 = H8, Y9.
+- **Red on c1 (round 2's D1, recorded):** 4 = H5, H7, Y7, Y8.
+- S3 is rewritten in place (and H5 in round 2), so neither changes a count.
 
 ## 5. Enumeration (for the reviewer)
 
@@ -858,23 +926,26 @@ REPLACE:
 | A3 | arb | `    try { listener(); } catch (err) { _reportHolderListenerFailure(err); } // BF-1095: the others and the grant go on` | `    listener();` | H5 |
 | A4 | arb | `  return () => { _holderListeners.delete(listener); };` | `  return () => {};` | H5 |
 | A5 | arb | `  _holderListeners.clear(); // BF-1095: an observer of one case is not the next case's` | (empty) | H6 |
-| A6 | arb | `  console.warn('[voice] BF-1095: a speech-arbiter holder observer failed; the grant and the other observers went on, and that observer may show a stale holder.', err);` | (empty) | H5 |
+| A6 | arb | `  try { console.warn('[voice] BF-1095: a speech-arbiter holder observer failed; the grant and the other observers went on, and that observer may show a stale holder.', err); } catch { /* BF-1095: best effort; a failing console must not undo the grant or skip the other observers */ }` | (empty) | H5 |
 | A7 | arb | `  _holderListenerFailureReported = true;` | (empty) | H7 |
 | A8 | arb | `  _holderListenerFailureReported = false; // BF-1095: the once-per-page report, for test order` | (empty) | H7 |
+| A9 | arb | `  try { console.warn('[voice] BF-1095: a speech-arbiter holder observer failed; the grant and the other observers went on, and that observer may show a stale holder.', err); } catch { /* BF-1095: best effort; a failing console must not undo the grant or skip the other observers */ }` | `  console.warn('[voice] BF-1095: a speech-arbiter holder observer failed; the grant and the other observers went on, and that observer may show a stale holder.', err);` | H8 |
 | I1 | is | `  return holder !== null && holder.priority > PRIORITY_WAKE_WORD ? holder.holder : null;` | `  return holder !== null && holder.priority >= PRIORITY_WAKE_WORD ? holder.holder : null;` | Y4 |
 | I2 | is | `    if (!sttEnabled \|\| !wakeWordEnabled \|\| sttYielded) return;` | `    if (!sttEnabled \|\| !wakeWordEnabled) return;` | S3 |
 | I3 | is | `  }, [sttEnabled, wakeWordEnabled, sttYielded]);` | `  }, [sttEnabled, wakeWordEnabled]);` | S3 |
-| I4 | is | `    return onMicHolderChange(() => setMicHeldBy(micHolderAboveWakeWord()));` | `    return undefined;` | S3 |
+| I4 | is | `      setMicHeldBy(heldBy);` | (empty) | S3 |
 | I5 | is | `      {sttEnabled && wakeWordEnabled && micHeldBy !== null && (` | `      {sttEnabled && micHeldBy !== null && (` | Y5 |
 | I6 | is | `  if (holder === 'conversation') return 'a conversation';` | (empty) | S3 |
 | I7 | is | `  if (holder === 'press_to_talk') return 'press-to-talk';` | (empty) | Y3 |
 | I8 | is | `  const [micHeldBy, setMicHeldBy] = useState<string \| null>(() => micHolderAboveWakeWord());` | `  const [micHeldBy, setMicHeldBy] = useState<string \| null>(null);` | Y6 |
 | I9 | is | `  return holder; // BF-1095: named as the arbiter knows it` | `  return 'press-to-talk';` | Y3 |
 | I10 | is | `      if (micHolderAboveWakeWord() !== null) return; // BF-1095: delivered after the grant, before this effect's cleanup` | (empty) | Y7 |
-| I11 | is | `        if (micHolderAboveWakeWord() !== null) return; // BF-1095: a holder took the microphone within the 50 ms; unsent` | (empty) | Y8 |
+| I11 | is | `        if (micGrantsSeenRef.current !== grantsAtDelivery) return; // BF-1095: a holder was granted within the 50 ms; unsent` | (empty) | Y8 |
+| I12 | is | `      if (heldBy !== null) micGrantsSeenRef.current += 1; // BF-1095: counted inside the arbiter's notification, before React renders` | (empty) | Y9 |
+| I13 | is | `      const grantsAtDelivery = micGrantsSeenRef.current; // BF-1095: a holder granted after this drops the submit` | `      const grantsAtDelivery = -1;` | Y1 |
 
-- Totals (from the table): 19 rows (8 arb, 11 is).
-- I10 and I11 are independent. Under I10 the timer's fence still stops the submit, so Y7 kills I10 by its input assertion, made before the timers run. Under I11 the listener's fence passes (no holder at delivery), so Y8 kills it by the submission.
+- Totals (from the table): 22 rows (9 arb, 13 is). A6 and A9 share one `old` line, which still prints 1.
+- The two delivery checks cover different windows, so each row has its own killer. Under I10, Y7's transcript reaches the input (its input assertion, made before the timers run, fails), and its count was taken after the grant, so its submit also goes out. Under I11 nothing reads at the timer, so Y8 submits with the holder still holding. Under I12 the count never moves, so Y9 (and Y8) submit. Under I13 every pending submit is dropped, so Y1's main-chat submission is missing.
 - The `\|` in the table is markdown escaping; the `old` text has a bare `|`.
 - **Probe P1 (a line left without a row).** Delete `    setMicHeldBy(micHolderAboveWakeWord()); // BF-1095: a change between the first render and this subscription`, run T2, and record which cases fail. The probe's premise: `render` flushes the mount effects inside `act`, so no case changes the holder between the first render and the subscription. Record the result beside the campaign; the line stays whatever it shows.
 
@@ -891,9 +962,12 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 | M1 | Builder | T1-E1, T1-E2, T2-E1 to T2-E4 | Apply them on the base; run T1 and T2. §4's red/green table must hold; any departure is a hard stop. | each case's result and first failing assertion |
 | M2 | Builder | ARB-E1 to E4; IS-E1 to E6 | Run A, then Run B: all green | each run's counts and warning lines against the base's; sha256 of the 2 production files |
 | Campaign | orchestrator | none | §6, and probe P1 | the campaign of record |
-| D1 | Builder (round 2, on c1) | the parts of T1-E2 (the constant, H5, H7) and T2-E4 (Y7, Y8) that differ from c1 | Apply them to c1's test files; run T1 and T2. §4's c1 column must hold: H5, H7, Y7, Y8 red, every other case green; any departure is a hard stop. | each case's result and first failing assertion |
+| D1 | Builder (round 2, on c1) | the parts of T1-E2 (the constant, H5, H7) and T2-E4 (Y7, Y8) that differ from c1 | Applied to c1's test files; T1 and T2 run. Held (recorded): H5, H7, Y7, Y8 red, every other case green (§4's round-2 line). | each case's result and first failing assertion |
 | D2 | Builder (round 2) | the parts of ARB-E1, ARB-E3, ARB-E4 and IS-E7 that differ from c1 | Run A, then Run B: all green | each run's counts and warning lines against M2's; sha256 of the 2 production files and the 2 test files |
-| Campaign 2 | orchestrator | none | every §6 row (both production files change); not probe P1 | the campaign of record for the repaired candidate |
+| Campaign 2 | orchestrator | none | every §6 row (both production files change); not probe P1 | the campaign of record for c2 |
+| D3 | Builder (round 3, on c2) | the parts of T1-E2 (H8) and T2-E4 (Y9) that differ from c2 | Apply them to c2's test files; run T1 and T2. §4's c2 column must hold: H8 and Y9 red, every other case green; any departure is a hard stop. | each case's result and first failing assertion |
+| D4 | Builder (round 3) | the parts of ARB-E3, ARB-E4, IS-E3 and IS-E7 that differ from c2 | Run A, then Run B: all green | each run's counts and warning lines against D2's; sha256 of the 2 production files and the 2 test files |
+| Campaign 3 | orchestrator | none | every §6 row (both production files change); not probe P1 | the campaign of record for the repaired candidate |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
 
 - **Readings for the Builder:**
@@ -903,6 +977,7 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
   - No `git stash`; stage by path.
 - **Re-runs:** if a production file's sha256 changes after the campaign, rerun only that file's rows.
 - **Round 2:** §3 and §4's blocks applied to the base give the final files; D1 and D2 apply only what differs from c1. Campaign 2 replaces the first campaign as the record; P1's recorded result stands.
+- **Round 3:** the same from c2: D3 and D4 apply only what differs from c2, and Campaign 3 replaces Campaign 2 as the record; P1's recorded result stands (its line and premise are unchanged).
 
 ## 8. What does not change
 
@@ -919,10 +994,13 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 - A profile's local press-to-talk capture arms a scope with no lease (`ProfileChatTab.tsx:3432`), so the main chat does not yield to it. A press-to-talk lease would preempt a conversation's open mic (`conversationController.ts:436-449`): a design of its own.
 - `WakeWordIndicator` stays "armed" while the wake-word loop has parked under a higher holder (`wakeWord.ts:330-333`, `:369-376`). With offline speech-to-text on, this change's notice covers that state; without it, nothing shows the park.
 - A wake-phrase command being captured when a higher holder preempts the wake-word loop is still committed by the loop's silence or maximum-duration timer and reaches the main chat through `onWake`. The loop's `onPreempted` schedules only its re-arm poll (`wakeWord.ts:369-376`, `:387-399`), and its capture timers end in `_commitUtterance` (`:479-491`, `:501-537`); `_cancelCapture` is called only at `:673` (Absence row 12). A wake phrase addresses the main chat explicitly, so whether such a command should be dropped is the loop's design question, in a file this change does not touch (§0).
+- BF-1025's and BF-1091's reports in the barge-in detector call `console.warn` with no guard (`bargeInDetector.ts:93`, `:108`), so a console that throws escapes the isolation those reports sit in: round 2's R2, repaired here for the arbiter only. Only an injected failing console reaches it, and the file is not among this change's four (§13 item 2).
 
 **Stated limits (not deferred):**
-- §2.2's grant fence covers the hands-free capture only; the main chat's press-to-talk submit and the `onWake` submit are outside it (§2.7).
-- A transcript delivered before the grant whose submit the fence drops stays in the main chat's input, unsent (Y8).
+- §2.2's delivery checks cover the hands-free capture only; the main chat's press-to-talk submit and the `onWake` submit are outside them (§2.7).
+- The arming, the notice and the cancellation follow the main chat's render (§2.2): a lease granted and released before that render changes none of them, and an utterance transcribed across it is judged at its delivery like any other.
+- A lease released inside its own grant callback is seen by no observer, so it drops no pending submit (§2.2, §2.6). Such a lease captured no audio.
+- A dropped submit leaves its text in the input, unsent (Y8, Y9).
 - `onHolderChange` is a level signal; a listener may run more than once for one change (§2.6).
 
 ## 10. Review brief (paste to the Diff Reviewer)
@@ -930,9 +1008,9 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 > **Change.** BF-1095 (#2034 F249), UI only. While offline speech-to-text and wake-word mode are on, the main chat's hands-free capture is not armed while a speech-arbiter holder above the wake word (a conversation's open mic, press-to-talk) has the microphone, and a notice says so. The arbiter gains a holder observer. Contract: `prompts/bf-1095-main-chat-yields-the-microphone.md`, section 2.
 >
 > **Verify these properties:**
-> 1. `onHolderChange` notifies after a grant and after a release that frees the active lease, with the state settled. It notifies no one for a queued acquire or a stale release. A throwing listener is skipped and reported once per page with a fixed text and the thrown value; unsubscribe works; the test reset clears the listeners and the report's latch (H1–H7). It is a level signal: a listener may run more than once for one change (§2.6), which is not a finding. Grant, queue and preempt behaviour is unchanged.
+> 1. `onHolderChange` notifies after a grant and after a release that frees the active lease, with the state settled. It notifies no one for a queued acquire or a stale release. A throwing listener is skipped and reported once per page with a fixed text and the thrown value; the report is best effort, so a console that throws stops neither the grant, the release nor the other listeners; unsubscribe works; the test reset clears the listeners and the report's latch (H1–H8). No listener sees a lease that its own grant callback released (§2.6). It is a level signal: a listener may run more than once for one change (§2.6), which is not a finding. Grant, queue and preempt behaviour is unchanged.
 > 2. The main chat's capture yields exactly under §2.1's rule, which is the wake-word loop's (`wakeWord.ts:330-333`), and not to the loop's own holder (S3, Y3, Y4).
-> 3. While it yields, nothing is transcribed or submitted in the main chat, the notice names the holder, and a pending transcription is cancelled with its preview cleared. At the release it re-arms and the notice clears; a main chat mounted while a holder yields it never arms; there is no notice with wake-word mode off (S3, Y1–Y3, Y5, Y6). The yield begins at the arbiter's grant: a transcript delivered after it is neither shown nor submitted, and a submit pending at it is dropped with its text left in the input (§2.2; Y7, Y8). The press-to-talk and `onWake` submits are outside this (§2.7, §9).
+> 3. While it yields (from the main chat's next render after the grant), nothing from this capture is transcribed or submitted, the notice names the holder, and a pending transcription is cancelled with its preview cleared. At the release it re-arms and the notice clears; a main chat mounted while a holder yields it does not arm until the release; there is no notice with wake-word mode off (S3, Y1–Y3, Y5, Y6). The two delivery checks act at the grant: a transcript delivered while a holder above the wake word holds the microphone is neither shown nor submitted, and a submit pending when such a holder is granted is dropped with its text left in the input, even if that holder has released when the 50 ms end (§2.2; Y7, Y8, Y9). Two stated limits are not findings (§2.2, §9): a lease shorter than a render disarms and cancels nothing, and a lease released inside its own grant callback is seen by no observer and drops nothing. The press-to-talk and `onWake` submits are outside this (§2.7, §9).
 > 4. The rewritten S3 states its own premise and what changed. S1 and S2 keep their assertions.
 >
 > **Consumers:** §5. **Live probes:** none.
@@ -952,7 +1030,7 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1095 -- the main chat's hands-free listening pauses while a conversation or press-to-talk has the microphone (<date>, #2034 F249)
-   - **The rule.** The main chat's offline speech-to-text capture follows the wake-word loop's BF-318 rule: it is armed only while no speech-arbiter holder above PRIORITY_WAKE_WORD holds the microphone. While one does, the main chat shows "Hands-free listening paused: <holder> has the microphone.", transcribes nothing and submits nothing; a pending transcription is cancelled, as when wake-word mode is turned off. The yield begins at the arbiter's grant: a transcript delivered after it, or a submit still pending at it, is not submitted. It re-arms at the release. The arbiter gains `onHolderChange`, whose failing observers are reported once per page.
+   - **The rule.** The main chat's offline speech-to-text capture follows the wake-word loop's BF-318 rule: it is armed only while no speech-arbiter holder above PRIORITY_WAKE_WORD holds the microphone. While one does (from the main chat's next render after the grant), the main chat shows "Hands-free listening paused: <holder> has the microphone.", transcribes nothing and submits nothing from that capture; a pending transcription is cancelled, as when wake-word mode is turned off. From the grant itself, a transcript delivered while such a holder holds the microphone is not submitted, and a submit still pending at the grant is dropped even if the holder releases within its 50 ms; a lease released inside its own grant callback is seen by no observer and drops nothing. It re-arms at the release. The arbiter gains `onHolderChange`, whose failing observers are reported once per page, best effort.
    - **Why.** #2034 F249: with wake-word mode on, a sentence meant for a profile's conversation was also submitted to the main chat.
    - **Not covered.** A profile's local press-to-talk capture, which takes no lease; the wake-word indicator's silent park; a wake-phrase command already being captured when the wake-word loop is preempted.
    - **Rejected.** A lease for the main chat (it would queue behind the wake-word loop's own lease); dropping transcripts on arrival (double transcription, a false preview); polling the holder.
@@ -962,7 +1040,7 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 7. **One documents commit,** staged by path, its message ending with `Refs #2034`. Verify that `gen_ad_ledger.py --check` exits 0 and `grep -c -F "### BF-1095 -- " DECISIONS.md` prints 1.
 8. **#2034, after the merge (the orchestrator owns GitHub).**
    - In comment `7872271647`, change F249's `- [ ]` to `- [x]` in place and add: `  - Done: repaired by BF-1095 in pull request #<n> (merge commit `<sha>`, <date>). The main chat's hands-free capture now yields to a speech-arbiter holder above the wake word and says so. Contract: `prompts/bf-1095-main-chat-yields-the-microphone.md`.`
-   - File §9's three deferrals as new items on #2034, after a duplicate search, under its filing policy.
+   - File §9's four deferrals as new items on #2034, after a duplicate search, under its filing policy.
 
 ## 12. PR text rules and the live check
 
@@ -981,7 +1059,7 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 
 Prerequisites, all of them:
 1. In `D:\ProbOS`, pull `main`, run `cd ui; npm run build`, then hard-refresh the HXI (Ctrl+Shift+R). No vessel restart.
-2. **The audio loop is operating:** `perception.vad_engagement_enabled` is true in the live configuration (`ui/src/App.tsx:112-115`), and the HXI's speech line reads `Speech mic: <your microphone's name>` (`HearingStatus.tsx:214-220`, mounted at `App.tsx:153`). `Speech mic: off`, a refusal alert in its place, or no speech line means the loop is not armed (`voiceActivity.ts:704-721`). In that case choose, in the browser's microphone setting for the site, a one-channel microphone that is not the hearing input (`speechMicGuard.ts:26-41`), hard-refresh, and look again.
+2. **The speech microphone is admitted:** `perception.vad_engagement_enabled` is true in the live configuration (`ui/src/App.tsx:112-115`), and the HXI's speech line reads `Speech mic: <your microphone's name>` (`HearingStatus.tsx:214-220`, mounted at `App.tsx:153`). The line shows that the guard admitted the microphone (`speechMicGuard.ts:106`), not that audio reaches the speech loop: the capture worklet is installed afterwards, and if that fails the line stays while the browser console shows `[voiceActivity] BF-308: failed to install PCM capture worklet` (`voiceActivity.ts:742-776`). Step 1 is the end-to-end proof. `Speech mic: off`, a refusal alert in its place, or no speech line means the loop is not armed (`voiceActivity.ts:704-721`). In that case choose, in the browser's microphone setting for the site, a one-channel microphone that is not the hearing input (`speechMicGuard.ts:26-41`), hard-refresh, and look again.
 3. **Offline speech-to-text:** `cognitive.offline_stt_enabled` is true (`IntentSurface.tsx:114-116`).
 4. **The local speech model** is loaded, as in slice 2b-4's live check, prerequisite 4.
 5. **Wake-word listening on:** Bridge, Environment, the wake-word toggle (title "Enable wake-word listening", `BridgeEnvironment.tsx:262-265`).
@@ -997,7 +1075,7 @@ Steps:
 | Result | Decision |
 |---|---|
 | Steps 1 to 4 as expected | BF-1095 holds |
-| Step 1: nothing in the main chat | check prerequisites 2 to 5, prerequisite 2's speech line first; the steps say nothing about this change |
+| Step 1: nothing in the main chat | check prerequisites 2 to 5, prerequisite 2's speech line first. If the line names the microphone, look in the browser console for prerequisite 2's BF-308 worklet warning: if it is there, the speech loop hears no audio; hard-refresh and run step 1 again, and if the warning recurs paste it on #2034. Until step 1 holds, the steps say nothing about this change |
 | Step 2: no notice | defect: paste on #2034 |
 | Step 3: the sentence also in the main chat | defect |
 | Step 3: the sentence not in the open thread | open Ezri's default 1:1 thread (prerequisite 6) and look there; if it is there, step 3 holds and the open thread was the prerequisite. If it is in neither, check prerequisites 2 and 4; if they hold, paste on #2034 (the conversation's capture and its posting are unchanged by this change) |
@@ -1009,7 +1087,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 
 1. Each §6 `old` prints 1 with `grep -c -F` in its file.
 2. `git diff --name-only origin/main...HEAD` lists `ui/src/audio/speechRecognitionArbiter.ts`, `ui/src/components/IntentSurface.tsx`, the two §4 test files, this prompt, `PROGRESS.md`, `DECISIONS.md` and the ledger pair.
-3. M1, M2, D1 and D2 match §4 and §7. `npx tsc -b` and the whole UI suite pass after the merge; report the whole-suite count.
+3. M1, M2 and D1 to D4 match §4 and §7. `npx tsc -b` and the whole UI suite pass after the merge; report the whole-suite count.
 4. The campaign of record shows every §6 row killed by its named case, and records probe P1's result.
 5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1095 -- " DECISIONS.md` prints 1.
 6. The broad gate is green with a receipt.
@@ -1022,7 +1100,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 - [W3C Audio Session](https://w3c.github.io/audio-session/) and [MDN `AudioSession.state`](https://developer.mozilla.org/en-US/docs/Web/API/AudioSession/state): an `interrupted` state that is visible to the page. **Absorbed** as a visible paused state. The API is **not adopted**: it is page-level and experimental, and this conflict is between two captures inside one page.
 - `docs/research/reference-projects.md`, judged on 2026-12-20: no Speech and voice row is overdue.
 - Internal: BF-318 (the arbiter; the wake word yields), AD-705 and AD-705a (wake-word mode and offline speech-to-text), BF-320 (cheap re-arm), BF-1090 (capture scopes; U2's cancel).
-- Blind spots settled: a mount while held (Y6); the loop's own holder (Y4); a transcription in flight at the yield (Y2); a holder with no label (Y3); a transcript delivered at the grant, before React's cleanup (Y7), or with its submit pending (Y8); a throwing observer, reported once (H5, H7). Deferred: §9.
+- Blind spots settled: a mount while held (Y6); the loop's own holder (Y4); a transcription in flight at the yield (Y2); a holder with no label (Y3); a transcript delivered at the grant, before React's cleanup (Y7), or with its submit pending (Y8); a throwing observer, reported once (H5, H7); a holder granted and released within the 50 ms (Y9); a console that throws while reporting (H8); a lease released inside its own grant callback, which no observer sees (§2.2, a stated limit). Deferred: §9. Round 3 repairs this change's own edges; no outside prior art applies, and none was searched.
 
 ## 15. Verified Against Codebase (2026-12-20, base: `5b999c8061a3690168aa200bb33159307868251c`, wave 2 merged with `origin/main` `56a086f07`)
 
@@ -1055,6 +1133,13 @@ HearingStatus.tsx (Read): 214-220 the speech line (Speech mic: <name> | Speech m
 speechMicGuard.ts (Read): 26-41 the verdict; voiceActivity.ts (Read): 702-722 a refusal leaves the loop unarmed and publishes 'refused'
 Artifact.ad1074c.test.tsx (git show HEAD): 394 renders <App />; 364-369 snapshot null, wakeWordEnabled false
 ProfileChatTab.tsx:1007-1008, useStore.ts:3600-3612: the orchestrator's reading (round-1 brief), not re-read here
+Round 3 (2026-12-20; candidate c2 cd07df966, base e23e501ef):
+speechInput.ts (Read, c2): 133-140 onAcquired (134-136 the stale guard releases; 139 spawn()); 249-253 recognition.start() throws -> cancel(); 165 cancel() releases the lease, so that release runs inside onAcquired
+speechRecognitionArbiter.ts (Grep, c2): 128 the release notifies after _promoteNext; 167 onAcquired; 168 the grant's notification after it; 185 console.warn unguarded in the report the catch calls
+IntentSurface.tsx (Grep, c2): 3 useRef imported; 18 onMicHolderChange import; 139-142 the state and its observer; 342 the delivery read; 346 the timer read
+speechMicGuard.ts (Read, c2): 106 publishes armed: refusal === null right after the verdict
+voiceActivity.ts (Read, c2): 742-765 the worklet installed after admission; 766-776 its failure logs BF-308 and leaves production capture dead; 810 still publishes state 'open'
+bargeInDetector.ts (Grep, c2): 93 (BF-1025) and 108 (BF-1091) console.warn, neither inside a try
 d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py
   CEILING: AD-1433; NEXT: AD-1434 (unused: this is a BF)
 ```
@@ -1075,14 +1160,20 @@ d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py
 | 10 | On c1, the arbiter logs nothing | `Grep "console\." speechRecognitionArbiter.ts` (c1) | nothing | yes |
 | 11 | One test file mounts the whole App | `Grep "<App\b" ui/src` | `main.tsx:49` (production), `Artifact.ad1074c.test.tsx:394`, `App.bf710.test.tsx:34` (a comment) | yes |
 | 12 | The wake-word loop's preemption does not cancel a capture under way | `Grep "_cancelCapture\(\|_teardown\(\)" wakeWord.ts`; Read `:369-376` | `_cancelCapture` called only at `:673` (`_cancelCurrentCapture`); `_teardown` at `:174`, `:259`, `:350`, `:358`, `:683`; `onPreempted` calls only `_scheduleRearmAfterRelease` | yes |
+| 13 | On c2, nothing in the main chat records a grant between a transcript's delivery and its submit | `Grep "micHolderAboveWakeWord\|useRef" IntentSurface.tsx`; `Grep "onMicHolderChange\|useRef\(0\)" IntentSurface.tsx` (c2) | holder reads at `:45`, `:139`, `:141`, `:142`, `:342`, `:346`; `useRef` only for element refs (`:93`–`:116`); `onMicHolderChange` at `:18` (import) and `:142` (it sets state only); no counter | yes |
 
 ## Self-audit of this contract's own sentences
 
 - Each "every", "only" and "none" above names its command (§5, Absence rows 3, 4, 6 and 7) or a case.
-- §2.2's routes match §9 and §11: the three deferrals go to #2034 as new items, in §9 and in §11 step 8.
+- §2.2's routes match §9 and §11: the four deferrals go to #2034 as new items, in §9 and in §11 step 8.
 - The live-check rows name their steps.
 - The commit endings (§12) agree with the documents commit (§11 step 7).
 - Round 2: the grant fence is stated once (§2.2); §9, §10, §11 and §14 refer to it. The level-signal sentence is stated once (§2.6); §9 and §10 refer to it.
 - Round 2: every new count is derived from its table: §4, 17 new, 16 red on the base, 4 red on c1; §6, 19 rows (8 arb, 11 is).
 - Round 2: the new "only" and "none" claims name their commands (Absence rows 9 to 12); the two readings not repeated here are marked as the orchestrator's (§15).
 - Round 2: IS-E7's SEARCH occurs once on the base and overlaps neither IS-E4 nor IS-E5; ARB-E1, E3 and E4 keep their SEARCH text, and only their REPLACE text changed.
+- Round 3: the rule is still stated once (§2.2), now split into what follows the main chat's render and what acts at the grant; §2.1, §9, §10, §11 and §14 refer to it. Every sentence that said the yield "begins at the grant" was rewritten: the arming, the notice and the cancellation follow the render (a lease shorter than a render changes none of them), and only the two delivery checks act at the grant.
+- Round 3: the one lease no observer sees (released inside its own grant callback) is stated in §2.2, §2.6 and the arbiter's docstring, with its sources read at `speechInput.ts:133-140`, `:249-253`, `:165` and `conversationController.ts:420-430`; §2.2 says "among such leases", not a closed list.
+- Round 3: the timer's holder read is replaced by the count, not kept beside it. A holder present when the 50 ms end and absent at the delivery was granted in between, with a notification that the main chat's observer counted (it subscribes from the mount, in IS-E3's effect, which runs before IS-E4's effect arms the capture). Each check covers its own window and has its rows (I10; I11, I12, I13).
+- Round 3: every new count is derived from its table: §4, 19 new, 18 red on the base, 2 red on c2; §6, 22 rows (9 arb, 13 is). The SEARCH texts of ARB-E3, ARB-E4, IS-E3 and IS-E7 are unchanged; only their REPLACE texts changed.
+- Round 3: the new deferral (§9) goes to #2034 with the other three (§11 step 8); the speech line is described as admission, with step 1 as the proof (§12).
