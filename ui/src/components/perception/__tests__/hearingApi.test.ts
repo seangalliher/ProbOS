@@ -101,6 +101,25 @@ describe('validators', () => {
     expect(isHearingState({ agents: [], input: null, input_problem: 'profile not found' })).toBe(true);
     expect(isHearingState({ agents: [], input: null, input_problem: 7 })).toBe(false);
   });
+
+  it('F1-V1 an input that names neither a device nor a clip is not understood', () => {
+    // F1-V1: the same label and channel are understood with a device; only the source is missing.
+    expect(isHearingState({ agents: [], input: { label: 'Line 3+4', device: 'Line 3+4', channel: 1 } })).toBe(true);
+    expect(isHearingState({ agents: [], input: { label: 'Line 3+4', channel: 1 } })).toBe(false);
+  });
+
+  it('F1-V2 an input that names both a device and a clip is not understood', () => {
+    // F1-V2: the clip alone is understood.
+    expect(isHearingState({ agents: [], input: { label: 'open A', clip: 'open-a.wav', channel: 1 } })).toBe(true);
+    expect(isHearingState({ agents: [], input: { label: 'open A', device: 'Line 3+4', clip: 'open-a.wav', channel: 1 } })).toBe(false);
+  });
+
+  it('F1-V3 a source that is not a string is not understood', () => {
+    // F1-V3: each input names exactly one source, of the wrong type; the same input with a string device is understood.
+    expect(isHearingState({ agents: [], input: { label: 'Line 3+4', device: 'Line 3+4', channel: 1 } })).toBe(true);
+    expect(isHearingState({ agents: [], input: { label: 'Line 3+4', device: 7, channel: 1 } })).toBe(false);
+    expect(isHearingState({ agents: [], input: { label: 'open A', clip: null, channel: 1 } })).toBe(false);
+  });
 });
 
 describe('fetchHearingState', () => {
@@ -172,6 +191,14 @@ describe('postMute', () => {
 
   it('a 200 that is not a mute answer is an error with status 200, not an ok', async () => {
     routes = installRoutes({ 'POST /api/hearing/counselor-0/mute': { body: { ok: true } } });
+    await expect(postMute('counselor-0', true)).resolves.toEqual({ kind: 'error', status: 200 });
+  });
+
+  it('F2-A1 a 200 mute answer about another agent is an error with status 200, not an ok', async () => {
+    // F2-A1: the answer is well-formed and names science-1; the request named counselor-0.
+    const answer = { ...fixtures.hearingMute200, agent_id: 'science-1' };
+    expect(isMuteAnswer(answer)).toBe(true);
+    routes = installRoutes({ 'POST /api/hearing/counselor-0/mute': { body: answer } });
     await expect(postMute('counselor-0', true)).resolves.toEqual({ kind: 'error', status: 200 });
   });
 

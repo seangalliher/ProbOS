@@ -22,9 +22,10 @@ const NEXT: Record<string, (c: string) => string> = {
   closed: () => 'The lesson has ended.',
 };
 
-/** The Next text for a state; null for a state this build does not know (the raw name is shown instead). */
+/** The Next text for a state; null for a state this build does not know (the raw name is shown instead).
+ *  BF-1097 (#1990 UH-F10): only NEXT's own entries count, so a state named like an Object.prototype member is unknown too. */
 export function nextText(state: string, callsign: string): string | null {
-  const text = NEXT[state];
+  const text = Object.prototype.hasOwnProperty.call(NEXT, state) ? NEXT[state] : undefined;
   return text === undefined ? null : text(callsign);
 }
 

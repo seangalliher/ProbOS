@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1097 -- the hearing UI refuses a hearing input with no source and a mute answer about another agent; the Lessons tab reads only its own state names (2026-12-21, #1990 UH-F1, UH-F2, UH-F10)
+- **The rules.** A hearing input is understood only with exactly one of `device` or `clip`, as a string; otherwise the whole hearing state is not understood and the existing failed-read rule applies (on a first read the speech guard refuses as unchecked). A 200 mute answer is accepted only when its `agent_id` is the requested id; otherwise it is "not understood". The Lessons tab's Next text uses only its own map entries.
+- **Why.** #1990: each gap let a value the vessel does not send arm speech capture with no hearing device to compare, write another agent's mute state onto the requested agent's row, or throw in the lesson panel's render or show a wrong Next text.
+- **Not covered.** The unchecked text's wording; `device: ""`; a lesson action's answer for another lesson (recorded on #1990).
+- **Rejected.** `Object.hasOwn` (the UI's lib is ES2020); a new guard refusal; mapping a bad input to none; checking identity in the store.
+
 ### BF-1093 -- the convergence gate ends agent exchanges, not the Captain's questions (2026-12-21, #2209)
 - **The rule.** Round 0 of a Captain turn that mentions no member is facilitated as a room that has not converged: the agreement before a new Captain question does not silence it. A turn that mentions a member, and every cascade round, stay convergence-gated.
 - **Why.** AD-915 suppressed the next Captain turn after the agents agreed, because then the Captain's turn was the only round and suppression was the only stop. AD-935's cascade has its own stops (round cap, per-round gate, all-decline), so the round-0 suppression only silenced the Captain. Options ranked in the contract: this one changes only turns that got no reply; the issue's wider option (every Captain turn ungated) would also add voices to directed turns, and a "since the last Captain message" window would change when every cascade with history stops.

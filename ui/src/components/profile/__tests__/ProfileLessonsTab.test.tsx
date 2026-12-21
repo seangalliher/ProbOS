@@ -646,6 +646,14 @@ describe('the open lesson', () => {
     expect(screen.queryByTestId('lesson-next')).toBeNull();
   });
 
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('F10-L1 a state named like an inherited property (%s) shows the raw name and no next', async (state) => {
+    // F10-L1: a plain object answers this name through its prototype.
+    expect(({} as Record<string, unknown>)[state]).not.toBeUndefined();
+    await openTab({ routes: { [STATUS]: { body: statusWith({ state }) } } });
+    expect(await screen.findByTestId('lesson-state')).toHaveTextContent(new RegExp(`^${state}$`));
+    expect(screen.queryByTestId('lesson-next')).toBeNull();
+  });
+
   it('last_measured_is_printed_as_given', async () => {
     await openTab({ routes: { [STATUS]: { body: lf.lessonsStatusOpen } } });
     expect(await screen.findByTestId('lesson-last-measured')).toHaveTextContent(/^Round 1, attempt: note errors 3, median onset error 42 ms$/);

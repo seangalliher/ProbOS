@@ -633,6 +633,24 @@ describe('useHearingStore mute actions', () => {
     expect(routes!.callsTo(STATE)).toHaveLength(2);
   });
 
+  it('F2-S1 an answer about another agent changes no one, shows the not-understood notice and reloads', async () => {
+    // F2-S1: counselor-0 is shown unmuted; the answer says muted, about science-1.
+    expect(agent().muted).toBe(false);
+    expect(fixtures.hearingMute200.muted).toBe(true);
+    const reload = deferred<RouteSpec>();
+    routes!.route(MUTE, { body: { ...fixtures.hearingMute200, agent_id: 'science-1' } });
+    routes!.route(STATE, () => reload.promise);
+    const done = store().mute(ID);
+    await vi.waitFor(() => expect(routes!.callsTo(STATE)).toHaveLength(2));
+    expect(agent().muted).toBe(false);
+    expect(agent().hearing).toBe('on');
+    expect(store().agents['science-1']).toBeUndefined();
+    expect(store().notice[ID]).toBe("The vessel's answer was not understood.");
+    expect(store().pending[ID]).toBe(false);
+    reload.resolve({ body: fixtures.hearingState });
+    await done;
+  });
+
   it('a_good_answer_clears_the_previous_notice', async () => {
     routes!.route(UNMUTE, { status: 503, body: fixtures.hearingUnmute503WriteFailed });
     routes!.route(STATE, { body: mutedState() });
