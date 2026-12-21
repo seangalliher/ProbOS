@@ -679,27 +679,30 @@ async def test_a_task_room_is_never_assessed(tmp_path: Path) -> None:  # T24
     assert await _independence_rows(tmp_path) == []
 
 
-async def test_round_zero_on_a_converged_thread_is_assessed_and_enforce_lets_the_crew_answer(tmp_path: Path) -> None:  # T25
-    seen: dict[str, Any] = {}
+async def test_round_zero_on_a_converged_thread_answers_and_only_a_directed_turn_is_assessed(tmp_path: Path) -> None:  # T25
+    seen: dict[tuple[str, str], Any] = {}
     for mode in ("shadow", "enforce"):
-        root = tmp_path / mode
-        root.mkdir()
-        gc = GroupChatConfig(max_speakers_per_turn=2, deliberation_metrics_enabled=True, independent_convergence=mode)
-        store, runtime, _tn, ids, calls = _fanout_env(root, gc=gc)
-        await _armed(root, runtime, _empty_memory())
-        thread = store.create_thread(title="release planning", participants=ids)
-        for aid in ids:
-            store.append_message(thread.id, author_id=aid, role="agent", body=_CONV)
-        cap = store.append_message(thread.id, author_id="captain", role="captain", body="status team?")
-        replies = await thread_fanout.group_chat_fanout(runtime, thread.id, captain_body="status team?", captain_msg=cap)
-        (row,) = await _independence_rows(root)
-        seen[mode] = (len(replies), calls["n"], row[3], row[4], row[-2:])
-    # Existing behaviour, not S3's contract: round 0's window ends before the Captain's message, so a converged history
-    # silences a fresh Captain question that addresses no one (#2209, BF-1093). Repairing that defect fails the next
-    # line on purpose: rewrite T25 in the same change.
-    assert seen["shadow"][:2] == (0, 0), (
-        "a fresh Captain question on a converged thread now gets replies: #2209 (BF-1093) is merged, so rewrite T25 "
-        "with it"
-    )
-    assert seen["shadow"][2:] == (1, 4, (0, 0))
-    assert seen["enforce"] == (2, 2, 1, 4, (0, 1))  # a dependent convergence: enforce lets the crew answer
+        for label, body in (("unaddressed", "status team?"), ("directed", "@Scout status team?")):
+            root = tmp_path / f"{mode}-{label}"
+            root.mkdir()
+            gc = GroupChatConfig(
+                max_speakers_per_turn=2, deliberation_metrics_enabled=True, independent_convergence=mode,
+            )
+            store, runtime, _tn, ids, calls = _fanout_env(root, gc=gc)
+            await _armed(root, runtime, _empty_memory())
+            thread = store.create_thread(title="release planning", participants=ids)
+            for aid in ids:
+                store.append_message(thread.id, author_id=aid, role="agent", body=_CONV)
+            cap = store.append_message(thread.id, author_id="captain", role="captain", body=body)
+            replies = await thread_fanout.group_chat_fanout(runtime, thread.id, captain_body=body, captain_msg=cap)
+            rows = await _independence_rows(root)
+            seen[(mode, label)] = (len(replies), calls["n"], [(row[3], row[4], row[-2:]) for row in rows])
+    # BF-1093 (#2209): a Captain turn that mentions no member is facilitated as a room that has not converged, so the
+    # converged history no longer silences it. Two members answer under the per-turn cap, and with no converged
+    # reading there is nothing to assess, in either mode.
+    assert seen[("shadow", "unaddressed")] == (2, 2, [])
+    assert seen[("enforce", "unaddressed")] == (2, 2, [])
+    # A directed turn stays gated, as before BF-1093: shadow keeps the gate's order (the addressee alone) and stores
+    # the round-0 reading; enforce lets the crew answer a dependent convergence.
+    assert seen[("shadow", "directed")] == (1, 1, [(1, 4, (0, 0))])
+    assert seen[("enforce", "directed")] == (2, 2, [(1, 4, (0, 1))])
