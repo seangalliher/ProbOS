@@ -12,12 +12,15 @@ working memory of that agent alone, and no event log row.
   its limit (S1's module docstring: "Identity", "Unchanged", "Capacity"); at the limit the tool refuses and the store
   is unchanged. ``RetractionRule.record_hold`` writes one row for each hold call the store answers.
 - ``list`` (S2b2) answers ``list_text`` of the held entries, oldest first, or of the one held entry ``conflict_id``
-  names (checked for type, blankness and length, as ``settle`` checks it; an id that names no held entry is
-  ``NOT_HELD``). Each text and source id is shown as a JSON string, so no value reads as the answer's structure, and
-  a source id is shown whole or counted as not shown, never cut. It writes no row.
+  names (checked for type, blankness, length and printability, as ``settle`` checks it; an id that names no held
+  entry is ``NOT_HELD``). Each text and source id is shown as a JSON string, so no value reads as the answer's
+  structure, and a source id is shown whole or counted as not shown, never cut. It writes no row. There is no paging:
+  ids of one entry that do not fit in ``MAX_LIST_CHARS`` are counted, not listed (at S1's bounds, 16 ids of 256
+  characters on each side, not all 32 fit); an agent can still cite an id it gave (#2200, F5).
 - ``settle`` (S2b1) settles a held entry in favour of the agent's own claim or the other claim, citing sources.
   Whether adopting the other claim needs a counted source, how each source is judged and what is logged are the
-  retraction rule's: the module docstring of ``cognitive/retraction_rule.py`` states the conditions.
+  retraction rule's: the module docstring of ``cognitive/retraction_rule.py`` states the conditions. Each cited
+  source must be printable, as a hold's sources must (BF-1100); a refusal shows each source as a JSON string.
 
 A parameter of another action is refused, not ignored. ``hold`` and ``settle`` change that working memory, so a call
 whose ``context["permission"]`` (the effective permission the registry stamps, ``registry.py:500``) is not write or
@@ -95,7 +98,7 @@ INVALID_ID = (
 )
 INVALID_KEPT = f"{TOOL_ID}_invalid: kept must be own (keep your claim) or other (adopt the other claim)."
 INVALID_SOURCES = (
-    f"{TOOL_ID}_invalid: sources must be a list of at most {MAX_SOURCE_IDS} strings of at most "
+    f"{TOOL_ID}_invalid: sources must be a list of at most {MAX_SOURCE_IDS} printable strings of at most "
     f"{MAX_SOURCE_ID_CHARS} characters each."
 )
 NOT_HELD = f"{TOOL_ID}_invalid: no conflict with that id is held in your working memory."
@@ -177,6 +180,16 @@ def _said(value: object, limit: int) -> str | None:
     return text if text and len(text) <= limit and _encodes(text) else None
 
 
+def _conflict_id_given(value: object) -> str | None:
+    """A ``conflict_id`` parameter stripped, as ``HeldConflicts.get`` reads it; None for a non-str, a blank id, one
+    longer than ``MAX_CONFLICT_ID_CHARS`` or one holding a character that is not printable (a line break, NUL, escape
+    or surrogate), so ``list`` and ``settle`` refuse it before any working memory is read (BF-1100, #2200)."""
+    if type(value) is not str:
+        return None
+    text = value.strip()
+    return text if text and len(text) <= MAX_CONFLICT_ID_CHARS and text.isprintable() else None
+
+
 def _caller(context: object) -> str | None:
     agent_id = context.get("agent_id") if type(context) is dict else None
     return agent_id if type(agent_id) is str and agent_id else None
@@ -192,10 +205,13 @@ def _other_action_params(action: str, given: list[str]) -> str:
 
 
 def _shown(judgement: Judgement) -> str:
+    """The refusal's line of sources. Each source is a JSON string (``_cut``: past ``_SHOWN_SOURCE_CHARS`` characters
+    its first ones quoted, then ``...`` after the last quote), so a "; " or " -> " inside a source stays inside its
+    quotes (BF-1100, #2200)."""
     if not judgement.verdicts:
         return "Sources: none given."
     return "Sources: " + "; ".join(
-        f"{verdict.source_id[:_SHOWN_SOURCE_CHARS]} -> {verdict.reason.value}" for verdict in judgement.verdicts
+        f"{_cut(verdict.source_id, _SHOWN_SOURCE_CHARS)} -> {verdict.reason.value}" for verdict in judgement.verdicts
     ) + "."
 
 
@@ -203,8 +219,8 @@ def _quoted(text: str) -> str:
     """``text`` as a JSON string with every character that is not printable escaped too, so a list line holds printable
     characters alone and each text ends at its last quote. For the text ``hold`` stores (topic and claims
     whitespace-normalized and encoding as UTF-8, sources printable), ``json.loads`` returns ``text``. Text written
-    straight into S1 outside that domain (a surrogate code point, from S2a or a direct store call) is the renderer
-    follow-up's on #2075."""
+    straight into S1 outside that domain (a surrogate code point, from S2a or a direct store call) is escaped as any
+    character that is not printable is; S1's ``render`` shows it as ``?`` (BF-1100)."""
     return "".join(
         char if char.isprintable() else json.dumps(char)[1:-1] for char in json.dumps(text, ensure_ascii=False)
     )
@@ -419,9 +435,7 @@ class BeliefConflictsTool:
     async def _list(self, raw: dict[str, Any], context: Any, started: float) -> ToolResult:
         """S2b2: the held entries of the calling agent, or the held entry ``conflict_id`` names (``list_text``)."""
         requested = raw.get("conflict_id")
-        if "conflict_id" in raw and (
-            type(requested) is not str or not requested.strip() or len(requested.strip()) > MAX_CONFLICT_ID_CHARS
-        ):
+        if "conflict_id" in raw and _conflict_id_given(requested) is None:
             return ToolResult(error=INVALID_ID, duration_ms=_elapsed(started))
         agent_id = _caller(context)
         if agent_id is None:
@@ -443,12 +457,12 @@ class BeliefConflictsTool:
     async def _settle(self, raw: dict[str, Any], context: Any, started: float) -> ToolResult:
         """S2b1: one settle call (the module docstring's ``settle``), unchanged in S2b2 but for its place."""
         requested = raw.get("conflict_id")
-        if type(requested) is not str or not requested.strip() or len(requested.strip()) > MAX_CONFLICT_ID_CHARS:
+        if _conflict_id_given(requested) is None:
             return ToolResult(error=INVALID_ID, duration_ms=_elapsed(started))
         kept = raw.get("kept")
         if type(kept) is not str or kept not in ("own", "other"):
             return ToolResult(error=INVALID_KEPT, duration_ms=_elapsed(started))
-        sources = _sources(raw.get("sources", []))
+        sources = _printable(_sources(raw.get("sources", [])))  # BF-1100: printable, as a hold's sources are
         if sources is None:
             return ToolResult(error=INVALID_SOURCES, duration_ms=_elapsed(started))
         agent_id = context.get("agent_id") if type(context) is dict else None

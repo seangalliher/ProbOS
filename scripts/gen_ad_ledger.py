@@ -31,6 +31,12 @@ Usage::
 DECISIONS.md or PROGRESS.md without regenerating turns the suite red instead of
 silently publishing a stale ledger.
 
+A write (no ``--check``) refuses, exits 1 and writes nothing when the snapshot
+path exists and is not a JSON object (it cannot be read, does not decode or
+parse, as with merge conflict markers left in it, or holds another type), unless
+``--online`` is given (BF-1101, #2200): the write keeps only the layers it
+collects, and without ``--online`` it collects no issue layer.
+
 Why the git layer is pinned rather than recomputed in ``--check``
 ----------------------------------------------------------------
 
@@ -776,6 +782,17 @@ def _load_snapshot() -> dict[str, object]:
     return loaded if isinstance(loaded, dict) else {}
 
 
+def _snapshot_unreadable() -> bool:
+    """BF-1101 (#2200): whether the snapshot path exists and is not a JSON object (it cannot be read, does not decode
+    or parse, or holds another type). A missing snapshot is a first run, not an unreadable one."""
+    if not _SNAPSHOT.exists():
+        return False
+    try:
+        return not isinstance(json.loads(_SNAPSHOT.read_text(encoding="utf-8")), dict)
+    except (OSError, ValueError):
+        return True
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -794,6 +811,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("--check and --online are mutually exclusive: --check is offline "
               "by design.", file=sys.stderr)
         return 2
+    if not args.check and not args.online and _snapshot_unreadable():
+        # BF-1101 (#2200): writing over it would drop the pinned issue layer
+        print(
+            f"REFUSED: {_SNAPSHOT.name} exists and is not a readable JSON object "
+            "(merge conflict markers?); nothing was written. Restore it from git, "
+            "or rebuild both pinned layers with `python scripts/gen_ad_ledger.py --online`.",
+            file=sys.stderr,
+        )
+        return 1
 
     local, skipped, sources = parse_local_authorities()
     snapshot = _load_snapshot()

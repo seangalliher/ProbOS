@@ -46,15 +46,17 @@ The conditions, stated here once:
   to ``MAX_LOGGED_ID_CHARS`` characters, with its kind and reason. It is measured as the governed query hands it
   on: each value through ``bounded_json_payload`` (that query's redaction and string cap), then as UTF-8 JSON. While
   that measure exceeds ``MAX_ROW_BYTES``, the text of the last source still shown is replaced by ``""``; every
-  source keeps its kind and reason. It carries no claim value and no topic. A row that cannot be written is logged
-  at WARNING and the outcome stands.
+  source keeps its kind and reason. It carries no claim value and no topic. A row the EventLog does not write (the
+  call raises or returns no row id) is logged at WARNING once, and the outcome stands (BF-1100).
 - **The support reader** (AD-1427 S4). ``record`` adds the key ``support`` to the row when ``kept`` is ``other``,
   the judgement looked its sources up (``judged``), at least one source counted, and the caller passes the adopted
   claim's value as a ``str`` (``claim``). ``support`` holds one value per source, in the order of ``sources``: a
   source that did not count, or a counted one whose text could not be prepared, reads ``not_read``; any other
   counted one reads ``support(claim, text)``. A claim's figures (``figures``) are its runs of ASCII digits, each with
   at most one decimal point followed by more digits, read left to right and compared as written: ``3.5`` is not
-  ``3.50``, and ``1,234`` reads as ``1`` and ``234``. A claim with no figure reads ``no_figure``; one each of whose
+  ``3.50``, ``1,234`` reads as ``1`` and ``234``, and a number written in words is no figure, so a source that gives
+  the claim's figure another way reads ``lacks`` (#2200, N5: no normalisation here; S4b's model reader is the later
+  remedy). A claim with no figure reads ``no_figure``; one each of whose
   figures is a figure of the source's text reads ``contains``; any other reads ``lacks``. The text is, for an
   episode, its ``user_input`` and ``reflection``; for a record, the ``content`` that ``RecordsStore.read_entry``
   returned; for an event, the row's ``detail`` and its ``data`` as JSON; the parts joined by a line break. A text
@@ -78,7 +80,10 @@ The conditions, stated here once:
   ``ProactiveCognitiveLoop._gather_context``) set ``EPISODE_CITATION_KEY`` on a recalled episode to
   ``episode_citation``'s value: ``episode:<id>`` when "An episode" above reads it ``counted`` for that agent's ids at
   recall time under ``captain_counts_as_source``, and its id is 1 to 64 ASCII letters, digits, ``_`` or ``-``; no
-  key otherwise. ``CognitiveAgent._format_memory_section`` shows a value ``is_episode_citation`` accepts in that
+  key otherwise. The ids the episode writers give (``Episode``'s default uuid4 hex, dreaming's ``reflection-`` and
+  16 hex digits, the memory probes' ``_qtest_<name>_<n>``) have that form; an id of another form comes only from a
+  store written another way (#2200, N4). ``CognitiveAgent._format_memory_section`` shows a value
+  ``is_episode_citation`` accepts in that
   episode's header line, ``[direct | verified | episode:<id>]``, and ``EPISODE_CITATION_LEGEND`` once after the marker
   lines of a section that shows one; with no such value the section is as before. The settlement is judged by
   ``judge`` on the stores as they are at settle time, so an episode removed or marked in between reads as it reads
@@ -87,6 +92,12 @@ The conditions, stated here once:
   recalled episode verified when the agent's newest EventLog row other than an ``intended_actions`` row lies within
   120 s of it, whatever that row records: a settlement or hold row and the executor's ``tool_started`` and
   ``tool_invoked`` rows of any tool call alike. This module does not change that reader.
+- **Failure lines** (#2200, N1, accepted). The WARNING lines for a lookup, an episode judgement, a citation judgement
+  or a records reader that raised, and for a settlement or hold row whose write raised, carry the exception's text
+  and traceback, as do ``belief_conflicts``'s lines for a hold the store refused and for sources that were not
+  judged, and S2a's line for a divergence that was not held: they serve diagnosing a store failure, and that text is
+  whatever the store's exception says. The support reader's two lines log the class alone, because the text they
+  handle is a source's content.
 """
 
 from __future__ import annotations
@@ -507,7 +518,9 @@ class RetractionRule:
         self, *, agent_id: str, conflict_id: str, kept: str, outcome: str, judgement: Judgement, claim: str | None = None,
     ) -> bool:
         """Write the settlement row (the module docstring's "The row" and "The support reader"). True when the EventLog
-        returned a row id. ``claim`` is the adopted claim's value; without it the support reader reads nothing."""
+        returned a row id; False, logged at WARNING once, when the call raised or returned none; False, writing
+        nothing, without an EventLog. ``claim`` is the adopted claim's value; without it the support reader reads
+        nothing."""
         if self._event_log is None:
             return False
         sources = [
@@ -536,16 +549,19 @@ class RetractionRule:
                     conflict_id[:64], type(error).__name__[:64],
                 )
         detail = f"{outcome} {kept} {judgement.label} {judgement.counted}/{len(judgement.verdicts)}"
+        error: Exception | None = None
         try:
             shown = len(sources)
             while shown and _row_bytes(agent_id, detail, data) > MAX_ROW_BYTES:
                 shown -= 1
                 sources[shown][0] = ""
             row = await self._event_log.log(SETTLEMENT_CATEGORY, SETTLEMENT_EVENT, agent_id, detail=detail, data=data)
-        except Exception:
-            logger.warning("AD-1427: the settlement row for %s was not written", conflict_id[:64], exc_info=True)
+        except Exception as exc:
+            row, error = None, exc
+        if row is None:  # BF-1100 (#2200): no row id is logged as a raised write is, without a traceback
+            logger.warning("AD-1427: the settlement row for %s was not written", conflict_id[:64], exc_info=error)
             return False
-        return row is not None
+        return True
 
     async def record_hold(
         self, *, agent_id: str, conflict_id: str, outcome: str, own_sources: int, other_sources: int,
