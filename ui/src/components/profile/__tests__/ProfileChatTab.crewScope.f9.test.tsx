@@ -1,8 +1,8 @@
 /** BF-1102 (#2034 F9): the HXI's direct-message posts carry the page's crew-scope token, and a refusal by the route's
- *  crew-scope check is a system note. Real ProfileChatTab, conversation controller, speech arbiter and crewScopeFetch;
+ *  crew-scope check is shown above the composer. Real ProfileChatTab, conversation controller, speech arbiter and crewScopeFetch;
  *  doubles only at the edges (the network, the speech-to-text and voice-activity taps, speech output), as in
  *  ProfileChatTab.bf1088.test.tsx. */
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const hardware = vi.hoisted(() => ({
@@ -84,24 +84,28 @@ import {
 import { _resetForTests as resetMicArbiter } from '../../../audio/speechRecognitionArbiter';
 
 const AGENT_ID = 'f9-host';
+const OTHER_ID = 'f9-other';
 const CHAT_URL = `/api/agent/${AGENT_ID}/chat`;
 const TTS_KEY = `hxi_chat_tts_${AGENT_ID}`;
 const MIC_KEY = `hxi_chat_mic_mode_${AGENT_ID}`;
 const TOKEN = 'tok-f9';
 const REQUIRED = 'The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.';
 const UNAVAILABLE = 'The crew-scope token cannot be read on the vessel. Nothing was sent.';
+const REFUSED = "The token in this page's address was refused. Nothing was sent.";
 
 type JsonValue = Record<string, unknown>;
 
 /** What the agent's chat route answers in the current case. */
 let chatAnswer: { status: number; body: JsonValue };
+/** The responses the chat route gave in the current case (V-O3 reads whether a body was read). */
+const chatResponses: Response[] = [];
 
 function answer(status: number, body: JsonValue): Response {
   const serialised = JSON.stringify(body);
   return {
     ok: status >= 200 && status < 300,
     status,
-    json: () => Promise.resolve(JSON.parse(serialised)),
+    json: vi.fn(() => Promise.resolve(JSON.parse(serialised))),
     text: () => Promise.resolve(serialised),
   } as Response;
 }
@@ -154,7 +158,11 @@ function installNetwork(): void {
       const threadId = decodeURIComponent(url.match(/\/api\/threads\/([^/?]+)/)?.[1] ?? '');
       return Promise.resolve(answer(200, { thread_id: threadId, messages: [] }));
     }
-    if (url === CHAT_URL && method === 'POST') return Promise.resolve(answer(chatAnswer.status, chatAnswer.body));
+    if (url === CHAT_URL && method === 'POST') {
+      const response = answer(chatAnswer.status, chatAnswer.body);
+      chatResponses.push(response);
+      return Promise.resolve(response);
+    }
     return Promise.resolve(answer(200, {}));
   }));
 }
@@ -219,24 +227,49 @@ function conversation(): Array<{ role: string; text: string }> {
     .map((message) => ({ role: message.role, text: message.text }));
 }
 
-function systemNotes(): string[] {
-  return conversation().filter((message) => message.role === 'system').map((message) => message.text);
+function threadRows(): Array<{ role: string; text: string }> {
+  return (useStore.getState().threadMessages.get('dm') ?? [])
+    .map((message) => ({ role: message.role, text: message.text }));
+}
+
+/** The crew-scope notice above the composer, or `null`. */
+function notice(): HTMLElement | null {
+  return screen.queryByTestId('bf1102-crew-scope-notice');
+}
+
+/** A 1:1 chat with no thread (a cold chat): the displayed transcript is the per-agent buffer
+ *  (`selectTranscriptMessages`). `withOpenMic` stores the conversation mic mode. */
+function seedCold(withOpenMic: boolean): void {
+  localStorage.setItem(TTS_KEY, '0');
+  if (withOpenMic) localStorage.setItem(MIC_KEY, 'conversation');
+  useStore.setState({
+    activeProfileAgent: AGENT_ID,
+    agents: new Map([[AGENT_ID, mkAgent(AGENT_ID, 'Host')], [OTHER_ID, mkAgent(OTHER_ID, 'Other')]]),
+  });
+}
+
+function sendTyped(text: string): void {
+  const input = screen.getByPlaceholderText('Message...');
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: 'Enter' });
 }
 
 /** Mounts the 1:1 chat with the open mic armed: in a live call (`meetingActive`) the chat send posts each turn;
- *  outside a call the conversation controller does. */
-async function openMic(meetingActive: boolean): Promise<void> {
+ *  outside a call the conversation controller does. `warm` mounts it on the thread `dm`; otherwise with no thread. */
+async function openMic(meetingActive: boolean, warm = true): Promise<void> {
   const thread = mkThread('dm', ['captain', AGENT_ID], meetingActive);
-  seed(thread);
+  if (warm) seed(thread);
+  else seedCold(true);
   await act(async () => {
-    render(<ProfileChatTab agentId={AGENT_ID} threadId={thread.id} />);
+    render(warm ? <ProfileChatTab agentId={AGENT_ID} threadId={thread.id} /> : <ProfileChatTab agentId={AGENT_ID} />);
     await Promise.resolve();
   });
   await waitFor(() => expect(getConversationState()).toBe('listening'));
   await act(async () => { await flush(); });
   expect(getConversationState()).toBe('listening');
   expect(hardware.transcripts.size).toBe(1);
-  expect(systemNotes()).toEqual([]);
+  expect(useStore.getState().threadIdByAgent.has(AGENT_ID)).toBe(warm);
+  expect(notice()).toBeNull();
 }
 
 beforeEach(() => {
@@ -249,6 +282,7 @@ beforeEach(() => {
   resetMicArbiter();
   _resetConversationControllerForTests();
   chatAnswer = { status: 200, body: { response: 'Answer.' } };
+  chatResponses.length = 0;
   localStorage.clear();
   resetStore();
   installNetwork();
@@ -272,7 +306,7 @@ afterEach(() => {
   window.history.replaceState({}, '', '/');
 });
 
-describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope refusal is a system note', () => {
+describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope refusal is shown above the composer', () => {
   // V-S1: a live 1:1 call; the Captain's spoken turn is posted by the chat send (ProfileChatTab.tsx:2291)
   it('V-S1 a call turn posts with the page token as a bearer', async () => {
     window.history.replaceState({}, '', `/?token=${TOKEN}`);
@@ -286,17 +320,50 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
     expect(posts[0].headers.get('Authorization')).toBe(`Bearer ${TOKEN}`);
   });
 
-  // V-S2: the same turn with no token in the page, refused by the route's crew-scope check
-  it('V-S2 a refused call turn is a system note, not an agent "(no response)", and is not spoken', async () => {
+  // V-S2: the same turn with no token in the page, refused by the route's crew-scope check, in the warm thread `dm`
+  it('V-S2 a refused call turn in a warm thread is shown above the composer and adds no agent or system row', async () => {
     chatAnswer = { status: 401, body: { detail: 'missing_or_malformed_authorization' } };
     await openMic(true);
 
     await captainSays('one');
 
-    expect(chatPosts()).toHaveLength(1);
-    await waitFor(() => expect(conversation().at(-1)).toEqual({ role: 'system', text: REQUIRED }));
-    expect(conversation().some((message) => message.role === 'agent')).toBe(false);
-    expect(mocks.speakResponse.mock.calls.some((call) => String(call[0]).includes('Nothing was sent'))).toBe(false);
+    const posts = chatPosts();
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body.thread_id).toBe('dm');
+    await waitFor(() => expect(notice()?.textContent).toBe(REQUIRED));
+    expect(threadRows().some((message) => message.role !== 'user')).toBe(false);
+    expect(conversation().some((message) => message.role !== 'user')).toBe(false);
+  });
+
+  // V-S3: a typed send in a 1:1 chat with no thread (a cold chat), refused by the route's crew-scope check
+  it('V-S3 a refused typed send in a cold chat is shown above the composer, for its agent, until the next send', async () => {
+    chatAnswer = { status: 401, body: { detail: 'missing_or_malformed_authorization' } };
+    seedCold(false);
+    const view = render(<ProfileChatTab agentId={AGENT_ID} />);
+    await act(async () => { await flush(); });
+    expect(useStore.getState().threadIdByAgent.has(AGENT_ID)).toBe(false);
+    expect(notice()).toBeNull();
+
+    sendTyped('typed');
+    await act(async () => { await flush(); });
+
+    const posts = chatPosts();
+    expect(posts.map((post) => post.body.message)).toEqual(['typed']);
+    expect('thread_id' in posts[0].body).toBe(false);
+    await waitFor(() => expect(notice()?.textContent).toBe(REQUIRED));
+    expect(conversation()).toEqual([{ role: 'user', text: 'typed' }]);
+
+    await act(async () => { view.rerender(<ProfileChatTab agentId={OTHER_ID} />); await flush(); });
+    expect(notice()).toBeNull();
+    await act(async () => { view.rerender(<ProfileChatTab agentId={AGENT_ID} />); await flush(); });
+    expect(notice()?.textContent).toBe(REQUIRED);
+
+    chatAnswer = { status: 200, body: { response: 'Answer.' } };
+    sendTyped('again');
+    await act(async () => { await flush(); });
+
+    expect(chatPosts()).toHaveLength(2);
+    expect(notice()).toBeNull();
   });
 
   // V-O1: the 1:1 open mic outside a call; the turn is posted by the conversation controller (conversationController.ts:660)
@@ -313,20 +380,27 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
     expect(posts[0].headers.get('Authorization')).toBe(`Bearer ${TOKEN}`);
   });
 
-  // V-O2: the open-mic turn refused because the vessel cannot read its token
-  it('V-O2 a refused open-mic turn is a system note and the mic listens again', async () => {
+  // V-O2: the open-mic turn refused because the vessel cannot read its token, in the warm thread `dm`
+  it('V-O2 a refused open-mic turn in a warm thread is shown above the composer, the mic listens again and the next turn clears it', async () => {
     chatAnswer = { status: 403, body: { detail: 'crew_scope_token_unavailable' } };
     await openMic(false);
 
     await captainSays('hello');
 
     expect(chatPosts()).toHaveLength(1);
-    await waitFor(() => expect(systemNotes()).toEqual([UNAVAILABLE]));
+    await waitFor(() => expect(notice()?.textContent).toBe(UNAVAILABLE));
     expect(getConversationState()).toBe('listening');
+    expect(conversation().some((message) => message.role === 'system')).toBe(false);
+
+    chatAnswer = { status: 200, body: { response: 'Open-mic answer.' } };
+    await captainSays('again');
+
+    expect(chatPosts()).toHaveLength(2);
+    expect(notice()).toBeNull();
   });
 
-  // V-O3 (guard): any other non-OK answer behaves as before
-  it('V-O3 an open-mic turn answered 404 adds no note and the mic listens again', async () => {
+  // V-O3 (guard): any other non-OK answer returns to listening, and its body is not read
+  it('V-O3 an open-mic turn answered 404 adds no notice, leaves its body unread and the mic listens again', async () => {
     chatAnswer = { status: 404, body: { detail: `Agent ${AGENT_ID} not found` } };
     await openMic(false);
 
@@ -334,8 +408,24 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
     await act(async () => { await flush(); });
 
     expect(chatPosts()).toHaveLength(1);
+    expect(chatResponses).toHaveLength(1);
     expect(getConversationState()).toBe('listening');
-    expect(systemNotes()).toEqual([]);
+    expect(notice()).toBeNull();
+    expect(chatResponses[0].json).not.toHaveBeenCalled();
+  });
+
+  // V-O4: the open mic in a 1:1 chat with no thread (a cold chat); the page's token is refused
+  it('V-O4 a refused open-mic turn in a cold chat is shown above the composer and the mic listens again', async () => {
+    window.history.replaceState({}, '', '/?token=stale');
+    chatAnswer = { status: 401, body: { detail: 'invalid_token' } };
+    await openMic(false, false);
+
+    await captainSays('hello');
+
+    expect(chatPosts()).toHaveLength(1);
+    await waitFor(() => expect(notice()?.textContent).toBe(REFUSED));
+    expect(getConversationState()).toBe('listening');
+    expect(conversation().some((message) => message.role === 'system')).toBe(false);
   });
 
   // V-N0 (guard): no token in the page
