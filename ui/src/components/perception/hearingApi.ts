@@ -101,12 +101,14 @@ export function isHearingAgentEntry(value: unknown): value is HearingAgentEntry 
     && isStringOrNull(value.listen_started_at);
 }
 
+/** BF-1097 (#1990 UH-F1): one source, `device` or `clip`, as a string; an input with both or with neither is not understood. */
 function isHearingInput(value: unknown): value is HearingInput {
   return isRecord(value)
     && isString(value.label)
     && isNumber(value.channel)
     && isOptionalString(value.device)
-    && isOptionalString(value.clip);
+    && isOptionalString(value.clip)
+    && (value.device === undefined) !== (value.clip === undefined);
 }
 
 export function isHearingState(value: unknown): value is HearingState {
@@ -162,7 +164,8 @@ export async function fetchHearingState(signal?: AbortSignal): Promise<HearingSt
 }
 
 /** POST /api/hearing/{agent_id}/mute or /unmute, no body. An error with status 200 is an answer that
- *  was not understood; with null, no answer at all. */
+ *  was not understood; with null, no answer at all. BF-1097 (#1990 UH-F2): an answer whose `agent_id` is not
+ *  the requested id is not understood either. */
 export async function postMute(agentId: string, muted: boolean): Promise<MuteResult> {
   try {
     const response = await crewScopeFetch(
@@ -170,7 +173,7 @@ export async function postMute(agentId: string, muted: boolean): Promise<MuteRes
       { method: 'POST' },
     );
     const body = await readJson(response);
-    if (response.ok) return isMuteAnswer(body) ? { kind: 'ok', answer: body } : { kind: 'error', status: response.status };
+    if (response.ok) return isMuteAnswer(body) && body.agent_id === agentId ? { kind: 'ok', answer: body } : { kind: 'error', status: response.status };
     return { kind: 'refused', status: response.status, code: errorCode(body), body };
   } catch {
     return { kind: 'error', status: null };
