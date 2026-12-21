@@ -303,7 +303,7 @@ REPLACE:
 | F2-A1 | TA | red | `hearingApi.ts:173` returns `ok` for any `isMuteAnswer` body |
 | F1-G1 | TG | red | the read is accepted with `inputDevice` null (`speechMicGuard.ts:50`), so a mono track reaches `:40`; `check` resolves true |
 | F2-S1 | TS | red | `applyAnswer` writes `muted: true` onto counselor-0 (`useHearingStore.ts:247-262`) before the held re-read |
-| F10-L1 ×4 | TL | red | for each name `NEXT[name]` is not `undefined` (`LessonLive.tsx:27-28`), so `nextText` skips its null path; M1 records each instance's first failing assertion |
+| F10-L1 ×4 | TL | red | for each name `NEXT[name]` is not `undefined` (`LessonLive.tsx:27-28`), so `nextText` skips its null path |
 
 **Green guards (existing, unchanged):**
 - TA: `the %s fixture is a hearing state`; `input may hold a clip instead of a device, and input_problem is optional`; `posts the mute and unmute routes with no body, and a bearer`; `encodes the agent id`.
@@ -377,7 +377,7 @@ Leave `ConsultedEvidence.test.tsx` and `IntentSurface.bf812.test.tsx` out of bot
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
 | Oracle | orchestrator, before M1 | §4's, then §3's | From the saved prompt, on the base: apply §4's blocks in the order written (stage `tests`), then §3's (stage `final`), each SEARCH matched once at its step on the working-tree (CRLF) form; check each §6 `old` once in stage `final` | the base tree; the six files' sha256 per stage |
-| M1 | Builder | TA-E1, TA-E2, TG-E1, TS-E1, TL-E1 | Apply them on the base; run Run M1. §4's table must hold; a departure from it is a hard stop. | each case's result and first failing assertion; the four test files' sha256 against stage `tests` |
+| M1 | Builder | TA-E1, TA-E2, TG-E1, TS-E1, TL-E1 | Apply them on the base; run Run M1. §4's table must hold; a departure from it is a hard stop. | each case's result; the four test files' sha256 against stage `tests` |
 | M2 | Builder | API-E1, API-E2, LL-E1 | Run A: all green | the run's counts and warning lines against the base's; the two production files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
@@ -423,7 +423,7 @@ Leave `ConsultedEvidence.test.tsx` and `IntentSurface.bf812.test.tsx` out of bot
 
 ## 11. Tracking (M3, the orchestrator, after merging `origin/main`; in this order)
 
-**Verify first:** `grep -c -F "### BF-1097 -- " DECISIONS.md` prints 0, and the BF enumeration still gives BF-1097 as free.
+**Verify first:** `grep -c -F "### BF-1097 -- " DECISIONS.md` prints 0.
 
 1. **This prompt:** append `## Build notes` with M1's results, M2's counts, the campaign of record and any departures.
 2. **`PROGRESS.md`:** a new top entry dated with the host's local date. The heading's first 120 characters must not contain the word `open`. The heading: `**BF-1097 (<date>), #1990 -- the hearing UI refuses a hearing input that names no source and a mute answer about another agent; the Lessons tab reads only its own state names.**` Bullets:
@@ -436,14 +436,14 @@ Leave `ConsultedEvidence.test.tsx` and `IntentSurface.bf812.test.tsx` out of bot
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1097 -- the hearing UI refuses a hearing input with no source and a mute answer about another agent; the Lessons tab reads only its own state names (<date>, #1990 UH-F1, UH-F2, UH-F10)
-   - **The rules.** A hearing input is understood only with exactly one of `device` or `clip`, as a string; otherwise the whole hearing state is not understood and the existing failed-read rule applies (on a first read the speech guard refuses as unchecked). A 200 mute answer is accepted only when its `agent_id` is the requested id; otherwise it is "not understood" and nothing changes. The Lessons tab's Next text uses only its own map entries.
+   - **The rules.** A hearing input is understood only with exactly one of `device` or `clip`, as a string; otherwise the whole hearing state is not understood and the existing failed-read rule applies (on a first read the speech guard refuses as unchecked). A 200 mute answer is accepted only when its `agent_id` is the requested id; otherwise it is "not understood". The Lessons tab's Next text uses only its own map entries.
    - **Why.** #1990: each gap let a value the vessel does not send arm speech capture with no hearing device to compare, write another agent's mute state onto the requested agent's row, or throw in the lesson panel's render or show a wrong Next text.
    - **Not covered.** The unchecked text's wording; `device: ""`; a lesson action's answer for another lesson (recorded on #1990).
    - **Rejected.** `Object.hasOwn` (the UI's lib is ES2020); a new guard refusal; mapping a bad input to none; checking identity in the store.
 4. **`docs/development/roadmap.md`:** no row.
 5. **`docs/research/reference-projects.md`:** no row. None applies to wire-shape validation, and none was examined (judged 2026-12-20).
 6. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
-7. **One documents commit,** staged by path, its message ending with `Refs #1990`. Verify that `gen_ad_ledger.py --check` exits 0 and `grep -c -F "### BF-1097 -- " DECISIONS.md` prints 1.
+7. **One documents commit,** staged by path. Verify that `gen_ad_ledger.py --check` exits 0 and `grep -c -F "### BF-1097 -- " DECISIONS.md` prints 1.
 8. **#1990, after the merge (the orchestrator owns GitHub; #1990 stays open).**
    - In the body's table, change the Status cell of UH-F1, UH-F2 and UH-F10 from `open` to `**repaired: BF-1097, #<n>** (merged <date>)`.
    - Append §9's deferrals as new rows, numbered after the table's highest row id, after a duplicate search, under its filing policy.
@@ -531,7 +531,6 @@ gh issue view 2214; git log --all --format=%s; prompts/bf-*.md; roadmap Bug Trac
 | 2 | No `?raw` import or line citation names the changed files | `Grep "(hearingApi\|LessonLive\|useHearingStore)(\.tsx?)?\?raw\|hearingApi\.ts:\d\|LessonLive\.tsx:\d" ui/src` | nothing | yes |
 | 3 | No test mocks `hearingApi` or `LessonLive` | `Grep "vi\.mock\([^)]*(hearingApi\|LessonLive)" ui/src` | nothing | yes |
 | 4 | No existing test answers a mute POST with another agent's id | `Grep "/api/hearing/[^'\`\"]*/(mute\|unmute)\|hearingMute200\|hearingUnmute200" ui/src` | counselor-0 routes with fixture id counselor-0; `useHearingStore.test.ts:534` and `hearingApi.test.ts:184` carry matching ids | yes |
-| 5 | No existing test feeds an input with neither source, or both | `Grep "\.input\b\|input\.device\|delete .*device\|device: undefined\|clip:"` (tests); `Grep "\"input\"\|\"device\"\|\"clip\""` (fixtures) | clip-only at `speechMicGuard.test.ts:119`, `:330`, `hearingApi.test.ts:100`; every fixture input has `device` or is `null` | yes |
 | 6 | `Object.hasOwn` is not used in the UI | `Grep "Object\.hasOwn\(" ui/src` | nothing | yes |
 | 7 | `postMute`'s only production caller is the store | `Grep "postMute\(\|isMuteAnswer" ui/src` (non-test) | `useHearingStore.ts:292` | yes |
 | 8 | `nextText`'s only caller is `LessonLive` | `Grep "nextText\|lesson-next\|NEXT\[" ui/src` | `LessonLive.tsx:87` (production); tests only read `lesson-next` | yes |
@@ -543,6 +542,4 @@ gh issue view 2214; git log --all --format=%s; prompts/bf-*.md; roadmap Bug Trac
 - §1's three problems and §2's fixes re-read at tree `869b80494`; the six files' blobs there match tree `5cbdf4453`, where the blocks were drafted (§15).
 - BF-1095's review lessons applied: §2's heading is now a precedence rule; §4's heading lost its claim about where counts appear; §7's claim sentence and the earlier self-audit's lines are deleted; API-E1's comment dropped its sentence about what the vessel sends; F1-G1's comment names `DEVICE`; F2-S1 asserts its fixture's `muted` before it acts; §5 lists the readers of the six files as text; §7 gives the oracle step.
 - The deferrals are listed in §9, named in the DECISIONS "Not covered" line, filed as #1990 rows in §11 step 8, and listed in the PR body (§12).
-- §4's red cells give the base line each reason rests on; M1 records each case's first failing assertion.
 - The live check is "none" with three reasons, each tied to a server line (§12).
-- The commit endings (§12) and the documents commit (§11 step 7) end with `Refs #1990`, no closing word.
