@@ -41,13 +41,17 @@ def _safe_llm_response_text(response: Any) -> str:
     return str(response).strip()
 
 
-async def _probe_intent_result(agent: Any, message: str) -> Any:
+async def _probe_intent_result(agent: Any, message: str, *, bounded_turn: bool = False) -> Any:
     """Send a probe message to an agent via handle_intent() with episode suppression; return its reply as is.
 
     BF-989 round 1 (#1838): split out of ``_send_probe`` so guided reminiscence reads the whole ``IntentResult``
     (success, error, the stop metadata) on the same path and marker. Exceptions propagate.
     AD-1374 S1 (#1929): in a qualification session the harness's notice travels with the probe in ``NOTICE_PARAM``;
     outside one the params are the base's.
+    AD-1428 S4 (#2076): ``bounded_turn`` True also sets ``probos.stand_down.BOUNDED_TURN_PARAM``, so a
+    ``CognitiveAgent`` answers the probe inline on its single-pass path, with that path's prompt, and never promotes it
+    into a background work item (AD-1165) that outlives the caller; False, the default every other caller keeps,
+    leaves the params as before.
     """
     from probos.cognitive.qualification_notice import NOTICE_PARAM, probe_notice
     from probos.types import IntentMessage
@@ -56,6 +60,10 @@ async def _probe_intent_result(agent: Any, message: str) -> Any:
     notice = probe_notice()
     if notice is not None:
         params[NOTICE_PARAM] = notice
+    if bounded_turn:
+        from probos.stand_down import BOUNDED_TURN_PARAM
+
+        params[BOUNDED_TURN_PARAM] = True
     intent = IntentMessage(
         intent="direct_message",
         params=params,

@@ -599,6 +599,11 @@ class GroupChatConfig(BaseModel):
     # off; the Captain arms it to start the baseline. Rows older than the retention are deleted at each write.
     deliberation_metrics_enabled: bool = False
     deliberation_metrics_retention_days: int = Field(default=90, ge=1)
+    # AD-1428 S3 (#2076): independent convergence. shadow assesses each converged reading of the AD-915 gate by rule
+    # and stores it in deliberation_shadow.db (it needs deliberation_metrics_enabled); enforce also keeps a chat whose
+    # convergence is not independent going, up to the existing round caps. cognitive/independent_convergence.py
+    # states the rule. Default off; enforce changes when a chat ends, which the crew sees, and the Captain arms it.
+    independent_convergence: Literal["off", "shadow", "enforce"] = "off"
 
     @model_validator(mode="after")
     def _validate_conversation_trust(self) -> "GroupChatConfig":

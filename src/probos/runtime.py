@@ -3281,6 +3281,12 @@ class ProbOSRuntime:
                 )
                 for probe in ALL_COMMUNICATION_PROBES:
                     self._qualification_harness.register_test(probe)
+
+            # AD-1428 S4 (#2076): the hidden-profile trial probe, registered only when armed (default off).
+            if self.config.qualification.hidden_profile_probe_enabled:
+                from probos.cognitive.hidden_profile_probe import HiddenProfileProbe
+
+                self._qualification_harness.register_test(HiddenProfileProbe())
         except Exception as e:
             logger.warning("QualificationStore failed to start: %s — continuing without", e)
             self._qualification_store = None
@@ -3592,6 +3598,18 @@ class ProbOSRuntime:
         self.hook_bus = comm.hook_bus  # AD-1004 substrate / AD-1012 wiring
         self.acm = comm.acm
         self.ontology = comm.ontology
+        # AD-1428 S3 (#2076): independent convergence, built here because it reads the ontology. Off (the default)
+        # builds nothing; shadow and enforce also need the deliberation shadow store built above (None otherwise, with
+        # a WARNING). group_chat_fanout reads this value at each fan-out.
+        from probos.cognitive.independent_convergence import build_independent_convergence
+        self.independent_convergence = (
+            build_independent_convergence(
+                self.config, store=self.deliberation_shadow, episodic_memory=self.episodic_memory,
+                registry=self.registry, ontology=self.ontology, identity_registry=self.identity_registry,
+            )
+            if self.config.group_chat.independent_convergence != "off"
+            else None
+        )
 
         # BF-679: Stitch the Tier 2 reader-identity resolver onto Oracle now
         # that the ontology exists. Ship's Records classification is
