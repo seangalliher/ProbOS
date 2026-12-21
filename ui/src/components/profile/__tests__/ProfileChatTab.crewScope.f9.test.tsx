@@ -85,6 +85,7 @@ import { _resetForTests as resetMicArbiter } from '../../../audio/speechRecognit
 
 const AGENT_ID = 'f9-host';
 const OTHER_ID = 'f9-other';
+const OTHER_CHAT_URL = `/api/agent/${OTHER_ID}/chat`;
 const CHAT_URL = `/api/agent/${AGENT_ID}/chat`;
 const TTS_KEY = `hxi_chat_tts_${AGENT_ID}`;
 const MIC_KEY = `hxi_chat_mic_mode_${AGENT_ID}`;
@@ -439,5 +440,106 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
     expect(posts).toHaveLength(1);
     expect(posts[0].headers.has('Authorization')).toBe(false);
     expect(posts[0].headers.get('Content-Type')).toBe('application/json');
+  });
+
+  // V-F1: the Captain's typed message to f9-host is unanswered when he switches to f9-other and speaks; the route
+  // refuses both (the same page, so the same answer), f9-other's first. The older refusal must not take the one slot.
+  it('V-F1 an older typed refusal of one agent does not erase the newer open-mic refusal of the agent shown', async () => {
+    localStorage.setItem(`hxi_chat_mic_mode_${OTHER_ID}`, 'conversation');
+    localStorage.setItem(`hxi_chat_tts_${OTHER_ID}`, '0');
+    seedCold(false);
+    const route = vi.mocked(global.fetch).getMockImplementation();
+    const held: Array<() => void> = [];
+    vi.mocked(global.fetch).mockImplementation((input, init) => {
+      if (String(input) === CHAT_URL && init?.method === 'POST') {
+        const late = answer(401, { detail: 'missing_or_malformed_authorization' });
+        chatResponses.push(late);
+        return new Promise<Response>((resolve) => { held.push(() => resolve(late)); });
+      }
+      if (String(input) === OTHER_CHAT_URL && init?.method === 'POST') {
+        const refused = answer(401, { detail: 'missing_or_malformed_authorization' });
+        chatResponses.push(refused);
+        return Promise.resolve(refused);
+      }
+      return route!(input, init);
+    });
+    try {
+      const view = render(<ProfileChatTab agentId={AGENT_ID} />);
+      await act(async () => { await flush(); });
+      expect(useStore.getState().threadIdByAgent.has(AGENT_ID)).toBe(false);
+      expect(notice()).toBeNull();
+
+      sendTyped('to host');
+      await act(async () => { await flush(); });
+      expect(chatPosts().map((post) => post.body.message)).toEqual(['to host']);
+      expect(held).toHaveLength(1);
+
+      await act(async () => { view.rerender(<ProfileChatTab agentId={OTHER_ID} />); await flush(); });
+      await waitFor(() => expect(getConversationState()).toBe('listening'));
+      await act(async () => { await flush(); });
+      expect(getConversationState()).toBe('listening');
+      expect(hardware.transcripts.size).toBe(1);
+      expect(notice()).toBeNull();
+
+      await captainSays('to other');
+      expect(chatResponses).toHaveLength(2);
+      await waitFor(() => expect(notice()?.textContent).toBe(REQUIRED));
+
+      await act(async () => { for (const release of held.splice(0)) release(); await flush(); });
+      await act(async () => { await flush(); });
+      expect(chatResponses[0].json).toHaveBeenCalled();
+      expect(screen.getByPlaceholderText('Message...')).toHaveProperty('disabled', false);
+      expect(notice()?.textContent).toBe(REQUIRED);
+
+      await act(async () => { view.rerender(<ProfileChatTab agentId={AGENT_ID} />); await flush(); });
+      expect(notice()).toBeNull();
+      expect(conversation()).toEqual([{ role: 'user', text: 'to host' }]);
+    } finally {
+      for (const release of held.splice(0)) release();
+    }
+  });
+
+  // V-F2: the page's token cannot be read on the vessel yet (BF-908's lock); the Captain's spoken turn to f9-host is
+  // unanswered when he types to the same agent; the typed send is answered (the lock has cleared), then the spoken
+  // turn's older 403 arrives. It must not bring a notice back over the newer, answered turn.
+  it('V-F2 an older open-mic refusal that arrives after a newer typed send of the same agent is not shown', async () => {
+    window.history.replaceState({}, '', `/?token=${TOKEN}`);
+    await openMic(false, false);
+    const route = vi.mocked(global.fetch).getMockImplementation();
+    const held: Array<() => void> = [];
+    let chatCalls = 0;
+    vi.mocked(global.fetch).mockImplementation((input, init) => {
+      if (String(input) === CHAT_URL && init?.method === 'POST') {
+        chatCalls += 1;
+        if (chatCalls === 1) {
+          const late = answer(403, { detail: 'crew_scope_token_unavailable' });
+          chatResponses.push(late);
+          return new Promise<Response>((resolve) => { held.push(() => resolve(late)); });
+        }
+      }
+      return route!(input, init);
+    });
+    try {
+      await captainSays('spoken');
+      const spoken = chatPosts();
+      expect(spoken.map((post) => post.body.message)).toEqual(['spoken']);
+      expect(spoken[0].headers.get('Authorization')).toBe(`Bearer ${TOKEN}`);
+      expect(held).toHaveLength(1);
+      expect(getConversationState()).toBe('submitted');
+
+      sendTyped('typed');
+      await act(async () => { await flush(); });
+      expect(chatPosts().map((post) => post.body.message)).toEqual(['spoken', 'typed']);
+      expect(screen.getByPlaceholderText('Message...')).toHaveProperty('disabled', false);
+      expect(notice()).toBeNull();
+
+      await act(async () => { for (const release of held.splice(0)) release(); await flush(); });
+      await act(async () => { await flush(); });
+      expect(chatResponses[0].json).toHaveBeenCalled();
+      expect(getConversationState()).toBe('listening');
+      expect(notice()).toBeNull();
+    } finally {
+      for (const release of held.splice(0)) release();
+    }
   });
 });
