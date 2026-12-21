@@ -107,7 +107,7 @@ function answer(status: number, body: JsonValue): Response {
     status,
     json: vi.fn(() => Promise.resolve(JSON.parse(serialised))),
     text: () => Promise.resolve(serialised),
-  } as Response;
+  } as unknown as Response;
 }
 
 function mkAgent(id: string, callsign: string): Agent {
