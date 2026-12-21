@@ -983,7 +983,7 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 
 - The arbiter's grant, queue, preempt and promotion rules (the existing T1 cases).
 - The wake-word loop, its park and its indicator; `speechInput.ts`; the conversation controller and its lease.
-- The main chat's capture whenever no holder above the wake word holds the arbiter (U1, U2, S1, S2, Y4).
+- The main chat's capture while no holder above the wake word is granted (U1, U2, S1, S2, Y4): it is armed whenever the main chat's last render saw no such holder, and a transcript delivered while none holds the microphone is shown and submitted as before if none is granted (a grant in §2.2's sense) before its 50 ms submit. A holder-free state reached through such a grant differs in three ways, each stated in §2.2: a submit pending across the grant stays unsent in the input (Y9), an utterance cancelled by the yield is not delivered later (Y2), and the capture is armed again, and the notice clears, only at the main chat's first render after the release (Y1, S2).
 - `transformersStt.ts`, `ProfileChatTab.tsx`, `voice.ts`.
 
 ## 9. Follow-ups
@@ -1177,3 +1177,4 @@ d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py
 - Round 3: the timer's holder read is replaced by the count, not kept beside it. A holder present when the 50 ms end and absent at the delivery was granted in between, with a notification that the main chat's observer counted (it subscribes from the mount, in IS-E3's effect, which runs before IS-E4's effect arms the capture). Each check covers its own window and has its rows (I10; I11, I12, I13).
 - Round 3: every new count is derived from its table: §4, 19 new, 18 red on the base, 2 red on c2; §6, 22 rows (9 arb, 13 is). The SEARCH texts of ARB-E3, ARB-E4, IS-E3 and IS-E7 are unchanged; only their REPLACE texts changed.
 - Round 3: the new deferral (§9) goes to #2034 with the other three (§11 step 8); the speech line is described as admission, with step 1 as the proof (§12).
+- Round 3, R4: §8's capture bullet now says the capture is as before only while no holder above the wake word is granted, and names the three ways a holder-free state reached through a grant differs, each already stated in §2.2 (Y9; Y2; Y1, S2). §2.2, §9, §10, §13 and §15 needed no change with it: §2.2's render and delivery bullets state all three, §9 and §10 refer to §2.2, §13 makes no behavioural promise, and §15 records base, c1 and c2 state.
