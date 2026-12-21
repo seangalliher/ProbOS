@@ -13,6 +13,11 @@ import {
   onTransformersTranscript as onTranscript,
   onTransformersTranscribing as onTranscribing,
 } from '../audio/transformersStt';
+import {
+  currentHolder as currentMicHolder,
+  onHolderChange as onMicHolderChange,
+  PRIORITY_WAKE_WORD,
+} from '../audio/speechRecognitionArbiter';
 import { useSettingsStore } from '../store/useSettingsStore';
 import {
   startWakeWordLoop,
@@ -34,6 +39,20 @@ import { AgentAvatarBadge } from './AgentAvatarBadge';
 import { denialNotice, policyDenialOf } from '../chat/policyDenial';
 import { approveQueuedBuild } from '../store/buildQueueApprove';
 import { BuildReviewLists } from './chat/BuildReviewLists';
+
+/** BF-1095 (#2034 F249): the holder the main chat's hands-free capture yields to, or null. The rule is the wake-word
+ *  loop's (BF-318, `wakeWord.ts` `_startContinuousRecognition`): a holder above PRIORITY_WAKE_WORD has the microphone. */
+function micHolderAboveWakeWord(): string | null {
+  const holder = currentMicHolder();
+  return holder !== null && holder.priority > PRIORITY_WAKE_WORD ? holder.holder : null;
+}
+
+/** BF-1095: the holder as the pause notice names it. */
+function micHolderLabel(holder: string): string {
+  if (holder === 'conversation') return 'a conversation';
+  if (holder === 'press_to_talk') return 'press-to-talk';
+  return holder; // BF-1095: named as the arbiter knows it
+}
 
 /* ── spring easing ── */
 const spring = 'cubic-bezier(0.34, 1.56, 0.64, 1)';
@@ -115,6 +134,21 @@ export function IntentSurface() {
     Boolean(s.snapshot?.config?.cognitive?.offline_stt_enabled),
   );
   const [sttTranscribing, setSttTranscribing] = useState(false);
+  // BF-1095 (#2034 F249): the holder above the hands-free capture (null when none), read at the first render and at
+  // every change of the arbiter's holder.
+  const [micHeldBy, setMicHeldBy] = useState<string | null>(() => micHolderAboveWakeWord());
+  // BF-1095: the arbiter's notifications that saw a holder above the wake word, counted as they run; a pending
+  // hands-free submit is dropped when the count moves, even if that holder released before React rendered it.
+  const micGrantsSeenRef = useRef(0);
+  useEffect(() => {
+    setMicHeldBy(micHolderAboveWakeWord()); // BF-1095: a change between the first render and this subscription
+    return onMicHolderChange(() => {
+      const heldBy = micHolderAboveWakeWord();
+      if (heldBy !== null) micGrantsSeenRef.current += 1; // BF-1095: counted inside the arbiter's notification, before React renders
+      setMicHeldBy(heldBy);
+    });
+  }, []);
+  const sttYielded = micHeldBy !== null;
   const transporterProgress = useStore((s) => s.transporterProgress);
   const buildQueue = useStore((s) => s.buildQueue);
   const bridgeOpen = useStore((s) => s.bridgeOpen);
@@ -301,7 +335,9 @@ export function IntentSurface() {
      hands-free always-on operation only. Audio bytes never leave the
      browser (privacy invariant). */
   useEffect(() => {
-    if (!sttEnabled || !wakeWordEnabled) return;
+    // BF-1095 (#2034 F249): not armed while sttYielded, i.e. while the rendered state shows a holder above the wake
+    // word. The rule and its delivery checks: BF-1095 in DECISIONS.md.
+    if (!sttEnabled || !wakeWordEnabled || sttYielded) return;
     // BF-1090 (#1959): a capture scope of the main chat's own. The legacy domain is a profile's open mic; sharing
     // it let turning wake-word mode off cancel that open mic, and the open mic's release cancel this capture,
     // with no status either way.
@@ -310,9 +346,12 @@ export function IntentSurface() {
     const unsubTranscript = onTranscript((text: string) => {
       const trimmed = (text || '').trim();
       if (!trimmed) return;
+      if (micHolderAboveWakeWord() !== null) return; // BF-1095: delivered after the grant, before this effect's cleanup
       setActive(true);
       setInput(trimmed);
+      const grantsAtDelivery = micGrantsSeenRef.current; // BF-1095: a holder granted after this drops the submit
       setTimeout(() => {
+        if (micGrantsSeenRef.current !== grantsAtDelivery) return; // BF-1095: a holder was granted within the 50 ms; unsent
         const form = inputRef.current?.closest('form');
         if (form) form.requestSubmit();
       }, 50);
@@ -323,7 +362,7 @@ export function IntentSurface() {
       try { unsubTranscribing(); } catch { /* Tier-2 */ }
       try { unarm(); } catch { /* Tier-2 */ }
     };
-  }, [sttEnabled, wakeWordEnabled]);
+  }, [sttEnabled, wakeWordEnabled, sttYielded]);
 
   /* ── DAG progress text ── */
   const dagProgress = activeDag && activeDag.length > 0
@@ -1001,6 +1040,30 @@ export function IntentSurface() {
           }}
         >
           transcribing…
+        </div>
+      )}
+      {/* BF-1095 (#2034 F249): the hands-free capture is paused while a holder above the wake word has the microphone. */}
+      {sttEnabled && wakeWordEnabled && micHeldBy !== null && (
+        <div
+          data-testid="stt-main-chat-yielded"
+          role="status"
+          style={{
+            position: 'fixed',
+            top: 12,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 200,
+            padding: '4px 12px',
+            borderRadius: 12,
+            background: 'rgba(20, 22, 30, 0.85)',
+            border: '1px solid #666680',
+            color: '#aaaabb',
+            fontSize: 12,
+            letterSpacing: '0.05em',
+            pointerEvents: 'none',
+          }}
+        >
+          {`Hands-free listening paused: ${micHolderLabel(micHeldBy)} has the microphone.`}
         </div>
       )}
       {/* ── Bridge launcher (AD-325; AD-1202 1a: shared Button, aria-expanded,
