@@ -244,8 +244,7 @@ import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
   // BF-1102 (#2034 F9): a refusal by the chat route's crew-scope check, kept with the agent of the refused turn and
   // shown above the composer, as the Ward Room's refusal strip is, so it shows with or without an active thread.
   const [crewScopeNotice, setCrewScopeNotice] = useState<{ agentId: string; text: string } | null>(null);
-  // BF-1102: the number of the latest attempt from this view (a send, or a transcript of the 1:1 arm). A refusal is
-  // written only while its attempt is still the latest.
+  // BF-1102: the number of the latest attempt from this view (a send, or a transcript of the 1:1 arm).
   const crewScopeAttemptRef = useRef(0);
 >>>>>>> REPLACE
 ```
@@ -1214,7 +1213,7 @@ No `tsc` while a gate runs.
 - **Readings for the Builder:**
   - Apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it.
   - No `git stash`; stage by path.
-  - If V-S1, V-S2, V-O1, V-O2, V-O3, V-O4, V-N0 or V-F2 fails at its `openMic` premise (not `listening`, no transcript listener, or the thread state), V-S3 at its no-thread premise, or V-F1 or V-F2 at a premise asserted before or right after the held answer is released, stop and report. That is a harness finding for the Architect, not a red case.
+  - If V-S1, V-S2, V-O1, V-O2, V-O3, V-O4, V-N0 or V-F2 fails at its `openMic` premise (not `listening`, no transcript listener, or the thread state), V-S3 at its no-thread premise, stop and report. That is a harness finding for the Architect, not a red case.
 - **Re-runs:** if a mutated file's sha256 changes after the campaign, rerun that file's rows. If a review round changes a block, emit the oracle again before the Builder applies it.
 
 ## 8. What does not change
@@ -1237,7 +1236,7 @@ No `tsc` while a gate runs.
 
 **Stated limits (not deferred):**
 - The eight mirror tests (§5) keep copies of the old request.
-- Two open-mic turns of one arm can overlap: the controller posts every non-empty transcript the 1:1 arm hears, even while its last post is unanswered (`conversationController.ts:603-660`; the only state check is `inactive`, `:607`). `onRefused` carries no turn identity, so within one arm the fence follows the latest transcript, and an older turn's refusal that arrives after a newer turn of that arm started is shown. Both turns carry the page's one token, so they get the same answer unless the vessel's token state changes between them (BF-908's lock clears); then the older turn's true refusal shows until the next turn. Closing it needs a turn identity on `ArmOptions.onRefused`.
+- Two open-mic turns of one arm can overlap: the controller posts every non-empty transcript the 1:1 arm hears, even while its last post is unanswered (`conversationController.ts:603-660`; the only state check is `inactive`, `:607`). `onRefused` carries no turn identity, so within one arm the fence follows the latest transcript, and an older turn's refusal that arrives after a newer turn of that arm started is shown. Closing it needs a turn identity on `ArmOptions.onRefused`.
 - The desktop shell opens the HXI without `?token=` (Absence row 6). The consequence of that falls on the main lane's route change and is named in §11 step 6's text.
 
 ## 10. Review brief (paste to the Diff Reviewer)
@@ -1269,7 +1268,7 @@ No `tsc` while a gate runs.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1102 -- the HXI's direct-message posts send the page's crew-scope token, and a crew-scope refusal is shown (`<date>`, #2034 F9)
-   - **The rule.** Every UI post to `POST /api/agent/{agent_id}/chat` goes through `jsonPost` (crewScopeFetch), so it carries `Authorization: Bearer <t>` when the page address has `?token=<t>` and no Authorization header otherwise. A refusal by `require_crew_scope` (401 `missing_or_malformed_authorization` or `invalid_token`, 403 `crew_scope_token_unavailable`), matched on status and code together, is shown in the Captain's words: a strip above the composer in the chat and for the open-mic voice turn (component state, so it shows with or without an active thread; one slot, written only for the latest send or open-mic turn), the Ward Room's refusal strip. A refused call greeting stays quiet.
+   - **The rule.** Every UI post to `POST /api/agent/{agent_id}/chat` goes through `jsonPost` (crewScopeFetch), so it carries `Authorization: Bearer <t>` when the page address has `?token=<t>` and no Authorization header otherwise. A refusal by `require_crew_scope` (401 `missing_or_malformed_authorization` or `invalid_token`, 403 `crew_scope_token_unavailable`), matched on status and code together, is shown in the Captain's words: a strip above the composer in the chat and for the open-mic voice turn (component state, so it shows with or without an active thread), the Ward Room's refusal strip. A refused call greeting stays quiet.
    - **Why.** #2034 F9 (moved from #2200): the route labels a message "captain" for any caller that reaches it; the UI must send the token before the main lane gates the route, or the HXI's own DMs fail, silently or as a false "(no response)".
    - **Not covered.** The route change (main lane); `GET /chat/history`; `SelfImageTab`'s telemetry read; the two Captain-labelled write routes without crew scope (recorded on #2034).
    - **Rejected.** A shared postAgentChat helper; a page-level "no token" banner; reading the body for every non-OK answer in the controller; matching on the status alone; the notice as a row in the per-agent buffer (hidden in a warm thread, and sent as the agent's history) or in the thread's messages (dropped by the next transcript load); notices kept per agent (an older answer of the same agent still lands).
@@ -1293,7 +1292,7 @@ No `tsc` while a gate runs.
 - Decided by the Architect:
   - all four sites post through `jsonPost`;
   - a crew-scope refusal is shown above the composer in the chat and for the open-mic voice turn, with or without an active thread, and is named in the Ward Room's strip;
-  - the notice is one slot for the latest send or open-mic turn: a late answer to an older turn, of another agent or of the other path (typed or spoken), does not replace or bring back a newer turn's notice;
+  - the notice is one slot: a late answer to an older turn, of another agent or of the other path (typed or spoken), does not replace or bring back a newer turn's notice;
   - the call greeting stays quiet on a refusal.
 - The order of work: this is the UI half of #2034 F9. The main lane adds `Depends(require_crew_scope)` to the route after this merges.
 - Review rounds and `Size findings: <n>`; the gate label, its kind and its worker count.
@@ -1323,7 +1322,7 @@ Steps:
 | Step 2: an `Authorization` header | defect |
 | Either step: no answer | check the vessel first; the route does not check the token until the main lane's change |
 
-**Without the Captain:** the orchestrator can run Playwright against a worktree on the vite dev server (`npx vite --host 127.0.0.1 --port <a free port>`), whose store is `window.__store` in a dev build only (`useStore.ts:4346-4349`). The run seeds the store through it (the agents, Ezri among them; for the Ward Room, its DM detail and the DM channel) and calls `openAgentProfile`, as the recorded runs did, after dismissing the "Welcome to ProbOS" overlay. Its proxy forwards `/api` requests and `/ws` sockets to `127.0.0.1:18900` (`ui/vite.config.ts:8-14`), so the run answers every request and every socket the page opens inside the browser:
+**Without the Captain:** the orchestrator can run Playwright against a worktree on the vite dev server (`npx vite --host 127.0.0.1 --port <a free port>`), whose store is `window.__store` in a dev build only (`useStore.ts:4346-4349`). The run seeds the store through it (the agents, Ezri among them; for the Ward Room, its DM detail and the DM channel) and calls `openAgentProfile`, as the recorded runs did, after dismissing the "Welcome to ProbOS" overlay. Its proxy forwards `/api` requests and `/ws` sockets to `127.0.0.1:18900` (`ui/vite.config.ts:8-14`):
 - `page.route('**/api/**')` answers each request. One the list below does not name is logged by method and URL; a `GET` gets 404 unless a step's view needs a fixture (never `{}` where the page reads a list: `GET /api/wardroom/dms` is read as one, `useStore.ts:2710-2716`, and `{}` there crashed the page at load, `WardRoomPanel.tsx:194`), and any other method fails the run. `page.routeWebSocket('**/ws/events**', () => {})` and `page.routeWebSocket('**/avatar-telemetry**', () => {})` answer the page's sockets without connecting to the server: the event socket (`useWebSocket.ts:10`, `:29`) and the fleet avatar stream, opened at start and in the call (`useFleetAvatarTelemetry.ts:42`, `:105`; `CognitiveCanvas.tsx:89`, `MeetingView.tsx:306`).
 - `POST **/api/agent/*/chat`: 200 `{response: 'stub reply'}` when `authorization` is `Bearer tok-f9`, otherwise 401 `{detail: 'missing_or_malformed_authorization'}`.
 - `POST **/api/agent/*/thread` (the call start, `threadApi.ts:637-654`): a default 1:1 thread for Ezri (participants the Captain and Ezri, `metadata.is_default: true`); `GET **/api/threads/*/messages*`: `{messages: []}`; `GET **/api/threads/*` (the thread read, where a 404 reads as a missing thread, `threadApi.ts:614-624`): that same default thread; `POST **/api/wardroom/threads/*/posts`: 200 `{}`; `POST **/api/audio/tts-playback` (sent when the page speaks a reply, `ttsPlaybackSignal.ts:3-7`): 200 `{}`; `PATCH **/api/threads/*` (the call's state change; `threadApi.ts:563-579` keeps an answer only when it has a string `id`, `:575`): 200 with that same default thread (its `id` and participants) and `metadata` `{is_default: true, meeting_active: <the request body's meeting_active>}`, as `ProfileChatTab.callGreeting.bf1023.test.tsx:150-157` answers.

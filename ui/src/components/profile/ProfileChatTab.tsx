@@ -471,8 +471,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // BF-1102 (#2034 F9): a refusal by the chat route's crew-scope check, kept with the agent of the refused turn and
   // shown above the composer, as the Ward Room's refusal strip is, so it shows with or without an active thread.
   const [crewScopeNotice, setCrewScopeNotice] = useState<{ agentId: string; text: string } | null>(null);
-  // BF-1102: the number of the latest attempt from this view (a send, or a transcript of the 1:1 arm). A refusal is
-  // written only while its attempt is still the latest.
+  // BF-1102: the number of the latest attempt from this view (a send, or a transcript of the 1:1 arm).
   const crewScopeAttemptRef = useRef(0);
   // BF-294b — real-time amplitude meter for MicIndicator (0..1, smoothed
   // via EMA at RAF cadence). Stays at 0 when the voiceActivity loop
