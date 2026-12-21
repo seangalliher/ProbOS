@@ -669,7 +669,7 @@ async function _onTranscript(owner: ControllerOwner, text: string, fromHold = fa
         const refusal = crewScopeRefusal(resp.status, await readJson(resp));
         if (!_owns(owner)) return;
         if (refusal !== null) {
-          try { owner.opts.onRefused?.(refusal); } catch { /* Tier-2 */ }
+          try { owner.opts.onRefused?.(refusal); } catch (err) { console.warn('[voice] BF-1102: the crew-scope refusal notice of a conversation arm failed; the refusal is not shown.', err); }
           if (!_owns(owner)) return;
         }
       }
