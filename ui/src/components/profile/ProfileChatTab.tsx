@@ -9,6 +9,7 @@ import {
   speakResponse, stripMarkdownForSpeech, flushSpeechQueue, stopSpeaking, stopSpeakingFor, type VoiceProfile,
 } from '../../audio/voice';
 import { denialNotice, policyDenialOf } from '../../chat/policyDenial';
+import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
 import { useMeetingVoice } from '../../audio/useMeetingVoice';
 import type { PerAgentReply } from '../../audio/meetingVoice';
 import { callSpeaker, mayPlayCallAudio } from '../../audio/callSpeaker';
@@ -1440,11 +1441,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     if (hasRecentExchange(useStore.getState().threadMessages.get(tid), Date.now())) return;
     const token = greetTokenRef.current;
     try {
-      const res = await fetch(`/api/agent/${requestAgentId}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: CALL_OPEN_TRIGGER, system_trigger: true, thread_id: tid }),
-      });
+      // BF-1102 (#2034 F9): the page's crew-scope token. A refused greeting opens the call quietly, as any failed
+      // greeting does (the checks below).
+      const res = await jsonPost(`/api/agent/${requestAgentId}/chat`, { message: CALL_OPEN_TRIGGER, system_trigger: true, thread_id: tid });
       const data = await res.json();
       // Yield-if-you-speak-first: the Captain sent a message while the greeting
       // was generating -> drop it (their real turn already has the agent's
@@ -2288,12 +2287,15 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         attachment_ids: attachmentIds,
       };
       if (knownThreadId) requestBody.thread_id = knownThreadId;
-      const res = await fetch(`/api/agent/${requestAgentId}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody),
-      });
+      const res = await jsonPost(`/api/agent/${requestAgentId}/chat`, requestBody); // BF-1102: the page's crew-scope token
       const data = await res.json();
+      // BF-1102 (#2034 F9): a refusal by the route's crew-scope check is the vessel's answer, not the agent's: a system
+      // note, never the agent-authored '(no response)' below.
+      const sendRefusal = crewScopeRefusal(res.status, data);
+      if (sendRefusal !== null) {
+        useStore.getState().addAgentMessage(requestAgentId, 'system', sendRefusal);
+        return;
+      }
       const responseThreadId = typeof data?.thread_id === 'string' && data.thread_id.length > 0
         ? data.thread_id
         : knownThreadId;
@@ -2580,6 +2582,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       },
       onTranscript: (text: string) => {
         setInput(text);
+      },
+      // BF-1102 (#2034 F9): a voice turn the route's crew-scope check refused is a system note, not dropped.
+      onRefused: (notice: string) => {
+        useStore.getState().addAgentMessage(armAgentId, 'system', notice);
       },
       // BF-290: wire agent-reply path. Without this the controller posts the
       // user transcript, gets a reply, calls _opts?.onAgentReply?.(replyText)

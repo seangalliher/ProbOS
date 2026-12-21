@@ -66,6 +66,7 @@ import {
 import { stopSpeaking as _stopSpeaking } from './voice';
 import { attachBargeInDetector as _attachBargeInDetector, type BargeInEpisode } from './bargeInDetector';
 import { CONVERSATION_PAUSE_DEFAULT_MS } from './conversationTuning';
+import { crewScopeRefusal, jsonPost, readJson } from '../utils/crewScopeFetch';
 
 export type ConversationState =
   | 'inactive'
@@ -107,6 +108,9 @@ export interface ArmOptions {
   onTranscript?: (text: string) => void;
   /** Fires when the controller posts a chat reply (HXI hook). */
   onAgentReply?: (text: string) => void;
+  /** BF-1102 (#2034 F9): fires with the Captain's words when the route's crew-scope check refuses the built-in chat
+   *  POST (`crewScopeRefusal`). The controller then returns to listening, as for any other non-OK answer. */
+  onRefused?: (notice: string) => void;
   /** AD-985: group-meeting submission override. When provided, a completed
    *  utterance is handed to this callback INSTEAD of the built-in 1:1
    *  ``/api/agent/{id}/chat`` POST — the meeting path routes it to the group
@@ -657,13 +661,18 @@ async function _onTranscript(owner: ControllerOwner, text: string, fromHold = fa
     return;
   }
   try {
-    const resp = await fetch(`/api/agent/${owner.agentId}/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: trimmed, history }),
-    });
+    const resp = await jsonPost(`/api/agent/${owner.agentId}/chat`, { message: trimmed, history }); // BF-1102: the page's crew-scope token
     if (!_owns(owner)) return;
     if (!resp.ok) {
+      // BF-1102 (#2034 F9): only a 401 or 403 is read; every other non-OK answer returns to listening as before.
+      if (resp.status === 401 || resp.status === 403) {
+        const refusal = crewScopeRefusal(resp.status, await readJson(resp));
+        if (!_owns(owner)) return;
+        if (refusal !== null) {
+          try { owner.opts.onRefused?.(refusal); } catch { /* Tier-2 */ }
+          if (!_owns(owner)) return;
+        }
+      }
       _setState(owner, 'listening');
       return;
     }
