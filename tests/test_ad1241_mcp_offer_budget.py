@@ -1186,14 +1186,18 @@ async def _dispatch_environment(
         if echo:
             fixture = Path(__file__).parent / "fixtures" / "echo_mcp_server.py"
             assert fixture.is_file()
+            # BF-1094 (#2211): 30 s for each answer of the stdio server, the first included, which waits on a Python
+            # start (a loaded host took more than 5 s). register_stdio_server's own timeout would override this for
+            # every stdio request of the client (mcp_bridge/bridge.py), so the call below passes none. No test of
+            # this environment waits on a timeout.
             bridge = MCPBridge(
-                request_timeout=5.0, stdio_enabled=True,
+                request_timeout=30.0, stdio_enabled=True,
                 command_allowlist=[sys.executable],
             )
             cleanup.push_async_callback(bridge.close_all)
             assert await bridge.register_stdio_server(
                 name="offline", command=sys.executable, args=[str(fixture)],
-                env={}, cwd="", timeout=5.0,
+                env={}, cwd="",
             ) is True
         else:
             assert client is not None

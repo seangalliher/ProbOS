@@ -44,6 +44,17 @@ from probos.workforce import WorkItem
 _LONG_RUNS_LOGGER = "probos.execution.long_runs"
 _CONTEXT = {"agent_id": "issue1417-agent", "thread_id": ""}
 
+# BF-1094 (#2211): the mark covers the whole module on purpose. Its child-ownership tests start real run_python
+# children against wall-clock windows; its tests that start no child (the LongRunService unit tests, the refused
+# launch) are scheduled with them, so the file is one unit for AD-1391's serial pass, as
+# tests/test_bf893_process_tree.py is.
+pytestmark = pytest.mark.process_timing(
+    reason=(
+        "#1417/BF-951: real run_python children must start and beat inside wall-clock windows (a 4 s TTL, a "
+        "watchdog deadline, 0.5 s and 1 s counting windows) on the host's scheduler"
+    )
+)
+
 
 @pytest.fixture(scope="module", autouse=True)
 def _assert_tested_source_matches_worktree() -> None:
@@ -398,14 +409,21 @@ async def test_mesh_run_python_cancelled_by_ttl_kills_the_child(tmp_path: Path) 
     service = LongRunService()
     audit = _Audit()
     agent = _mesh_agent(tmp_path, service, audit, agent_id="cr-t3")
-    # BF-951 (#1523): the child has 4 s to start before the TTL cancels its handler, and 150 beats
-    # (about 15 s) keep it running well past the counts below.
+    # 150 beats (about 15 s) keep the child running well past the counts below.
     child = _Child(tmp_path, 150)
     msg = IntentMessage(intent="run_python", params={"code": child.code, "timeout": 60}, ttl_seconds=4.0)
+    started = time.monotonic()
+    handler = asyncio.create_task(agent.handle_intent(msg))
     try:
+        # BF-1094 (#2211): the TTL's cancel waits for the child's first beat, so a child that starts late on a loaded
+        # host cannot fail the premise (BF-951, #1523, had widened its 4 s start window once). The cancel is the
+        # IntentBus TTL's own, asyncio.wait_for (mesh/intent.py), at the TTL measured from the handler's start, or
+        # 0.1 s after the first beat when that comes later.
+        await child.wait_for_beats(1, timeout=30.0)
         with pytest.raises(TimeoutError):
-            await asyncio.wait_for(agent.handle_intent(msg), msg.ttl_seconds)
+            await asyncio.wait_for(handler, max(msg.ttl_seconds - (time.monotonic() - started), 0.1))
         cancelled_at = time.monotonic()
+        assert handler.cancelled(), "the TTL's timeout cancelled the handler"
         # Premise: the child was running when the TTL cancelled its handler.
         assert child.beats() >= 1
         first, second = await child.counts_after(cancelled_at)
@@ -417,6 +435,9 @@ async def test_mesh_run_python_cancelled_by_ttl_kills_the_child(tmp_path: Path) 
         assert records[0]["launch_state"] == "launched"
         assert await service.wait_settled(0.01) is True
     finally:
+        if not handler.done():
+            handler.cancel()
+        await _settle(handler)
         service.close("cleanup")
         await child.stop()
 

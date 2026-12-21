@@ -692,11 +692,12 @@ async def test_red_team_rerun_timeout_ends_the_grandchild(
 
 
 @pytest.mark.timeout(90)
-async def test_in_time_results_are_unchanged(tmp_path: Path) -> None:
+async def test_in_time_results_are_unchanged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """A command that finishes in time returns exactly what it returned before BF-893. Kills M19 (Windows).
 
     If the suspended child were never resumed (M19) each call would time out instead of answering.
     """
+    caplog.set_level(logging.DEBUG, logger="probos.agents.red_team")
     printer = tmp_path / "printer.py"
     printer.write_text("print('bf893-ok')\n", encoding="utf-8")
 
@@ -716,10 +717,18 @@ async def test_in_time_results_are_unchanged(tmp_path: Path) -> None:
     assert answered["data"]["exit_code"] == 0
     assert "bf893-ok" in answered["data"]["stdout"]
 
+    # BF-1094 (#2211): the re-run has its own 30 s deadline, as steps 1 and 2 and the control of the test above have.
+    # Production's 5 s budget (_RERUN_TIMEOUT_S) is not what this test asserts, and a PowerShell start on a loaded
+    # host outlasted it in two gates; a child never resumed (M19) still times out at any deadline.
     rerun = await asyncio.to_thread(
         RedTeamAgent._run_verify_sync, _printer_command(printer, powershell=_ON_WINDOWS), build_command_env(),
+        time.monotonic() + 30.0,
     )
-    assert rerun is not None, "the red team's re-run did not answer in time"
+    # None is the deadline passing (the timeout path logs nothing: an empty log) or an exception _run_verify_sync
+    # swallowed (its traceback is in the log, at DEBUG).
+    assert rerun is not None, (
+        f"the red team's re-run did not answer in time or failed; log of probos.agents.red_team: {caplog.text!r}"
+    )
     assert rerun[0] == 0
     assert isinstance(rerun[1], str)
     assert "bf893-ok" in rerun[1]
