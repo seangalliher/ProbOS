@@ -274,3 +274,51 @@ describe('BF-1025 S2b-1: the PCM tap tells its subscribers when a pause begins a
     expect(warn.mock.calls.filter(([message]) => message === OBSERVER_FAILED)).toHaveLength(1);
   });
 });
+
+describe('BF-1091 (#2034 F250): a subscriber whose asked pause cannot be read is skipped', () => {
+  const READ_FAILED = '[voice] BF-1091: the asked pause of a voice-activity tap subscriber could not be read; the tap skips that ask and still ends speech.';
+
+  // V5: a subscriber whose speechEndHangoverMs getter throws at every read, and one that asks nothing; two utterances.
+  it('V5 a getter that throws costs no subscriber the end of speech at 700 ms, and is warned once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let reads = 0;
+    const thrower = subscribeRecorder();
+    Object.defineProperty(thrower, 'speechEndHangoverMs', { get: () => { reads += 1; throw new Error('the pause store failed'); } });
+    const plain = subscribeRecorder();
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 720); // frames at 0..690 ms of silence: one short of 700
+    expect(reads).toBeGreaterThan(0); // the premise: the tap read the getter during this pause
+    for (const subscriber of [thrower, plain]) {
+      expect(subscriber.frames).toBe(pumped);
+      expect(subscriber.starts).toBe(1);
+      expect(subscriber.ends).toBe(0);
+    }
+    await pump(SILENCE, 30); // the frame at 720 ms
+    for (const subscriber of [thrower, plain]) expect(subscriber.ends).toBe(1);
+
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 750);
+    for (const subscriber of [thrower, plain]) {
+      expect(subscriber.starts).toBe(2);
+      expect(subscriber.ends).toBe(2);
+    }
+    expect(warn.mock.calls.filter(([message]) => message === READ_FAILED)).toHaveLength(1);
+  });
+
+  // V6: the same throwing subscriber, subscribed first, and one that asks 1500 ms.
+  it('V6 skipping a getter that throws keeps the other subscribers\' asks', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const thrower = subscribeRecorder();
+    Object.defineProperty(thrower, 'speechEndHangoverMs', { get: () => { throw new Error('the pause store failed'); } });
+    const asker = subscribeRecorder(1500);
+    await pump(SPEECH, 300);
+    await pump(SILENCE, 1500); // frames at 0..1470 ms of silence: one short of the ask
+    for (const subscriber of [thrower, asker]) {
+      expect(subscriber.frames).toBe(pumped);
+      expect(subscriber.ends).toBe(0);
+    }
+    await pump(SILENCE, 30); // the frame at 1500 ms
+    for (const subscriber of [thrower, asker]) expect(subscriber.ends).toBe(1);
+    expect(warn.mock.calls.filter(([message]) => message === READ_FAILED)).toHaveLength(1);
+  });
+});

@@ -1066,6 +1066,105 @@ def _write_console(text: str) -> None:
     sys.stdout.write(safe_text)
     sys.stdout.flush()
 
+
+# AD-1391 S7 (#1968): the host's live kernel token count (pool tag Toke), printed once per run after the admission
+# checks. On the Captain's host each process that creates a child leaves one token object in the kernel, and only a
+# restart frees them (#1968 comment 7884839178). The reading is advisory: it changes no exit code, phase, manifest,
+# receipt or log schema, and it runs in this process, so it starts no child process of its own.
+HOST_TOKEN_TAG = b"Toke"
+HOST_TOKEN_RESTART_DUE = 3_000_000  # evidence: section 3 of prompts/ad-1391-s7-host-tokens-and-base-move-record.md
+_POOL_TAG_INFORMATION_CLASS = 22  # SystemPoolTagInformation
+_POOL_TAG_FIRST_ENTRY = 8  # a ULONG entry count, then the entries, 8-byte aligned (64-bit layout)
+_POOL_TAG_ENTRY_BYTES = 40  # tag, paged allocations, paged frees, paged bytes, then the three non-paged fields
+_STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
+_POOL_TAG_BUFFER_START = 1 << 18
+_POOL_TAG_BUFFER_LIMIT = 1 << 26
+_POOL_TAG_ATTEMPTS = 4
+
+
+def _pool_tag_live_count(raw: bytes, tag: bytes = HOST_TOKEN_TAG) -> int:
+    """Live objects of ``tag`` in a ``SystemPoolTagInformation`` buffer (64-bit layout).
+
+    Paged allocations minus paged frees, modulo 2**32: both counters are ULONGs that wrap
+    on a busy host within weeks, while the live count stays far below 2**32. Raises
+    ``ValueError`` when the buffer is shorter than its own entry count says or holds no
+    entry for ``tag``.
+    """
+    if len(raw) < _POOL_TAG_FIRST_ENTRY:
+        raise ValueError(f"pool tag buffer of {len(raw)} bytes holds no entry count")
+    count = int.from_bytes(raw[0:4], "little")
+    end = _POOL_TAG_FIRST_ENTRY + count * _POOL_TAG_ENTRY_BYTES
+    if len(raw) < end:
+        raise ValueError(f"pool tag buffer of {len(raw)} bytes is shorter than its {count} entries")
+    for offset in range(_POOL_TAG_FIRST_ENTRY, end, _POOL_TAG_ENTRY_BYTES):
+        if raw[offset : offset + 4] == tag:
+            allocations = int.from_bytes(raw[offset + 4 : offset + 8], "little")
+            frees = int.from_bytes(raw[offset + 8 : offset + 12], "little")
+            return (allocations - frees) % (1 << 32)
+    raise ValueError(f"no {tag.decode('ascii', errors='replace')} tag in the pool tag table")
+
+
+def _read_host_token_count() -> int:
+    """The host's live ``Toke`` objects, read with ``NtQuerySystemInformation`` (no elevation needed).
+
+    Windows only: elsewhere it raises ``OSError`` before ``ctypes`` is imported. A call
+    with too small a buffer returns STATUS_INFO_LENGTH_MISMATCH and the length it needs;
+    the buffer grows and the call is repeated, at most ``_POOL_TAG_ATTEMPTS`` calls and
+    never past ``_POOL_TAG_BUFFER_LIMIT`` bytes.
+    """
+    if os.name != "nt":
+        raise OSError("not a Windows host")
+    import ctypes
+
+    if ctypes.sizeof(ctypes.c_void_p) != 8:
+        raise OSError("the pool tag layout read here is the 64-bit one")
+    query = ctypes.WinDLL("ntdll").NtQuerySystemInformation
+    query.restype = ctypes.c_long
+    size = _POOL_TAG_BUFFER_START
+    for _attempt in range(_POOL_TAG_ATTEMPTS):
+        buffer = ctypes.create_string_buffer(size)
+        returned = ctypes.c_ulong(0)
+        status = (
+            query(_POOL_TAG_INFORMATION_CLASS, buffer, ctypes.c_ulong(size), ctypes.byref(returned))
+            & 0xFFFFFFFF
+        )
+        if status == _STATUS_INFO_LENGTH_MISMATCH:
+            size = max(size * 2, returned.value + 65536)
+            if size > _POOL_TAG_BUFFER_LIMIT:
+                raise OSError(f"the pool tag table needs more than {_POOL_TAG_BUFFER_LIMIT} bytes")
+            continue
+        if status != 0:
+            raise OSError(f"NtQuerySystemInformation returned status 0x{status:08X}")
+        raw = buffer.raw
+        if 0 < returned.value < size:
+            raw = raw[: returned.value]
+        return _pool_tag_live_count(raw)
+    raise OSError(f"the pool tag table kept growing past {_POOL_TAG_ATTEMPTS} attempts")
+
+
+def _host_token_line() -> str:
+    """One console and log line with the host's live token count; it raises no ``Exception``.
+
+    A count above ``HOST_TOKEN_RESTART_DUE`` adds that a host restart is due. Any failure
+    reads ``unavailable`` with its reason on the same line, and the run goes on. A
+    ``KeyboardInterrupt`` propagates, as everywhere in the wrapper.
+    """
+    try:
+        count = _read_host_token_count()
+    except Exception as exc:  # log-and-degrade: an advisory reading never stops a gate
+        reason = " ".join(_safe_exception_text(exc).split())
+        return f"HOST TOKENS: unavailable ({reason}).\n"
+    if count > HOST_TOKEN_RESTART_DUE:
+        return (
+            f"HOST TOKENS: {count:,} live kernel token objects (pool tag Toke), above "
+            f"{HOST_TOKEN_RESTART_DUE:,}: a host restart is due (#1968).\n"
+        )
+    return (
+        f"HOST TOKENS: {count:,} live kernel token objects (pool tag Toke); a host restart "
+        f"is due above {HOST_TOKEN_RESTART_DUE:,}.\n"
+    )
+
+
 def _exception_text(exc: BaseException) -> str:
     parts = [str(exc)]
     parts.extend(str(note) for note in getattr(exc, "__notes__", []))
@@ -3025,6 +3124,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 worktree_errors.append(
                     "HEAD, index, or worktree changed during gate admission checks."
                 )
+            # AD-1391 S7 (#1968): once per run, after the admission checks and before the preflight commands. It
+            # reads the host only and changes no admission result.
+            host_token_line = _host_token_line()
+            _write_console(host_token_line)
+            log.write(host_token_line)
             if worktree_errors:
                 error = " | ".join(worktree_errors)
                 for worktree_error in worktree_errors:

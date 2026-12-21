@@ -1075,6 +1075,7 @@ describe('BF-1025 S1 the call open mic through the agent turn', () => {
     agent_id?: string;
     utterance_id?: number;
     final?: boolean;
+    expected_ms?: number;
   }) => void;
   let speechListeners: Set<SpeechListener>;
   let snapshotBefore: ConfigSnapshot | null;
@@ -1260,5 +1261,98 @@ describe('BF-1025 S1 the call open mic through the agent turn', () => {
     await waitFor(() => expect(replyActive()).toBe(false));
     await submit('three');
     await waitFor(() => expect(typedChatPosts()).toBe(2));
+  });
+
+  describe('BF-1091 (#2034 F251): BF-655\'s ceiling follows the chunk\'s expected length', () => {
+    /** A 1:1 call in conversation mode, then fake timers: its call arm's ``canListen`` reads BF-300's gate. */
+    async function callGate(): Promise<() => boolean> {
+      const thread = mkThread('dm', ['captain', AGENT_ID], true);
+      seed(thread, { tts: false, callAudio: true, conversation: true });
+      await renderProfileChat({ agentId: AGENT_ID, threadId: thread.id });
+      await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
+      expect(requireCurrentArm().opts.canListen).toBeTypeOf('function'); // the premise: the call arm reads the gate
+      expect(speechListeners.size).toBeGreaterThan(0);
+      const canListen = (): boolean => requireCurrentArm().opts.canListen!();
+      expect(canListen()).toBe(true);
+      vi.useFakeTimers();
+      return canListen;
+    }
+    function advance(ms: number): void {
+      act(() => { vi.advanceTimersByTime(ms); });
+    }
+    function start(expectedMs?: number): void {
+      emitSpeech({
+        type: 'start', agent_id: AGENT_ID, utterance_id: SPOKEN_UTTERANCE_ID,
+        ...(expectedMs === undefined ? {} : { expected_ms: expectedMs }),
+      });
+    }
+
+    // W1: a server chunk expected to play 70 s; no 'end' comes.
+    it('W1 a start that carries expected_ms 70000 holds the gate past 45 s and frees it at 92.5 s', async () => {
+      const canListen = await callGate();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        start(70_000);
+        expect(canListen()).toBe(false);
+        advance(45_000);
+        expect(canListen()).toBe(false); // before BF-1091: true (BF-655's fixed 45 s)
+        advance(47_499); // 92 499 ms after the start
+        expect(canListen()).toBe(false);
+        advance(1); // 92 500 ms: 70 000 x 1.25 + 5 000
+        expect(canListen()).toBe(true);
+        expect(warn.mock.calls.filter(([message]) => String(message).includes('self-healed after 92500ms'))).toHaveLength(1);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    // W2: a start without expected_ms (a browser voice, or a server chunk of unknown length); no 'end' comes.
+    it('W2 a start without expected_ms keeps BF-655\'s 45 s', async () => {
+      const canListen = await callGate();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        start();
+        advance(44_999);
+        expect(canListen()).toBe(false);
+        advance(1);
+        expect(canListen()).toBe(true);
+        expect(warn.mock.calls.filter(([message]) => String(message).includes('self-healed after 45000ms'))).toHaveLength(1);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    // W3: one start after another, each freed by its ceiling: zero, negative, NaN, infinite, and a short 20 s chunk.
+    it('W3 zero, negative, NaN, infinite and short expected_ms values keep 45 s', async () => {
+      const canListen = await callGate();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        for (const expected of [0, -5_000, Number.NaN, Number.POSITIVE_INFINITY, 20_000]) {
+          start(expected);
+          expect(canListen(), `shut at its start: ${expected}`).toBe(false);
+          advance(44_999);
+          expect(canListen(), `shut at 44 999 ms: ${expected}`).toBe(false);
+          advance(1);
+          expect(canListen(), `freed at 45 000 ms: ${expected}`).toBe(true);
+        }
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    // W4: an absurd expected_ms (1e9 ms); no 'end' comes.
+    it('W4 an absurd expected_ms is capped: the gate is freed at 5 min', async () => {
+      const canListen = await callGate();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        start(1e9);
+        advance(299_999);
+        expect(canListen()).toBe(false); // before BF-1091: true from 45 s
+        advance(1);
+        expect(canListen()).toBe(true);
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 });

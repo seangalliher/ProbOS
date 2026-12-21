@@ -4,6 +4,8 @@
  * calls ``ArmOptions.onBargeIn`` without restarting the capture. Each detach logs one ``BF-1025 barge-in`` line of
  * numbers.
  *
+ * BF-1025 slice 2b-4: the S10 to S12 cases report a crew reply in a group call (``agentSpeaking('group')``).
+ *
  * Mocks the speech-to-text module, the voice-activity tap (it keeps its subscribers, so a case sends frames to each)
  * and ``voice.ts`` at the import boundary, as conversationController.capture.bf1025s2a.test.ts does. The detector, the
  * arbiter and the speech-model status module are real.
@@ -297,5 +299,52 @@ describe('BF-1025 S2b-2 (#1959): OpenMicCapture.agentSpeaking', () => {
     call.capture().agentSpeaking(false);
     expect(_taps.size).toBe(1);
     expect(bargeInLines()).toHaveLength(1);
+  });
+});
+
+describe('BF-1025 S2b-4 (#1959): agentSpeaking(\'group\')', () => {
+  const GROUP_FIRED_LINE = FIRED_LINE.replace('path=call', 'path=group');
+
+  // S10: a call arm, listening; the view reports a crew reply playing in a group call; then frames over the floor.
+  it('S10 a group report attaches the detector, and a fire calls onBargeIn once and logs path=group', () => {
+    const call = armCall();
+    expect(getConversationState()).toBe('listening');
+    expect(_taps.size).toBe(1);
+
+    call.capture().agentSpeaking('group');
+    expect(_taps.size).toBe(2);
+    frames(8, LOUD, 0.95);
+    expect({
+      bargeIns: call.bargeIns(),
+      taps: _taps.size,
+      state: getConversationState(),
+      sttArms: _stt.arms,
+      sttDisarms: _stt.disarms,
+      lines: bargeInLines(),
+    }).toEqual({ bargeIns: 1, taps: 1, state: 'listening', sttArms: 1, sttDisarms: 0, lines: [GROUP_FIRED_LINE] });
+  });
+
+  // S11: a call arm with bargeInEnabled false; a group report, frames over the floor, then false.
+  it('S11 with bargeInEnabled false a group report attaches no detector and logs nothing', () => {
+    const call = armCall({ bargeInEnabled: false });
+    expect(getConversationState()).toBe('listening');
+    call.capture().agentSpeaking('group');
+    expect(_taps.size).toBe(1);
+    frames(8, LOUD, 0.95);
+    call.capture().agentSpeaking(false);
+    expect({ bargeIns: call.bargeIns(), lines: bargeInLines() }).toEqual({ bargeIns: 0, lines: [] });
+  });
+
+  // S12: a call arm; a group report attaches the detector, then a 1:1 report comes while it listens, then false.
+  it('S12 a report that changes while the detector listens keeps it, and the episode keeps the path it attached with', () => {
+    const call = armCall();
+    call.capture().agentSpeaking('group');
+    expect(_taps.size).toBe(2);
+    call.capture().agentSpeaking(true);
+    expect(_taps.size).toBe(2);
+    call.capture().agentSpeaking(false);
+    expect(_taps.size).toBe(1);
+    expect(bargeInLines()).toHaveLength(1);
+    expect(bargeInLines()[0]).toMatch(/^BF-1025 barge-in path=group outcome=missed frames=0 /);
   });
 });

@@ -333,6 +333,69 @@ describe('useMeetingVoice', () => {
   });
 });
 
+describe('BF-1025 S2b-4 (#1959): stopReplies', () => {
+  // M1: a two-reply batch whose first reply is speaking; the Captain spoke over the room.
+  it('M1 stopReplies ends the batch at once: no speaker, settled once, and nothing later of it is spoken or revealed', async () => {
+    const batch = pendingBatch();
+    mocks.speakRepliesSequentially.mockReturnValueOnce(batch.promise);
+    useStore.setState({ callAudioEnabled: true });
+    const { result, unmount } = renderHook(() => useMeetingVoice({ meetingActive: true, owner: 'surface' }));
+    const onBatchSettled = vi.fn();
+    const onUtteranceStart = vi.fn();
+    const onUtteranceEnd = vi.fn();
+    const replies = [reply('first'), reply('second')];
+    act(() => { result.current.speakReplies(replies, { onBatchSettled, onUtteranceStart, onUtteranceEnd }); });
+    const deps = mocks.speakRepliesSequentially.mock.calls[0][1];
+    act(() => { deps.onSpeakingChange('first'); deps.onUtteranceStart(replies[0]); });
+    expect(result.current.speakingAgentId).toBe('first');
+    expect(deps.shouldContinue()).toBe(true);
+
+    act(() => { result.current.stopReplies(); });
+    expect({
+      speaking: result.current.speakingAgentId,
+      settled: onBatchSettled.mock.calls.length,
+      continues: deps.shouldContinue(),
+      flushes: vi.mocked(flushSpeechQueue).mock.calls.length,
+    }).toEqual({ speaking: null, settled: 1, continues: false, flushes: 0 });
+
+    await act(async () => {
+      deps.onSpeakingChange('second');
+      deps.onUtteranceStart(replies[1]);
+      deps.onUtteranceEnd(replies[0]);
+      batch.resolve();
+    });
+    expect({
+      speaking: result.current.speakingAgentId,
+      starts: onUtteranceStart.mock.calls.length,
+      ends: onUtteranceEnd.mock.calls.length,
+      settled: onBatchSettled.mock.calls.length,
+    }).toEqual({ speaking: null, starts: 1, ends: 0, settled: 1 });
+    unmount();
+    expect(onBatchSettled).toHaveBeenCalledTimes(1);
+  });
+
+  // M2: no batch is speaking; a batch starts after the stop.
+  it('M2 stopReplies without a batch does nothing, and the next batch plays as usual', () => {
+    useStore.setState({ callAudioEnabled: true });
+    const { result } = renderHook(() => useMeetingVoice({ meetingActive: true, owner: 'surface' }));
+    const stopReplies = result.current.stopReplies;
+    act(() => { stopReplies(); });
+    expect({ speaking: result.current.speakingAgentId, flushes: vi.mocked(flushSpeechQueue).mock.calls.length })
+      .toEqual({ speaking: null, flushes: 0 });
+
+    const onBatchSettled = vi.fn();
+    act(() => { result.current.speakReplies([reply('next')], { onBatchSettled }); });
+    const deps = mocks.speakRepliesSequentially.mock.calls[0][1];
+    act(() => { deps.onSpeakingChange('next'); });
+    expect({
+      speaking: result.current.speakingAgentId,
+      continues: deps.shouldContinue(),
+      settled: onBatchSettled.mock.calls.length,
+      stable: result.current.stopReplies === stopReplies,
+    }).toEqual({ speaking: 'next', continues: true, settled: 0, stable: true });
+  });
+});
+
 describe('useMeetingVoice source hygiene', () => {
   it('source module contains no emoji (HXI #3)', () => {
     expect(useMeetingVoiceSource).not.toMatch(/\p{Extended_Pictographic}/u);
