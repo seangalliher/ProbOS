@@ -1494,8 +1494,12 @@ class RecordsStore:
                         episodes.append(SimpleNamespace(anchors=anchors, timestamp=ts))
 
                     independence_score = compute_anchor_independence(episodes)
-                    result["convergence_independence_score"] = independence_score
-                    result["convergence_is_independent"] = independence_score >= independence_threshold
+                    # BF-1092 (#2207): one match leaves no pair to score (the anchor's own entry is not in
+                    # the list). The result keeps its not-assessed defaults, as when no convergence is
+                    # found, so a single match is neither scored nor escalated.
+                    if independence_score is not None:
+                        result["convergence_independence_score"] = independence_score
+                        result["convergence_is_independent"] = independence_score >= independence_threshold
                 except Exception:
                     # Non-critical — default to conservative (potentially pathological)
                     result["convergence_independence_score"] = 0.0
