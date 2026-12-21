@@ -1213,7 +1213,7 @@ No `tsc` while a gate runs.
 - **Readings for the Builder:**
   - Apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it.
   - No `git stash`; stage by path.
-  - If V-S1, V-S2, V-O1, V-O2, V-O3, V-O4, V-N0 or V-F2 fails at its `openMic` premise (not `listening`, no transcript listener, or the thread state), V-S3 at its no-thread premise, stop and report. That is a harness finding for the Architect, not a red case.
+  - If V-S1, V-S2, V-O1, V-O2, V-O3, V-O4, V-N0 or V-F2 fails at its `openMic` premise (not `listening`, no transcript listener, or the thread state) or V-S3 at its no-thread premise, stop and report. That is a harness finding for the Architect, not a red case.
 - **Re-runs:** if a mutated file's sha256 changes after the campaign, rerun that file's rows. If a review round changes a block, emit the oracle again before the Builder applies it.
 
 ## 8. What does not change
