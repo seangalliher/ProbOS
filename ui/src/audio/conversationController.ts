@@ -33,6 +33,7 @@
  *   (call path, ``replyActive`` given: the 30s counts only quiet after the agent's turn; BF-1025 S1)
  *   (call path: speech while the agent's turn is pending is held and sent as the next turn; BF-1088)
  *   (call path: while the view reports the reply playing, the AD-760 detector listens; a fire stops the reply; BF-1025 S2b-2)
+ *   (group call: the same while the view reports a crew reply playing, and the episode line reads path=group; BF-1025 S2b-4)
  *
  * A higher-priority mic holder preempts the conversation through the
  * BF-318 priority order. ``onPreempted`` triggers a clean disarm; the
@@ -89,8 +90,9 @@ export interface OpenMicCapture {
    *  given) that owns the controller, ``true`` attaches the AD-760 detector once the capture is tapped, unless
    *  ``bargeInEnabled`` is false, and ``false`` detaches it. A fire detaches it and calls ``ArmOptions.onBargeIn``; the
    *  next ``true`` attaches it again. Ignored by an arm that does not own the controller and by a 1:1 chat arm, whose
-   *  detector follows ``agent_speaking``. */
-  agentSpeaking(playing: boolean): void;
+   *  detector follows ``agent_speaking``. BF-1025 S2b-4: ``'group'`` is ``true`` for a crew reply in a group call, and
+   *  its episode line reads ``path=group``. A detector keeps the path it attached with until it detaches. */
+  agentSpeaking(playing: boolean | 'group'): void;
 }
 
 export interface ArmOptions {
@@ -186,7 +188,7 @@ let _idleSince = 0; // BF-1025 S1: Date.now() when the call last had a pending r
 let _heldTranscript: string | null = null; // BF-1088: the Captain's call speech waiting for the agent's turn to end
 let _opts: ArmOptions | null = null;
 let _bargeInDisarm: (() => void) | null = null;
-let _agentPlaying = false; // BF-1025 S2b-2: the call arm's view reports the agent's reply playing (agentSpeaking)
+let _agentPlaying: boolean | 'group' = false; // BF-1025 S2b-2: the call arm's view reports the agent's reply playing (agentSpeaking); S2b-4: 'group'
 let _sttStatusUnsub: (() => void) | null = null; // BF-1029 S3: this arm's watch on the speech model's status
 let _sttCaptureLost = false; // BF-1029 S3: a speech-worker failure cancelled this arm's capture
 let _ownershipGeneration = 0;
@@ -243,9 +245,13 @@ function _owns(owner: ControllerOwner): boolean {
   );
 }
 
+/** BF-1025 S2b-4 (#1959): the arm an episode line names. */
+type BargeInPath = 'call' | 'chat' | 'group';
+
 /** AD-760: attach the detector for this owner unless one listens or ``bargeInEnabled`` is false. ``path`` names the arm
- *  in the episode line: ``chat`` (``agent_speaking``) or ``call`` (BF-1025 S2b-2, ``OpenMicCapture.agentSpeaking``). */
-function _attachBargeIn(owner: ControllerOwner, path: 'call' | 'chat', onBargeIn: () => void): boolean {
+ *  in the episode line: ``chat`` (``agent_speaking``), ``call`` (BF-1025 S2b-2, ``OpenMicCapture.agentSpeaking``) or
+ *  ``group`` (BF-1025 S2b-4, ``agentSpeaking('group')``). */
+function _attachBargeIn(owner: ControllerOwner, path: BargeInPath, onBargeIn: () => void): boolean {
   if (!_owns(owner)) return false;
   if (_bargeInDisarm !== null) return true;
   if (owner.opts.bargeInEnabled === false) return true;
@@ -283,7 +289,7 @@ function _detachBargeIn(): void {
 /** BF-1025 S2b-2 (#1959): one console line per detector episode, so the Captain can tune barge-in by ear. Numbers
  *  only: no audio and no words (AD-733c-7). */
 function _logBargeInEpisode(
-  path: 'call' | 'chat',
+  path: BargeInPath,
   episode: BargeInEpisode,
   tuning: Readonly<{ onset: number; floorDb: number; debounceFrames: number }>,
 ): void {
@@ -304,7 +310,7 @@ function _logBargeInEpisode(
 }
 
 /** BF-1025 S2b-2 (#1959): ``OpenMicCapture.agentSpeaking``. */
-function _agentSpeaking(owner: ControllerOwner, playing: boolean): void {
+function _agentSpeaking(owner: ControllerOwner, playing: boolean | 'group'): void {
   if (!_owns(owner)) return;
   if (owner.opts.submitTranscript === undefined) return; // BF-1025 S2b-2: a 1:1 chat arm's detector follows agent_speaking
   _agentPlaying = playing;
@@ -316,7 +322,7 @@ function _agentSpeaking(owner: ControllerOwner, playing: boolean): void {
 function _syncCallBargeIn(owner: ControllerOwner): void {
   if (!_owns(owner)) return;
   if (_agentPlaying && _vadUnsub !== null) {
-    _attachBargeIn(owner, 'call', () => _onCallBargeIn(owner));
+    _attachBargeIn(owner, _agentPlaying === 'group' ? 'group' : 'call', () => _onCallBargeIn(owner)); // BF-1025 S2b-4
   } else {
     _detachBargeIn(); // BF-1025 S2b-2: the reply ended, or the capture is not tapped yet
   }

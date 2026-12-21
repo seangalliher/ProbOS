@@ -118,10 +118,24 @@ const _pcmSubscribers: Set<PcmTapHandler> = new Set();
 const SILENCE_HANGOVER_MS = 700;
 // BF-1025 S1 (#1959): conversation mode asks a longer hangover than press-to-talk; bounded.
 const SPEECH_END_HANGOVER_MAX_MS = 5000;
+/** BF-1091 (#2034 F250): set once reading a subscriber's ``speechEndHangoverMs`` has thrown, so the failure is reported
+ *  once per page and not at each silent frame. */
+let _hangoverReadFailureReported = false;
 function _speechEndHangoverMs(): number {
   let hangover = SILENCE_HANGOVER_MS;
   for (const handler of _pcmSubscribers) {
-    const asked = handler.speechEndHangoverMs;
+    let asked: number | undefined;
+    try {
+      asked = handler.speechEndHangoverMs;
+    } catch (err) {
+      // Log-and-degrade, once per page: a getter that throws must not cost every subscriber the end of speech. The
+      // subscriber asks nothing at this frame, so the others' asks, or 700 ms, decide.
+      if (!_hangoverReadFailureReported) {
+        _hangoverReadFailureReported = true;
+        console.warn('[voice] BF-1091: the asked pause of a voice-activity tap subscriber could not be read; the tap skips that ask and still ends speech.', err);
+      }
+      continue; // BF-1091 (#2034 F250): this subscriber asks nothing at this frame
+    }
     if (typeof asked === 'number' && Number.isFinite(asked) && asked > hangover) hangover = asked;
   }
   return Math.min(hangover, SPEECH_END_HANGOVER_MAX_MS);
@@ -912,4 +926,5 @@ export function _resetPcmSubscribers(): void {
   _pcmSubscribers.clear();
   if (_state) _state.tapSpeaking = false;
   _pauseObserverFailureReported = false; // BF-1025 S2b-1: the once-per-page report, for test order
+  _hangoverReadFailureReported = false; // BF-1091 (#2034 F250): the once-per-page report, for test order
 }
