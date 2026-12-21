@@ -198,35 +198,47 @@ describe('BF-1099 the wake-word loop under a holder above it', () => {
     await startWakeWordLoop(() => undefined);
     startListening(vi.fn());
     expect(currentHolder()).toEqual(PTT);
+    // Premise: the first press-to-talk replaced the loop's recognition, and the loop is parked under it.
+    expect(recognizers[0].abort).toHaveBeenCalledTimes(1);
+    expect(getWakeWordState()).toBe('fallback-parked');
     const second = vi.fn();
     startListening(second); // e.g. a profile's browser capture started while the main chat's button listens
     await vi.advanceTimersByTimeAsync(1000);
     // Premise: the second press-to-talk's recognizer started and replaced the first.
     expect(recognizers).toHaveLength(3);
     expect(recognizers[1].abort).toHaveBeenCalledTimes(1);
-    // The guard: the loop did not take the microphone back between the two.
+    // The guard: the loop did not take the microphone back between the two, and it is still parked.
     expect(recognizers[2].abort).not.toHaveBeenCalled();
     expect(currentHolder()).toEqual(PTT);
+    expect(getWakeWordState()).toBe('fallback-parked');
     hear(recognizers[2], 'second sentence');
     expect(second).toHaveBeenCalledExactlyOnceWith('second sentence');
   });
 
-  it('L-G2: a press-to-talk that preempts the conversation the loop is parked under renames the holder (#2034 F255)', async () => {
-    await startWakeWordLoop(() => undefined);
+  it('L-G2: a press-to-talk that preempts the conversation the loop is parked under renames the holder and keeps the dropped-command notice (#2034 F255, F256)', async () => {
+    const onWake = vi.fn();
+    await startWakeWordLoop(onWake);
+    hear(recognizers[0], 'computer open the pod bay');
+    // Premise: the wake phrase reached the loop through speechInput; the command is being captured.
+    expect(getWakeWordState()).toBe('fallback-capturing');
     const conversation = acquire({ ...CONVERSATION });
     expect(conversation).not.toBeNull();
-    expect(_getStateDetail()).toEqual({ heldBy: 'conversation' });
+    expect(recognizers[0].abort).toHaveBeenCalledTimes(1);
+    // On the base: the detail is still the capture's, while nothing listens.
+    expect(_getStateDetail()).toEqual({ heldBy: 'conversation', commandDropped: true });
     const onResult = vi.fn();
     startListening(onResult);
     // Premise: press-to-talk preempted the conversation.
     expect(currentHolder()).toEqual(PTT);
     expect(getWakeWordState()).toBe('fallback-parked');
-    expect(_getStateDetail()).toEqual({ heldBy: 'press_to_talk' });
+    expect(_getStateDetail()).toEqual({ heldBy: 'press_to_talk', commandDropped: true });
     hear(recognizers[1], 'one sentence');
     recognizers[1].onend!();
     await vi.advanceTimersByTimeAsync(0);
     expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual({});
     expect(currentHolder()).toEqual(WAKE);
+    expect(onWake).not.toHaveBeenCalled();
   });
 
   it('L-G3: stopping the loop stops its own recognition, frees the microphone, and a later release re-arms nothing', async () => {
