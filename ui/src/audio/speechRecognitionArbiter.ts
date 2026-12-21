@@ -137,7 +137,8 @@ export function currentHolder(): { holder: string; priority: number } | null {
 /** BF-1095 (#2034 F249): run ``listener`` after an ``acquire`` that grants and after a ``release`` that frees the
  *  active lease, once the state is settled, so it reads the holder with ``currentHolder()``. A queued acquire or a
  *  stale release notifies no one. A listener that throws is skipped and reported once per page. It is a level signal:
- *  a listener may run more than once for one change (a grant's own callback that releases). Returns the unsubscribe. */
+ *  a listener may run more than once for one change (a grant's own callback that releases), and no listener sees a
+ *  lease that its own grant callback released, since both runs come after that release. Returns the unsubscribe. */
 export function onHolderChange(listener: () => void): () => void {
   _holderListeners.add(listener);
   return () => { _holderListeners.delete(listener); };
@@ -171,8 +172,9 @@ function _grantSync(opts: AcquireOptions): Lease {
 
 /** Internal (BF-1095): tell every observer the holder may have changed. A listener that throws is skipped, so the
  *  others and the grant go on, and is reported once per page (log-and-degrade, as BF-1091 reports the barge-in
- *  detector's callbacks). The text is fixed and holds no audio, no transcript and no agent id; the second argument is
- *  the thrown value, passed as it is. */
+ *  detector's callbacks). The report is best effort: a console that throws is ignored, so it cannot undo the grant or
+ *  the release or skip the other observers. The text is fixed and holds no audio, no transcript and no agent id; the
+ *  second argument is the thrown value, passed as it is. */
 function _notifyHolderChange(): void {
   for (const listener of [..._holderListeners]) {
     try { listener(); } catch (err) { _reportHolderListenerFailure(err); } // BF-1095: the others and the grant go on
@@ -182,7 +184,7 @@ function _notifyHolderChange(): void {
 function _reportHolderListenerFailure(err: unknown): void {
   if (_holderListenerFailureReported) return;
   _holderListenerFailureReported = true;
-  console.warn('[voice] BF-1095: a speech-arbiter holder observer failed; the grant and the other observers went on, and that observer may show a stale holder.', err);
+  try { console.warn('[voice] BF-1095: a speech-arbiter holder observer failed; the grant and the other observers went on, and that observer may show a stale holder.', err); } catch { /* BF-1095: best effort; a failing console must not undo the grant or skip the other observers */ }
 }
 
 /** Internal: invalidate the active holder. */

@@ -137,9 +137,16 @@ export function IntentSurface() {
   // BF-1095 (#2034 F249): the holder above the hands-free capture (null when none), read at the first render and at
   // every change of the arbiter's holder.
   const [micHeldBy, setMicHeldBy] = useState<string | null>(() => micHolderAboveWakeWord());
+  // BF-1095: the arbiter's notifications that saw a holder above the wake word, counted as they run; a pending
+  // hands-free submit is dropped when the count moves, even if that holder released before React rendered it.
+  const micGrantsSeenRef = useRef(0);
   useEffect(() => {
     setMicHeldBy(micHolderAboveWakeWord()); // BF-1095: a change between the first render and this subscription
-    return onMicHolderChange(() => setMicHeldBy(micHolderAboveWakeWord()));
+    return onMicHolderChange(() => {
+      const heldBy = micHolderAboveWakeWord();
+      if (heldBy !== null) micGrantsSeenRef.current += 1; // BF-1095: counted inside the arbiter's notification, before React renders
+      setMicHeldBy(heldBy);
+    });
   }, []);
   const sttYielded = micHeldBy !== null;
   const transporterProgress = useStore((s) => s.transporterProgress);
@@ -342,8 +349,9 @@ export function IntentSurface() {
       if (micHolderAboveWakeWord() !== null) return; // BF-1095: delivered after the grant, before this effect's cleanup
       setActive(true);
       setInput(trimmed);
+      const grantsAtDelivery = micGrantsSeenRef.current; // BF-1095: a holder granted after this drops the submit
       setTimeout(() => {
-        if (micHolderAboveWakeWord() !== null) return; // BF-1095: a holder took the microphone within the 50 ms; unsent
+        if (micGrantsSeenRef.current !== grantsAtDelivery) return; // BF-1095: a holder was granted within the 50 ms; unsent
         const form = inputRef.current?.closest('form');
         if (form) form.requestSubmit();
       }, 50);
