@@ -250,8 +250,8 @@ describe('issue1367 ownership IntentSurface real STT', () => {
   }
 
   it.each(['wake-word mode first', 'open mic first'] as const)('S1 turning wake-word mode off leaves the open mic hearing (%s)', async (order) => {
-    // S1: with the main chat's wake-word capture and a profile's open mic both armed, turning wake-word mode off
-    // leaves the open mic's capture hearing, and its utterance is submitted.
+    // S1: with a profile's open mic armed and the main chat's wake-word capture yielded to it (BF-1095), turning
+    // wake-word mode off leaves the open mic's capture hearing, and its utterance is submitted.
     const capture = await setupCapture();
     try {
       const surfaceFirst = order === 'wake-word mode first';
@@ -279,8 +279,8 @@ describe('issue1367 ownership IntentSurface real STT', () => {
   });
 
   it.each(['wake-word mode first', 'open mic first'] as const)('S2 the open mic ending leaves the main chat hearing (%s)', async (order) => {
-    // S2: with both armed, the open mic's release leaves the main chat's wake-word capture hearing, and its
-    // utterance is submitted to the main chat.
+    // S2: with a profile's open mic armed and the main chat's wake-word capture yielded to it (BF-1095), the main
+    // chat's capture hears again after the open mic's release, and its utterance is submitted to the main chat.
     const capture = await setupCapture();
     try {
       const surfaceFirst = order === 'wake-word mode first';
