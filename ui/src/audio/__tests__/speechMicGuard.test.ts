@@ -123,6 +123,17 @@ describe('speechMicGuard.check', () => {
     expect(speech()?.refusal?.kind).toBe('multichannel');
   });
 
+  it('F1-G1 a first read whose input names no source is not understood, and the guard refuses as unchecked', async () => {
+    // F1-G1: no read has answered yet; the track is mono and named DEVICE.
+    expect(useHearingStore.getState().status).toBe('unknown');
+    const state = clone(fixtures.hearingState);
+    state.input = { label: 'Line 3+4', channel: 1 } as unknown as typeof state.input;
+    routes = installRoutes({ [STATE]: { body: state } });
+    await expect(speechMicGuard.check(streamOf(DEVICE, 1))).resolves.toBe(false);
+    expect(useHearingStore.getState()).toMatchObject({ status: 'error', notUnderstood: true, input: null });
+    expect(speech()).toEqual({ label: DEVICE, channelCount: 1, armed: false, refusal: { kind: 'unchecked', label: DEVICE } });
+  });
+
   it('an_unnamed_track_is_not_the_hearing_input', async () => {
     routes = installRoutes({ [STATE]: { body: fixtures.hearingState } });
     await expect(speechMicGuard.check(streamOf('', 1))).resolves.toBe(true);
