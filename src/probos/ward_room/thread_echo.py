@@ -148,7 +148,12 @@ class ThreadEchoAnalyzer:
                     anchors=SimpleNamespace(thread_id=thread_id),
                     timestamp=step.timestamp,
                 ))
-            independence = compute_anchor_independence(episodes)
+            scored = compute_anchor_independence(episodes)
+            if scored is None:
+                # BF-1092 (#2207): the source alone, no echoing author (reachable only when
+                # echo_min_chain_length lets such a chain through): nothing echoed, so no echo.
+                return ThreadEchoResult(echo_detected=False, thread_id=thread_id)
+            independence = scored
         except Exception:
             logger.debug("AD-583g: Independence scoring failed", exc_info=True)
 
