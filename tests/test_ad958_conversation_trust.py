@@ -423,12 +423,22 @@ async def test_substantive_convergence_preserves_trust_and_mention_override(
     prior = store.list_messages(thread.id, before=captain.created_at)
     signals = _assemble_speaker_signals(runtime, captain.body, list(agents), prior)
     assert len(signals) == 4 and all(not signal.mentioned for signal in signals)
-    assert await group_chat_fanout(
+    # BF-1093 (#2209): this turn mentions no member, so its round 0 is facilitated as a room that has not converged
+    # and all four answer (AD-915 had suppressed it). Their agreement is credited as the first turn's was.
+    second = await group_chat_fanout(
         runtime, thread.id, captain_body=captain.body, captain_msg=captain,
-    ) == []
-    assert len(recorder.stored) == 4
-    assert producer.calls == ([raw] * 4 if writes else [])
+    )
+    assert len(second) == 4 and {reply["agent_id"] for reply in second} == set(agents)
+    assert all(reply["text"] == expected_body for reply in second)
+    assert len(recorder.stored) == 8
+    assert producer.calls == ([raw] * 8 if writes else [])
+    events = runtime.trust_network.get_recent_events()
+    assert len(events) == 8 * int(trust_enabled)
+    for reply in second:
+        assert reply["message"]["id"] not in receipt_ids
+        receipt_ids.add(reply["message"]["id"])
 
+    # A directed turn still reads the substantive agreement: only the addressees answer.
     captain = store.append_message(
         thread.id, author_id="captain", role="captain", body="@Scout reconsider the alternatives.",
     )
@@ -441,9 +451,9 @@ async def test_substantive_convergence_preserves_trust_and_mention_override(
     )
     assert len(mentioned_replies) == 2
     assert {reply["agent_id"] for reply in mentioned_replies} == mentioned
-    assert len(recorder.stored) == 6
-    assert producer.calls == ([raw] * 6 if writes else [])
-    assert len([message for message in store.list_messages(thread.id) if message.role == "agent"]) == 6
+    assert len(recorder.stored) == 10
+    assert producer.calls == ([raw] * 10 if writes else [])
+    assert len([message for message in store.list_messages(thread.id) if message.role == "agent"]) == 10
     messages = [message for message in store.list_messages(thread.id) if message.role == "agent"]
     for reply in mentioned_replies:
         assert set(reply) == {"agent_id", "callsign", "text", "message"}
@@ -461,8 +471,8 @@ async def test_substantive_convergence_preserves_trust_and_mention_override(
         assert receipt["metadata"] == stored.metadata
         assert receipt["id"] not in receipt_ids
         receipt_ids.add(receipt["id"])
-    assert len(receipt_ids) == len(messages) == 6
-    assert runtime.trust_network.get_recent_events() == events
+    assert len(receipt_ids) == len(messages) == 10
+    assert runtime.trust_network.get_recent_events() == events  # the directed turn's two replies credit no one
 
 
 def test_core_tier_immunity_record_outcome_unit():
