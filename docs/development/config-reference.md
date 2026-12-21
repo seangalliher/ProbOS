@@ -955,6 +955,7 @@ AD-915: ad-hoc group-chat turn-taking facilitator.
 | `force_facilitation_min` | `int` | `0` | ≥ 0 |  |
 | `deliberation_metrics_enabled` | `bool` | `False` | — |  |
 | `deliberation_metrics_retention_days` | `int` | `90` | ≥ 1 |  |
+| `independent_convergence` | `Literal['off', 'shadow', 'enforce']` | `'off'` | — |  |
 
 ## `visiting_officers`
 

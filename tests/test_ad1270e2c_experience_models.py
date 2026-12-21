@@ -166,7 +166,9 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {
                            'force_facilitation_min': 0,
                            # AD-1428 S1 (#2076) appended the deliberation shadow's two fields after the move.
                            'deliberation_metrics_enabled': False,
-                           'deliberation_metrics_retention_days': 90},
+                           'deliberation_metrics_retention_days': 90,
+                           # AD-1428 S3 (#2076) appended the independent convergence mode.
+                           'independent_convergence': 'off'},
     'KnowledgeBrowserConfig': {   'enabled': False,
                                   'max_graph_nodes': 500,
                                   'max_graph_edges': 1000,

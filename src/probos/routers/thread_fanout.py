@@ -563,6 +563,8 @@ async def _fan_one_round(
     _semantic_replies: list[dict[str, str]] | None = None,
     current_input_hashes: list[str] | None = None,
     captain_turn: bool = False,
+    independent_convergence: Any = None,
+    _independence_readings: list[Any] | None = None,
 ) -> list[dict[str, Any]]:
     """One reactivity round (AD-935): facilitate over ``candidate_ids`` (minus
     ``exclude_ids``) using ``trigger_body`` for mention/relevance, dispatch the
@@ -581,6 +583,10 @@ async def _fan_one_round(
 
     ``captain_turn`` (AD-1378 S0) marks each send as the Captain's own words to the addressed agent; only round 0
     of a Captain-opened fan-out passes it.
+
+    ``independent_convergence`` (AD-1428 S3) is the runtime's assessor, or None; when the gate reads converged it
+    assesses the window, appends the reading to ``_independence_readings``, and in enforce may replace the order
+    (cognitive/independent_convergence.py states the rule).
     """
     candidate_pool = [a for a in candidate_ids if a not in exclude_ids]
     if not candidate_pool:
@@ -597,6 +603,10 @@ async def _fan_one_round(
     # AD-914 all-at-once order so a facilitator bug never silences the crew.
     signals: list[SpeakerSignals] = []
     _room_scores: list[Any] = []
+    # AD-1428 S3 (#2076): set only when the gate read converged and the assessor runs: the messages it compared. Just
+    # before it, _open_order takes the order the same facilitator gives a room that has not converged (no recent
+    # message, so is_converged is False); it is read only once this window is set.
+    _converged_window: list[Any] | None = None
     try:
         facilitator = ChatFacilitator.from_config(
             getattr(runtime, "config", None),
@@ -613,12 +623,24 @@ async def _fan_one_round(
         result = facilitator.facilitate(signals, recent_agent_msgs)
         speaking_order = result.speaking_order
         _room_scores = list(result.scores)
+        if result.converged and independent_convergence is not None:
+            _open_order: list[str] = facilitator.facilitate(signals, []).speaking_order
+            _converged_window = [m for m in prior[-_CONVERGENCE_WINDOW:] if m.role == "agent"]
     except Exception:
         logger.warning(
             "AD-915: facilitation failed for thread=%s; falling back to AD-914 order",
             thread_id, exc_info=True,
         )
         speaking_order = list(candidate_pool)
+    # AD-1428 S3 (#2076): independent convergence (cognitive/independent_convergence.py states the rule). The reading
+    # is kept for the fan-out's record; in enforce, one that is not independent dispatches the order for a room that
+    # has not converged, so the chat ends by its other stops. assess() raises no Exception.
+    if _converged_window is not None:
+        _reading = await independent_convergence.assess(_converged_window, round0=before is not None)
+        if _independence_readings is not None:
+            _independence_readings.append(_reading)
+        if _reading.continues_chat:
+            speaking_order = _open_order
 
     # AD-955: per-dispatched-agent ROOM AWARENESS (advisory — the agent reasons
     # over it; NO dispatch change, the cap/convergence backstops are untouched).
@@ -1692,6 +1714,12 @@ async def group_chat_fanout(
     round0_trigger_speaker = "Captain"
     if opener_id:
         round0_trigger_speaker = _roster_callsigns.get(opener_id) or opener_id
+    # AD-1428 S3 (#2076): the assessor; None while group_chat.independent_convergence is off (the default) and in a
+    # task room, so off adds no await. Each round's converged reading is kept here and stored once after the rounds.
+    _independence = (
+        getattr(runtime, "independent_convergence", None) if getattr(thread, "task_id", None) is None else None
+    )
+    _independence_readings: list[Any] | None = [] if _independence is not None else None
     round0 = await _fan_one_round(
         runtime, store, thread_id,
         trigger_body=captain_body,
@@ -1707,6 +1735,8 @@ async def group_chat_fanout(
         _semantic_replies=semantic_replies,
         current_input_hashes=current_input_hashes,
         captain_turn=opener_id is None,
+        independent_convergence=_independence,
+        _independence_readings=_independence_readings,
     )
     all_replies.extend(round0)
     # AD-1428 S1 (#2076): where each round's replies end in semantic_replies, for the deliberation shadow.
@@ -1836,6 +1866,8 @@ async def group_chat_fanout(
                     max_speakers_override=_speakers_override,
                     _semantic_replies=semantic_replies,
                     current_input_hashes=current_input_hashes,
+                    independent_convergence=_independence,
+                    _independence_readings=_independence_readings,
                 )
             except Exception:
                 logger.warning(
@@ -1866,4 +1898,8 @@ async def group_chat_fanout(
         # AD-1428 S3b (#2076): the reading of AD-1427's settlement log, at the same fan-out. It only reads that log,
         # writes only to the shadow store, raises no Exception and has its own deadline.
         await _shadow.record_retractions(thread_id=thread_id)
+    # AD-1428 S3 (#2076): this fan-out's converged readings, in one write to the deliberation shadow store (none in a
+    # task room or while off). record() raises no Exception and has the store's deadline.
+    if _independence is not None and _independence_readings:
+        await _independence.record(thread_id=thread_id, readings=_independence_readings)
     return all_replies
