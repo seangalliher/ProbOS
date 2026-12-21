@@ -383,3 +383,22 @@ describe('BF-1023 -- a call Start greets only when the thread has no recent exch
     expect(greetingPosts()).toBe(0);
   });
 });
+
+describe('BF-1102 (#2034 F9) -- the call greeting carries the page\'s crew-scope token', () => {
+  afterEach(() => { window.history.replaceState({}, '', '/'); });
+
+  // G-B1: the page was opened with ?token=
+  it('G-B1 the greeting post carries the page token as a bearer', async () => {
+    window.history.replaceState({}, '', '/?token=tok-f9');
+    seed();
+    await mount();
+    expect(greetingPosts()).toBe(0);
+
+    await startCall();
+
+    expect(greetingPosts()).toBe(1);
+    const calls = (globalThis.fetch as unknown as { mock: { calls: Array<[unknown, RequestInit?]> } }).mock.calls;
+    const greeting = calls.find(([url, init]) => String(url) === `/api/agent/${AGENT_ID}/chat` && init?.method === 'POST');
+    expect(new Headers(greeting?.[1]?.headers).get('Authorization')).toBe('Bearer tok-f9');
+  });
+});

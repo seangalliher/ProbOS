@@ -186,3 +186,51 @@ describe('BF-812 a refused DM is not rerouted through the Ward Room', () => {
     expect(screen.queryByTestId('wardroom-dm-policy-denial')).toBeNull();
   });
 });
+
+describe('BF-1102 (#2034 F9) -- the DM post carries the page\'s crew-scope token; a crew-scope refusal says what to do', () => {
+  afterEach(() => { window.history.replaceState({}, '', '/'); });
+
+  function chatInit(): RequestInit | undefined {
+    return vi.mocked(globalThis.fetch).mock.calls
+      .find(([input, init]) => String(input) === `/api/agent/${AGENT}/chat` && init?.method === 'POST')?.[1];
+  }
+
+  // W-B1: the page was opened with ?token=
+  it('W-B1 the DM post carries the page token as a bearer', async () => {
+    window.history.replaceState({}, '', '/?token=tok-f9');
+    render(<WardRoomThreadDetail />);
+
+    await sendMessage();
+    await sendSettles();
+
+    expect(chatInit()).toBeDefined();
+    expect(new Headers(chatInit()?.headers).get('Authorization')).toBe('Bearer tok-f9');
+  });
+
+  // W-N0 (guard): no token in the page
+  it('W-N0 with no token in the page the DM post has no Authorization header', async () => {
+    render(<WardRoomThreadDetail />);
+
+    await sendMessage();
+    await sendSettles();
+
+    expect(chatInit()).toBeDefined();
+    const headers = new Headers(chatInit()?.headers);
+    expect(headers.has('Authorization')).toBe(false);
+    expect(headers.get('Content-Type')).toBe('application/json');
+  });
+
+  // W-R1: the route's crew-scope check refuses a page with no token
+  it('W-R1 a crew-scope refusal says what to do and posts nothing to the thread', async () => {
+    chatReply = { status: 401, body: { detail: 'missing_or_malformed_authorization' } };
+    render(<WardRoomThreadDetail />);
+
+    await sendMessage();
+    await sendSettles();
+
+    expect(calls.some((c) => c.url === `/api/agent/${AGENT}/chat`)).toBe(true);
+    expect(wardRoomPosts()).toHaveLength(0);
+    expect(screen.getByTestId('wardroom-dm-policy-denial').textContent)
+      .toContain('The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.');
+  });
+});
