@@ -438,7 +438,10 @@ async def test_fanout_two_agent_unchanged_ad914(tmp_path):
     assert set(received.keys()) == {"scout1", "counselor1"}
 
 
-async def test_fanout_converged_thread_suppresses(tmp_path):
+async def test_fanout_converged_thread_answers_an_unaddressed_captain_turn(tmp_path):
+    # BF-1093 (#2209): AD-915 suppressed this turn when the Captain's turn was the only round. Since AD-935's cascade
+    # stops agent exchanges, a Captain turn that mentions no member is facilitated as a room that has not converged,
+    # so both members answer; a turn that mentions a member stays gated (the next test).
     store, runtime, received = _build_env(
         tmp_path,
         agents={"scout1": "scout", "counselor1": "counselor"},
@@ -455,10 +458,10 @@ async def test_fanout_converged_thread_suppresses(tmp_path):
     replies = await group_chat_fanout(
         runtime, t.id, captain_body="anything else?", captain_msg=cap
     )
-    assert replies == []
-    assert received == {}
+    assert {r["agent_id"] for r in replies} == {"scout1", "counselor1"}
+    assert {aid: len(texts) for aid, texts in received.items()} == {"scout1": 1, "counselor1": 1}
     post = len([m for m in store.list_messages(t.id, limit=1000) if m.role == "agent"])
-    assert post == pre  # no NEW agent rows written
+    assert post == pre + 2  # one new agent row per member
     # Captain message stays persisted.
     assert any(
         m.role == "captain" and m.body == "anything else?"

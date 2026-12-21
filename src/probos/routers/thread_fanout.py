@@ -582,7 +582,8 @@ async def _fan_one_round(
     failure never blocks the others.
 
     ``captain_turn`` (AD-1378 S0) marks each send as the Captain's own words to the addressed agent; only round 0
-    of a Captain-opened fan-out passes it.
+    of a Captain-opened fan-out passes it. When that turn mentions no member, the round is facilitated as a room that
+    has not converged (BF-1093, #2209).
 
     ``independent_convergence`` (AD-1428 S3) is the runtime's assessor, or None; when the gate reads converged it
     assesses the window, appends the reading to ``_independence_readings``, and in enforce may replace the order
@@ -620,6 +621,12 @@ async def _fan_one_round(
             (m.author_id, project_persisted_convergence_body(m.body, m.metadata))
             for m in prior[-_CONVERGENCE_WINDOW:] if m.role == "agent"
         ]
+        # BF-1093 (#2209): a Captain turn that mentions no member is a new question. Its window ends before the
+        # Captain's message, so agreement among the replies before it would let only mentioned members speak, and
+        # nobody would answer. Round 0 of such a turn is facilitated as a room that has not converged (no recent
+        # message); a turn that mentions a member, and every cascade round, stay convergence-gated.
+        if captain_turn and not any(s.mentioned for s in signals):
+            recent_agent_msgs = []
         result = facilitator.facilitate(signals, recent_agent_msgs)
         speaking_order = result.speaking_order
         _room_scores = list(result.scores)
