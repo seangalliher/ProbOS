@@ -3669,6 +3669,11 @@ class QualificationConfig(BaseModel):
     # result row records whether its probes carried that notice. Conditions: the module docstring of
     # probos.cognitive.qualification_notice. Arming it changes what the crew is shown: the Captain's call.
     session_notice_enabled: bool = False
+    # AD-1428 S4 (#2076): when true, the runtime registers the hidden-profile trial probe (tier 3), so a crew-wide
+    # check that runs tier 3 runs it. It sends prompts only inside a qualification session, so it also needs
+    # session_notice_enabled. Conditions: the module docstring of probos.cognitive.hidden_profile_probe. Arming it
+    # sends trial prompts to three crew members: the Captain's call.
+    hidden_profile_probe_enabled: bool = False
 
     # AD-729b: peer-observation conduct training module path + gate.
     peer_observation_module_path: str = Field(

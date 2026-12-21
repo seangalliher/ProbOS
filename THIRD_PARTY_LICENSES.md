@@ -107,6 +107,14 @@ This is project policy, not legal advice.
 - Used by: `src/probos/cognitive/text_extractor.py` (`_extract_xlsx`)
 - Installed via `pyproject.toml` `[project.dependencies]`: `openpyxl>=3.1`.
 
+## markdown-it-py (AD-1428 S4)
+
+- Project: <https://github.com/executablebooks/markdown-it-py>
+- Author: Chris Sewell
+- License: MIT
+- Used by: `src/probos/cognitive/hidden_profile_probe.py` (`_own_lines`, its `commonmark` preset parser)
+- Installed via `pyproject.toml` `[project.dependencies]`: `markdown-it-py>=2.2.0` (already installed as a required dependency of `rich`).
+
 ## cryptography (AD-706f)
 
 - Project: <https://github.com/pyca/cryptography>

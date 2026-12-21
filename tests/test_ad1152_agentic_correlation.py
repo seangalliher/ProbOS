@@ -399,6 +399,9 @@ async def _off_observation(
     # AD-1374 S1 (#1929) adds the session notice flag after this capture. Off, no qualification session starts;
     # this observation runs no qualification test.
     assert config["qualification"].pop("session_notice_enabled") is False
+    # AD-1428 S4 (#2076) adds the hidden-profile probe's switch after this capture. Off, the runtime does not register
+    # the probe; this observation runs no qualification test.
+    assert config["qualification"].pop("hidden_profile_probe_enabled") is False
     # #2116 G1 (BF-1051) adds the dream engine's event flag after this capture. Off, startup hands the dream engine no
     # emitter; this observation builds no dream engine.
     assert config["dreaming"].pop("dream_events_enabled") is False

@@ -463,11 +463,18 @@ class DriftScheduler:
                         tier, agent_id[:8], exc_info=True,
                     )
 
+        # AD-1428 S4 (#2076): a registered test whose drift_analysis is False (the hidden-profile trial probe) still
+        # runs and its rows are stored and shown, timeout rows included, but neither analysis below reads it, so none
+        # of its scores reaches the drift events or the latest reports.
+        excluded = {
+            name for name, test in self._harness.registered_tests.items()
+            if getattr(test, "drift_analysis", True) is False
+        }
         # Run Tier 3 collective tests once (not per-agent)
         if 3 in self._drift_tiers:
             try:
                 collective_results = await self._harness.run_collective(3, self._runtime)
-                collective_test_names = [r.test_name for r in collective_results]
+                collective_test_names = [r.test_name for r in collective_results if r.test_name not in excluded]
                 if collective_test_names:
                     crew_reports = await self._detector.analyze_all_agents(
                         ["__crew__"], collective_test_names
@@ -480,7 +487,9 @@ class DriftScheduler:
                 logger.debug("run_now: collective test run failed", exc_info=True)
 
         # Analyze
-        reports = await self._detector.analyze_all_agents(agent_ids, test_names)
+        reports = await self._detector.analyze_all_agents(
+            agent_ids, [name for name in test_names if name not in excluded]
+        )
         for report in reports:
             self._latest_reports[report.agent_id] = report
             if report.drift_detected:
