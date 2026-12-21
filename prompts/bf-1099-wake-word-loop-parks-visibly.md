@@ -1087,7 +1087,7 @@ The indicator sits at the bottom right of the main chat. At first it may also sh
 
 Steps, Part A:
 1. Say "Computer, what time is it." Expected: the amber ring breathes, pulses with "→ computer", and the question is sent in the main chat.
-2. Click the main chat's microphone button. Expected: the dot turns dim and still, with "Wake word paused: press-to-talk has the microphone." Say "Status report." Expected: it is sent. When the button stops listening, the amber breathing ring returns and the label goes.
+2. Click the main chat's microphone button. Expected: the dot turns dim and still, with "Wake word paused: press-to-talk has the microphone." Say "Status report." Expected: it is sent. The amber breathing ring returns and the label goes.
 3. Say "Computer, what time is it." again. Expected: it is sent.
 4. Say "Computer, open the pod bay doors". When the indicator pulses with "→ computer", click the microphone button within a second. Expected: "Wake word paused: press-to-talk has the microphone. The command after the wake phrase was not sent." and nothing is sent in the main chat. Let the button stop.
 
