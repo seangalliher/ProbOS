@@ -122,6 +122,12 @@ const OUTCOME_TEXT: Record<string, string> = {
   not_found: 'not found',
 };
 
+/** The text for one deletion outcome; an outcome this build does not know is shown as the vessel gave it.
+ *  BF-1098 (#1990 UH-F21): only OUTCOME_TEXT's own entries count, so an outcome named like an Object.prototype member is unknown too. */
+function deleteOutcomeText(outcome: string): string {
+  return Object.prototype.hasOwnProperty.call(OUTCOME_TEXT, outcome) ? OUTCOME_TEXT[outcome] : outcome;
+}
+
 const TOKEN_REQUIRED = 'Deleting recordings is a Captain order: set a crew-scope token first (the same token that stops an agent), then open the HXI with it.';
 const TOKEN_UNAVAILABLE = 'The crew-scope token cannot be read on the vessel, so nothing can be deleted.';
 
@@ -278,7 +284,7 @@ export function LessonRecordings({
       return found === undefined ? id : describe(found);
     };
     setFailure(null);
-    setOutcomes(Object.entries(result.value.results).map(([id, outcome]) => `${labelOf(id)}: ${OUTCOME_TEXT[outcome] ?? outcome}`));
+    setOutcomes(Object.entries(result.value.results).map(([id, outcome]) => `${labelOf(id)}: ${deleteOutcomeText(outcome)}`));
     setSelected(new Set());
     onChanged();
   };

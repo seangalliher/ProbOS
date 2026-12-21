@@ -26,6 +26,7 @@ import { useStore } from '../../../store/useStore';
 import { AgentProfilePanel } from '../AgentProfilePanel';
 import { ProfileLessonsTab } from '../ProfileLessonsTab';
 import { localDate } from '../lessons/lessonFormat';
+import { isLessonSnapshot } from '../lessons/lessonsApi';
 
 vi.mock('../ProfileChatTab', () => ({ ProfileChatTab: () => <div data-testid="profile-chat-tab" /> }));
 vi.mock('../../artifacts/ArtifactDrawer', () => ({ ArtifactDrawer: () => null }));
@@ -792,6 +793,22 @@ describe('the open lesson', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe(text);
     expect(screen.getByTestId('lesson-state')).toHaveTextContent(/^awaiting_model$/);
+  });
+
+  it('F20-L1 an action answer about another lesson is not understood and the shown lesson stays as it was', async () => {
+    // F20-L1: the answer is a well-formed snapshot of lesson-0099; the Captain acted on lesson-0004.
+    const answer = { ...clone(lf.lessonsStatusOpen.lesson), lesson_id: 'lesson-0099', state: 'awaiting_phrase', round: 2 };
+    expect(isLessonSnapshot(answer)).toBe(true);
+    const user = await openTab({
+      routes: { [STATUS]: { body: lf.lessonsStatusOpen }, 'POST /api/lessons/lesson-0004/next-round': { body: answer } },
+    });
+    expect(await screen.findByTestId('lesson-state')).toHaveTextContent(/^awaiting_model$/);
+    await user.click(screen.getByRole('button', { name: 'Next round' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe("The vessel's answer was not understood.");
+    expect(routes!.callsTo('POST /api/lessons/lesson-0004/next-round')).toHaveLength(1);
+    expect(screen.getByTestId('lesson-state')).toHaveTextContent(/^awaiting_model$/);
+    expect(screen.getByTestId('lesson-round')).toHaveTextContent(/^1$/);
   });
 
   it('a_lesson_that_is_no_longer_open_makes_the_tab_read_the_vessel_again', async () => {
