@@ -468,6 +468,53 @@ describe('issue1367 ownership IntentSurface real STT', () => {
       capture.dispose();
     }
   });
+
+  it('Y7 a transcript delivered after a holder takes the microphone, before the main chat re-renders, is neither shown nor submitted', async () => {
+    // Y7: the grant and the main chat's transcript arrive in one act, so React has not yet run the capture's cleanup
+    // when the transcript is delivered (the worker's message is delivered synchronously).
+    const capture = await setupCapture();
+    try {
+      render(<IntentSurface />);
+      let posted: PostedJob[] = [];
+      act(() => { posted = capture.utterance([0.25]); });
+      expect(posted).toHaveLength(1);
+      act(() => {
+        acquire({ holder: 'press_to_talk', priority: PRIORITY_PRESS_TO_TALK });
+        capture.finish(posted[0], 'heard as the pause began');
+      });
+      expect(screen.queryByTestId('stt-main-chat-yielded')).not.toBeNull();
+      expect(screen.queryByDisplayValue('heard as the pause began')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(capture.submissions()).toEqual([]);
+    } finally {
+      act(() => { _resetConversationControllerForTests(); });
+      _resetArbiter();
+      capture.dispose();
+    }
+  });
+
+  it('Y8 a transcript delivered before a holder takes the microphone is not submitted when the holder takes it within the 50 ms', async () => {
+    // Y8: the transcript is in the main chat's input and its 50 ms submit is pending when press-to-talk takes the
+    // microphone; the text stays in the input, unsent.
+    const capture = await setupCapture();
+    try {
+      render(<IntentSurface />);
+      let posted: PostedJob[] = [];
+      act(() => { posted = capture.utterance([0.25]); });
+      expect(posted).toHaveLength(1);
+      act(() => { capture.finish(posted[0], 'said before the pause'); });
+      expect(screen.queryByDisplayValue('said before the pause')).not.toBeNull();
+      act(() => { acquire({ holder: 'press_to_talk', priority: PRIORITY_PRESS_TO_TALK }); });
+      expect(screen.queryByTestId('stt-main-chat-yielded')).not.toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(capture.submissions()).toEqual([]);
+      expect(screen.queryByDisplayValue('said before the pause')).not.toBeNull();
+    } finally {
+      act(() => { _resetConversationControllerForTests(); });
+      _resetArbiter();
+      capture.dispose();
+    }
+  });
 });
 
 beforeEach(() => {

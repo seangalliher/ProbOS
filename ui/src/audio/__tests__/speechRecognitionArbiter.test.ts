@@ -145,6 +145,8 @@ describe('BF-318 speechRecognitionArbiter', () => {
 });
 
 describe('BF-1095 onHolderChange', () => {
+  const HOLDER_OBSERVER_FAILED = '[voice] BF-1095: a speech-arbiter holder observer failed; the grant and the other observers went on, and that observer may show a stale holder.';
+
   function watch(): Array<string | null> {
     const seen: Array<string | null> = [];
     onHolderChange(() => { seen.push(currentHolder()?.holder ?? null); });
@@ -188,19 +190,28 @@ describe('BF-1095 onHolderChange', () => {
     expect(seen).toEqual([null]);
   });
 
-  it('H5 an unsubscribed listener hears nothing, and a throwing listener stops neither the grant nor the next listener', () => {
-    // H5: three observers in order: one unsubscribed, one that throws, one that records.
-    const removed = vi.fn();
-    const off = onHolderChange(removed);
-    off();
-    const thrower = vi.fn(() => { throw new Error('observer failed'); });
-    onHolderChange(thrower);
-    const seen = watch();
-    const lease = acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
-    expect(lease).not.toBeNull();
-    expect(thrower).toHaveBeenCalledTimes(1);
-    expect(seen).toEqual(['conversation']);
-    expect(removed).not.toHaveBeenCalled();
+  it('H5 an unsubscribed listener hears nothing, and a throwing listener stops neither the grant nor the next listener and is reported', () => {
+    // H5: three observers in order: one unsubscribed, one that throws, one that records. The throw is reported once
+    // with the fixed text and the thrown value (log-and-degrade, BF-1091's pattern).
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const removed = vi.fn();
+      const off = onHolderChange(removed);
+      off();
+      const failure = new Error('observer failed');
+      const thrower = vi.fn(() => { throw failure; });
+      onHolderChange(thrower);
+      const seen = watch();
+      const lease = acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+      expect(lease).not.toBeNull();
+      expect(thrower).toHaveBeenCalledTimes(1);
+      expect(seen).toEqual(['conversation']);
+      expect(removed).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(HOLDER_OBSERVER_FAILED, failure);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('H6 the test reset forgets every listener', () => {
@@ -211,5 +222,24 @@ describe('BF-1095 onHolderChange', () => {
     acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
     expect(currentHolder()?.holder).toBe('conversation');
     expect(forgotten).not.toHaveBeenCalled();
+  });
+
+  it('H7 a throwing listener is reported once per page, and the test reset reports it again', () => {
+    // H7: the same observer throws at a grant and at its release; only the first is reported until the reset.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const thrower = () => { throw new Error('observer failed again'); };
+      onHolderChange(thrower);
+      const lease = acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+      release(lease!);
+      expect(currentHolder()).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+      _resetForTests();
+      onHolderChange(thrower);
+      acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
