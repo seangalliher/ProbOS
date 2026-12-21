@@ -1194,3 +1194,97 @@ gh pr list --state open   (#2220 only)
 | 7 | `micHolderLabel` is defined and used only in `IntentSurface.tsx` | `Grep "has the microphone\|micHolderLabel\|stt-main-chat-yielded" ui/src` | `IntentSurface.tsx:51`, `:1066` for the name | yes |
 | 8 | The real loop runs in no IntentSurface render test | `Grep "wakeWordEnabled: true" ui/src -l`, then each file | `audioRender` spies `startWakeWordLoop` (`:77`); `engage` mocks the module (`:16`); `BridgeEnvironmentFeed.ad1202.test.tsx` names no IntentSurface or wakeWord import | yes |
 | 9 | No issue covers W3 or §9's first deferral | `gh search issues "wake word loop restart agentsMap"`, `"stopListening wake word teardown"`, `"wake word restarts every agent state"` | `[]` each | yes |
+
+## Build notes
+
+Written at M3 on 2026-12-21 from the tree at `67096300c` (branch `fix/bf-1099-wake-word-loop-parks-visibly-20261221`), the Builders' reports and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's; the figures below are measurements, each labelled with its command and tree. The contract is the Architect's ranking and draft of 2026-12-21 (after BF-1098's merge). Before the build the orchestrator found prose defects in the draft (a census of the mocks of `wakeWord` that missed a third one, an Absence row whose claim the identifier `heldBy` contradicts, a section 8 bullet that section 9 contradicts, a consequence sentence nothing checks, and a false sentence of the Architect's own), and the Architect corrected it with five pairs, applied before the contract was saved. Review round 1 found eleven findings and no defect in the production code: nine in the contract's text and two gaps in the new test file; the Architect repaired them with 27 pairs and two revised cases, and round 2 re-reviewed that delta and found them resolved and one more finding in the contract's live-check wording, repaired with one deletion and re-reviewed in round 3: `READY`, `Size findings: 0` and no finding.
+
+### What was built
+
+- `9e5f0f876` BF-1099: the build prompt (the wake-word loop shows its pause under press-to-talk or a conversation, drops a command cut by it, listens again after the release, and stops only its own recognition)
+- `2b1c0b2a6` BF-1099, M1: the two new test files (red first on the base)
+- `80e373ef9` BF-1099, M2: the wake-word loop follows the arbiter's holder, parks visibly, re-arms on a microtask and cancels only its own recognition (candidate c1, reviewed in round 1)
+- `e28c36553` BF-1099: the contract after round 1 (the Architect's 27 pairs on the findings R1 to R11)
+- `7bbf616b7` BF-1099: the two repaired cases of the new test file (L-G1 asserts its parked premise, L-G2 keeps the dropped-command notice across a holder rename)
+- `6f02716a0` Merge origin/main into the branch (the main lane's #2221, BF-1096: no file of this branch and no file under `ui/`)
+- `67096300c` BF-1099: the contract after round 2 (the Architect's pair on the finding R12)
+
+The base of this change is `a107af5dd` (the merge of #2220 into `origin/main`). `git diff --numstat a107af5dd 6f02716a0 -- ui` (449 insertions, 46 deletions; the `ui` tree is `134bf295a7d7dbdaaa751b8bec0a0438586f201a` at c2 and after the merge of `origin/main`):
+
+```
+84	0	ui/src/__tests__/WakeWordIndicator.park.bf1099.test.tsx
+257	0	ui/src/__tests__/wakeWord.park.bf1099.test.ts
+78	36	ui/src/audio/wakeWord.ts
+1	8	ui/src/components/IntentSurface.tsx
+29	2	ui/src/components/WakeWordIndicator.tsx
+```
+
+The three production files are the contract's 16 blocks (WW-E1 to WW-E9 in `wakeWord.ts`; IND-E1 to IND-E5 in `WakeWordIndicator.tsx`; IS-E1 and IS-E2 in `IntentSurface.tsx`) and the two test files are its two whole-file blocks (T-L and T-I). The orchestrator's script `check_blocks_s2b4.py` (not in the repository) dry-applied the 16 blocks to the base's files in memory (each SEARCH once at its step; each `old` line of section 6 once) and emitted the expected files, for the draft, for the contract as saved after the first corrections and again after round 1's repair (the three production files' hashes are identical in all three emissions); its companion `emit_newfile_blocks.py` wrote the two whole-file blocks as CRLF files. The sha256 of each file (working-tree line endings), which the files in the tree equal after each commit, with the git blob id at the merge commit:
+
+| File | Base (`a107af5dd`) | After M2 (blob) |
+|---|---|---|
+| `wakeWord.ts` | `B25C65F5DAD20E9ABE4AB2FA986671811EA0BE254AD8A8FA8086C8D44F7FE23A` | `B865980CCC200CAF6A00F522C1CFC5F69F176D92B2CDA07CD33FCC3B17B65D0A` (`6a8d77e14be5`) |
+| `WakeWordIndicator.tsx` | `14DC11FB84383F584D92B77888F23343D102CD811459575E5D2DDA60D89B88FB` | `1828B9128C9C2E3DAE366C3A73B68AF79352E18FB61B6A3EB814AC7793F29686` (`4cdd42eb76d7`) |
+| `IntentSurface.tsx` | `949FA7136E6EDE85626A2DC630DCF5770591924C4C2004A31F13B7512563C200` | `148678D3CD70B939E38891A396DA8D876C41EFEF29CF54F93F59A098F385A035` (`a15c534fc665`) |
+| `wakeWord.park.bf1099.test.ts` (new) | none | at M1 and c1: `81B31AEB129DA13BE4E68EEC11AD9DE9D02302F7EB93E0EA9A027F44E48CFA87` (11,178 bytes); after round 1's repair (c2): `4DC4BA63E1E391F55010AB470B26B3A608B877A15C6D2A576F00070784201301` (12,035 bytes; `cc8d88a88bac`) |
+| `WakeWordIndicator.park.bf1099.test.tsx` (new) | none | `5406DD9366D4DAAE8A3339215C810D5956FDAAEC78BFBAA7D7E69B0BDA4C684D` (3,568 bytes; `252c0e0f43c4`) |
+
+### Red first (M1) and the focused set (M2)
+
+The Builder's guarded runs (`vitest_guarded.ps1`, one worker; each row is the run's `Test Files` and `Tests` summary lines, read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`, labels `m1-bf1099-baseA`, `m1-bf1099-baseB`, `m1-bf1099-red`, `m2-bf1099-runA` and `m2-bf1099-runB`):
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Base A (the ten existing files of Run A) | base | 10 | 85 passed |
+| Base B (Run B) | base | 3 | 22 passed |
+| Run M1 (the two new files) | the base's production files, M1's tests (c1's text) | 2 failed | 8 failed, 2 passed (10) |
+| Run A (12 files) | c1 | 12 | 95 passed |
+| Run B (3 files) | c1 | 3 | 22 passed |
+
+M1's 8 failures were each an assertion failure with the first assertion the contract's section 4 table names: L-R1 and L-R2 (`currentHolder()` is null, not the wake-word lease), L-P1 (the state is `fallback-armed`), L-D1 (`onWake` was called once), L-T1 (`onResult` was called with `half a sentence`), L-G2 (the detail is `{fallbackReason}`), I-P1 (`data-state` is `fallback-armed`) and I-D1 (`data-state` is `fallback-capturing`); L-G1 and L-G3 were green guards. Run A's warning lines were the base's plus one "[wakeWord] Voice unavailable: ONNX runtime failed to load" line for each of the 10 new cases (26 against 16), with no `act(` warning; Run B's were identical to the base's.
+
+After round 1's repair (L-G1 asserts that the loop is parked before and after the second press-to-talk starts, so it no longer passes on the base; L-G2 captures a command first and asserts the dropped-command notice under both holder names) the Builder's guarded runs (`r1-bf1099-m1`, `r1-bf1099-runA`) passed 10 of 10 and 95 of 95 (the warning lines unchanged), and the orchestrator measured the revised cases on a scratch work tree holding the base's three production files and c2's two test files (`r1-bf1099-basemeasure`): 9 failed and 1 passed (10). Red: L-R1, L-R2, L-P1, L-D1, L-T1, L-G1 (the first assertion that fails is `expect(getWakeWordState()).toBe('fallback-parked')`, which receives `fallback-armed`), L-G2 (the detail is `{ trigger: 'computer' }`, not `{ heldBy: 'conversation', commandDropped: true }`), I-P1 and I-D1; green: L-G3.
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_generic2.py` (not in the repository; a row counts as killed only when every case id its cell names fails; its logs carry the label prefix `b1099r1-`), run on c2's tree (the production files equal the oracle's final stage), 17:18:28 to 17:19:51Z on 2026-12-21: each row one guarded run (one worker) of the test file section 6 names, the file restored and hashed after each run. The baseline passes first; each row is killed by every case it names:
+
+| Run | File mutated | Test file run | Failed of total | Failed cases |
+|---|---|---|---|---|
+| BASE (the two new files, unedited code) | none | both files | 0 of 10 | none |
+| W1 | `wakeWord.ts` | `wakeWord.park.bf1099.test.ts` | 2 of 8 | L-G1, L-P1 |
+| W2 | `wakeWord.ts` | the same | 6 of 8 | L-D1, L-G1, L-G2, L-P1, L-R1, L-R2 |
+| W3 | `wakeWord.ts` | the same | 1 of 8 | L-R2 |
+| W4 | `wakeWord.ts` | the same | 2 of 8 | L-D1, L-G2 |
+| W5 | `wakeWord.ts` | the same | 5 of 8 | L-D1, L-G2, L-P1, L-R1, L-R2 |
+| W6 | `wakeWord.ts` | the same | 1 of 8 | L-G3 |
+| W7 | `wakeWord.ts` | the same | 5 of 8 | L-D1, L-G1, L-G2, L-P1, L-R1 |
+| W8 | `wakeWord.ts` | the same | 1 of 8 | L-G2 |
+| I1 | `WakeWordIndicator.tsx` | `WakeWordIndicator.park.bf1099.test.tsx` | 2 of 2 | I-D1, I-P1 |
+| I2 | `WakeWordIndicator.tsx` | the same | 1 of 2 | I-D1 |
+
+0 restore failures in the 11 runs; every run ended as expected (the runner's `expect_ok`). The first campaign run, on c1 with 9 rows before round 1's repair (`b1099-`, 16:15:38 to 16:17:04Z), killed every row too; W8, the row for the retained dropped-command notice, is round 1's addition.
+
+### Type check, the whole UI suite and a real-browser check
+
+- `npx tsc -b` through `tsc_guarded.ps1` (milestones `bf1099-c1` and `bf1099-c2`): exit 0 on c1 in 19.3 s (peak 1,376 MB, 16:53Z) and on c2 in 18.8 s (peak 1,454 MB, 17:20Z).
+- The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards) on c1, 16:53 to 17:12Z: shard 1 282 files, 3499 passed (vitest, exit 0 in 587.8 s with a peak tree memory of 1,385 MB); shard 2 281 files, 3263 passed and 1 skipped (exit 0 in 532.4 s, peak 1,447 MB); total 563 files, 6762 passed and 1 skipped (the previous change's run: 561 files, 6752 and 1; the difference is this change's 2 new files and 10 new cases); the operator's live archive was unchanged after each shard. c2's `ui` tree differs from the suite's by the repaired test file only (the focused runs above cover it); the commits after c2 change the documents and merge `origin/main` (no path under `ui/`).
+- A real-browser check by the orchestrator (record `live-bf1099-chromium.md`, outside the repository): Chromium through Playwright on a production build of the candidate's `ui` tree, with a fake `SpeechRecognition` and every `/api` request answered 404 (no vessel was listening). With wake-word mode on, clicking the main chat's microphone button gave `fallback-parked` with one circle and "Wake word paused: press-to-talk has the microphone." (the loop's recognizer aborted, the press-to-talk's live); after that session ended the indicator returned to `fallback-armed` with two circles and a new loop recognizer started; a wake phrase followed by a click gave the label with "The command after the wake phrase was not sent." and no POST to `/api` in the 12 seconds that follow (past both capture timers); switching wake-word listening off while a press-to-talk was active left its recognizer unaborted and live. The check does not show Chrome's real recognizer, a real voice, or Part B (a conversation holding the microphone).
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builders), by reading.
+
+- **Round 1** (c1 = `80e373ef9`, the whole candidate including this contract's text): `NOT READY`, `Size findings: 0`. No defect in the production code: the state machine, the microtask re-arm (traced through press-to-talk, press-to-talk replacing press-to-talk, a conversation, a queued same-priority promotion and a profile's browser capture), the teardown, the deletions and the indicator with its consumers all held. Eleven findings, all ordinary reach and introduced by this change: R1 (P2, text) section 11 required the BF enumeration to still give BF-1099 as free, which the change's own commits falsify; R2 the documents commit's message clause; R3 the exclusion of the two cap-culprit files from every run against the whole-suite requirement, and a broad-gate claim (the gate is the Python suite); R4 "exactly while" for a state that changes on a microtask; R5 L-G1 never asserted the parked state and passed on the base; R6 no test of the retained dropped-command notice across a holder rename; R7 four false descriptions of the tests; R8 an Absence row's Found cell; R9 live-check step 3's "before this change nothing happened"; R10 section 8's "the commit paths"; R11 placeholders outside code spans. The orchestrator verified each by command.
+- **Repair of round 1.** The Architect answered `Design: holds` with 27 pairs (`c1b` = `e28c36553`: deletions and pointers, one added condition in the DECISIONS rule, new L-G1 and L-G2 text, the mutation row W8 and its totals) and the Builder applied the two cases (`c2` = `7bbf616b7`; the file equals the oracle emitted from the repaired contract).
+- **Round 2** (the delta c1 to c2, with the records): `NOT READY`, `Size findings: 0`. R1 to R11 resolved (each re-searched on c2), the repaired cases traced against the real `speechInput` and the arbiter and against the base, W8 and the other nine rows' replacement texts checked against what the runner writes, no contract hunk unaccounted for by a pair, production blobs unchanged. One finding, **R12** (P3, ordinary, text, present at c1): live-check step 2 said "when the button stops listening, the amber breathing ring returns", but the main chat's button leaves the listening state when the sentence arrives and the loop re-arms only when the recognition session ends (the orchestrator's browser record shows both moments).
+- **Repair of round 2 and round 3.** The Architect answered `Design: holds` with one deletion (`c3` = `67096300c`): live-check step 2 now ends "Expected: it is sent. The amber breathing ring returns and the label goes."; steps 3, 4 and 7 needed no change. **Round 3** (the delta from the merge `6f02716a0` to c3, with the records): `READY`, `Size findings: 0`, no finding. R12 resolved: the deleted clause has 0 occurrences in the contract and no remaining assertion in section 12 makes the button's state the cue for the re-arm; the expectation that remains matches the release chain (the session's `onend` cancels and releases its lease, the arbiter notifies, the loop re-arms on a microtask, the indicator returns to breathing and drops the label); steps 3 to 7 and the decision table's "keeps breathing" row read correctly with it. Nothing else changed: the delta lists one file, the contract, and its word diff is the one clause (`[-When the button stops listening, the-]{+The+}`); the `ui` tree is the same at c2, the merge and c3 (`134bf295a7d7dbdaaa751b8bec0a0438586f201a`); section 4's and section 6's normalised hashes are equal across the three commits; the two new commit messages end with `Refs #2034` and hold no closing keyword. A production-file diff from `e28c36553` to c3 prints nothing.
+
+### Departures
+
+None in code. The contract's text changed after the build: five pairs before it was saved, 27 pairs after round 1 and one deletion after round 2 (each recorded above); the new test file's L-G1 and L-G2 changed after round 1 (c2). The production files equal the oracle's final stage at every commit.
+
+### Findings recorded
+
+- **Section 9's deferrals**, to be filed on #2034 as new items after the merge, each after a duplicate search: the loop restarts on every replacement of the store's agents map (`IntentSurface.tsx:324`, `useStore.ts:3647` and `:3685`: the next change on #2034); the "Voice unavailable: ONNX runtime failed to load" label disappears at the first park or capture (each state change replaces the detail); a recognition that fails to start leaves the loop armed with nothing listening (`speechInput.ts` `spawn`'s `catch` and the loop's `onError`).
+- **W3** (the loop's teardown stopped whichever capture was active) was found by the Architect while drafting and is repaired here; it is filed on #2034 as an item already checked.
