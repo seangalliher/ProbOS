@@ -40,11 +40,11 @@ Files: `ui/src/utils/crewScopeFetch.ts`, `ui/src/audio/conversationController.ts
    - 401 `missing_or_malformed_authorization`: "The vessel requires its crew-scope token: open the HXI with it. Nothing was sent."
    - 401 `invalid_token`: "The token in this page's address was refused. Nothing was sent."
    - 403 `crew_scope_token_unavailable`: "The crew-scope token cannot be read on the vessel. Nothing was sent."
-3. **The chat send** checks `crewScopeRefusal` right after reading the body. A refusal sets ProfileChatTab's `crewScopeNotice` state (the text and the agent of the refused turn) and returns. The notice is a `role="status"` strip above the composer, beside BF-1088's and BF-1025's strips (`ProfileChatTab.tsx:3019-3036`), as the Ward Room keeps its refusal strip in component state (`WardRoomThreadDetail.tsx:75`, `:115`, `:380`). So it shows with an active thread, where the displayed transcript is the thread's (`profileTranscript.ts:100-106`), and without one. Nothing is added as the agent's message, nothing is copied into the transcript and nothing enters the per-agent buffer, whose rows go into the next turn's history (`ProfileChatTab.tsx:1987-1991`). The strip shows while the view shows the refused turn's agent, and is cleared when the next send or open-mic turn starts.
+3. **The chat send** checks `crewScopeRefusal` right after reading the body. A refusal sets ProfileChatTab's `crewScopeNotice` state (the text and the agent of the refused turn) and returns. The notice is a `role="status"` strip above the composer, beside BF-1088's and BF-1025's strips (`ProfileChatTab.tsx:3019-3036`), as the Ward Room keeps its refusal strip in component state (`WardRoomThreadDetail.tsx:75`, `:115`, `:380`). So it shows with an active thread, where the displayed transcript is the thread's (`profileTranscript.ts:100-106`), and without one. Nothing is added as the agent's message, nothing is copied into the transcript and nothing enters the per-agent buffer, whose rows go into the next turn's history (`ProfileChatTab.tsx:1987-1991`). The strip shows while the view shows the refused turn's agent, and is cleared when the next send or open-mic turn starts. The notice is one slot, for the latest attempt: each send that passes `sendText`'s guards (P-E6) and each transcript the 1:1 arm's `onTranscript` receives (P-E4) takes the next number from the counter `crewScopeAttemptRef`, and a refusal is written only while its attempt still holds the latest number. So a late answer of another agent, or of the same agent's other path (typed or open mic), can neither replace a newer turn's notice nor bring one back after a newer turn cleared it; that older refusal is not shown (V-F1, V-F2). Between two open-mic turns of one arm the fence follows the arm's latest transcript (§9, stated limits).
 4. **The open-mic voice turn.**
-   - The controller reads the body only on a 401 or 403, so every other non-OK answer behaves as before.
+   - Among non-OK answers, the controller reads the body only on a 401 or 403, so every other non-OK answer behaves as before.
    - On a crew-scope refusal it calls a new optional `ArmOptions.onRefused(notice)` in a `try` whose `catch` logs a `console.warn` (as `conversationController.ts:485` does for the arm's pause getter), then returns to listening.
-   - ProfileChatTab's 1:1 arm passes `onRefused`, which sets `crewScopeNotice` (item 3). The arm's `onTranscript` clears it when the next open-mic turn starts; `sendText` clears it when the next send starts.
+   - ProfileChatTab's 1:1 arm passes `onRefused`, which sets `crewScopeNotice` while the arm's latest transcript is the latest attempt (item 3). The arm's `onTranscript` clears it when the next open-mic turn starts; `sendText` clears it when the next send starts.
 5. **The Ward Room's 4xx strip** shows `crewScopeRefusal`'s text when it matches; otherwise it keeps BF-812's text.
 6. **The call greeting** only changes to `jsonPost`. A refused greeting opens the call quietly, as any failed greeting does today.
 
@@ -58,6 +58,8 @@ Files: `ui/src/utils/crewScopeFetch.ts`, `ui/src/audio/conversationController.ts
 - Adding `?token=` to the request URL.
 - The notice as a row in the per-agent buffer (`addAgentMessage`, as BF-812's denial): the displayed transcript shows that buffer only with no active thread (`profileTranscript.ts:100-106`), and the row would go into the next turn's history as the agent's (`ProfileChatTab.tsx:1987-1991`).
 - The notice as a client-only row in the thread's messages: the next transcript load drops a row that was there when it started (`useStore.ts:2510-2514`).
+- Notices kept per agent (a map from agent to notice): alone it does not stop an older answer of the same agent (a late typed refusal after a newer open-mic turn); with a counter per agent it would, but it keeps a refusal that a newer turn of another agent superseded, against item 3's one slot, and every clear writes a new map, a state update even when nothing is shown.
+- Fencing on `greetTokenRef`: it already guards the greeting's yield (`ProfileChatTab.tsx:1452`) and a send's reply speech (`:2080`, `:2208`); an open-mic turn that bumped it would change both.
 
 ## 3. The change
 
@@ -199,6 +201,7 @@ import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
       // notice above the composer, never the agent-authored '(no response)' below.
       const sendRefusal = crewScopeRefusal(res.status, data);
       if (sendRefusal !== null) {
+        if (crewScopeAttemptRef.current !== crewScopeAttempt) return; // BF-1102: a newer send or open-mic turn owns the notice
         setCrewScopeNotice({ agentId: requestAgentId, text: sendRefusal });
         return;
       }
@@ -215,17 +218,20 @@ import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
 =======
       onTranscript: (text: string) => {
         setInput(text);
+        armNoticeAttempt = ++crewScopeAttemptRef.current; // BF-1102: this open-mic turn is now the latest attempt
         setCrewScopeNotice(null); // BF-1102: a new open-mic turn; a refusal of it shows its own notice
       },
-      // BF-1102 (#2034 F9): a voice turn the route's crew-scope check refused is shown above the composer, not dropped.
+      // BF-1102 (#2034 F9): a voice turn the route's crew-scope check refused is shown above the composer, not dropped,
+      // unless a newer attempt has started since this arm's latest transcript (the notice is one slot).
       onRefused: (notice: string) => {
+        if (crewScopeAttemptRef.current !== armNoticeAttempt) return; // BF-1102: a newer attempt owns the notice
         setCrewScopeNotice({ agentId: armAgentId, text: notice });
       },
       // BF-290: wire agent-reply path. Without this the controller posts the
 >>>>>>> REPLACE
 ```
 
-**P-E5** (`:467-469`, the notice's state)
+**P-E5** (`:467-469`, the notice's state and its attempt counter)
 ```
 <<<<<<< SEARCH
   const [sending, setSending] = useState(false);
@@ -238,10 +244,13 @@ import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
   // BF-1102 (#2034 F9): a refusal by the chat route's crew-scope check, kept with the agent of the refused turn and
   // shown above the composer, as the Ward Room's refusal strip is, so it shows with or without an active thread.
   const [crewScopeNotice, setCrewScopeNotice] = useState<{ agentId: string; text: string } | null>(null);
+  // BF-1102: the number of the latest attempt from this view (a send, or a transcript of the 1:1 arm). A refusal is
+  // written only while its attempt is still the latest.
+  const crewScopeAttemptRef = useRef(0);
 >>>>>>> REPLACE
 ```
 
-**P-E6** (`:1975-1977`, a new send clears the notice)
+**P-E6** (`:1975-1977`, a new send clears the notice and takes the next attempt)
 ```
 <<<<<<< SEARCH
     let unheldView: AD791aChatThreadView | null = null;
@@ -252,6 +261,7 @@ import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
     setInput('');
     setSending(true);
     setCrewScopeNotice(null); // BF-1102: a new attempt; a refusal of it shows its own notice
+    const crewScopeAttempt = ++crewScopeAttemptRef.current; // BF-1102: this send is now the latest attempt
 >>>>>>> REPLACE
 ```
 
@@ -275,6 +285,20 @@ import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
           {crewScopeNotice.text}
         </div>
       )}
+>>>>>>> REPLACE
+```
+
+**P-E8** (`:2563-2565`, the 1:1 arm's latest attempt)
+```
+<<<<<<< SEARCH
+    let replyTurn = 0;
+    let ending = false; // BF-1025 S2a: set when this view ends the arm
+    endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (chat)
+=======
+    let replyTurn = 0;
+    let armNoticeAttempt = 0; // BF-1102: the attempt number of this arm's latest transcript
+    let ending = false; // BF-1025 S2a: set when this view ends the arm
+    endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (chat)
 >>>>>>> REPLACE
 ```
 
@@ -337,7 +361,7 @@ import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
 - **TG** = a `describe` appended to `ProfileChatTab.callGreeting.bf1023.test.tsx`, reusing its harness (`:132-238`).
 - **TW** = a `describe` appended to `WardRoomThreadDetail.bf812.test.tsx`, reusing its harness (`:28-118`).
 
-**Fourteen cases:** eleven red on the base, three green guards. No case holds a deferred request. Each case that sets `?token=` restores `/` in an `afterEach`, which also runs after a failure.
+**Sixteen cases:** thirteen red on the base, three green guards. V-F1 and V-F2 each hold one chat answer and release it in a `finally`; no other case holds a deferred request. Each case that sets `?token=` restores `/` in an `afterEach`, which also runs after a failure.
 
 | Case | File | Base | The first assertion that fails on the base |
 |---|---|---|---|
@@ -351,6 +375,8 @@ import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
 | V-O3 | TV | green | (guard: a 404 adds no notice, its body is not read, and the mic listens again) |
 | V-O4 | TV | red | the `waitFor` on `notice()` times out: no `bf1102-crew-scope-notice` element |
 | V-N0 | TV | green | (guard: no token, no Authorization header) |
+| V-F1 | TV | red | the `waitFor` on `notice()` after f9-other's turn times out (on c3: after f9-host's held answer is released, `notice()?.textContent` is `undefined`, not REQUIRED) |
+| V-F2 | TV | red | `Authorization` is `null`, not `Bearer tok-f9` (on c3: after the held answer is released, `notice()` holds UNAVAILABLE, not `null`) |
 | G-B1 | TG | red | `Authorization` is `null`, not `Bearer tok-f9` |
 | W-B1 | TW | red | `Authorization` is `null`, not `Bearer tok-f9` |
 | W-N0 | TW | green | (guard: no token, no Authorization header) |
@@ -361,6 +387,8 @@ import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
 - V-S2 asserts the chat send posted `thread_id: 'dm'` (a warm thread); V-S3 asserts its post has no `thread_id` (a cold chat).
 - V-S1 and V-O1 assert which sender produced the POST: the chat send's body has `attachment_ids`; the controller's does not.
 - G-B1 asserts the greeting was posted before it reads the header.
+- V-F1 asserts, before the release, that f9-host's post is held and f9-other's open mic listens with one transcript listener and shows its own refusal; after the release, that the held answer was read and the composer is enabled (the send finished).
+- V-F2 asserts that the spoken turn's post carries the token and is held with the controller in `submitted`, and that the typed send was posted and finished before the release; after the release, that the held answer was read and the mic listens again.
 
 **TU (new file `ui/src/utils/__tests__/crewScopeFetch.refusal.f9.test.ts`):**
 ```ts
@@ -484,6 +512,7 @@ import { _resetForTests as resetMicArbiter } from '../../../audio/speechRecognit
 
 const AGENT_ID = 'f9-host';
 const OTHER_ID = 'f9-other';
+const OTHER_CHAT_URL = `/api/agent/${OTHER_ID}/chat`;
 const CHAT_URL = `/api/agent/${AGENT_ID}/chat`;
 const TTS_KEY = `hxi_chat_tts_${AGENT_ID}`;
 const MIC_KEY = `hxi_chat_mic_mode_${AGENT_ID}`;
@@ -839,6 +868,107 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
     expect(posts[0].headers.has('Authorization')).toBe(false);
     expect(posts[0].headers.get('Content-Type')).toBe('application/json');
   });
+
+  // V-F1: the Captain's typed message to f9-host is unanswered when he switches to f9-other and speaks; the route
+  // refuses both (the same page, so the same answer), f9-other's first. The older refusal must not take the one slot.
+  it('V-F1 an older typed refusal of one agent does not erase the newer open-mic refusal of the agent shown', async () => {
+    localStorage.setItem(`hxi_chat_mic_mode_${OTHER_ID}`, 'conversation');
+    localStorage.setItem(`hxi_chat_tts_${OTHER_ID}`, '0');
+    seedCold(false);
+    const route = vi.mocked(global.fetch).getMockImplementation();
+    const held: Array<() => void> = [];
+    vi.mocked(global.fetch).mockImplementation((input, init) => {
+      if (String(input) === CHAT_URL && init?.method === 'POST') {
+        const late = answer(401, { detail: 'missing_or_malformed_authorization' });
+        chatResponses.push(late);
+        return new Promise<Response>((resolve) => { held.push(() => resolve(late)); });
+      }
+      if (String(input) === OTHER_CHAT_URL && init?.method === 'POST') {
+        const refused = answer(401, { detail: 'missing_or_malformed_authorization' });
+        chatResponses.push(refused);
+        return Promise.resolve(refused);
+      }
+      return route!(input, init);
+    });
+    try {
+      const view = render(<ProfileChatTab agentId={AGENT_ID} />);
+      await act(async () => { await flush(); });
+      expect(useStore.getState().threadIdByAgent.has(AGENT_ID)).toBe(false);
+      expect(notice()).toBeNull();
+
+      sendTyped('to host');
+      await act(async () => { await flush(); });
+      expect(chatPosts().map((post) => post.body.message)).toEqual(['to host']);
+      expect(held).toHaveLength(1);
+
+      await act(async () => { view.rerender(<ProfileChatTab agentId={OTHER_ID} />); await flush(); });
+      await waitFor(() => expect(getConversationState()).toBe('listening'));
+      await act(async () => { await flush(); });
+      expect(getConversationState()).toBe('listening');
+      expect(hardware.transcripts.size).toBe(1);
+      expect(notice()).toBeNull();
+
+      await captainSays('to other');
+      expect(chatResponses).toHaveLength(2);
+      await waitFor(() => expect(notice()?.textContent).toBe(REQUIRED));
+
+      await act(async () => { for (const release of held.splice(0)) release(); await flush(); });
+      await act(async () => { await flush(); });
+      expect(chatResponses[0].json).toHaveBeenCalled();
+      expect(screen.getByPlaceholderText('Message...')).toHaveProperty('disabled', false);
+      expect(notice()?.textContent).toBe(REQUIRED);
+
+      await act(async () => { view.rerender(<ProfileChatTab agentId={AGENT_ID} />); await flush(); });
+      expect(notice()).toBeNull();
+      expect(conversation()).toEqual([{ role: 'user', text: 'to host' }]);
+    } finally {
+      for (const release of held.splice(0)) release();
+    }
+  });
+
+  // V-F2: the page's token cannot be read on the vessel yet (BF-908's lock); the Captain's spoken turn to f9-host is
+  // unanswered when he types to the same agent; the typed send is answered (the lock has cleared), then the spoken
+  // turn's older 403 arrives. It must not bring a notice back over the newer, answered turn.
+  it('V-F2 an older open-mic refusal that arrives after a newer typed send of the same agent is not shown', async () => {
+    window.history.replaceState({}, '', `/?token=${TOKEN}`);
+    await openMic(false, false);
+    const route = vi.mocked(global.fetch).getMockImplementation();
+    const held: Array<() => void> = [];
+    let chatCalls = 0;
+    vi.mocked(global.fetch).mockImplementation((input, init) => {
+      if (String(input) === CHAT_URL && init?.method === 'POST') {
+        chatCalls += 1;
+        if (chatCalls === 1) {
+          const late = answer(403, { detail: 'crew_scope_token_unavailable' });
+          chatResponses.push(late);
+          return new Promise<Response>((resolve) => { held.push(() => resolve(late)); });
+        }
+      }
+      return route!(input, init);
+    });
+    try {
+      await captainSays('spoken');
+      const spoken = chatPosts();
+      expect(spoken.map((post) => post.body.message)).toEqual(['spoken']);
+      expect(spoken[0].headers.get('Authorization')).toBe(`Bearer ${TOKEN}`);
+      expect(held).toHaveLength(1);
+      expect(getConversationState()).toBe('submitted');
+
+      sendTyped('typed');
+      await act(async () => { await flush(); });
+      expect(chatPosts().map((post) => post.body.message)).toEqual(['spoken', 'typed']);
+      expect(screen.getByPlaceholderText('Message...')).toHaveProperty('disabled', false);
+      expect(notice()).toBeNull();
+
+      await act(async () => { for (const release of held.splice(0)) release(); await flush(); });
+      await act(async () => { await flush(); });
+      expect(chatResponses[0].json).toHaveBeenCalled();
+      expect(getConversationState()).toBe('listening');
+      expect(notice()).toBeNull();
+    } finally {
+      for (const release of held.splice(0)) release();
+    }
+  });
 });
 ```
 
@@ -963,6 +1093,7 @@ describe('BF-1102 (#2034 F9) -- the DM post carries the page\'s crew-scope token
   - plus `conversationController.ts`, `ProfileChatTab.tsx` and `WardRoomThreadDetail.tsx`.
   - No test mocks the module (Absence row 3).
 - **`ArmOptions` producers:** `ProfileChatTab.tsx:2484` (the meeting arm, which passes `submitTranscript`, so the built-in POST never runs) and `:2566` (the 1:1 arm, which gains `onRefused`).
+- **`crewScopeAttemptRef`:** written by `sendText` (P-E6) and the 1:1 arm's `onTranscript` (P-E4); read by the send's refusal (P-E3) and the arm's `onRefused` (P-E4). A call turn goes through `sendText`, so it takes its attempt there.
 - **Readers as text** (`Grep "import\.meta\.glob|\?raw['\"]|readFileSync" ui/src`):
   - `ProfileChatTab.tsx?raw` is read by `voice.balancedEnd:20`, `a2ui:26`, `ad1062:10`, `ad1075:6`, `audioControl:82`, `voicewave:12` and `threadTranscript:28`.
   - `singleEntry.guard.ad1308.test.ts:9-11` globs every production source for `openAgentProfile|openGroupChatThread|openWardRoom`, which §3 does not write.
@@ -999,6 +1130,10 @@ describe('BF-1102 (#2034 F9) -- the DM post carries the page\'s crew-scope token
 | R15 | pct | (empty) | V-S3 (TV) |
 | R16 | pct | below | V-S3 (TV) |
 | R17 | ctrl | below | V-O3 (TV) |
+| R18 | pct | (empty) | V-F1 (TV) |
+| R19 | pct | (empty) | V-F2 (TV) |
+| R20 | pct | below | V-F1 (TV) |
+| R21 | pct | below | V-F2 (TV) |
 
 ```
 R1  old: "    const resp = await jsonPost(`/api/agent/${owner.agentId}/chat`, { message: trimmed, history }); // BF-1102: the page's crew-scope token"
@@ -1025,8 +1160,14 @@ R16 old: "      {crewScopeNotice !== null && crewScopeNotice.agentId === agentId
     new: "      {crewScopeNotice !== null && ("
 R17 old: "      if (resp.status === 401 || resp.status === 403) {"
     new: "      if (resp.status >= 400) {"
+R18 old: "        if (crewScopeAttemptRef.current !== crewScopeAttempt) return; // BF-1102: a newer send or open-mic turn owns the notice"
+R19 old: "        if (crewScopeAttemptRef.current !== armNoticeAttempt) return; // BF-1102: a newer attempt owns the notice"
+R20 old: "        armNoticeAttempt = ++crewScopeAttemptRef.current; // BF-1102: this open-mic turn is now the latest attempt"
+    new: "        armNoticeAttempt = crewScopeAttemptRef.current;"
+R21 old: "    const crewScopeAttempt = ++crewScopeAttemptRef.current; // BF-1102: this send is now the latest attempt"
+    new: "    const crewScopeAttempt = crewScopeAttemptRef.current;"
 ```
-- Totals: 17 rows (4 ctrl, 8 pct, 2 wr, 3 util). The quotes in the block delimit each line and are not part of it.
+- Totals: 21 rows (4 ctrl, 12 pct, 2 wr, 3 util). The quotes in the block delimit each line and are not part of it.
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB)
 
@@ -1066,14 +1207,14 @@ No `tsc` while a gate runs.
 |---|---|---|---|---|
 | Oracle | orchestrator, before M1 | §4's, then §3's | From the saved prompt, on the base: write TU and TV and apply TG and TW (stage `tests`), then apply §3's blocks (stage `final`), each SEARCH matched once on the working-tree (CRLF) form; check each §6 `old` once in stage `final` | the base tree; the eight files' sha256 per stage |
 | M1 | Builder | TU, TV, TG, TW | Write and apply them on the base; run Run M1. §4's table must hold; a departure from it is a hard stop | each case's result and its first failing assertion; the four files' sha256 against stage `tests` |
-| M2 | Builder | U-E1, C-E1 to C-E3, P-E1 to P-E7, W-E1 to W-E3 | Run A, then Run B: all green | each run's counts and warning lines; the four production files' sha256 against stage `final` |
+| M2 | Builder | U-E1, C-E1 to C-E3, P-E1 to P-E8, W-E1 to W-E3 | Run A, then Run B: all green | each run's counts and warning lines; the four production files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
 
 - **Readings for the Builder:**
   - Apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it.
   - No `git stash`; stage by path.
-  - If V-S1, V-S2, V-O1, V-O2, V-O3, V-O4 or V-N0 fails at its `openMic` premise (not `listening`, no transcript listener, or the thread state), or V-S3 at its no-thread premise, stop and report. That is a harness finding for the Architect, not a red case.
+  - If V-S1, V-S2, V-O1, V-O2, V-O3, V-O4, V-N0 or V-F2 fails at its `openMic` premise (not `listening`, no transcript listener, or the thread state), V-S3 at its no-thread premise, or V-F1 or V-F2 at a premise asserted before or right after the held answer is released, stop and report. That is a harness finding for the Architect, not a red case.
 - **Re-runs:** if a mutated file's sha256 changes after the campaign, rerun that file's rows. If a review round changes a block, emit the oracle again before the Builder applies it.
 
 ## 8. What does not change
@@ -1096,6 +1237,7 @@ No `tsc` while a gate runs.
 
 **Stated limits (not deferred):**
 - The eight mirror tests (§5) keep copies of the old request.
+- Two open-mic turns of one arm can overlap: the controller posts every non-empty transcript the 1:1 arm hears, even while its last post is unanswered (`conversationController.ts:603-660`; the only state check is `inactive`, `:607`). `onRefused` carries no turn identity, so within one arm the fence follows the latest transcript, and an older turn's refusal that arrives after a newer turn of that arm started is shown. Both turns carry the page's one token, so they get the same answer unless the vessel's token state changes between them (BF-908's lock clears); then the older turn's true refusal shows until the next turn. Closing it needs a turn identity on `ArmOptions.onRefused`.
 - The desktop shell opens the HXI without `?token=` (Absence row 6). The consequence of that falls on the main lane's route change and is named in §11 step 6's text.
 
 ## 10. Review brief (paste to the Diff Reviewer)
@@ -1105,8 +1247,8 @@ No `tsc` while a gate runs.
 > **Verify these properties:**
 > 1. Each of `conversationController.ts`'s built-in POST, ProfileChatTab's greeting and send, and the Ward Room DM sends `Authorization: Bearer <t>` exactly when the page address has `?token=<t>`, and no Authorization header otherwise. The method, `Content-Type` and body are unchanged (V-S1, V-O1, G-B1, W-B1, V-N0, W-N0).
 > 2. `crewScopeRefusal` returns its text only for 401 `missing_or_malformed_authorization`, 401 `invalid_token` and 403 `crew_scope_token_unavailable`, and `null` for every other status or code, including `intent_denied` (U1, U2).
-> 3. A crew-scope refusal of the chat send shows the `bf1102-crew-scope-notice` strip above the composer, in a warm thread (V-S2) and in a chat with no thread (V-S3), and adds no agent, system or transcript row. The strip hides while another agent is shown and is cleared when the next send or open-mic turn starts (V-S3, V-O2). BF-812's intent refusal is handled as before (`ProfileChatTab.bf718.test.tsx:440-459`).
-> 4. The controller reads the body only on a 401 or 403 (a 404's body is not read: V-O3). It calls `onRefused` only for a crew-scope refusal, logs a failed `onRefused` with `console.warn` (by reading), checks ownership after each await and after the callback, and returns to listening on every non-OK answer (V-O2, V-O4, `conversationController.test.ts:420-432`).
+> 3. A crew-scope refusal of the chat send shows the `bf1102-crew-scope-notice` strip above the composer, in a warm thread (V-S2) and in a chat with no thread (V-S3), and adds no agent, system or transcript row. The strip hides while another agent is shown and is cleared when the next send or open-mic turn starts (V-S3, V-O2). A refusal is written only while its attempt (a send past `sendText`'s guards, or a transcript of the 1:1 arm) is still the latest from this view, so a late answer of another agent, or of the same agent's other path, neither replaces a newer turn's notice nor brings one back (V-F1, V-F2); within one arm the fence follows the latest transcript (§9). BF-812's intent refusal is handled as before (`ProfileChatTab.bf718.test.tsx:440-459`).
+> 4. Among non-OK answers, the controller reads the body only on a 401 or 403 (a 404's body is not read: V-O3). It calls `onRefused` only for a crew-scope refusal, logs a failed `onRefused` with `console.warn` (by reading), checks ownership after each await and after the callback, and returns to listening on every non-OK answer (V-O2, V-O4, `conversationController.test.ts:420-432`).
 > 5. The Ward Room shows the crew-scope text for those three refusals and BF-812's text for any other 4xx. It posts nothing to the thread on any 4xx, and still falls back on a 5xx (W-R1, `WardRoomThreadDetail.bf812.test.tsx:121-187`).
 > 6. Each new case asserts its premise first, its title starts with its case id, and every case that sets `?token=` restores `/` in an `afterEach`.
 >
@@ -1127,10 +1269,10 @@ No `tsc` while a gate runs.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1102 -- the HXI's direct-message posts send the page's crew-scope token, and a crew-scope refusal is shown (`<date>`, #2034 F9)
-   - **The rule.** Every UI post to `POST /api/agent/{agent_id}/chat` goes through `jsonPost` (crewScopeFetch), so it carries `Authorization: Bearer <t>` when the page address has `?token=<t>` and no Authorization header otherwise. A refusal by `require_crew_scope` (401 `missing_or_malformed_authorization` or `invalid_token`, 403 `crew_scope_token_unavailable`), matched on status and code together, is shown in the Captain's words: a strip above the composer in the chat and for the open-mic voice turn (component state, so it shows with or without an active thread), the Ward Room's refusal strip. A refused call greeting stays quiet.
+   - **The rule.** Every UI post to `POST /api/agent/{agent_id}/chat` goes through `jsonPost` (crewScopeFetch), so it carries `Authorization: Bearer <t>` when the page address has `?token=<t>` and no Authorization header otherwise. A refusal by `require_crew_scope` (401 `missing_or_malformed_authorization` or `invalid_token`, 403 `crew_scope_token_unavailable`), matched on status and code together, is shown in the Captain's words: a strip above the composer in the chat and for the open-mic voice turn (component state, so it shows with or without an active thread; one slot, written only for the latest send or open-mic turn), the Ward Room's refusal strip. A refused call greeting stays quiet.
    - **Why.** #2034 F9 (moved from #2200): the route labels a message "captain" for any caller that reaches it; the UI must send the token before the main lane gates the route, or the HXI's own DMs fail, silently or as a false "(no response)".
    - **Not covered.** The route change (main lane); `GET /chat/history`; `SelfImageTab`'s telemetry read; the two Captain-labelled write routes without crew scope (recorded on #2034).
-   - **Rejected.** A shared postAgentChat helper; a page-level "no token" banner; reading the body for every non-OK answer in the controller; matching on the status alone; the notice as a row in the per-agent buffer (hidden in a warm thread, and sent as the agent's history) or in the thread's messages (dropped by the next transcript load).
+   - **Rejected.** A shared postAgentChat helper; a page-level "no token" banner; reading the body for every non-OK answer in the controller; matching on the status alone; the notice as a row in the per-agent buffer (hidden in a warm thread, and sent as the agent's history) or in the thread's messages (dropped by the next transcript load); notices kept per agent (an older answer of the same agent still lands).
 4. **`docs/development/roadmap.md`:** no row.
 5. **`docs/research/reference-projects.md`:** no row. The change is UI plumbing and no row was examined.
 6. **#2034, after the merge (the orchestrator owns GitHub; #2034 stays open).**
@@ -1151,6 +1293,7 @@ No `tsc` while a gate runs.
 - Decided by the Architect:
   - all four sites post through `jsonPost`;
   - a crew-scope refusal is shown above the composer in the chat and for the open-mic voice turn, with or without an active thread, and is named in the Ward Room's strip;
+  - the notice is one slot for the latest send or open-mic turn: a late answer to an older turn, of another agent or of the other path (typed or spoken), does not replace or bring back a newer turn's notice;
   - the call greeting stays quiet on a refusal.
 - The order of work: this is the UI half of #2034 F9. The main lane adds `Depends(require_crew_scope)` to the route after this merges.
 - Review rounds and `Size findings: <n>`; the gate label, its kind and its worker count.
@@ -1183,9 +1326,9 @@ Steps:
 **Without the Captain:** the orchestrator can run Playwright against a worktree build, served as in BF-1099 §12. Its proxy forwards `/api` and `/ws` to `127.0.0.1:18900` (`ui/vite.config.ts:8-14`), so the run answers every request inside the browser:
 - `page.route('**/api/**')` answers each request. One the list below does not name is logged by method and URL; a `GET` gets the fixture its view needs, or `{}`, and any other method fails the run. `page.routeWebSocket('**/ws**')` answers the socket without connecting to the server.
 - `POST **/api/agent/*/chat`: 200 `{response: 'stub reply'}` when `authorization` is `Bearer tok-f9`, otherwise 401 `{detail: 'missing_or_malformed_authorization'}`.
-- `POST **/api/agent/*/thread` (the call start, `threadApi.ts:637-654`): a default 1:1 thread for Ezri (participants the Captain and Ezri, `metadata.is_default: true`); `GET **/api/threads/*/messages*`: `{messages: []}`; `POST **/api/wardroom/threads/*/posts` and `PATCH **/api/threads/*`: 200 `{}`.
-- Opened with `?token=tok-f9`, before any message: call-start → Audio; the request with `system_trigger: true` carries the header. The greeting goes first because a Captain or agent message in the last 30 minutes suppresses it (`ProfileChatTab.tsx:1440`, `callGreetingRecency.ts:7`). Then a typed message: Ezri's chat shows "stub reply". The Ward Room DM's request carries the header.
-- Opened without a token: a typed message in Ezri's chat before any call (no thread: the cold case), then call-start → Audio, which installs the thread (`ProfileChatTab.tsx:1495`), and another typed message (the warm case). Each time the `bf1102-crew-scope-notice` strip shows the crew-scope text and no "(no response)" appears. The Ward Room's strip shows the same text.
+- `POST **/api/agent/*/thread` (the call start, `threadApi.ts:637-654`): a default 1:1 thread for Ezri (participants the Captain and Ezri, `metadata.is_default: true`); `GET **/api/threads/*/messages*`: `{messages: []}`; `POST **/api/wardroom/threads/*/posts`: 200 `{}`; `PATCH **/api/threads/*` (the call's state change; `threadApi.ts:563-579` keeps an answer only when it has a string `id`, `:575`): 200 with that same default thread (its `id` and participants) and `metadata` `{is_default: true, meeting_active: <the request body's meeting_active>}`, as `ProfileChatTab.callGreeting.bf1023.test.tsx:150-157` answers.
+- Opened with `?token=tok-f9`, before any message: call-start → Audio. First the call is live: the `PATCH` request's body has `meeting_active: true` and the call view's `meeting-presence` element shows (`MeetingView.tsx:382`; the view renders only while the thread's `metadata.meeting_active` is set, `ProfileChatTab.tsx:1120-1122`, `:2932`). Then the request with `system_trigger: true` carries the header. The greeting goes first because a Captain or agent message in the last 30 minutes suppresses it (`ProfileChatTab.tsx:1440`, `callGreetingRecency.ts:7`). Then a typed message: Ezri's chat shows "stub reply". The Ward Room DM's request carries the header.
+- Opened without a token: a typed message in Ezri's chat before any call (no thread: the cold case), then call-start → Audio, which installs the thread (`ProfileChatTab.tsx:1495`); the call is live by the same check; then another typed message (the warm case). Each time the `bf1102-crew-scope-notice` strip shows the crew-scope text and no "(no response)" appears. The Ward Room's strip shows the same text.
 - The open-mic voice turn needs the local speech model and a microphone; TV's V-O cases cover it.
 
 Before the merge: `scripts/nightly_status.py --check-merge`.
@@ -1212,7 +1355,8 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
   - the open-mic turn's silent return (V-O2);
   - a notice the displayed transcript would not show in a warm thread (V-S2, V-O2; cold: V-S3, V-O4);
   - a notice row sent back as the agent's history (V-S2, V-S3, V-O2, V-O4: no system row in the per-agent buffer);
-  - a 404's body read before listening again (V-O3, R17).
+  - a 404's body read before listening again (V-O3, R17);
+  - a late answer that replaces or brings back a newer turn's notice, across agents and across the typed and spoken paths (V-F1, V-F2, R18 to R21); the overlap of two open-mic turns of one arm is §9's stated limit.
 - Blind spots for the main lane: §11 step 6's text (the BF-908 lock on a vessel with no configured token, the e2e posts, the desktop shell).
 
 ## 15. Verified Against Codebase (2026-12-21 at tree `c395a4fc4924c8383df0d54e4f52fb56f0cb45f8`)
@@ -1242,6 +1386,12 @@ profileTranscript.ts (Read): 100-106 selectTranscriptMessages
 useStore.ts (Read): 2507-2539 setThreadMessages (2510-2514 keeps rows not in the baseline); 2540-2545 appendThreadMessage
 WardRoomThreadDetail.tsx at c395a4fc4 (grep): 75 denial state, 115 cleared at send, 380 the strip
 conversationController.ts at c395a4fc4 (grep): 485 BF-1025's warn for a failed pause getter
+conversationController.ts at c395a4fc4 (grep, round-2 repair): 603 `_onTranscript`; 607 its only state check (`inactive`); 635 `onTranscript` called before the post at 660; at c3 (Read) 343-368 `_setState` has no transition table
+ProfileChatTab.tsx at c395a4fc4 (grep, round-2 repair): 1 `useRef` imported; 1421, 1441, 1452, 1980-1981, 2080, 2208 `greetTokenRef`; 2563 `let replyTurn = 0;` (one hit), 2564-2565; 2744 the arm effect's dependencies (no `sendText`, no `sending`); 3223 `disabled={sending}`; 1120-1122 `meetingActive` from `metadata.meeting_active`; 1502-1510 the call start (1506 installs only a non-null answer, 1510 greets regardless); 2932 `MeetingView` only while the call is live
+MeetingView.tsx (Grep/Read): 338 `if (!thread) return null`; 382 `meeting-presence`
+threadApi.ts (ui/src/components/sidebar, Read): 563-579 requestThreadPatch (575 keeps an answer only with a string `id`); 662-678 setMeetingActive
+ProfileChatTab.callGreeting.bf1023.test.tsx (Read): 150-157 the PATCH answer
+ProfileChatTab.pressStop.bf1025s2a.test.tsx (Read): 1434-1440 `getMockImplementation` and a held answer (the type-checked form V-F1 and V-F2 follow)
 ProfileChatTab.bf1088.test.tsx (Grep): 301-305 the held-utterance strip asserted in a call; ProfileChatTab.bf718.test.tsx (Read): 283-287 sendTyped
 threadApi.ts (Read): 637-654 getOrCreateAgentThread; callGreetingRecency.ts (Grep): 7 thirty minutes; ui/vite.config.ts (Read): 8-14 the proxy; ui/package.json: @playwright/test ^1.60.0
 WardRoomThreadDetail.tsx (Read): 9 import; 92-182 submitReply (97-105, 126-135, 142-158, 153-156, 163-170, 171-175)
@@ -1281,3 +1431,6 @@ git log origin/main --since="3 days ago" --name-only -- ui/src/audio ui/src/comp
 | 4 | No `/api/agent/{id}` write route has `require_crew_scope` | `Grep "require_crew_scope\|@router\.(post\|put\|delete\|patch)" src/probos/routers/agents.py -A1`; `Grep 'APIRouter\(prefix="/api/agent' src/probos/routers` | `require_crew_scope` at `:2002`, `:2033` (GETs at `:1998`, `:2027`); the prefix's other router `memory_graph.py` has no crew scope | yes |
 | 6 | The desktop shell opens the HXI without a token | `Grep "token=\|crew_scope\|searchParams\.set\(['\"]token" desktop/src` | nothing | yes |
 | 7 | No ProfileChatTab arm passes `onRefused` today, and no file defines `crewScopeRefusal` or `sendRefusal` | `Grep "addAgentMessage\(armAgentId\|onRefused\|sendRefusal\|crewScopeRefusal\|jsonPost" ui/src` | `onRefused` only in `navigation/__tests__/destinations.*` (an unrelated deep-link callback); `addAgentMessage(armAgentId` at `ProfileChatTab.tsx:2594`; `jsonPost` in `crewScopeFetch.ts`, `useFaultReports.ts`, `ttsPlaybackSignal.ts`, `lessonsApi.ts` and `crewScopeFetch.test.ts` | yes |
+| 8 | No file defined `crewScopeAttemptRef`, `armNoticeAttempt` or `OTHER_CHAT_URL` before the round-2 repair | `Grep "crewScopeAttempt\|armNoticeAttempt\|OTHER_CHAT_URL" ui/src` at c3 `9bc1185c3` | nothing | yes |
+| 9 | ProfileChatTab does not gate a typed send on the open mic, and only the mic press re-arms through `openMicEpoch` | `git show c395a4fc4:ui/src/components/profile/ProfileChatTab.tsx \| grep -n -B12 "^} from '../../audio/conversationController';"`; `Grep "setOpenMicEpoch\|getConversationState\(\)\|isConversationArmed" ProfileChatTab.tsx` (c3) | the import is `armConversationMode`, `disarmConversationMode`, `markAgentReplyComplete` and two types (base `:31-37`); `setOpenMicEpoch` only at `:3358` (c3, the mic press); no state getter | yes |
+| 10 | ProfileChatTab adds a transcript listener only during a press (V-F1's one-listener premise) | `Grep "onTransformersTranscript\|onWhisperTranscript" ui/src --glob "!**/__tests__/**"` | `conversationController.ts:58`, `:509`; `transformersStt.ts:927`; `useMeetingMic.ts`; `IntentSurface.tsx:13`; `ProfileChatTab.tsx:47` (import) and `:3434` (c3, inside a press handler) | yes |
