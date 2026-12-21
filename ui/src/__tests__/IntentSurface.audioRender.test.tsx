@@ -307,7 +307,7 @@ describe('issue1367 ownership IntentSurface real STT', () => {
     }
   });
 
-  it('S3 with both armed, one utterance reaches the open mic only, and the main chat says that it yields', async () => {
+  it('S3 with the open mic armed, one utterance reaches the open mic only, and the main chat says that it yields', async () => {
     // S3 (BF-1095 changed this case; before it, both captures heard the utterance, #2034 F249): while a profile's open
     // mic holds the microphone, the main chat's capture is not armed and shows the pause notice.
     const capture = await setupCapture();

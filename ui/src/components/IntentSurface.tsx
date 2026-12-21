@@ -335,8 +335,8 @@ export function IntentSurface() {
      hands-free always-on operation only. Audio bytes never leave the
      browser (privacy invariant). */
   useEffect(() => {
-    // BF-1095 (#2034 F249): not armed while a holder above the wake word has the microphone, so what the Captain says
-    // to a conversation or by press-to-talk is neither transcribed nor submitted here; armed again at the release.
+    // BF-1095 (#2034 F249): not armed while sttYielded, i.e. while the rendered state shows a holder above the wake
+    // word. The rule and its delivery checks: BF-1095 in DECISIONS.md.
     if (!sttEnabled || !wakeWordEnabled || sttYielded) return;
     // BF-1090 (#1959): a capture scope of the main chat's own. The legacy domain is a profile's open mic; sharing
     // it let turning wake-word mode off cancel that open mic, and the open mic's release cancel this capture,
