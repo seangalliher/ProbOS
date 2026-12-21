@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1096 -- a broadcast turn hears every member once; a decline counts as heard (2026-12-21, #2214)
+- **The rule.** In AD-963a's broadcast mode a member asked has been heard, whether it replied or declined, and is not asked again. Broadcast cascade rounds read no convergence window; the turn ends when every member has been heard or a round asks nobody. Round 0 and discussion rounds keep the AD-915 gate.
+- **Why.** AD-963a's ratified text calls the convergence stop wrong for a broadcast, and BF-1079 kept the every-member-once bound. Counting a decline as heard keeps that bound at one ask per member; asking a member who declined again would let one who always declines hold the turn.
+- **Limits.** No config flag (`broadcast_terminator_enabled` already turns broadcast mode off). AD-1428 S3 takes no reading on broadcast cascade rounds.
+
 ### BF-1098 -- the Lessons tab refuses an action answer about another lesson and shows an unknown deletion outcome as given; a failed hearing read is no news (2026-12-21, #1990 UH-F20, UH-F21, UH-F3, UH-F16, UH-F4)
 - **The rules.** A lesson action's answer is understood only when its snapshot's `lesson_id` is the lesson acted on; otherwise the tab says "The vessel's answer was not understood." and does not apply it. A deletion outcome's text comes only from the tab's own map; any other outcome is shown as the vessel gave it. A failed hearing read is no news: an armed speech path stays armed until a read the store accepts refuses it.
 - **Why.** #1990: an answer for another lesson replaced the shown lesson; an outcome named like an `Object.prototype` member showed that member's text; UH-F4 asked whether a failed read should stop an armed speech path.

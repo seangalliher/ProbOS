@@ -565,6 +565,8 @@ async def _fan_one_round(
     captain_turn: bool = False,
     independent_convergence: Any = None,
     _independence_readings: list[Any] | None = None,
+    convergence_gated: bool = True,
+    _dispatched: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """One reactivity round (AD-935): facilitate over ``candidate_ids`` (minus
     ``exclude_ids``) using ``trigger_body`` for mention/relevance, dispatch the
@@ -588,6 +590,10 @@ async def _fan_one_round(
     ``independent_convergence`` (AD-1428 S3) is the runtime's assessor, or None; when the gate reads converged it
     assesses the window, appends the reading to ``_independence_readings``, and in enforce may replace the order
     (cognitive/independent_convergence.py states the rule).
+
+    ``convergence_gated`` False (BF-1096, #2214) facilitates the round as a room that has not converged: a broadcast
+    cascade round (AD-963a) asks members not yet heard, whatever the thread agreed. ``_dispatched``, when given,
+    receives every agent the round asks, a member who declines included.
     """
     candidate_pool = [a for a in candidate_ids if a not in exclude_ids]
     if not candidate_pool:
@@ -624,8 +630,10 @@ async def _fan_one_round(
         # BF-1093 (#2209): a Captain turn that mentions no member is a new question. Its window ends before the
         # Captain's message, so agreement among the replies before it would let only mentioned members speak, and
         # nobody would answer. Round 0 of such a turn is facilitated as a room that has not converged (no recent
-        # message); a turn that mentions a member, and every cascade round, stay convergence-gated.
-        if captain_turn and not any(s.mentioned for s in signals):
+        # message); a turn that mentions a member, and every discussion cascade round, stay convergence-gated.
+        # BF-1096 (#2214): a broadcast cascade round passes convergence_gated=False. AD-963a ends a broadcast when
+        # every member has been heard once, not when the replies agree, and its pool holds only members not yet heard.
+        if not convergence_gated or (captain_turn and not any(s.mentioned for s in signals)):
             recent_agent_msgs = []
         result = facilitator.facilitate(signals, recent_agent_msgs)
         speaking_order = result.speaking_order
@@ -1119,6 +1127,9 @@ async def _fan_one_round(
     # the parallel dispatch (shared camera frame -> one describe, not one per
     # agent). No-op + cheap when perception is disabled (the default).
     await _maybe_force_describe_frame(runtime)
+    # BF-1096 (#2214): the agents this round asks, read by the broadcast cascade, which counts a decline as heard.
+    if _dispatched is not None:
+        _dispatched.update(speaking_order)
     raw = await asyncio.gather(*[
         _send_one(reply_index, agent_id)
         for reply_index, agent_id in enumerate(speaking_order)
@@ -1605,9 +1616,10 @@ async def group_chat_fanout(
 
     SYNCHRONOUS (awaited, NOT fire-and-forget) because the chat transcript has
     no live-refresh — every cascade reply must be returned in this POST's
-    ``per_agent_replies``. The cascade is bounded by the round cap, the AD-915
+    ``per_agent_replies``. A discussion cascade is bounded by the round cap, the AD-915
     convergence gate (empty ``speaking_order`` once the exchange converges),
-    exclude-prior-speakers, and all-decline. Each cascade round degrades Tier-2:
+    exclude-prior-speakers, and all-decline; a broadcast cascade (AD-963a) by the
+    participant count, each member heard once (BF-1096). Each cascade round degrades Tier-2:
     a round failure returns the replies gathered so far. (Async/streaming
     reactivity once a live-refresh exists is forward marker AD-935a.)
     """
@@ -1727,6 +1739,8 @@ async def group_chat_fanout(
         getattr(runtime, "independent_convergence", None) if getattr(thread, "task_id", None) is None else None
     )
     _independence_readings: list[Any] | None = [] if _independence is not None else None
+    # BF-1096 (#2214): every agent round 0 asks, a decline included; broadcast mode counts them as heard.
+    round0_dispatched: set[str] = set()
     round0 = await _fan_one_round(
         runtime, store, thread_id,
         trigger_body=captain_body,
@@ -1744,6 +1758,7 @@ async def group_chat_fanout(
         captain_turn=opener_id is None,
         independent_convergence=_independence,
         _independence_readings=_independence_readings,
+        _dispatched=round0_dispatched,
     )
     all_replies.extend(round0)
     # AD-1428 S1 (#2076): where each round's replies end in semantic_replies, for the deliberation shadow.
@@ -1754,7 +1769,9 @@ async def group_chat_fanout(
     # excludes that round's speakers except (BF-1079, #2143 F1) each participant
     # a reply of that round addressed: it has not read the hand-off, so it
     # answers it and sees its own reply of that round in the same trigger.
-    # Broadcast mode excludes every member who has spoken (AD-963a). Rounds are
+    # Broadcast mode excludes every member who has been heard, a decline
+    # included, and ends once every member has been heard (AD-963a; BF-1096,
+    # #2214): its rounds skip the convergence gate. Discussion rounds are
     # gated by the AD-915 convergence gate, [NO_RESPONSE] declines, and the
     # round cap. The
     # cap is the hard backstop; the convergence gate is the semantic terminator
@@ -1799,15 +1816,20 @@ async def group_chat_fanout(
         # excludes them ALL each round so each speaks exactly once; discussion
         # mode excludes only the last round's speakers (preserving the AD-935
         # back-and-forth). Seeded with round 0's speakers.
+        # BF-1096 (#2214): in broadcast mode the set holds every member heard: a member asked who declined has
+        # answered the turn and is not asked again. A round that asked someone continues the broadcast even when
+        # every reply was a decline; ``trigger_round`` keeps the last round that had replies for the next trigger.
         broadcast_spoke: set[str] = (
-            {r["agent_id"] for r in round0 if r.get("agent_id")} if broadcast_mode else set()
+            ({r["agent_id"] for r in round0 if r.get("agent_id")} | round0_dispatched) if broadcast_mode else set()
         )
         last = round0
+        last_dispatched = round0_dispatched
+        trigger_round = round0
         rounds_done = 0
         addr_ext_used = 0
         while True:
             spoke_ids = {r["agent_id"] for r in last if r.get("agent_id")}
-            if not spoke_ids:
+            if not spoke_ids and not (broadcast_mode and last_dispatched):
                 break  # nothing new to react to
             # AD-951 + BF-619: turn-allocation rule 1a — when a prior-round
             # speaker ADDRESSES a peer by callsign, select that peer to speak
@@ -1857,9 +1879,12 @@ async def group_chat_fanout(
                 if not (_answerable and addr_ext_used < max_addr_ext):
                     break
                 addr_ext_used += 1
+            # BF-1096 (#2214): after a broadcast round in which everyone declined, the next round answers the last
+            # round that had replies, or the turn that began the fan-out when none had.
             trigger = "\n".join(
-                f"{r['callsign'] or r['agent_id']}: {r['text']}" for r in last
-            )
+                f"{r['callsign'] or r['agent_id']}: {r['text']}" for r in trigger_round
+            ) or f"{round0_trigger_speaker}: {captain_body}"
+            nxt_dispatched: set[str] = set()
             try:
                 nxt = await _fan_one_round(
                     runtime, store, thread_id,
@@ -1875,6 +1900,8 @@ async def group_chat_fanout(
                     current_input_hashes=current_input_hashes,
                     independent_convergence=_independence,
                     _independence_readings=_independence_readings,
+                    convergence_gated=not broadcast_mode,
+                    _dispatched=nxt_dispatched,
                 )
             except Exception:
                 logger.warning(
@@ -1882,13 +1909,16 @@ async def group_chat_fanout(
                     "replies gathered so far", thread_id, exc_info=True,
                 )
                 break
-            if not nxt:
-                break  # facilitator converged / suppressed everyone / all declined
-            all_replies.extend(nxt)
-            round_ends.append(len(semantic_replies))
+            if not nxt and not (broadcast_mode and nxt_dispatched):
+                break  # discussion: converged / suppressed everyone / all declined; broadcast: nobody asked
+            if nxt:
+                all_replies.extend(nxt)
+                round_ends.append(len(semantic_replies))
+                trigger_round = nxt
             last = nxt
+            last_dispatched = nxt_dispatched
             if broadcast_mode:
-                broadcast_spoke |= {r["agent_id"] for r in nxt if r.get("agent_id")}
+                broadcast_spoke |= nxt_dispatched | {r["agent_id"] for r in nxt if r.get("agent_id")}
             rounds_done += 1
     _record_conversation_trust(runtime, thread, semantic_replies, agent_ids)
     _observe_conversation_corrections(runtime, thread, all_replies, agent_ids)
