@@ -24,7 +24,7 @@
 2. It takes no arbiter lease and reads no holder. A profile's conversation open mic holds `holder: 'conversation'` at `PRIORITY_CONVERSATION` (`conversationController.ts:417-450`). The wake-word loop parks under any holder above `PRIORITY_WAKE_WORD` (`wakeWord.ts:330-333`). The main chat's capture keeps listening.
 3. Each capture scope transcribes the same utterance (BF-1090's U1 and S3), so a sentence meant for the profile's agent is also submitted to the main chat (`POST /api/chat`, `IntentSurface.audioRender.test.tsx:148-149`). BF-1090's S3 (`:300-332`) pins this as its contract.
 
-## 2. Solution (the rule is stated here only; every other mention refers to this section)
+## 2. Solution (where another section's wording differs, this section governs)
 
 1. **The yield rule.** The main chat's hands-free capture is armed only while no arbiter holder has a priority above `PRIORITY_WAKE_WORD`. That is the wake-word loop's rule (`wakeWord.ts:330-333`). The arming follows the main chat's render of the holder; item 2 says what follows the render and what acts at the grant itself. Among such holders are a conversation's open mic (`conversationController.ts:418-419`) and press-to-talk through `startListening` (`speechInput.ts:130-132`), the main chat's own mic button included (`IntentSurface.tsx:2481`).
 2. **While a holder yields it** (`sttEnabled && wakeWordEnabled` and a holder above the wake word):
@@ -275,8 +275,8 @@ SEARCH:
 REPLACE:
 ```ts
   useEffect(() => {
-    // BF-1095 (#2034 F249): not armed while a holder above the wake word has the microphone, so what the Captain says
-    // to a conversation or by press-to-talk is neither transcribed nor submitted here; armed again at the release.
+    // BF-1095 (#2034 F249): not armed while sttYielded, i.e. while the rendered state shows a holder above the wake
+    // word. The rule and its delivery checks: BF-1095 in DECISIONS.md.
     if (!sttEnabled || !wakeWordEnabled || sttYielded) return;
     // BF-1090 (#1959): a capture scope of the main chat's own. The legacy domain is a profile's open mic; sharing
 ```
@@ -640,7 +640,7 @@ SEARCH:
 ```
 REPLACE:
 ```tsx
-  it('S3 with both armed, one utterance reaches the open mic only, and the main chat says that it yields', async () => {
+  it('S3 with the open mic armed, one utterance reaches the open mic only, and the main chat says that it yields', async () => {
     // S3 (BF-1095 changed this case; before it, both captures heard the utterance, #2034 F249): while a profile's open
     // mic holds the microphone, the main chat's capture is not armed and shows the pause notice.
     const capture = await setupCapture();
@@ -996,6 +996,7 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 | D4 | Builder (round 3) | the parts of ARB-E3, ARB-E4, IS-E3 and IS-E7 that differ from c2 | Run A, then Run B: all green | each run's counts and warning lines against D2's; sha256 of the 2 production files and the 2 test files |
 | Campaign 3 | orchestrator | none | every §6 row (both production files change); not probe P1 | the campaign of record for the repaired candidate |
 | D5 | Builder (round 5, on c5) | T2-E5, T2-E6 (comments only) | Apply them to c5's T2 file; run T2: every case green. `git diff --stat` of T2 against c5 shows 4 insertions and 4 deletions, and every changed line is a `//` comment line. | T2's result; the diff's counts; sha256 of T2 before and after |
+| D6 | Builder (round 6, on c7a) | IS-E4's comment, T2-E4's S3 title | Make `IntentSurface.tsx:338-339` equal IS-E4's REPLACE comment and T2's S3 title (`:310`) equal T2-E4's REPLACE title; run T2: 25 cases green; `npx tsc -b` exits 0. `git diff --stat` against c7a shows 2 insertions and 2 deletions in `IntentSurface.tsx`, each a `//` comment line, and 1 and 1 in T2. | T2's result; the diff's counts; sha256 of `IntentSurface.tsx` and T2 before and after |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
 
 - **Readings for the Builder:**
@@ -1007,12 +1008,13 @@ Neither run includes `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.t
 - **Round 2:** §3 and §4's blocks applied to the base give the final files; D1 and D2 apply only what differs from c1. Campaign 2 replaces the first campaign as the record; P1's recorded result stands.
 - **Round 3:** the same from c2: D3 and D4 apply only what differs from c2, and Campaign 3 replaces Campaign 2 as the record; P1's recorded result stands (its line and premise are unchanged).
 - **Round 5:** T2-E5 and T2-E6 change two comments in T2 and nothing else, so no §6 row is rerun (the re-run rule above names production files, and no kill depends on a comment) and Campaign 3 stays the record; §4's red/green table and counts are unchanged, and no red-on-base result is regenerated. The Build notes record T2's sha256 before and after D5.
+- **Round 6:** D6 changes `IntentSurface.tsx`'s sha256, so under the re-run rule above the orchestrator reruns that file's baseline and its 13 rows (I1 to I13) on D6's tree; the 9 arbiter rows stand, and Campaign 3 with these reruns is the record. T2's renamed S3 keeps its `S3 ` prefix, and the rerun rows that name S3 as killer run the renamed case. §4's red/green table and counts are unchanged. The Build notes record the sha256 of `IntentSurface.tsx` and T2 before and after D6.
 
 ## 8. What does not change
 
 - The arbiter's grant, queue, preempt and promotion rules (the existing T1 cases).
 - The wake-word loop, its park and its indicator; `speechInput.ts`; the conversation controller and its lease.
-- The main chat's hands-free capture, apart from what §2.2 states (U1, U2, S1, S2, Y4): its arming still requires offline speech-to-text and wake-word mode both on (`IntentSurface.tsx:340`; with either mode off it is not armed, as before, and no notice shows: `:1046`, Y5), it still captures in BF-1090's own scope (`:341-345`), and a transcript it delivers is still shown and submitted as before unless one of §2.2's delivery checks drops it. Everything a holder above the wake word changes, while it holds and after its release, a mode switched during its lease included, is stated in §2.2 only.
+- The main chat's hands-free capture, apart from what §2.2 states (U1, U2, S1, S2, Y4): its arming still requires offline speech-to-text and wake-word mode both on (`IntentSurface.tsx:340`; with either mode off it is not armed, as before, and no notice shows: `:1046`, Y5), it still captures in BF-1090's own scope (`:341-345`), and a transcript it delivers is still shown and submitted as before unless one of §2.2's delivery checks drops it. For what a holder above the wake word changes, a mode switched during its lease included, see §2.2.
 - `transformersStt.ts`, `ProfileChatTab.tsx`, `voice.ts`.
 
 ## 9. Follow-ups
@@ -1197,15 +1199,16 @@ d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py
 - §2.2's routes match §9 and §11: the four deferrals go to #2034 as new items, in §9 and in §11 step 8.
 - The live-check rows name their steps.
 - The commit endings (§12) agree with the documents commit (§11 step 7).
-- Round 2: the grant fence is stated once (§2.2); §9, §10, §11 and §14 refer to it. The level-signal sentence is stated once (§2.6); §9 and §10 refer to it.
+- Round 2: the grant fence is stated in §2.2; §9, §10, §11 and §14 refer to it. The level-signal sentence is stated in §2.6; §9 and §10 refer to it.
 - Round 2: every new count is derived from its table: §4, 17 new, 16 red on the base, 4 red on c1; §6, 19 rows (8 arb, 11 is).
 - Round 2: the new "only" and "none" claims name their commands (Absence rows 9 to 12); the two readings not repeated here are marked as the orchestrator's (§15).
 - Round 2: IS-E7's SEARCH occurs once on the base and overlaps neither IS-E4 nor IS-E5; ARB-E1, E3 and E4 keep their SEARCH text, and only their REPLACE text changed.
-- Round 3: the rule is still stated once (§2.2), now split into what follows the main chat's render and what acts at the grant; §2.1, §9, §10, §11 and §14 refer to it. Every sentence that said the yield "begins at the grant" was rewritten: the arming, the notice and the cancellation follow the render (a lease shorter than a render changes none of them), and only the two delivery checks act at the grant.
+- Round 3: the rule is still stated in §2.2, now split into what follows the main chat's render and what acts at the grant; §2.1, §9, §10, §11 and §14 refer to it. Every sentence that said the yield "begins at the grant" was rewritten: the arming, the notice and the cancellation follow the render (a lease shorter than a render changes none of them), and only the two delivery checks act at the grant.
 - Round 3: the one lease no observer sees (released inside its own grant callback) is stated in §2.2, §2.6 and the arbiter's docstring, with its sources read at `speechInput.ts:133-140`, `:249-253`, `:165` and `conversationController.ts:420-430`; §2.2 says "among such leases", not a closed list.
 - Round 3: the timer's holder read is replaced by the count, not kept beside it. A holder present when the 50 ms end and absent at the delivery was granted in between, with a notification that the main chat's observer counted (it subscribes from the mount, in IS-E3's effect, which runs before IS-E4's effect arms the capture). Each check covers its own window and has its rows (I10; I11, I12, I13).
 - Round 3: every new count is derived from its table: §4, 19 new, 18 red on the base, 2 red on c2; §6, 22 rows (9 arb, 13 is). The SEARCH texts of ARB-E3, ARB-E4, IS-E3 and IS-E7 are unchanged; only their REPLACE texts changed.
 - Round 3: the new deferral (§9) goes to #2034 with the other three (§11 step 8); the speech line is described as admission, with step 1 as the proof (§12).
 - Round 3, R4: §8's capture bullet now says the capture is as before only while no holder above the wake word is granted, and names the three ways a holder-free state reached through a grant differs, each already stated in §2.2 (Y9; Y2; Y1, S2). §2.2, §9, §10, §13 and §15 needed no change with it: §2.2's render and delivery bullets state all three, §9 and §10 refer to §2.2, §13 makes no behavioural promise, and §15 records base, c1 and c2 state.
-- Round 4, R5: every sentence that says the capture is armed, re-arms, shows or clears now states offline speech-to-text and wake-word mode on, in itself or in its own paragraph or list: §8 and §11 steps 2, 3 and 8, §12's body and §14 now state it; §1 item 1, §2.2's header (which §2.3 to §2.5 use through "yields"), §9's park bullet, §10's Change paragraph, §12's prerequisites 3 and 5 and the code and test comments already did. A mode switched during a lease is stated once, in §2.2's last bullet, by reading `IntentSurface.tsx:340`, `:365`, `:1046`, with S1 for the capture; §8 refers to it.
-- Round 5, R6 and O1: every sentence that told when the capture re-arms or the notice clears, outside §2.2's delivery checks, now says what a render that sees the holder or the modes does: §2.2's fourth, render and mode-switch bullets, §10 property 3, §11 step 3, §14 and the PROGRESS Change; §8's capture bullet is a pointer to §2.2 with no timing claim. The only order words left, "next render" and "before the main chat (next) renders", were checked against a mode change and the release in one batch, two grants in one batch, a grant, a release and a mode change in one batch, a mode switched on and off within a lease, and a release and a new grant in one batch. §2.1 and §9 refer to §2.2; §2.4's "does not arm until the release" is a necessary condition. S1's and S2's opening comments now state the yield (T2-E5, T2-E6, D5); the code comment at `IntentSurface.tsx:338-339` is left, the guard beside it being the rule.
+- Round 4, R5: every sentence that says the capture is armed, re-arms, shows or clears now states offline speech-to-text and wake-word mode on, in itself or in its own paragraph or list: §8 and §11 steps 2, 3 and 8, §12's body and §14 now state it; §1 item 1, §2.2's header (which §2.3 to §2.5 use through "yields"), §9's park bullet, §10's Change paragraph, §12's prerequisites 3 and 5 and the code and test comments already did. A mode switched during a lease is stated in §2.2's last bullet, by reading `IntentSurface.tsx:340`, `:365`, `:1046`, with S1 for the capture; §8 refers to it.
+- Round 5, R6 and O1: every sentence that told when the capture re-arms or the notice clears, outside §2.2's delivery checks, now says what a render that sees the holder or the modes does: §2.2's fourth, render and mode-switch bullets, §10 property 3, §11 step 3, §14 and the PROGRESS Change; §8's capture bullet is a pointer to §2.2 with no timing claim. The clauses "next render" and "before the main chat (next) renders" were checked against a mode change and the release in one batch, two grants in one batch, a grant, a release and a mode change in one batch, a mode switched on and off within a lease, and a release and a new grant in one batch. §2.1 and §9 refer to §2.2; §2.4's "does not arm until the release" is a necessary condition. S1's and S2's opening comments now state the yield (T2-E5, T2-E6, D5).
+- Round 6, R7, R8, O2 and O3: §2's heading says §2 governs where another section's wording differs; §8's last sentence is a pointer to §2.2; the Round 5 line names the two clauses it checked, with no claim about the rest. IS-E4's comment names its guard and points to DECISIONS.md, with no timing claim; S3's title says the open mic is armed (T2-E4). D6 applies both to the code, and §7's Round 6 bullet says which rows rerun.
