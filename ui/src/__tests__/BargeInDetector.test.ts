@@ -326,3 +326,71 @@ describe('BF-1025 S2b-2 bargeInDetector -- the episode record', () => {
     }]]);
   });
 });
+
+describe('BF-1091 (#2034 F252) bargeInDetector -- the two other callback failures are reported once per page', () => {
+  const OPTS = {
+    onsetConfidence: 0.80, offsetConfidence: 0.40,
+    debounceFrames: 2, releaseFrames: 3,
+    amplitudeFloorDb: -45, cooldownMs: 500,
+  };
+  const BARGE_IN_FAILED = '[voice] BF-1091: a barge-in callback failed after the detector fired; the speech may not have stopped. The episode still records the fire.';
+  const UNSUBSCRIBE_FAILED = '[voice] BF-1091: a barge-in detector could not leave the voice-activity tap; it may go on hearing frames and firing.';
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Two frames at about -20 dBFS and score 0.95: the current detector fires (debounceFrames 2). */
+  function fire(): void {
+    for (let i = 0; i < 2; i++) captured.handler!.onFrame(loudFrame(0.1), 16000, 0.95);
+  }
+
+  // D5: three detectors whose onBargeIn throws; the once-per-page reports are cleared before the third.
+  it('D5 an onBargeIn that throws is warned once per page, and the fire and its episode still happen', () => {
+    _resetBargeInDetectorForTests();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const onBargeIn = vi.fn((): void => { throw new Error('stop failed'); });
+    const onEpisode = vi.fn();
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn, onEpisode });
+    expect(() => fire()).not.toThrow();
+    expect(onBargeIn.mock.results.map((result) => result.type)).toEqual(['throw']);
+    expect(warn.mock.calls).toEqual([[BARGE_IN_FAILED, expect.any(Error)]]);
+    disarm();
+    expect(onEpisode.mock.calls).toEqual([[expect.objectContaining({ fired: true })]]);
+
+    attachBargeInDetector({ ...OPTS, onBargeIn, onEpisode });
+    fire();
+    expect(onBargeIn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    _resetBargeInDetectorForTests();
+    attachBargeInDetector({ ...OPTS, onBargeIn, onEpisode });
+    fire();
+    expect(onBargeIn).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  // D6: an onBargeIn that throws, then an unsubscribe that throws; then a second detector whose unsubscribe throws.
+  it('D6 an unsubscribe that throws is warned once per page under its own text, and the disarm still reports the episode', () => {
+    _resetBargeInDetectorForTests();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const onEpisode = vi.fn();
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn((): void => { throw new Error('stop failed'); }), onEpisode });
+    fire();
+    expect(warn.mock.calls).toEqual([[BARGE_IN_FAILED, expect.any(Error)]]); // the premise: the barge-in report is spent
+    captured.unsub.mockImplementation(() => { throw new Error('unsubscribe failed'); });
+    expect(() => disarm()).not.toThrow();
+    expect(captured.unsub).toHaveBeenCalledTimes(1);
+    expect(onEpisode).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls).toEqual([
+      [BARGE_IN_FAILED, expect.any(Error)],
+      [UNSUBSCRIBE_FAILED, expect.any(Error)],
+    ]);
+
+    const second = attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode });
+    captured.unsub.mockImplementation(() => { throw new Error('unsubscribe failed'); });
+    expect(() => second()).not.toThrow();
+    expect(onEpisode).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+});

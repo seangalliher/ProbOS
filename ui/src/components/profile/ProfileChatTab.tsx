@@ -360,11 +360,25 @@ const CALL_OPEN_TRIGGER =
   'would at the start of a call. Keep it to a sentence or two.)';
 
 // BF-655: bounded ceiling for the PTT TTS-gate self-heal watchdog. This is a
-// safety net, not a precise timer: it must be longer than any single legitimate
-// utterance (so it never cuts a real one) but bounded (so a stranded gate
-// self-heals). The SpeechEvent carries no audio duration, so a fixed ceiling
-// re-armed on every fresh 'start' is the minimal robust choice.
+// safety net, not a precise timer: it is meant to outlast a legitimate utterance (so
+// it does not cut a real one) but stay bounded (so a stranded gate
+// self-heals). It is re-armed on every fresh 'start'. A 'start' without a duration
+// (every browser-spoken chunk, and a server chunk of unknown length) gets this one.
 const PTT_TTS_WATCHDOG_MS = 45000;
+
+// BF-1091 (#2034 F251): a server-path 'start' carries `expected_ms` (AD-1378 S2-H, voice.ts), the synthesizer's
+// duration at the profile's rate. Emotional modulation at play time can slow the rate to 0.92 of that (the blocked
+// rule, modulation_manifest.json), and the first sound can lag the 'start', so such a chunk's ceiling is its expected
+// time plus a quarter plus 5 s. It is never shorter than BF-655's 45 s, and never longer than 5 min, so a bad value
+// cannot keep the gate closed for long. Above an expected 236 s the cap, not the margin, sets the ceiling, so a
+// legitimate chunk that plays longer than 5 min (an 80 s recording at the slowest playback rate, 0.25, expects 320 s)
+// frees the gate before it ends. A value that is missing or not a finite number keeps 45 s; zero or a negative one
+// gets 45 s through the floor.
+const PTT_TTS_WATCHDOG_MAX_MS = 300000;
+function ttsWatchdogCeilingMs(expectedMs: number | undefined): number {
+  if (typeof expectedMs !== 'number' || !Number.isFinite(expectedMs)) return PTT_TTS_WATCHDOG_MS;
+  return Math.min(PTT_TTS_WATCHDOG_MAX_MS, Math.max(PTT_TTS_WATCHDOG_MS, Math.round(expectedMs * 1.25) + 5000));
+}
 
 // BF-918 M7 (#1626, R25): under AD-1071 pipelining the PTT gate stays closed between
 // two sentences of one reply, for at most this long after a sentence's 'end' with
@@ -762,7 +776,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         ttsActiveRef.current = true;
         setTtsActive(true);
         // BF-655: (re)arm the bounded self-heal watchdog. Clear any prior timer
-        // first so a fresh utterance resets the ceiling.
+        // first so a fresh utterance resets the ceiling. BF-1091 (#2034 F251): the
+        // ceiling follows the chunk's expected length when the 'start' carries one.
+        const ceilingMs = ttsWatchdogCeilingMs(event.expected_ms);
         if (ttsWatchdogRef.current !== null) clearTimeout(ttsWatchdogRef.current);
         ttsWatchdogRef.current = setTimeout(() => {
           ttsWatchdogRef.current = null;
@@ -770,10 +786,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           setTtsActive(false);
           console.warn(
             '[ProfileChatTab] BF-655: PTT TTS gate self-healed after ' +
-            `${PTT_TTS_WATCHDOG_MS}ms with no terminal 'end' — clearing the mic ` +
+            `${ceilingMs}ms with no terminal 'end' — clearing the mic ` +
             'lockout so the Captain is not stranded (a producer end was missed).',
           );
-        }, PTT_TTS_WATCHDOG_MS);
+        }, ceilingMs);
       } else if (event.type === 'end' && event.final === false) {
         // BF-918 M7 (#1626, R25): an AD-1071 sentence has ended and more of the same
         // reply will play (M5's `final`). Keep the gate closed across the gap: a press
@@ -1362,7 +1378,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const meetingParticipantIds = (workspaceThread?.participants ?? []).filter(
     (id) => id !== 'captain' && agentsMap.get(id)?.isCrew,
   );
-  const { speakReplies: speakMeetingReplies, speakingAgentId } = useMeetingVoice({
+  const { speakReplies: speakMeetingReplies, speakingAgentId, stopReplies: stopMeetingReplies } = useMeetingVoice({
     meetingActive,
     participantAgentIds: meetingParticipantIds,
     owner: speechOwner,
@@ -1377,15 +1393,16 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   useEffect(() => {
     sendingRef.current = sending;
   }, [sending]);
-  // BF-1025 S2b-2 (#1959): the open mic hears whether this agent's reply plays in a call with one crew member (a group
-  // call's speech is 2b-4's; a 1:1 chat arm ignores it). The call arm reads the ref when it starts, so an arm made
+  // BF-1025 S2b-2/S2b-4 (#1959): the open mic hears what plays in the call: ``true`` while this agent's reply plays in a
+  // call with one crew member (BF-300's gate), ``'group'`` while the meeting voice speaks a crew reply in a group call
+  // (its ``speakingAgentId``). A 1:1 chat arm ignores it. The call arm reads the ref when it starts, so an arm made
   // mid-reply listens too.
-  const oneToOneCallSpeech = ttsActive && meetingParticipantIds.length < 2;
-  const agentSpeakingRef = useRef(false);
+  const callSpeech: boolean | 'group' = meetingParticipantIds.length < 2 ? ttsActive : speakingAgentId != null && 'group';
+  const agentSpeakingRef = useRef<boolean | 'group'>(false);
   useEffect(() => {
-    agentSpeakingRef.current = oneToOneCallSpeech;
-    openMicRef.current?.agentSpeaking(oneToOneCallSpeech);
-  }, [oneToOneCallSpeech]);
+    agentSpeakingRef.current = callSpeech;
+    openMicRef.current?.agentSpeaking(callSpeech);
+  }, [callSpeech]);
   // AD-1058: Teams-style call control. The CallMenu (top of a 1:1 crew chat)
   // starts a call straight from a fresh chat — no message needed.
   // ``handleStartCall`` ensures the canonical 1:1 thread (get-or-create: the SAME
@@ -1751,12 +1768,18 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     ttsActiveRef.current = false;
     setTtsActive(false);
   }, []);
-  // BF-1025 S2b-2 (#1959): the open mic's detector heard the Captain over this agent's reply in a 1:1 call. The open
-  // mic is already listening and his utterance is in progress, so no press follows and nothing waits for an 'end'.
+  // BF-1025 S2b-2 (#1959): the open mic's detector heard the Captain over this agent's reply in a 1:1 call, or (S2b-4)
+  // over a crew reply in a group call. The open mic is already listening and his utterance is in progress, so no press
+  // follows and nothing waits for an 'end'.
   const stopSpeechForBargeIn = useCallback((): void => {
+    // BF-1025 S2b-4: a crew batch is speaking (only a group send starts one): the whole room stops.
+    if (speakingAgentIdRef.current != null) {
+      stopMeetingReplies(); // BF-1025 S2b-4: no later reply is spoken, the replies show as text, the speaker clears
+      endGroupSpeech(transcriptOwnerRef.current.threadId); // BF-1025 S2b-4: an earlier send's answer is not spoken; the speaking beat clears
+    }
     stopSpeaking(); // BF-1025 S2b-2: the reply stops at once; no press follows
     openSpeechGate(); // BF-1025 S2b-2: a stop between two sentences sends no 'end' (R25)
-  }, [openSpeechGate]);
+  }, [openSpeechGate, endGroupSpeech, stopMeetingReplies]);
   // BF-1025 S2a: a press while speech plays stops it, then presses again once it has ended.
   const stopSpeechThenPress = useCallback((): void => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1789,8 +1812,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       timer = setTimeout(press, 0); // in its own task, after the event that ended the speech
     });
     endGroupSpeech(activeThreadId);
+    if (speakingAgentIdRef.current != null) stopMeetingReplies(); // BF-1025 S2b-4: the batch ends now, also where no 'end' comes (R32)
     stopSpeaking();
-  }, [activeThreadId, endGroupSpeech, openSpeechGate]);
+  }, [activeThreadId, endGroupSpeech, openSpeechGate, stopMeetingReplies]);
 
   // BF-764 / AD-1291: a refresh that admits two or more arrivals used to speak
   // them in one synchronous pass, and `speakResponse` CANCELLED in-flight audio

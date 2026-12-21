@@ -89,7 +89,7 @@ Projects appear here only as technical design references. Positioning against th
 | libf0 (groupmm; pYIN and other F0 trackers) | 2026-11-29 | checked | the same contract, section 3: MIT per the package listing, "other" per the GitHub metadata, and its LICENSE file was not readable (404); considered, not adopted: kept as the fallback if librosa fails the pitch gates, after its licence file is read |
 | aubio | 2026-11-29 | checked | the same contract, section 3: GPL-3.0, with YIN but no pYIN and uncertain Windows wheels; rejected, because nothing needs a GPL component out of process |
 | LiveKit Agents (turn handling, interruptions) | 2026-12-19 | checked | BF-1025 S2b-2 (#1959) Prior Art, prompts/bf-1025-s2b2-auto-barge-in.md section 14: minimum interruption 0.5 s, false-interruption resume 2 s (deferred), interruption metrics per detection (absorbed as one line per episode) |
-| Pipecat (Silero VAD analyzer) | 2026-12-19 | checked | the same section: confidence 0.7, and its advice to profile before changing confidence or volume (absorbed: A1 measures before 2b-3 tunes) |
+| Pipecat (Silero VAD analyzer; interruptions) | 2026-12-19 | checked | BF-1025 S2b-2 (#1959) Prior Art: confidence 0.7, and its advice to profile before changing confidence or volume (absorbed: A1 measures before 2b-3 tunes); BF-1025 S2b-4, prompts/bf-1025-s2b4-group-call-barge-in.md section 14: an interruption discards queued output across the pipeline (absorbed: a barge-in ends the whole crew batch) |
 
 ## Research lines (interval: 180 days)
 

@@ -1883,7 +1883,7 @@ What each result decides:
 | A step 1 or 2 where she did not stop and the first line is `missed` | Read it with the procedure below. A threshold row (2 to 4) in any step: 2b-3 (calibration) is built, with the thresholds those rows name in scope. Missing input, or inconclusive after the one repeat: no 2b-3 on that step; the Captain pastes the lines and the Architect rules. |
 | She stopped during step 3 (a `fired` line while he was silent) | A false fire (room noise or bleed). 2b-3 is built with the floor in scope. |
 | No lines at all | Check prerequisites 2, 3, 5 and that the mic shows Conversation mode. If they all hold, report it to the Architect as a defect. |
-| She stops but "Ezri, wait" is not sent | If prerequisite 4 holds, a defect in the echo-gate path; report it to the Architect. |
+| In step 1 or 2: she stops but "Ezri, wait" is not sent | If prerequisite 4 holds, a defect in the echo-gate path; report it to the Architect. |
 | "Open mic off" during a step | Not a barge-in result: arm afresh and repeat the step. |
 
 **Reading a `missed` line** (a step 1 or 2 where she did not stop). Read the step's first line if it appeared after he said "Ezri, wait". If a line appeared before he spoke, an episode ended before his words, and the line does not show whether a detector listened while he spoke: the step is inconclusive; arm afresh and repeat it. What each field takes is in §2.5; the line prints scores to 2 decimals and dBFS to 1 (`conversationController.ts:295-297`). Go down the rows; the first that matches gives the class.

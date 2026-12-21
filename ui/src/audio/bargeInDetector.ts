@@ -93,9 +93,25 @@ function _reportEpisodeObserverFailure(err: unknown): void {
   console.warn('[voice] BF-1025: a barge-in episode observer failed; the detector is detached and that episode is not reported.', err);
 }
 
-/** BF-1025 S2b-2 (#1959): clears the once-per-page report, for test order. */
+/** BF-1091 (#2034 F252): the detector's two other callback failures, each reported once per page like ``onEpisode``'s
+ *  (log-and-degrade). The texts are fixed and hold no audio, no transcript and no agent id; the second argument is the
+ *  thrown value, passed as it is. */
+type DetectorCallbackFailure = 'barge-in' | 'unsubscribe';
+const _CALLBACK_FAILURE_WARNINGS: Readonly<Record<DetectorCallbackFailure, string>> = {
+  'barge-in': '[voice] BF-1091: a barge-in callback failed after the detector fired; the speech may not have stopped. The episode still records the fire.',
+  unsubscribe: '[voice] BF-1091: a barge-in detector could not leave the voice-activity tap; it may go on hearing frames and firing.',
+};
+const _callbackFailuresReported = new Set<DetectorCallbackFailure>();
+function _reportCallbackFailure(which: DetectorCallbackFailure, err: unknown): void {
+  if (_callbackFailuresReported.has(which)) return;
+  _callbackFailuresReported.add(which);
+  console.warn(_CALLBACK_FAILURE_WARNINGS[which], err);
+}
+
+/** BF-1025 S2b-2 (#1959): clears the once-per-page reports, for test order (BF-1091: the two callback reports too). */
 export function _resetBargeInDetectorForTests(): void {
   _episodeObserverFailureReported = false;
+  _callbackFailuresReported.clear(); // BF-1091 (#2034 F252)
 }
 
 /**
@@ -105,10 +121,11 @@ export function _resetBargeInDetectorForTests(): void {
  *
  * Each detector's phase, onset, release, cooldown and episode state is
  * local to it: two simultaneously-armed detectors share none of it. They
- * do share the module's once-per-page warning flag
- * (``_episodeObserverFailureReported``): once one detector's
- * ``onEpisode`` has thrown, a later detector's failure is not warned
- * (``_resetBargeInDetectorForTests`` clears the flag, for test order).
+ * do share the module's once-per-page warnings: the ``onEpisode`` flag
+ * (``_episodeObserverFailureReported``) and BF-1091's two callback reports
+ * (``_callbackFailuresReported``). Once one detector's callback of a kind
+ * has thrown, a later detector's failure of that kind is not warned
+ * (``_resetBargeInDetectorForTests`` clears all three, for test order).
  */
 export function attachBargeInDetector(opts: BargeInOptions): () => void {
   const state: InternalState = {
@@ -173,7 +190,7 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
             state.onsetCount = 0;
             state.releaseCount = 0;
             episode.fired = true;
-            try { opts.onBargeIn(); } catch { /* Tier-2 */ }
+            try { opts.onBargeIn(); } catch (err) { _reportCallbackFailure('barge-in', err); } // BF-1091 (#2034 F252)
           }
         } else if (state.onsetCount > 0) {
           // Probability dropped before sustained-onset completed —
@@ -201,7 +218,7 @@ export function attachBargeInDetector(opts: BargeInOptions): () => void {
   state.unsub = subscribePcm(handler);
   return (): void => {
     if (state.unsub) {
-      try { state.unsub(); } catch { /* Tier-2 */ }
+      try { state.unsub(); } catch (err) { _reportCallbackFailure('unsubscribe', err); } // BF-1091 (#2034 F252)
       state.unsub = null;
       // BF-1025 S2b-2 (#1959): one episode per detector, at its first disarm.
       try { opts.onEpisode?.({ ...episode }); } catch (err) { _reportEpisodeObserverFailure(err); }

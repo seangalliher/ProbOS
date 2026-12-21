@@ -15,6 +15,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **Why.** The leak shows only as slower gates and a lower worker count; one line in every gate log shows whether the Windows update stopped it and catches a return (the Captain's direction of 2026-12-20). The threshold's evidence is section 3 of the contract.
 - **Limits.** Windows on a 64-bit interpreter only; one advisory reading, not a verdict; the paged pool total is not read. The profile edit records a decision the Captain already took and adds no rule beyond it.
 
+### BF-1091 -- BF-655's ceiling follows a server chunk's expected length, and three silent voice failures log once (2026-12-20, #2034 F250, F251, F252)
+- **The rule.** A speech 'start' that carries `expected_ms` arms BF-655's ceiling at its expected time times 1.25 plus 5 s, never below 45 s and never above 5 min. A 'start' without it keeps 45 s. The PCM tap skips a subscriber whose asked pause throws on read and still ends speech for everyone. The barge-in detector reports a failed `onBargeIn` and a failed unsubscribe, once per page each.
+- **Why.** #2034 F251: a chunk longer than 45 s freed the gate while it played, so 2b-2's barge-in report ended early and logged `missed`. F250: one throwing getter cost every subscriber the end of speech. F252: two failures left no trace.
+- **Not covered.** A browser-spoken chunk over 45 s (no duration is sent); a first-sound hold longer than the margin; a server chunk that plays longer than 5 min (the cap).
+- **Rejected.** A fixed 5 min ceiling (it strands short chunks after a missed 'end'); reading `audio.duration` in `voice.ts`; propagating the detector's throws (the tap swallows them).
+
+### BF-1025 slice 2b-4 -- speaking over the crew in a group call stops the whole room (2026-12-20, #1959)
+- **The rule.** In a group call the view tells the open mic when the meeting voice speaks a crew reply (`agentSpeaking('group')`), and the AD-760 detector listens then, with the same thresholds and setting as a 1:1 call. A fire, or a press, ends the crew batch at once: the speaker stops, no later reply is spoken, every reply shows as text, the speaker and the beat clear (so the echo gate opens even between two sentences), and an answer to an earlier send that lands after the stop is shown, not spoken. His words go as his next turn. The episode line reads `path=group`.
+- **Why.** #1959: the Captain could not interrupt a group call, and a stop between two sentences of a crew reply kept the echo gate shut until the reply's timeout.
+- **Not covered.** Resume after a false interruption, cancelling the server's turns, the episode record's end reason (2c, 2b-5).
+- **Rejected.** A path field on the arm (the arm is not re-made when the room changes size); keying the group report on BF-300's gate (it misses a peer's speech); stopping only the current speaker (an interruption addresses the room).
+
 ### AD-1428 S3b -- the retraction reading reuses AD-1427's settlement log and S1's store, flag and hook (2026-12-20, #2076)
 - **The rule.** A retraction is a settle row that kept the other claim; without a source is the judgement `no_counted_source`. The reading never writes the event log and carries no claim, source or agent id; every figure is None unless the state is `measured`.
 - **Why.** No second log (the slice plan); the event log's seven-day retention in the repo config cannot hold a baseline, so the reading is stored in S1's file as a second, additive table at schema version 1, under S1's flag (one arming decision, no new setting).
