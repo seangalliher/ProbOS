@@ -380,10 +380,11 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
         backup="included",
         restore="point-in-time",
         retention_note=(
-            "Append-only: per measured group chat fan-out, one deliberation_shadow_event row and (AD-1428 S3b) one "
-            "retraction_shadow_event row, and no UPDATE. Each write deletes its table's rows older than "
+            "Append-only: per measured group chat fan-out, one deliberation_shadow_event row, (AD-1428 S3b) one "
+            "retraction_shadow_event row and (AD-1428 S3) one independence_shadow_event row per converged reading of "
+            "the gate, and no UPDATE. Each write deletes its table's rows older than "
             "group_chat.deliberation_metrics_retention_days (default 90) in the same transaction. No reply text, "
-            "callsign, agent id, claim, source or conflict id is stored."
+            "callsign, agent id, episode id, claim, source or conflict id is stored."
         ),
         notes=(
             "Built only while group_chat.deliberation_metrics_enabled is true, by build_deliberation_shadow in "

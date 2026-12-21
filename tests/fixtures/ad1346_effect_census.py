@@ -171,8 +171,8 @@ EGRESS_PRIMITIVES: Final = frozenset({
 #: the first component of no name of ``EGRESS_PRIMITIVES``.
 IMPORTS_WITHOUT_PRIMITIVE: Final = frozenset({
     "PIL", "aiosqlite", "bpy", "chromadb", "copilot", "croniter", "cryptography", "docx", "dotenv", "facenet_pytorch",
-    "fastapi", "jsonschema", "keyring", "msal", "openpyxl", "pptx", "pydantic", "pypdf", "rich", "starlette", "torch",
-    "uvicorn", "yaml",
+    "fastapi", "jsonschema", "keyring", "markdown_it", "msal", "openpyxl", "pptx", "pydantic", "pypdf", "rich",
+    "starlette", "torch", "uvicorn", "yaml",
 })
 
 

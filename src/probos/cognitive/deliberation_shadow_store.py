@@ -1,5 +1,5 @@
-"""AD-1428 S1 (#2076): the deliberation shadow store: per measured group chat fan-out, one deliberation row and (S3b)
-one retraction reading.
+"""AD-1428 S1 (#2076): the deliberation shadow store: per measured group chat fan-out, one deliberation row, (S3b)
+one retraction reading and (S3) one independence row per converged reading of the gate.
 
 While ``group_chat.deliberation_metrics_enabled`` is on, each group chat fan-out that is not a task room writes at
 most one ``deliberation_shadow_event`` row: when, the thread id, the counts, the two spreads, the first converged
@@ -20,17 +20,24 @@ waits for that one, within its own deadline, instead of starting another. The st
 while it runs, so the rows of a finished read are not kept. No column holds a claim, a source, a conflict id or an
 agent id, and the event log is only read.
 
-The store holds no connection between calls: ``start()``, ``append()``, ``record_retractions()`` and ``read()`` each
-open one through the ``ConnectionFactory`` with ``PRAGMA busy_timeout`` set to ``BUSY_TIMEOUT_MS`` (``_open``) and
-release it before returning, through ``_release``. ``start()`` reads ``PRAGMA user_version`` before it writes and
-refuses (False, logged) a file of another version, a version-0 file that already holds a schema object, or a
-version-1 file it cannot write or whose deliberation table lacks a column the store's statements name
-(``_WRITE_PROBE``, which also adds the retraction table to a version-1 file written before S3b). ``append()`` and ``record_retractions()`` hold the store's writer lock from their connection to its
-release, so the writes of one store run one after another; each inserts its row and deletes its table's rows older
-than the retention in one transaction; nothing updates a row. ``record()`` measures on a worker thread and appends,
-the wait for the lock included, inside one ``RECORD_TIMEOUT_SECONDS`` deadline; ``record_retractions()`` reads and
-writes inside its own such deadline. Neither raises an ``Exception``, so the fan-out that awaits them behaves as
-before whatever the store does.
+AD-1428 S3: at the end of a fan-out, ``record_independence()`` writes its ``independence_shadow_event`` rows, one per
+converged reading of the AD-915 gate that ``independent_convergence`` assessed (its module docstring is the one home
+of what the columns mean and what they do not), in one transaction. It writes none when its write fails, and none
+when its deadline passes first unless its commit was already running. No column holds reply text, an episode id, a
+callsign or an agent id.
+
+The store holds no connection between calls: ``start()``, ``append()``, ``record_retractions()``,
+``record_independence()`` and ``read()`` each open one through the ``ConnectionFactory`` with ``PRAGMA busy_timeout``
+set to ``BUSY_TIMEOUT_MS`` (``_open``) and release it before returning, through ``_release``. ``start()`` reads
+``PRAGMA user_version`` before it writes and refuses (False, logged) a file of another version, a version-0 file that
+already holds a schema object, or a version-1 file it cannot write or whose deliberation table lacks a column the
+store's statements name (``_WRITE_PROBE``, which also adds the retraction and independence tables to a version-1 file
+written before S3b or S3). ``append()``, ``record_retractions()`` and ``record_independence()`` hold the store's writer
+lock from their connection to its release, so the writes of one store run one after another; each inserts its rows
+and deletes its table's rows older than the retention in one transaction; nothing updates a row. ``record()``
+measures on a worker thread and appends, the wait for the lock included, inside one ``RECORD_TIMEOUT_SECONDS``
+deadline; ``record_retractions()`` reads and writes, and ``record_independence()`` writes, inside its own such
+deadline. None raises an ``Exception``, so the fan-out that awaits them behaves as before whatever the store does.
 
 Limits of the deadline, stated once here. A measure that outlasts it is abandoned: ``record()`` returns, and the
 worker thread ends when the measure does, sharing the interpreter lock with the event loop meanwhile. A SQLite call
@@ -56,6 +63,7 @@ from probos.cognitive.retraction_measure import COUNTING_MODES, RETRACTION_ROWS_
 from probos.cognitive.retraction_rule import SETTLEMENT_CATEGORY, SETTLEMENT_EVENT
 
 if TYPE_CHECKING:
+    from probos.cognitive.independent_convergence import IndependenceReading
     from probos.config_models.experience import GroupChatConfig
     from probos.protocols import ConnectionFactory, DatabaseConnection
 
@@ -68,8 +76,8 @@ SCHEMA_VERSION = 1
 """``PRAGMA user_version`` of a file this code writes. ``start()`` takes 0 (a new, empty file) to it and refuses any other."""
 
 RECORD_TIMEOUT_SECONDS = 2.0
-"""The deadline of ``record()``'s measure and write and of ``record_retractions()``'s read and write; past it, each
-logs and returns False (limits: module docstring)."""
+"""The deadline of ``record()``'s measure and write, of ``record_retractions()``'s read and write and of
+``record_independence()``'s write; past it, each logs and returns False (limits: module docstring)."""
 
 BUSY_TIMEOUT_MS = 250
 """``PRAGMA busy_timeout`` of each connection the store opens. The writer lock keeps one store's writes from waiting
@@ -119,6 +127,32 @@ CREATE TABLE IF NOT EXISTS retraction_shadow_event (
 CREATE INDEX IF NOT EXISTS retraction_shadow_event_wall ON retraction_shadow_event (recorded_wall);
 """
 _SCHEMA += _RETRACTION_SCHEMA
+# AD-1428 S3 (#2076): the independence table (independent_convergence's module docstring). A new file gets it with the
+# rest of the schema; a version-1 file written before it existed gets it from _WRITE_PROBE.
+_INDEPENDENCE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS independence_shadow_event (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    recorded_wall REAL NOT NULL,
+    thread_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    state TEXT NOT NULL,
+    round0 INTEGER NOT NULL,
+    window_replies INTEGER NOT NULL,
+    voices INTEGER NOT NULL,
+    departments INTEGER NOT NULL,
+    episodes_asked INTEGER NOT NULL,
+    episodes_capped INTEGER NOT NULL,
+    episodes_counted INTEGER NOT NULL,
+    anchored_voices INTEGER NOT NULL,
+    anchored_departments INTEGER NOT NULL,
+    model_state TEXT NOT NULL,
+    model_families INTEGER NOT NULL,
+    independent INTEGER NOT NULL,
+    continued INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS independence_shadow_event_wall ON independence_shadow_event (recorded_wall);
+"""
+_SCHEMA += _INDEPENDENCE_SCHEMA
 
 _INSERT = (
     "INSERT INTO deliberation_shadow_event (recorded_wall, thread_id, reply_count, participant_count, round_count, "
@@ -132,6 +166,12 @@ _RETRACTION_INSERT = (
     "unrecognised_rows) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 _RETRACTION_PRUNE = "DELETE FROM retraction_shadow_event WHERE recorded_wall < ?"
+_INDEPENDENCE_INSERT = (
+    "INSERT INTO independence_shadow_event (recorded_wall, thread_id, mode, state, round0, window_replies, voices, "
+    "departments, episodes_asked, episodes_capped, episodes_counted, anchored_voices, anchored_departments, "
+    "model_state, model_families, independent, continued) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_INDEPENDENCE_PRUNE = "DELETE FROM independence_shadow_event WHERE recorded_wall < ?"
 _SELECT = (
     "SELECT recorded_wall, thread_id, reply_count, participant_count, round_count, round0_spread, final_spread, "
     "first_converged_round, converged_final, dissent_count, spreads_measured, convergence_threshold, "
@@ -139,13 +179,13 @@ _SELECT = (
 )
 _WRITE_PROBE = (
     f"BEGIN IMMEDIATE;\nDELETE FROM deliberation_shadow_event WHERE 0;\n{_SELECT} LIMIT 0;\n"
-    f"{_RETRACTION_SCHEMA}COMMIT;\n"
+    f"{_RETRACTION_SCHEMA}{_INDEPENDENCE_SCHEMA}COMMIT;\n"
 )
 """Proves a version-1 file can be written and that its deliberation table has every column ``_SELECT`` names (the
 columns ``_INSERT`` names, and ``seq``): a write transaction that deletes no row, then a read of no row, which raises
 on a missing column before anything is created; the release after a raise discards the open transaction. Then, in a
-file that holds the retraction table it changes nothing, and in one written before that table existed it creates it
-(AD-1428 S3b)."""
+file that holds the retraction and independence tables it changes nothing, and in one written before either existed
+it creates what is missing (AD-1428 S3b, S3)."""
 
 
 @dataclass(frozen=True)
@@ -426,6 +466,38 @@ class DeliberationShadowStore:
             logger.warning(
                 "AD-1428: the retraction reading at thread %s was not recorded; the chat is unaffected", thread_id,
                 exc_info=True,
+            )
+            return False
+
+    async def record_independence(self, *, thread_id: str, readings: Sequence[IndependenceReading]) -> bool:
+        """AD-1428 S3 (#2076): append one ``independence_shadow_event`` row per reading and delete that table's rows
+        older than the retention, in one transaction under the writer lock, inside one ``RECORD_TIMEOUT_SECONDS``
+        deadline (its limits: module docstring). True when written. False with no reading or before a ``start()``
+        that returned True; False, logged as a warning, when the write raises or the deadline passes. Raises no
+        ``Exception``; a cancellation propagates."""
+        if not self._ready or not readings:
+            return False
+
+        async def _append() -> bool:
+            async with self._write_lock:
+                db = await _open(self._factory, self._db_path)
+                try:
+                    now = self._wall_fn()
+                    await db.executemany(
+                        _INDEPENDENCE_INSERT, [(now, thread_id, *reading.params()) for reading in readings],
+                    )
+                    await db.execute(_INDEPENDENCE_PRUNE, (now - self._retention_seconds,))
+                    await db.commit()
+                finally:
+                    await _release(db)
+            return True
+
+        try:
+            return await asyncio.wait_for(_append(), RECORD_TIMEOUT_SECONDS)
+        except Exception:
+            logger.warning(
+                "AD-1428: the independence readings of thread %s were not recorded; the fan-out is unaffected",
+                thread_id, exc_info=True,
             )
             return False
 

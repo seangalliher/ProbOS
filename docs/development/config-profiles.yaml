@@ -12,17 +12,17 @@ baseline_id: ad-1185-config-profiles-v1
 tracking_issue: 1121
 smoke_test_node_id: tests/test_ad1185_config_profiles.py::test_supported_profile_boots_and_reads_a_file
 census:
-  measured_at_commit: AD-1374 S1 (issue 1929) and AD-1428 S1 (issue 2076) add qualification.session_notice_enabled and group_chat.deliberation_metrics_enabled, both default-False and not
-    armed by config/system.yaml, to the counts of AD-1427 S2b1 (issue 2075); every other count is unchanged (S2b1
-    measured 456, 236, 220, 86 and 150)
+  measured_at_commit: AD-1428 S4 (issue 2076) adds qualification.hidden_profile_probe_enabled, default-False and
+    not armed by config/system.yaml, to the counts of AD-1374 S1 (issue 1929) and AD-1428 S1 (issue 2076); every
+    other count is unchanged (that entry measured 458, 238, 220, 86 and 152)
   instrument: scripts/check_config_profiles.py default_false_flags() -- walks the nested Pydantic
     model tree from SystemConfig, each model type visited once per path, cycle-guarded. Armed
     counts compare against config/system.yaml loaded through load_config.
-  boolean_fields_reachable: 458
-  default_false: 238
+  boolean_fields_reachable: 459
+  default_false: 239
   default_true: 220
   default_false_armed_by_system_yaml: 86
-  default_false_never_armed: 152
+  default_false_never_armed: 153
   unattributable_deltas:
   - measure: default-OFF boolean count
     this_manifest: 202
@@ -383,6 +383,17 @@ flags:
     and starts the second population of qualification results; arming it is the Captain's decision.
     tests/test_ad1374_s1_session_notice.py proves the notice reaches the prompt when it is on, and that when it is
     off probes and prompts are the base's, and rows and drift windows are too while no noticed row is stored.
+  external_dependency: null
+  requires: []
+  conflicts_with: []
+- path: qualification.hidden_profile_probe_enabled
+  kind: consent-gate
+  profiles: []
+  evidence_to_promote: Not promotable by a test. Arming it registers the hidden-profile trial probe of AD-1428 S4
+    (issue 2076), which sends trial prompts to three crew members in each crew-wide check that runs tier 3, and only
+    inside the qualification session of AD-1374 (issue 1929), so it also needs qualification.session_notice_enabled;
+    arming it is the Captain's decision. tests/test_ad1428_s4_hidden_profile_probe.py proves the runtime registers
+    the probe only when it is on, and that without a session the probe sends nothing.
   external_dependency: null
   requires: []
   conflicts_with: []

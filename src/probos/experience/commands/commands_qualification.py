@@ -179,21 +179,26 @@ async def _run(runtime: Any, console: Console, harness: Any, store: Any, target:
     table.add_column("Baseline", justify="center", width=9)
 
     passed_count = 0
+    skipped_count = 0
     baseline_count = 0
     agent_ids = set()
     for r in results:
         agent_label = r.agent_id[:12] if r.agent_id != "__crew__" else "[bold]CREW[/bold]"
-        score_style = "green" if r.passed else "red"
+        # AD-1428 S4 (#2076): a skip row measured nothing, so it is shown and counted as a skip, not as a pass.
+        skipped = r.details.get("skipped") is True
+        score_style = "dim" if skipped else "green" if r.passed else "red"
         has_baseline = baseline_exists.get(f"{r.agent_id}:{r.test_name}", False)
         table.add_row(
             agent_label,
             r.test_name,
             str(r.tier),
             f"[{score_style}]{r.score:.3f}[/{score_style}]",
-            "[green]Y[/green]" if r.passed else "[red]N[/red]",
+            "[dim]skip[/dim]" if skipped else "[green]Y[/green]" if r.passed else "[red]N[/red]",
             "[green]Y[/green]" if has_baseline else "-",
         )
-        if r.passed:
+        if skipped:
+            skipped_count += 1
+        elif r.passed:
             passed_count += 1
         if has_baseline:
             baseline_count += 1
@@ -202,7 +207,7 @@ async def _run(runtime: Any, console: Console, harness: Any, store: Any, target:
     console.print(table)
     console.print(
         f"  [dim]{len(agent_ids)} agents, {len(results)} tests, "
-        f"{passed_count} passed, {baseline_count} baselines established[/dim]"
+        f"{passed_count} passed, {skipped_count} skipped, {baseline_count} baselines established[/dim]"
     )
 
 
