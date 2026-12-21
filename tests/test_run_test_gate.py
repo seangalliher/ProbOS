@@ -3882,3 +3882,287 @@ def test_duration_budget_line_is_one_summary_safe_line_and_never_raises(
     assert gate._duration_budget_line({**budget, "slow_tests": {}}) == (
         "DURATION BUDGET (report-only): unavailable; see duration_budget in the manifest\n"
     )
+
+
+# --- AD-1391 S7 (#1968): the host's live kernel token count, printed once per run ---------------------------------
+
+
+def _pool_tag_entry(tag: bytes, allocations: int, frees: int) -> bytes:
+    """One 40-byte pool tag entry, 64-bit layout; the non-paged fields hold other values on purpose."""
+    return (
+        tag
+        + allocations.to_bytes(4, "little")
+        + frees.to_bytes(4, "little")
+        + bytes(4)
+        + (123456).to_bytes(8, "little")
+        + (70).to_bytes(4, "little")
+        + (1).to_bytes(4, "little")
+        + (999).to_bytes(8, "little")
+    )
+
+
+def _pool_tag_table(*entries: bytes) -> bytes:
+    """A SystemPoolTagInformation buffer: a ULONG count, four bytes of padding, then the entries."""
+    return len(entries).to_bytes(4, "little") + bytes(4) + b"".join(entries)
+
+
+def test_host_token_count_reads_the_tag_entry_at_its_stride(gate: ModuleType) -> None:
+    decoy = _pool_tag_entry(b"Abcd", int.from_bytes(b"Toke", "little"), 0)
+    raw = _pool_tag_table(decoy, _pool_tag_entry(b"SeAt", 50, 10), _pool_tag_entry(b"Toke", 10, 4))
+    assert len(raw) == 8 + 3 * 40, "premise: the 64-bit layout"
+    assert raw.find(b"Toke") == 12, "premise: the decoy's allocation field spells the tag off the stride"
+
+    assert gate._pool_tag_live_count(raw) == 6
+
+
+def test_host_token_count_is_taken_modulo_two_to_the_32(gate: ModuleType) -> None:
+    wrapped = _pool_tag_table(_pool_tag_entry(b"Toke", 5, 2**32 - 3))
+    assert gate._pool_tag_live_count(wrapped) == 8, "allocations wrapped past 2**32 before frees did"
+    assert gate._pool_tag_live_count(_pool_tag_table(_pool_tag_entry(b"Toke", 10, 4))) == 6
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        (b"", "holds no entry count"),
+        (b"\x01\x00\x00\x00", "holds no entry count"),
+        ((2).to_bytes(4, "little") + bytes(4) + _pool_tag_entry(b"Toke", 10, 4), "shorter than its 2 entries"),
+        (_pool_tag_table(_pool_tag_entry(b"SeAt", 1, 0)), "no Toke tag"),
+    ],
+    ids=["empty", "count-only", "fewer-entries-than-counted", "no-toke-tag"],
+)
+def test_host_token_count_refuses_a_short_or_tagless_buffer(gate: ModuleType, raw: bytes, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        gate._pool_tag_live_count(raw)
+
+
+@pytest.mark.parametrize(
+    ("count", "expected"),
+    [
+        (0, "HOST TOKENS: 0 live kernel token objects (pool tag Toke); a host restart is due above 3,000,000.\n"),
+        (
+            3_000_000,
+            "HOST TOKENS: 3,000,000 live kernel token objects (pool tag Toke); a host restart is due above 3,000,000.\n",
+        ),
+        (
+            3_000_001,
+            "HOST TOKENS: 3,000,001 live kernel token objects (pool tag Toke), above 3,000,000: "
+            "a host restart is due (#1968).\n",
+        ),
+    ],
+    ids=["none", "at-the-threshold", "above-the-threshold"],
+)
+def test_host_token_line_states_the_count_and_when_a_restart_is_due(
+    gate: ModuleType, monkeypatch: pytest.MonkeyPatch, count: int, expected: str
+) -> None:
+    assert gate.HOST_TOKEN_RESTART_DUE == 3_000_000
+    monkeypatch.setattr(gate, "_read_host_token_count", lambda: count)
+
+    line = gate._host_token_line()
+
+    assert line == expected
+    assert line.isascii() and line.count("\n") == 1
+    assert gate._SUMMARY_RE.search(line) is None, "the line can never be taken for a pytest summary"
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (OSError("not a Windows host"), "OSError: not a Windows host"),
+        (ValueError("no Toke tag in the pool tag table"), "ValueError: no Toke tag in the pool tag table"),
+        (RuntimeError("two\nlines: 3 errors in 5s"), "RuntimeError: two lines: 3 errors in 5s"),
+        (_Unprintable(), "_Unprintable: <unprintable>"),
+    ],
+    ids=["off-windows", "no-tag", "multi-line", "unprintable"],
+)
+def test_host_token_line_reads_unavailable_with_a_one_line_reason(
+    gate: ModuleType, monkeypatch: pytest.MonkeyPatch, failure: Exception, reason: str
+) -> None:
+    def fail() -> int:
+        raise failure
+
+    monkeypatch.setattr(gate, "_read_host_token_count", fail)
+
+    line = gate._host_token_line()
+
+    assert line == f"HOST TOKENS: unavailable ({reason}).\n"
+    assert line.count("\n") == 1 and gate._SUMMARY_RE.search(line) is None
+
+
+def test_host_token_line_lets_a_keyboard_interrupt_through(
+    gate: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt() -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(gate, "_read_host_token_count", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        gate._host_token_line()
+
+
+def test_host_token_reader_off_windows_raises_before_importing_ctypes(
+    gate: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gate, "os", SimpleNamespace(name="posix"))
+    monkeypatch.setitem(sys.modules, "ctypes", None)  # an import of ctypes would raise ImportError, not OSError
+    with pytest.raises(OSError, match="not a Windows host"):
+        gate._read_host_token_count()
+
+
+_NT_MISMATCH = 0xC0000004 - 2**32  # STATUS_INFO_LENGTH_MISMATCH as the signed value ctypes returns
+_NT_ACCESS_VIOLATION = 0xC0000005 - 2**32
+
+
+class _FakePoolTagBuffer:
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self.content = b""
+
+    @property
+    def raw(self) -> bytes:
+        return self.content + bytes(self.size - len(self.content))
+
+
+class _FakeULong:
+    def __init__(self, value: int = 0) -> None:
+        self.value = value
+
+
+class _FakeQuery:
+    """NtQuerySystemInformation: each call takes the next reply, and the last reply repeats."""
+
+    def __init__(self, replies: list[tuple[int, int, bytes]]) -> None:
+        self.replies = list(replies)
+        self.sizes: list[int] = []
+        self.classes: list[int] = []
+        self.restype: object = None
+
+    def __call__(
+        self, info_class: int, buffer: _FakePoolTagBuffer, length: _FakeULong, returned: _FakeULong
+    ) -> int:
+        self.classes.append(info_class)
+        self.sizes.append(length.value)
+        status, needed, content = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        returned.value = needed
+        buffer.content = content
+        return status
+
+
+def _fake_ctypes(query: _FakeQuery, *, pointer_bytes: int) -> SimpleNamespace:
+    return SimpleNamespace(
+        c_void_p=object(),
+        c_long=object(),
+        c_ulong=_FakeULong,
+        sizeof=lambda _kind: pointer_bytes,
+        create_string_buffer=_FakePoolTagBuffer,
+        byref=lambda value: value,
+        WinDLL=lambda _name: SimpleNamespace(NtQuerySystemInformation=query),
+    )
+
+
+@pytest.mark.parametrize("case", ["grows-then-reads", "status-failure", "keeps-growing", "over-the-limit", "32-bit"])
+def test_host_token_reader_grows_its_buffer_and_refuses_what_it_cannot_read(
+    gate: ModuleType, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    start, limit = gate._POOL_TAG_BUFFER_START, gate._POOL_TAG_BUFFER_LIMIT
+    table = _pool_tag_table(_pool_tag_entry(b"Toke", 10, 4))
+    needed = 2 * start + 75_000
+    replies = {
+        "grows-then-reads": [(_NT_MISMATCH, needed, b""), (0, len(table), table)],
+        "status-failure": [(_NT_ACCESS_VIOLATION, 0, b"")],
+        "keeps-growing": [(_NT_MISMATCH, 0, b"")],
+        "over-the-limit": [(_NT_MISMATCH, limit, b"")],
+        "32-bit": [(0, len(table), table)],
+    }[case]
+    query = _FakeQuery(replies)
+    monkeypatch.setattr(gate, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setitem(sys.modules, "ctypes", _fake_ctypes(query, pointer_bytes=4 if case == "32-bit" else 8))
+
+    if case == "grows-then-reads":
+        assert gate._read_host_token_count() == 6
+        assert query.sizes == [start, needed + 65536], "the second buffer holds what the first call asked for"
+        assert query.classes == [22, 22]
+        return
+    message, sizes = {
+        "status-failure": ("status 0xC0000005", [start]),
+        "keeps-growing": ("kept growing", [start * 2**k for k in range(gate._POOL_TAG_ATTEMPTS)]),
+        "over-the-limit": ("needs more than", [start]),
+        "32-bit": ("64-bit", []),
+    }[case]
+    with pytest.raises(OSError, match=message):
+        gate._read_host_token_count()
+    assert query.sizes == sizes
+
+
+@pytest.mark.parametrize("mode", ["preflight-only", "full"])
+def test_main_prints_the_host_token_line_once_and_changes_no_outcome(
+    gate: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
+    _stub_gate(gate, monkeypatch)
+
+    def unavailable() -> int:
+        raise OSError("not a Windows host")
+
+    results: dict[str, tuple[int, set[str], str, str]] = {}
+    for name in ("count", "unavailable", "none"):
+        if name == "count":
+            monkeypatch.setattr(gate, "_read_host_token_count", lambda: 4_000_000)
+        elif name == "unavailable":
+            monkeypatch.setattr(gate, "_read_host_token_count", unavailable)
+        else:
+            monkeypatch.setattr(gate, "_host_token_line", lambda: "")
+        (tmp_path / name).mkdir()
+        repo = _make_gate_repo(tmp_path / name)
+        arguments = ["--repo-root", str(repo), "--label", f"s7-{name}"]
+        receipt_path: Path | None = None
+        if mode == "preflight-only":
+            arguments.append("--preflight-only")
+        else:
+            receipt_path = repo / "logs" / "gates" / f"s7-{name}.receipt.json"
+            arguments += ["--workers", "16", "--receipt", str(receipt_path)]
+
+        exit_code = gate.main(arguments)
+        console = capsys.readouterr().out
+        manifest = _only_manifest(repo)
+        log_text = (repo / str(manifest["log_path"])).read_text(encoding="utf-8")
+        if receipt_path is not None:
+            assert set(json.loads(receipt_path.read_text(encoding="utf-8"))) == _RECEIPT_KEYS, name
+        results[name] = (exit_code, set(manifest), console, log_text)
+
+    assert {name: result[0] for name, result in results.items()} == {"count": 0, "unavailable": 0, "none": 0}
+    assert results["count"][1] == results["unavailable"][1] == results["none"][1], "the line adds no manifest key"
+    expected = {
+        "count": "HOST TOKENS: 4,000,000 live kernel token objects (pool tag Toke), above 3,000,000: "
+        "a host restart is due (#1968).\n",
+        "unavailable": "HOST TOKENS: unavailable (OSError: not a Windows host).\n",
+    }
+    for name, line in expected.items():
+        _code, _keys, console, log_text = results[name]
+        assert console.count("HOST TOKENS:") == 1 and line in console, name
+        assert log_text.count("HOST TOKENS:") == 1 and line in log_text, name
+        assert log_text.index("HOST TOKENS:") < log_text.index("$ "), f"{name}: printed before the preflight commands"
+    assert "HOST TOKENS:" not in results["none"][2] + results["none"][3], "premise: the comparison run prints none"
+
+
+def test_main_prints_the_host_token_line_when_admission_refuses_the_run(
+    gate: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _stub_gate(gate, monkeypatch)
+    monkeypatch.setattr(gate, "_running_pytest_processes", lambda: ["pid=1 name=python.exe command=pytest"])
+    monkeypatch.setattr(gate, "_read_host_token_count", lambda: 12)
+    repo = _make_gate_repo(tmp_path)
+
+    exit_code = gate.main(["--repo-root", str(repo), "--preflight-only", "--label", "s7-refused"])
+    console = capsys.readouterr().out
+
+    assert exit_code == 2
+    line = "HOST TOKENS: 12 live kernel token objects (pool tag Toke); a host restart is due above 3,000,000.\n"
+    assert console.count("HOST TOKENS:") == 1 and line in console
+    assert console.index("HOST TOKENS:") < console.index("PREFLIGHT FAIL:"), "after the checks, before their report"
