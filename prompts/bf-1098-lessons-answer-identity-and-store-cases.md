@@ -536,3 +536,88 @@ git log --all --format=%s | grep -o -E "BF-1(09[5-9]|1[0-9][0-9])"; gh issue lis
 | 4 | No test mocks `lessonsApi`, `LessonRecordings` or `useHearingStore` | `Grep "vi\.mock\([^)]*(lessonsApi\|LessonRecordings\|useHearingStore)" ui/src` | nothing | yes |
 | 5 | `lessonAction`'s only production caller is `LessonLive` | `Grep "lessonAction\(\|deleteRecordings\(\|isLessonSnapshot\(" ui/src` | `LessonLive.tsx:96`; `LessonRecordings.tsx:268`; the rest inside `lessonsApi.ts` | yes |
 | 6 | The title F3-S1 replaces is cited nowhere outside `ui/src` | `git grep -n -F "an_event_for_an_agent_the_read_does_not_list" -- .` (at `9371fb211`) | `ui/src/store/__tests__/useHearingStore.test.ts:469` | yes |
+
+## Build notes
+
+Written at M3 on 2026-12-21 from the tree at `5a667ebf0` (branch `fix/bf-1098-lessons-answer-identity-and-store-cases-20261221`), the Builder's report and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's; the figures below are measurements, each labelled with its command and tree. The contract is the Architect's ranking and draft of 2026-12-21 (after BF-1097's merge). Before the build the orchestrator found prose defects in the draft (a count that Run A's files contradict, a line list that read as a Grep's whole result, an Absence row whose cells disagreed, two "gives only" censuses, a sentence that pointed at a search that does not search titles, and a Self-audit section of claims about the text), and the Architect corrected it with seven deletion and pointer pairs, applied before the contract was saved. Review round 1 found one finding, in a test's failure-path cleanup, which the Architect ruled to record and not to repair, so nothing was changed after the build.
+
+### What was built
+
+- `3f93d7d06` BF-1098: the build prompt (the Lessons tab refuses an action answer about another lesson and shows an unknown deletion outcome as given; two hearing-store cases discriminate; UH-F4 decided)
+- `bbb3faebc` BF-1098, M1: the three test files (red first on the base)
+- `cef8636d1` BF-1098, M2: a lesson action's answer must be the lesson acted on, and a deletion outcome's text comes from the map's own entries (candidate c1, reviewed in round 1)
+- `5a667ebf0` Merge origin/main into the branch (the main lane's #2219, BF-1092: four files under `src/`, two test files, its prompt and its trackers; nothing under `ui/`)
+
+The base of this change is `9371fb211` (the merge of #2218 into `origin/main`). `git diff --numstat 9371fb211 cef8636d1 -- ui` (66 insertions, 8 deletions; the `ui` tree is `b82ad7f0c4d8a30bab0a981db6a89412b1a66ce4` at c1 and after the merge of `origin/main`):
+
+```
+13	0	ui/src/components/profile/__tests__/LessonRecordings.test.tsx
+17	0	ui/src/components/profile/__tests__/ProfileLessonsTab.test.tsx
+7	1	ui/src/components/profile/lessons/LessonRecordings.tsx
+6	3	ui/src/components/profile/lessons/lessonsApi.ts
+23	4	ui/src/store/__tests__/useHearingStore.test.ts
+```
+
+The five files are the contract's 9 blocks (LA-E1 and LA-E2 in `lessonsApi.ts`; LR-E1 and LR-E2 in `LessonRecordings.tsx`; TL-E1 and TL-E2 in `ProfileLessonsTab.test.tsx`; TR-E1 in `LessonRecordings.test.tsx`; TS-E1 and TS-E2 in `useHearingStore.test.ts`). The orchestrator's script `check_blocks_s2b4.py` (not in the repository) dry-applied the blocks to the base's files in memory (each SEARCH once at its step; each `old` line of section 6 once, the two rows on `useHearingStore.ts` included: no block edits that file) and emitted the expected files, for the draft and again for the contract as saved after the corrections; the two emitted sets have identical sha256 lists. The sha256 of each file (working-tree line endings), which the files in the tree equal after each commit, with the git blob id at c1:
+
+| File | Base (`9371fb211`) | After M1 (stage `tests`) | After M2 (stage `final`; blob at c1) |
+|---|---|---|---|
+| `LessonRecordings.test.tsx` | `EECB0670B7C070B4A634AD94AEC7E565A20886397CFBCBC0AD98605973247F96` | `38FF58EB6587DA2514FBE9CAF950ABB7860D1EF2A09ED31F32A1E66EF7C374CF` | unchanged (`bf2b28a93c59`) |
+| `ProfileLessonsTab.test.tsx` | `B15114336BDD769E2F8FD9E4E96D2EFEF7540A562DBDB78108C7DF2786ECC0E8` | `8F3E34DB8BB3C1698CC3837C1EB43D858AD1A81171E8FAE0EF2C364D0B2DB3FE` | unchanged (`48056b9f9dc4`) |
+| `useHearingStore.test.ts` | `E7553A05FBB3613A5218C5B7D6203EBAEB97839EC3D08280FD023897A5E9DDBD` | `9118808B149AAA738CEBC213CB92DDB4B6703FECDFF6B8E7EBB30FD10CB30BCC` | unchanged (`0bb22975645c`) |
+| `lessonsApi.ts` | `AEF6C7498CECD98FF96DB8ABF135B7CADF5FF5D0366C4EA8D81EF2D3D868DD0B` | unchanged | `FAA163F10E1AE63853D90C4ECC73CA602973FFD6BCA8E8EC5BDE41C05C1FEBB9` (`10c4853f43e3`) |
+| `LessonRecordings.tsx` | `573CA063990C86A01FE97DCB3AD98BDE0B441416DD89D9B1E3C64B6190A8CB5C` | unchanged | `78D00C081FFCDA5A3FD5ADF05169058002400E69EBDC42B3FD5461CAC3869CAF` (`8652906590b9`) |
+
+`useHearingStore.ts` (sha256 `1F672F974B1FA715AE2F1CBE9670F6853B16AA575165033CAB134C833C7BA6BF`, blob `54271f28126f`) is not edited; the campaign mutates it and restores it.
+
+### Red first (M1) and the focused set (M2)
+
+The Builder's guarded runs (`vitest_guarded.ps1`, one worker; each row is the run's `Test Files` and `Tests` summary lines, read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`, labels `m1-bf1098-baseA`, `m1-bf1098-red` and `m2-bf1098-runA`):
+
+| Run | Tree | Test Files | Tests |
+|---|---|---|---|
+| Run A (8 files) | base | 8 passed (8) | 257 passed (257) |
+| Run M1 (the three test files) | base's production files, M1's tests | 2 failed, 1 passed (3) | 5 failed, 192 passed (197) |
+| Run A (8 files) | c1 | 8 passed (8) | 263 passed (263) |
+
+M1's 5 failures are F20-L1 and the four F21-R1 instances (`constructor`, `toString`, `__proto__`, `hasOwnProperty`). F20-L1 ends in a testing-library exception (the log's first line is `Unable to find role="alert"`: the answer is applied and no alert appears); each F21-R1 instance is an assertion failure whose received text is the inherited member's (`function Object() { [native code] }`, `function toString() { [native code] }`, `[object Object]`, `function hasOwnProperty() { [native code] }`). F3-S1 and F16-S1 are guards that pass on the base, as section 4 says (6 new instances, 5 red on the base; F3-S1 replaces an existing case). Run A's logs hold no warning line on the base or at c1 (the `.err.txt` files are empty). The 257 and 263 differ by the 6 new instances.
+
+### Campaign of record
+
+The orchestrator's generic runner `run_rows_generic.py` (not in the repository; its logs carry the label prefix `b1098-`), run on c1's tree (the production files equal stage `final`), 14:20:11 to 14:22:18Z on 2026-12-21: each row one guarded run (one worker) of the case file section 6 names, the file restored and hashed after each run. The baseline passes first; each row is killed by the case it names:
+
+| Run | File mutated | Test file run | Failed of total | Failed cases |
+|---|---|---|---|---|
+| BASE (the three test files, unedited code) | none | the three test files | 0 of 197 | none |
+| L1 | `lessonsApi.ts` | `ProfileLessonsTab.test.tsx` | 1 of 89 | F20-L1 |
+| R1 | `LessonRecordings.tsx` | `LessonRecordings.test.tsx` | 4 of 31 | F21-R1 (the four instances) |
+| S1 | `useHearingStore.ts` | `useHearingStore.test.ts` | 1 of 77 | F3-S1 |
+| S2 | `useHearingStore.ts` | `useHearingStore.test.ts` | 1 of 77 | F16-S1 |
+
+0 restore failures in the 5 runs (the store file, which this change does not edit, is restored by hash after S1 and S2); every run ended as expected (the runner's `expect_ok`).
+
+### Type check and the whole UI suite
+
+- `npx tsc -b` through `tsc_guarded.ps1` (milestone `bf1098-c1`) on c1: exit 0, 20.2 s, peak 1,351 MB (14:22:59Z).
+- The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards) on c1, 14:27 to 14:46Z: shard 1 281 files, 3497 passed (vitest 594.7 s, exit 0 in 596.3 s with a peak tree memory of 1,391 MB); shard 2 280 files, 3255 passed and 1 skipped (vitest 537.9 s, exit 0 in 539.4 s, peak 1,451 MB); total 561 files, 6752 passed and 1 skipped (the previous change's run on its candidate: 6746 and 1; the difference is this change's 6 new instances); the operator's live archive was unchanged after each shard. The `ui` tree it ran on equals the head's (`b82ad7f0c4d8a30bab0a981db6a89412b1a66ce4`): the commits after c1 change the documents, and merge `origin/main` (no path under `ui/`).
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builder), by reading.
+
+The Architect's disposition after round 1 is below.
+
+- **Round 1** (c1 = `cef8636d1`, the whole candidate including this contract's text): `NOT READY`, `Size findings: 0`. The reviewer found all eleven properties hold: UH-F20 traced through `LessonLive.act` and the three server routes (no legitimate 2xx action answer names another lesson), UH-F21 through `confirmDelete`, the UH-F4 ruling, the text consumers, the nine blocks reproducing the files, and all six Absence rows rerun. One finding, verified by the orchestrator at its source:
+  - **R1** (P3, injected-only, test): recorded, below.
+
+  No repair round: c1 is the reviewed candidate, so the oracle, M1, M2, the campaign, `tsc` and the whole-suite run on c1 stand.
+
+### Departures
+
+None in code or tests: the five files equal the oracle's stages (the table above). The contract's text is unchanged since the build.
+
+### Findings recorded
+
+- **R1** (P3, injected-only, not repaired). F3-S1 (`useHearingStore.test.ts:469-487`) holds a second read (`reread`, `:473`) through the assertions at `:481-482`, and only then resolves it and awaits `loading` (`:483-484`), with no `finally`. When one of those assertions fails (the saved S1 campaign run fails at `:481`), the held read stays pending until the store's read timer aborts it (`useHearingStore.ts:42`, `:116-120`). The store reset does not cancel it (`:367-373`); its epoch only fences later state. The case this rewrites had a single hold, resolved before any assertion, so the window is new to this case. It follows the file's pattern, though: `finally` has 0 matches in `useHearingStore.test.ts` at c1, and BF-1097's F2-S1 has the same shape (BF-1097 R2). Recorded under the convergence rule: reached only when the case already fails, and not a regression. One file-level cleanup (the store reset aborts the in-flight read, or `afterEach` releases held deferreds) covers both cases; to be filed on #1990 with section 9's deferrals.
+- **UH-F4** is decided in section 2.4 (a failed read is no news); no code or documentation changes, since `hearingLink.ts` and `docs/architecture/hearing.md` already say so.
+- **Section 9's deferrals**, to be filed on #1990 as new rows after the merge, after a duplicate search: a start answer is applied without comparing its `agent_id` with the agent started (`LessonStart.tsx:68-72`, `lessonsApi.ts:240-243`); after an action answer that was not understood, the tab does not read the status again (`LessonLive.tsx:102-105`).

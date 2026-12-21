@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1098 -- the Lessons tab refuses an action answer about another lesson and shows an unknown deletion outcome as given; a failed hearing read is no news (2026-12-21, #1990 UH-F20, UH-F21, UH-F3, UH-F16, UH-F4)
+- **The rules.** A lesson action's answer is understood only when its snapshot's `lesson_id` is the lesson acted on; otherwise the tab says "The vessel's answer was not understood." and does not apply it. A deletion outcome's text comes only from the tab's own map; any other outcome is shown as the vessel gave it. A failed hearing read is no news: an armed speech path stays armed until a read the store accepts refuses it.
+- **Why.** #1990: an answer for another lesson replaced the shown lesson; an outcome named like an `Object.prototype` member showed that member's text; UH-F4 asked whether a failed read should stop an armed speech path.
+- **Not covered.** A start answer's agent identity; a status read after an action answer that was not understood (recorded on #1990).
+- **Rejected.** The identity check in `applySnapshot` or in `LessonLive`; `Object.hasOwn` (the UI's lib is ES2020); stopping an armed speech path on a failed read.
+
 ### BF-1097 -- the hearing UI refuses a hearing input with no source and a mute answer about another agent; the Lessons tab reads only its own state names (2026-12-21, #1990 UH-F1, UH-F2, UH-F10)
 - **The rules.** A hearing input is understood only with exactly one of `device` or `clip`, as a string; otherwise the whole hearing state is not understood and the existing failed-read rule applies (on a first read the speech guard refuses as unchecked). A 200 mute answer is accepted only when its `agent_id` is the requested id; otherwise it is "not understood". The Lessons tab's Next text uses only its own map entries.
 - **Why.** #1990: each gap let a value the vessel does not send arm speech capture with no hearing device to compare, write another agent's mute state onto the requested agent's row, or throw in the lesson panel's render or show a wrong Next text.
