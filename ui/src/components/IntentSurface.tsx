@@ -339,9 +339,11 @@ export function IntentSurface() {
     const unsubTranscript = onTranscript((text: string) => {
       const trimmed = (text || '').trim();
       if (!trimmed) return;
+      if (micHolderAboveWakeWord() !== null) return; // BF-1095: delivered after the grant, before this effect's cleanup
       setActive(true);
       setInput(trimmed);
       setTimeout(() => {
+        if (micHolderAboveWakeWord() !== null) return; // BF-1095: a holder took the microphone within the 50 ms; unsent
         const form = inputRef.current?.closest('form');
         if (form) form.requestSubmit();
       }, 50);

@@ -71,6 +71,7 @@ let _activeOpts: AcquireOptions | null = null;
 let _queue: QueuedRequest[] = [];
 // BF-1095 (#2034 F249): observers of the holder (the main chat's hands-free capture yields while one is above it).
 const _holderListeners = new Set<() => void>();
+let _holderListenerFailureReported = false; // BF-1095: a throwing observer is reported once per page
 
 /** Acquire the SR singleton.
  *
@@ -135,19 +136,21 @@ export function currentHolder(): { holder: string; priority: number } | null {
 
 /** BF-1095 (#2034 F249): run ``listener`` after an ``acquire`` that grants and after a ``release`` that frees the
  *  active lease, once the state is settled, so it reads the holder with ``currentHolder()``. A queued acquire or a
- *  stale release notifies no one. A listener that throws is skipped. Returns the unsubscribe. */
+ *  stale release notifies no one. A listener that throws is skipped and reported once per page. It is a level signal:
+ *  a listener may run more than once for one change (a grant's own callback that releases). Returns the unsubscribe. */
 export function onHolderChange(listener: () => void): () => void {
   _holderListeners.add(listener);
   return () => { _holderListeners.delete(listener); };
 }
 
-/** Reset all state, the holder's observers included. Tests only. */
+/** Reset all state, the holder's observers and their failure report included. Tests only. */
 export function _resetForTests(): void {
   _activeLease = null;
   _activeOpts = null;
   _queue = [];
   _nextLeaseId = 1;
   _holderListeners.clear(); // BF-1095: an observer of one case is not the next case's
+  _holderListenerFailureReported = false; // BF-1095: the once-per-page report, for test order
 }
 
 /** Internal: grant a fresh lease synchronously. */
@@ -166,11 +169,20 @@ function _grantSync(opts: AcquireOptions): Lease {
   return lease;
 }
 
-/** Internal (BF-1095): tell every observer the holder may have changed. */
+/** Internal (BF-1095): tell every observer the holder may have changed. A listener that throws is skipped, so the
+ *  others and the grant go on, and is reported once per page (log-and-degrade, as BF-1091 reports the barge-in
+ *  detector's callbacks). The text is fixed and holds no audio, no transcript and no agent id; the second argument is
+ *  the thrown value, passed as it is. */
 function _notifyHolderChange(): void {
   for (const listener of [..._holderListeners]) {
-    try { listener(); } catch { /* Tier-2: one observer cannot stop the others or the grant */ }
+    try { listener(); } catch (err) { _reportHolderListenerFailure(err); } // BF-1095: the others and the grant go on
   }
+}
+
+function _reportHolderListenerFailure(err: unknown): void {
+  if (_holderListenerFailureReported) return;
+  _holderListenerFailureReported = true;
+  console.warn('[voice] BF-1095: a speech-arbiter holder observer failed; the grant and the other observers went on, and that observer may show a stale holder.', err);
 }
 
 /** Internal: invalidate the active holder. */
