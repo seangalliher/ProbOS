@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1428 S4 -- the hidden-profile probe runs inside the qualification harness and reads replies by rule (2026-12-20, #2076)
+- **The rule.** The probe sends prompts only as the crew collective inside a qualification session, so every prompt carries the harness's notice; outside one it sends nothing. Each prompt is a bounded turn, answered inline and never promoted into background work. Its right answer is computed from the scenario's facts, and a reply is read only by the last decision line of its own text (its paragraphs and headings as a CommonMark parser reads them, outside block quotes) and the fact codes it cites; no model reads a reply. Its rows are stored under the crew collective and shown, a skip as a skip, but no skip row becomes a baseline and the drift check never analyses the probe, so a trial score reaches no agent-health reader.
+- **Why.** #1123's trial rules (told at entry, awareness never scored, measured honestly) and the LLM-independence principle. Direct prompts, not a Ward Room chat: the notice does not reach the Ward Room path, and a chat thread would outlive the session.
+- **Limits.** Stated once, in the module docstring: a citation by code is a floor of sharing; one scenario, one exchange, three officers, one roster; not a conformity rate; episodes are suppressed rather than labelled, and a collective session keeps no trace.
+
 ### AD-1428 S3b -- the retraction reading reuses AD-1427's settlement log and S1's store, flag and hook (2026-12-20, #2076)
 - **The rule.** A retraction is a settle row that kept the other claim; without a source is the judgement `no_counted_source`. The reading never writes the event log and carries no claim, source or agent id; every figure is None unless the state is `measured`.
 - **Why.** No second log (the slice plan); the event log's seven-day retention in the repo config cannot hold a baseline, so the reading is stored in S1's file as a second, additive table at schema version 1, under S1's flag (one arming decision, no new setting).
