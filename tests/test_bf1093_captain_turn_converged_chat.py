@@ -2,8 +2,9 @@
 
 Round 0 of a Captain turn reads the window before the Captain's message. When the last agent messages there agreed,
 the AD-915 gate let only the members the turn mentions speak, so a turn that mentioned no member got no reply. Such a
-turn is now facilitated as a room that has not converged; a turn that mentions a member, and every cascade round,
-stay convergence-gated. The real group_chat_fanout runs over a real ChatThreadStore and IntentBus; no LLM is called.
+turn is now facilitated as a room that has not converged; a turn that mentions a member, and every discussion cascade
+round, stay convergence-gated (a broadcast cascade round is not: BF-1096, #2214). The real group_chat_fanout runs
+over a real ChatThreadStore and IntentBus; no LLM is called.
 """
 
 from __future__ import annotations
