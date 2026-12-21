@@ -369,7 +369,9 @@ async function postRoute<T>(url: string, body: unknown, accept: (body: unknown) 
   }
 }
 
-const acceptSnapshot = (body: unknown): LessonSnapshot | null => (isLessonSnapshot(body) ? body : null);
+/** BF-1098 (#1990 UH-F20): an action's answer is understood only when it is a snapshot of the lesson acted on. */
+const acceptSnapshotOf = (lessonId: string) => (body: unknown): LessonSnapshot | null =>
+  (isLessonSnapshot(body) && body.lesson_id === lessonId ? body : null);
 const q = (value: string): string => encodeURIComponent(value);
 
 export function fetchLessonStatus(signal?: AbortSignal): Promise<ReadResult<LessonStatus>> {
@@ -391,9 +393,10 @@ export function startLesson(
   );
 }
 
-/** POST /api/lessons/{lesson_id}/(next-round|skip-retention|end), no body; answers the new snapshot. */
+/** POST /api/lessons/{lesson_id}/(next-round|skip-retention|end), no body; answers the new snapshot. An answer whose
+ *  snapshot names another lesson is not understood. */
 export function lessonAction(lessonId: string, action: LessonAction): Promise<PostResult<LessonSnapshot>> {
-  return postRoute(`/api/lessons/${q(lessonId)}/${action}`, undefined, acceptSnapshot);
+  return postRoute(`/api/lessons/${q(lessonId)}/${action}`, undefined, acceptSnapshotOf(lessonId));
 }
 
 export function fetchLessons(agentId: string, signal?: AbortSignal): Promise<ReadResult<LessonSummary[]>> {
