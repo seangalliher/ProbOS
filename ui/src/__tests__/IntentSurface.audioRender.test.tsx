@@ -16,7 +16,16 @@ import {
   _resetConversationControllerForTests,
   type OpenMicCapture,
 } from '../audio/conversationController';
-import { _resetForTests as _resetArbiter } from '../audio/speechRecognitionArbiter';
+import {
+  _resetForTests as _resetArbiter,
+  acquire,
+  currentHolder,
+  release,
+  PRIORITY_CONVERSATION,
+  PRIORITY_PRESS_TO_TALK,
+  PRIORITY_WAKE_WORD,
+  type Lease,
+} from '../audio/speechRecognitionArbiter';
 
 function uploadResponse(mime: string, sha: string) {
   return {
@@ -234,7 +243,8 @@ describe('issue1367 ownership IntentSurface real STT', () => {
   function armOpenMic() {
     const submitTranscript = vi.fn(async (_text: string, _history: Array<{ role: string; content: string }>) => undefined);
     const handles: OpenMicCapture[] = [];
-    armConversationMode({ agentId: 'ezri', submitTranscript, onCapture: (handle) => { handles.push(handle); } });
+    // BF-1095: the arm changes the arbiter's holder, which a mounted main chat renders.
+    act(() => { armConversationMode({ agentId: 'ezri', submitTranscript, onCapture: (handle) => { handles.push(handle); } }); });
     expect(handles).toHaveLength(1);
     return { submitTranscript, openMic: handles[0] };
   }
@@ -262,7 +272,7 @@ describe('issue1367 ownership IntentSurface real STT', () => {
       expect(submitTranscript).toHaveBeenCalledWith('open mic still hears', []);
       expect(capture.submissions()).toEqual([]);
     } finally {
-      _resetConversationControllerForTests();
+      act(() => { _resetConversationControllerForTests(); }); // BF-1095: the release changes the holder the main chat renders
       _resetArbiter();
       capture.dispose();
     }
@@ -297,35 +307,163 @@ describe('issue1367 ownership IntentSurface real STT', () => {
     }
   });
 
-  it('S3 with both armed, each owner hears its own capture and the preview follows the main chat only', async () => {
-    // S3: with both armed, one utterance gives one job per owner; each transcript reaches one owner, and the main
-    // chat's preview shows exactly while the main chat's own job is pending.
+  it('S3 with both armed, one utterance reaches the open mic only, and the main chat says that it yields', async () => {
+    // S3 (BF-1095 changed this case; before it, both captures heard the utterance, #2034 F249): while a profile's open
+    // mic holds the microphone, the main chat's capture is not armed and shows the pause notice.
     const capture = await setupCapture();
     try {
       render(<IntentSurface />);
+      expect(screen.queryByTestId('stt-main-chat-yielded')).toBeNull();
       const { submitTranscript, openMic } = armOpenMic();
       expect(getConversationState()).toBe('listening');
       expect(openMic.live()).toBe(true);
-      expect(screen.queryByTestId('stt-transcript-preview')).toBeNull();
+      expect(screen.getByTestId('stt-main-chat-yielded').textContent)
+        .toBe('Hands-free listening paused: a conversation has the microphone.');
       let posted: PostedJob[] = [];
       act(() => { posted = capture.utterance([0.5, 0.25]); });
-      expect(posted).toHaveLength(2);
-      expect(posted[0].captureId).not.toBe(posted[1].captureId);
-      expect(screen.queryByTestId('stt-transcript-preview')).not.toBeNull();
-      act(() => { capture.finish(posted[0], 'alpha'); });
-      const mainChatHeardFirst = screen.queryByDisplayValue('alpha') !== null;
-      expect(screen.queryByTestId('stt-transcript-preview') === null).toBe(mainChatHeardFirst);
-      act(() => { capture.finish(posted[1], 'bravo'); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(posted).toHaveLength(1);
       expect(screen.queryByTestId('stt-transcript-preview')).toBeNull();
+      act(() => { capture.finish(posted[0], 'meant for the profile'); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(submitTranscript).toHaveBeenCalledTimes(1);
-      expect(capture.submissions()).toHaveLength(1);
-      expect(new Set([
-        submitTranscript.mock.calls[0][0],
-        JSON.parse(String(capture.submissions()[0][1]?.body)).message,
-      ])).toEqual(new Set(['alpha', 'bravo']));
+      expect(submitTranscript).toHaveBeenCalledWith('meant for the profile', []);
+      expect(capture.submissions()).toEqual([]);
+      expect(screen.queryByDisplayValue('meant for the profile')).toBeNull();
     } finally {
-      _resetConversationControllerForTests();
+      act(() => { _resetConversationControllerForTests(); });
+      _resetArbiter();
+      capture.dispose();
+    }
+  });
+
+  it.each(['wake-word mode first', 'open mic first'] as const)('Y1 the pause notice clears when the open mic ends, and the main chat hears again (%s)', async (order) => {
+    // Y1: the notice shows while the open mic holds the microphone; after its release the main chat's capture is armed
+    // again and its utterance is submitted to the main chat.
+    const capture = await setupCapture();
+    try {
+      const surfaceFirst = order === 'wake-word mode first';
+      if (surfaceFirst) render(<IntentSurface />);
+      armOpenMic();
+      if (!surfaceFirst) render(<IntentSurface />);
+      expect(getConversationState()).toBe('listening');
+      expect(screen.queryByTestId('stt-main-chat-yielded')).not.toBeNull();
+      act(() => { disarmConversationMode(); });
+      expect(getConversationState()).toBe('inactive');
+      expect(screen.queryByTestId('stt-main-chat-yielded')).toBeNull();
+      let posted: PostedJob[] = [];
+      act(() => { posted = capture.utterance([0.5]); });
+      expect(posted).toHaveLength(1);
+      act(() => { capture.finish(posted[0], 'main chat again'); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(capture.submissions()).toHaveLength(1);
+      expect(JSON.parse(String(capture.submissions()[0][1]?.body)).message).toBe('main chat again');
+    } finally {
+      act(() => { _resetConversationControllerForTests(); });
+      _resetArbiter();
+      capture.dispose();
+    }
+  });
+
+  it('Y2 a main chat utterance still being transcribed when the open mic takes the microphone is not submitted, and the preview clears', async () => {
+    // Y2: the main chat's job is pending (its preview shows) when a profile's open mic is armed.
+    const capture = await setupCapture();
+    try {
+      render(<IntentSurface />);
+      let posted: PostedJob[] = [];
+      act(() => { posted = capture.utterance([0.25]); });
+      expect(posted).toHaveLength(1);
+      expect(screen.queryByTestId('stt-transcript-preview')).not.toBeNull();
+      armOpenMic();
+      expect(screen.queryByTestId('stt-transcript-preview')).toBeNull();
+      expect(screen.queryByTestId('stt-main-chat-yielded')).not.toBeNull();
+      act(() => { capture.finish(posted[0], 'spoken before the pause'); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(capture.submissions()).toEqual([]);
+      expect(screen.queryByDisplayValue('spoken before the pause')).toBeNull();
+    } finally {
+      act(() => { _resetConversationControllerForTests(); });
+      _resetArbiter();
+      capture.dispose();
+    }
+  });
+
+  it.each<[string, number, string]>([
+    ['press_to_talk', PRIORITY_PRESS_TO_TALK, 'press-to-talk'],
+    ['other_capture', PRIORITY_CONVERSATION, 'other_capture'],
+  ])('Y3 a holder above the wake word (%s) pauses the main chat and is named in the notice', async (holder, priority, named) => {
+    // Y3: a holder above PRIORITY_WAKE_WORD, granted at once, pauses the main chat's capture until it releases.
+    const capture = await setupCapture();
+    try {
+      render(<IntentSurface />);
+      const leases: Lease[] = [];
+      act(() => {
+        const granted = acquire({ holder, priority });
+        if (granted !== null) leases.push(granted);
+      });
+      expect(leases).toHaveLength(1);
+      expect(screen.getByTestId('stt-main-chat-yielded').textContent)
+        .toBe(`Hands-free listening paused: ${named} has the microphone.`);
+      let posted: PostedJob[] = [];
+      act(() => { posted = capture.utterance([0.5]); });
+      expect(posted).toEqual([]);
+      act(() => { release(leases[0]); });
+      expect(screen.queryByTestId('stt-main-chat-yielded')).toBeNull();
+      act(() => { posted = capture.utterance([0.75]); });
+      expect(posted).toHaveLength(1);
+    } finally {
+      act(() => { _resetConversationControllerForTests(); });
+      _resetArbiter();
+      capture.dispose();
+    }
+  });
+
+  it('Y4 the wake-word loop holding the arbiter does not pause the main chat', async () => {
+    // Y4: the holder is the wake-word loop's own, at PRIORITY_WAKE_WORD.
+    const capture = await setupCapture();
+    try {
+      render(<IntentSurface />);
+      act(() => { acquire({ holder: 'wake_word', priority: PRIORITY_WAKE_WORD }); });
+      expect(currentHolder()?.holder).toBe('wake_word');
+      expect(screen.queryByTestId('stt-main-chat-yielded')).toBeNull();
+      let posted: PostedJob[] = [];
+      act(() => { posted = capture.utterance([0.5]); });
+      expect(posted).toHaveLength(1);
+    } finally {
+      act(() => { _resetConversationControllerForTests(); });
+      _resetArbiter();
+      capture.dispose();
+    }
+  });
+
+  it('Y5 with wake-word mode off, a conversation holding the microphone shows no notice', async () => {
+    // Y5: wake-word mode is off before the main chat mounts; a profile's open mic then holds the microphone.
+    const capture = await setupCapture();
+    try {
+      act(() => { useStore.setState({ wakeWordEnabled: false }); });
+      render(<IntentSurface />);
+      armOpenMic();
+      expect(currentHolder()?.holder).toBe('conversation');
+      expect(screen.queryByTestId('stt-main-chat-yielded')).toBeNull();
+    } finally {
+      act(() => { _resetConversationControllerForTests(); });
+      _resetArbiter();
+      capture.dispose();
+    }
+  });
+
+  it('Y6 mounted while the open mic holds the microphone, the main chat never arms its capture', async () => {
+    // Y6: the open mic holds the microphone before the main chat mounts; the controller arms only the legacy domain.
+    const capture = await setupCapture();
+    try {
+      armOpenMic();
+      expect(currentHolder()?.holder).toBe('conversation');
+      const scopedArms = () => capture.armSpy.mock.calls.filter(([scope]) => typeof scope === 'symbol');
+      expect(scopedArms()).toEqual([]);
+      render(<IntentSurface />);
+      expect(screen.queryByTestId('stt-main-chat-yielded')).not.toBeNull();
+      expect(scopedArms()).toEqual([]);
+    } finally {
+      act(() => { _resetConversationControllerForTests(); });
       _resetArbiter();
       capture.dispose();
     }

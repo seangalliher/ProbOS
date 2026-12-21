@@ -11,6 +11,7 @@ import {
   release,
   currentHolder,
   _resetForTests,
+  onHolderChange,
   PRIORITY_PRESS_TO_TALK,
   PRIORITY_CONVERSATION,
   PRIORITY_WAKE_WORD,
@@ -140,5 +141,75 @@ describe('BF-318 speechRecognitionArbiter', () => {
     expect(PRIORITY_CONVERSATION).toBe(75);
     expect(PRIORITY_PRESS_TO_TALK).toBeGreaterThan(PRIORITY_CONVERSATION);
     expect(PRIORITY_CONVERSATION).toBeGreaterThan(PRIORITY_WAKE_WORD);
+  });
+});
+
+describe('BF-1095 onHolderChange', () => {
+  function watch(): Array<string | null> {
+    const seen: Array<string | null> = [];
+    onHolderChange(() => { seen.push(currentHolder()?.holder ?? null); });
+    return seen;
+  }
+
+  it('H1 a grant notifies once, and the listener reads the new holder', () => {
+    // H1: with no holder, an acquire is granted at once and its observers read the granted holder.
+    const seen = watch();
+    expect(currentHolder()).toBeNull();
+    acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+    expect(seen).toEqual(['conversation']);
+  });
+
+  it('H2 a queued acquire notifies no one; the release that promotes it notifies once with the promoted holder', () => {
+    // H2: a lower request queues behind press-to-talk; its promotion happens inside the release.
+    const ptt = acquire({ holder: 'press_to_talk', priority: PRIORITY_PRESS_TO_TALK });
+    const seen = watch();
+    expect(acquire({ holder: 'wake_word', priority: PRIORITY_WAKE_WORD })).toBeNull();
+    expect(seen).toEqual([]);
+    release(ptt!);
+    expect(seen).toEqual(['wake_word']);
+  });
+
+  it('H3 a preempting acquire notifies once with the new holder', () => {
+    // H3: a higher request preempts the wake word and is granted in the same call.
+    acquire({ holder: 'wake_word', priority: PRIORITY_WAKE_WORD });
+    const seen = watch();
+    acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+    expect(seen).toEqual(['conversation']);
+  });
+
+  it('H4 a stale release notifies no one; the last release notifies with no holder', () => {
+    // H4: the preempted wake word's lease is stale; releasing press-to-talk with no waiter leaves no holder.
+    const stale = acquire({ holder: 'wake_word', priority: PRIORITY_WAKE_WORD });
+    const ptt = acquire({ holder: 'press_to_talk', priority: PRIORITY_PRESS_TO_TALK });
+    const seen = watch();
+    release(stale!);
+    expect(seen).toEqual([]);
+    release(ptt!);
+    expect(seen).toEqual([null]);
+  });
+
+  it('H5 an unsubscribed listener hears nothing, and a throwing listener stops neither the grant nor the next listener', () => {
+    // H5: three observers in order: one unsubscribed, one that throws, one that records.
+    const removed = vi.fn();
+    const off = onHolderChange(removed);
+    off();
+    const thrower = vi.fn(() => { throw new Error('observer failed'); });
+    onHolderChange(thrower);
+    const seen = watch();
+    const lease = acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+    expect(lease).not.toBeNull();
+    expect(thrower).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual(['conversation']);
+    expect(removed).not.toHaveBeenCalled();
+  });
+
+  it('H6 the test reset forgets every listener', () => {
+    // H6: a listener registered before the reset is not called by a later grant.
+    const forgotten = vi.fn();
+    onHolderChange(forgotten);
+    _resetForTests();
+    acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+    expect(currentHolder()?.holder).toBe('conversation');
+    expect(forgotten).not.toHaveBeenCalled();
   });
 });
