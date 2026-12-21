@@ -3,6 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-20
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-20 (re-anchored Q-P1 and Q-X1 on the merged head c48fee2db)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-20 (round 1 repairs; round 2 repairs; round 3 repairs after the brake)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-21 (gate B2 red on EN7, a missed consumer: `markdown_it` unclassified in the AD-1346 egress census; repaired by the one block Q-X3, mutant M4-57, section 9 neighbours)
 **Status:** drafted; built only after the #2076 batch (S1 + S2 + S3b) has merged, which itself merges after #1929's PR #2206. Nothing here is executed. **Owning issue:** #2076 (AD-1428), a slice of epic #2073 (AD-1425); it serves the Ship Trial of #1123. The PR refers to it with `Refs #2076` and `Refs #1123`; S3 and the Captain's three decisions remain, so #2076 stays in progress after this PR.
 **Base:** main after the batch merges. Blocks on files the batch edits are written against the batch candidate (staged tree `d080a4b4faaea289ae232e7f712c280442707d6b` on base `862ea38d3ff45b04cdefdc14083d59ccb76a97f5`, read in `G:\tmp\arch-oracle-2076b`); blocks on files #1929 edits are written against the merged text of PR #2206 (read in `D:\ProbOS-worktrees\s2`). Two blocks (Q-P1, Q-X1) sit on lines both edit; section 13 gives their rule.
 **Number:** AD-1428, assigned in the title of #2076. No BF. No new number is allocated (the ceiling stated for this lane is AD-1433).
@@ -182,6 +183,7 @@ Stage explicit paths only. Before each commit run `git diff --cached --stat` and
      - `docs/development/config-profiles.yaml`
      - `tests/test_ad1270e1_config_facade.py`
      - `tests/test_ad1152_agentic_correlation.py`
+     - `tests/fixtures/ad1346_effect_census.py` (Q-X3, 2026-12-21)
      - `tests/test_ad1428_s4_hidden_profile_probe.py` (new)
      - `docs/development/config-reference.md` (regenerated: `d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_config_reference.py`)
      - `docs/development/config-facade-baseline.yaml` (regenerated: `d:/ProbOS/.venv/Scripts/python.exe -P scripts/check_config_facade.py --update-baseline`)
@@ -936,6 +938,21 @@ REPLACE:
     # AD-1428 S4 (#2076) adds the hidden-profile probe's switch after this capture. Off, the runtime does not register
     # the probe; this observation runs no qualification test.
     assert config["qualification"].pop("hidden_profile_probe_enabled") is False
+```
+
+### Q-X3: the egress census classifies `markdown_it`, `tests/fixtures/ad1346_effect_census.py` (main `:172-176`; added 2026-12-21 after gate B2)
+
+EN7 (`tests/test_ad1346_admission_egress_census.py:164-172`) requires every third-party top-level module `src` imports to be the first component of an `EGRESS_PRIMITIVES` name or a member of `IMPORTS_WITHOUT_PRIMITIVE`, and every member to be imported; Q-M1's `from markdown_it import MarkdownIt` is neither, so gate B2 failed at `:170` (`['markdown_it'] == []`). markdown-it-py only parses text (Q-M1 builds one `MarkdownIt("commonmark")` and calls `parse`): no file, network or process call, so it is a module without a primitive, not a new egress primitive. The set stays sorted (`PIL`, then lowercase); the first line is rewrapped to stay under 120 columns.
+
+SEARCH:
+```python
+    "fastapi", "jsonschema", "keyring", "msal", "openpyxl", "pptx", "pydantic", "pypdf", "rich", "starlette", "torch",
+    "uvicorn", "yaml",
+```
+REPLACE:
+```python
+    "fastapi", "jsonschema", "keyring", "markdown_it", "msal", "openpyxl", "pptx", "pydantic", "pypdf", "rich",
+    "starlette", "torch", "uvicorn", "yaml",
 ```
 
 ### Q-Q1: a skip row is shown as a skip, `src/probos/experience/commands/commands_qualification.py` (main and the round-2 candidate `:181-206`, the same text)
@@ -1730,7 +1747,7 @@ Checks (after sections 6 and 7 and the two regenerations):
 - `uv lock --locked` (the lock matches `pyproject.toml` after Q-Y1 to Q-Y3; it fails instead of rewriting). If it fails, or `uv` is not on the path, hard stop: the lock is not edited by hand beyond Q-Y2 and Q-Y3. CI's `uv sync --locked` (`.github/workflows/ci.yml:68`) is the same check after push;
 - `git diff --check`.
 
-Mutants (all **not executed**; the executed-oracle call runs them). 56 rows (M4-29 to M4-42 added by the round 1 repairs, M4-43 to M4-50 by round 2, M4-51 to M4-56 by round 3; M4-24 and M4-27 restated in round 1, M4-6, M4-29 and M4-30 in round 2, M4-8 and M4-9 in round 3 for `_FILL`). A run the campaign stops at its own timeout is not a kill.
+Mutants (all **not executed**; the executed-oracle call runs them). 57 rows (M4-29 to M4-42 added by the round 1 repairs, M4-43 to M4-50 by round 2, M4-51 to M4-56 by round 3, M4-57 by the gate B2 repair; M4-24 and M4-27 restated in round 1, M4-6, M4-29 and M4-30 in round 2, M4-8 and M4-9 in round 3 for `_FILL`). A run the campaign stops at its own timeout is not a kill.
 
 | Label | Block | Mutation | Killed by |
 |---|---|---|---|
@@ -1790,15 +1807,16 @@ Mutants (all **not executed**; the executed-oracle call runs them). 56 rows (M4-
 | M4-54 | Q-Q1 | the cell `"[dim]skip[/dim]" if skipped else ...` becomes `"[green]Y[/green]" if r.passed else "[red]N[/red]"` (check 3) | T29 (`"skip"` is no word of the output) |
 | M4-55 | Q-M1 `_skip` | `"skipped": True` becomes `"skipped": False` in `details` | T29 (the latest row is not a skip), T11 |
 | M4-56 | Q-M1 `run` | the reason `"no_session_notice"` becomes `"no_notice"` | T29 (no history row has the reason), T27 (its `error`), T11 |
+| M4-57 | Q-X3 | `"markdown_it"` removed from `IMPORTS_WITHOUT_PRIMITIVE` (gate B2's tree) | `tests/test_ad1346_admission_egress_census.py::test_each_top_level_module_src_imports_is_a_primitive_module_or_listed` (EN7, `:170`: `['markdown_it'] == []`). Control: with Q-X3 applied, EN7 is green (`:171` also passes: `src` imports `markdown_it`) |
 
 Not mutated: `SCENARIO_SHA256`'s inputs (no test reads them; the version rule is a convention the review checks); Q-P1, Q-P2 and Q-X1 (their own checks, `check_config_profiles.py --check` and the facade test, are the arbiter); Q-Y1 to Q-Y3 (`uv lock --locked` is the arbiter; T22 and T5 fail at import without the package); Q-L1 (a document no test reads; its values are the METADATA lines it cites).
 
 ## 9. Phases (the orchestrator; checkpoint after each)
 
-- **M1, the probe** (14 headings and 2 new files): Q-M1, Q-C1, Q-R1, Q-T1, Q-D1, Q-P1, Q-P2, Q-X1, Q-X2, Q-Q1, Q-Y1, Q-Y2, Q-Y3, Q-L1, the new test file, the two regenerations, and `uv lock --locked` (section 8). Focused, at `-n 0`: `tests/test_ad1428_s4_hidden_profile_probe.py`, `tests/test_qualify_command.py` (Q-Q1's other suite; it asserts no footer text, A11), `tests/test_ad1374_s1_session_notice.py`, `tests/test_ad1374_s2b_session_trace.py`, `tests/test_ad566a_qualification_harness.py`, `tests/test_ad566e_collective_tests.py`, `tests/test_ad566c_drift_detection.py`, `tests/test_ad566d_domain_tests.py`, `tests/test_bf1019_drift_scheduler_first_check.py`, `tests/test_bf989_guided_reminiscence_recall.py`, `tests/test_ad1343_seam_registry.py`, `tests/test_ad1343_stop_seam_inventory.py`, `tests/test_ad1428_s2_credit_census.py`, `tests/test_ad1270e1_config_facade.py`, `tests/test_ad1152_agentic_correlation.py`, `tests/test_ad1185_config_profiles.py`. The added five: the two other `DriftScheduler` suites (Q-D1), guided reminiscence (a direct caller of `_probe_intent_result` through `agent_recall_fn`, qualification_tests.py:137; Q-T1), and the two seam suites whose registry rows key on `_probe_intent_result`'s `handle_intent` call (`tests/*/ad1343_seam_registry.py:170`). The stand-down's suites are not added: Q-T1 reads `BOUNDED_TURN_PARAM` and changes nothing of `stand_down.py` or of the gate.
+- **M1, the probe** (15 headings and 2 new files): Q-M1, Q-C1, Q-R1, Q-T1, Q-D1, Q-P1, Q-P2, Q-X1, Q-X2, Q-X3, Q-Q1, Q-Y1, Q-Y2, Q-Y3, Q-L1, the new test file, the two regenerations, and `uv lock --locked` (section 8). Focused, at `-n 0`: `tests/test_ad1428_s4_hidden_profile_probe.py`, `tests/test_qualify_command.py` (Q-Q1's other suite; it asserts no footer text, A11), `tests/test_ad1374_s1_session_notice.py`, `tests/test_ad1374_s2b_session_trace.py`, `tests/test_ad566a_qualification_harness.py`, `tests/test_ad566e_collective_tests.py`, `tests/test_ad566c_drift_detection.py`, `tests/test_ad566d_domain_tests.py`, `tests/test_bf1019_drift_scheduler_first_check.py`, `tests/test_bf989_guided_reminiscence_recall.py`, `tests/test_ad1343_seam_registry.py`, `tests/test_ad1343_stop_seam_inventory.py`, `tests/test_ad1428_s2_credit_census.py`, `tests/test_ad1270e1_config_facade.py`, `tests/test_ad1152_agentic_correlation.py`, `tests/test_ad1185_config_profiles.py`, and the ten suites that import `tests/fixtures/ad1346_effect_census.py` (Q-X3; added 2026-12-21): `tests/test_ad1346_admission_build_test_sink.py`, `tests/test_ad1346_admission_effect_census.py`, `tests/test_ad1346_admission_egress_census.py`, `tests/test_ad1346_admission_egress_sinks.py`, `tests/test_ad1346_admission_file_write_census.py`, `tests/test_ad1346_admission_store_census.py`, `tests/test_ad1346_admission_store_family_census.py`, `tests/test_ad1346_admission_store_writes.py`, `tests/test_ad1346_admission_subprocess_plumbing.py`, `tests/test_ad1346_admission_ticket_sinks.py`. The added five: the two other `DriftScheduler` suites (Q-D1), guided reminiscence (a direct caller of `_probe_intent_result` through `agent_recall_fn`, qualification_tests.py:137; Q-T1), and the two seam suites whose registry rows key on `_probe_intent_result`'s `handle_intent` call (`tests/*/ad1343_seam_registry.py:170`). The stand-down's suites are not added: Q-T1 reads `BOUNDED_TURN_PARAM` and changes nothing of `stand_down.py` or of the gate.
 - **Trackers** (2 blocks): Q-K1, Q-K2, then `gen_ad_ledger.py`.
 
-Block count: 13 SEARCH and REPLACE blocks in source, documents, tests and the dependency manifest (Q-C1, Q-R1, Q-T1, Q-D1, Q-P1, Q-P2, Q-X1, Q-X2, Q-Q1, Q-Y1, Q-Y2, Q-Y3, Q-L1), 2 tracker blocks, and 2 new files (17 blocks). Paths: 19 (section 4's code commit, with `src/probos/experience/commands/commands_qualification.py`, `pyproject.toml`, `uv.lock` and, in round 3, `THIRD_PARTY_LICENSES.md` added, and the 4 tracker paths).
+Block count: 14 SEARCH and REPLACE blocks in source, documents, tests and the dependency manifest (Q-C1, Q-R1, Q-T1, Q-D1, Q-P1, Q-P2, Q-X1, Q-X2, Q-X3, Q-Q1, Q-Y1, Q-Y2, Q-Y3, Q-L1), 2 tracker blocks, and 2 new files (18 blocks). Paths: 20 (section 4's code commit, 16 paths, with `src/probos/experience/commands/commands_qualification.py`, `pyproject.toml`, `uv.lock`, in round 3 `THIRD_PARTY_LICENSES.md` and, after gate B2, `tests/fixtures/ad1346_effect_census.py` added, and the 4 tracker paths).
 
 ## 10. Gate (main session only)
 
@@ -1822,6 +1840,7 @@ Brief: "Adds a tier-3 qualification test, the hidden-profile trial probe, regist
   - `experience/commands/commands_qualification.py` (Q-Q1): `/qualify run` shows a row whose `details["skipped"]` is True as `skip` and counts it in a new `skipped` figure, not in `passed`. It changes the display of every test's skip rows (memory_probes, domain_tests, collective_tests, behavioral_probes, qualification_tests all set `skipped` with `passed` True, A11); no other component reads that text, and `tests/test_qualify_command.py` asserts no footer (A11). `/qualify agent` and `get_agent_summary` are unchanged (section 20, item 9).
   - `pyproject.toml`, `uv.lock` (Q-Y1 to Q-Y3): `markdown-it-py>=2.2.0` declared; the lock already holds `markdown-it-py` 4.0.0 (`uv.lock:1805-1806`) as `rich`'s dependency, so no package is added or moved, only the `probos` package's two lists.
   - `THIRD_PARTY_LICENSES.md` (Q-L1, round 3): one entry for `markdown-it-py`; no other entry or the policy changes.
+  - `tests/fixtures/ad1346_effect_census.py` (Q-X3, gate B2): `markdown_it` joins `IMPORTS_WITHOUT_PRIMITIVE`; `EGRESS_PRIMITIVES` and every other set are unchanged.
 - **Files shared with #1929 (PR #2206), and how a merge handles each:**
   - `src/probos/config.py` (Q-C1 anchors on #1929's `session_notice_enabled` lines, which the batch does not touch: applies unchanged on the merged main);
   - `tests/test_ad1152_agentic_correlation.py` (Q-X2 anchors on #1929's pop lines; S1's pops sit lower, near the group chat lines: separate hunks);
@@ -1831,7 +1850,7 @@ Brief: "Adds a tier-3 qualification test, the hidden-profile trial probe, regist
   - `PROGRESS.md` and `DECISIONS.md` (top insertions; newest first).
 - **Files shared with the #2076 batch:** `src/probos/runtime.py` (S1's P-R1 and S3b's R-R1 edit the deliberation shadow's build line, candidate `:3153-3159`; Q-R1 edits the qualification registration, candidate `:3277-3284`: separate hunks); `config-profiles.yaml`, `test_ad1270e1_config_facade.py`, `test_ad1152_agentic_correlation.py`, the two regenerated documents, `PROGRESS.md`, `DECISIONS.md`.
 - **Q-P1 and Q-X1: the re-anchor rule.** Both #1929 and S1 change the same census lines and the same field count, so the batch's rebuild on #2206 writes text neither copy holds today (expected: field count 1923 = 1920 + 1 + 2; census 458, 238, 220, 86, 152). Each SEARCH above is the candidate's text; if it does not match the merged main, hard stop, and the Architect re-anchors with this rule: Q-X1 adds the line `# AD-1428 S4 (#2076) adds QualificationConfig.hidden_profile_probe_enabled (N -> N+1).` above the assert and sets the assert to N+1 with the comment `# AD-1428 S4 (#2076): N -> N+1; AD-1206 intentionally adds github_repository.`, where N is the merged value; Q-P1 adds one to `boolean_fields_reachable`, `default_false` and `default_false_never_armed`, and its `measured_at_commit` names the merged entry it counts from and that entry's five values. `check_config_profiles.py --check` and the facade test are the arbiter.
-- **Stacking.** Apply after the batch merges. Q-C1, Q-R1, Q-P2, Q-X2, Q-Q1, Q-Y1, Q-Y2, Q-Y3, Q-L1, Q-K1 and Q-K2 apply unchanged if the batch keeps its candidate text and #2206's merged text; a SEARCH that fails is a hard stop and the Architect re-anchors that block.
+- **Stacking.** Apply after the batch merges. Q-C1, Q-R1, Q-P2, Q-X2, Q-X3, Q-Q1, Q-Y1, Q-Y2, Q-Y3, Q-L1, Q-K1 and Q-K2 apply unchanged if the batch keeps its candidate text and #2206's merged text; a SEARCH that fails is a hard stop and the Architect re-anchors that block.
 
 ## 14. Tracking
 
@@ -1839,7 +1858,7 @@ PROGRESS.md and DECISIONS.md (Q-K1, Q-K2); `ad-ledger-snapshot.json` and `open-a
 
 ## 15. Acceptance criteria
 
-- [ ] S4-T1 to T30 pass at `-n 0` (87 collected); the section 9 neighbours pass, S2's census cases and `tests/test_qualify_command.py` among them; M4-1 to M4-56 are killed; the five round-3 checks (section 3) give their expected results.
+- [ ] S4-T1 to T30 pass at `-n 0` (87 collected); the section 9 neighbours pass, S2's census cases and `tests/test_qualify_command.py` among them; M4-1 to M4-57 are killed (M4-57's control green); the five round-3 checks (section 3) give their expected results.
 - [ ] Off: the runtime does not register the probe (T17 off case) and the default is false (T18); no `config/system.yaml` change.
 - [ ] Armed without a session, or for one agent, or with fewer than three crew members: a skip row under `__crew__` and no prompt (T11 to T13, T16); a skip row carries an `error` and the first measured run becomes the baseline (T27).
 - [ ] In a session: nine prompts, each with the notice, the `_qualification_test` marker and `BOUNDED_TURN_PARAM`; one row with `notice_state` `given`, the trial label, the version, the hash and the roster (T15); `CognitiveAgent`'s gate answers every one inline and the promotion entry returns before creating a task, while a call without the keyword carries no such parameter (T26).
@@ -1852,6 +1871,15 @@ PROGRESS.md and DECISIONS.md (Q-K1, Q-K2); `ad-ledger-snapshot.json` and `open-a
 - [ ] Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## 16. Verified Against Codebase (2026-12-20)
+
+Added 2026-12-21 (gate B2, head `2fb746932`, found EN7 red; the repair is the one block Q-X3):
+
+```
+tests/test_ad1346_admission_egress_census.py:164-172   EN7: third_party - primitive_modules - IMPORTS_WITHOUT_PRIMITIVE == [] (:170); every member imported (:171)
+tests/fixtures/ad1346_effect_census.py:172-176          IMPORTS_WITHOUT_PRIMITIVE, sorted; no "markdown_it"
+```
+
+A new third-party dependency has four registration points: the pin (`pyproject.toml:29-31`, comment `:29`, `"markdown-it-py>=2.2.0"` `:31`), the lock (`uv.lock:1805` the package, `:2987` the `probos` specifier `>=2.2.0`), the licence entry (`THIRD_PARTY_LICENSES.md:110-116`) and the egress census's import set that EN7 reads (`tests/fixtures/ad1346_effect_census.py:170-176`, main's text; after Q-X3 it lists `markdown_it`). The contract's first version and its section 9 neighbour set named the first three (M5 added the licence entry) and not the fourth, which gate B2 found.
 
 Read in `D:\ProbOS-worktrees\s2` (the merged text of PR #2206):
 
