@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "last_reviewed": "2026-12-16",
+  "last_reviewed": "2026-12-21",
   "schema_notes": [
     "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
     "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
@@ -229,6 +229,35 @@
             "label": "nightly-20261216-070017",
             "started_at": "2026-12-16T14:00:18.781923+00:00",
             "head": "6e55ff9fc2166ce22636b9b40603189726cec268",
+            "workers": 8
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1241_mcp_offer_budget.py::test_correction_alias_keeps_current_source_authority_and_loto[registration-missing]",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 2211,
+      "mechanism": "The stdio test server did not answer its first request inside 5.0 s at 8 workers on the loaded host of tree 4e0d6d2a (MCPProtocolError: stdio timeout after 5.0s, then the AD-1019c list_tools degrade warning), so find_mcp_tool offered nothing and the alias assertion of step 1 failed; it passed at 4 workers and after the host's restart. The product behaved as designed. To be made deterministic by #2211.",
+      "evidence": [
+        {
+          "tree": "4e0d6d2accd62d457cae8856dde2db97ed13ae8a",
+          "failed": {
+            "manifest": "20261220T210949.707432Z-bf-1025-s2b4-bf-1091-g2-5b999c8061a3-p22928-7b75f7a4.json",
+            "label": "bf-1025-s2b4-bf-1091-g2",
+            "started_at": "2026-12-20T21:09:49.744978+00:00",
+            "head": "5b999c8061a3690168aa200bb33159307868251c",
+            "workers": 8,
+            "message": "assert [\"assert 'mcp...tier=False))\"] == []\n  \n  Left contains one more item: \u001b[0m\u001b[33m\"\u001b[39;49;00m\u001b[33massert \u001b[39;49;00m\u001b[33m'\u001b[39;49;00m\u001b[33mmcp_offline_echo_f5c6f7a697d00cae\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m\u001b[33m in [\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m\u001b[33mordinary_probe\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m\u001b[33m, \u001b[39;49;00m\u001b[33m'\u001b[39;49;00m\u001b[33mfind_mcp_tool\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m\u001b[33m]\u001b[39;49;00m\u001b[33m\\n\u001b[39;49;00m\u001b[33m +  where [\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m\u001b[33mordinary_probe\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m\u001b[3"
+          },
+          "passed": {
+            "manifest": "20261221T033908.391714Z-bf-1025-s2b4-bf-1091-g2-5b999c8061a3-p41420-cc07d99e.json",
+            "label": "bf-1025-s2b4-bf-1091-g2",
+            "started_at": "2026-12-21T03:39:08.421744+00:00",
+            "head": "5b999c8061a3690168aa200bb33159307868251c",
             "workers": 8
           }
         }
@@ -656,6 +685,35 @@
       ]
     },
     {
+      "nodeid": "tests/test_ad1391_s6_bf_corpus.py::test_live_manifest_holds_at_its_declared_base",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 1523,
+      "mechanism": "Lost worker at 8 workers on the loaded host of tree 4e0d6d2a (run 2 of #2211): the JUnit report holds the node twice, as the crash item (0.003 s) and as a passed test case (43.555 s), so the call phase passed and worker gw5 died after it. The gate log has no Fatal Python, Windows fatal exception, pytest-timeout banner or MemoryError, and the host's Application and System logs for 21:09 to 23:00Z hold no crash or resource-exhaustion record. It passed at 8 workers after the host's restart (13.3 s). Not repaired: record only; evidence on #1523.",
+      "evidence": [
+        {
+          "tree": "4e0d6d2accd62d457cae8856dde2db97ed13ae8a",
+          "failed": {
+            "manifest": "20261220T210949.707432Z-bf-1025-s2b4-bf-1091-g2-5b999c8061a3-p22928-7b75f7a4.json",
+            "label": "bf-1025-s2b4-bf-1091-g2",
+            "started_at": "2026-12-20T21:09:49.744978+00:00",
+            "head": "5b999c8061a3690168aa200bb33159307868251c",
+            "workers": 8,
+            "message": "worker 'gw5' crashed while running 'tests/test_ad1391_s6_bf_corpus.py::test_live_manifest_holds_at_its_declared_base'"
+          },
+          "passed": {
+            "manifest": "20261221T033908.391714Z-bf-1025-s2b4-bf-1091-g2-5b999c8061a3-p41420-cc07d99e.json",
+            "label": "bf-1025-s2b4-bf-1091-g2",
+            "started_at": "2026-12-21T03:39:08.421744+00:00",
+            "head": "5b999c8061a3690168aa200bb33159307868251c",
+            "workers": 8
+          }
+        }
+      ]
+    },
+    {
       "nodeid": "tests/test_ad637c_wardroom_nats.py::TestWardRoomNATSEmission::test_emit_returns_immediately",
       "status": "fixed",
       "class": "A",
@@ -958,6 +1016,53 @@
             "started_at": "2026-11-13T18:08:01.691721+00:00",
             "head": "b83ed1e347e1f5303b71cd21f4920a63065d59c0",
             "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf893_process_tree.py::test_in_time_results_are_unchanged",
+      "status": "open",
+      "class": "R",
+      "marked": true,
+      "repaired_by": [],
+      "issue": 2211,
+      "mechanism": "Step 3, the red team's re-run of a one-line printer under PowerShell, returned None in both red runs of tree 4e0d6d2a (4 and 8 workers, on a host whose kernel paged pool had reached 31.7 GB) and passed after the host's restart. It ran under production's 5 s budget (_RERUN_TIMEOUT_S) while steps 1 and 2 have 30 s, and a swallowed start error was not told apart from the deadline passing, because the assertion carried no log. To be made deterministic by #2211.",
+      "evidence": [
+        {
+          "tree": "4e0d6d2accd62d457cae8856dde2db97ed13ae8a",
+          "failed": {
+            "manifest": "20261220T193210.724107Z-bf-1025-s2b4-bf-1091-5b999c8061a3-p76188-558e76cc.json",
+            "label": "bf-1025-s2b4-bf-1091",
+            "started_at": "2026-12-20T19:32:10.766266+00:00",
+            "head": "5b999c8061a3690168aa200bb33159307868251c",
+            "workers": 4,
+            "message": "AssertionError: the red team's re-run did not answer in time\nassert None is not None"
+          },
+          "passed": {
+            "manifest": "20261221T033908.391714Z-bf-1025-s2b4-bf-1091-g2-5b999c8061a3-p41420-cc07d99e.json",
+            "label": "bf-1025-s2b4-bf-1091-g2",
+            "started_at": "2026-12-21T03:39:08.421744+00:00",
+            "head": "5b999c8061a3690168aa200bb33159307868251c",
+            "workers": 8
+          }
+        },
+        {
+          "tree": "4e0d6d2accd62d457cae8856dde2db97ed13ae8a",
+          "failed": {
+            "manifest": "20261220T210949.707432Z-bf-1025-s2b4-bf-1091-g2-5b999c8061a3-p22928-7b75f7a4.json",
+            "label": "bf-1025-s2b4-bf-1091-g2",
+            "started_at": "2026-12-20T21:09:49.744978+00:00",
+            "head": "5b999c8061a3690168aa200bb33159307868251c",
+            "workers": 8,
+            "message": "AssertionError: the red team's re-run did not answer in time\nassert None is not None"
+          },
+          "passed": {
+            "manifest": "20261221T033908.391714Z-bf-1025-s2b4-bf-1091-g2-5b999c8061a3-p41420-cc07d99e.json",
+            "label": "bf-1025-s2b4-bf-1091-g2",
+            "started_at": "2026-12-21T03:39:08.421744+00:00",
+            "head": "5b999c8061a3690168aa200bb33159307868251c",
+            "workers": 8
           }
         }
       ]
@@ -1346,6 +1451,35 @@
       ]
     },
     {
+      "nodeid": "tests/test_issue1417_run_python_child_ownership.py::test_mesh_run_python_cancelled_by_ttl_kills_the_child",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 2211,
+      "mechanism": "The run_python child wrote no beat inside the message's 4.0 s TTL at 8 workers on the loaded host of tree 4e0d6d2a (assert 0 >= 1, after 5.914 s) and passed at 4 workers and after the host's restart. BF-951 (#1523) had widened that start window once. Whether the child started late or never launched is not established: the assertions after the premise never ran. To be made deterministic by #2211.",
+      "evidence": [
+        {
+          "tree": "4e0d6d2accd62d457cae8856dde2db97ed13ae8a",
+          "failed": {
+            "manifest": "20261220T210949.707432Z-bf-1025-s2b4-bf-1091-g2-5b999c8061a3-p22928-7b75f7a4.json",
+            "label": "bf-1025-s2b4-bf-1091-g2",
+            "started_at": "2026-12-20T21:09:49.744978+00:00",
+            "head": "5b999c8061a3690168aa200bb33159307868251c",
+            "workers": 8,
+            "message": "assert 0 >= 1\n +  where 0 = beats()\n +    where beats = <tests.test_issue1417_run_python_child_ownership._Child object at 0x00000293B00153D0>.beats"
+          },
+          "passed": {
+            "manifest": "20261221T033908.391714Z-bf-1025-s2b4-bf-1091-g2-5b999c8061a3-p41420-cc07d99e.json",
+            "label": "bf-1025-s2b4-bf-1091-g2",
+            "started_at": "2026-12-21T03:39:08.421744+00:00",
+            "head": "5b999c8061a3690168aa200bb33159307868251c",
+            "workers": 8
+          }
+        }
+      ]
+    },
+    {
       "nodeid": "tests/test_issue1419_failed_start_rollback.py::test_a_failed_start_after_a_real_session_leaves_the_next_boot_a_stasis_recovery_from_the_failed_start[finalize_started_event]",
       "status": "fixed",
       "class": "A",
@@ -1480,6 +1614,35 @@
             "label": "nightly-20261216-070017",
             "started_at": "2026-12-16T14:00:18.781923+00:00",
             "head": "6e55ff9fc2166ce22636b9b40603189726cec268",
+            "workers": 8
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_run_test_gate.py::test_wave_orchestrator_push_requires_matching_receipt_and_remote_commit",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 1523,
+      "mechanism": "Lost worker at 8 workers on the loaded host of tree 4e0d6d2a (run 2 of #2211): the JUnit report holds the node twice, as the crash item (0.002 s) and as a passed test case (36.406 s), so the call phase passed and worker gw1 died after it. The gate log has no Fatal Python, Windows fatal exception, pytest-timeout banner or MemoryError, and the host's Application and System logs for 21:09 to 23:00Z hold no crash or resource-exhaustion record. It passed at 8 workers after the host's restart (10.1 s). Not repaired: record only; evidence on #1523.",
+      "evidence": [
+        {
+          "tree": "4e0d6d2accd62d457cae8856dde2db97ed13ae8a",
+          "failed": {
+            "manifest": "20261220T210949.707432Z-bf-1025-s2b4-bf-1091-g2-5b999c8061a3-p22928-7b75f7a4.json",
+            "label": "bf-1025-s2b4-bf-1091-g2",
+            "started_at": "2026-12-20T21:09:49.744978+00:00",
+            "head": "5b999c8061a3690168aa200bb33159307868251c",
+            "workers": 8,
+            "message": "worker 'gw1' crashed while running 'tests/test_run_test_gate.py::test_wave_orchestrator_push_requires_matching_receipt_and_remote_commit'"
+          },
+          "passed": {
+            "manifest": "20261221T033908.391714Z-bf-1025-s2b4-bf-1091-g2-5b999c8061a3-p41420-cc07d99e.json",
+            "label": "bf-1025-s2b4-bf-1091-g2",
+            "started_at": "2026-12-21T03:39:08.421744+00:00",
+            "head": "5b999c8061a3690168aa200bb33159307868251c",
             "workers": 8
           }
         }
