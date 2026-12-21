@@ -973,12 +973,16 @@ class TestProvenanceValidation:
         }
         assert disabled.anchor_summary["provenance_validation"] is None
 
-    def test_provenance_single_episode_returns_trivial(self) -> None:
-        """Zero or one episode is trivially independent and has an empty report."""
+    def test_provenance_single_episode_is_unknown(self) -> None:
+        """Zero or one episode has no pair: independence is unknown (None), and the report is empty.
+
+        BF-1092 (#2207): this test pinned 1.0, "trivially independent", which let the cascade check
+        read no evidence as independent anchoring.
+        """
         episode = self._provenance_episode(1, origin="origin-a", version="v1")
 
-        assert compute_anchor_independence([]) == 1.0
-        assert compute_anchor_independence([episode]) == 1.0
+        assert compute_anchor_independence([]) is None
+        assert compute_anchor_independence([episode]) is None
         report = build_provenance_report([episode])
         assert report.total_pairs_checked == 0
         assert report.ancestry_details == []

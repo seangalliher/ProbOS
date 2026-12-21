@@ -33,6 +33,7 @@ class CorroborationResult:
     independent_anchor_count: int  # AD-665: graded weight >= 0.5 majority-independent threshold
     total_matching_episodes: int  # Total matching episodes across agents
     anchor_independence_score: float  # 0.0–1.0: ratio of independent vs dependent
+    # BF-1092 (#2207): 0.0 when too few episodes qualify to form a pair: nothing is credited.
     corroboration_score: float  # 0.0–1.0: composite score
     is_corroborated: bool  # corroboration_score >= threshold
     cascade_risk: bool  # High similarity + low anchor independence
@@ -45,9 +46,12 @@ class CorroborationResult:
 class CascadeRiskResult:
     """Result of cascade confabulation detection."""
 
-    risk_level: str  # "none", "low", "medium", "high"
+    # "none", "low", "medium", "high", or "unknown" (BF-1092, #2207): too few episodes matched to
+    # form a pair, so independence was not assessed. Only "medium" and "high" emit or alert.
+    risk_level: str
     propagation_count: int  # How many agents have posted similar content
-    anchor_independence_score: float  # Do the similar posts have independent evidence?
+    # Do the similar posts have independent evidence? None when risk_level is "unknown".
+    anchor_independence_score: float | None
     source_agent: str  # Earliest poster (likely cascade origin)
     affected_agents: list[str]  # Agents propagating the claim
     affected_departments: list[str]  # Departments affected
@@ -159,6 +163,15 @@ def _pair_independent(ep_a: Any, ep_b: Any) -> bool:
     or without thread anchors. Before BF-920 both callers OR-ed
     ``_time_separated`` onto ``_are_independently_anchored``, so a
     same-thread echo spaced over minutes scored as fully independent.
+
+    Known limit (BF-1092, #2207): the elapsed-time rule needs no anchor, so
+    two episodes with no anchor frame, or with frames that name no thread,
+    channel or duty cycle, count as independent once they are further apart
+    than ``_time_separated``'s threshold. Ship's Records notebook entries
+    carry none of those fields, so the AD-583 convergence checks over them
+    (``dreaming.py`` Step 7g and ``RecordsStore.check_cross_agent_convergence``)
+    rest on this rule alone; requiring an anchor here would score every such
+    convergence 0.0 and escalate it.
     """
     a = getattr(ep_a, "anchors", None)
     b = getattr(ep_b, "anchors", None)
@@ -207,11 +220,15 @@ def compute_anchor_independence(
     episodes: list[Any],
     anomaly_discount: float = 0.5,
     version_independence_weight: float = 0.0,
-) -> float:
+) -> float | None:
     """Compute anchor independence score for a set of episodes.
 
     Returns 0.0-1.0: weighted ratio of independently anchored episode pairs
     to total episode pairs (AD-662).
+
+    BF-1092 (#2207): returns None, unknown, for fewer than two episodes: with
+    no pair there is no evidence either way. Each caller states what None
+    means for it, and none reads it as independent.
 
     AD-662 additions:
     - Pairs sharing artifact ancestry (same source_origin_id) are NOT
@@ -222,7 +239,7 @@ def compute_anchor_independence(
         independence via ``version_independence_weight``.
     """
     if len(episodes) < 2:
-        return 1.0
+        return None
 
     total_weight = 0.0
     independent_weight = 0.0
@@ -423,6 +440,10 @@ class SocialVerificationService:
             anomaly_discount=self._config.anomaly_window_discount,
             version_independence_weight=version_independence_weight,
         )
+        if independence is None:
+            # BF-1092 (#2207): too few qualified episodes to form a pair, so nothing is credited. The
+            # score's independence term and cascade_risk below already require two qualified episodes.
+            independence = 0.0
         provenance_result = (
             build_provenance_report(
                 qualified,
@@ -677,8 +698,12 @@ class SocialVerificationService:
         )
         prop_count = len(affected_agents)
 
-        # Classify risk level
-        if independence >= 0.5 or prop_count == 0:
+        # Classify risk level. BF-1092 (#2207): too few matched episodes to form a pair (the recall
+        # failed, found nothing, or found too few of these authors' episodes), so independence is
+        # unknown: its own level, never "none". It is not medium or high, so it emits and alerts nothing.
+        if independence is None:
+            risk_level = "unknown"
+        elif independence >= 0.5 or prop_count == 0:
             risk_level = "none"
         elif prop_count == 1 and independence < 0.5:
             risk_level = "low"
@@ -692,7 +717,12 @@ class SocialVerificationService:
         dept_list = sorted(affected_depts)
 
         # Detail message
-        if risk_level == "none":
+        if risk_level == "unknown":
+            detail = (
+                f"{prop_count} peer(s) echoing; anchor independence not assessed: "
+                f"{len(matched_episodes)} matching episode(s) found, too few to form a pair."
+            )
+        elif risk_level == "none":
             detail = "Peer posts have independent anchoring — corroboration, not cascade."
         elif risk_level == "low":
             detail = (

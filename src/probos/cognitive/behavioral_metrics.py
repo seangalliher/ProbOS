@@ -640,6 +640,10 @@ class BehavioralMetricsEngine:
                     continue
 
                 independence = compute_anchor_independence(all_episodes)
+                if independence is None:
+                    # BF-1092 (#2207): too few episodes to score, skipped like a thread below the minimum
+                    # above (reachable only when anchor_independence_min_episodes admits a single episode).
+                    continue
                 independence_scores.append(independence)
                 analyzed += 1
 
