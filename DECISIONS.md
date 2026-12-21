@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1093 -- the convergence gate ends agent exchanges, not the Captain's questions (2026-12-21, #2209)
+- **The rule.** Round 0 of a Captain turn that mentions no member is facilitated as a room that has not converged: the agreement before a new Captain question does not silence it. A turn that mentions a member, and every cascade round, stay convergence-gated.
+- **Why.** AD-915 suppressed the next Captain turn after the agents agreed, because then the Captain's turn was the only round and suppression was the only stop. AD-935's cascade has its own stops (round cap, per-round gate, all-decline), so the round-0 suppression only silenced the Captain. Options ranked in the contract: this one changes only turns that got no reply; the issue's wider option (every Captain turn ungated) would also add voices to directed turns, and a "since the last Captain message" window would change when every cascade with history stops.
+- **Limits.** No config flag (a defect repair; reversible by revert). AD-1428 S3 assesses no reading for an unaddressed Captain turn's round 0 (its gate never reads converged); directed turns keep their round-0 reading. AD-958 credits an answered turn whose replies agree, as on a thread that had not converged.
+
 ### BF-1094 -- a test's start-up premise gets its own deadline, and checks without a loaded host reproduce each failure (2026-12-21, #2211)
 - **The rule.** A test that needs a child process to start asserts its property, not the start time: it waits for the child's own sign of life, or gives the start a deadline of its own, and keeps production's timeouts out of its premise. A repair of such a test is shown by a probe that reproduces the failure on demand (a zero budget, a late child, a late first answer), not by waiting for a loaded host.
 - **Why.** The host's leak is repaired by a Windows update, so the failures of #2211 cannot be reproduced by waiting; probes P1, P2 and P3 are red on the old test text and green on the new one. Probe P1L refuses the re-run's spawn, so it is red on both by design; it shows that the cause (`Subprocess failed` and the refusal) is in the failure message after the change and not before.
