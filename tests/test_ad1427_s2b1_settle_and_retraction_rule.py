@@ -215,7 +215,8 @@ async def test_an_unsourced_correction_leaves_the_entry_held_and_a_sourced_one_s
         sourced = await call([f"record:{MANUAL}", f"record:{PEER}"])
         rows = await s.rows()
     assert unsourced.error.splitlines() == [NO_COUNTED_SOURCE, "Sources: none given."]
-    assert notebook.error.splitlines() == [NO_COUNTED_SOURCE, f"Sources: record:{PEER} -> notebook."]
+    # BF-1100 (#2200): the refusal shows each source as a JSON string
+    assert notebook.error.splitlines() == [NO_COUNTED_SOURCE, f"Sources: \"record:{PEER}\" -> notebook."]
     assert is_caller_input_error(TOOL_ID, unsourced.error)
     assert held_after_refusals is ConflictState.HELD and shown_after_refusals
     assert sourced.error is None and sourced.output == f"Settled [{cid}] in favour of the other claim; sources recorded with it: 2."

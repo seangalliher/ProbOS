@@ -460,15 +460,26 @@ async def test_a_hold_judges_nothing_reads_one_agent_and_writes_one_row_and_a_li
     assert [row["detail"] for row in rows] == ["hold added 1/2"]
 
 
-@pytest.mark.parametrize("requested", ["x\x00y", "a\nb", "\x1b[31m", "0" * 12], ids=["nul", "newline", "escape", "unknown"])
-async def test_a_conflict_id_that_names_no_held_entry_is_looked_up_once_and_answers_not_held(requested: str) -> None:
+@pytest.mark.parametrize(
+    ("requested", "error", "reads"),
+    [
+        ("x\x00y", INVALID_ID, (1, 0, 0)),  # BF-1100 (#2200): an unprintable id is refused before the registry is read
+        ("a\nb", INVALID_ID, (1, 0, 0)),
+        ("\x1b[31m", INVALID_ID, (1, 0, 0)),
+        ("0" * 12, NOT_HELD, (2, 1, 0)),  # an unknown printable id is looked up once
+    ],
+    ids=["nul", "newline", "escape", "unknown"],
+)
+async def test_list_by_an_unknown_conflict_id_reads_the_store_once_and_by_an_unprintable_one_not_at_all(
+    requested: str, error: str, reads: tuple[int, int, int],
+) -> None:
     tool, memory, agents = _tool(_bare("off"))
     await tool.invoke(_hold(), CTX)
     store = memory.held_conflicts
     with patch.object(store, "get", wraps=store.get) as get, patch.object(store, "held", wraps=store.held) as held:
         result = await tool.invoke({"action": "list", "conflict_id": requested}, READ_CTX)
-    assert result.error == NOT_HELD and is_caller_input_error(TOOL_ID, NOT_HELD)
-    assert (agents.get.call_count, get.call_count, held.call_count) == (2, 1, 0)  # one hold, then one list by id
+    assert result.error == error and is_caller_input_error(TOOL_ID, error)
+    assert (agents.get.call_count, get.call_count, held.call_count) == reads  # the hold's registry read, then the list's
 
 
 def _worst(n: int) -> OpenConflict:
@@ -675,7 +686,8 @@ async def test_a_held_figure_is_listed_and_settled_on_a_counted_source_and_its_h
     assert cid != divergence
     assert f'[{divergence}] "warp-core' in listed.output and f'  other sources: ["{PEER}"]' in listed.output  # S2a's path as stored
     assert f'[{cid}] "coolant flow"' in listed.output and f'  other sources: ["record:{MANUAL}"]' in listed.output
-    assert on_row.error.splitlines()[1] == f"Sources: event:{hold_row['id']} -> settlement_row."
+    # BF-1100 (#2200): the refusal shows each source as a JSON string
+    assert on_row.error.splitlines()[1] == f"Sources: \"event:{hold_row['id']}\" -> settlement_row."
     assert on_manual.output == f"Settled [{cid}] in favour of the other claim; sources recorded with it: 1."
     assert (mine.state, theirs.state) == (ConflictState.SETTLED, ConflictState.HELD)
     assert events == [HOLD_EVENT, SETTLEMENT_EVENT, SETTLEMENT_EVENT]
