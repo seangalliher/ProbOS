@@ -365,6 +365,19 @@ describe('Delete', () => {
     await waitFor(() => expect(results).toHaveFocus());
   });
 
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('F21-R1 an outcome named like an Object.prototype member is shown as the vessel gave it: %s', async (outcome) => {
+    // F21-R1: every plain object inherits a member of this name; the vessel's answer gives it as the outcome.
+    expect(outcome in {}).toBe(true);
+    routes = installRoutes({ [DELETE]: { body: { results: { 'rec-0003-a': outcome } } } });
+    const user = userEvent.setup();
+    renderList();
+    await user.click(screen.getByRole('checkbox', { name: "Select The Captain's violin, round 1, phrase" }));
+    await user.click(deleteSelected(1));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    const results = await screen.findByTestId('delete-results');
+    expect(within(results).getAllByRole('listitem').map((item) => item.textContent)).toEqual([`The Captain's violin, round 1: ${outcome}`]);
+  });
+
   it('the_player_is_a_required_prop_of_every_list', () => {
     // Type-level pin (`tsc`): a list used without the tab's player would allocate a second one nobody uses.
     // @ts-expect-error `player` is required

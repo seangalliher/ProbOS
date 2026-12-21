@@ -466,14 +466,21 @@ describe('useHearingStore reads against events (issue #1375 fence)', () => {
     expect(store().agents).toEqual({});
   });
 
-  it('an_event_for_an_agent_the_read_does_not_list_survives_that_read', async () => {
+  it('F3-S1 an_event_for_an_agent_the_read_does_not_list_survives_that_read', async () => {
+    // F3-S1: the read lists counselor-0 only; the event names science-1 after that read was issued.
+    expect(fixtures.hearingState.agents.map((entry) => entry.agent_id)).toEqual([ID]);
     const held = deferred<RouteSpec>();
-    routes = installRoutes({ [STATE]: () => held.promise });
+    const reread = deferred<RouteSpec>();
+    let calls = 0;
+    routes = installRoutes({ [STATE]: () => { calls += 1; return calls === 1 ? held.promise : reread.promise; } });
     const loading = store().load();
-    await vi.waitFor(() => expect(routes!.callsTo(STATE)).toHaveLength(1));
+    await vi.waitFor(() => expect(calls).toBe(1));
     applyHearingEvent('hearing_mute_changed', { ...clone(fixtures.eventHearingMuteChanged), agent_id: 'science-1' });
-    routes.route(STATE, { body: fixtures.hearingState });
     held.resolve({ body: fixtures.hearingState });
+    await vi.waitFor(() => expect(calls).toBe(2));
+    expect(store().agents['science-1']?.muted).toBe(true);
+    expect(agent().callsign).toBe('Ezri');
+    reread.resolve({ body: fixtures.hearingState });
     await loading;
     expect(store().agents['science-1']).toBeUndefined();
     expect(agent().callsign).toBe('Ezri');
@@ -786,6 +793,18 @@ describe('useHearingStore mute actions', () => {
     useHearingStore.setState({ notice: { [ID]: text } });
     await store().load();
     expect(store().notice[ID] ?? null).toBe(cleared ? null : text);
+  });
+
+  it('F16-S1 a read that is still muted with another problem than a missing profile clears the no-profile notice', async () => {
+    // F16-S1: the read says muted, with a problem string the store does not name.
+    const state = clone(fixtures.hearingState);
+    Object.assign(state.agents[0], { muted: true, problem: 'device_unplugged' });
+    routes!.route(STATE, { body: state });
+    useHearingStore.setState({ notice: { [ID]: UNMUTE_NO_PROFILE } });
+    await store().load();
+    expect(agent().muted).toBe(true);
+    expect(agent().problem).toBe('device_unplugged');
+    expect(store().notice[ID] ?? null).toBeNull();
   });
 
   it('a_read_that_failed_or_was_overtaken_disproves_no_notice', async () => {
