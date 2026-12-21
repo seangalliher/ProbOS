@@ -282,3 +282,40 @@ def test_the_pointers_name_entries_the_profile_holds() -> None:
             if name not in text or profile.count(TITLES[name]) != 1:
                 missing.append(f"{path.relative_to(REPO_ROOT).as_posix()}: {name}")
     assert missing == []
+
+
+# AD-1391 S7 (#1968): the Captain's base-move ruling of 2026-12-04, as the profile's bullet records it.
+BASE_MOVE_MARKER = "- **Base move after a gate ("
+BASE_MOVE_RULING: tuple[tuple[str, str], ...] = (
+    ("authority", "#1968 comment 7420778370, 2026-12-04"),
+    (
+        "a",
+        "**(a)** It touches no path under `src/`, `tests/`, `scripts/`, `config/` or `.github/`, and none of "
+        "`pyproject.toml`, `uv.lock`, a conftest file, `ui/package*.json` or the ui build configs.",
+    ),
+    (
+        "b",
+        "**(b)** It overlaps the branch only in `PROGRESS.md`, `DECISIONS.md` and the ledger pair. Those are merged "
+        "with the lossless-merge script, and the pair is regenerated with `--check` passing.",
+    ),
+    ("c", "**(c)** It is covered by the moving lane's own canonical receipt."),
+    ("d", "**(d)** It passes a focused check on the merge commit: the ledger, layout and docs tests, plus the batch's tests."),
+    ("e", "**(e)** CI's full suite is green on the merge ref before merge."),
+    ("any-fails", "If any one condition fails, the move is merged, regenerated and gated again."),
+    (
+        "rest-unchanged",
+        "Everything else in the ruling of comment 7388360795 is unchanged, including the cases that always re-gate "
+        "and the second-move rule, and both lanes apply it.",
+    ),
+)
+
+
+def test_the_base_move_bullet_records_the_captains_ruling() -> None:
+    """The ruling said it is recorded in this bullet; dropping a condition or the authority fails here."""
+    bullets = [line for line in _section(_live()).split("\n") if line.startswith(BASE_MOVE_MARKER)]
+    assert len(bullets) == 1, "premise: one Base move after a gate bullet, inside Gate, Batch and Push"
+    bullet = bullets[0]
+    heading = bullet.split(")**:", 1)[0]
+    assert "the Captain's ruling of 2026-12-04" in heading
+    assert [label for label, rule in BASE_MOVE_RULING if bullet.count(rule) != 1] == []
+    assert "proposed and not in effect" not in bullet

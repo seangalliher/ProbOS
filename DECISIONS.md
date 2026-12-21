@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1391 S7 -- the gate's host token line is advisory and read-only; the base-move bullet records the Captain's ruling (2026-12-20, #1968)
+- **The rule.** The wrapper reads the host's live `Toke` count once per run, after the admission checks, and prints it; it never changes an outcome and writes no manifest or receipt field. The count is paged allocations minus paged frees modulo 2**32, because both kernel counters wrap. A count above `HOST_TOKEN_RESTART_DUE` adds that a host restart is due.
+- **Why.** The leak shows only as slower gates and a lower worker count; one line in every gate log shows whether the Windows update stopped it and catches a return (the Captain's direction of 2026-12-20). The threshold's evidence is section 3 of the contract.
+- **Limits.** Windows on a 64-bit interpreter only; one advisory reading, not a verdict; the paged pool total is not read. The profile edit records a decision the Captain already took and adds no rule beyond it.
+
 ### BF-1091 -- BF-655's ceiling follows a server chunk's expected length, and three silent voice failures log once (2026-12-20, #2034 F250, F251, F252)
 - **The rule.** A speech 'start' that carries `expected_ms` arms BF-655's ceiling at its expected time times 1.25 plus 5 s, never below 45 s and never above 5 min. A 'start' without it keeps 45 s. The PCM tap skips a subscriber whose asked pause throws on read and still ends speech for everyone. The barge-in detector reports a failed `onBargeIn` and a failed unsubscribe, once per page each.
 - **Why.** #2034 F251: a chunk longer than 45 s freed the gate while it played, so 2b-2's barge-in report ended early and logged `missed`. F250: one throwing getter cost every subscriber the end of speech. F252: two failures left no trace.
