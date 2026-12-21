@@ -236,12 +236,14 @@
     },
     {
       "nodeid": "tests/test_ad1241_mcp_offer_budget.py::test_correction_alias_keeps_current_source_authority_and_loto[registration-missing]",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "A",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1094"
+      ],
       "issue": 2211,
-      "mechanism": "The stdio test server did not answer its first request inside 5.0 s at 8 workers on the loaded host of tree 4e0d6d2a (MCPProtocolError: stdio timeout after 5.0s, then the AD-1019c list_tools degrade warning), so find_mcp_tool offered nothing and the alias assertion of step 1 failed; it passed at 4 workers and after the host's restart. The product behaved as designed. To be made deterministic by #2211.",
+      "mechanism": "The stdio test server did not answer its first request inside 5.0 s at 8 workers on the loaded host of tree 4e0d6d2a (MCPProtocolError: stdio timeout after 5.0s, then the AD-1019c list_tools degrade warning), so find_mcp_tool offered nothing and the alias assertion of step 1 failed; it passed at 4 workers and after the host's restart. The product behaved as designed. BF-1094 (#2211) gives the echo dispatch environment's bridge request_timeout=30.0 and passes no per-server timeout, because register_stdio_server's own timeout (5.0 here) overrode request_timeout for every stdio request (mcp_bridge/bridge.py:133).",
       "evidence": [
         {
           "tree": "4e0d6d2accd62d457cae8856dde2db97ed13ae8a",
@@ -1022,12 +1024,14 @@
     },
     {
       "nodeid": "tests/test_bf893_process_tree.py::test_in_time_results_are_unchanged",
-      "status": "open",
-      "class": "R",
+      "status": "watch",
+      "class": "A",
       "marked": true,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1094"
+      ],
       "issue": 2211,
-      "mechanism": "Step 3, the red team's re-run of a one-line printer under PowerShell, returned None in both red runs of tree 4e0d6d2a (4 and 8 workers, on a host whose kernel paged pool had reached 31.7 GB) and passed after the host's restart. It ran under production's 5 s budget (_RERUN_TIMEOUT_S) while steps 1 and 2 have 30 s, and a swallowed start error was not told apart from the deadline passing, because the assertion carried no log. To be made deterministic by #2211.",
+      "mechanism": "Step 3, the red team's re-run of a one-line printer under PowerShell, returned None in both red runs of tree 4e0d6d2a (4 and 8 workers, on a host whose kernel paged pool had reached 31.7 GB) and passed after the host's restart. It ran under production's 5 s budget (_RERUN_TIMEOUT_S) while steps 1 and 2 have 30 s, and a swallowed start error was not told apart from the deadline passing, because the assertion carried no log. BF-1094 (#2211) gives step 3 its own 30 s deadline and puts the debug log of probos.agents.red_team in its failure message, as b699097a did for the control of the test above it; production's budget is unchanged and the test stays marked (the module's process_timing pytestmark).",
       "evidence": [
         {
           "tree": "4e0d6d2accd62d457cae8856dde2db97ed13ae8a",
@@ -1452,12 +1456,14 @@
     },
     {
       "nodeid": "tests/test_issue1417_run_python_child_ownership.py::test_mesh_run_python_cancelled_by_ttl_kills_the_child",
-      "status": "open",
-      "class": "R",
-      "marked": false,
-      "repaired_by": [],
+      "status": "watch",
+      "class": "A",
+      "marked": true,
+      "repaired_by": [
+        "BF-1094"
+      ],
       "issue": 2211,
-      "mechanism": "The run_python child wrote no beat inside the message's 4.0 s TTL at 8 workers on the loaded host of tree 4e0d6d2a (assert 0 >= 1, after 5.914 s) and passed at 4 workers and after the host's restart. BF-951 (#1523) had widened that start window once. Whether the child started late or never launched is not established: the assertions after the premise never ran. To be made deterministic by #2211.",
+      "mechanism": "The run_python child wrote no beat inside the message's 4.0 s TTL at 8 workers on the loaded host of tree 4e0d6d2a (assert 0 >= 1, after 5.914 s) and passed at 4 workers and after the host's restart. BF-951 (#1523) had widened that start window once. Whether the child started late or never launched is not established: the assertions after the premise never ran. BF-1094 (#2211) applies the TTL's cancel (asyncio.wait_for, as the IntentBus does) only after the child's first beat, at the TTL measured from the handler's start or 0.1 s after that beat, so a late start cannot fail the premise, and marks the file process_timing.",
       "evidence": [
         {
           "tree": "4e0d6d2accd62d457cae8856dde2db97ed13ae8a",
