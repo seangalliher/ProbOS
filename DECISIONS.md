@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1391 S7 -- the gate's host token line is advisory and read-only; the base-move bullet records the Captain's ruling (2026-12-20, #1968)
+- **The rule.** The wrapper reads the host's live `Toke` count once per run, after the admission checks, and prints it; it never changes an outcome and writes no manifest or receipt field. The count is paged allocations minus paged frees modulo 2**32, because both kernel counters wrap. A count above `HOST_TOKEN_RESTART_DUE` adds that a host restart is due.
+- **Why.** The leak shows only as slower gates and a lower worker count; one line in every gate log shows whether the Windows update stopped it and catches a return (the Captain's direction of 2026-12-20). The threshold's evidence is section 3 of the contract.
+- **Limits.** Windows on a 64-bit interpreter only; one advisory reading, not a verdict; the paged pool total is not read. The profile edit records a decision the Captain already took and adds no rule beyond it.
+
 ### AD-1428 S3b -- the retraction reading reuses AD-1427's settlement log and S1's store, flag and hook (2026-12-20, #2076)
 - **The rule.** A retraction is a settle row that kept the other claim; without a source is the judgement `no_counted_source`. The reading never writes the event log and carries no claim, source or agent id; every figure is None unless the state is `measured`.
 - **Why.** No second log (the slice plan); the event log's seven-day retention in the repo config cannot hold a baseline, so the reading is stored in S1's file as a second, additive table at schema version 1, under S1's flag (one arming decision, no new setting).
