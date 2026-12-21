@@ -1,13 +1,15 @@
 /* AD-705 (reframed): Wake-word listening indicator (HXI Design Principle #4).
  *
- * Three visual states map to three system states. Captain MUST never be
+ * Each visual state maps to a system state. Captain MUST never be
  * uncertain about whether the mic is hot.
  *
  *   off              → dim dot, no glow, no animation        (mic cold)
  *   armed            → amber stroke, low glow, slow breathing (mic listening)
  *   capturing        → amber stroke, high glow, fast pulse    (mic capturing)
- *   fallback-*       → same visual as armed/capturing, plus a one-line
+ *   fallback-armed, fallback-capturing → same visual as armed/capturing, plus a one-line
  *                      "Voice unavailable: <reason>" label.
+ *   parked, fallback-parked → dim dot, no glow, no animation, and the label
+ *                      "Wake word paused: <holder> has the microphone." (BF-1099)
  *
  * Inline SVG only. No emoji. No Material icons. HXI Design Principle #3.
  */
@@ -32,6 +34,14 @@ const _REASON_LABEL: Record<WakeFallbackReason, string> = {
   speech_recognition_unavailable: 'Speech recognition not supported',
 };
 
+/** BF-1095: a speech-arbiter holder as the HXI names it. BF-1099 moved it here from `IntentSurface.tsx`, so the main
+ *  chat's pause notice and this indicator name a holder alike. */
+export function micHolderLabel(holder: string): string {
+  if (holder === 'conversation') return 'a conversation';
+  if (holder === 'press_to_talk') return 'press-to-talk';
+  return holder; // BF-1095: named as the arbiter knows it
+}
+
 export function WakeWordIndicator(): React.JSX.Element | null {
   const [state, setState] = useState<WakeWordState>(() => getWakeWordState());
   const [detail, setDetail] = useState<WakeWordStateDetail>({});
@@ -51,6 +61,8 @@ export function WakeWordIndicator(): React.JSX.Element | null {
   const isCapturing =
     state === 'capturing' || state === 'fallback-capturing';
   const isArmed = state === 'armed' || state === 'fallback-armed';
+  // BF-1099 (#2034 F255): parked under a holder above the wake word: dim, still, no outer ring, and labelled.
+  const isParked = state === 'parked' || state === 'fallback-parked';
   const isFallback =
     state === 'fallback-armed' ||
     state === 'fallback-capturing' ||
@@ -76,6 +88,12 @@ export function WakeWordIndicator(): React.JSX.Element | null {
 
   const label = detail.fallbackReason
     ? `Voice unavailable: ${_REASON_LABEL[detail.fallbackReason]}`
+    : null;
+
+  // BF-1099 (#2034 F255, F256): the holder that has the microphone, and whether a command was dropped at the park.
+  const parkedLabel = isParked
+    ? `Wake word paused: ${micHolderLabel(detail.heldBy ?? 'another holder')} has the microphone.`
+      + (detail.commandDropped ? ' The command after the wake phrase was not sent.' : '')
     : null;
 
   const triggerLabel =
@@ -133,6 +151,15 @@ export function WakeWordIndicator(): React.JSX.Element | null {
           style={{ color: _LABEL, fontSize: 11 }}
         >
           {label}
+        </span>
+      )}
+      {parkedLabel && (
+        <span
+          data-testid="wake-word-parked-label"
+          role="status"
+          style={{ color: _LABEL, fontSize: 11 }}
+        >
+          {parkedLabel}
         </span>
       )}
       <style>{`

@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1099 -- the wake-word loop parks visibly under press-to-talk or a conversation, drops a command cut by it, and re-arms after the release (2026-12-21, #2034 F255, F256, F258, F259)
+- **The rule.** The wake-word loop is parked while a speech-arbiter holder above PRIORITY_WAKE_WORD has the microphone (BF-318's rule). It learns this from the arbiter's holder observer (BF-1095), not from its own preemption hook. It parks at the grant of such a holder, whether that holder preempted its lease or a press-to-talk start replaced its recognition, and when it starts or re-arms under one. It re-arms on a microtask after a notification that shows no such holder, if it is still parked then and no such holder has the microphone. A command being captured at the park is dropped, not sent. The indicator shows the park as a still, dim dot with "Wake word paused: `<holder>` has the microphone." and, after a drop, "The command after the wake phrase was not sent." The loop's teardown cancels only its own recognition.
+- **Why.** #2034: a press-to-talk start left the loop armed with nothing listening (F258); a loop started under a holder never armed (F259); the park showed as armed (F255); a command cut by a preemption was still sent (F256); the loop's teardown stopped and flushed another capture.
+- **Not covered.** The loop's restart on every change of the agents map; the fallback label; a recognition that fails to start (recorded on #2034).
+- **Rejected.** Telling a replaced recognition's owner from speechInput; the 250 ms poll; queuing the wake word in the arbiter; a park detail on the armed state; delivering the cut command.
+
 ### BF-1096 -- a broadcast turn hears every member once; a decline counts as heard (2026-12-21, #2214)
 - **The rule.** In AD-963a's broadcast mode a member asked has been heard, whether it replied or declined, and is not asked again. Broadcast cascade rounds read no convergence window; the turn ends when every member has been heard or a round asks nobody. Round 0 and discussion rounds keep the AD-915 gate.
 - **Why.** AD-963a's ratified text calls the convergence stop wrong for a broadcast, and BF-1079 kept the every-member-once bound. Counting a decline as heard keeps that bound at one ask per member; asking a member who declined again would let one who always declines hold the turn.
