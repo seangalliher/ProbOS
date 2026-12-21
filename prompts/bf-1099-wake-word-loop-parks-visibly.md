@@ -31,7 +31,7 @@
 
 ## 2. Solution (where another section restates a rule, this section governs)
 
-1. **The parked state.** `WakeWordState` gains `parked` and `fallback-parked` (the fallback twin, as for armed and capturing). The loop is parked exactly while a speech-arbiter holder above `PRIORITY_WAKE_WORD` holds the microphone (BF-318's rule). The detail's `heldBy` names that holder. While parked, nothing listens for the wake phrase.
+1. **The parked state.** `WakeWordState` gains `parked` and `fallback-parked` (the fallback twin, as for armed and capturing). The loop is parked while a speech-arbiter holder above `PRIORITY_WAKE_WORD` holds the microphone (BF-318's rule). The detail's `heldBy` names that holder. While parked, nothing listens for the wake phrase.
 2. **Parking (F255, F258, F259).** The loop subscribes to `onHolderChange` when it starts and unsubscribes at teardown. It parks:
    - inside a holder notification that shows a holder above the wake word. A preemption of the loop's lease and a press-to-talk start that replaces its recognition both end in that holder's grant. A notification while parked that shows another such holder renames `heldBy`;
    - when it starts, or re-arms, while such a holder holds the microphone.
@@ -39,7 +39,7 @@
 4. **A command in flight (F256): dropped.** At a park, a command being captured has its timers and buffer cleared without `onWake`. The parked detail carries `commandDropped: true` until the loop re-arms. *Decided by the Architect within the delegated envelope:* BF-1095 drops a pending hands-free submit when a holder is granted (DECISIONS, BF-1095); a command cut by a preemption may be truncated; dropping weakens no control.
 5. **The indicator.**
    - While parked: a dim dot, no glow, no animation, no outer ring.
-   - A status label: "Wake word paused: <holder> has the microphone."
+   - A status label: "Wake word paused: `<holder>` has the microphone."
    - When `commandDropped` is true, the label continues with " The command after the wake phrase was not sent."
    - Holder names come from `micHolderLabel`, moved unchanged from `IntentSurface.tsx`.
 6. **The loop's own recognition (W3).** The loop keeps the handle `startListening` returns. Teardown unsubscribes from the arbiter and cancels that handle only.
@@ -544,13 +544,12 @@ REPLACE:
 
 ## 4. Tests
 
-Two new files, written whole. **TL** = `ui/src/__tests__/wakeWord.park.bf1099.test.ts`: the real `speechInput` and arbiter, with a faked browser recognizer in the form of `speechInput.test.ts:23-42`. **TI** = `ui/src/__tests__/WakeWordIndicator.park.bf1099.test.tsx`: `speechInput` mocked as in `WakeWordIndicator.test.tsx:6-15`, the real arbiter. **Ten cases:** eight are red on the base, two are green guards.
+Two new files, written whole. **TL** = `ui/src/__tests__/wakeWord.park.bf1099.test.ts`: the real `speechInput` and arbiter, with a faked browser recognizer in the form of `speechInput.test.ts:23-42`. **TI** = `ui/src/__tests__/WakeWordIndicator.park.bf1099.test.tsx`: `speechInput` mocked as in `WakeWordIndicator.test.tsx:6-15`, the real arbiter. **Ten cases:** nine are red on the base, one is a green guard.
 
 **What the fake proves.**
 - **Surface:** it has the members `speechInput` uses (`speechInput.ts:23-34`). Results come in the shape its `onresult` reads (`:205-213`).
-- **Premise assertions:** replacements and preemptions run through the real `speechInput`, so each case first asserts the fake's `abort` and the detached `onresult` (`:161-163`, `:183-188`). Re-arms are proven by a new recognizer's `start` and by a wake phrase delivered through it that moves the loop to capturing.
 - **What it does not model:** a real recognizer's asynchronous `error('aborted')` and `end` after `abort`. `speechInput` detaches the handlers before `abort`, so those events cannot reach the loop.
-- **Release when an assertion fails:** every case's live recognitions, leases and the loop are released in `afterEach`, which also runs after a failure. No case defers a release past its assertions.
+- **Release when an assertion fails:** every case's live recognitions, leases and the loop are released in `afterEach`, which also runs after a failure.
 - **Timers:** Vitest 4.1's fake timers leave `queueMicrotask` real. `await vi.advanceTimersByTimeAsync(...)` flushes it.
 
 | Case | File | Base | The first assertion that fails on the base |
@@ -560,8 +559,8 @@ Two new files, written whole. **TL** = `ui/src/__tests__/wakeWord.park.bf1099.te
 | L-P1 (F255) | TL | red | the state is `fallback-armed`, not `fallback-parked` |
 | L-D1 (F256) | TL | red | `onWake` was called once |
 | L-T1 (W3) | TL | red | `onResult` was called with "half a sentence" |
-| L-G1 | TL | green | (guard: deferred re-arm) |
-| L-G2 (F255) | TL | red | the detail is `{fallbackReason}`, not `{heldBy: 'conversation'}` |
+| L-G1 | TL | red | the state is `fallback-armed`, not `fallback-parked` |
+| L-G2 (F255, F256) | TL | red | the detail is `{trigger}`, not `{heldBy: 'conversation', commandDropped: true}` |
 | L-G3 | TL | green | (guard: teardown cancels its own recognition) |
 | I-P1 (F255) | TI | red | `data-state` is `fallback-armed` |
 | I-D1 (F256) | TI | red | `data-state` is `fallback-capturing` |
@@ -768,35 +767,47 @@ describe('BF-1099 the wake-word loop under a holder above it', () => {
     await startWakeWordLoop(() => undefined);
     startListening(vi.fn());
     expect(currentHolder()).toEqual(PTT);
+    // Premise: the first press-to-talk replaced the loop's recognition, and the loop is parked under it.
+    expect(recognizers[0].abort).toHaveBeenCalledTimes(1);
+    expect(getWakeWordState()).toBe('fallback-parked');
     const second = vi.fn();
     startListening(second); // e.g. a profile's browser capture started while the main chat's button listens
     await vi.advanceTimersByTimeAsync(1000);
     // Premise: the second press-to-talk's recognizer started and replaced the first.
     expect(recognizers).toHaveLength(3);
     expect(recognizers[1].abort).toHaveBeenCalledTimes(1);
-    // The guard: the loop did not take the microphone back between the two.
+    // The guard: the loop did not take the microphone back between the two, and it is still parked.
     expect(recognizers[2].abort).not.toHaveBeenCalled();
     expect(currentHolder()).toEqual(PTT);
+    expect(getWakeWordState()).toBe('fallback-parked');
     hear(recognizers[2], 'second sentence');
     expect(second).toHaveBeenCalledExactlyOnceWith('second sentence');
   });
 
-  it('L-G2: a press-to-talk that preempts the conversation the loop is parked under renames the holder (#2034 F255)', async () => {
-    await startWakeWordLoop(() => undefined);
+  it('L-G2: a press-to-talk that preempts the conversation the loop is parked under renames the holder and keeps the dropped-command notice (#2034 F255, F256)', async () => {
+    const onWake = vi.fn();
+    await startWakeWordLoop(onWake);
+    hear(recognizers[0], 'computer open the pod bay');
+    // Premise: the wake phrase reached the loop through speechInput; the command is being captured.
+    expect(getWakeWordState()).toBe('fallback-capturing');
     const conversation = acquire({ ...CONVERSATION });
     expect(conversation).not.toBeNull();
-    expect(_getStateDetail()).toEqual({ heldBy: 'conversation' });
+    expect(recognizers[0].abort).toHaveBeenCalledTimes(1);
+    // On the base: the detail is still the capture's, while nothing listens.
+    expect(_getStateDetail()).toEqual({ heldBy: 'conversation', commandDropped: true });
     const onResult = vi.fn();
     startListening(onResult);
     // Premise: press-to-talk preempted the conversation.
     expect(currentHolder()).toEqual(PTT);
     expect(getWakeWordState()).toBe('fallback-parked');
-    expect(_getStateDetail()).toEqual({ heldBy: 'press_to_talk' });
+    expect(_getStateDetail()).toEqual({ heldBy: 'press_to_talk', commandDropped: true });
     hear(recognizers[1], 'one sentence');
     recognizers[1].onend!();
     await vi.advanceTimersByTimeAsync(0);
     expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual({});
     expect(currentHolder()).toEqual(WAKE);
+    expect(onWake).not.toHaveBeenCalled();
   });
 
   it('L-G3: stopping the loop stops its own recognition, frees the microphone, and a later release re-arms nothing', async () => {
@@ -914,7 +925,7 @@ describe('BF-1099 the wake-word indicator while the loop is parked', () => {
 - **Readers as text** (`Grep "import\.meta\.glob|\?raw['\"]|readFileSync" ui/src`):
   - `wakeWord.lazyLoad.test.ts:5`, `:26-31` matches only the `onnxruntime-web` import lines, which §3 leaves alone.
   - `singleEntry.guard.ad1308.test.ts:9-11`, `:17-18` matches `openAgentProfile|openGroupChatThread|openWardRoom`, which §3 does not write.
-- **The cap-culprit file:** `IntentSurface.tsx` changes only by IS-E1 and IS-E2. Its consumers in the guarded runs are `IntentSurface.audioRender.test.tsx` and `IntentSurface.engage.test.tsx`. `IntentSurface.bf812.test.tsx` and `ConsultedEvidence.test.tsx` are left out of both runs and run in the broad gate and CI.
+- **The cap-culprit file:** `IntentSurface.tsx` changes only by IS-E1 and IS-E2.
 
 ## 6. Mutation table (orchestrator campaign, guarded runner, one worker)
 
@@ -935,10 +946,11 @@ describe('BF-1099 the wake-word indicator while the loop is parked', () => {
 | W5 | wake | `    if (!_isParked() \|\| _holderAboveWakeWord() !== null) return;` | `    if (_isParked() \|\| _holderAboveWakeWord() !== null) return;` | L-P1 (TL) |
 | W6 | wake | `    listening?.cancel();` | (empty) | L-G3 (TL) |
 | W7 | wake | `    _park(heldBy); // BF-1099 (#2034 F255, F258): a holder above the wake word was granted` | (empty) | L-P1 (TL) |
+| W8 | wake | `    \|\| (_isParked() && _stateDetail.commandDropped === true);` | `    \|\| false;` | L-G2 (TL) |
 | I1 | ind | `  const isParked = state === 'parked' \|\| state === 'fallback-parked';` | `  const isParked = false;` | I-P1 (TI) |
 | I2 | ind | `      + (detail.commandDropped ? ' The command after the wake phrase was not sent.' : '')` | `      + ''` | I-D1 (TI) |
 
-- Totals: 9 rows (7 wake, 2 ind).
+- Totals: 10 rows (8 wake, 2 ind).
 - The `\|` in the table is markdown escaping; the text has a bare `|`.
 - Do not add a mutant that removes the re-arm's `_setState` line.
 
@@ -965,7 +977,7 @@ describe('BF-1099 the wake-word indicator while the loop is parked', () => {
 - `src/audio/__tests__/speechRecognitionArbiter.test.ts`
 - `src/navigation/__tests__/singleEntry.guard.ad1308.test.ts`
 
-Leave `ConsultedEvidence.test.tsx` and `IntentSurface.bf812.test.tsx` out of every run. No `tsc` while a gate runs.
+No `tsc` while a gate runs.
 
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
@@ -984,7 +996,7 @@ Leave `ConsultedEvidence.test.tsx` and `IntentSurface.bf812.test.tsx` out of eve
 
 - **`speechInput.ts`, `speechRecognitionArbiter.ts`, `conversationController.ts`, `ProfileChatTab.tsx`:** the priorities, grant, queue and preemption are unchanged.
 - **IntentSurface's wake-word effect and its dependencies** (`:267-324`); BF-1095's notice, its yield and `micHolderAboveWakeWord`.
-- **Wake detection, routing, the commit paths, Escape, the barge-in suppression, the microphone-permission states.**
+- **Wake detection, routing, Escape, the barge-in suppression, the microphone-permission states.**
 - **The fallback label's text.**
 - **The server and every file under `src/`.**
 
@@ -1001,7 +1013,7 @@ Leave `ConsultedEvidence.test.tsx` and `IntentSurface.bf812.test.tsx` out of eve
 - **A recognition that fails to start leaves the loop armed.** If the recognizer's constructor or `start()` throws, `speechInput` cancels the invocation and reports the message (`speechInput.ts:250-254`). The loop treats that message as transient (`wakeWord.ts:343-361`), so its state stays armed with nothing listening.
 
 **Stated limits (not deferred):**
-- The re-arm follows the arbiter: a holder's release re-arms the loop within one microtask. The browser recognizer's own restart timing is the Captain's check (§12).
+- The browser recognizer's own restart timing is the Captain's check (§12).
 - With offline speech-to-text and wake-word mode on, BF-1095's notice and this label both show while a holder has the microphone. They describe two captures.
 
 ## 10. Review brief (paste to the Diff Reviewer)
@@ -1009,7 +1021,7 @@ Leave `ConsultedEvidence.test.tsx` and `IntentSurface.bf812.test.tsx` out of eve
 > **Change.** BF-1099 (#2034 F255, F256, F258, F259, and W3 found while drafting), UI only. The wake-word loop follows the speech arbiter's holder. It parks, visibly, while a holder above the wake word has the microphone, drops a command it was capturing at the park, and re-arms on a microtask after the release. Its teardown cancels only its own recognition. `micHolderLabel` moves from `IntentSurface.tsx` to `WakeWordIndicator.tsx`. Contract: `prompts/bf-1099-wake-word-loop-parks-visibly.md`, section 2.
 >
 > **Verify these properties:**
-> 1. The loop is `parked` or `fallback-parked` exactly while a holder above `PRIORITY_WAKE_WORD` holds the microphone. This includes a start under such a holder, a preemption, and a press-to-talk start that replaces the loop's recognition. `heldBy` follows the current holder (L-R1, L-R2, L-P1, L-G2).
+> 1. The loop is `parked` or `fallback-parked` while a holder above `PRIORITY_WAKE_WORD` holds the microphone. This includes a start under such a holder, a preemption, and a press-to-talk start that replaces the loop's recognition. `heldBy` follows the current holder (L-P1, L-G2).
 > 2. The re-arm runs on a microtask, only while the loop is still parked and no such holder has the microphone. It never cancels a press-to-talk that replaces another press-to-talk (L-G1, L-P1). No path leaves the loop parked through its own grant.
 > 3. A command being captured at a park never reaches `onWake`. The parked detail carries `commandDropped: true` until the re-arm, and the indicator says so (L-D1, I-D1).
 > 4. The loop's teardown unsubscribes from the arbiter and cancels only the loop's own handle. Another capture keeps listening and is not flushed (L-T1, L-G3).
@@ -1020,7 +1032,7 @@ Leave `ConsultedEvidence.test.tsx` and `IntentSurface.bf812.test.tsx` out of eve
 
 ## 11. Tracking (M3, the orchestrator, after merging `origin/main`; in this order)
 
-**Before step 3:** `grep -c -F "### BF-1099 -- " DECISIONS.md` prints 0, and the BF enumeration still gives BF-1099 as free.
+**Before step 3:** `grep -c -F "### BF-1099 -- " DECISIONS.md` prints 0.
 
 1. **This prompt:** append `## Build notes` with M1's results, the run counts, the campaign of record and any departures.
 2. **`PROGRESS.md`:** a new top entry dated with the host's local date. The heading's first 120 characters must not contain the word `open`. The heading: `**BF-1099 (<date>), #2034 -- the wake-word loop shows its pause under press-to-talk or a conversation, drops a command cut by it, and listens again after.**` Bullets:
@@ -1032,17 +1044,17 @@ Leave `ConsultedEvidence.test.tsx` and `IntentSurface.bf812.test.tsx` out of eve
    - the contract path.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
-   ### BF-1099 -- the wake-word loop parks visibly under press-to-talk or a conversation, drops a command cut by it, and re-arms after the release (<date>, #2034 F255, F256, F258, F259)
-   - **The rule.** The wake-word loop is parked exactly while a speech-arbiter holder above PRIORITY_WAKE_WORD has the microphone (BF-318's rule). It learns this from the arbiter's holder observer (BF-1095), not from its own preemption hook. It parks at the grant of such a holder, whether that holder preempted its lease or a press-to-talk start replaced its recognition, and when it starts or re-arms under one. It re-arms on a microtask after a notification that shows no such holder, if it is still parked then. A command being captured at the park is dropped, not sent. The indicator shows the park as a still, dim dot with "Wake word paused: <holder> has the microphone." and, after a drop, "The command after the wake phrase was not sent." The loop's teardown cancels only its own recognition.
+   ### BF-1099 -- the wake-word loop parks visibly under press-to-talk or a conversation, drops a command cut by it, and re-arms after the release (`<date>`, #2034 F255, F256, F258, F259)
+   - **The rule.** The wake-word loop is parked while a speech-arbiter holder above PRIORITY_WAKE_WORD has the microphone (BF-318's rule). It learns this from the arbiter's holder observer (BF-1095), not from its own preemption hook. It parks at the grant of such a holder, whether that holder preempted its lease or a press-to-talk start replaced its recognition, and when it starts or re-arms under one. It re-arms on a microtask after a notification that shows no such holder, if it is still parked then and no such holder has the microphone. A command being captured at the park is dropped, not sent. The indicator shows the park as a still, dim dot with "Wake word paused: `<holder>` has the microphone." and, after a drop, "The command after the wake phrase was not sent." The loop's teardown cancels only its own recognition.
    - **Why.** #2034: a press-to-talk start left the loop armed with nothing listening (F258); a loop started under a holder never armed (F259); the park showed as armed (F255); a command cut by a preemption was still sent (F256); the loop's teardown stopped and flushed another capture.
    - **Not covered.** The loop's restart on every change of the agents map; the fallback label; a recognition that fails to start (recorded on #2034).
    - **Rejected.** Telling a replaced recognition's owner from speechInput; the 250 ms poll; queuing the wake word in the arbiter; a park detail on the armed state; delivering the cut command.
 4. **`docs/development/roadmap.md`:** no row.
 5. **`docs/research/reference-projects.md`:** no row. No Speech and voice row is overdue on 2026-12-21 (interval 180 days; last reviewed 2026-11-29 to 2026-12-19), and none was examined.
 6. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
-7. **One documents commit,** staged by path, its message ending with `Refs #2034`. Verify that `gen_ad_ledger.py --check` exits 0 and `grep -c -F "### BF-1099 -- " DECISIONS.md` prints 1.
+7. **One documents commit,** staged by path. Verify that `gen_ad_ledger.py --check` exits 0 and `grep -c -F "### BF-1099 -- " DECISIONS.md` prints 1.
 8. **#2034, after the merge (the orchestrator owns GitHub; #2034 stays open).**
-   - In the comments that hold F255 and F256 (BF-1095's follow-up) and F258 and F259, change each `- [ ]` to `- [x]` in place. Add: `  - Done: repaired by BF-1099 in pull request #<n> (merge commit `<sha>`, <date>). Contract: `prompts/bf-1099-wake-word-loop-parks-visibly.md`.`
+   - In the comments that hold F255 and F256 (BF-1095's follow-up) and F258 and F259, change each `- [ ]` to `- [x]` in place. Add: `  - Done: repaired by BF-1099 in pull request #<n> (merge commit <sha>, <date>). Contract: prompts/bf-1099-wake-word-loop-parks-visibly.md.`
    - File W3 as a new item, already checked, with the same Done line. File §9's three deferrals as new items, numbered after #2034's highest item id, after a duplicate search, under its filing policy.
 
 ## 12. PR text rules and the live check
@@ -1076,7 +1088,7 @@ The indicator sits at the bottom right of the main chat. At first it may also sh
 Steps, Part A:
 1. Say "Computer, what time is it." Expected: the amber ring breathes, pulses with "→ computer", and the question is sent in the main chat.
 2. Click the main chat's microphone button. Expected: the dot turns dim and still, with "Wake word paused: press-to-talk has the microphone." Say "Status report." Expected: it is sent. When the button stops listening, the amber breathing ring returns and the label goes.
-3. Say "Computer, what time is it." again. Expected: it is sent. Before this change nothing happened here.
+3. Say "Computer, what time is it." again. Expected: it is sent.
 4. Say "Computer, open the pod bay doors". When the indicator pulses with "→ computer", click the microphone button within a second. Expected: "Wake word paused: press-to-talk has the microphone. The command after the wake phrase was not sent." and nothing is sent in the main chat. Let the button stop.
 
 Steps, Part B:
@@ -1123,7 +1135,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 - [Home Assistant Assist pipeline](https://www.home-assistant.io/integrations/assist_pipeline/): no documented behaviour for wake-word detection while another stream holds the microphone. Considered; nothing to adopt.
 - `docs/research/reference-projects.md`, judged on 2026-12-21: no Speech and voice row is overdue.
 - Internal: BF-318 (the arbiter; the wake word yields), BF-1095 (`onHolderChange`; the drop at a grant), #683 (BF-318's original race).
-- Blind spots settled: a press-to-talk replacing a press-to-talk while parked (L-G1); a holder change while parked (L-G2); a stop while parked (L-G3); the teardown's reach into another capture (L-T1). Deferred: §9.
+- Blind spots settled: a press-to-talk replacing a press-to-talk while parked (L-G1); a holder change while parked (L-G2); the teardown's reach into another capture (L-T1). Deferred: §9.
 
 ## 15. Verified Against Codebase (2026-12-21 at tree `69343d7e2c29a0cc311a6e9e91908c539f672da2`)
 
@@ -1179,6 +1191,6 @@ gh pr list --state open   (#2220 only)
 | 4 | Nothing mocks the arbiter or `WakeWordIndicator` | `Grep "vi\.mock\([^)]*(WakeWordIndicator\|/wakeWord\|/speechRecognitionArbiter\|/speechInput)['\"]" ui/src` | `wakeWord`: `MicPermissionHint.test.tsx:10`, `useMeetingMic.test.tsx:35`, `IntentSurface.engage.test.tsx:16`; the rest mock `speechInput` | yes |
 | 5 | `startWakeWordLoop` has one production caller | `Grep "startWakeWordLoop\(" ui/src --glob "!**/*.test.*"` | `wakeWord.ts:162` (definition), `IntentSurface.tsx:319` | yes |
 | 6 | Production readers of the state values are three files | `Grep "fallback-armed\|'capturing'\|getWakeWordState\|onWakeWordState\|isWakeWordActive\|WakeWordState\b" ui/src --count` | non-test: `wakeWord.ts`, `IntentSurface.tsx`, `WakeWordIndicator.tsx` | yes |
-| 7 | `micHolderLabel` is defined and used only in `IntentSurface.tsx` | `Grep "has the microphone\|micHolderLabel\|stt-main-chat-yielded" ui/src` | `IntentSurface.tsx:51`, `:1066` for the name; the rest are comments and test assertions of the notice | yes |
+| 7 | `micHolderLabel` is defined and used only in `IntentSurface.tsx` | `Grep "has the microphone\|micHolderLabel\|stt-main-chat-yielded" ui/src` | `IntentSurface.tsx:51`, `:1066` for the name | yes |
 | 8 | The real loop runs in no IntentSurface render test | `Grep "wakeWordEnabled: true" ui/src -l`, then each file | `audioRender` spies `startWakeWordLoop` (`:77`); `engage` mocks the module (`:16`); `BridgeEnvironmentFeed.ad1202.test.tsx` names no IntentSurface or wakeWord import | yes |
 | 9 | No issue covers W3 or §9's first deferral | `gh search issues "wake word loop restart agentsMap"`, `"stopListening wake word teardown"`, `"wake word restarts every agent state"` | `[]` each | yes |
