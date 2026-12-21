@@ -25,7 +25,7 @@ import {
   getWakeWordState,
   _cancelCurrentCapture,
 } from '../audio/wakeWord';
-import { WakeWordIndicator } from './WakeWordIndicator';
+import { WakeWordIndicator, micHolderLabel } from './WakeWordIndicator';
 import { soundEngine } from '../audio/soundEngine';
 import { BridgePanel } from './BridgePanel';
 import { BridgeLauncher } from './bridge/BridgeLauncher';
@@ -45,13 +45,6 @@ import { BuildReviewLists } from './chat/BuildReviewLists';
 function micHolderAboveWakeWord(): string | null {
   const holder = currentMicHolder();
   return holder !== null && holder.priority > PRIORITY_WAKE_WORD ? holder.holder : null;
-}
-
-/** BF-1095: the holder as the pause notice names it. */
-function micHolderLabel(holder: string): string {
-  if (holder === 'conversation') return 'a conversation';
-  if (holder === 'press_to_talk') return 'press-to-talk';
-  return holder; // BF-1095: named as the arbiter knows it
 }
 
 /* ── spring easing ── */

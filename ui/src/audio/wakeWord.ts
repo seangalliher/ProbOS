@@ -15,12 +15,13 @@
 
 import {
   startListening,
-  stopListening,
   isSpeechRecognitionSupported,
+  type ListeningHandle,
 } from './speechInput';
 import {
   PRIORITY_WAKE_WORD,
   currentHolder as _arbiterCurrentHolder,
+  onHolderChange as _arbiterOnHolderChange,
 } from './speechRecognitionArbiter';
 import { onSpeechEvent } from './voice';
 import {
@@ -37,7 +38,10 @@ export type WakeWordState =
   | 'armed'
   | 'capturing'
   | 'fallback-armed'
-  | 'fallback-capturing';
+  | 'fallback-capturing'
+  // BF-1099 (#2034 F255): a holder above the wake word has the microphone; nothing listens for the wake phrase.
+  | 'parked'
+  | 'fallback-parked';
 
 export type WakeFallbackReason =
   | 'onnx_load_failed'
@@ -94,6 +98,10 @@ export interface WakeWordStateDetail {
   fallbackReason?: WakeFallbackReason;
   /** For `capturing` states: which trigger fired. */
   trigger?: string;
+  /** BF-1099 (#2034 F255): for `parked` states, the speech-arbiter holder that has the microphone. */
+  heldBy?: string;
+  /** BF-1099 (#2034 F256): for `parked` states, a command was being captured at the park and was not sent. */
+  commandDropped?: boolean;
 }
 
 export interface AgentTrigger {
@@ -132,6 +140,9 @@ let _captureBuffer = '';
 let _wakeWordFired = false;
 let _activeAgentCallsign: string | null = null;
 let _lastFallbackToastAt = 0;
+// BF-1099 (#2034): the loop's own recognition, which teardown cancels, and its subscription to the arbiter's holder.
+let _listening: ListeningHandle | null = null;
+let _holderUnsubscribe: (() => void) | null = null;
 
 const _stateListeners = new Set<
   (state: WakeWordState, detail?: WakeWordStateDetail) => void
@@ -191,6 +202,10 @@ export async function startWakeWordLoop(
       _bargedIn = false;
     }
   });
+
+  // BF-1099 (#2034 F258, F259): follow the arbiter's holder. The loop parks while a holder above it has the
+  // microphone and re-arms after that holder releases (_onHolderChange).
+  _holderUnsubscribe = _arbiterOnHolderChange(_onHolderChange);
 
   // AD-736: feature-detect SR support, then hardware presence. The two
   // failure modes carry different Captain-facing guidance, so distinguish
@@ -325,13 +340,13 @@ export async function _loadOnnxRuntime(): Promise<boolean> {
 function _startContinuousRecognition(): void {
   // BF-318: if a higher-priority holder owns the mic (press-to-talk
   // or ConversationController), park rather than trying to acquire.
-  // ``onReleased`` (registered via the arbiter lease below) will
-  // re-arm us when the higher holder finishes.
-  const holder = _arbiterCurrentHolder();
-  if (holder && holder.priority > PRIORITY_WAKE_WORD) {
+  // BF-1099 (#2034 F259): the park is a state, and _onHolderChange re-arms the loop when that holder releases.
+  const heldBy = _holderAboveWakeWord();
+  if (heldBy !== null) {
+    _park(heldBy); // BF-1099 (#2034 F259): parked at the start
     return;
   }
-  startListening(
+  _listening = startListening(
     (transcript) => _ingestTranscript(transcript),
     () => {
       // Recognition session ended unexpectedly — speechInput auto-restarts
@@ -366,36 +381,50 @@ function _startContinuousRecognition(): void {
       // BF-318 — wake-word yields to press-to-talk + conversation.
       priority: PRIORITY_WAKE_WORD,
       holder: 'wake_word',
-      onPreempted: () => {
-        // A higher-priority holder grabbed the mic. Park; we'll be
-        // notified to re-arm when they release. The arbiter notifies
-        // queued waiters' ``onReleased`` on release; we don't enqueue
-        // ourselves (which would block press-to-talk's re-acquire) —
-        // instead we poll via _maybeRearmAfterRelease below.
-        _scheduleRearmAfterRelease();
-      },
+      // BF-1099 (#2034 F258): no onPreempted. A preemption and a press-to-talk start that replaces this recognition
+      // both end in the grant of a holder above the wake word, which _onHolderChange sees.
     },
   );
 }
 
-/** BF-318: while a higher-priority holder owns the mic, wake-word
- *  polls the arbiter's currentHolder() and re-arms when it goes
- *  null. Polling (vs. enqueuing) keeps wake-word from blocking
- *  press-to-talk re-acquires. */
-let _rearmPoll: ReturnType<typeof setTimeout> | null = null;
+/** BF-1099 (#2034): the holder above the wake word that has the microphone, or null (BF-318's rule). */
+function _holderAboveWakeWord(): string | null {
+  const holder = _arbiterCurrentHolder();
+  return holder !== null && holder.priority > PRIORITY_WAKE_WORD ? holder.holder : null;
+}
 
-function _scheduleRearmAfterRelease(): void {
-  if (_rearmPoll !== null) return;
-  _rearmPoll = setTimeout(() => {
-    _rearmPoll = null;
-    if (_state === 'off') return;
-    const holder = _arbiterCurrentHolder();
-    if (holder === null) {
-      _startContinuousRecognition();
-    } else {
-      _scheduleRearmAfterRelease();
-    }
-  }, 250);
+function _isParked(): boolean {
+  return _state === 'parked' || _state === 'fallback-parked';
+}
+
+/** BF-1099 (#2034 F255, F258): runs inside the arbiter's holder notification. A holder above the wake word parks the
+ *  loop at once. A parked loop that sees no such holder re-arms on a microtask, if it is still parked and no such
+ *  holder has the microphone then. The re-arm waits because `startListening` releases the current press-to-talk's
+ *  lease before the next press-to-talk acquires its own (`speechInput.ts`): a re-arm inside that release would take
+ *  the microphone from the press-to-talk being started. */
+function _onHolderChange(): void {
+  if (_state === 'off') return;
+  const heldBy = _holderAboveWakeWord();
+  if (heldBy !== null) {
+    _park(heldBy); // BF-1099 (#2034 F255, F258): a holder above the wake word was granted
+    return;
+  }
+  if (!_isParked()) return;
+  queueMicrotask(() => {
+    if (!_isParked() || _holderAboveWakeWord() !== null) return;
+    _setState(_state === 'fallback-parked' ? 'fallback-armed' : 'armed');
+    _startContinuousRecognition();
+  });
+}
+
+/** BF-1099 (#2034 F255, F256): park under ``heldBy``; nothing listens for the wake phrase until the loop re-arms. A
+ *  command being captured is dropped, not sent, and the parked state's detail says so until the re-arm. */
+function _park(heldBy: string): void {
+  const fallback = _state === 'fallback-armed' || _state === 'fallback-capturing' || _state === 'fallback-parked';
+  const commandDropped = _state === 'capturing' || _state === 'fallback-capturing'
+    || (_isParked() && _stateDetail.commandDropped === true);
+  _clearCaptureState();
+  _setState(fallback ? 'fallback-parked' : 'parked', commandDropped ? { heldBy, commandDropped } : { heldBy });
 }
 
 function _ingestTranscript(transcript: string): void {
@@ -543,6 +572,12 @@ function _commitUtterance(_reason: string): void {
 function _cancelCapture(): void {
   if (_state !== 'capturing' && _state !== 'fallback-capturing') return;
   const isFallback = _state === 'fallback-capturing';
+  _clearCaptureState();
+  _setState(isFallback ? 'fallback-armed' : 'armed');
+}
+
+/** The capture's timers and buffer, cleared without committing (Escape; BF-1099's park). */
+function _clearCaptureState(): void {
   if (_captureTimer) {
     clearTimeout(_captureTimer);
     _captureTimer = null;
@@ -554,7 +589,6 @@ function _cancelCapture(): void {
   _captureBuffer = '';
   _wakeWordFired = false;
   _activeAgentCallsign = null;
-  _setState(isFallback ? 'fallback-armed' : 'armed');
 }
 
 function _buildAgentsMap(): ReadonlyMap<string, WakeAgent> {
@@ -612,10 +646,18 @@ function _teardown(): void {
   _bargedIn = false;
   _onWake = null;
   _options = undefined;
+  if (_holderUnsubscribe) {
+    _holderUnsubscribe();
+    _holderUnsubscribe = null;
+  }
+  // BF-1099 (#2034): cancel the loop's own recognition only; another capture (a press-to-talk, a profile's browser
+  // capture) is not the loop's to stop or flush.
+  const listening = _listening;
+  _listening = null;
   try {
-    stopListening();
+    listening?.cancel();
   } catch {
-    // Tier-1 swallow: stopListening is best-effort during teardown.
+    // Tier-1 swallow: cancelling the loop's own recognition is best-effort during teardown.
   }
   // AD-736: when the loop tears down, mic-permission state reverts to
   // pending UNLESS we know the browser refused permission. Permanent
