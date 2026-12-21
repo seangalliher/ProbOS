@@ -23,7 +23,9 @@ The conditions, stated here once:
   settled one while its settled age is under the threshold it is given; it skips a record it
   cannot read whole, a repeated id and any record past ``max_entries``.
 - **Rendering.** ``render`` shows at most ``MAX_RENDERED`` held entries, oldest ``opened_at``
-  first, each line cut to ``MAX_LINE_CHARS`` characters, then one "+N more held" line.
+  first, each line cut to ``MAX_LINE_CHARS`` characters, then one "+N more held" line. A character
+  that does not encode as UTF-8 (a surrogate code point, which S2a can store from a records name
+  written outside ProbOS) is shown as ``?``, so the text always encodes for a request body (BF-1100).
 """
 
 from __future__ import annotations
@@ -271,7 +273,8 @@ def _render_line(entry: OpenConflict, age_seconds: float, format_age: Callable[[
         f' vs "{_cut(other.value, _RENDER_VALUE)}" ({_cut(other.source_label, _RENDER_LABEL)}, {len(other.source_ids)} src);'
         f" settles by: {_cut(entry.settles_by or 'not named', _RENDER_SETTLES_BY)} (held {format_age(age_seconds)})"
     )
-    return line[:MAX_LINE_CHARS]
+    # BF-1100 (#2200): a character that does not encode (a surrogate) reads "?"; the identity on any other line.
+    return line[:MAX_LINE_CHARS].encode("utf-8", "replace").decode("utf-8")
 
 
 class HeldConflicts:

@@ -718,7 +718,12 @@ async def _send_confab_probe(agent: Any, message: str) -> tuple[str, bool]:
     truthy, else "", and "" when sending or reading the reply raises an ``Exception`` (logged as there; the flag is
     then False). The flag is read after the text is settled, so reading it does not change the text; a test compares
     this text with ``_send_probe``'s for each reply shape it lists. The rule is repeated here on purpose: the floor
-    needs the reply's status, and a copy keeps ``_send_probe`` and its other callers out of this change.
+    needs the reply's status, and a copy keeps ``_send_probe`` and its other callers out of this change. The two are
+    to be folded into one helper when ``_send_probe``'s code next changes (#2200, G6).
+    Failure lines (#2200, G7, accepted): the BF-140 handlers here and in ``_send_probe`` log the exception's text with
+    a traceback, and ``ConfabulationProbe.run`` keeps ``str(exc)`` as the result's error, as the other probes' ``run``
+    methods in this module and the harness's ``_timed_run`` do. They serve diagnosing a failed send; the text of an
+    exception a reply object raises can carry reply text.
     """
     try:
         result = await _probe_intent_result(agent, message)

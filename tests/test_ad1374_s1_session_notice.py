@@ -335,7 +335,8 @@ async def test_the_notice_text_is_bounded_and_holds_only_names_and_set_sentences
 async def test_the_counters_and_states_outside_and_inside_a_session() -> None:
     assert qn.probe_notice() is None and qn.notice_active() is False
     qn.note_probe_without_notice()  # nothing to count: no error
-    assert qn.notice_state_for(qn.ProbeTally(3, 0), session_active=False) == ""
+    # BF-1101 (#2200): a tally that counted a probe is classified after its session ended too
+    assert qn.notice_state_for(qn.ProbeTally(3, 0), session_active=False) == "given"
     assert qn.notice_state_for(qn.ProbeTally(0, 0), session_active=True) == "no_probe"
     for raw, read in [("given", "given"), ("bogus", ""), (None, ""), (3, ""), ("", "")]:
         assert qn.stored_notice_state(raw) == read

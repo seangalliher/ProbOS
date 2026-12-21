@@ -3,8 +3,8 @@
 Real objects throughout: QualificationHarness and QualificationStore on tmp_path, the real probe sender (_send_probe),
 qualification_notice's session_scope, CognitiveAgent._build_user_message and a ChromaDB-backed EpisodicMemory
 (tests/test_bf938_ad607_recall_gate.py's _memory), whose counts show that S2b's own path adds no episode. The agent
-that answers probes is a recording stand-in whose handle_intent only records: the agent's production turn, and the
-promoted agentic path of qualification_notice's docstring, are outside these tests.
+that answers probes is a recording stand-in whose handle_intent only records: the agent's production turn is outside
+these tests (BF-1101's tests read the agentic gate that keeps a probe off the promoted path).
 """
 
 from __future__ import annotations
@@ -74,7 +74,8 @@ class _Registry:
 
 
 class _RegistryThatFailsLater(_Registry):
-    """Gives the test its agent on the first lookup and raises on the next (the harness's, as the session ends)."""
+    """Gives its agent on the first two lookups (the harness's as the session starts, BF-1101, then the test's) and
+    raises on the next (the harness's, as the session ends)."""
 
     def __init__(self, *agents: _Agent) -> None:
         super().__init__(*agents)
@@ -82,7 +83,7 @@ class _RegistryThatFailsLater(_Registry):
 
     def get(self, agent_id: str) -> _Agent | None:
         self.calls += 1
-        if self.calls > 1:
+        if self.calls > 2:
             raise RuntimeError("registry marker")
         return super().get(agent_id)
 
