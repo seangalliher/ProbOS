@@ -294,7 +294,12 @@ class QualificationStore:
             self._db = None
 
     async def save_result(self, result: TestResult) -> None:
-        """Persist a test result. Generates UUID for id."""
+        """Persist a test result. Generates UUID for id.
+
+        A store whose ``records_notice_state`` is False keeps no notice state, so a noticed result written to it reads
+        back "" (#2200, G3, accepted). Its production callers are the harness's ``_run_registered_test`` and
+        ``run_baseline``, and the harness starts no session on such a store.
+        """
         if self._db is None:
             return
         row = _result_to_row(result)
@@ -409,7 +414,13 @@ class QualificationStore:
         return float(row[0]) if row else None
 
     async def get_agent_summary(self, agent_id: str) -> dict:
-        """Aggregate summary across all tests for an agent."""
+        """Aggregate summary across all tests for an agent.
+
+        Pass flags and scores as stored (#2200, G4, accepted): ``tests_passed`` and ``pass_rate`` count every row whose
+        ``passed`` is set, a skip that passed included, and ``latest_results`` shows a skipped or inconclusive row's
+        score and pass flag without saying it measured nothing. Its one production caller is ``/qualify``'s agent view
+        (``commands_qualification._agent_summary``).
+        """
         if self._db is None:
             return {
                 "agent_id": agent_id,
@@ -515,19 +526,37 @@ class QualificationStore:
         ]
 
 
-async def _save_session_trace(store: QualificationStore, state: SessionState, runtime: Any, outcome: str) -> None:
+def _slot_sovereign_id(runtime: Any, slot_id: str) -> str:
+    """BF-1101 (#2200): the sovereign id ``runtime``'s registry gives the agent in ``slot_id``; "" when there is no
+    registry or agent, or the agent's ``sovereign_id`` is not a non-empty str. A lookup that raises propagates."""
+    registry = getattr(runtime, "registry", None)
+    agent = registry.get(slot_id) if registry is not None else None
+    sovereign_id = getattr(agent, "sovereign_id", "")
+    return sovereign_id if isinstance(sovereign_id, str) and sovereign_id else ""
+
+
+async def _save_session_trace(
+    store: QualificationStore, state: SessionState, runtime: Any, outcome: str, *, bound_sovereign_id: str,
+) -> None:
     """AD-1374 S2b (#1929): keep ``state``'s trace row as the session ends, under the sovereign id the registry gives
     ``state.agent_id`` (the slot) at that moment.
 
     No row when ``runtime``'s registry gives no agent for ``state.agent_id`` or the agent's ``sovereign_id`` is not a
-    non-empty str. An ``Exception`` raised here, the registry lookup included, is logged (one WARNING naming the
-    session and the exception's type) and not raised, so the session's result rows stand; a cancellation propagates.
+    non-empty str. BF-1101 (#2200): no row either when that id differs from ``bound_sovereign_id``, the id read as
+    the session started; one WARNING names the session. An ``Exception`` raised here, the registry lookup included,
+    is logged (one WARNING naming the session and the exception's type) and not raised, so the session's result rows
+    stand; a cancellation propagates.
     """
     try:
-        registry = getattr(runtime, "registry", None)
-        agent = registry.get(state.agent_id) if registry is not None else None
-        sovereign_id = getattr(agent, "sovereign_id", "")
-        if not isinstance(sovereign_id, str) or not sovereign_id:
+        sovereign_id = _slot_sovereign_id(runtime, state.agent_id)
+        if not sovereign_id:
+            return
+        if sovereign_id != bound_sovereign_id:
+            logger.warning(
+                "BF-1101: qualification session %s kept no trace row: its slot's sovereign id changed during the "
+                "session",
+                state.session_id,
+            )
             return
         await store.save_session(SessionTrace(
             session_id=state.session_id,
@@ -653,7 +682,8 @@ class QualificationHarness:
         Starts none, yields None and changes nothing when the setting is not exactly True, the store does not keep
         the notice state, or a session is already running in this task (a ``run_test`` inside ``run_all``).
         AD-1374 S2b: as the session ends, by its body's end, an exception or a cancellation, ``_save_session_trace``
-        keeps its trace row (``runtime`` gives the registry); the exception propagates. Conditions:
+        keeps its trace row (``runtime`` gives the registry); the exception propagates. BF-1101 (#2200): the slot's
+        sovereign id is read as the session starts and the row is kept only under that id. Conditions:
         ``qualification_notice``'s docstring.
         """
         if (
@@ -664,6 +694,10 @@ class QualificationHarness:
             yield None
             return
         state = SessionState(agent_id=agent_id, test_names=tuple(test_names), started_at=time.time())
+        try:  # BF-1101 (#2200): the trace row's owner is bound as the session starts
+            bound = _slot_sovereign_id(runtime, agent_id)
+        except Exception:  # with "" bound no row is kept; _save_session_trace logs an end lookup that raises
+            bound = ""
         outcome = SESSION_ERROR
         try:
             with session_scope(state):
@@ -673,7 +707,7 @@ class QualificationHarness:
             outcome = SESSION_CANCELLED
             raise
         finally:
-            await _save_session_trace(self._store, state, runtime, outcome)
+            await _save_session_trace(self._store, state, runtime, outcome, bound_sovereign_id=bound)
 
     async def run_test(
         self, agent_id: str, test_name: str, runtime: Any
@@ -883,7 +917,13 @@ class QualificationHarness:
     async def compare(
         self, agent_id: str, test_name: str
     ) -> ComparisonResult | None:
-        """Compare latest result against baseline."""
+        """Compare latest result against baseline.
+
+        Scores only (#2200, G1, accepted): a latest or baseline result that measured nothing (``inconclusive``, or a
+        skip, ``details["skipped"]``) is compared by its score like any other, so it can read as a change. No
+        production code calls this or ``compare_all``; drift is ``DriftDetector``'s, which leaves inconclusive results
+        out of its history.
+        """
         baseline = await self._store.get_baseline(agent_id, test_name)
         latest = await self._store.get_latest(agent_id, test_name)
         if baseline is None or latest is None:
@@ -921,7 +961,11 @@ class QualificationHarness:
 
     @property
     def latest_snapshot(self) -> dict | None:
-        """Most recent results dict for VitalsMonitor integration."""
+        """Most recent score per agent and test from this harness's runs.
+
+        Scores only (#2200, G4, accepted): a skipped or inconclusive result shows its score. No production code reads
+        this property.
+        """
         if not self._latest_results:
             return None
         snapshot: dict[str, dict[str, float]] = {}

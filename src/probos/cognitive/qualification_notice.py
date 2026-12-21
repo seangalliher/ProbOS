@@ -17,10 +17,13 @@ Conditions, stated once (the trackers and the PR point here):
   the intent also carries ``_qualification_test``. A probe sent through ``communication_benchmarks._send_chain_probe``
   carries none (its Ward Room path does not show it) and, in a session, is counted as sent without it.
 - A result row records ``given`` (each probe the test sent carried the notice), ``partial`` (some did), ``absent``
-  (none did), ``no_probe`` (the test sent none), or "" (no session ran). ``run_test`` keeps a test's own value only
+  (none did), ``no_probe`` (the test sent none), or "" (no session ran). A probe counted in an inherited session that
+  ended before the test returned is still classified (BF-1101, #2200). ``run_test`` keeps a test's own value only
   for a test that declares ``notice_state_from_inputs = True``, a declaration that it sends no probe: an aggregate of
   stored results (``collective_tests.ScaffoldDecompositionProbe``) records the population of the results it counted
-  (``notice_state_of_inputs``), in a session or not. On a store that does not keep the notice state, that aggregate's
+  (``notice_state_of_inputs``), in a session or not. A test that declares it and sends probes anyway keeps its own
+  value outside a session, where no probe is counted (#2200, G2; no production test does both).
+  On a store that does not keep the notice state, that aggregate's
   row reads back "" whatever it counted; when no input was inconclusive and it counted a noticed result, it returns a
   skip result instead, which carries an error text; with an inconclusive input it returns BF-988's inconclusive
   result. ``run_baseline`` bypasses notice stamping but still marks a result without an error as a baseline.
@@ -30,13 +33,16 @@ Conditions, stated once (the trackers and the PR point here):
   probe text.
 - AD-1374 S2b: as a session ends, by its last test, an exception or a cancellation, ``QualificationHarness`` keeps one
   trace row in its store (``QualificationStore.save_session``) under the sovereign id the runtime's registry gives the
-  session's slot at that moment; the crew collective, an agent without one, a runtime without a registry and
-  ``run_baseline`` keep none. If the slot's sovereign id changes during the session, the row is kept under the new
-  one. The row holds the session's id, the agent's sovereign and slot ids, the start and end times, the test names,
-  the probe count and how the session ended; no probe text, reply or score.
-- AD-1374 S2b itself neither reads nor writes ``EpisodicMemory``. Outside it: a probe that the direct-message agentic
-  loop runs and promotes to a background task is stored as an episode by ``turn_promotion``, which does not read the
-  ``_qualification_test`` marker.
+  session's slot; the crew collective, an agent without one, a runtime without a registry and ``run_baseline`` keep
+  none. BF-1101 (#2200): that id is read as the session starts; if the registry gives the slot another non-empty id
+  as the session ends, no row is kept and one WARNING names the session (no id then: no row, nothing logged). The
+  row holds the session's id, the agent's
+  sovereign and slot ids, the start and end times, the test names, the probe count and how the session ended; no
+  probe text, reply or score.
+- AD-1374 S2b itself neither reads nor writes ``EpisodicMemory``. BF-1101 (#2200): the direct-message agentic loop
+  does not run for an intent marked ``_qualification_test`` (``CognitiveAgent._conversational_agentic_will_run``), so
+  ``turn_promotion`` does not promote a probe into a background task, whose episode it would store; the probe is
+  answered on the single-pass path.
 - AD-1374 S2b: ``CognitiveAgent._build_user_message`` submits for an agent, on the direct-message path and never for
   an intent marked ``_qualification_test``, one bid, ``harness_record``: a line about the newest UTC day of its kept
   sessions that sent it a probe (``render_session_trace``, read by ``qualification.session_trace_line``, the table's
@@ -231,19 +237,18 @@ def notice_state_for(tally: ProbeTally, *, session_active: bool, supplied: str =
     A test that sent no probe keeps a ``supplied`` ``given`` or ``partial``. The harness supplies a test's own value
     only for a test that declares ``notice_state_from_inputs`` (an aggregate of stored results, stamped by
     ``notice_state_of_inputs``): outside a session no probe is counted, so an empty tally does not show that a test
-    sent none.
+    sent none. A tally that counted a probe is classified whether or not the session is still active, so a probe
+    counted in an inherited session that ended during the run keeps its label (BF-1101, #2200).
     """
     if not tally.noticed and not tally.unnoticed and supplied in (NOTICE_GIVEN, NOTICE_PARTIAL):
         return supplied
-    if not session_active:
-        return NOTICE_NOT_RECORDED
     if tally.noticed and tally.unnoticed:
         return NOTICE_PARTIAL
     if tally.noticed:
         return NOTICE_GIVEN
     if tally.unnoticed:
         return NOTICE_ABSENT
-    return NOTICE_NO_PROBE
+    return NOTICE_NO_PROBE if session_active else NOTICE_NOT_RECORDED
 
 
 def notice_was_given(result: Any) -> bool:

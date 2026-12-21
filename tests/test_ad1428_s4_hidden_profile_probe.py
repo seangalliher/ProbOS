@@ -434,7 +434,12 @@ async def test_every_prompt_is_a_bounded_turn_the_agent_answers_inline() -> None
         )
         assert reply is None and asyncio.all_tasks() == before
         unbounded = {key: value for key, value in intent.params.items() if key != BOUNDED_TURN_PARAM}
-        assert CognitiveAgent._conversational_agentic_will_run(agent, {"intent": intent.intent, "params": unbounded})
+        unmarked = {key: value for key, value in intent.params.items() if key != "_qualification_test"}
+        neither = {key: value for key, value in unbounded.items() if key != "_qualification_test"}
+        # BF-1101 (#2200): the bound and the probe marker each keep the agentic loop off; with neither it runs
+        assert not CognitiveAgent._conversational_agentic_will_run(agent, {"intent": intent.intent, "params": unbounded})
+        assert not CognitiveAgent._conversational_agentic_will_run(agent, {"intent": intent.intent, "params": unmarked})
+        assert CognitiveAgent._conversational_agentic_will_run(agent, {"intent": intent.intent, "params": neither})
     plain = _officers()[0]
     await qt._probe_intent_result(plain, "part 1 of 3")
     assert BOUNDED_TURN_PARAM not in plain.intents[0].params
