@@ -24,6 +24,7 @@
 import type { AD791aChatThreadView } from '../../store/useStore';
 import { callLiveChannel } from '../../store/callLiveChannel';
 import { callLiveMark, fenceCallLive, recordCallLive } from '../../store/callLiveFence';
+import { jsonPost } from '../../utils/crewScopeFetch';
 import type {
   CrewSessionDetailProjection,
   CrewSessionState,
@@ -755,11 +756,7 @@ export async function appendMessage(
   body: AppendMessageBody,
 ): Promise<Record<string, unknown> | null> {
   try {
-    const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    const res = await jsonPost(`/api/threads/${encodeURIComponent(threadId)}/messages`, body); // BF-1108 (#2034 F266): the page's crew-scope token
     if (!res.ok) return null;
     return (await res.json()) as Record<string, unknown>;
   } catch {

@@ -9,6 +9,11 @@
  *     (``wakeWord.ts:_startContinuousRecognition``)
  *   - ConversationController (AD-747, consumer of this arbiter).
  *
+ * BF-1107 (#2034 F254): one holder builds no recognizer. A profile's
+ * press-to-talk on the local speech engine (``ProfileChatTab.tsx``
+ * ``startLocalCapture``) holds a lease at PRIORITY_LOCAL_PRESS_TO_TALK, so
+ * the holders that yield to a holder above the wake word see it.
+ *
  * VAD is NOT in the conflict surface — it opens its own
  * ``getUserMedia({audio:true})`` stream in ``voiceActivity.ts:213``
  * and is orthogonal to the SR singleton.
@@ -22,11 +27,18 @@
  *   - PRIORITY_PRESS_TO_TALK = 100 (explicit user intent — always wins)
  *   - PRIORITY_CONVERSATION  = 75  (AD-747 — DM-thread always-on mode)
  *   - PRIORITY_WAKE_WORD     = 50  (ambient listening — yields)
+ *   - PRIORITY_LOCAL_PRESS_TO_TALK = 90 (BF-1107: a profile's press-to-talk on
+ *     the local speech engine; between press-to-talk and conversation)
  *
  * Same-priority rule: the second request queues; no tie-break preemption.
  */
 
 export const PRIORITY_PRESS_TO_TALK = 100;
+/** BF-1107 (#2034 F254): a profile's press-to-talk on the local speech engine. It builds no browser recognizer: its
+ *  lease is how the holders below it see the capture (the main chat's hands-free capture and the wake-word loop yield
+ *  to a holder above PRIORITY_WAKE_WORD), and its grant preempts a conversation's lease. It is below
+ *  PRIORITY_PRESS_TO_TALK, so a browser press-to-talk preempts it rather than queueing behind it. */
+export const PRIORITY_LOCAL_PRESS_TO_TALK = 90;
 export const PRIORITY_CONVERSATION = 75;
 export const PRIORITY_WAKE_WORD = 50;
 
