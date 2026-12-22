@@ -51,6 +51,10 @@ WAIT_S = 30.0
 PREMISE_S = 10.0
 CLOCK_TOL_S = 0.1  # a timeout can only lengthen a call; a lower bound on it allows for the clock's tick, never for a delay
 THREAD_PREFIX = "probos-music"
+# BF-1106 (#2231): the base interpreter, so a test that runs on it does not depend on the launcher in front of it. On
+# Windows the python.exe of a venv made by ``python -m venv`` or ``uv sync`` is CPython's venv launcher, which holds its
+# own copy of the worker's output pipe until the worker's process ends. tests/test_ad1378_s1_listener.py names it the same way.
+DIRECT_PYTHON = getattr(sys, "_base_executable", sys.executable)
 
 
 def _load(name: str, path: Path) -> ModuleType:
@@ -967,9 +971,36 @@ async def test_hello_timeout_kills_the_worker_and_the_next_call_respawns(
 @pytest.mark.asyncio
 async def test_a_worker_that_closes_its_output_but_keeps_running_is_killed(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hc, "_REAP_S", 0.2)
-    refusal = await asyncio.wait_for(host.client(plan={"hello": "close_stdout"}).describe(), WAIT_S)
+    client = host.client(plan={"hello": "close_stdout"}, python_path=DIRECT_PYTHON)  # BF-1106: no launcher holds the pipe
+    refusal = await asyncio.wait_for(client.describe(), WAIT_S)
     assert isinstance(refusal, HostRefusal) and refusal.code == "host_unavailable"
     host.procs[0].wait(timeout=WAIT_S)
+
+
+@pytest.mark.process_timing(
+    reason="BF-1106 (#2231): a real worker must start and be stopped inside the 6 s hello deadline, and its process must end and the shutdown call return inside the test's 30 s waits"
+)
+@pytest.mark.asyncio
+async def test_a_worker_that_closes_its_output_is_stopped_by_the_hello_deadline_at_the_latest(
+    host: Host, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BF-1106 (#2231): the bound the client states for such a worker, on the interpreter the suite runs under.
+
+    Behind CPython's venv launcher the end of output does not come while the worker runs, and the hello deadline stops it;
+    on a direct interpreter, or behind uv's launcher, the end comes first and the reader stops it. Either way the call
+    answers ``host_unavailable``, the process the client started ends, and the client's shutdown call returns within the
+    test's wait, which it does only once nothing holds the worker's output pipe. Behind a launcher that process is the
+    launcher; whether the interpreter behind it ends too is the launcher's own affair (its job object), not shown here."""
+    monkeypatch.setattr(hc, "HELLO_TIMEOUT_S", 6.0)  # 10 times a 0.6 s launch, as in the hello-timeout test above
+    client = host.client(plan={"hello": "close_stdout"})  # sys.executable, whichever kind of interpreter it is
+    refusal = await asyncio.wait_for(client.describe(), WAIT_S)
+    assert isinstance(refusal, HostRefusal) and refusal.code == "host_unavailable"
+    host.procs[0].wait(timeout=WAIT_S)
+    # on this thread: a reader that never returns meets the per-test timeout, not the interpreter's exit
+    started = time.monotonic()
+    client.close()
+    took = time.monotonic() - started
+    assert took < WAIT_S, f"the shutdown call took {took:.1f} s: something held the worker's output pipe"
 
 
 @pytest.mark.asyncio
