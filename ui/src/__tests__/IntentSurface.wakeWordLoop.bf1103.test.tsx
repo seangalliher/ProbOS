@@ -107,7 +107,13 @@ describe('BF-1103 the main chat\'s wake-word loop and the store\'s agents Map', 
   });
 
   it('IS-K1: turning the toggle on starts the loop once and then hands it the agents\' wake phrases (#2034 F260)', async () => {
+    useStore.setState({ wakeWordEnabled: false });
     render(<IntentSurface />);
+    await act(async () => {});
+    // Premise: with the toggle off, the surface starts and stops nothing.
+    expect(count('start')).toBe(0);
+    expect(count('stop')).toBe(0);
+    act(() => { useStore.setState({ wakeWordEnabled: true }); });
     await act(async () => {});
     // On the base: the list rides on the start's options and the setter is never called.
     expect(loop.calls.slice(0, 2)).toEqual(['start', 'set']);
@@ -118,6 +124,9 @@ describe('BF-1103 the main chat\'s wake-word loop and the store\'s agents Map', 
   it('IS-K2: a changed wake phrase reaches the running loop without a restart (#2034 F260)', async () => {
     render(<IntentSurface />);
     await act(async () => {});
+    // Premise: the loop runs.
+    expect(count('start')).toBe(1);
+    const before = useStore.getState().agents;
     act(() => {
       useStore.setState((s) => {
         const agents = new Map(s.agents);
@@ -125,6 +134,9 @@ describe('BF-1103 the main chat\'s wake-word loop and the store\'s agents Map', 
         return { agents };
       });
     });
+    // Premise: the store replaced its agents Map, and the new Map carries the new phrase.
+    expect(useStore.getState().agents).not.toBe(before);
+    expect(useStore.getState().agents.get('e1')?.voice_profile?.wake_phrase).toBe('Ezri listen');
     // On the base: the loop restarts with the new options and no setter call is recorded.
     expect(loop.triggers[loop.triggers.length - 1]).toEqual([{ callsign: 'ezri', phrase: 'Ezri listen' }]);
     expect(count('start')).toBe(1);
@@ -134,10 +146,16 @@ describe('BF-1103 the main chat\'s wake-word loop and the store\'s agents Map', 
   it('IS-G1: turning the toggle off stops the loop once, and a later replacement of the Map hands it nothing', async () => {
     render(<IntentSurface />);
     await act(async () => {});
+    // Premise: the loop runs.
+    expect(count('start')).toBe(1);
+    const sets = count('set');
     act(() => { useStore.setState({ wakeWordEnabled: false }); });
     expect(count('stop')).toBe(1);
-    const sets = count('set');
+    expect(count('set')).toBe(sets); // turning the toggle off hands the loop nothing
+    const before = useStore.getState().agents;
     act(() => { useStore.getState().handleEvent(frame('trust_update', { agent_id: 'e1', new_score: 0.6, success: false })); });
+    // Premise: the frame replaced the agents Map (useStore.ts:3685).
+    expect(useStore.getState().agents).not.toBe(before);
     expect(count('set')).toBe(sets);
     expect(count('start')).toBe(1);
   });
