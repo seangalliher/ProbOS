@@ -3,7 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-22
 **Status:** ready to build after BF-1104's merge. The blocks are written against the blobs at HEAD `7be0dc35c3208571ee10a421224b5592505dc8e4` (BF-1104's candidate merged with `origin/main` `52a97a8fc`). None of the three production files is one BF-1104 changes; if a blob differs at the build base, re-anchor mechanically; ask the Architect if a design point moves.
 **Dependencies:** none beyond BF-1104's merge (the wake-word loop's park, BF-1099, and the main chat's yield, BF-1095, are on `main`).
-**Estimated tests:** §4 (9 new cases in 1 new file; no existing test file changes).
+**Estimated tests:** §4 (10 new cases in 1 new file; no existing test file changes).
 **Save as:** `prompts/bf-1107-profile-press-to-talk-takes-a-speech-arbiter-lease.md`
 
 ## 0. Scope
@@ -40,7 +40,7 @@ Files: `ui/src/audio/speechRecognitionArbiter.ts`, `ui/src/components/profile/Pr
 2. **A queued grant.** If a holder of equal or higher priority has the microphone, `acquire` queues the request and returns `null` (`speechRecognitionArbiter.ts:96-105`); the capture runs anyway, as today. When the grant arrives (`_promoteNext`, `:200-220`), it is kept if the capture is still running and released at once if it has ended.
 3. **Preemption.**
    - `PRIORITY_LOCAL_PRESS_TO_TALK` is 90: above `PRIORITY_CONVERSATION` (75), so the grant preempts a conversation's lease, as a browser press already does; below `PRIORITY_PRESS_TO_TALK` (100), so a browser press-to-talk preempts the local press instead of queueing behind it.
-   - On preemption the local capture is released. Its mic button returns to "Voice input" when the capture is still current, and one `console.info` line names the holder that took the microphone.
+   - On preemption the local capture is released. Its mic button returns to "Voice input" when the capture is still current, and one `console.info` line names the holder that took the microphone. The report is best effort: a console whose `info` throws does not stop the browser press-to-talk's grant.
    - A preempted conversation shows its existing cue (`ProfileChatTab.tsx:2535`, `:2746`, `:3051`).
 4. **What does not move.** With no other holder, the capture's arms, transcripts and sends are those of today. The holder name `press_to_talk` keeps the existing labels: "press-to-talk" (`WakeWordIndicator.tsx:44-46`).
 
@@ -48,6 +48,7 @@ Files: `ui/src/audio/speechRecognitionArbiter.ts`, `ui/src/components/profile/Pr
 - Priority 100 for the local press: a browser press-to-talk made while it holds would queue and show "listening" while no recognizer runs.
 - A priority below 75: a conversation's open mic and the press would both hear and send the same utterance.
 - Tie preemption in the arbiter: it breaks BF-318's same-priority rule (`:26`) for every holder.
+- Containing every holder's `onPreempted` inside the arbiter for the sake of this report: it changes the arbiter's rules for every holder (§8). The report this change adds is contained where it is made.
 - A second "busy" signal beside the arbiter for the main chat and the loop: two sources of microphone ownership.
 - Pausing the local capture on preemption and resuming it after: new state, and the Captain's newer press is the one he meant.
 
@@ -158,7 +159,9 @@ REPLACE:
                         onPreempted: (by) => {
                           release(); // BF-1107: the capture ends; a browser press-to-talk has the microphone
                           if (current()) { setListening(false); setProcessing(false); } // BF-1107: the mic button shows it ended
-                          console.info(`BF-1107: profile press-to-talk for agent ${agentId} ended: ${by} took the microphone`);
+                          try { // BF-1107: best effort; a throwing console must not stop the browser press-to-talk's grant
+                            console.info(`BF-1107: profile press-to-talk for agent ${agentId} ended: ${by} took the microphone`);
+                          } catch { /* BF-1107: the capture has ended and the button is reset; only the report is lost */ }
                         },
                       });
                       retain(() => { if (lease !== null) releaseMicLease(lease); });
@@ -170,6 +173,7 @@ REPLACE:
 Notes for the reviewer:
 - `retain` runs the cleanup at once when the capture was released or stopped being current while `acquire` ran (`:3432-3435`).
 - On preemption, `release()` runs that cleanup with the invalidated lease. `release` of a stale lease returns at once (`speechRecognitionArbiter.ts:111-112`): `_preemptActive` cleared the active lease before it called `onPreempted` (`:191-196`).
+- The preemption report is best effort, as BF-1095's report of a failing holder observer is (`_reportHolderListenerFailure`). `acquire` calls `_preemptActive` before `_grantSync` (`speechRecognitionArbiter.ts:86-106`), so without the `try` a console whose `info` throws would make `acquire` exit before the browser press-to-talk is granted and its recognizer starts. The cleanup and the visual reset run before the report (L8).
 
 ### 3.3 `ui/src/audio/conversationController.ts` (comments only)
 
@@ -216,7 +220,7 @@ REPLACE:
   - Real ProfileChatTab, conversation controller, arbiter, `speechInput` and wake-word loop, and IntentSurface in L1.
   - Doubles: the network, a fake recognizer class, the speech-to-text hub of `ProfileChatTab.pressStop.bf1025s2a.test.tsx` (without worker states, with a switch that makes a scoped arm throw), the voice-activity tap, the meeting view and the workspace rail.
   - L1 replaces the loop's start and stop and the intent sound with no-ops, as `IntentSurface.audioRender.test.tsx:77-79` does.
-- **Releasing state after a failed assertion:** L3 disposes its arm in a `finally`; L4 and L7 cancel their browser press-to-talk in a `finally`. `afterEach` resets the loop, the live recognition, the controller, the leases, the spies, the stubs and the stores.
+- **Releasing state after a failed assertion:** L3 disposes its arm in a `finally`; L4 and L7 cancel their browser press-to-talk in a `finally`, and L8 stops its own in one. `afterEach` resets the loop, the live recognition, the controller, the leases, the spies, the stubs and the stores, and restores or removes the `scrollIntoView` property that `beforeEach` defines.
 
 | Case | Base | The first assertion that fails on the base (after the case's premise) |
 |---|---|---|
@@ -229,8 +233,11 @@ REPLACE:
 | L6 | green | (guard: a failed start holds no lease and warns as today) |
 | L7 [still capturing] | red | `currentHolder()` is `null` after the browser press-to-talk ends, expected the local lease |
 | L7 [ended first] | green | (guard: a grant after the capture ended is released) |
+| L8 | red | `reported` is 0, expected 1; `thrown` is `null`, the holder is `BROWSER_PRESS` and `started` is 1, as expected. With no lease, nothing is preempted and no report runs (premise: the profile's scope armed, its button "Stop listening") |
 
-Totals: 9 new cases (5 red, 4 green). On the base `PRIORITY_LOCAL_PRESS_TO_TALK` is not exported, so the import reads `undefined` at run time. The expected objects of the red cases show `priority: undefined` there, and each still fails at the row's assertion, because the received value is `null` or the other value named.
+Totals: 10 new cases (6 red, 4 green). On the base `PRIORITY_LOCAL_PRESS_TO_TALK` is not exported, so the import reads `undefined` at run time. Where a red case's expected value holds `LOCAL_PRESS` (L1, L3, L7 [still capturing]), it shows `priority: undefined` there. Each red case still fails at the row's assertion, because the received value is `null` or the other value named.
+
+**L8 guards round 1's R1 repair.** On c2's production files (`a3cb2a24d`) it is red with `{ thrown: Error('console refused'), holder: null, started: 0, reported: 1 }`: the report's throw makes `acquire` exit before the browser press-to-talk is granted. The other nine cases are green there.
 
 **TP (new file `ui/src/components/profile/__tests__/ProfileChatTab.pressLease.bf1107.test.tsx`):**
 ```tsx
@@ -365,27 +372,8 @@ interface FakeRecognizer {
 
 const recognizers: FakeRecognizer[] = [];
 
-function fakeRecognizerClass() {
-  // A regular function, so `new` works (wakeWord.park.bf1099.test.ts:45-63).
-  return vi.fn(function () {
-    const recognizer: FakeRecognizer = {
-      continuous: false,
-      interimResults: false,
-      lang: '',
-      onresult: null,
-      onerror: null,
-      onend: null,
-      onspeechend: null,
-      start: vi.fn(),
-      abort: vi.fn(),
-      stop: vi.fn(),
-    };
-    recognizers.push(recognizer);
-    return recognizer;
-  });
-}
-
 let snapshotBefore: ConfigSnapshot | null;
+let scrollIntoViewBefore: PropertyDescriptor | undefined;
 
 function response(body: Record<string, unknown>): Response {
   return { ok: true, status: 200, json: () => Promise.resolve(body) } as Response;
@@ -406,38 +394,6 @@ function mkAgent(id: string, callsign: string): Agent {
     position: [0, 0, 0],
     department: 'science',
   } as Agent;
-}
-
-function mkThread(id: string, participants: string[]): AD791aChatThreadView {
-  return {
-    id,
-    title: id,
-    participants,
-    created_at: 1,
-    last_active_at: 1,
-    metadata: participants.length === 2 ? { is_default: true } : {},
-  };
-}
-
-/** Every POST is answered at once. The voice health answer makes the profile's press capture a local one. */
-function installNetwork(): void {
-  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const method = init?.method ?? 'GET';
-    if (url === '/api/voice/health') {
-      return Promise.resolve(response({
-        primary_stt: 'transformers', engine: 'transformers', backend_available: true, healthy: true,
-      }));
-    }
-    if (url.endsWith('/chat/history')) return Promise.resolve(response({ memories: [] }));
-    if (/\/api\/threads\/[^/?]+\/messages\?limit=200$/.test(url) && method === 'GET') {
-      const threadId = decodeURIComponent(url.match(/\/api\/threads\/([^/?]+)/)?.[1] ?? '');
-      return Promise.resolve(response({ thread_id: threadId, messages: [] }));
-    }
-    if (url === `/api/agent/${AGENT_ID}/chat` && method === 'POST') return Promise.resolve(response({ response: 'Answer.' }));
-    if (url === '/api/chat' && method === 'POST') return Promise.resolve(response({ response: 'Acknowledged.' }));
-    return Promise.resolve(response({}));
-  }));
 }
 
 function resetStore(): void {
@@ -473,7 +429,9 @@ function seed(opts: { wakeWord?: boolean } = {}): void {
     ]),
     agentConversations: new Map(),
     threadIdByAgent: new Map([[AGENT_ID, DM]]),
-    chatThreads: new Map([[DM, mkThread(DM, ['captain', AGENT_ID])]]),
+    chatThreads: new Map<string, AD791aChatThreadView>([[DM, {
+      id: DM, title: DM, participants: ['captain', AGENT_ID], created_at: 1, last_active_at: 1, metadata: { is_default: true },
+    }]]),
     threadMessages: new Map([[DM, []]]),
     callAudioEnabled: true,
     meetingChatVisible: true,
@@ -516,18 +474,12 @@ async function transcribe(): Promise<void> {
   await act(async () => { stt.transcribe(); await flush(); });
 }
 
-async function advance(ms: number): Promise<void> {
-  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-}
-
 function postsTo(url: string): Array<Record<string, unknown>> {
   return vi.mocked(global.fetch).mock.calls
     .filter(([input, init]) => String(input) === url && init?.method === 'POST')
     .map(([, init]) => JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
 }
 
-const chatPosts = (): Array<Record<string, unknown>> =>
-  postsTo(`/api/agent/${AGENT_ID}/chat`).filter((body) => body.system_trigger !== true);
 const profileArmed = (): boolean =>
   [...stt.captures.keys()].some((scope) => typeof scope === 'symbol' && scope.description === undefined);
 const mainArmed = (): boolean =>
@@ -546,17 +498,51 @@ beforeEach(() => {
   localStorage.clear();
   resetStore();
   snapshotBefore = useSettingsStore.getState().snapshot;
-  installNetwork();
-  vi.stubGlobal('SpeechRecognition', fakeRecognizerClass());
-  if (!(Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView) {
-    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
-  }
+  // Every POST is answered at once. The voice health answer makes the profile's press capture a local one.
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (url === '/api/voice/health') {
+      return Promise.resolve(response({
+        primary_stt: 'transformers', engine: 'transformers', backend_available: true, healthy: true,
+      }));
+    }
+    if (url.endsWith('/chat/history')) return Promise.resolve(response({ memories: [] }));
+    if (/\/api\/threads\/[^/?]+\/messages\?limit=200$/.test(url) && method === 'GET') {
+      const threadId = decodeURIComponent(url.match(/\/api\/threads\/([^/?]+)/)?.[1] ?? '');
+      return Promise.resolve(response({ thread_id: threadId, messages: [] }));
+    }
+    if (url === `/api/agent/${AGENT_ID}/chat` && method === 'POST') return Promise.resolve(response({ response: 'Answer.' }));
+    if (url === '/api/chat' && method === 'POST') return Promise.resolve(response({ response: 'Acknowledged.' }));
+    return Promise.resolve(response({}));
+  }));
+  // A regular function, so `new` works (wakeWord.park.bf1099.test.ts:45-63).
+  vi.stubGlobal('SpeechRecognition', vi.fn(function () {
+    const recognizer: FakeRecognizer = {
+      continuous: false,
+      interimResults: false,
+      lang: '',
+      onresult: null,
+      onerror: null,
+      onend: null,
+      onspeechend: null,
+      start: vi.fn(),
+      abort: vi.fn(),
+      stop: vi.fn(),
+    };
+    recognizers.push(recognizer);
+    return recognizer;
+  }));
+  scrollIntoViewBefore = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   vi.useFakeTimers();
 });
 
 afterEach(() => {
   // Runs after a failed assertion too: the views, the loop, the live recognition, the arm and every lease go here.
   cleanup();
+  if (scrollIntoViewBefore) Object.defineProperty(Element.prototype, 'scrollIntoView', scrollIntoViewBefore);
+  else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   wakeWord._resetForTests();
   stopListening();
   _resetConversationControllerForTests();
@@ -591,8 +577,10 @@ describe('BF-1107 a profile press-to-talk on the local engine holds a speech-arb
 
     stt.heard('Status report.');
     await transcribe();
-    await advance(1000);
-    expect(chatPosts().map((body) => body.message)).toEqual(['Status report.']);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(postsTo(`/api/agent/${AGENT_ID}/chat`)
+      .filter((body) => body.system_trigger !== true)
+      .map((body) => body.message)).toEqual(['Status report.']);
     expect(postsTo('/api/chat')).toEqual([]);
     // The capture ended: no holder, the main chat listens again, the line is gone.
     expect({ main: mainArmed(), holder: currentHolder(), paused: pausedLine() })
@@ -733,6 +721,35 @@ describe('BF-1107 a profile press-to-talk on the local engine holds a speech-arb
       }
     },
   );
+
+  it('L8 a console whose info throws during the preemption report does not stop the browser press-to-talk', async () => {
+    seed();
+    await renderView(false);
+    pressMic();
+    await settle();
+    // Premise: the local capture is armed and its button shows it.
+    expect({ profile: profileArmed(), label: micLabel() }).toEqual({ profile: true, label: 'Stop listening' });
+    // Only the preemption report throws, so no other line this case reaches can fail because of it.
+    const info = vi.spyOn(console, 'info').mockImplementation((...args: unknown[]) => {
+      if (String(args[0]).startsWith('BF-1107: ')) throw new Error('console refused');
+    });
+    let thrown: unknown = null;
+    try {
+      // The main chat's microphone button (IntentSurface.tsx) calls this with press-to-talk priority.
+      act(() => {
+        try { startListening(() => undefined); } catch (err) { thrown = err; }
+      });
+      // On the base: no lease, so nothing is preempted and no report runs (reported 0).
+      expect({
+        thrown,
+        holder: currentHolder(),
+        started: recognizers[0]?.start.mock.calls.length ?? 0,
+        reported: info.mock.calls.filter((args) => String(args[0]).startsWith('BF-1107: ')).length,
+      }).toEqual({ thrown: null, holder: BROWSER_PRESS, started: 1, reported: 1 });
+    } finally {
+      stopListening();
+    }
+  });
 });
 ```
 
@@ -754,8 +771,8 @@ describe('BF-1107 a profile press-to-talk on the local engine holds a speech-arb
   - holder-name labels at `WakeWordIndicator.tsx:44-46` and `:102`.
 - **Readers as text:**
   - `ProfileChatTab.tsx?raw` is read at `voice.balancedEnd.test.tsx:20`, `ProfileChatTab.a2ui:26`, `.ad1062:10`, `.ad1075:6`, `.audioControl:82`, `.threadTranscript:28` and `.voicewave:12`. Their patterns are quoted in §15; none matches a changed line. The two no-emoji guards, `threadTranscript:541` and `voicewave:81`, apply, and §3's text is ASCII.
-  - `singleEntry.guard.ad1308.test.ts:9-11` globs the production files and matches only the `open*` initializer names.
-  - Neither `speechRecognitionArbiter.ts` nor `conversationController.ts` has a `?raw` reader. Neither `scripts/` nor `tests/` names them (Absence 7).
+  - `singleEntry.guard.ad1308.test.ts:9-11` globs every production `.ts` and `.tsx` file under `ui/src` with `?raw`, the three changed files included. It flags only the `open*` initializer names (`:17-18`), and no changed line names one.
+  - No file under `ui` imports `speechRecognitionArbiter.ts` or `conversationController.ts` directly with `?raw` (Absence 11). No script names any of the three. In `tests/`, `test_ad747_conversation_config.py:67`, `:70` name the controller in a scan of the backend's Python files, and `test_ad811c_group_a2ui.py:14` names ProfileChatTab in a docstring. Neither reads or imports a changed file (Absence 7).
 - **Export names:** `speechRecognitionArbiter.ts` gains `PRIORITY_LOCAL_PRESS_TO_TALK`. `ProfileChatTab.tsx` and `conversationController.ts` keep theirs.
 
 ## 6. Mutation table (orchestrator campaign, guarded runner, one worker)
@@ -778,13 +795,15 @@ describe('BF-1107 a profile press-to-talk on the local engine holds a speech-arb
 | P4 | pct | `                          else lease = granted;` | `                          else lease = null;` | L5 [second press] |
 | P5 | pct | `                          release(); // BF-1107: the capture ends; a browser press-to-talk has the microphone` | (empty) | L4 |
 | P6 | pct | `                          if (current()) { setListening(false); setProcessing(false); } // BF-1107: the mic button shows it ended` | (empty) | L4 |
-| P7 | pct | ``                          console.info(`BF-1107: profile press-to-talk for agent ${agentId} ended: ${by} took the microphone`);`` | (empty) | L4 |
+| P7 | pct | ``                            console.info(`BF-1107: profile press-to-talk for agent ${agentId} ended: ${by} took the microphone`);`` | (empty) | L4 |
 | P8 | pct | `                      retain(() => { if (lease !== null) releaseMicLease(lease); });` | (empty) | L5 [second press], L1 |
+| P9 | pct | `                          } catch { /* BF-1107: the capture has ended and the button is reset; only the report is lost */ }` | `                          } catch (err) { throw err; }` | L8 |
 
-- Totals: 10 rows (2 arb, 8 pct). A1 and A2 each mutate the same line from stage `final`, so they do not interact.
+- Totals: 11 rows (2 arb, 9 pct). A1 and A2 each mutate the same line from stage `final`, so they do not interact.
 - **No row holds `setProcessing(false)` apart from `setListening(false)`.** P6 removes both, and no case holds a processing visual at the moment of the preemption: the hub's transcribing subscription is a no-op. The processing half is held by reading only.
-- **No row for `if (current())` alone.** When `onPreempted` runs, the lease is active, so the capture's cleanup has not run and `released` is false. `current()` is false then only between a render that changes the transcript owner and the effect cleanup that cancels the capture (`:617-621`); no case reaches that window.
+- **No row for `if (current())` alone.** When `onPreempted` runs, the arbiter has already invalidated the lease (`_preemptActive` clears it first), but the capture's cleanup has not run and `released` is false. `current()` is false then only between a render that changes the transcript owner and the effect cleanup that cancels the capture (`:617-621`); no case reaches that window.
 - **No row for CC-E1 and CC-E2:** comments.
+- **P7 and P9 (round 1, R1).** P7's line sits inside the report's `try`, and deleting it leaves an empty `try` (L4: no report). P9 makes the report's `catch` rethrow (L8: the throw makes `acquire` exit before the grant).
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB; never `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.tsx`)
 
@@ -849,7 +868,7 @@ No `tsc` while a gate runs.
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
 | Oracle | orchestrator, before M1 | §4's, then §3's | From the saved prompt, on the base: write TP (the new file; its id begins with the key TP of §4's table), then AR-E1 to AR-E3, PC-E1, PC-E2, CC-E1, CC-E2 (stage `final`). Each SEARCH must match once on the working-tree (CRLF) form; check each §6 `old` once in stage `final`. | the base tree; the sha256 of the three edited files at `base` and at stage `final`, and of TP |
-| M1 | Builder | TP | Write it on the base; run Run M1. §4's table must hold (5 red at the named assertions, 4 green; pressStop all green); a departure is a hard stop. | each case's result and its first failing assertion; TP's sha256 against the oracle |
+| M1 | Builder | TP | Write it on the base; run Run M1. §4's table must hold (6 red at the named assertions, 4 green; pressStop all green); a departure is a hard stop. | each case's result and its first failing assertion; TP's sha256 against the oracle |
 | M2 | Builder | AR-E1 to AR-E3, PC-E1, PC-E2, CC-E1, CC-E2 | Runs A, B, C, D: all green | each run's counts and warning lines; the three production files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
@@ -860,6 +879,11 @@ No `tsc` while a gate runs.
 - **Re-runs:**
   - If a mutated file's sha256 changes after the campaign, rerun that file's rows; if a named killer's case changes, rerun the rows it kills.
   - If a review round changes a block, emit the oracle again before the Builder applies it.
+
+**Review round 1 repair (R1 to R11; the orchestrator emits the oracle again from this contract first).**
+- **M1r (Builder):** TP as §4 now writes it, run as Run M1 on c2's production files (`a3cb2a24d`): L8 is red with `{ thrown: Error('console refused'), holder: null, started: 0, reported: 1 }`, and the other nine TP cases and pressStop are green. **The orchestrator** runs Run M1 on the base's production files in a scratch work tree, because the Builder may not write git state: §4's table holds (6 red at the named assertions, 4 green; pressStop all green). A departure is a hard stop.
+- **M2r (Builder):** PC-E2 as repaired; Runs A to D, all green. Run A holds one case more than at c2 (L8). Records as for M1 and M2.
+- **Campaign:** all 11 rows again. `ProfileChatTab.tsx`'s sha256 changed, and so did TP's shared `beforeEach` and `afterEach`.
 
 ## 8. What does not change
 
@@ -878,7 +902,7 @@ No `tsc` while a gate runs.
 - **On-device browser recognition** (`processLocally`): BF-1104 §9.
 
 **Stated limits (not deferred):**
-- A local press made while a browser press-to-talk holds the microphone queues its lease. Both listen until the browser press ends: the newer-press-wins rule for that order would need tie preemption, which §2 rejects.
+- A local press made while a browser press-to-talk holds the microphone queues its lease, and both listen until the browser press ends: priority 90 does not displace priority 100. Changing that order is outside this repair.
 - Two local presses in two profile rooms: the second queues its lease behind the first, and both capture, as today.
 - A preempted local capture drops what it heard but has not transcribed yet, as a stop press does (`:3345-3350`).
 
@@ -890,9 +914,9 @@ No `tsc` while a gate runs.
 > 1. The lease is taken before `armWhisperStt(scope)` and its release is registered through `retain`, so each way the capture ends releases it: the transcript, a second press, `cancelCapture` (thread, agent, unmount), a worker error and the `catch` (L1, L2, L5, L6).
 > 2. A queued grant is kept while the capture runs and released at once after it ended (L7).
 > 3. 90 lies strictly between `PRIORITY_CONVERSATION` and `PRIORITY_PRESS_TO_TALK`: the local grant preempts a conversation's lease (L3), and a browser press-to-talk preempts the local lease instead of queueing (L4).
-> 4. On preemption the capture is released, the button reads "Voice input" when the capture is current, and one `console.info` line names the holder (L4). The stale lease's release is a no-op (`speechRecognitionArbiter.ts:111-112`, `:191-196`).
+> 4. On preemption the capture is released, the button reads "Voice input" when the capture is current, and one `console.info` line names the holder (L4). The stale lease's release is a no-op (`speechRecognitionArbiter.ts:111-112`, `:191-196`). The report is best effort: a console whose `info` throws stops neither the cleanup nor the browser press-to-talk's grant and recognizer (L8).
 > 5. With no other holder, the local capture's arms, transcripts and sends are unchanged; the census files of section 7 stay green.
-> 6. Each new case asserts its premise first and its title starts with its case id. Every browser press-to-talk and arm a case creates is released in a `finally` or by `afterEach`.
+> 6. Each new case asserts its premise first and its title starts with its case id. Every browser press-to-talk and arm a case creates is released in a `finally` or by `afterEach`, and `afterEach` restores or removes the `scrollIntoView` property that `beforeEach` defines.
 > 7. The two comments of `conversationController.ts` state only what the code does.
 >
 > **Consumers:** §5. **Live probes:** none.
@@ -1009,7 +1033,8 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
   - a queued grant after the capture ended (L7);
   - a call's open mic and the press both sending (L3, the priority);
   - a browser press that would queue behind a local one (L4, the priority);
-  - a failed start (L6).
+  - a failed start (L6);
+  - a console that throws while the preemption is reported, inside the browser press-to-talk's `acquire` (L8).
 
 ## 15. Verified Against Codebase (2026-12-22 at HEAD `7be0dc35c3208571ee10a421224b5592505dc8e4`)
 
@@ -1060,6 +1085,7 @@ Test precedents
   ProfileChatTabVoice.test.tsx :76-96 (/api/voice/health answers {}); :141-158 two views, browser path
   wakeWord.park.bf1099.test.ts :45-63 the fake recognizer; :92-118 startListening as the main chat's press
   IntentSurface.audioRender.test.tsx :77-79 the loop and sound spies; :88-93 the settings snapshot
+  ProfileChatTab.groupReplyIdentity.test.tsx :97-98, :154-157 the scrollIntoView descriptor saved, defined, then restored or removed
 ?raw patterns read (ProfileChatTab.tsx): voice.balancedEnd :396-409 (PTT_TTS_WATCHDOG_MS, ttsWatchdogRef);
   a2ui :77-251 (parse/A2UI strings); ad1062 :181-220 (greeting strings); ad1075 :10-40 (scroll and resize strings);
   audioControl :1067-1068 (not speechSynthesis.cancel|_activeAudio.pause|callMicEnabled; not toggleOutputAudio..stopSpeaking);
@@ -1076,7 +1102,8 @@ Test precedents
 | 4 | holder-name readers | Grep `press_to_talk\|holder ===\|\.holder\b` in `ui/src`, non-test | `speechInput.ts:74`, `:131`; arbiter `:34`, `:93`, `:101`, `:134`, `:161`, `:213`; `wakeWord.ts:423`; `IntentSurface.tsx:48`; `WakeWordIndicator.tsx:45`, `:46` | yes |
 | 5 | holder-state readers | Grep `currentHolder\|onHolderChange` in `ui/src`, non-test | arbiter `:132`, `:138`, `:142`, `:167`; `wakeWord.ts:28`, `:29`, `:227`, `:228`, `:366`, `:415`, `:435`; `IntentSurface.tsx:17`, `:18` | yes |
 | 6 | no test asserts the local press takes no lease | Grep `speechRecognitionArbiter` in `ui/src/components/profile/__tests__`; Grep `currentHolder` in `ProfileChatTabVoice.test.tsx` | profile tests: `bf1088:95`, `bf918:63`, `crewScope.f9:84` (reset only), `pressStop:250` (acquire and release at 100, P7, P13, P16); Voice: `:40`, `:138`, `:154`, `:157`, browser path | yes |
-| 7 | no script or Python test names the arbiter, ProfileChatTab or the controller | Grep `speechRecognitionArbiter\|ProfileChatTab\|conversationController` in `scripts`; Grep `speechRecognitionArbiter\|PRIORITY_PRESS_TO_TALK` in `tests` | no matches; no files | yes |
+| 7 | no script or Python test reads or imports the three changed files; three Python test lines name them | Grep `speechRecognitionArbiter\|ProfileChatTab\|conversationController` in `scripts` and in `tests`, at c2 `a3cb2a24d` (the same as `git grep -n -E 'speechRecognitionArbiter\|ProfileChatTab\|conversationController' a3cb2a24d -- scripts tests`) | `scripts`: no matches. `tests`: `test_ad747_conversation_config.py:67`, `:70` (the string `conversationController`, which `:69-76` forbids in `src/probos/**/*.py`, a scan of the backend), `test_ad811c_group_a2ui.py:14` (a docstring) | yes |
 | 8 | `mic-indicator` is rendered only by ProfileChatTab's MicIndicator | Grep `mic-indicator\|MicIndicator` in `ui/src/components`, non-test | `MicIndicator.tsx:16`, `:22`, `:24`, `:25`, `:47`, `:62`, `:75`, `:97`, `:115`; `ProfileChatTab.tsx:55`, `:476`, `:486`, `:772`, `:840`, `:2765`, `:3547`, `:3583` | yes |
 | 9 | the stubbed components have one importer | Grep imports of `MeetingView` and `WorkspaceFilesRail` in `ui/src`, non-test | `ProfileChatTab.tsx:81`, `:102` | yes |
 | 10 | TP's hub covers every production import of `transformersStt` | Grep importers of `transformersStt` in `ui/src`, non-test | `conversationController.ts:59` (arm, disarm, transcript), `transformersWorker.ts:31` (types only), `useMeetingMic.ts:21-23` (arm, disarm, transcript), `IntentSurface.tsx:15` (arm, transcript, transcribing), `ProfileChatTab.tsx:50` (arm, transcript, transcribing, progress) | yes |
+| 11 | no file under `ui` imports `speechRecognitionArbiter.ts` or `conversationController.ts` directly with `?raw`; one glob reads all three changed production files as text | at c2 `a3cb2a24d`: Grep `(speechRecognitionArbiter\|conversationController)(\.ts)?\?raw` in `ui`, excluding `node_modules`; Grep `import\.meta\.glob` in `ui`, excluding `node_modules` | no matches; `singleEntry.guard.ad1308.test.ts:9` (patterns `:10`: every `.ts` and `.tsx` under `ui/src` outside the test folders and test files; `query: '?raw'` `:11`), which flags only `.openAgentProfile`, `.openGroupChatThread`, `.openWardRoom` and their bare calls (`:17-18`) | yes |
