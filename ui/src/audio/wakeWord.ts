@@ -167,6 +167,14 @@ export function onWakeWordState(
   };
 }
 
+/** BF-1103 (#2034 F260): replace the per-agent wake triggers (AD-718c) the loop matches, without restarting its
+ *  recognition. A command captured after a static wake phrase is routed at its commit with the list current then. An
+ *  empty list leaves the static wake phrases only. `startWakeWordLoop` sets the list from its options, and the loop's
+ *  teardown clears it. */
+export function setWakeWordAgentTriggers(triggers: ReadonlyArray<AgentTrigger>): void {
+  _options = { ..._options, agentTriggers: triggers };
+}
+
 /** Start the wake-word loop. Idempotent: a second call while already running
  *  is a no-op (the caller should `stopWakeWordLoop()` first if it wants to
  *  re-bind options or callbacks). */
@@ -179,7 +187,10 @@ export async function startWakeWordLoop(
   }
   _onWake = onWake;
   _options = opts;
-  _abortController = new AbortController();
+  // BF-1103 (#2034 F260): this start's own controller. The teardown aborts it, so a start that resumes from an await
+  // after a teardown returns without arming.
+  const controller = new AbortController();
+  _abortController = controller;
   if (opts?.signal) {
     if (opts.signal.aborted) {
       _teardown();
@@ -229,6 +240,7 @@ export async function startWakeWordLoop(
     const mediaDevices = navigator.mediaDevices;
     if (mediaDevices && typeof mediaDevices.enumerateDevices === 'function') {
       const devices = await mediaDevices.enumerateDevices();
+      if (controller.signal.aborted) return; // BF-1103 (#2034 F260): a teardown ran during the device probe
       const hasAudioInput = devices.some((d) => d.kind === 'audioinput');
       if (!hasAudioInput) {
         _setMicPermission('unavailable');
@@ -252,6 +264,7 @@ export async function startWakeWordLoop(
     );
     onnxLoaded = false;
   }
+  if (controller.signal.aborted) return; // BF-1103 (#2034 F260): a teardown ran during the model probe
 
   if (onnxLoaded) {
     _setState('armed');

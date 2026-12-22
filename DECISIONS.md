@@ -17,6 +17,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *Rejected.* A ProbOS stub named `orjson`; `override-dependencies`; waiting for a chromadb release without orjson.
 - *Reversal.* Revert C1 and re-sync. Before 2027-05-31, move to a patched orjson or a chromadb without it (the follow-up issue).
 
+### BF-1103 -- the wake-word loop's lifecycle is the toggle; the agents' wake phrases are a value set on the running loop (`2026-12-21`, #2034 F260)
+- **The rule.** IntentSurface starts and stops the wake-word loop on wakeWordEnabled only. The agents' wake phrases reach the running loop through setWakeWordAgentTriggers, which replaces the trigger list and touches neither the recognition nor the state. A start that a teardown overtook during its device or model probe returns without arming.
+- **Why.** #2034 F260: the loop restarted on every replacement of the store's agents map, which dropped a command being captured and probed the model again; a stop during a start's probes left a recognition open with nothing to deliver to.
+- **Not covered.** The fallback label (F261) and a recognition that fails to start (F262), the next wave; the per-agent wake phrases never reaching the store (W5).
+- **Rejected.** A serialized trigger key from a store selector; reading the list at start only; useEffectEvent; restarting on a change of content; a generation counter.
+
+### #2029 S5 -- BF-1037: mammoth 1.12.3 in ui/, a manifest-and-lock slice (2026-12-21, #2029)
+
+- *Scope.* Five lines of `ui/package.json` and `ui/package-lock.json`, mammoth only. The Architect's ruling (#2029 comment 7936000786) took Dependabot pull request #2222's change; the slice takes that commit's mammoth lines and leaves out the dompurify 3.5.0 -> 3.5.1 move the same commit makes.
+- *Why not the whole bot commit.* Its message and the ruling name only mammoth; no advisory affects dompurify 3.5.0 or 3.5.1; the open dompurify alerts, 456 and 522, are on monaco-editor's nested copy, which S3's recorded wait covers; `ui/package.json` pins dompurify exactly on purpose; and the registry's latest is 3.5.2. A dompurify bump is its own decision.
+- *Version.* The patched release, 1.12.3, not the latest (1.13.1): nothing in the alert requires more. The manifest keeps the caret range it had.
+- *Compatibility.* The one caller passes no options and reads `value`. 1.12.1 to 1.12.3 are patch releases: a Windows output-directory fix (the command line only), numbering levels that refer to themselves, prototype pollution when reading styles, the tokenizer's backtracking and complex field separators without a start. The conversion of a document with such numbering or such fields can therefore differ from 1.12.0's; the viewer's call and the module's exports do not (the package's `index.js` and `index.d.ts` are identical in both versions). The browser build the viewer imports is covered by the probe and by the built chunk.
+- *Reversal.* Revert the lock commit; nothing else depends on it.
+
 ### BF-1102 -- the HXI's direct-message posts send the page's crew-scope token, and a crew-scope refusal is shown (2026-12-21, #2034 F9)
 - **The rule.** Every UI post to `POST /api/agent/{agent_id}/chat` goes through `jsonPost` (crewScopeFetch), so it carries `Authorization: Bearer <t>` when the page address has `?token=<t>` and no Authorization header otherwise. A refusal by `require_crew_scope` (401 `missing_or_malformed_authorization` or `invalid_token`, 403 `crew_scope_token_unavailable`), matched on status and code together, is shown in the Captain's words: a strip above the composer in the chat and for the open-mic voice turn (component state, so it shows with or without an active thread), the Ward Room's refusal strip. A refused call greeting stays quiet.
 - **Why.** #2034 F9 (moved from #2200): the route labels a message "captain" for any caller that reaches it; the UI must send the token before the main lane gates the route, or the HXI's own DMs fail, silently or as a false "(no response)".
