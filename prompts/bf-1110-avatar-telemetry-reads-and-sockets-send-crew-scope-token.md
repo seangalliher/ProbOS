@@ -33,7 +33,7 @@ Files:
    - `verify_ws_token` (`auth.py:88-110`) runs before `accept()` (`agents.py:2107-2108` before `:2128`; `:2363-2364` before `:2379`). Without the token it closes, which refuses the handshake: HTTP 403 under the ASGI spec, seen by the page as `onerror` and `onclose`, never `onopen`.
 3. **What the Captain sees on a token install.**
    - The self-image tab falls back to its 2 s poll (`:192-201`). Each read is refused, and the amber line reads `telemetry error: Error: HTTP 401` (`:263-267`). The socket retries at most 10 times (`:202-216`).
-   - The fleet socket retries 3 times and stops (`useFleetAvatarTelemetry.ts:7`, `:72-73`). Nothing visible changes: its map, `useStore.ts:2022-2045`, has no production reader.
+   - The fleet socket retries 3 times and stops (`useFleetAvatarTelemetry.ts:7`, `:72-73`). Nothing visible changes: its map, `useStore.ts:2022-2045`, has no production reader outside its own updater, which reads the prior map to merge a frame (`:2030-2045`).
 4. **The rule already exists, but in only one place.** `buildEventWebSocketUrl` (`useWebSocket.ts:9-13`, AD-1133) adds `?token=`, URL-encoded, only when the page has a non-empty one, and only for `/ws/events`.
 
 ## 2. Solution (where another section restates a rule, this section governs)
@@ -49,9 +49,9 @@ Files:
 3. **The two reads go through `crewScopeFetch`.**
    - With `?token=t`: `Authorization: Bearer t`. Without it: no Authorization header.
    - `mode: 'same-origin'`, `redirect: 'error'` and `cache: 'no-store'` are added. Same-origin changes nothing for these relative URLs, and neither route redirects. `no-store` makes the polls skip the HTTP cache, and the browser may add `Pragma` and `Cache-Control: no-cache` request headers.
-   - The handling of answers is unchanged: a refused telemetry read shows `telemetry error: Error: HTTP <status>`, and a refused history read is swallowed (`:327-330`).
-4. **Without a page token,** every socket URL and both reads' URLs are byte-identical to today (A2, F2, A4, `useFleetAvatarTelemetry.test.ts:205-211`, `useWebSocket.test.ts:72`).
-5. **No new log line.** `SelfImageTab.tsx:206-208` logs fixed text; the fleet hook logs nothing. The token reaches no `console` line of the app.
+   - The handling of answers is unchanged: a refused telemetry read shows `telemetry error: Error: HTTP <status>`, a 503 from the history read hides its panel (`:314-317`), and any other refused history read is swallowed and changes no panel state (`:327-330`).
+4. **Without a non-empty page token,** every socket URL and both reads' URLs are byte-identical to today (A2, F2, A4, `useFleetAvatarTelemetry.test.ts:205-211`, `useWebSocket.test.ts:72`).
+5. **No new log line.** The one console call in the four files is `SelfImageTab.tsx:206-208`, with fixed text (§15 row 14); none passes a URL or the token. What the browser itself prints is §9's stated limit.
 6. **Visible text:** none added or changed.
 
 **Rejected:**
@@ -189,6 +189,8 @@ REPLACE:
 
 ### 3.4 `ui/src/avatars/useFleetAvatarTelemetry.ts`
 
+FT-E2's REPLACE also corrects the router-prefix citation of the comment it keeps, from `agents.py:30` to `agents.py:69` (`router = APIRouter(prefix="/api/agent", tags=["agents"])`). Its SEARCH quotes the base as it is.
+
 **FT-E1**
 SEARCH:
 ```ts
@@ -219,7 +221,7 @@ REPLACE:
 ```ts
 function deriveFleetUrl(): string {
   // AD-722b-4 (revised pass-2 2026-05-14): full path resolves under the
-  // ``agents`` router prefix ``/api/agent`` (src/probos/routers/agents.py:30).
+  // ``agents`` router prefix ``/api/agent`` (src/probos/routers/agents.py:69).
   // BF-1110 (#2034 F265): the page's crew-scope token, when there is one, rides as ``?token=``.
   return crewScopeSocketUrl("/api/agent/avatar-telemetry/stream");
 }
@@ -233,10 +235,10 @@ function deriveFleetUrl(): string {
 |---|
 | TA `ui/src/__tests__/avatarTelemetry.crewScope.f265.test.tsx` |
 
-- **TA** is new and written whole. It uses the real `SelfImageTab`, `useFleetAvatarTelemetry` and `crewScopeFetch`; `fetch` and the `WebSocket` constructor are the only doubles.
+- **TA** is new and written whole. It uses the real `SelfImageTab`, `useFleetAvatarTelemetry` and `crewScopeFetch`; `fetch` and `WebSocket` are the only replaced globals (the fleet cases' `onFrame` is a `vi.fn()`).
 - **State after a failed assertion:**
   - No case holds a deferred request: every fetch is answered at once.
-  - The `afterEach` runs `cleanup()` (unmounting closes each fake socket and clears the tab's timers), then `vi.unstubAllGlobals()`, then restores the page address to `/`. It also runs after a failure.
+  - The `afterEach` runs `cleanup()` (unmounting calls each fake socket's no-op `close()` and clears the tab's and the hook's timers), then `vi.unstubAllGlobals()`, then restores the page address to `/`. It also runs after a failure.
 - **The token.** The page carries `?token=tok%20f265%26x`, so `pageToken()` reads `tok f265&x`. The socket URL must carry it encoded again, which is what checks `encodeURIComponent`.
 
 | Case | Base | The first assertion that fails on the base (after the case's premise) |
@@ -255,7 +257,7 @@ Totals: 7 new cases (4 red, 3 green).
 ```tsx
 /** BF-1110 (#2034 F265): the avatar-telemetry reads carry the page's crew-scope token as a bearer, and the per-agent
  *  and fleet avatar-telemetry sockets carry it, URL-encoded, as `?token=`. Real SelfImageTab, useFleetAvatarTelemetry
- *  and crewScopeFetch; fetch and the WebSocket constructor are the only doubles. */
+ *  and crewScopeFetch; fetch and WebSocket are the only replaced globals. */
 import { cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -284,13 +286,11 @@ class FakeSocket {
   onmessage: ((event: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
   onclose: (() => void) | null = null;
-  closed = false;
   constructor(public readonly url: string) {
     FakeSocket.urls.push(url);
   }
-  close(): void {
-    this.closed = true;
-  }
+  /** The tab and the fleet hook call it when they unmount. */
+  close(): void {}
 }
 
 function answer(status: number, body: unknown): Response {
@@ -310,7 +310,7 @@ function authorizationOf(call: Call): string | null {
   return new Headers(call.init?.headers).get('authorization');
 }
 
-/** The tab with no WebSocket constructor: it falls back to its telemetry read at once (`SelfImageTab.tsx:218-221`). */
+/** The tab with no WebSocket constructor: it falls back to its telemetry read at once (`SelfImageTab.tsx:219-222`). */
 function renderPolling(): void {
   vi.stubGlobal('WebSocket', undefined);
   render(<SelfImageTab agentId={AGENT} isActive={true} />);
@@ -412,16 +412,16 @@ describe('BF-1110 the avatar-telemetry reads carry the page token as a bearer', 
 ## 5. Enumeration (for the reviewer)
 
 - **UI paths to the four routes** (Absence 1): `SelfImageTab.tsx:100` (read), `:137-139` (per-agent socket), `:312` (history read), `useFleetAvatarTelemetry.ts:101-106` (fleet socket). No UI caller of `/avatar-telemetry/history` (Absence 2).
-- **Consumers** (Absence 3): `<SelfImageTab` at `AgentProfilePanel.tsx:891` only. The fleet hook at `CognitiveCanvas.tsx:89` and `MeetingView.tsx:306`. The store map those frames fill has no production reader (Absence 4).
+- **Consumers** (Absence 3): `<SelfImageTab` at `AgentProfilePanel.tsx:891` only. The fleet hook at `CognitiveCanvas.tsx:89` and `MeetingView.tsx:306`. The store map those frames fill has no production reader outside its own updater (Absence 4).
 - **Socket constructors** (Absence 5): `useFleetAvatarTelemetry.ts:42`, `SelfImageTab.tsx:139`, `useWebSocket.ts:29`. Server checks: `api.py:421`, `agents.py:2107`, `:2363`.
 - **`pageToken` callers** (Absence 6): `crewScopeFetch.ts:13`; `crewScopeFetch.test.ts:34`, `:66`. `useConsultedTrace.ts:78` is a separate local function.
 - **Tests that read these URLs or inits** (Absence 7):
   - `useFleetAvatarTelemetry.test.ts:205-211` (the derived URL without a token; stays green);
   - `useWebSocket.test.ts:64-73` (exact; stays green);
-  - `SelfImageTab.test.tsx:67-68`, `:84-85` and `SelfImageTab.diffFrame.test.tsx:65` read only fetch's first argument. No test asserts the per-agent socket URL.
-- **Mocks** (Absence 8): `SelfImageTab` is mocked in 15 test files and the fleet hook in 5. `useWebSocket` is mocked whole in 9; none of those 9 calls `buildEventWebSocketUrl`. `crewScopeFetch` is never mocked.
-- **Readers as text** (Absence 9): no `?raw` import or `readFileSync` of the four production files. `singleEntry.guard.ad1308.test.ts:9-11` globs every production file for `open*` names (`:17-18`), which §3 does not write. Outside `ui/src`, `tests/test_ad1378_s2_routes.py:418`, `:427`, `:1705` name `crewScopeFetch` in docstrings only, and `ui/e2e/ad1308s3e-closing.spec.ts:237` names `useWebSocket.ts` in a comment.
-- **E2E** (Absence 10): `_helpers.ts:310`, `conversation-viewport.spec.ts:309` and `meeting-avatars.spec.ts:24` match the fleet socket by `pathname`, so a query does not change them.
+  - `SelfImageTab.test.tsx:67-68`, `:84-85` and `SelfImageTab.diffFrame.test.tsx:65` read only fetch's first argument. No test at the base names the per-agent socket path, and the two real-tab fakes that store a socket's `url` (`SelfImageTab.test.tsx:20`, `SelfImageTab.diffFrame.test.tsx:21`) never read it back (Absence 7).
+- **Mocks** (Absence 8): `SelfImageTab` is replaced whole (`() => null`) in 15 test files: 3 in `ui/src/__tests__/`, 9 in `ui/src/components/profile/__tests__/`, 3 in `ui/src/navigation/__tests__/`. The fleet hook is mocked in 5: the four `MeetingView*` files replace it, and `CognitiveCanvas.fleetHook.test.tsx:7-13` wraps the real hook (Run A). `useWebSocket` is replaced whole (`{ useWebSocket: () => {} }`) in 9; `buildEventWebSocketUrl` is called only by `useWebSocket.ts` and `useWebSocket.test.ts`. `crewScopeFetch` is never mocked.
+- **Readers as text** (Absence 9): no per-file `?raw` import or `readFileSync` of the four production files. One glob reads every production file as text, the four included: `singleEntry.guard.ad1308.test.ts:9-12` (`import.meta.glob(..., { query: '?raw', eager: true })`). Its predicates (`:17-18`) match a member read or a bare call of `openAgentProfile`, `openGroupChatThread` or `openWardRoom`, and nothing §3 adds matches them (Run B). Outside `ui/src`, `tests/test_ad1378_s2_routes.py:418` and `:427` name `crewScopeFetch.ts` in docstrings and `:1705` names `crewScopeFetch` in an inline comment, and `ui/e2e/ad1308s3e-closing.spec.ts:237` names `useWebSocket.ts` in a comment; none of those lines reads a file.
+- **E2E** (Absence 10): three predicates name the fleet socket path. `_helpers.ts:309-311` counts a socket as expected-denied only when it has the page's origin, no query (`!url.search`) and the path `/api/agent/avatar-telemetry/stream`; every other socket it denies goes to `deniedSockets`. `conversation-viewport.spec.ts:307-310` requires every denied socket to have the page's origin and that path, and does not read the query. `meeting-avatars.spec.ts:24` compares the path only. Their premise: these specs open the page without `?token=`, so the fleet URL has no query, as before. Opened with a token, the fleet URL would carry `?token=` and `_helpers.ts:309` would put it in `deniedSockets`; no spec does that today. The one spec that opens the page with `?token=` is `consulted-evidence.spec.ts:643`: its socket route (`:198-204`) closes every socket other than `/ws/events`, by path, and records it in `blocked`, which no assertion reads. The other socket routes match `/.*/`, `'**/*'` (`ad1192-owned-steps.spec.ts:59`) or `'**/ws/events*'`.
 
 ## 6. Mutation table (orchestrator campaign, guarded runner, one worker)
 
@@ -448,7 +448,7 @@ describe('BF-1110 the avatar-telemetry reads carry the page token as a bearer', 
 - Totals: 9 rows (4 `csf`, 1 `uws`, 3 `sit`, 1 `uft`).
 - R2 and R3 mutate the same line from stage `final`, so they do not interact.
 - The R7 `old` does not occur inside the R8 line: after `avatar-telemetry` the R8 line has `/`, not a backtick.
-- **No row for these lines:** the imports, because a missing import fails every case of its file at load. R6 and R9 leave an import unused, which vitest does not type-check.
+- **No row for the imports.** Import wiring is checked by `tsc` (the oracle's `tsc_oracle.ps1`, then M3's `npx tsc -b`), so this table leaves it out. An omitted named import does not fail its file at load: the name is looked up only when the code that uses it runs, so the cases need not fail. R6 and R9 leave an import unused, which vitest does not type-check.
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB; never `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.tsx`)
 
@@ -466,7 +466,7 @@ describe('BF-1110 the avatar-telemetry reads carry the page token as a bearer', 
 
 **Run B (1 file):** `src/navigation/__tests__/singleEntry.guard.ad1308.test.ts`.
 
-The `MeetingView*` tests and the 15 files that mock `SelfImageTab` replace the changed module, so the change cannot reach them; they run in M3's whole suite. No `tsc` while a gate runs.
+The four `MeetingView*` tests replace the fleet hook, and the 15 files that mock `SelfImageTab` replace the tab (§15 row 8), so neither changed call site runs in them. A file among them that loads `crewScopeFetch.ts` or `useWebSocket.ts` through another import gets their existing exports unchanged (`crewScopeFetch.test.ts`, `useWebSocket.test.ts`, Run A). They run in M3's whole suite. No `tsc` while a gate runs.
 
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
@@ -491,7 +491,7 @@ The `MeetingView*` tests and the 15 files that mock `SelfImageTab` replace the c
   - the poll fallback and the 10-attempt reconnect (`:192-216`);
   - the fleet hook's 3 retries (`useFleetAvatarTelemetry.ts:7`, `:66-79`);
   - an explicit `url` option of the fleet hook, used as given.
-- **The event socket's URL**, for every page address (`useWebSocket.test.ts:64-73`).
+- **The event socket's URL**, for every page address: the old and new bodies compute the same string (§3.2 WS-E2), pinned by `useWebSocket.test.ts:64-73`.
 - **`crewScopeFetch`, `jsonPost` and `crewScopeRefusal`.** `pageToken()` with no argument behaves as before.
 - **Visible text:** none.
 
@@ -506,7 +506,7 @@ The `MeetingView*` tests and the 15 files that mock `SelfImageTab` replace the c
 
 **Stated limits (not deferred):**
 - The socket URL with its token shows in the developer tools, and a browser may print it on a failed handshake. The page address already carries the token, as does the event socket since AD-1133 (F267).
-- A token that holds a `+` in the page address reads as a space (form decoding), as for every other `?token=` reader.
+- A token that holds a `+` in the page address reads as a space (form decoding), as for the page's other `?token=` readers (§15 row 13: each reads the address with `URLSearchParams`).
 
 ## 10. Review brief (paste to the Diff Reviewer)
 
@@ -514,9 +514,9 @@ The `MeetingView*` tests and the 15 files that mock `SelfImageTab` replace the c
 >
 > **Verify these properties:**
 > 1. Each read carries `Authorization: Bearer <t>` exactly when the page address has a non-empty `?token=<t>`; otherwise no Authorization header. URLs are as today (A3, A4, A5).
-> 2. Each socket URL is `ws(s)://host/path?token=<encodeURIComponent(t)>` exactly when the page has a non-empty token, and byte-identical to today otherwise (A1, A2, F1, F2, `useFleetAvatarTelemetry.test.ts:205-211`).
+> 2. Each of the three built-in socket URLs is `ws(s)://host/path?token=<encodeURIComponent(t)>` exactly when the page has a non-empty token, and byte-identical to today otherwise (A1, A2, F1, F2, `useFleetAvatarTelemetry.test.ts:205-211`).
 > 3. `buildEventWebSocketUrl` returns the same string as before for every `Location` (`useWebSocket.test.ts:64-73`). `pageToken()` with no argument is unchanged.
-> 4. No new log line, and no existing log line, contains a URL or the token.
+> 4. No log line is added, and no console call in the four production files receives a URL or the token (§15 row 14).
 > 5. Every consumer's handling of answers and closes is unchanged (§8).
 > 6. Each new case asserts its premise first, and its title starts with its case id. The `afterEach` unmounts, unstubs and restores `/`.
 > 7. The comments added in §3 state only what the code does.
@@ -538,8 +538,8 @@ The `MeetingView*` tests and the 15 files that mock `SelfImageTab` replace the c
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1110 -- the avatar-telemetry reads and sockets send the page's crew-scope token (`<date>`, #2034 F265)
-   - **The rule.** GET /api/agent/{id}/avatar-telemetry and its divergence-history go through crewScopeFetch: Authorization: Bearer <t> when the page address has ?token=<t>, no header otherwise. Every socket URL is built by crewScopeSocketUrl (crewScopeFetch.ts): ws(s)://host/path, plus ?token=<encodeURIComponent(t)> only when the page has a non-empty token. A browser socket cannot set a header, and verify_ws_token reads the query. The per-agent and fleet avatar-telemetry sockets and the event socket share it.
-   - **Why.** #2034 F265: on a token install the read was refused (401) and both sockets were refused before accept, so the self-image tab showed only an error line.
+   - **The rule.** GET /api/agent/{id}/avatar-telemetry and its divergence-history go through crewScopeFetch: Authorization: Bearer <t> when the page address has ?token=<t>, no header otherwise. The three built-in socket URLs (the per-agent and fleet avatar-telemetry streams and /ws/events) are built by crewScopeSocketUrl (crewScopeFetch.ts): ws(s)://host/path, plus ?token=<encodeURIComponent(t)> only when the page has a non-empty token. An explicit url option of the fleet hook is used as given. A browser socket cannot set a header, and verify_ws_token reads the query.
+   - **Why.** #2034 F265: on a token install the read was refused (401) and both sockets were refused before accept, so the self-image tab showed telemetry error: Error: HTTP 401 in place of telemetry, even with the token in the page address.
    - **Not covered.** divergence-history's crew-scope dependency (main lane); the endless poll of a refused read (deferred); the page's own ?token= (F267).
    - **Rejected.** ?token= on the reads; a copy of the rule per socket; a token subprotocol, cookie or ticket (server work); crew-scope words for a refused read.
 4. **`docs/development/roadmap.md`:** no row.
@@ -548,7 +548,7 @@ The `MeetingView*` tests and the 15 files that mock `SelfImageTab` replace the c
    - Post: `UI half of F265 done by BF-1110 in pull request #<n> (merge commit <sha>, <date>): the avatar-telemetry reads send the bearer and the per-agent and fleet sockets send ?token=. Contract: prompts/bf-1110-avatar-telemetry-reads-and-sockets-send-crew-scope-token.md.`
    - Post this for the main lane, filled in:
 
-     > HXI lane. BF-1110 is merged (PR #<n>, merge commit <sha>). **What the UI sends:** `GET /api/agent/{id}/avatar-telemetry` and `GET /api/agent/{id}/avatar-telemetry/divergence-history?limit=20` (`SelfImageTab.tsx`) send `Authorization: Bearer <t>` when the HXI page address carries `?token=<t>`, and no Authorization header otherwise. The requests are same-origin, with `redirect: 'error'` and `cache: 'no-store'`, and no `?token=` on the URL. The sockets `/api/agent/{id}/avatar-telemetry-stream` and `/api/agent/avatar-telemetry/stream` (and `/ws/events`, unchanged) carry `?token=<URL-encoded t>` as their only query, and none when the page has none. **What it expects:** sockets: keep refusing *before* `accept()` (`verify_ws_token`). A socket accepted and then closed would reset the self-image tab's reconnect counter on each open (`SelfImageTab.tsx:155`), and the tab would reconnect every second without end. Reads: a non-OK telemetry read shows `telemetry error: Error: HTTP <status>`; a 503 from divergence-history hides its panel; any other non-OK there leaves "loading…" with no error. **Before gating divergence-history:** (1) this merge plus a rebuilt `ui/dist` (an old dist sends no header); (2) accept that a refused history read is silent under the telemetry error line, which already names the 401; (3) check the backend tests that read the route with a token configured; (4) the desktop shell opens the HXI without `?token=`, so name it in your PR. **Order:** this merge first, then the dependency, at any later time. **Without a token configured:** a pass-through, except BF-908's lock (403 while the keyring cannot be read; sockets refused too). **Today** the route ignores the header.
+     > HXI lane. BF-1110 is merged (PR #<n>, merge commit <sha>). **What the UI sends:** `GET /api/agent/{id}/avatar-telemetry` and `GET /api/agent/{id}/avatar-telemetry/divergence-history?limit=20` (`SelfImageTab.tsx`) send `Authorization: Bearer <t>` when the HXI page address carries `?token=<t>`, and no Authorization header otherwise. The requests are same-origin, with `redirect: 'error'` and `cache: 'no-store'`, and no `?token=` on the URL. The sockets `/api/agent/{id}/avatar-telemetry-stream` and `/api/agent/avatar-telemetry/stream` (and `/ws/events`, unchanged) carry `?token=<URL-encoded t>` as their only query, and none when the page has none. **What it expects:** sockets: keep refusing *before* `accept()` (`verify_ws_token`). A socket accepted and then closed would reset the self-image tab's reconnect counter on each open (`SelfImageTab.tsx:156` in the merged tree), and the tab would reconnect every second without end, as it does today after the route's own accept-then-close (`max_connections_exceeded`, `agents.py:2128`, `:2147-2152`). Reads: a non-OK telemetry read shows `telemetry error: Error: HTTP <status>`. A 503 from divergence-history hides its panel. Any other non-OK answer, or a failed request, there changes no panel state and shows no error of its own: a panel with data keeps it, a hidden panel stays hidden, and a panel with none keeps "loading…" (`SelfImageTab.tsx:315-331` in the merged tree). The telemetry error line reports only the telemetry read and the socket's error frames (`:110`, `:167`), so a refused history read need not come with one. **Before gating divergence-history:** (1) this merge plus a rebuilt `ui/dist` (an old dist sends no header); (2) accept that a refused history read is silent, by the rule above; with a missing or wrong token the telemetry socket and read are refused too, by the same token check, so the tab's line then names that refusal (`telemetry error: Error: HTTP 401`); (3) check the backend tests that read the route with a token configured; (4) the desktop shell opens the HXI without `?token=` (the contract's §15 row 12), so name it in your PR. **Order:** this merge first, then the dependency, at any later time. **Without a token configured:** a pass-through, except BF-908's lock (403 while the keyring cannot be read; sockets refused too). **Today** the route ignores the header.
    - File §9's three deferrals as new items, numbered after #2034's highest item id, after a duplicate search.
 7. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
 8. **One documents commit,** staged by path. Verify that `gen_ad_ledger.py --check` exits 0 and that `grep -c -F "### BF-1110 -- " DECISIONS.md` prints 1.
@@ -559,7 +559,7 @@ The `MeetingView*` tests and the 15 files that mock `SelfImageTab` replace the c
 
 **Body:**
 - UI only. The Captain rebuilds `ui/dist` himself (`cd ui; npm run build`, then Ctrl+Shift+R); no vessel restart.
-- Decided by the Architect: both reads go through `crewScopeFetch`; every socket URL is built by `crewScopeSocketUrl` (section 2).
+- Decided by the Architect: both reads go through `crewScopeFetch`; the three built-in socket URLs are built by `crewScopeSocketUrl`, and an explicit fleet `url` option is used as given (section 2).
 - The order of work: the UI half of #2034 F265. The main lane decides whether `divergence-history` gains the dependency, after this merges.
 - Review rounds and `Size findings: <n>`; the gate label, its kind and its worker count.
 - The live check below.
@@ -570,47 +570,70 @@ The `MeetingView*` tests and the 15 files that mock `SelfImageTab` replace the c
 
 **Pre-push scan:** `git log origin/main..HEAD --format=%B | grep -n -i -E "(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]:]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+"` prints nothing. Run the same pattern over the title and the body.
 
-**What a person can observe:**
-- On a vessel with a crew-scope token configured, opened with the token: the self-image tab shows live telemetry instead of `telemetry error: Error: HTTP 401`.
+**What a person can observe** (line numbers in this section are the merged tree's):
+- On a vessel with a crew-scope token configured and the prerequisites below met, opened with the token: the self-image tab shows live telemetry instead of `telemetry error: Error: HTTP 401`.
 - Opened without the token: as before.
-- The canvas and meeting avatars look the same either way: nothing reads the fleet frames yet.
-- On a vessel without a token: only the socket URLs and the request headers differ.
+- The canvas and meeting avatars look the same either way: nothing renders the fleet frames yet.
+- On a vessel without a token configured (outside BF-908's lock), the routes check none (`auth.py:54-56`, `:97-98`). Opened with a token, the three built-in socket URLs carry it and the two reads carry the header; opened without, the URLs and headers are as before. Either way the two reads use section 2.3's request policy (`mode: 'same-origin'`, `redirect: 'error'`, `cache: 'no-store'`).
 
 **The live check (the Captain's actions, after the merge; optional).**
 
 Prerequisites, all of them:
 1. In `D:\ProbOS`, pull `main`, run `cd ui; npm run build`, then hard-refresh the HXI (Ctrl+Shift+R). No vessel restart.
-2. Chrome or Edge, with developer tools (F12) open on the Network tab, filtered by `telemetry`.
+2. Chrome or Edge, with developer tools (F12) open on the Network tab, filtered by `telemetry`, before the HXI page loads: the tools list only the requests made while they are open, and the fleet socket opens at load.
+3. Avatars and avatar telemetry are enabled in the configuration the vessel loads: `avatars.enabled` and `avatar_telemetry.enabled` (the shipped `config/system.yaml` sets both to `true`, `:1564-1565`, `:1615-1616`). With either off, a read whose token is accepted answers 503 (`agents.py:588-597`, `:2011-2016`), and the sockets are closed before accept (`:2113-2120`, `:2369-2374`). `avatar_telemetry.divergence_detection` (`true` in the shipped file, `:1625`) decides only whether the history panel shows: when it is off, the history read still runs every 5 s, answers 503 (`agents.py:2607-2608`) and the panel hides.
+4. The crew member exists on the vessel. For a missing agent the read answers 404 (`agents.py:2018-2020`) and the socket is closed before accept (`:2122-2125`).
+5. The desktop HXI (no `#compact` in the address, not a tablet: `main.tsx:32-50`) with the canvas as its main view, which is the view at load (`useStore.ts:1790`). The canvas opens the fleet socket (`App.tsx:128`, `CognitiveCanvas.tsx:89`).
 
 Steps:
-1. Open the HXI with `?token=<the vessel's crew-scope token>` added to its address (if the vessel has none, use `tok-f265`). Open a crew member's profile, then its Self-image tab. Expected:
+1. Open the HXI with `?token=<the vessel's crew-scope token>` added to its address (the keyring's, else `auth.crew_scope_token`, `auth.py:47-48`; if the vessel has none, use `tok-f265`). Expected at load: a WebSocket row `avatar-telemetry/stream?token=<what you typed>`.
+2. Open a crew member's profile, then its Self-image tab. Expected:
    - a WebSocket row `avatar-telemetry-stream?token=<what you typed>`;
-   - a `divergence-history?limit=20` row about every 5 s whose request headers include `Authorization: Bearer <what you typed>`;
+   - a `divergence-history?limit=20` row when the tab first shows its panels and about every 5 s after, whose request headers include `Authorization: Bearer <what you typed>`;
    - telemetry panels with no `telemetry error` line.
-2. Close the profile so the main view with the canvas shows. Expected: a WebSocket row `avatar-telemetry/stream?token=<what you typed>`.
 3. Open the HXI without `?token=` and repeat steps 1 and 2. Expected: no `?token=` on the socket rows and no `Authorization` on `divergence-history`. On a vessel with a token configured, the tab shows `telemetry error: Error: HTTP 401`, as before.
 4. Paste what each step showed on #2034, labelled by step.
 
 | Result | Decision |
 |---|---|
 | Steps 1 to 3 as expected | the change works as section 2 says; acceptance is section 13 |
-| Step 1 or 2: no `?token=` or no header with `?token=` in the address | defect |
-| Step 3: a `?token=` or an `Authorization` header | defect |
-| Step 1 on a token install: the error line remains | defect, unless the token typed is wrong |
-| Any step: no rows | check the vessel first |
+| Step 1 or 2, opened with `?token=`: a socket row without `?token=`, or a `divergence-history` row without the header | defect |
+| Step 3: a `?token=` on a socket row, or an `Authorization` header on `divergence-history` | defect |
+| Step 2, opened with the vessel's token: `telemetry error: Error: HTTP 401` | defect, unless the typed token is not the vessel's (a wrong token is refused with 401 too, `auth.py:71-72`) |
+| Step 2: `telemetry error: Error: HTTP 503` | avatars or avatar telemetry is off (prerequisite 3): not this change |
+| Step 2: `telemetry error: Error: HTTP 404` | the agent is missing (prerequisite 4): not this change |
+| Step 2: `telemetry error: Error: HTTP 403` | BF-908's lock, the vessel cannot read its keyring (`auth.py:52-53`): not this change |
+| Step 2: `telemetry error:` then a reason word, such as `max_connections_exceeded` or `telemetry_runtime_unavailable` | the socket's own error frame after accept (`agents.py:2138-2152`; `SelfImageTab.tsx:166-169`): not this change |
+| Step 1: no fleet row | check prerequisites 2 and 5 |
+| Any step: no rows at all | check prerequisite 2, then the vessel |
 
 **What the Captain cannot see:** the token encoding (A1, F1), and the fleet frames, because nothing renders them.
 
-**Without the Captain:** the orchestrator can run Playwright against the worktree on the vite dev server (`npx vite --host 127.0.0.1 --port <a free port>`, where `window.__store` exists). Use the stubs of BF-1102's section 12 recipe (`prompts/bf-1102-dm-posts-send-crew-scope-token.md`), plus:
-- `GET **/api/agent/*/profile` answers a valid profile with `isCrew: true` (`AgentProfilePanel.tsx:194-201`);
-- `GET **/api/agent/*/avatar-telemetry/divergence-history*` records the `authorization` header and answers 503;
-- `page.routeWebSocket(/avatar-telemetry/, socket => …)` records `socket.url()`. For the per-agent socket with `token=tok-f265` in its query, it sends one snapshot frame (`{type: 'snapshot', …}` with `current_signals.working_state: 'responding'`).
+**Without the Captain:** the orchestrator runs Playwright against the worktree on the vite dev server (`npx vite --host 127.0.0.1 --port <a free port>`, where `window.__store` exists). There are two runs, each in a new browser context with the routes below: run T opens `/?token=tok-f265`, run N opens `/`.
 
-Setup: after dismissing the welcome overlay, call `__store.getState().openAgentProfile(<crew id>)`, then click the `Self-image` tab (`AgentProfilePanel.tsx:42`). Assertions:
-1. Opened with `?token=tok-f265`: both socket URLs end `?token=tok-f265`; the history read carries `Bearer tok-f265`; the tab shows the frame's `responding` state.
-2. Opened without a token: neither socket URL has a query; the history read has no `authorization`.
+Routes, registered in this order (Playwright tries the last registered matching HTTP route first):
+1. The base of BF-1102's section 12 (`prompts/bf-1102-dm-posts-send-crew-scope-token.md`). `page.route('**/api/**')` answers each request: a `GET` it does not name gets 404 and is logged, and any other method fails the run. `page.routeWebSocket('**/ws/events**', () => {})` answers the event socket. Leave out BF-1102's `**/avatar-telemetry**` socket route: route 4 replaces it.
+2. `GET **/api/agent/*/avatar-telemetry`: records the `authorization` header and answers 200 with `FRAME` without `type`. It serves the tab's fallback read, which runs only if the socket does not open; no assertion depends on it.
+3. `GET **/api/agent/*/avatar-telemetry/divergence-history*`: pushes the request's `authorization` header, or `null`, onto `history`, and answers 503 `{detail: 'divergence_detection_disabled'}`.
+4. `page.routeWebSocket(/avatar-telemetry/, socket => { sockets.push(socket.url()); if (new URL(socket.url()).pathname.endsWith('/avatar-telemetry-stream')) socket.send(JSON.stringify(FRAME)); })`. The route does not connect to the server, so Playwright opens the page's socket itself. The handler sends the frame, as `ui/e2e/meeting-avatars.spec.ts:30` and `ui/e2e/_helpers.ts:300` do, and only to the per-agent socket; the fleet socket gets none.
 
-A routed socket is answered inside the browser, so it cannot reproduce the vessel's refusal before accept. A4 covers the refused read in jsdom. No layout measurement: no visible text changes.
+`FRAME` = `{type: 'snapshot', agent_id: 'ezri', expression_resting: null, current_signals: {trust_delta: 0, load: 0, working_state: 'responding', tier3_alert: false}, mouth_active: false, applied_modulation: null, dsl_summary: null, last_observed_at: 0, degraded_reasons: []}`. The tab drops `type` (`SelfImageTab.tsx:181-184`) and keeps the rest as its `AvatarTelemetry` (`:32-41`). It reads `degraded_reasons.length` (`:282`) and the four `current_signals` fields (`:449-469`); a null `dsl_summary` or `applied_modulation` renders a placeholder (`:270-276`, `:475-481`).
+
+Setup, in each run:
+- `page.goto(<address>)`; wait for `window.__store`; dismiss the "Welcome to ProbOS" overlay.
+- Seed the crew agent `ezri` into `agents`, with the fields of `Agent` (`store/types.ts:75-86`), as BF-1102's recorded runs do. The panel renders nothing for an agent the map lacks (`AgentProfilePanel.tsx:191`, `:419`).
+- Call `__store.getState().openAgentProfile('ezri')`.
+- Check that the tab button `page.getByRole('button', { name: 'Self-image', exact: true })` is visible, then click it (`AgentProfilePanel.tsx:42`, `:824-829`).
+
+The profile read may get the catch-all's 404. Until a profile loads, the panel treats the agent as crew (`:425`), so it lists the tab (`:458-463`) and mounts `SelfImageTab` (`:890-891`).
+
+Assertions, in order. Each waits at most 10 s for its premise:
+1. The fleet socket: wait until `sockets` holds a URL whose path is `/api/agent/avatar-telemetry/stream` (the canvas opens it at load). Run T: each such URL ends `/api/agent/avatar-telemetry/stream?token=tok-f265`. Run N: each has an empty `search`.
+2. The frame: wait until `page.getByTestId('signal-working-state')` has the text `working_state: responding` (`:452-454`), which shows the per-agent socket opened and its frame rendered. Then `sockets` holds at least one URL whose path ends `/avatar-telemetry-stream`. Run T: each such URL ends `/api/agent/ezri/avatar-telemetry-stream?token=tok-f265`. Run N: each has an empty `search`.
+3. The history read: wait until `history` has an entry. The panel mounts with the rendered frame and reads at once (`:286`, `:334`), then every 5 s (`:335`). Run T: every entry is `Bearer tok-f265`. Run N: every entry is `null`.
+4. `page.getByTestId('self-image-error')` is absent in both runs.
+
+A routed socket is answered inside the browser, so it cannot reproduce the vessel's refusal before accept. A4 covers the refused read in jsdom, and the Captain's check covers the vessel. No layout measurement: no visible text changes.
 
 Before the merge: `scripts/nightly_status.py --check-merge`.
 
@@ -639,8 +662,8 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
   - an empty `?token=` (A2, F2);
   - a token that needs encoding (A1, F1);
   - reconnect loops on a refused socket (bounded: 10 and 3);
-  - the fleet map has no reader (nothing visible changes);
-  - the history panel mounts only after the first telemetry answer (A3, A4, A5 wait for it);
+  - the fleet map has no reader outside its own updater (nothing visible changes);
+  - the history panel mounts only once the tab has a snapshot or an error (the base's `SelfImageTab.tsx:244-250`; A3, A4, A5 wait for it);
   - a socket accepted and then closed would loop (§11).
 
 ## 15. Verified Against Codebase (2026-12-22 at `cc8f277e06453d134936004b88abfd95192d2faa`; read at `dee571bece9893fa95cd204463e4fbe832648f49`)
@@ -685,18 +708,21 @@ Grep "BF-11(09|1[0-9])\b" PROGRESS.md, DECISIONS.md, docs/development/roadmap.md
 
 ### Absence Verified (2026-12-22, `dee571bec`)
 
-All Grep rows used the Grep tool (ripgrep). The glob `!**/__tests__/**` also excludes `ui/src/__tests__/`. A `git grep` rerun needs `':(exclude,glob)ui/src/**/__tests__/**'`.
+A row's `Grep` ran the Grep tool (ripgrep) at `dee571bec`; its `git grep` reads the build base `cc8f277e0`. In the table, `\|` stands for `|`. The glob `!**/__tests__/**` also excludes `ui/src/__tests__/`. A `git grep` rerun needs `':(exclude,glob)ui/src/**/__tests__/**'`.
 
 | # | Claim | Run | Found | Holds |
 |---|---|---|---|---|
 | 1 | The UI reaches the avatar-telemetry routes only from the four sites of §5 | Grep `avatar-telemetry` in `ui/src`; Grep ``telemetry['"`/-]\|['"`/]telemetry\|divergence\|/avatar`` in `ui/src`, glob `!**/__tests__/**` | First: 10 lines, 9 production lines in 4 files: `useFleetAvatarTelemetry.ts:3` (comment), `:105`; `MeetingView.tsx:4`, `:301` (comments); `SelfImageTab.tsx:100`, `:138`, `:312`; `useStore.ts:659` (comment), `:2026` (a warn text); plus `useFleetAvatarTelemetry.test.ts:210`. Second: those sites, `/api/avatars/*` routes, `/api/system/avatars/`, `avatarSignals` imports and divergence texts, with no other avatar-telemetry builder | yes |
 | 2 | No UI caller of `GET /api/agent/{id}/avatar-telemetry/history` | row 1's first Grep | the only `avatar-telemetry/` read is `divergence-history` (`SelfImageTab.tsx:312`) | yes |
 | 3 | The tab and the fleet hook have the consumers §5 names | Grep `<SelfImageTab\|useFleetAvatarTelemetry\(` in `ui/src`, glob `!**/__tests__/**` | `useFleetAvatarTelemetry.ts:21` (definition), `CognitiveCanvas.tsx:89`, `AgentProfilePanel.tsx:891`, `MeetingView.tsx:306` | yes |
-| 4 | Nothing in production reads the store's `avatarTelemetry` map | Grep `[aA]vatarTelemetry` in `ui/src`, glob `!**/__tests__/**` | the hook and its two callers; `SelfImageTab.tsx` (its own type); `useStore.ts:660`, `:663`, `:870`, `:1809`, `:1810`, `:2022`, `:2031`, `:2045` (type, initial value, writer) | yes |
+| 4 | Nothing in production reads the store's `avatarTelemetry` map outside its own updater | Grep `[aA]vatarTelemetry` in `ui/src`, glob `!**/__tests__/**` | the hook and its two callers; `SelfImageTab.tsx` (its own type); `useStore.ts:660`, `:663`, `:870`, `:1809`, `:1810`, `:2022`, `:2031`, `:2045` (type, initial value, and the updater, which reads the prior map at `:2031`) | yes |
 | 5 | Three socket constructors; three server checks | Grep `new WebSocket\(\|new EventSource\(` in `ui/src`, glob `!**/__tests__/**`; Grep `verify_ws_token\(` in `src` | `useFleetAvatarTelemetry.ts:42`, `SelfImageTab.tsx:139`, `useWebSocket.ts:29`, `test/setup.ts:46` (comment); `api.py:421`, `agents.py:2107`, `:2363`, `auth.py:88` (definition) | yes |
 | 6 | `pageToken`'s callers survive the new default parameter | Grep `pageToken\b` in `ui/src` | `crewScopeFetch.ts:5`, `:13`; `crewScopeFetch.test.ts:6`, `:34`, `:66`; `useConsultedTrace.ts:78`, `:277`, `:351`, `:413` (its own function); `CloudPicker.tsx:127-158` (a parameter) | yes |
-| 7 | No test asserts the per-agent socket URL; the fleet and event URL tests stay green | Grep `url\|stubGlobal\('WebSocket'\|it\(` in `SelfImageTab.test.tsx`; Grep `WebSocket\|url\|deriveFleetUrl\|location\|token` in `useFleetAvatarTelemetry.test.ts`; Read `useWebSocket.test.ts:55-79` | SelfImageTab: the mock's field (`:13`, `:19-20`) and `mockFetch`'s first argument (`:67-68`); fleet: explicit `url:` options and `:205-211` (no token); event: `:64-73` | yes |
-| 8 | Mocks of the changed modules | Grep `vi\.mock\([^)]*(crewScopeFetch\|useWebSocket\|useFleetAvatarTelemetry)` in `ui/src`; Grep `SelfImageTab\|avatar-telemetry\|useFleetAvatarTelemetry` in profile, navigation and shell tests | `useWebSocket` mocked whole in 9 files; the fleet hook in 5 (`CognitiveCanvas.fleetHook`, 4 `MeetingView*`); `SelfImageTab` in 15; `crewScopeFetch` in none | yes |
-| 9 | No text reader of the four production files | Grep `\?raw\|import\.meta\.glob\|readFileSync` in `ui/src`; Read `singleEntry.guard.ad1308.test.ts:1-82`; Grep `SelfImageTab\|useFleetAvatarTelemetry\|crewScopeFetch\|useWebSocket\.ts\|hooks/useWebSocket` in `tests/`, `scripts/`, `desktop/`, `config/`, `ui/e2e/`, `ui/scripts/`, `ui/*`; Grep `\.ts['"]\|read_text\|ui/src` in `tests/test_ad1378_s2_routes.py` | no `?raw` or `readFileSync` of the four. The one glob tests `open*` names (`:17-18`). Outside: `test_ad1378_s2_routes.py:418`, `:427`, `:1705` (docstrings; its `read_text` calls read JSON and a Python module) and `ad1308s3e-closing.spec.ts:237` (a comment) | yes |
-| 10 | E2E specs match the fleet socket by path, not by full URL | Grep `avatar-telemetry\|routeWebSocket` in `ui/e2e` | `_helpers.ts:310`, `conversation-viewport.spec.ts:309`, `meeting-avatars.spec.ts:24` compare `pathname`; the rest route `/.*/` or `**/ws/events*` | yes |
+| 7 | No test at the base names the per-agent socket path or reads back a real-tab fake's `url`; the fleet and event URL tests stay green | `git grep -n -F "avatar-telemetry-stream" cc8f277e0 -- ui/src`; `git grep -n -F ".url" cc8f277e0 -- "ui/src/__tests__/SelfImageTab*.test.tsx"`; Grep `url\|stubGlobal\('WebSocket'\|it\(` in `SelfImageTab.test.tsx`; Grep `WebSocket\|url\|deriveFleetUrl\|location\|token` in `useFleetAvatarTelemetry.test.ts`; Read `useWebSocket.test.ts:55-79` | `avatar-telemetry-stream`: `ui/src/avatars/useFleetAvatarTelemetry.ts:3` (a comment) and `ui/src/components/profile/SelfImageTab.tsx:138`, no test line; `.url`: `SelfImageTab.diffFrame.test.tsx:21` and `SelfImageTab.test.tsx:20`, each fake's `this.url = url`, read by no other line; SelfImageTab: `mockFetch`'s first argument (`:67-68`); fleet: explicit `url:` options and `:205-211` (no token); event: `:64-73` | yes |
+| 8 | Mocks of the changed modules | Grep `vi\.mock\([^)]*(crewScopeFetch\|useWebSocket\|useFleetAvatarTelemetry)` in `ui/src`; `git grep -n -E "vi\.mock.*SelfImageTab" cc8f277e0 -- ui/src` | First, 14 lines in 14 files: `useWebSocket` replaced whole (`{ useWebSocket: () => {} }`) in 9, which are 8 in `ui/src/__tests__/` and `ui/src/navigation/__tests__/conversationShell.roomLinks.ad1308s3d.test.tsx:28`; the fleet hook in 5, where `ui/src/__tests__/CognitiveCanvas.fleetHook.test.tsx:7` wraps the real hook (`importOriginal`) and the four `ui/src/components/profile/__tests__/MeetingView*.test.tsx` replace it; `crewScopeFetch` in none. Second, 15 lines in 15 files, each ending `({ SelfImageTab: () => null }));`: 3 in `ui/src/__tests__/` (`AgentProfilePanel.test.tsx`, `AgentTelemetry.issue1370.test.tsx`, `roomLink.crossing.ad1308s3d.test.tsx`), 9 in `ui/src/components/profile/__tests__/`, 3 in `ui/src/navigation/__tests__/` | yes |
+| 9 | No per-file text reader of the four production files; the one glob reader's predicates match nothing §3 adds | Grep `\?raw\|import\.meta\.glob\|readFileSync` in `ui/src`; Read `singleEntry.guard.ad1308.test.ts:1-82`; Grep `SelfImageTab\|useFleetAvatarTelemetry\|crewScopeFetch\|useWebSocket\.ts\|hooks/useWebSocket` in `tests/`, `scripts/`, `desktop/`, `config/`, `ui/e2e/`, `ui/scripts/`, `ui/*`; Grep `\.ts['"]\|read_text\|ui/src` in `tests/test_ad1378_s2_routes.py` | No per-file `?raw` import or `readFileSync` of the four: `git grep -n -E "(crewScopeFetch\|useWebSocket\|SelfImageTab\|useFleetAvatarTelemetry)[.a-z]*[?]raw" cc8f277e0 -- ui/src` prints nothing, and `readFileSync(` reads `MobileMesh.tsx` and `meshProjection.ts` only. The one glob, `singleEntry.guard.ad1308.test.ts:9-12`, reads every production file; its predicates (`:17-18`) match `open*` member reads and calls, which §3 does not write. Outside: `test_ad1378_s2_routes.py:418`, `:427` (docstrings) and `:1705` (an inline comment), whose `read_text` calls read JSON and a Python module; `ad1308s3e-closing.spec.ts:237` (a comment) | yes |
+| 10 | The e2e fleet-socket predicates and their no-token premise | Grep `avatar-telemetry\|routeWebSocket` in `ui/e2e`; `git grep -n -F "token=" cc8f277e0 -- ui/e2e`; `git grep -n -w "blocked" cc8f277e0 -- ui/e2e/consulted-evidence.spec.ts` | First, 36 lines. Path predicates: `_helpers.ts:309-311` (expected-denied needs the page's origin, no query (`!url.search`) and the fleet path, else `deniedSockets`), `conversation-viewport.spec.ts:307-310` (the page's origin and the fleet path; the query is not read) and `meeting-avatars.spec.ts:24` (the path only). Routes: `/.*/` in 28 lines, `'**/*'` at `ad1192-owned-steps.spec.ts:59` and `'**/ws/events*'` in 4. Second: `consulted-evidence.spec.ts:643` only. Third: `:92`, `:147`, `:186`, `:201`, `:277`; that spec's socket route (`:198-204`) closes every socket but `/ws/events` and records it in `blocked`, which no assertion reads | yes |
 | 11 | Both avatar sockets are refused before accept | Read `agents.py:2088-2129`, `:2358-2381`; Read `auth.py:88-110` | `:2107-2108` before `:2128`; `:2363-2364` before `:2379`; `auth.py:100-108` close(1008) and return False | yes |
+| 12 | The desktop shell builds no `token` parameter | `git grep -n token cc8f277e0 -- desktop/src` | `desktop/src/main/deepLink.ts:75` and `:122`, comments on other tokens (a path-traversal token, a `probos://` link token) | yes |
+| 13 | The page address's `.get('token')` readers all use `URLSearchParams` | `git grep -n -F ".get('token')" cc8f277e0 -- ui/src` | `ui/src/components/bridge/BridgeNotifications.tsx:38`, `ui/src/components/sidebar/threadApi.ts:104`, `ui/src/hooks/useConsultedTrace.ts:79`, `ui/src/hooks/useWebSocket.ts:11` (the event socket's own reader, which this change replaces with the helper) and `ui/src/utils/crewScopeFetch.ts:6`; each reads the address with `new URLSearchParams(...)` | yes |
+| 14 | No console call in the four production files receives a URL or the token | `git grep -n -F "console." cc8f277e0 -- ui/src/utils/crewScopeFetch.ts ui/src/hooks/useWebSocket.ts ui/src/components/profile/SelfImageTab.tsx ui/src/avatars/useFleetAvatarTelemetry.ts`; §3's blocks | `SelfImageTab.tsx:206` only, with fixed text (`:206-208`); no §3 block contains `console` | yes |
