@@ -44,7 +44,7 @@ Files: `ui/src/components/profile/ProfileChatTab.tsx`, `ui/src/components/sideba
    - When it returns a text, that text is the draft's `error` in place of "Message not sent. …". Otherwise the existing text stays.
    - The draft is retained and the optimistic row is removed, as today.
 5. **What `crewScopeFetch` also changes** for the three requests: `mode: 'same-origin'` (these URLs are relative), `cache: 'no-store'` and `redirect: 'error'`. A redirect now rejects into each site's existing `catch`: the read seeds nothing; the group send adds AD-962's `(communication error)`; `appendMessage` returns `null`.
-6. **Visible text.** No element is added. The group send's error line can now hold one of the three crew-scope texts (68 to 81 characters, against 44 or 49 today). It sits in the existing span of the composer strip (`ProfileChatTab.tsx:3099-3101`; the strip `:3068-3075` is `display: flex`, `flexWrap: 'wrap'`, `fontSize: 11`, `padding: '4px 12px'`), and it wraps inside that strip at 1280 and 390 px. §12's run measures it.
+6. **Visible text.** No element is added. The group send's error line can now hold one of the three crew-scope texts (63 to 81 characters, against 43 or 49 today). It sits in the existing span of the composer strip (`ProfileChatTab.tsx:3099-3101`; the strip `:3068-3075` is `display: flex`, `flexWrap: 'wrap'`, `fontSize: 11`, `padding: '4px 12px'`), and it wraps inside that strip at 1280 and 390 px. §12's run measures it.
 
 **Rejected:**
 - BF-1102's `crewScopeNotice` strip for the group send: it would show beside the draft's own error line and repeat it.
@@ -204,14 +204,14 @@ REPLACE:
 
 - **TP** (new, written whole): the real ProfileChatTab and `crewScopeFetch`. Doubles: the network, speech output and input, the speech-to-text hub, the voice-activity tap, the conversation controller, the meeting voice, the camera, the meeting view and the workspace rail. These are the module doubles of `ProfileChatTab.bf718.test.tsx:68-106`, with `stopSpeaking` and `stopSpeakingFor` added and the voice-activity tap as in `ProfileChatTab.crewScope.f9.test.tsx`.
 - **T1** (existing): T1-E1 rewrites the first case's header assertion so that it reads through `Headers`; it is green on the base and after. T1-E2 appends A1 and A2.
-- **Releasing state after a failed assertion:** H4 and H5 each hold one history read and release it in a `finally`; no other case holds a deferred request. Every case that sets `?token=` restores `/` in an `afterEach`, which also runs after a failure.
+- **Releasing state after a failed assertion:** H4 and H5 each hold one history read and release it in a `finally`; no other case holds a deferred request. Every case that sets `?token=` restores `/` in an `afterEach`, which also runs after a failure. `resetStore` empties both draft maps (`composerDrafts`, which the composer reads, and `chatDrafts`) before and after every case, so no case starts with an earlier case's draft text or error line.
 
 | Case | File | Base | The first assertion that fails on the base (after the case's premise) |
 |---|---|---|---|
 | H1 | TP | red | the read's `Authorization` is `null`, expected `Bearer tok-f264` (premise: one history read of the host) |
 | H2 | TP | green | (guard: with no token the read carries no header) |
 | H3 | TP | green | (guard: an agent's own seeds reach its first send) |
-| H4 | TP | red | the peer's first POST history contains the host's recall (premise: the host's late answer was read; the peer's read was answered; one peer POST) |
+| H4 | TP | red | the peer's first POST history contains the host's recall (premise: one peer read and its answer read; then the host's late answer released and read; one peer POST) |
 | H5 | TP | red | the peer's first POST history contains the host's recall (premise: the host's first POST carried it; the peer's read is held) |
 | G1 | TP | red | the group POST's `Authorization` is `null`, expected `Bearer tok-f264` (premise: one group POST with `author_id: 'captain'`, `role: 'captain'`) |
 | G2 | TP | green | (guard: with no token the group POST carries only `content-type`, and its body fields are those of today) |
@@ -362,41 +362,6 @@ function groupThread(): AD791aChatThreadView {
   };
 }
 
-function installNetwork(): void {
-  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const method = init?.method ?? 'GET';
-    if (url === '/api/voice/health') {
-      return Promise.resolve(answer(200, {
-        primary_stt: 'browser', engine: 'browser', backend_available: true, healthy: true,
-      }));
-    }
-    const history = /^\/api\/agent\/([^/]+)\/chat\/history$/.exec(url);
-    if (history !== null && method === 'GET') {
-      const read = historyFor.get(history[1]);
-      return read ? read() : Promise.resolve(answer(200, { memories: [] }));
-    }
-    if (url.endsWith('/profile')) {
-      return Promise.resolve(answer(200, { voiceProfile: { voice_name: 'test', pitch: 1, rate: 1, volume: 1 } }));
-    }
-    if (url === `${GROUP_URL}?limit=200` && method === 'GET') {
-      return Promise.resolve(answer(200, { thread_id: GROUP, messages: [] }));
-    }
-    if (url === `/api/threads/${GROUP}` && method === 'GET') {
-      return Promise.resolve(answer(200, groupThread() as unknown as JsonValue));
-    }
-    if (url === GROUP_URL && method === 'POST') {
-      const response = answer(groupAnswer.status, groupAnswer.body);
-      groupResponses.push(response);
-      return Promise.resolve(response);
-    }
-    if (/^\/api\/agent\/[^/]+\/chat$/.test(url) && method === 'POST') {
-      return Promise.resolve(answer(200, { response: 'Answer.' }));
-    }
-    return Promise.resolve(answer(200, {}));
-  }));
-}
-
 /** The requests made to `path` with `method`, in order, with their headers read through `Headers`. */
 function requests(path: string, method: string): Array<{ init: RequestInit | undefined; headers: Headers }> {
   return vi.mocked(globalThis.fetch).mock.calls
@@ -460,6 +425,7 @@ function resetStore(): void {
     typingAgent: null,
     voiceEnabled: false,
     chatDrafts: {},
+    composerDrafts: new Map(),
   });
 }
 
@@ -532,7 +498,38 @@ beforeEach(() => {
   groupResponses.length = 0;
   localStorage.clear();
   resetStore();
-  installNetwork();
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (url === '/api/voice/health') {
+      return Promise.resolve(answer(200, {
+        primary_stt: 'browser', engine: 'browser', backend_available: true, healthy: true,
+      }));
+    }
+    const history = /^\/api\/agent\/([^/]+)\/chat\/history$/.exec(url);
+    if (history !== null && method === 'GET') {
+      const read = historyFor.get(history[1]);
+      return read ? read() : Promise.resolve(answer(200, { memories: [] }));
+    }
+    if (url.endsWith('/profile')) {
+      return Promise.resolve(answer(200, { voiceProfile: { voice_name: 'test', pitch: 1, rate: 1, volume: 1 } }));
+    }
+    if (url === `${GROUP_URL}?limit=200` && method === 'GET') {
+      return Promise.resolve(answer(200, { thread_id: GROUP, messages: [] }));
+    }
+    if (url === `/api/threads/${GROUP}` && method === 'GET') {
+      return Promise.resolve(answer(200, groupThread() as unknown as JsonValue));
+    }
+    if (url === GROUP_URL && method === 'POST') {
+      const response = answer(groupAnswer.status, groupAnswer.body);
+      groupResponses.push(response);
+      return Promise.resolve(response);
+    }
+    if (/^\/api\/agent\/[^/]+\/chat$/.test(url) && method === 'POST') {
+      return Promise.resolve(answer(200, { response: 'Answer.' }));
+    }
+    return Promise.resolve(answer(200, {}));
+  }));
   if (!(Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView) {
     Object.defineProperty(Element.prototype, 'scrollIntoView', {
       configurable: true,
@@ -583,11 +580,13 @@ describe('BF-1108 the history read carries the page\'s crew-scope token and seed
   it('H4 a late answer to the previous agent\'s read does not seed the next agent\'s first send', async () => {
     seedAgents();
     const hostRead = holdHistory(HOST);
+    const peerAnswer = answerHistory(PEER, []);
     try {
       const view = await mountCold(HOST);
       await waitFor(() => expect(hostRead.held()).toBe(true));
       await switchTo(view, PEER);
       await waitFor(() => expect(historyReads(PEER)).toHaveLength(1));
+      await waitFor(() => expect(peerAnswer.json).toHaveBeenCalled());
       await flush();
       await act(async () => { hostRead.release([{ role: 'user', text: RECALL }]); });
       await flush();
@@ -864,7 +863,7 @@ No `tsc` while a gate runs.
 - **Readings for the Builder:**
   - Apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it.
   - No `git stash`; stage by path.
-  - If H1, H2, H4, H5, G1 to G5 or A1 fails at its premise rather than at the assertion §4 names, stop and report: that is a harness finding for the Architect, not a red case. Premises: one read, the late answer read, the host's POST carrying the recall, the peer's read held, one group POST with the Captain's body, the failure line shown, one append.
+  - If H1, H2, H4, H5, G1 to G5 or A1 fails at its premise rather than at the assertion §4 names, stop and report: that is a harness finding for the Architect, not a red case. Premises: one read, the peer's answer read before the host's late answer is released and then that late answer read, the host's POST carrying the recall, the peer's read held, one group POST with the Captain's body, the failure line shown, one append.
 - **Re-runs:** if a mutated file's sha256 changes after the campaign, rerun that file's rows; if a named killer changes, rerun the rows it kills. If a review round changes a block, emit the oracle again before the Builder applies it.
 
 ## 8. What does not change
@@ -1027,8 +1026,8 @@ git ls-tree HEAD
   d9befc01345f61f75ac08a5dcbfe0f85aefb4078 ui/src/components/sidebar/threadApi.ts   (same on origin/main)
   d75dd25b1f68468371eaab313ce03b6ca4adae3e ui/src/components/sidebar/__tests__/threadApi.appendMessage.test.ts   (same on origin/main)
   e1a5550d4f95c19b17756ff3cd37a48cb1e4157c ui/src/utils/crewScopeFetch.ts
-git log origin/main --since="3 days ago" --format="%h %s" -- ProfileChatTab.tsx threadApi.ts ui/src/components/wardroom crewScopeFetch.ts
-  (BF-1102, BF-1091 C2, BF-1025 2b-1/2b-2/2b-4, the BF-1090 merge; all in this tree)
+git log 52a97a8fcd17041576f0e67f6061c8cd8b1da46b --since=2026-12-19 --format="%h %s" -- ui/src/components/profile/ProfileChatTab.tsx ui/src/components/sidebar/threadApi.ts ui/src/components/wardroom ui/src/utils/crewScopeFetch.ts
+  (11 commits: 5709ee4e6, c81151f6c, 74b573f8c BF-1102's round 3, 2 and 1 repairs; 219e28f9f BF-1102 M2; 49ef2fecb BF-1102 M1; 43fb3534d BF-1091 C2; cc24fe4a8 BF-1025 2b-4 M2; fc278ab36 BF-1025 2b-2 M2; 4c2ec981d the BF-1090 merge; 61e536137 BF-1025 2b-1 R1; 94756f53e BF-1025 2b-1 M2; 52a97a8fc is the parent of 271f3c934, so all are in this tree)
 crewScopeFetch.ts (Read, whole): 5-7 pageToken; 11-16 crewScopeFetch; 18-24 jsonPost; 27-33 readJson; 64-70 crewScopeRefusal
 ProfileChatTab.tsx (Read/Grep at HEAD)
   1 useEffect imported; 8-10 voice imports (speakResponse, stripMarkdownForSpeech, flushSpeechQueue, stopSpeaking, stopSpeakingFor);
@@ -1047,7 +1046,7 @@ GroupChatHeader.tsx (Read): 12 the import; 112-113 honest-degrade; 121-126 the m
 routers: agents.py 2966-2967 agent_chat (no crew scope), 3966-3989 chat history (none), 1998-2002 and 2027-2033 (crew scope);
   threads.py 266-270 start-work (crew scope), 457-462 append_message (none); wardroom.py 331-332 create_post (none), writes at 255, 277, 317, 331, 366, 380, 394, 459;
   auth.py 31-72 require_crew_scope (52-53, 55-56, 66-69, 71-72), 88-110 verify_ws_token
-useStore.ts: 710 threadMessages Map<string, AgentProfileMessage[]>; 742 wardRoomView; 879, 2060 openGroupChatThread; types.ts 476 optimistic?
+useStore.ts: 710 threadMessages Map<string, AgentProfileMessage[]>; 742 wardRoomView; 820 composerDrafts ReadonlyMap<string, ComposerDraft>, 1948 its initial new Map(), 1949-1957 updateComposerDraft (ProfileChatTab.tsx 453 reads it for the composer; 2128 the failure path writes it through updateComposerDraft(composerOwner, ...)); 879, 2060 openGroupChatThread; types.ts 476 optimistic?
 test precedents (Read): ProfileChatTab.bf718.test.tsx 45-106 mocks, 132-140 response, 245-258 mount, 283-287 sendTyped, 289-307 hooks;
   ProfileChatTab.crewScope.f9.test.tsx 1-12 header and hoisted, 530-538 response double cast through unknown (BF-1102 T2), 597-615 resetStore;
   ProfileChatTab.groupsend.test.tsx 1-180 (42-78 the mirror; 96 the 422 case; 103-106 the thread; 134-145 the network; 165 the line)
@@ -1068,8 +1067,8 @@ Grep "BF-11(0[5-9]|1[0-9])\b" PROGRESS.md, roadmap.md, DECISIONS.md   (no matche
 | 1 | The UI reaches the history route and the thread-message POST only from the sites §1 names | Grep `api/threads` and Grep `api/wardroom` in `ui/src`, excluding `__tests__`; Grep ``/messages['"`]\|/posts['"`]\|chat/history\|['"`]/posts\|['"`]/messages\|history['"`]`` in `ui/src`, excluding `__tests__` and `*.test.*` | history: `ProfileChatTab.tsx:1669`. Thread-message POST: `ProfileChatTab.tsx:2111`, `threadApi.ts:758`; `threadApi.ts:807`, `:848` are `GET ...?limit=`; `conversationController.ts:120`, `ProfileChatTab.tsx:2064` are comments. Ward Room posts: `WardRoomThreadDetail.tsx:98`, `:162`, `WardRoomPostItem.tsx:19`. The rest: other paths, labels, `localStorage` keys | yes |
 | 2 | `appendMessage` has one production caller | Grep `\bappendMessage\b` in `ui/src` | `GroupChatHeader.tsx:12`, `:121`; `threadApi.ts:753`; the rest are tests and mocks | yes |
 | 3 | No test mocks `crewScopeFetch` | Grep `crewScopeFetch` in `ui/src` | seven production importers, `crewScopeFetch.test.ts`, `crewScopeFetch.refusal.f9.test.ts`, a comment in `ProfileChatTab.crewScope.f9.test.tsx:2`; no `vi.mock` | yes |
-| 4 | No test asserts the history read's or the group POST's init, and `appendMessage`'s test pins plain headers | Grep `toHaveBeenCalledWith\([^)]*(chat/history\|/messages`\|/messages')\|chat/history'\)\|calledWith.*chat/history` in `ui/src`; Grep `\]\.headers\|\?\.headers\|init\.headers\|\.headers\b.*toEqual\|objectContaining\(\{\s*method: 'POST',\s*headers` in test files; Read `threadApi.appendMessage.test.ts` whole | first Grep: only `endsWith('/chat/history')` stub lines (47 files); second: other routes only (BridgeNotifications, ServiceRecord, ToolCertifications, CapabilityPanel, ProfileHealth, settings, ttsPlaybackSignal, hearingApi, LessonRecordings, BridgeFaults) and BF-1102's crewScope tests; the Read: `:36-42` pins `headers: { 'Content-Type': 'application/json' }` | yes |
-| 5 | No group-send test answers 401 or 403 | Grep `40[13]` in `ProfileChatTab.groupsend`, `.groupReplyIdentity`, `.pressStop.bf1025s2a`, `.bf1088`, `.audioControl`, `.bf1027`, `GroupChatHeader*` tests | no matches | yes |
+| 4 | No test asserts the history read's or the group POST's init, and `appendMessage`'s test pins plain headers | Grep `toHaveBeenCalledWith\([^)]*(chat/history\|/messages`\|/messages')\|chat/history'\)\|calledWith.*chat/history` in `ui/src`; Grep `\]\.headers\|\?\.headers\|init\.headers\|\.headers\b.*toEqual\|objectContaining\(\{\s*method: 'POST',\s*headers` in test files; Read `threadApi.appendMessage.test.ts` whole | first Grep: only `endsWith('/chat/history')` stub lines (47 lines in 36 files); second: other routes only (BridgeNotifications, ServiceRecord, ToolCertifications, CapabilityPanel, ProfileHealth, settings, ttsPlaybackSignal, hearingApi, LessonRecordings, BridgeFaults) and BF-1102's crewScope tests; the Read: `:36-42` pins `headers: { 'Content-Type': 'application/json' }` | yes |
+| 5 | Apart from this change's TP, no UI test (`ui/src`, `ui/e2e`) answers a thread-message request with 401 or 403 (run at `b694c99aa`) | (a) Grep ``threads/[^'"`]*/messages\|/messages`` in `ui/src` (glob `**/__tests__/**`) and in `ui/e2e`, files; (b) Grep `\b40[13]\b`, and Grep `Unauthori[sz]ed\|Forbidden\|missing_or_malformed\|invalid_token\|crew_scope_token_unavailable`, in the same trees, files; the files in both (a) and (b) | (a) 24 files in `ui/src`, 14 in `ui/e2e`. In both: TP (this change's G3, G4); `ProfileChatTab.crewScope.f9.test.tsx` (BF-1102: its 401 and 403 answer the 1:1 chat route, `:326`, `:341`, `:386`, `:421`, `:455`, `:460`, `:515`; its one `/messages` line, `:158`, is the GET of the thread's list); `ui/e2e/consulted-evidence.spec.ts` (its `/messages` lines `:299`, `:470` are GET reads; its 401 is the `/api/traces/` read, `:624-638`). No other file is in both | yes |
 | 6 | No test seeds non-empty memories | Grep `memories: \[\{\|memories: \[ \{\|\[Previous conversation\]` in `ui/src` | no matches | yes |
 | 7 | `setSeedMemories` has one writer before §3 | Grep `seedMemories\|setSeedMemories` in `ui/src` | `ProfileChatTab.tsx:743` (state), `:1671` (writer), `:2007` (reader), `:2455` (dependency) | yes |
 | 8 | ProfileChatTab is not keyed by agent | Grep `<ProfileChatTab\b` in `ui/src`, excluding tests | `CompactApp.tsx:253`, `MobileShell.tsx:261`, `AgentProfilePanel.tsx:875`; none passes `key` | yes |
