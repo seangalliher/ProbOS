@@ -48,7 +48,7 @@ Files:
    - The arm's end clears the mark (`:936`, unchanged).
 
    The change is one condition in `_onSttStatus`, plus the four comments that state the rule (CC-E1 to CC-E4).
-2. **`live()` reads false while the capture is marked lost,** from a status with no worker to the next status with a worker. The Captain's press in that time therefore restarts the capture (`ProfileChatTab.tsx:3384`, unchanged), and that restart is the explicit arm that starts a worker. That next status clears the mark before the retap it queues runs. So `live()` reads true from that status, although nothing new is tapped yet, as after an `error` on the base. It stays true until the retap runs or a status with no worker marks the capture lost again (the order of case C12, where an `idle` comes first). CC-E1's comment says so.
+2. **`live()` reads false while the capture is marked lost,** from a status with no worker to the next status with a worker. The Captain's press in that time therefore restarts the capture (`ProfileChatTab.tsx:3384`, unchanged), and that restart is the explicit arm that starts a worker. That next status clears the mark (`:552`) and then queues one retap (`:555`), so clearing the mark does not wait for the retap. `live()` (`:417`) is unchanged: the arm owns the controller, its capture handle is not null, and the mark is clear. CC-E1's comment says so.
 3. **The two failure reports are best effort (F257)**, in the arbiter's form (`speechRecognitionArbiter.ts:199`): `try { console.warn(...); } catch { /* ... */ }`. The once-per-page flags are set before the report, as today.
 4. **Three comments are reworded:** two for F244 (ST-E1, ST-E2) and one for F242 (MG-E1). Each states the rule at the lines §1 cites. `transformersStt.ts:43` was checked and is not changed: "another model" there means another than the resident model, and a busy worker is retried at `:500`.
 5. **Visible text:** none added or changed. **Log lines:** none added. The two reports keep their texts.
@@ -80,8 +80,8 @@ REPLACE:
 export interface OpenMicCapture {
   /** False when this arm no longer owns the controller or holds no capture, and while a speech-worker failure or a
    *  teardown of the speech module has marked its capture lost (BF-1029 S3's ``_sttCaptureLost``; BF-1112 added the
-   *  teardown). The next status with a worker clears the mark and queues one retap; until that retap runs this
-   *  reads true, the new worker not yet tapped, unless a status with no worker marks the capture lost again. */
+   *  teardown). The next status with a worker clears the mark, then queues one retap; clearing the mark does not
+   *  wait for that retap. */
   live(): boolean;
 ```
 
