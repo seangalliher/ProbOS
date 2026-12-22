@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2230 -- BF-1105: a process-tree test bounds the cleanup it asserts, not the starts before it (2026-12-22, #2230)
+- **The rule.** A test of process cleanup times the cleanup alone, from the moment its subject begins (here the leader's exit) to the return, with a bound below the lifetime of the process that must be killed, so waiting for that process still fails; the starts and readiness before it get deadlines of their own, as premises.
+- **Why.** The whole-call bound of 5 s charged three interpreter starts to the cleanup and failed a gate on a loaded host while the cleanup took 0.078 s (#2230); the same shape as the three tests of BF-1094 (#2211).
+- **Limits.** One node; the gate wrapper and its supervisor are unchanged; the probes and mutants live outside the repository and are run once, as the campaign of record.
+
 ### #2029 S6 -- BF-1037: orjson replaced by meteorjson through its compatibility extra (2026-12-22, #2029)
 - *Scope.* `pyproject.toml` (one dependency, one `[tool.uv]` table), `uv.lock`, the licence register, CI's discord job file list and its pin test, one new test file. Contract `prompts/bf-1037-s6-orjson-meteorjson.md`.
 - *Why.* orjson 3.11.8 carries Dependabot alerts 560 (critical, `dumps`), 561 (high) and 562 (medium) (the `loads` advisories), with no patched release, and chromadb imports orjson at module level. The Architect's ruling of 2026-12-22 (#2029) chose the fork inside the delegation.
