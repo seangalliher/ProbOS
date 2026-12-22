@@ -539,12 +539,13 @@ def test_the_plan_mode_refusal_is_a_policy_outcome() -> None:
     never_ran = getattr(agentic_dispatch, "_NEVER_RAN_REFUSALS", frozenset())
     # AD-1347 S3: a confined call that was filed or refused never ran either; BF-947: nor one the gate answered;
     # AD-1356 S1.1: nor one refused because its tool id is not registered; BF-965 (#1796): nor one the loop refused
-    # because its tool was not offered.
+    # because its tool was not offered; AD-1332 S1 (#1535): nor an apply_patch call the strict broker refused at
+    # prepare, which reaches the run as its bare reason code.
     assert never_ran == {
         _REFUSAL, agentic_dispatch._DEFERRED_SCHEMA_REFUSAL,
         agentic_dispatch.CONFINED_CALL_FILED, agentic_dispatch.CONFINED_CALL_NOT_FILED,
         agentic_dispatch.CONFINED_CALL_ANSWERED, agentic_dispatch.UNREGISTERED_TOOL_REFUSAL,
-        agentic_dispatch.UNOFFERED_TOOL_REFUSAL,
+        agentic_dispatch.UNOFFERED_TOOL_REFUSAL, "patch_targets_unsupported",
     }
 
 

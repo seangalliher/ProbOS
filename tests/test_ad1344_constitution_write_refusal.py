@@ -733,6 +733,7 @@ _EXPECTED_CALLERS = {
     ("src/probos/cognitive/builder_paths.py", "builder_write_refusal"),
     ("src/probos/cognitive/swe_harness/tools.py", "WriteFileTool.invoke"),
     ("src/probos/cognitive/swe_harness/tools.py", "EditFileTool.invoke"),
+    ("src/probos/cognitive/swe_harness/tools.py", "ApplyPatchTool._write_rule_refusal"),  # AD-1332 S1 (#1535)
     ("src/probos/agents/file_writer.py", "FileWriterAgent.act"),
     ("src/probos/agents/file_writer.py", "FileWriterAgent.commit_write"),
     ("src/probos/skill_framework.py", "DocxAgent.create_docx"),
@@ -757,6 +758,7 @@ _GUARDED = "guarded"
 _RESTORE = "BF-904a restore: writes back bytes a build saved before its first write to an admitted path, and removes what that build created"
 _VAULT = "the credential vault's own file (constructor-injected)"
 _RECORDINGS = "expired recordings under the recordings directory"
+_PATCH = "AD-1332 S1: a path ApplyPatchTool._write_rule_refusal judged before the patch's first write, or a temporary file beside it"
 _WRITE_SITES: dict[tuple[str, str, str], str] = {
     # #1805: commit_write creates a sibling temporary file (open "x") and replaces its target with it; both are guarded.
     ("src/probos/agents/file_writer.py", "FileWriterAgent.commit_write", "open"): _GUARDED,
@@ -774,6 +776,9 @@ _WRITE_SITES: dict[tuple[str, str, str], str] = {
     ("src/probos/cognitive/skill_catalog.py", "CognitiveSkillCatalog.remove_skill", "shutil.rmtree"): "a cataloged skill's directory; called from the Captain's skill command (commands_skill.py:293)",
     ("src/probos/cognitive/skill_forge.py", "SkillForge._write_files", ".write_text"): "under the forge's staging directory (resolved containment check, skill_forge.py:305-315)",
     ("src/probos/cognitive/skill_forge.py", "SkillForge.forge", "shutil.rmtree"): "the forge's own staging directory",
+    ("src/probos/cognitive/swe_harness/apply_patch.py", "write_atomic", "open"): _PATCH,
+    ("src/probos/cognitive/swe_harness/apply_patch.py", "write_atomic", "os.replace"): _PATCH,
+    ("src/probos/cognitive/swe_harness/apply_patch.py", "remove_file", "os.unlink"): _PATCH,
     ("src/probos/cognitive/swe_harness/tools.py", "EditFileTool.invoke", ".write_text"): _GUARDED,
     ("src/probos/cognitive/swe_harness/tools.py", "WriteFileTool.invoke", ".write_text"): _GUARDED,
     ("src/probos/skill_framework.py", "DocxAgent.create_docx", ".save"): _GUARDED,

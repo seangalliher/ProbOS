@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
+from probos.cognitive.swe_harness.apply_patch import patch_paths
+
 logger = logging.getLogger(__name__)
 
 PreHook = Callable[[dict[str, Any]], bool]
@@ -25,6 +27,8 @@ def make_blocked_paths_hook(blocked_paths: list[str]) -> PreHook:
       blocked pattern.
     - For ``run_command``: substring match against the ``command`` and
       ``working_directory`` params (if present).
+    - For ``apply_patch`` (AD-1332 S1): substring match against each path a
+      header line of the ``patch`` param names (``apply_patch.patch_paths``).
     - All other tools: hook returns True (no path semantics, no enforcement).
 
     Returns False to deny — AD-448 ToolExecutor translates this to
@@ -57,6 +61,8 @@ def make_blocked_paths_hook(blocked_paths: list[str]) -> PreHook:
                     and params["working_directory"] is not None
                 ):
                     check_targets.append(str(params["working_directory"]))
+            if tool_id == "apply_patch":  # AD-1332 S1 (#1535): every path the patch's header lines name
+                check_targets.extend(patch_paths(str(params.get("patch") or "")))
 
             for target in check_targets:
                 for pattern in patterns:
