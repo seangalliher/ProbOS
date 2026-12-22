@@ -66,6 +66,8 @@ creative_expression:
 
 The other `music` settings keep their defaults: `python_path: tools/musichost/venv/Scripts/python`, `host_config_path: tools/musichost/host.json`, `max_phrase_seconds: 45`. Relative paths anchor to the ProbOS install root, not the working directory.
 
+On Windows, make that venv with `uv venv`, as `scripts/musichost-fetch.ps1` does. The `python.exe` of a venv made by `python -m venv` or `uv sync` is CPython's venv launcher, which holds its own copy of the worker's output pipe: a worker that stops its output but keeps running is then stopped by the deadline of the call waiting for its reply (90 s for the hello) instead of within seconds. Those deadlines limit the wait for a reply. Only `exchange` also times the write of its request; for a probe, a play, the `stop` that follows a play and a health check the write has no limit of its own, so a worker that also stops reading its input can hold those calls for longer (BF-1106, #2231).
+
 ## Operator steps, in short
 
 1. Run `powershell -ExecutionPolicy Bypass -File scripts\musichost-fetch.ps1`. It makes the venv and writes `tools\musichost\host.example.json` if it is absent. It writes no `host.json`, downloads no plug-in and plays nothing.
