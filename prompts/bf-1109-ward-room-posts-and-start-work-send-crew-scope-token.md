@@ -1156,7 +1156,7 @@ No `tsc` while a gate runs.
 
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
-| Oracle | orchestrator, before M1 | §4's, then §3's | From the saved prompt, on the base: write TW and apply T1-E1, T1-E2, T2-E1 and T2-E2 (stage `tests`). Then apply WD-E1 to WD-E9, write WR, apply WP-E1, WP-E2, SW-E1 and SW-E2 (stage `final`). Each SEARCH must match exactly once on the working-tree (CRLF) form, and each §6 `old` once in stage `final`. Type-check the emitted files in a scratch tree (`tsc_oracle.ps1`) before M1. | the base tree; the sha256 of the seven edited or new files per stage |
+| Oracle | orchestrator, before M1 | §4's, then §3's | From the saved prompt, on the base: write TW and apply T1-E1, T1-E2, T2-E1 and T2-E2 (stage `tests`). Then apply WD-E1 to WD-E9, write WR, apply WP-E1, WP-E2, SW-E1 and SW-E2 (stage `final`). Each SEARCH must match exactly once on the working-tree (CRLF) form, and each §6 `old` once in stage `final`. Type-check the emitted files in a scratch tree (`tsc_oracle.ps1`) before M1. | the base tree; the sha256 of each stage's emitted files |
 | M1 | Builder | TW, T1-E1, T1-E2, T2-E1, T2-E2 | Write and apply them on the base; run Run M1. §4's table must hold: 11 red at the named assertions, 6 green, and every existing case of T1 and T2 green. Any departure is a hard stop. | each case's result and first failing assertion; the three test files' sha256 against stage `tests` |
 | M2 | Builder | WD-E1 to WD-E9, WR, WP-E1, WP-E2, SW-E1, SW-E2 | Runs A and B: all green | each run's counts and warning lines; the four production files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
