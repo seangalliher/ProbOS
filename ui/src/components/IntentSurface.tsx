@@ -22,6 +22,7 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import {
   startWakeWordLoop,
   stopWakeWordLoop,
+  setWakeWordAgentTriggers,
   getWakeWordState,
   _cancelCurrentCapture,
 } from '../audio/wakeWord';
@@ -256,22 +257,11 @@ export function IntentSurface() {
 
   /* ── AD-705: wake-word loop single-owner mount.
      Off by default; Captain explicitly opts in via DecisionSurface toggle.
-     The loop posts routed transcripts back through the standard chat path. */
+     The loop posts routed transcripts back through the standard chat path.
+     BF-1103 (#2034 F260): the loop starts and stops on the toggle only; the agents' wake phrases reach it from the next effect. */
   useEffect(() => {
     if (!wakeWordEnabled) return;
     let cancelled = false;
-    // AD-718c E6: collect per-agent wake phrases from the live store map.
-    // Empty / missing wake_phrase fields are skipped, so no trigger is
-    // registered when an agent has not authored one.
-    const agentTriggers = Array.from(agentsMap.values())
-      .filter((a) => {
-        const wp = a.voice_profile?.wake_phrase;
-        return typeof wp === 'string' && wp.length > 0;
-      })
-      .map((a) => ({
-        callsign: a.callsign,
-        phrase: a.voice_profile!.wake_phrase!,
-      }));
     const onWake = (routed: { surface: 'system' | 'agent'; agentCallsign?: string; cleanedText: string }): void => {
       if (cancelled) return;
       const text = (routed.cleanedText || '').trim();
@@ -309,11 +299,31 @@ export function IntentSurface() {
         if (form) form.requestSubmit();
       }, 50);
     };
-    void startWakeWordLoop(onWake, { agentTriggers });
+    void startWakeWordLoop(onWake);
     return () => {
       cancelled = true;
       stopWakeWordLoop();
     };
+  }, [wakeWordEnabled]);
+
+  /* BF-1103 (#2034 F260): the agents' wake phrases reach the running loop without restarting it. The store replaces its
+     agents Map on state_snapshot, agent_state, trust_update and node_start, so this effect runs on each and hands the
+     loop the list again; the setter only replaces the list. Declared after the loop's effect: in the commit that turns
+     the toggle on, the start runs first and this effect sets the list after it. */
+  useEffect(() => {
+    if (!wakeWordEnabled) return; // BF-1103 (#2034 F260): no loop to hand the list to
+    // AD-718c E6: collect per-agent wake phrases from the live store map.
+    // Empty / missing wake_phrase fields are skipped, so no trigger is
+    // registered when an agent has not authored one.
+    setWakeWordAgentTriggers(Array.from(agentsMap.values())
+      .filter((a) => {
+        const wp = a.voice_profile?.wake_phrase;
+        return typeof wp === 'string' && wp.length > 0;
+      })
+      .map((a) => ({
+        callsign: a.callsign,
+        phrase: a.voice_profile!.wake_phrase!,
+      })));
   }, [wakeWordEnabled, agentsMap]);
 
   /* ── AD-705a / BF-309: offline STT subscription for the MAIN CHAT.
