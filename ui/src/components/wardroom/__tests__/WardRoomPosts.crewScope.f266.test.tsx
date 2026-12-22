@@ -54,28 +54,6 @@ function threadOf(id: string): WardRoomThread {
   };
 }
 
-function installNetwork(): void {
-  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const method = init?.method ?? 'GET';
-    const post = /^\/api\/wardroom\/threads\/([^/]+)\/posts$/.exec(url);
-    if (post !== null && method === 'POST') {
-      if (post[1] === heldThread) return new Promise<Response>((resolve) => { pendingPost = resolve; });
-      const response = answer(postAnswer.status, postAnswer.body);
-      postResponses.push(response);
-      return Promise.resolve(response);
-    }
-    const detail = /^\/api\/wardroom\/threads\/([^/]+)$/.exec(url);
-    if (detail !== null && method === 'GET') {
-      return Promise.resolve(answer(200, { thread: threadOf(detail[1]), posts: [] }));
-    }
-    if (url === `/api/agent/${AGENT}/chat` && method === 'POST') {
-      return Promise.resolve(answer(200, { response: 'Acknowledged.' }));
-    }
-    return Promise.resolve(answer(200, {}));
-  }));
-}
-
 /** The posts made to `threadId`, in order, with their headers read through `Headers`. */
 function posts(threadId: string): Array<{ body: JsonValue; headers: Headers }> {
   return vi.mocked(globalThis.fetch).mock.calls
@@ -144,7 +122,28 @@ beforeEach(() => {
   heldThread = null;
   pendingPost = null;
   postResponses.length = 0;
-  installNetwork();
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const post = /^\/api\/wardroom\/threads\/([^/]+)\/posts$/.exec(url);
+    if (post !== null && method === 'POST') {
+      if (post[1] === heldThread) return new Promise<Response>((resolve) => { pendingPost = resolve; });
+      const response = answer(postAnswer.status, postAnswer.body);
+      postResponses.push(response);
+      return Promise.resolve(response);
+    }
+    const detail = /^\/api\/wardroom\/threads\/([^/]+)$/.exec(url);
+    if (detail !== null && method === 'GET') {
+      return Promise.resolve(answer(200, { thread: threadOf(detail[1]), posts: [] }));
+    }
+    if (url === `/api/agent/${AGENT}/chat` && method === 'POST') {
+      return Promise.resolve(answer(200, { response: 'Acknowledged.' }));
+    }
+    if (url === '/api/chat/attachments/multipart' && method === 'POST') {
+      return Promise.resolve(answer(200, { attachment_id: 'f266-att', mime: 'image/png' }));
+    }
+    return Promise.resolve(answer(200, {}));
+  }));
 });
 
 afterEach(() => {
@@ -278,6 +277,34 @@ describe('BF-1109 the channel reply carries the page\'s crew-scope token; a refu
     } finally {
       releasePost(answer(200, {}));
     }
+  });
+
+  it('C7 a notice outside a DM shows none of the DM\'s staged attachments or its upload error', async () => {
+    postAnswer = { status: 400, body: { detail: 'Thread is locked' } };
+    seedDm();
+    render(<WardRoomThreadDetail />);
+    const picker = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(picker).not.toBeNull();
+    const oversized = new File(['x'], 'big.png', { type: 'image/png' });
+    Object.defineProperty(oversized, 'size', { value: 10 * 1024 * 1024 + 1 });
+    Object.defineProperty(picker, 'files', {
+      value: [new File(['x'], 'drill.png', { type: 'image/png' }), oversized], configurable: true,
+    });
+    fireEvent.change(picker);
+    await waitFor(() => expect(screen.queryByText(/^Too large: big\.png/)).not.toBeNull());
+    expect(screen.queryByText('drill.png')).not.toBeNull();
+
+    await act(async () => { useStore.getState().setWardRoomView('channels'); });
+    expect(screen.queryByTestId('wardroom-dm-attach-button')).toBeNull();
+
+    typeAndEnter(TEXT);
+    await waitFor(() => expect(posts(THREAD_A)).toHaveLength(1));
+    await flush();
+
+    expect(posts(THREAD_A)[0].body).toEqual({ author_id: 'captain', body: TEXT, author_callsign: 'Captain' });
+    expect(screen.queryByTestId(NOTICE)?.textContent).toBe(REFUSED_400);
+    expect(screen.queryByText('drill.png')).toBeNull();
+    expect(screen.queryByText(/^Too large: big\.png/)).toBeNull();
   });
 });
 

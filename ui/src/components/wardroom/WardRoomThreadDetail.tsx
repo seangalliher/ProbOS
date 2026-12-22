@@ -95,6 +95,8 @@ export function WardRoomThreadDetail() {
   );
   const isThinking = dmPending?.threadId === activeThread;
   const shownDenial = denials[activeThread] ?? null;
+  // BF-1109: the strip's attachment chips and its upload and share errors show only in a DM with a resolvable target.
+  const resolvableDm = Boolean(isDm && targetAgentId);
 
   // AD-574b: Synchronous DM reply via /api/agent/{id}/chat with dual-write to
   // Ward Room. Falls back to async post-only path when not a DM view, when
@@ -347,8 +349,8 @@ export function WardRoomThreadDetail() {
       {/* AD-730-1: attachment chip strip (DM-only). Renders above the
           textarea when the picker has staged at least one file or after a
           failed upload so the operator sees the error.
-          BF-1109 (#2034 F266): it also holds the open thread's notice, outside a DM too. */}
-      {(shownDenial || (isDm && targetAgentId && (pendingAttachments.length > 0 || attachError || shareError))) && (
+          BF-1109 (#2034 F266): it also holds the open thread's notice, outside a DM too; its chips and errors stay DM-only. */}
+      {(shownDenial || (resolvableDm && (pendingAttachments.length > 0 || attachError || shareError))) && (
         <div
           data-testid="wardroom-dm-attachment-chips"
           style={{
@@ -358,7 +360,7 @@ export function WardRoomThreadDetail() {
             fontSize: 11,
           }}
         >
-          {pendingAttachments.map(a => (
+          {resolvableDm && pendingAttachments.map(a => (
             <span key={a.attachment_id} style={{
               display: 'inline-flex', alignItems: 'center', gap: 4,
               background: 'rgba(240,176,96,0.10)',
@@ -381,10 +383,10 @@ export function WardRoomThreadDetail() {
               >×</button>
             </span>
           ))}
-          {attachError && (
+          {resolvableDm && attachError && (
             <span style={{ color: '#ff8080' }}>{attachError}</span>
           )}
-          {shareError && (
+          {resolvableDm && shareError && (
             <span data-testid="wardroom-dm-share-error" style={{ color: '#ff8080' }}>{shareError}</span>
           )}
           {shownDenial && (
