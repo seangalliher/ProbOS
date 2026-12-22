@@ -52,3 +52,19 @@ export function errorCode(body: unknown): string | null {
 export function errorMessage(body: unknown): string | null {
   return detailField(body, 'message');
 }
+
+/* BF-1102 (#2034 F9): the Captain's words for each answer of `require_crew_scope` (`src/probos/routers/auth.py:53`,
+ * `:68`, `:72`). It is a dependency, so it answers before the route's handler runs: nothing was sent. */
+const CREW_SCOPE_TOKEN_REQUIRED = 'The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.';
+const CREW_SCOPE_TOKEN_REFUSED = "The token in this page's address was refused. Nothing was sent.";
+const CREW_SCOPE_TOKEN_UNAVAILABLE = 'The crew-scope token cannot be read on the vessel. Nothing was sent.';
+
+/** The text for a refusal by the route's crew-scope check, or `null` for any other answer. Keyed on the status and
+ *  the code together: a 403 also carries an intent refusal (`chat/policyDenial.ts`), which keeps its caller's text. */
+export function crewScopeRefusal(status: number, body: unknown): string | null {
+  const code = errorCode(body);
+  if (status === 401 && code === 'missing_or_malformed_authorization') return CREW_SCOPE_TOKEN_REQUIRED;
+  if (status === 401 && code === 'invalid_token') return CREW_SCOPE_TOKEN_REFUSED;
+  if (status === 403 && code === 'crew_scope_token_unavailable') return CREW_SCOPE_TOKEN_UNAVAILABLE;
+  return null;
+}

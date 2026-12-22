@@ -9,6 +9,7 @@ import {
   speakResponse, stripMarkdownForSpeech, flushSpeechQueue, stopSpeaking, stopSpeakingFor, type VoiceProfile,
 } from '../../audio/voice';
 import { denialNotice, policyDenialOf } from '../../chat/policyDenial';
+import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
 import { useMeetingVoice } from '../../audio/useMeetingVoice';
 import type { PerAgentReply } from '../../audio/meetingVoice';
 import { callSpeaker, mayPlayCallAudio } from '../../audio/callSpeaker';
@@ -467,6 +468,11 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const [sending, setSending] = useState(false);
   const [listening, setListening] = useState(false);
   const [heldUtterance, setHeldUtterance] = useState<string | null>(null); // BF-1088 (#2183): call speech held until the reply ends
+  // BF-1102 (#2034 F9): a refusal by the chat route's crew-scope check, kept with the agent of the refused turn and
+  // shown above the composer, as the Ward Room's refusal strip is, so it shows with or without an active thread.
+  const [crewScopeNotice, setCrewScopeNotice] = useState<{ agentId: string; text: string } | null>(null);
+  // BF-1102: the number of the latest attempt from this view (a send, or a transcript of the 1:1 arm).
+  const crewScopeAttemptRef = useRef(0);
   // BF-294b — real-time amplitude meter for MicIndicator (0..1, smoothed
   // via EMA at RAF cadence). Stays at 0 when the voiceActivity loop
   // isn't armed (App.tsx gates it on perception.vad_engagement_enabled),
@@ -1440,11 +1446,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     if (hasRecentExchange(useStore.getState().threadMessages.get(tid), Date.now())) return;
     const token = greetTokenRef.current;
     try {
-      const res = await fetch(`/api/agent/${requestAgentId}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: CALL_OPEN_TRIGGER, system_trigger: true, thread_id: tid }),
-      });
+      // BF-1102 (#2034 F9): the page's crew-scope token. A refused greeting opens the call quietly, as any failed
+      // greeting does (the checks below).
+      const res = await jsonPost(`/api/agent/${requestAgentId}/chat`, { message: CALL_OPEN_TRIGGER, system_trigger: true, thread_id: tid });
       const data = await res.json();
       // Yield-if-you-speak-first: the Captain sent a message while the greeting
       // was generating -> drop it (their real turn already has the agent's
@@ -1975,6 +1979,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     let unheldView: AD791aChatThreadView | null = null;
     setInput('');
     setSending(true);
+    setCrewScopeNotice(null); // BF-1102: a new attempt; a refusal of it shows its own notice
+    const crewScopeAttempt = ++crewScopeAttemptRef.current; // BF-1102: this send is now the latest attempt
     // AD-1062: the Captain spoke — invalidate any in-flight call-open greeting so
     // it yields to this real turn instead of double-greeting / talking over.
     greetTokenRef.current += 1;
@@ -2288,12 +2294,16 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         attachment_ids: attachmentIds,
       };
       if (knownThreadId) requestBody.thread_id = knownThreadId;
-      const res = await fetch(`/api/agent/${requestAgentId}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody),
-      });
+      const res = await jsonPost(`/api/agent/${requestAgentId}/chat`, requestBody); // BF-1102: the page's crew-scope token
       const data = await res.json();
+      // BF-1102 (#2034 F9): a refusal by the route's crew-scope check is the vessel's answer, not the agent's: the
+      // notice above the composer, never the agent-authored '(no response)' below.
+      const sendRefusal = crewScopeRefusal(res.status, data);
+      if (sendRefusal !== null) {
+        if (crewScopeAttemptRef.current !== crewScopeAttempt) return; // BF-1102: a newer send or open-mic turn owns the notice
+        setCrewScopeNotice({ agentId: requestAgentId, text: sendRefusal });
+        return;
+      }
       const responseThreadId = typeof data?.thread_id === 'string' && data.thread_id.length > 0
         ? data.thread_id
         : knownThreadId;
@@ -2561,6 +2571,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       for (const retireReply of [...pendingReplies]) retireReply();
     };
     let replyTurn = 0;
+    let armNoticeAttempt = 0; // BF-1102: the attempt number of this arm's latest transcript
     let ending = false; // BF-1025 S2a: set when this view ends the arm
     endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (chat)
     const armOpts: ArmOptions = {
@@ -2580,6 +2591,14 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       },
       onTranscript: (text: string) => {
         setInput(text);
+        armNoticeAttempt = ++crewScopeAttemptRef.current; // BF-1102: this open-mic turn is now the latest attempt
+        setCrewScopeNotice(null); // BF-1102: a new open-mic turn; a refusal of it shows its own notice
+      },
+      // BF-1102 (#2034 F9): a voice turn the route's crew-scope check refused is shown above the composer, not dropped,
+      // unless a newer attempt has started since this arm's latest transcript (the notice is one slot).
+      onRefused: (notice: string) => {
+        if (crewScopeAttemptRef.current !== armNoticeAttempt) return; // BF-1102: a newer attempt owns the notice
+        setCrewScopeNotice({ agentId: armAgentId, text: notice });
       },
       // BF-290: wire agent-reply path. Without this the controller posts the
       // user transcript, gets a reply, calls _opts?.onAgentReply?.(replyText)
@@ -3032,6 +3051,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       {openMicReleased && (
         <div data-testid="bf1025-open-mic-released" role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>
           Open mic off. Press the mic to turn it back on.
+        </div>
+      )}
+      {/* BF-1102 (#2034 F9): the route's crew-scope check refused the last turn from this view; shown while this view shows that turn's agent. */}
+      {crewScopeNotice !== null && crewScopeNotice.agentId === agentId && (
+        <div data-testid="bf1102-crew-scope-notice" role="status" style={{ padding: '6px 12px', color: '#f0b060', fontSize: 11 }}>
+          {crewScopeNotice.text}
         </div>
       )}
       {(pendingAttachments.length > 0 || attachError) && (
