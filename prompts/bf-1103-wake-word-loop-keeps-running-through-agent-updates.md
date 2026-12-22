@@ -1,0 +1,905 @@
+# BF-1103 -- the wake-word loop no longer restarts when the store replaces its agents map, and a start overtaken by a stop arms nothing (#2034 F260)
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-21
+**Status:** ready to build after BF-1102's merge. The blocks are written against the blobs in §15, at tree `44cb8bbf0388a6221c3781414af6c34840f69333` (`origin/main` `0ed2fc4a4` plus BF-1102's candidate, which changes none of this change's files). If a blob differs at the build base, re-anchor mechanically; ask the Architect if a design point moves.
+**Dependencies:** none in code.
+**Estimated tests:** §4 (8 new cases in 2 new files; one added line in the engage mock).
+**Save as:** `prompts/bf-1103-wake-word-loop-keeps-running-through-agent-updates.md`
+
+## 0. Scope
+
+**In scope (UI only):**
+- the loop's trigger list becomes a value set on the running loop (`setWakeWordAgentTriggers`);
+- IntentSurface starts and stops the loop on `wakeWordEnabled` only, and hands it the agents' wake phrases from a second effect;
+- a start that a teardown overtook during its device probe or its model probe returns without arming.
+
+Files: `ui/src/audio/wakeWord.ts`, `ui/src/components/IntentSurface.tsx`, `ui/src/__tests__/IntentSurface.engage.test.tsx` (one line), two new test files.
+
+**Not in scope.** Changing any of these is a hard stop:
+- every file under `src/`, `tests/`, `config/`, `scripts/`, `desktop/`, `ui/e2e/`, and any built `ui/dist`;
+- `speechInput.ts`, `speechRecognitionArbiter.ts`, `WakeWordIndicator.tsx`, `useStore.ts`;
+- #2034 F261 and F262 (the next wave), F254, F257, and §9's W5.
+
+## 1. Problem (anchors in tree `44cb8bbf0`)
+
+1. **The restart.** The effect that runs the loop (`IntentSurface.tsx:260-317`) depends on `[wakeWordEnabled, agentsMap]` (`:317`). Its cleanup calls `stopWakeWordLoop()` (`:315`).
+   - The store replaces its agents Map on `state_snapshot` (`useStore.ts:3443`), `agent_state` (`:3647`, `:3676`), `trust_update` (`:3685`, `:3690`) and `node_start` (`:3744`, `:3748`). The last three keep each agent's other fields (`:3650-3655`, `:3688`, `:3747`).
+   - Each replacement stops the loop and starts it again.
+   - The teardown clears a command being captured without `onWake` (`wakeWord.ts:622-648`).
+   - `_setState('off')` hides the indicator (`WakeWordIndicator.tsx:57-59`).
+   - The new start probes again with `HEAD` requests (`wakeWord.ts:322`) and announces `fallback-armed` with `onnx_load_failed` (`:259`).
+2. **The race.** Before its first await, `startWakeWordLoop` sets `_onWake`, `_options` and the subscriptions, and leaves the state `off` (`:177-208`). It then awaits the device probe (`:231`) and the model probe (`:247`).
+   - A stop during those awaits tears the loop down (`:273-275`).
+   - The start then resumes at `:256-268` with no check: it announces `fallback-armed` and starts a recognition with `_onWake` null (`:561`) and no holder subscription.
+   - If a new start ran in between, both starts open a recognition, and the second replaces the first (`speechInput.ts:97-101`).
+
+## 2. Solution (where another section restates a rule, this section governs)
+
+1. **The trigger list is a value of the running loop.** `setWakeWordAgentTriggers(triggers)` replaces `_options.agentTriggers` and changes nothing else.
+   - A command captured after a static wake phrase is routed at its commit with the list current then (`_buildAgentsMap`, `wakeWord.ts:594-605`).
+   - An empty list leaves the static phrases only.
+   - `startWakeWordLoop` sets the list from its options; the teardown clears it (`:648`).
+2. **IntentSurface.**
+   - The loop's effect depends on `[wakeWordEnabled]` and calls `startWakeWordLoop(onWake)`.
+   - A second effect, declared after it, depends on `[wakeWordEnabled, agentsMap]`. It returns while the toggle is off; otherwise it calls the setter with the list derived as before (AD-718c E6).
+   - It runs on each replacement of the Map; the setter is idempotent and restarts nothing.
+   - Declaration order: in the commit that turns the toggle on, the start's synchronous part runs first, then the setter.
+3. **A start overtaken by a teardown.** The start keeps its own `AbortController`, which the teardown aborts (`:639-641`). After the device probe's await and after the model probe, the start returns if that controller is aborted.
+
+**Rejected:**
+- A serialized trigger key from a store selector: the setter is still needed, and the key saves only an idempotent call.
+- Reading the list at start only: the list would go stale for the loop's life.
+- `useEffectEvent`: it replaces only the read at start.
+- Restarting on a change of content: a change would still drop a capture.
+- A generation counter: the controller exists already.
+- Making a second start a no-op while one is pending: it changes the path that ends off with a reason (`:213-220`); considered, deferred.
+
+*Decided by the Architect within the delegated envelope:* no control is weakened; a stale start no longer opens the microphone.
+
+## 3. The change
+
+### 3.1 `ui/src/audio/wakeWord.ts`
+
+**WW-E1** (`:161-168`)
+
+SEARCH:
+```ts
+export function onWakeWordState(
+  fn: (state: WakeWordState, detail?: WakeWordStateDetail) => void,
+): () => void {
+  _stateListeners.add(fn);
+  return () => {
+    _stateListeners.delete(fn);
+  };
+}
+```
+REPLACE:
+```ts
+export function onWakeWordState(
+  fn: (state: WakeWordState, detail?: WakeWordStateDetail) => void,
+): () => void {
+  _stateListeners.add(fn);
+  return () => {
+    _stateListeners.delete(fn);
+  };
+}
+
+/** BF-1103 (#2034 F260): replace the per-agent wake triggers (AD-718c) the loop matches, without restarting its
+ *  recognition. A command captured after a static wake phrase is routed at its commit with the list current then. An
+ *  empty list leaves the static wake phrases only. `startWakeWordLoop` sets the list from its options, and the loop's
+ *  teardown clears it. */
+export function setWakeWordAgentTriggers(triggers: ReadonlyArray<AgentTrigger>): void {
+  _options = { ..._options, agentTriggers: triggers };
+}
+```
+
+**WW-E2** (`:180-182`)
+
+SEARCH:
+```ts
+  _onWake = onWake;
+  _options = opts;
+  _abortController = new AbortController();
+```
+REPLACE:
+```ts
+  _onWake = onWake;
+  _options = opts;
+  // BF-1103 (#2034 F260): this start's own controller. The teardown aborts it, so a start that resumes from an await
+  // after a teardown returns without arming.
+  const controller = new AbortController();
+  _abortController = controller;
+```
+
+**WW-E3** (`:231-232`)
+
+SEARCH:
+```ts
+      const devices = await mediaDevices.enumerateDevices();
+      const hasAudioInput = devices.some((d) => d.kind === 'audioinput');
+```
+REPLACE:
+```ts
+      const devices = await mediaDevices.enumerateDevices();
+      if (controller.signal.aborted) return; // BF-1103 (#2034 F260): a teardown ran during the device probe
+      const hasAudioInput = devices.some((d) => d.kind === 'audioinput');
+```
+
+**WW-E4** (`:253-256`)
+
+SEARCH:
+```ts
+    onnxLoaded = false;
+  }
+
+  if (onnxLoaded) {
+```
+REPLACE:
+```ts
+    onnxLoaded = false;
+  }
+  if (controller.signal.aborted) return; // BF-1103 (#2034 F260): a teardown ran during the model probe
+
+  if (onnxLoaded) {
+```
+
+### 3.2 `ui/src/components/IntentSurface.tsx`
+
+**IS-E1** (`:22-27`)
+
+SEARCH:
+```ts
+import {
+  startWakeWordLoop,
+  stopWakeWordLoop,
+  getWakeWordState,
+  _cancelCurrentCapture,
+} from '../audio/wakeWord';
+```
+REPLACE:
+```ts
+import {
+  startWakeWordLoop,
+  stopWakeWordLoop,
+  setWakeWordAgentTriggers,
+  getWakeWordState,
+  _cancelCurrentCapture,
+} from '../audio/wakeWord';
+```
+
+**IS-E2** (`:257-275`)
+
+SEARCH:
+```ts
+  /* ── AD-705: wake-word loop single-owner mount.
+     Off by default; Captain explicitly opts in via DecisionSurface toggle.
+     The loop posts routed transcripts back through the standard chat path. */
+  useEffect(() => {
+    if (!wakeWordEnabled) return;
+    let cancelled = false;
+    // AD-718c E6: collect per-agent wake phrases from the live store map.
+    // Empty / missing wake_phrase fields are skipped, so no trigger is
+    // registered when an agent has not authored one.
+    const agentTriggers = Array.from(agentsMap.values())
+      .filter((a) => {
+        const wp = a.voice_profile?.wake_phrase;
+        return typeof wp === 'string' && wp.length > 0;
+      })
+      .map((a) => ({
+        callsign: a.callsign,
+        phrase: a.voice_profile!.wake_phrase!,
+      }));
+    const onWake = (routed: { surface: 'system' | 'agent'; agentCallsign?: string; cleanedText: string }): void => {
+```
+REPLACE:
+```ts
+  /* ── AD-705: wake-word loop single-owner mount.
+     Off by default; Captain explicitly opts in via DecisionSurface toggle.
+     The loop posts routed transcripts back through the standard chat path.
+     BF-1103 (#2034 F260): the loop starts and stops on the toggle only; the agents' wake phrases reach it from the next effect. */
+  useEffect(() => {
+    if (!wakeWordEnabled) return;
+    let cancelled = false;
+    const onWake = (routed: { surface: 'system' | 'agent'; agentCallsign?: string; cleanedText: string }): void => {
+```
+
+**IS-E3** (`:312-317`)
+
+SEARCH:
+```ts
+    void startWakeWordLoop(onWake, { agentTriggers });
+    return () => {
+      cancelled = true;
+      stopWakeWordLoop();
+    };
+  }, [wakeWordEnabled, agentsMap]);
+```
+REPLACE:
+```ts
+    void startWakeWordLoop(onWake);
+    return () => {
+      cancelled = true;
+      stopWakeWordLoop();
+    };
+  }, [wakeWordEnabled]);
+
+  /* BF-1103 (#2034 F260): the agents' wake phrases reach the running loop without restarting it. The store replaces its
+     agents Map on state_snapshot, agent_state, trust_update and node_start, so this effect runs on each and hands the
+     loop the list again; the setter only replaces the list. Declared after the loop's effect: in the commit that turns
+     the toggle on, the start runs first and this effect sets the list after it. */
+  useEffect(() => {
+    if (!wakeWordEnabled) return; // BF-1103 (#2034 F260): no loop to hand the list to
+    // AD-718c E6: collect per-agent wake phrases from the live store map.
+    // Empty / missing wake_phrase fields are skipped, so no trigger is
+    // registered when an agent has not authored one.
+    setWakeWordAgentTriggers(Array.from(agentsMap.values())
+      .filter((a) => {
+        const wp = a.voice_profile?.wake_phrase;
+        return typeof wp === 'string' && wp.length > 0;
+      })
+      .map((a) => ({
+        callsign: a.callsign,
+        phrase: a.voice_profile!.wake_phrase!,
+      })));
+  }, [wakeWordEnabled, agentsMap]);
+```
+
+### 3.3 `ui/src/__tests__/IntentSurface.engage.test.tsx`
+
+**E-T1** (`:21-22`). The factory returns every export IntentSurface reads; after IS-E1 that includes the setter.
+
+SEARCH:
+```ts
+  stopWakeWordLoop: () => {},
+  getWakeWordState: () => 'idle',
+```
+REPLACE:
+```ts
+  stopWakeWordLoop: () => {},
+  setWakeWordAgentTriggers: () => {}, // BF-1103 (#2034 F260): IntentSurface hands the loop the agents' wake phrases
+  getWakeWordState: () => 'idle',
+```
+
+## 4. Tests
+
+There are two new files, each written whole:
+- **TW** = `ui/src/__tests__/wakeWord.triggers.bf1103.test.ts`: the real `speechInput` and arbiter, with the fake recognizer of `wakeWord.park.bf1099.test.ts:30-68`; `fetch` and `navigator.mediaDevices` are stubbed per case.
+- **TS** = `ui/src/__tests__/IntentSurface.wakeWordLoop.bf1103.test.tsx`: the real store and its `handleEvent`; the wake-word module is mocked and records the calls.
+
+**Eight cases:** seven are red on the base, one is a green guard.
+
+- **Release when an assertion fails:**
+  - every deferred probe is resolved, and every start awaited, in its case's `finally`;
+  - `afterEach` resets the loop, the live recognition, the leases and the stubs.
+- **TW reads the setter from the module namespace at call time,** so the file loads on the base, where the export does not exist.
+
+| Case | File | Base | The first assertion that fails on the base |
+|---|---|---|---|
+| T-R1 | TW | red | the state is `fallback-armed`, not `off` |
+| T-R2 | TW | red | the detail is `{ fallbackReason: 'speech_recognition_unavailable' }`, not `{}` |
+| T-R3 | TW | red | `recognizers` has length 2, not 1 |
+| T-K1 | TW | red | the call throws `TypeError` (`setWakeWordAgentTriggers` is not a function) |
+| IS-R1 | TS | red | `count('start')` is 4, not 1 |
+| IS-K1 | TS | red | `loop.calls.slice(0, 2)` is `['start']` |
+| IS-K2 | TS | red | the last trigger list is `undefined` |
+| IS-G1 | TS | green | (guard: a toggled-off surface hands the loop nothing) |
+
+**TW (new file `ui/src/__tests__/wakeWord.triggers.bf1103.test.ts`):**
+```ts
+// BF-1103 (#2034 F260): the wake-word loop takes a new list of agents' wake phrases without restarting, and a start
+// that a teardown overtakes during its device probe or its model probe arms nothing.
+// Real speechInput and arbiter; a faked browser recognizer; fetch and navigator.mediaDevices stubbed per case.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+vi.mock('../audio/voice', () => ({
+  flushSpeechQueue: vi.fn(),
+  getServerVoiceCatalogue: vi.fn(async () => null),
+  onSpeechEvent: vi.fn(() => () => undefined),
+}));
+
+import {
+  startWakeWordLoop,
+  stopWakeWordLoop,
+  getWakeWordState,
+  getMicPermissionState,
+  _getStateDetail,
+  _cancelCurrentCapture,
+  _resetForTests as _resetWakeWord,
+} from '../audio/wakeWord';
+// The setter is read from the namespace at call time, so this file loads on the base, where it does not exist.
+import * as wakeWordModule from '../audio/wakeWord';
+import { stopListening } from '../audio/speechInput';
+import {
+  currentHolder,
+  PRIORITY_WAKE_WORD,
+  _resetForTests as _resetArbiter,
+} from '../audio/speechRecognitionArbiter';
+
+interface FakeRecognizer {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: unknown) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  onspeechend: (() => void) | null;
+  start: ReturnType<typeof vi.fn>;
+  abort: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+}
+
+const recognizers: FakeRecognizer[] = [];
+
+function fakeRecognizerClass() {
+  // A regular function, so `new` works (speechInput.test.ts:24-27).
+  return vi.fn(function () {
+    const recognizer: FakeRecognizer = {
+      continuous: false,
+      interimResults: false,
+      lang: '',
+      onresult: null,
+      onerror: null,
+      onend: null,
+      onspeechend: null,
+      start: vi.fn(),
+      abort: vi.fn(),
+      stop: vi.fn(),
+    };
+    recognizers.push(recognizer);
+    return recognizer;
+  });
+}
+
+/** A final result, as the browser's recognizer delivers it to `onresult`. */
+function hear(recognizer: FakeRecognizer, transcript: string): void {
+  recognizer.onresult!({ results: { length: 1, 0: { 0: { transcript }, isFinal: true } } });
+}
+
+const WAKE = { holder: 'wake_word', priority: PRIORITY_WAKE_WORD };
+
+// The loop's model probe (`_loadOnnxRuntime`) fetches with HEAD; this stub answers "no model".
+let fetchMock = vi.fn(async (): Promise<{ ok: boolean }> => ({ ok: false }));
+
+describe('BF-1103 the wake-word loop\'s trigger list, and a start overtaken by a teardown', () => {
+  beforeEach(() => {
+    _resetWakeWord();
+    stopListening();
+    _resetArbiter();
+    recognizers.length = 0;
+    vi.stubGlobal('SpeechRecognition', fakeRecognizerClass());
+    fetchMock = vi.fn(async (): Promise<{ ok: boolean }> => ({ ok: false }));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    // Runs after a failed assertion too: the loop, the live recognition and every lease are released here.
+    _resetWakeWord();
+    stopListening();
+    _resetArbiter();
+    Reflect.deleteProperty(navigator, 'mediaDevices');
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('T-R1: a stop during the start\'s model probe leaves the loop off with nothing listening (#2034 F260)', async () => {
+    let openProbe!: () => void;
+    const gate = new Promise<void>((resolve) => { openProbe = resolve; });
+    fetchMock.mockImplementation(async () => { await gate; return { ok: false }; });
+    const starting = startWakeWordLoop(() => undefined);
+    try {
+      // Premise: the start has not armed: no state was announced and nothing listens.
+      expect(getWakeWordState()).toBe('off');
+      expect(recognizers).toHaveLength(0);
+      stopWakeWordLoop(); // what IntentSurface's effect cleanup does when the toggle goes off or the surface unmounts
+    } finally {
+      openProbe();
+      await starting;
+    }
+    // On the base: the start resumes, announces fallback-armed and opens a recognition under the wake-word lease.
+    expect(getWakeWordState()).toBe('off');
+    expect(recognizers).toHaveLength(0);
+    expect(currentHolder()).toBeNull();
+  });
+
+  it('T-R2: a stop during the start\'s device probe leaves no trace of the probe\'s result (#2034 F260)', async () => {
+    let finishProbe!: (devices: Array<{ kind: string }>) => void;
+    const probe = new Promise<Array<{ kind: string }>>((resolve) => { finishProbe = resolve; });
+    const enumerateDevices = vi.fn(() => probe);
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { enumerateDevices } });
+    const starting = startWakeWordLoop(() => undefined);
+    try {
+      // Premise: the start called the device probe and waits for it.
+      expect(enumerateDevices).toHaveBeenCalledTimes(1);
+      expect(getWakeWordState()).toBe('off');
+      stopWakeWordLoop();
+    } finally {
+      finishProbe([]); // no audio input device
+      await starting;
+    }
+    // On the base: the resumed start announces off with a fallback reason and marks the microphone unavailable.
+    expect(_getStateDetail()).toEqual({});
+    expect(getWakeWordState()).toBe('off');
+    expect(getMicPermissionState()).toBe('pending');
+  });
+
+  it('T-R3: a start superseded by a stop and a new start during its model probe opens no recognition, and the new start owns the loop (#2034 F260)', async () => {
+    let openProbe!: () => void;
+    const gate = new Promise<void>((resolve) => { openProbe = resolve; });
+    fetchMock.mockImplementation(async () => { await gate; return { ok: false }; });
+    const firstWake = vi.fn();
+    const secondWake = vi.fn();
+    const first = startWakeWordLoop(firstWake);
+    let second: Promise<void> | undefined;
+    try {
+      // Premise: the first start has not armed.
+      expect(getWakeWordState()).toBe('off');
+      stopWakeWordLoop();
+      second = startWakeWordLoop(secondWake); // the toggle off and on again, or the base's effect re-running
+    } finally {
+      openProbe();
+      await first;
+      await second;
+    }
+    // On the base: both starts open a recognition, and the second aborts the first.
+    expect(recognizers).toHaveLength(1);
+    expect(recognizers[0].abort).not.toHaveBeenCalled();
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(currentHolder()).toEqual(WAKE);
+    hear(recognizers[0], 'computer status report');
+    await vi.advanceTimersByTimeAsync(1500); // the silence timer
+    expect(secondWake).toHaveBeenCalledExactlyOnceWith({ surface: 'system', cleanedText: 'status report' });
+    expect(firstWake).not.toHaveBeenCalled();
+  });
+
+  it('T-K1: a trigger update while a command is captured keeps the capture and its recognition, and the command is routed with the new list (#2034 F260)', async () => {
+    const onWake = vi.fn();
+    await startWakeWordLoop(onWake, { agentTriggers: [{ callsign: 'ezri', phrase: 'hello ezri' }] });
+    hear(recognizers[0], 'computer nova status');
+    // Premise: the wake phrase reached the loop through speechInput; the command is being captured.
+    expect(getWakeWordState()).toBe('fallback-capturing');
+    expect(recognizers).toHaveLength(1);
+    // On the base: TypeError, the base exports no setter.
+    wakeWordModule.setWakeWordAgentTriggers([{ callsign: 'nova', phrase: 'hello nova' }]);
+    expect(getWakeWordState()).toBe('fallback-capturing');
+    expect(recognizers).toHaveLength(1);
+    expect(recognizers[0].abort).not.toHaveBeenCalled();
+    expect(currentHolder()).toEqual(WAKE);
+    await vi.advanceTimersByTimeAsync(1500); // the silence timer
+    expect(onWake).toHaveBeenCalledExactlyOnceWith({ surface: 'agent', agentCallsign: 'nova', cleanedText: 'status' });
+    expect(getWakeWordState()).toBe('fallback-armed');
+    hear(recognizers[0], 'hello ezri report');
+    expect(getWakeWordState()).toBe('fallback-armed'); // the replaced phrase no longer wakes the loop
+    hear(recognizers[0], 'hello nova report');
+    expect(getWakeWordState()).toBe('fallback-capturing');
+    expect(_getStateDetail()).toEqual({ trigger: 'hello nova' });
+    _cancelCurrentCapture();
+    wakeWordModule.setWakeWordAgentTriggers([]);
+    hear(recognizers[0], 'hello nova report');
+    expect(getWakeWordState()).toBe('fallback-armed'); // an empty list leaves the static phrase only
+    hear(recognizers[0], 'computer status');
+    expect(getWakeWordState()).toBe('fallback-capturing');
+  });
+});
+```
+
+**TS (new file `ui/src/__tests__/IntentSurface.wakeWordLoop.bf1103.test.tsx`):**
+```tsx
+// BF-1103 (#2034 F260): the main chat's wake-word loop starts and stops on the toggle only. The store's replacements of
+// its agents Map hand the running loop the agents' wake phrases and restart nothing.
+// The real store and its event handler; the wake-word module mocked, recording the calls IntentSurface makes.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, cleanup, act } from '@testing-library/react';
+
+import { useStore } from '../store/useStore';
+import type { WSEvent } from '../store/types';
+
+const loop = vi.hoisted(() => ({
+  calls: [] as string[],
+  triggers: [] as Array<ReadonlyArray<{ callsign: string; phrase: string }>>,
+}));
+
+vi.mock('../audio/wakeWord', () => ({
+  startWakeWordLoop: () => {
+    loop.calls.push('start');
+    return Promise.resolve();
+  },
+  stopWakeWordLoop: () => {
+    loop.calls.push('stop');
+  },
+  setWakeWordAgentTriggers: (triggers: ReadonlyArray<{ callsign: string; phrase: string }>) => {
+    loop.calls.push('set');
+    loop.triggers.push(triggers);
+  },
+  getWakeWordState: () => 'off',
+  onWakeWordState: () => () => {},
+  getMicPermissionState: () => 'pending',
+  onMicPermissionState: () => () => {},
+  _cancelCurrentCapture: () => {},
+}));
+
+import { IntentSurface } from '../components/IntentSurface';
+
+const GENERATION = 'b'.repeat(32);
+let nextSequence = 0;
+
+/** A live frame in the shape the store's handler accepts (useStore.test.ts:12-19). */
+function frame(type: string, data: Record<string, unknown>): WSEvent {
+  return { type, data, timestamp: Date.now() / 1000, stream: { generation: GENERATION, sequence: nextSequence++ } };
+}
+
+function makeAgent(wakePhrase: string) {
+  return {
+    id: 'e1',
+    agentType: 'ezri',
+    callsign: 'ezri',
+    displayName: 'ezri role',
+    pool: 'ezri',
+    state: 'active' as const,
+    confidence: 0.8,
+    trust: 0.7,
+    tier: 'domain' as const,
+    isCrew: true,
+    position: [0, 0, 0] as [number, number, number],
+    voice_profile: { wake_phrase: wakePhrase },
+  };
+}
+
+function count(name: string): number {
+  return loop.calls.filter((call) => call === name).length;
+}
+
+describe('BF-1103 the main chat\'s wake-word loop and the store\'s agents Map', () => {
+  beforeEach(() => {
+    loop.calls.length = 0;
+    loop.triggers.length = 0;
+    nextSequence = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) })));
+    // The live authority every later frame is checked against (useStore.ts:3335-3367).
+    useStore.getState().handleEvent(frame('state_snapshot', {
+      agents: [], connections: [], pools: [], system_mode: 'active', tc_n: 0, routing_entropy: 0,
+    }));
+    useStore.setState({
+      chatHistory: [],
+      activeDag: [],
+      pendingRequests: 0,
+      wakeWordEnabled: true,
+      agents: new Map([['e1', makeAgent('Hello Ezri') as any]]),
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    useStore.setState({ wakeWordEnabled: false, agents: new Map() });
+    vi.unstubAllGlobals();
+  });
+
+  it('IS-R1: agent_state, trust_update and node_start replace the agents Map and leave the running loop alone (#2034 F260)', async () => {
+    render(<IntentSurface />);
+    await act(async () => {});
+    expect(count('start')).toBe(1);
+    const events = [
+      frame('agent_state', { agent_id: 'e1', pool: 'ezri', state: 'active', confidence: 0.9, trust: 0.75 }),
+      frame('trust_update', { agent_id: 'e1', new_score: 0.8, success: true }),
+      frame('node_start', { agent_id: 'e1', intent: 'status_report', node_id: 'n1' }),
+    ];
+    for (const event of events) {
+      const before = useStore.getState().agents;
+      act(() => { useStore.getState().handleEvent(event); });
+      // Premise: the store replaced its agents Map (useStore.ts:3647, :3685, :3744).
+      expect(useStore.getState().agents).not.toBe(before);
+    }
+    // On the base: each replacement stopped and started the loop.
+    expect(count('start')).toBe(1);
+    expect(count('stop')).toBe(0);
+  });
+
+  it('IS-K1: turning the toggle on starts the loop once and then hands it the agents\' wake phrases (#2034 F260)', async () => {
+    render(<IntentSurface />);
+    await act(async () => {});
+    // On the base: the list rides on the start's options and the setter is never called.
+    expect(loop.calls.slice(0, 2)).toEqual(['start', 'set']);
+    expect(count('start')).toBe(1);
+    expect(loop.triggers[loop.triggers.length - 1]).toEqual([{ callsign: 'ezri', phrase: 'Hello Ezri' }]);
+  });
+
+  it('IS-K2: a changed wake phrase reaches the running loop without a restart (#2034 F260)', async () => {
+    render(<IntentSurface />);
+    await act(async () => {});
+    act(() => {
+      useStore.setState((s) => {
+        const agents = new Map(s.agents);
+        agents.set('e1', { ...agents.get('e1')!, voice_profile: { wake_phrase: 'Ezri listen' } });
+        return { agents };
+      });
+    });
+    // On the base: the loop restarts with the new options and no setter call is recorded.
+    expect(loop.triggers[loop.triggers.length - 1]).toEqual([{ callsign: 'ezri', phrase: 'Ezri listen' }]);
+    expect(count('start')).toBe(1);
+    expect(count('stop')).toBe(0);
+  });
+
+  it('IS-G1: turning the toggle off stops the loop once, and a later replacement of the Map hands it nothing', async () => {
+    render(<IntentSurface />);
+    await act(async () => {});
+    act(() => { useStore.setState({ wakeWordEnabled: false }); });
+    expect(count('stop')).toBe(1);
+    const sets = count('set');
+    act(() => { useStore.getState().handleEvent(frame('trust_update', { agent_id: 'e1', new_score: 0.6, success: false })); });
+    expect(count('set')).toBe(sets);
+    expect(count('start')).toBe(1);
+  });
+});
+```
+
+## 5. Enumeration (for the reviewer)
+
+- **Production callers of `startWakeWordLoop` and `stopWakeWordLoop`:** `IntentSurface.tsx:312`, `:315`; inside the module, `wakeWord.ts:189` and `:355` (Absence 2, §15).
+- **Production callers of `setWakeWordAgentTriggers` after the change:** `IntentSurface.tsx` (IS-E3) only.
+- **Test files that mock `wakeWord`:** `MicPermissionHint.test.tsx:10`, `useMeetingMic.test.tsx:35`, `IntentSurface.engage.test.tsx:16`. Only engage renders IntentSurface (Absence 3).
+- **Test calls of `startWakeWordLoop`:** 28, each awaited (Absence 4). The two checks of §2.3 act only on a teardown during an await.
+- **Readers as text:** `wakeWord.lazyLoad.test.ts:5`, `:26-31` matches only the `onnxruntime-web` import lines, which §3 leaves alone. `singleEntry.guard.ad1308.test.ts:9-11`, `:17-18` matches `openAgentProfile|openGroupChatThread|openWardRoom`, which §3 does not write.
+- **IntentSurface renderers that set `wakeWordEnabled: true`:** `IntentSurface.audioRender.test.tsx` (spies start and stop; no call counts, Absence 2) and engage (Absence 5).
+
+## 6. Mutation table (orchestrator campaign, guarded runner, one worker)
+
+**Rules:**
+- Each `old` is one line, and `grep -c -F` prints 1 in its file at stage `final`.
+- The baseline passes first, and the file is restored after every row.
+- Each row runs only the file of its named case.
+- Record the base tree and the sha256 of each mutated file; this is the campaign of record.
+
+**Files:** `wake` = `wakeWord.ts`; `is` = `IntentSurface.tsx`.
+
+| Row | File | `old` | `new` | Killed by |
+|---|---|---|---|---|
+| W1 | wake | `  _options = { ..._options, agentTriggers: triggers };` | `  void triggers;` | T-K1 (TW) |
+| W2 | wake | `      if (controller.signal.aborted) return; // BF-1103 (#2034 F260): a teardown ran during the device probe` | (empty) | T-R2 (TW) |
+| W3 | wake | `  if (controller.signal.aborted) return; // BF-1103 (#2034 F260): a teardown ran during the model probe` | (empty) | T-R1, T-R3 (TW) |
+| S1 | is | `  }, [wakeWordEnabled]);` | `  }, [wakeWordEnabled, agentsMap]);` | IS-R1 (TS) |
+| S2 | is | `    if (!wakeWordEnabled) return; // BF-1103 (#2034 F260): no loop to hand the list to` | (empty) | IS-G1 (TS) |
+| S3 | is | `    setWakeWordAgentTriggers(Array.from(agentsMap.values())` | `    void (Array.from(agentsMap.values())` | IS-K1 (TS) |
+| S4 | is | `  }, [wakeWordEnabled, agentsMap]);` | `  }, [wakeWordEnabled]);` | IS-K2 (TS) |
+
+- Totals: 7 rows (3 wake, 4 is).
+- S1's `new` text equals S4's `old` line. Each row mutates one line from stage `final`, so the two rows do not interact.
+
+## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB; never `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.tsx`)
+
+**Run M1 (3 files):** TW, TS, `src/__tests__/IntentSurface.engage.test.tsx`.
+
+**Run A (12 files):**
+- `src/__tests__/wakeWord.triggers.bf1103.test.ts`
+- `src/__tests__/IntentSurface.wakeWordLoop.bf1103.test.tsx`
+- `src/__tests__/wakeWord.park.bf1099.test.ts`
+- `src/__tests__/wakeWord.perAgent.test.ts`
+- `src/__tests__/wakeWord.stateMachine.test.ts`
+- `src/__tests__/wakeWord.escape.test.ts`
+- `src/__tests__/wakeWord.fallback.test.ts`
+- `src/__tests__/wakeWord.bargeIn.test.ts`
+- `src/audio/__tests__/wakeWord.micPermission.test.ts`
+- `src/__tests__/wakeWord.lazyLoad.test.ts`
+- `src/__tests__/IntentSurface.engage.test.tsx`
+- `src/__tests__/IntentSurface.audioRender.test.tsx`
+
+**Run B (4 files):**
+- `src/__tests__/WakeWordIndicator.test.tsx`
+- `src/__tests__/WakeWordIndicator.park.bf1099.test.tsx`
+- `src/__tests__/speechInput.test.ts`
+- `src/navigation/__tests__/singleEntry.guard.ad1308.test.ts`
+
+No `tsc` while a gate runs.
+
+| M | Who | Blocks | Commands | Records |
+|---|---|---|---|---|
+| Oracle | orchestrator, before M1 | §3.3 and §4's, then §3.1 and §3.2's | From the saved prompt, on the base: write TW and TS (the new files), then apply E-T1, WW-E1 to WW-E4 and IS-E1 to IS-E3 (all seven stage `final`: the checker stages a block as a test block only when its id's prefix is a key of a test file in §4, and E-T1's is not). Each SEARCH must match once on the working-tree (CRLF) form; check each §6 `old` once in stage `final`. | the base tree; the sha256 of the three edited files at `base` and at stage `final`, and of the two new files |
+| M1 | Builder | TW, TS, E-T1 | Write and apply on the base; run Run M1. §4's table must hold, and engage passes 3 of 3; a departure is a hard stop. | each case's result and its first failing assertion; TW's and TS's sha256 against the emitted new files, and the engage file's against stage `final` (E-T1 is that file's only block) |
+| M2 | Builder | WW-E1 to WW-E4, IS-E1 to IS-E3 | Run A, then Run B: all green | each run's counts and warning lines; the two production files' sha256 against stage `final` |
+| Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
+| M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
+
+- **Readings for the Builder:**
+  - Apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it.
+  - No `git stash`; stage by path.
+- **Re-runs:** if a mutated file's sha256 changes after the campaign, rerun that file's rows. If a review round changes a block, emit the oracle again before the Builder applies it.
+
+## 8. What does not change
+
+- **`speechInput.ts`, `speechRecognitionArbiter.ts`, `WakeWordIndicator.tsx`, `useStore.ts`:** unchanged.
+- **The loop's states and their details, parking and re-arming (BF-1099), wake detection, routing, Escape, barge-in suppression and the microphone-permission states:** unchanged.
+- **The start's handling of its options:** `startWakeWordLoop(onWake, { agentTriggers })` still sets the list (`wakeWord.perAgent.test.ts`).
+- **The fallback label's text and when it shows:** F261, next wave.
+
+## 9. Follow-ups
+
+**Settled here:** #2034 F260.
+
+**Considered, deferred (the orchestrator records W5 on #2034 as a new item after the merge, after a duplicate search; §11 step 8):**
+- **W5: the per-agent wake phrases (AD-718c) never reach the loop.**
+  - The store's agents never carry `voice_profile`: the snapshot mapping `useStore.ts:3401-3413` lists no such field, and no production `setState` writes `agents` outside `useStore.ts`.
+  - Neither snapshot builder (`ws_event_stream.py`, `runtime.py`) is among the five `src/probos` files that name `wake_phrase`.
+  - So the list IntentSurface hands the loop is empty in production, and the routing of a "computer …" command by callsign (`_buildAgentsMap`, `wakeWord.ts:594-605`) has no agents to match.
+  - The repair needs a server field, so it is not UI-only.
+- **A second start while one is pending, with no teardown between them,** still overwrites the first's subscriptions. The effect pairs every start with a stop, so it cannot produce this sequence.
+
+**Stated limits (not deferred):**
+- The race of §1.2 is a window of milliseconds; no person can observe it (§12).
+
+## 10. Review brief (paste to the Diff Reviewer)
+
+> **Change.** BF-1103 (#2034 F260), UI only. The main chat's wake-word loop starts and stops on `wakeWordEnabled` only. A second effect hands the running loop the agents' wake phrases through a new setter, `setWakeWordAgentTriggers`. A start that a teardown overtook during its device or model probe returns without arming. Contract: `prompts/bf-1103-wake-word-loop-keeps-running-through-agent-updates.md`, section 2.
+>
+> **Verify these properties:**
+> 1. A replacement of the store's agents Map calls neither `startWakeWordLoop` nor `stopWakeWordLoop` (IS-R1).
+> 2. In the commit that turns the toggle on, the start runs before the setter. Each later replacement of the Map calls the setter. With the toggle off, nothing calls it (IS-K1, IS-K2, IS-G1).
+> 3. The setter changes only the trigger list. A capture keeps its recognition, timers and state, and its commit routes with the list current then (T-K1).
+> 4. A start resumed after a teardown sets no state and no permission and opens no recognition. A later start owns the loop (T-R1, T-R2, T-R3). No awaited start in the existing tests is affected (contract §5).
+> 5. Each new case asserts its premise first and its title starts with its case id. Every deferred probe is resolved, and every start awaited, in a `finally`.
+>
+> **Consumers:** §5. **Live probes:** none.
+
+## 11. Tracking (M3, the orchestrator, after merging `origin/main`; in this order)
+
+**Before step 3:** `grep -c -F "### BF-1103 -- " DECISIONS.md` prints 0.
+
+1. **This prompt:** append `## Build notes` with M1's results, the run counts, the campaign of record and any departures.
+2. **`PROGRESS.md`:** a new top entry dated with the host's local date. The heading's first 120 characters must not contain the word `open`. The heading: `**BF-1103 (<date>), #2034 -- the wake-word loop no longer restarts when crew or node events replace the agents map, and a start overtaken by a stop arms nothing.**` Bullets:
+   - **Cause** (§1);
+   - **Change** (§2; the Captain rebuilds `ui/dist`, no restart);
+   - **Tests:** "§4's counts; the mutation campaign of record";
+   - **The Captain sees** (§12);
+   - "F260 of #2034 repaired; W5 recorded";
+   - the contract path.
+3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
+
+   ### BF-1103 -- the wake-word loop's lifecycle is the toggle; the agents' wake phrases are a value set on the running loop (`<date>`, #2034 F260)
+   - **The rule.** IntentSurface starts and stops the wake-word loop on wakeWordEnabled only. The agents' wake phrases reach the running loop through setWakeWordAgentTriggers, which replaces the trigger list and touches neither the recognition nor the state. A start that a teardown overtook during its device or model probe returns without arming.
+   - **Why.** #2034 F260: the loop restarted on every replacement of the store's agents map, which dropped a command being captured and probed the model again; a stop during a start's probes left a recognition open with nothing to deliver to.
+   - **Not covered.** The fallback label (F261) and a recognition that fails to start (F262), the next wave; the per-agent wake phrases never reaching the store (W5).
+   - **Rejected.** A serialized trigger key from a store selector; reading the list at start only; useEffectEvent; restarting on a change of content; a generation counter.
+4. **`docs/development/roadmap.md`:** no row.
+5. **`docs/research/reference-projects.md`:** no row. The Speech and voice rows (interval 180 days) were last reviewed between 2026-11-29 and 2026-12-19; none is overdue on 2026-12-21, and none was examined.
+6. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
+7. **One documents commit,** staged by path. Verify that `gen_ad_ledger.py --check` exits 0 and `grep -c -F "### BF-1103 -- " DECISIONS.md` prints 1.
+8. **#2034, after the merge (the orchestrator owns GitHub; #2034 stays open).**
+   - In comment `7924417616`, change F260's `- [ ]` to `- [x]` in place. Add: `  - Done: repaired by BF-1103 in pull request #<n> (merge commit <sha>, <date>). Contract: prompts/bf-1103-wake-word-loop-keeps-running-through-agent-updates.md.`
+   - File W5 (§9) as a new item, numbered after #2034's highest item id, after a duplicate search, under its filing policy. F261 and F262 stay open.
+
+## 12. PR text rules and the live check
+
+**Title:** `HXI voice: hands-free listening no longer restarts when crew activity arrives, and switching it off during its start leaves the microphone off` (no `AD-` or `BF-`, and none of close, fix or resolve).
+
+**Body:**
+- UI only. The Captain rebuilds `ui/dist` himself (`cd ui; npm run build`, then Ctrl+Shift+R); no vessel restart.
+- Decided by the Architect: the trigger list is set on the running loop; a start overtaken by a stop returns (section 2).
+- Review rounds and `Size findings: <n>`; the gate label, its kind and its worker count.
+- The live check below.
+- Follow-ups: W5, as recorded on #2034; F261 and F262 are the next change.
+- `Refs #2034`, with no closing word. It closes no issue.
+
+**Commit messages** end their prose with `Refs #2034`, before the standard trailers. **Pre-push scan:** `git log origin/main..HEAD --format=%B | grep -n -i -E "(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]:]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+"` prints nothing; run the same pattern over the title and the body.
+
+**The live check (the Captain's actions, after the merge).**
+
+Prerequisites, all of them:
+1. In `D:\ProbOS`, pull `main`, run `cd ui; npm run build`, then hard-refresh the HXI (Ctrl+Shift+R). No vessel restart.
+2. Chrome or Edge, with the HXI's microphone permission granted.
+3. Wake-word listening off at first: Bridge, Environment, the toggle titled 'Enable wake-word listening ("Computer…")' (`BridgeEnvironment.tsx:265`).
+4. DevTools open (F12) on the HXI tab. Network panel, with the filter `wake-word`.
+5. The vessel running, with crew (the frames of step 3 come from it).
+
+Steps:
+1. Turn wake-word listening on. Expected: requests whose path starts with `/models/wake-word/` appear (the loop's model probe), and the indicator at the bottom right breathes amber.
+2. Say "Computer, what time is it." Expected: it is sent. After this capture, the label "Voice unavailable: ONNX runtime failed to load" is gone, as today (F261, the next change).
+3. In Network, filter WS, select the HXI's socket and open Messages. Find a frame whose type is `agent_state`, `trust_update` or `node_start` that arrived after step 2. If none arrives within two minutes, send another chat command and look again. Then return to the `wake-word` filter. Expected: no new `/models/wake-word/` request after that frame, and the indicator still breathes with no label.
+4. Say "Computer, what time is it." again. Expected: it is sent.
+5. Paste what each step showed on #2034, labelled by step.
+
+| Result | Decision |
+|---|---|
+| Steps 1 to 4 as expected | BF-1103 holds |
+| Step 1: no request, or the indicator does not show | check prerequisites 2 and 3; until step 1 holds, the steps say nothing about this change |
+| Step 3: no such frame within two minutes, even after a second command | step 3 says nothing; report it |
+| Step 3: new `/models/wake-word/` requests follow the frame, or the label returns | defect |
+| Step 4: the question is not sent | defect |
+
+**What the Captain cannot see:**
+- the race of §1.2. It is a window of milliseconds: none, nothing a person can observe.
+- a command cut by a restart. It needs a frame to arrive inside the capture's 1.5 to 10 seconds, which he cannot cause on demand. Step 3 observes the restart itself.
+
+**Without the Captain:** the orchestrator can run this in Playwright against the worktree on the dev server `npx vite`, where `window.__store` exists (`useStore.ts:4347-4349`).
+- Use Chromium launched with `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream`, with the microphone granted.
+- Install a fake `window.SpeechRecognition` with `page.addInitScript` that counts constructions and `abort()` calls.
+- Stub `POST /api/chat` with `page.route`.
+- **Restart burst:**
+  - `__store.getState().setWakeWordEnabled(true)`, then wait 1 s.
+  - Twenty times, 100 ms apart: `__store.setState(s => ({ agents: new Map(s.agents) }))`.
+  - Assert: 1 construction, 0 aborts, and 2 requests to `/models/wake-word/` in total. On the base: a construction and an abort for each completed restart, and two more requests for each.
+- **Race:**
+  - Delay `/models/wake-word/**` by 500 ms with `page.route`.
+  - Run `setWakeWordEnabled(true)`, wait 100 ms, run `setWakeWordEnabled(false)`, wait 1.5 s.
+  - Assert: constructions minus aborts is 0, and the indicator element is absent. On the base: one live recognizer, and `data-state="fallback-armed"` while the toggle is off.
+
+Before the merge: `scripts/nightly_status.py --check-merge`.
+
+## 13. Acceptance criteria
+
+1. Each §6 `old` prints 1 with `grep -c -F` in its file.
+2. `git diff --name-only origin/main...HEAD` lists `wakeWord.ts`, `IntentSurface.tsx`, `IntentSurface.engage.test.tsx`, the two §4 test files, this prompt, `PROGRESS.md`, `DECISIONS.md` and the ledger pair.
+3. M1 and M2 match §4 and §7. `npx tsc -b` and the whole UI suite pass after the merge; report the whole-suite count.
+4. The campaign of record shows every §6 row killed by its named case.
+5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1103 -- " DECISIONS.md` prints 1.
+6. The broad gate is green with a receipt.
+7. The §12 scan prints nothing.
+8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 14. Prior Art and Blind Spots
+
+- [React, "Removing Effect Dependencies"](https://react.dev/learn/removing-effect-dependencies): an object whose identity changes on each update re-runs an effect, and the remedy is to depend on what the effect needs. **Absorbed:** the long-lived resource (the loop) depends on the toggle, and the changing value reaches it through a setter.
+- [React `useEffect` reference](https://react.dev/reference/react/useEffect): an asynchronous effect body ignores its result after its cleanup ran. **Absorbed** as the start's own controller, checked after each await.
+- [React 19.2, `useEffectEvent`](https://react.dev/blog/2025/10/01/react-19-2) (19.2.4 is installed): **rejected**, §2.
+- `docs/research/reference-projects.md`, judged on 2026-12-21: no Speech and voice row is overdue; none examined.
+- Internal: AD-705 (the loop), AD-718c (per-agent wake phrases), BF-1099 (the loop's teardown and parking).
+- Blind spots settled: a stop and a new start during a probe (T-R3); a stale probe result (T-R2); the empty list (T-K1). Found: W5 (§9).
+
+## 15. Verified Against Codebase (2026-12-21 at tree `44cb8bbf0388a6221c3781414af6c34840f69333`)
+
+```
+git rev-parse HEAD^{tree}   44cb8bbf0388a6221c3781414af6c34840f69333 (HEAD 219e28f9f; origin/main 0ed2fc4a4)
+git diff --stat origin/main HEAD   BF-1102's 9 files; none of this change's files
+git rev-parse HEAD:<f> and origin/main:<f> (equal)
+  6a8d77e14be5dd35d42efea5de56f8012dd20d4f ui/src/audio/wakeWord.ts
+  a15c534fc66591ab6c587dce2072aa6566c01d0c ui/src/components/IntentSurface.tsx
+  a0b507201b15ad80fa538c8ed0344fa6dc7b2644 ui/src/__tests__/IntentSurface.engage.test.tsx
+  c37ff93e5a21bbba07aa4a656e11cdbc63e061d2 ui/src/store/useStore.ts
+  609607f73eaacac2503765ebd7691d83f5dc7a75 ui/src/audio/speechInput.ts
+  4cdd42eb76d7c1665bacbb5dfb3f60ed7f2958c3 ui/src/components/WakeWordIndicator.tsx
+wakeWord.ts (Read, whole): 16-34 imports; 97-105 detail; 107-119 AgentTrigger, options; 129-145 state (132 _options, 136 _abortController);
+  161-168 onWakeWordState; 173-269 start (177, 180-182, 188-208, 213-220, 228-242 with 231, 245-254, 256-268); 272-276 stop;
+  293-336 _loadOnnxRuntime (294, 322, 329, 335); 340-388 _startContinuousRecognition (349, 358-376); 405-418; 422-428;
+  430-468 ingest; 476-506 detect (490); 530-570 commit (554, 561, 569); 594-605 _buildAgentsMap; 622-668 teardown (639-641, 648, 655-658, 665-667)
+Grep wakeWord.ts "_stateListeners\.add\(fn\);|^  _options = opts;|const devices = await mediaDevices\.enumerateDevices\(\);|if \(onnxLoaded\) \{|^    onnxLoaded = false;"
+  164, 181, 231, 256, 253 (each once)
+Grep ui/src "_abortController"   wakeWord.ts:136, 182, 639, 640, 641
+IntentSurface.tsx (Read): 1-40 imports (22-27); 250-325 the loop's effect (257, 261, 266-274, 275-311, 312, 315, 317)
+Grep IntentSurface.tsx "void startWakeWordLoop|AD-705: wake-word loop single-owner mount|^  stopWakeWordLoop,|if \(!wakeWordEnabled\) return|\}, \[wakeWordEnabled"
+  24, 257, 261, 312, 317
+Grep IntentSurface.tsx "agentsMap|WakeWordLoop|wakeWordEnabled"   23, 24, 98, 123, 175, 177, 261, 266, 312, 315, 317, 322, 333, 358, 653, 1039
+useStore.ts (Read): 1972-1978 wakeWordEnabled default (localStorage 'hxi_wake_word_enabled'); 3118-3119 setWakeWordEnabled;
+  3317-3380 handleEvent (3335-3367 authority); 3399-3414 snapshot agents (3401); 3443; 3644-3679 agent_state (3647, 3676);
+  3681-3693 trust_update (3685, 3690); 3733-3752 node_start (3744, 3748); 4346-4349 window.__store in DEV
+Grep useStore.ts "new Map\(s\.agents\)"   3647, 3685, 3744;   "\{ agents \}|\.agents = "   3690, 3748
+useStore.ts 1509-1523 isStateSnapshotData; 1548-1565 parseLiveFrame (exact keys, generation regex)
+types.ts (Read): 84-94 Agent.voice_profile; 348-353 WSEvent; 413-417 TrustUpdateEvent; 439-445 AgentStateEvent; 528-537 AgentProfileData.voiceProfile
+soundEngine.ts (Grep): 98-99, 230-231 return without an audio context
+wakeWord.router.ts (Read): 11 STATIC_WAKE_PHRASES = ['computer']; 40-55 _stripPrefix, _matchesLeading; 74-117 routeWakeTranscript
+speechInput.ts (Read): 85-103 startListening; 128-148 acquire; 150-166 cancel; 190-255 spawn (238-242, 250-254)
+WakeWordIndicator.tsx (Read, whole): 31-35, 46-59, 89-91
+MicPermissionHint.tsx (Grep): 33
+IntentSurface.engage.test.tsx (Read, whole): 16-25 the mock; 45-60 setup
+IntentSurface.audioRender.test.tsx (Grep): 77-78 spies; 93 wakeWordEnabled true
+wakeWord.park.bf1099.test.ts (Read, whole): 30-68 fake recognizer; 74-90 hooks
+wakeWord.micPermission.test.ts (Read): 47-56 mediaDevices stub
+wakeWord.perAgent.test.ts (Read, whole); wakeWord.lazyLoad.test.ts (Read, whole); singleEntry.guard.ad1308.test.ts (Read): 9-18
+useStore.test.ts (Read): 9-30 frame and installSnapshot; 240-275
+ui/tsconfig.json (Grep): 3 target ES2020; 5 lib ES2020, DOM; 15-16 noUnused* false; 21 include src
+ui/package.json (Grep): 10 "test": "vitest run"; 27 react ^19.0.0; 46 vitest 4.1.12; ui/node_modules/react/package.json: 7 "version": "19.2.4"
+d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py   CEILING AD-1433; NEXT AD-1434 (unused: this is a BF)
+git log --all --format=%s | grep -o -E "BF-11[0-9]{2}"   BF-1102 (3)
+gh issue list --state all --search "BF-1100 OR BF-1101 OR BF-1102 OR BF-1103 OR BF-1104 OR BF-1105"   no BF-110x title
+git branch --list -a *bf-1*   highest: feat/bf-1100-…, feat/bf-1101-…, fix/bf-1102-…
+git ls-tree -r --name-only <ref> prompts/   origin/main to bf-1099; feat/bf-1101-… to bf-1101; this tree bf-1102
+git log origin/main --since="3 days ago" -- wakeWord.ts IntentSurface.tsx WakeWordIndicator.tsx engage useStore.ts   BF-1099, BF-1095, BF-1090 commits only
+```
+
+### Absence Verified (2026-12-21, tree `44cb8bbf0`)
+
+| # | Claim | Run | Found | Holds |
+|---|---|---|---|---|
+| 1 | No production code puts `voice_profile` on a store agent | `Grep "voice_profile" ui/src --glob "!**/__tests__/**"`; `Grep "setState\([^)]*agents" ui/src --glob "!**/__tests__/**"`; `useStore.ts:3401-3413` read | reads at `IntentSurface.tsx:268`, `:273`, `wakeWord.router.ts:28`, `:94`, `wakeWord.ts:601`; the type `types.ts:91`; `ProfileInfoTab.tsx:187-193` (the profile's own form); no `setState` writes `agents`; the mapping lists no such field | yes |
+| 1b | No snapshot builder names `wake_phrase` | `Grep "wake_phrase" src/probos -l`; `Grep "state_snapshot" src/probos -l` (builder files) | `voice/proposal.py`, `routers/agents.py`, `crew_profile.py`, `cognitive/cognitive_agent.py`, `api_models.py`; builders `ws_event_stream.py`, `runtime.py` | yes |
+| 2 | No test counts calls of start or stop | `Grep "expect\([^)]*(startWakeWordLoop\|stopWakeWordLoop)\|(startWakeWordLoop\|stopWakeWordLoop)[^\n]*toHaveBeenCalled" ui/src` | nothing | yes |
+| 3 | Three test files mock `wakeWord`; only engage renders IntentSurface | `Grep "(doMock\|vi\.mock)\(.*wakeWord" ui`; `Grep "(wakeWord\|IntentSurface\|WakeWordIndicator)(\.tsx?)?['\"`]" ui/src --glob "**/__tests__/**"` | `MicPermissionHint.test.tsx:10`, `useMeetingMic.test.tsx:35`, `IntentSurface.engage.test.tsx:16`; the first two import no IntentSurface | yes |
+| 4 | Every test call of `startWakeWordLoop` is awaited | `Grep "startWakeWordLoop\(" ui/src --glob "**/__tests__/**"` | 28 lines, each `await startWakeWordLoop(` | yes |
+| 5 | Tests that set `wakeWordEnabled: true` | `Grep "wakeWordEnabled: true\|probos\.wakeWord\.enabled" ui/src` | `IntentSurface.audioRender.test.tsx:93`, `:198`; `IntentSurface.engage.test.tsx:49`, `:57`, `:66`; `BridgeEnvironmentFeed.ad1202.test.tsx:196` (no IntentSurface import) | yes |
+| 6 | The new names are free | `Grep "setWakeWordAgentTriggers\|BF-1103" . --glob "!node_modules/**"`; `Grep "controller" ui/src/audio/wakeWord.ts` | `prompts/bf-1102-…:1095` (a search term); nothing | yes |
+| 7 | `useEffectEvent` is unused in the UI | `Grep "useEffectEvent" ui/src` | nothing | yes |
+| 8 | No issue covers W5 | `gh search issues --repo seangalliher/ProbOS "wake_phrase agents store voice_profile"`; `"per-agent wake phrase never reaches"`; positive control `"startWakeWordLoop agentsMap"` | `[]`; `[]`; #2034 | yes |
