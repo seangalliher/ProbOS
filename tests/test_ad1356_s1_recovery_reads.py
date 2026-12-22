@@ -32,7 +32,7 @@ async def _workspace(rig: Any, tmp_path: Path) -> Any:
     execution = rig.runtime.config.execution.model_copy(update={"workspace_root": str(store.root)})
     rig.runtime.config = rig.runtime.config.model_copy(update={"execution": execution})
     rig.runtime.workspace_results = store
-    assert register_native_swe_tools(rig.tools, rig.runtime) == 12
+    assert register_native_swe_tools(rig.tools, rig.runtime) == 13  # AD-1332 S1 (#1535): apply_patch
     await rig.permissions.issue_grant("forge-1", "read_file", ToolPermission.READ)  # #1796: the loop runs only offered tools; a dispatch run offers its granted tools.
     await store.start()
     return store

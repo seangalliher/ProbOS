@@ -74,7 +74,7 @@ from probos.execution.effect_types import (
     ExternalEffectContext,
     MeshEffectContext,
 )
-from probos.execution.effect_adapters import StrictEffectPrivacyProjector
+from probos.execution.effect_adapters import APPLY_PATCH_DENIAL_REASON, StrictEffectPrivacyProjector
 from probos.tools.browser.lifecycle import BrowserUse
 from probos.tools.browser.tool import BrowserTool
 from probos.tools.delegation_budget import (
@@ -347,6 +347,7 @@ _NEVER_RAN_REFUSALS: frozenset[str] = frozenset({
     _DEFERRED_SCHEMA_REFUSAL, _PLAN_MODE_TOOL_REFUSAL, CONFINED_CALL_FILED, CONFINED_CALL_NOT_FILED,
     CONFINED_CALL_ANSWERED, UNREGISTERED_TOOL_REFUSAL,
     UNOFFERED_TOOL_REFUSAL,  # BF-965 (#1796): the loop refused a tool outside the offer
+    APPLY_PATCH_DENIAL_REASON,  # AD-1332 S1 (#1535): the strict broker refused apply_patch before invoking it
 })
 
 

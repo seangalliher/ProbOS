@@ -333,7 +333,7 @@ class _EffectBrokerCore(GovernedEffectBrokerProtocol):
             "delegation", "tool",
         }:
             effect_class = explicit_class
-        elif tool_id in {"write_file", "edit_file"}:
+        elif tool_id in {"write_file", "edit_file", "apply_patch"}:  # AD-1332 S1 (#1535)
             effect_class = "filesystem"
         elif tool_id == "run_command":
             effect_class = "shell"

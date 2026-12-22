@@ -58,6 +58,7 @@ _LOG = {"write_file": ("WriteFileTool", "write_file"), "edit_file": ("EditFileTo
 _DIRECTORIES = ("config/standing_orders", "config/ontology", "config/command_policy", ".claude", ".agents", ".codex", ".github")
 _EXPECTED_CALLERS = {("src/probos/cognitive/swe_harness/tools.py", "WriteFileTool.invoke"),
                      ("src/probos/cognitive/swe_harness/tools.py", "EditFileTool.invoke"),
+                     ("src/probos/cognitive/swe_harness/tools.py", "ApplyPatchTool._write_rule_refusal"),  # AD-1332 S1
                      ("src/probos/agents/file_writer.py", "FileWriterAgent.act"),
                      ("src/probos/agents/file_writer.py", "FileWriterAgent.commit_write"),
                      ("src/probos/skill_framework.py", "DocxAgent.create_docx"), ("src/probos/skill_framework.py", "DocxAgent.revise_docx"),
@@ -777,7 +778,7 @@ class TestWhatTheBaseDoesNotRefuse:
         assert "SENTINEL_PRIVATE_DIR" not in caplog.text
 
     def test_census_the_rule_is_called_by_the_inventoried_writers(self) -> None:
-        """T30, census A: the callers are the eight writers; the build lane's modules are not among them."""
+        """T30, census A: the callers are the eight writers and apply_patch's rule check (AD-1332 S1); the build lane's modules are not among them."""
         assert _callers(_RULE) == _EXPECTED_CALLERS
 
     def test_census_every_caller_of_ad1344s_rule_but_the_builder_calls_this_one(self) -> None:

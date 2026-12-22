@@ -3,9 +3,10 @@ existing ProbOS capabilities (FileReaderAgent, FileWriterAgent, ShellCommandAgen
 FileSearchAgent, CodebaseIndex, standing-orders manuals, system self-model).
 
 Each adapter satisfies AD-423a ``Tool`` Protocol. ``register_native_swe_tools``
-batch-registers all twelve into the AD-423a/b ``ToolRegistry`` under the
+batch-registers all of them into the AD-423a/b ``ToolRegistry`` under the
 ``engineering`` domain with rank-keyed ``default_permissions`` aligned to
-AD-423b's permission ladder.
+AD-423b's permission ladder. AD-544 shipped twelve; AD-1332 S1 (#1535) adds the
+thirteenth, ``ApplyPatchTool`` (its engine is ``apply_patch.py``).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from probos.cognitive.standing_orders import (
     standing_order_names,
     standing_orders_dir,
 )
+from probos.cognitive.swe_harness import apply_patch as patch_engine
 from probos.execution.command_env import build_command_env
 from probos.execution.command_escalation import CommandEscalations
 from probos.execution.command_gate import (
@@ -56,6 +58,7 @@ from probos.repository_instructions import (
 )
 from probos.security.file_access import (
     FileAccessDenied,
+    ReadFloor,
     permitted_read_roots,
     protected_read_roots,
     protected_write_refusal,
@@ -1340,6 +1343,122 @@ class EditFileTool:
             return ToolResult(error=f"edit_file failed: {exc}")
 
 
+class ApplyPatchTool:
+    """AD-1332 S1 (#1535): apply one multi-file patch, all or nothing (the engine is ``swe_harness/apply_patch.py``).
+
+    Paths are relative to the checkout (``_PROJECT_ROOT.parent``, the native build's working directory) and must lie
+    below it. Every path in the patch, a move's destination and a delete's file included, passes the three write rules
+    ``WriteFileTool`` applies (AD-1344, BF-943, BF-911), judged on the absolute path the engine writes, each under the
+    checkout and under ``_PROJECT_ROOT`` (Write File's root), then the engine's own rules: no link or reparse point below the checkout and no alternate data stream. Every
+    file the patch reads (an update's, a move's source, a delete's) also passes ``read_file``'s read policy
+    (``file_access.ReadFloor``) before a byte of it is read, so a patch cannot read, relocate or delete a file
+    ``read_file`` refuses. No setting allows more. Under the strict effect broker ``effect_adapters._ApplyPatchEffectAdapter`` refuses the call at prepare; a
+    call that still arrives with a dispatch context is refused here. Runs on the event loop, as ``WriteFileTool``
+    does, bounded by the engine's ``MAX_FILES`` and ``MAX_FILE_BYTES``.
+    """
+
+    tool_id: str = "apply_patch"
+    name: str = "Apply Patch"
+    tool_type: ToolType = ToolType.UTILITY_AGENT
+    description: str = patch_engine.APPLY_PATCH_DESCRIPTION
+    input_schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {"patch": {"type": "string"}},
+        "required": ["patch"],
+    }
+    output_schema: dict[str, Any] = {"type": "string"}
+
+    def __init__(self, runtime: "ProbOSRuntime") -> None:
+        self._runtime = runtime
+
+    def _write_rule_refusal(self, path_text: str) -> str | None:
+        """The reason the first of ``WriteFileTool``'s three write rules refuses the absolute ``path_text``, or None.
+
+        Each rule judges it under two roots: the checkout, which this tool confines to, and ``_PROJECT_ROOT``
+        (``<checkout>/src``), which Write File gives the same rules. BF-943 protects its entries below its root
+        argument, so judging under the checkout alone would let ``src/AGENTS.md`` through, which Write File refuses."""
+        roots = (_PROJECT_ROOT.parent, _PROJECT_ROOT)  # the patch root, then write_file's root
+        for root in roots:
+            refused = constitution_write_refusal(path_text, root)  # AD-1344: apply_patch
+            if refused is not None:
+                logger.warning("AD-1344 ApplyPatchTool refused operation=apply_patch reason_code=constitution_refused")
+                return refused
+        for root in roots:
+            refused = captain_document_write_refusal(path_text, root)  # BF-943: apply_patch
+            if refused is not None:
+                logger.warning("BF-943 ApplyPatchTool refused operation=apply_patch reason_code=captain_document_refused")
+                return refused
+        for root in roots:
+            refused = protected_write_refusal(path_text, root=root, runtime=self._runtime)  # BF-911: apply_patch
+            if refused is not None:
+                logger.warning("BF-911 ApplyPatchTool refused operation=apply_patch reason_code=protected_write_refused")
+                return refused
+        return None
+
+    @staticmethod
+    def _read_refusal(floor: ReadFloor, path_text: str) -> str | None:
+        """AD-1332 S1 (review round 2): why ``read_file``'s policy refuses to read the absolute ``path_text``, or None.
+
+        ``floor`` is ``file_access.ReadFloor``, composed as ``read_file``'s own policy is: the runtime data directory
+        and the config files refused, the agent workspace exempt, the operator's read roots when set. The three write
+        rules do not cover the whole data directory, which ``--data-dir`` may place below the checkout. An add's path
+        and a move's destination are written, not read; the write rules judge them."""
+        if floor.permits(path_text):
+            return None
+        return (
+            "read_file's policy refuses to read it (the runtime's data directory, a config file or a credential file, "
+            "or a path outside the operator's read roots), so this tool does not read, move or delete it"
+        )
+
+    async def invoke(
+        self, params: dict[str, Any], context: dict[str, Any] | None = None
+    ) -> ToolResult:
+        refusal = refuse_undeclared_params(self, params)
+        if refusal is not None:
+            # Marked as the caller's input (BF-975), so repeated misnamed keys are not tool-defect evidence.
+            return ToolResult(error=f"apply_patch_invalid: {refusal.error}")
+        patch = params.get("patch")
+        if not isinstance(patch, str) or not patch.strip():
+            return ToolResult(
+                error=(
+                    f"apply_patch_invalid: patch must be the patch text, from '{patch_engine.BEGIN}' to "
+                    f"'{patch_engine.END}'."
+                )
+            )
+        strict_dispatch = (context or {}).get("_effect_dispatch_context")
+        if strict_dispatch is not None:
+            logger.warning("AD-1332 ApplyPatchTool refused operation=apply_patch reason_code=strict_broker_unsupported")
+            return ToolResult(
+                error=f"apply_patch refused: the strict effect broker cannot yet authorize the files of a patch. {_WRITE_REFUSAL_NEXT}"
+            )
+        try:
+            floor = ReadFloor(self._runtime)  # read_file's policy, composed once per call
+            changes = patch_engine.apply_patch_text(
+                patch, root=_PROJECT_ROOT.parent, refuse=self._write_rule_refusal,
+                refuse_read=lambda path_text: self._read_refusal(floor, path_text),
+            )
+        except patch_engine.PatchInvalid as exc:
+            return ToolResult(
+                error=f"apply_patch_invalid: {exc}. Nothing was written: read the files again and send the whole patch again."
+            )
+        except patch_engine.PatchRefused as exc:
+            logger.warning("AD-1332 ApplyPatchTool refused operation=apply_patch reason_code=path_refused")
+            return ToolResult(error=f"apply_patch refused: {exc}. Nothing was written. {_WRITE_REFUSAL_NEXT}")
+        except patch_engine.PatchRestoreError as exc:
+            logger.error(
+                "AD-1332 ApplyPatchTool could not undo a failed patch operation=apply_patch left_changed=%d",
+                len(exc.left_changed),
+            )
+            return ToolResult(error=f"apply_patch failed: {exc}.")
+        except patch_engine.PatchFailed as exc:
+            logger.warning("AD-1332 ApplyPatchTool failed operation=apply_patch reason_code=write_failed")
+            return ToolResult(error=f"apply_patch failed: {exc}.")
+        except Exception as exc:
+            logger.warning("AD-1332 ApplyPatchTool failed operation=apply_patch error_type=%s", type(exc).__name__)
+            return ToolResult(error=f"apply_patch failed: {type(exc).__name__}: {exc}. Nothing was written.")
+        return ToolResult(output=patch_engine.render_changes(changes))
+
+
 # --------------------------------------------------------------------------
 # Shell tools (Trust 0.5+ Commander / WRITE)
 # --------------------------------------------------------------------------
@@ -1529,7 +1648,7 @@ def register_native_swe_tools(
     command_policy_gate: CommandPolicyGate | None = None,
     command_escalations: CommandEscalations | None = None,
 ) -> int:
-    """AD-544: Register all 12 native SWE tools into the registry.
+    """AD-544: Register all 13 native SWE tools into the registry (AD-1332 S1 adds apply_patch).
 
     Returns count registered. Idempotent — existing entries are replaced
     (mirrors ToolRegistry.register last-write-wins semantics).
@@ -1564,6 +1683,7 @@ def register_native_swe_tools(
         (SystemSelfModelTool(runtime), read_perms),
         (WriteFileTool(runtime), write_perms),
         (EditFileTool(runtime), write_perms),
+        (ApplyPatchTool(runtime), write_perms),  # AD-1332 S1 (#1535): write_file's ladder
         # BF-890: the operator's declared names (execution.command_env_passthrough).
         (
             RunCommandTool(

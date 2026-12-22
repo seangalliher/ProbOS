@@ -948,6 +948,7 @@ _CENSUS_NAMES = frozenset({_RULE, "constitution_write_refusal", "commit_write", 
 _EXPECTED_CALLERS = {
     ("src/probos/cognitive/swe_harness/tools.py", "WriteFileTool.invoke"),
     ("src/probos/cognitive/swe_harness/tools.py", "EditFileTool.invoke"),
+    ("src/probos/cognitive/swe_harness/tools.py", "ApplyPatchTool._write_rule_refusal"),  # AD-1332 S1 (#1535)
     ("src/probos/agents/file_writer.py", "FileWriterAgent.act"),
     ("src/probos/agents/file_writer.py", "FileWriterAgent.commit_write"),
     ("src/probos/skill_framework.py", "DocxAgent.create_docx"),

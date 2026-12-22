@@ -124,17 +124,17 @@ def test_run_command_tool_metadata() -> None:
     assert t.tool_id == "run_command"
 
 
-def test_register_native_swe_tools_registers_twelve() -> None:
+def test_register_native_swe_tools_registers_thirteen() -> None:
     registry = ToolRegistry()
     runtime = _stub_runtime()
     count = register_native_swe_tools(registry, runtime)
-    assert count == 12
+    assert count == 13  # AD-1332 S1 (#1535): apply_patch is the thirteenth
     # Every tool registered with engineering domain
     for tool_id in (
         "read_file", "list_files", "codebase_query", "codebase_find_callers",
         "codebase_find_tests", "codebase_get_imports", "codebase_read_source",
         "standing_orders_lookup", "system_self_model", "write_file",
-        "edit_file", "run_command",
+        "edit_file", "apply_patch", "run_command",
     ):
         reg = registry.get(tool_id)
         assert reg is not None

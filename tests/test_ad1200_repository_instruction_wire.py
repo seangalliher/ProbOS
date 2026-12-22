@@ -121,7 +121,7 @@ def _runtime(root: Path, *, structured: bool = False) -> SimpleNamespace:
         attachment_store=_FakeAttachmentStore(),
         emit_event=None,
     )
-    assert register_native_swe_tools(registry, runtime) == 12
+    assert register_native_swe_tools(registry, runtime) == 13  # AD-1332 S1 (#1535): apply_patch
     return runtime
 
 
@@ -270,6 +270,25 @@ def _request_dict(req: Any) -> dict[str, Any]:
     return data
 
 
+# AD-1332 S1 (#1535): the native build now offers apply_patch and names it in one sentence of its prompt. The pinned
+# base keeps the base's request: each is asserted present exactly once in every native request, then removed, so any
+# other change to that request still fails. The work-item cases offer granted tools only and are not normalised.
+_APPLY_PATCH_GUIDANCE = (
+    "Prefer one `apply_patch` call per logical change over many `edit_file` calls; "
+    "it changes several files at once, all or nothing. "
+)
+
+
+def _native_request_dict(req: Any) -> dict[str, Any]:
+    data = _request_dict(req)
+    names = [tool["function"]["name"] for tool in data["tools"]]
+    assert names.count("apply_patch") == 1, names
+    data["tools"] = [tool for tool in data["tools"] if tool["function"]["name"] != "apply_patch"]
+    assert data["system_prompt"].count(_APPLY_PATCH_GUIDANCE) == 1
+    data["system_prompt"] = data["system_prompt"].replace(_APPLY_PATCH_GUIDANCE, "")
+    return data
+
+
 async def _capture_no_instructions(
     fixture: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> dict[str, Any]:
@@ -298,7 +317,7 @@ async def _capture_no_instructions(
             if location == "repository":
                 assert "alpha" in _normalized(_request_dict(llm.requests[1]), fixture)
             cases[f"native/{location}/{mode}"] = {
-                "requests": [_fingerprint(_request_dict(req), fixture) for req in llm.requests],
+                "requests": [_fingerprint(_native_request_dict(req), fixture) for req in llm.requests],
                 "result": _fingerprint(result, fixture),
             }
         for tool in ("read_file", "codebase_read_source"):

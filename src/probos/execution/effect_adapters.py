@@ -322,6 +322,45 @@ class _DelegationEffectAdapter(_BaseEffectAdapter):
         )
 
 
+#: AD-1332 S1 (#1535): the reason the strict broker refuses ``ApplyPatchTool`` before invoking it. The executor returns
+#: it as the call's error text, so ``agentic_dispatch._NEVER_RAN_REFUSALS`` names it: a call that never ran is no
+#: tool-defect evidence. A reason code matches ``authority._REASON_CODE_RE`` and so cannot carry the BF-975 mark.
+APPLY_PATCH_DENIAL_REASON = "patch_targets_unsupported"
+
+
+class _ApplyPatchEffectAdapter(_BaseEffectAdapter):
+    """AD-1332 S1 (#1535): ``ApplyPatchTool`` under the strict broker. A patch names many files and the strict route
+    authorizes and locks one target (``_NativeFileEffectAdapter``), so the call is refused at prepare until a later
+    slice gives a patch's targets strict support. A filesystem effect that is not idempotent and is not retried; the
+    kind stays opaque so no single strict target is handed to the tool."""
+
+    kind = "opaque"
+
+    def prepare(
+        self,
+        *,
+        tool_id: str,
+        params: dict[str, Any],
+        context: dict[str, Any],
+    ) -> PreparedEffect:
+        return PreparedEffect(
+            requested_tool_id=tool_id,
+            resolved_tool_id=tool_id,
+            effect_class="filesystem",
+            adapter_kind="opaque",
+            canonical_target=_digest("probos.apply-patch-target.v1", tool_id),
+            parameter_shape_sha256=_shape(context),
+            continuation_binding_sha256=_digest(
+                "probos.apply-patch-continuation.v1",
+                {"patch": _digest("probos.apply-patch-text.v1", params.get("patch"))},
+            ),
+            isolation_binding_sha256="",
+            idempotency="non_idempotent",
+            retry_disposition="blocked",
+            denial_reason=APPLY_PATCH_DENIAL_REASON,
+        )
+
+
 class _OpaqueEffectAdapter(_BaseEffectAdapter):
     def prepare(
         self,
@@ -356,6 +395,8 @@ class _EffectAdapterRegistry:
             return _NativeFileEffectAdapter(tool=tool, edit=False)
         if module == "probos.cognitive.swe_harness.tools" and name == "EditFileTool":
             return _NativeFileEffectAdapter(tool=tool, edit=True)
+        if module == "probos.cognitive.swe_harness.tools" and name == "ApplyPatchTool":
+            return _ApplyPatchEffectAdapter()  # AD-1332 S1 (#1535): refused at prepare
         if module == "probos.tools.code_execution_tool" and name == "CodeExecutionTool":
             return _CodeExecutionEffectAdapter()
         if module == "probos.cognitive.swe_harness.tools" and name == "RunCommandTool":
