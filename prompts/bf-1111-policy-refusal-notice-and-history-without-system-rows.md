@@ -1,0 +1,704 @@
+# BF-1111 -- a policy refusal of a profile-chat send is shown above the composer in every chat, and no `system` row of the per-agent buffer is posted back to the vessel as history (#2034 F268, F271)
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-22
+**Status:** ready to build after the HXI batch 1 (BF-1107, BF-1108, BF-1109) merges. Blocks are written against `4066936b35809c9e74b246dabe9007cbfe4209bc`, where the three files below have these blobs: `ProfileChatTab.tsx` `c6774cebd`, `ProfileChatTab.crewScope.f9.test.tsx` `71396cb73`, `ProfileChatTab.bf718.test.tsx` `c3de80b7e`. If a blob differs at the build base, re-anchor mechanically, and ask the Architect if a design point moves. It rides in one batch with BF-1110 (one gate, one pull request); the two share no file.
+**Dependencies:** BF-1102's notice (`crewScopeNotice`) and its attempt fence, both in the base.
+**Estimated tests:** §4. 5 new cases (5 red) in one existing file; 1 existing case rewritten (red on the base after the rewrite).
+**Save as:** `prompts/bf-1111-policy-refusal-notice-and-history-without-system-rows.md`
+
+## 0. Scope
+
+**In scope (UI only):** #2034 F268 and F271.
+- A policy refusal of a turn that `sendText` posts (typed, or spoken in a call) is shown in BF-1102's notice above the composer, with or without an active thread, and is no longer written to the per-agent buffer.
+- The two posted histories built from the per-agent buffer (`sendText` and the 1:1 open-mic arm) leave out `system` rows.
+- F271: `threadRows` gains a second call site.
+
+Files:
+- production: `ui/src/components/profile/ProfileChatTab.tsx`;
+- tests: `ui/src/components/profile/__tests__/ProfileChatTab.crewScope.f9.test.tsx` and `ui/src/components/profile/__tests__/ProfileChatTab.bf718.test.tsx`.
+
+**Not in scope.** Changing any of these is a hard stop:
+- every file under `src/`, `tests/`, `config/`, `scripts/`, `desktop/`, `ui/e2e/`, and any built `ui/dist`;
+- `conversationController.ts`, `useStore.ts`, `profileTranscript.ts`, `chat/policyDenial.ts`, `utils/crewScopeFetch.ts`, `IntentSurface.tsx`;
+- the meeting arm's `historyProvider` (`ProfileChatTab.tsx:2512-2519`);
+- every test file not named in §4;
+- #2034 F269, F270.
+
+## 1. Problem (anchors in `4066936b`)
+
+1. **A policy refusal is written where a chat with a thread does not show it.**
+   - `ProfileChatTab.tsx:2395-2400` writes `denialNotice(refusal)` as a `system` row of the per-agent buffer.
+   - With an active thread, the transcript is the thread's messages (`profileTranscript.ts:100-106`).
+   - The vessel's refusal is a 403 `{error: 'intent_denied', intent, reason}` (`api.py:224-240`), with no thread id and no thread row.
+   - So in a warm 1:1 chat, the Captain's message stays unanswered and nothing says why.
+2. **`system` rows go back to the vessel as the agent's turns.**
+   - The send's `history` (`:2006-2011`) and the 1:1 open-mic arm's `historyProvider` (`:2596-2602`) map every non-`user` row to `role: 'agent'`.
+   - The vessel puts the request's `history` into the turn (`agents.py:3657`), and the agent's prompt prints each row as `  {role}: {text}` (`cognitive_agent.py:11354-11360`).
+   - The buffer's `system` rows have two writers: the refusal (`:2398`) and AD-809's `/personality` answer (`:2388`).
+3. **The `/personality` answer is already shown.**
+   - The vessel appends the command and a `role="system"` reply to the thread (`agents.py:3099-3115`) and returns `thread_id` (`:3125-3128`).
+   - Each committed row is pushed (`threads/__init__.py:1405-1414`, `:1583`; `runtime.py:1483-1517`).
+   - The open thread reloads (`useStore.ts:3600-3625`; `ProfileChatTab.tsx:1693-1700`).
+   - The view is pointed at the answered thread before `:2386` (`:2337`, `:2376`).
+   - Its buffer row (`:2388`) is not what shows it; that row is only posted back.
+4. **F271.** `threadRows` (`ProfileChatTab.crewScope.f9.test.tsx:231-234`) has one call site (`:335`).
+
+## 2. Solution (where another section restates a rule, this section governs)
+
+1. **A policy refusal is the vessel's answer, as a crew-scope refusal is.**
+   - In `sendText`: `const sendRefusal = crewScopeRefusal(res.status, data) ?? (policyDenial ? denialNotice(policyDenial) : null);` with `policyDenial = policyDenialOf(data)`.
+   - The existing branch then applies: the attempt fence (`:2315`), `setCrewScopeNotice({ agentId: requestAgentId, text })`, `return`.
+   - The BF-812 buffer branch (`:2391-2401`) is removed.
+   - The notice keeps BF-1102's rules: its place above the composer, its key on the agent, its test id `bf1102-crew-scope-notice`, and its clearing at the next send or open-mic turn (`:1995`, `:2607`).
+   - The check moves above the thread handling (`:2319-2382`). That handling reads `data.thread_id`, which the vessel's 403 body does not carry (`api.py:232-239`).
+   - **In a chat without a thread, the text moves from a transcript row to the notice;** in a chat with a thread, it now shows at all.
+2. **The posted history leaves out `system` rows.**
+   - `historyTurns(messages)` returns the rows that are not `system`, then the last 20 of them.
+   - `sendText`'s `history` and the 1:1 arm's `historyProvider` are built from it, with their mappings unchanged.
+   - With no `system` row in the buffer, both histories are as before.
+3. **`/personality` is unchanged.** Its answer shows from the thread (§1.3), and its buffer row stays: hidden while the view shows a thread, and no longer posted.
+4. **F271.** P1 calls `threadRows()`, which gives it a second call site.
+5. **Visible text.**
+   - The refusal's text is unchanged: `denialNotice` (`chat/policyDenial.ts:46-48`), `Policy refused this request (rbac). Nothing was sent.` for the reason `rbac`, which is 53 characters.
+   - It is shown in the slot of `:3069-3073` (11 px, padding `6px 12px`, a block that wraps at spaces), which already carries BF-1102's 81-character text.
+   - §12's browser run measures it at 1280 and 390 px.
+   - **Stated limit:** the reason comes from the vessel (`api.py:238`), and the slot sets no `overflowWrap`, so a single reason token wider than the slot is not wrapped.
+6. **No new log line.**
+
+**Rejected:**
+- A local `system` row in the thread transcript: a load keeps only rows that carry the thread's id (`useStore.ts:2511-2513`), so the next load drops it.
+- A second notice slot: a second state and a second fence for the same "the vessel refused this turn".
+- Keeping the refusal as a buffer row in a chat without a thread: two places for one send's two refusal kinds, a `system` row to filter, and a rule for "warm at answer time".
+- Sending `system` rows as `role: 'system'` (BF-813's IntentSurface form): the agent's prompt would print the HXI's own sentence ("Nothing was sent.") as context.
+- A notice for `/personality`: the thread already shows the vessel's row, so it would show twice.
+- Changing the meeting arm's `historyProvider`: its result goes to `submitTranscript` (`conversationController.ts:652`), which takes only `text` (`ProfileChatTab.tsx:2533-2536`), so it is never posted.
+
+*Decided by the Architect within the delegated envelope:* an existing text moves to an existing slot, and the HXI stops posting its own notes as turns. No security or governance control changes.
+
+## 3. The change
+
+### 3.1 `ui/src/components/profile/ProfileChatTab.tsx`
+
+**PC-E1**
+SEARCH:
+```tsx
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef, composerInputRef }: Props) {
+```
+REPLACE:
+```tsx
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+/** BF-1111 (#2034 F268): the per-agent buffer rows a turn posts as its `history`: the last 20 rows that are not
+ *  `system`. A `system` row is a note, not a turn (AD-809's `/personality` answer is one). */
+function historyTurns(messages: readonly AgentProfileMessage[] | undefined): AgentProfileMessage[] {
+  return (messages ?? []).filter((message) => message.role !== 'system').slice(-20);
+}
+
+export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef, composerInputRef }: Props) {
+```
+
+**PC-E2**
+SEARCH:
+```tsx
+  // BF-1102 (#2034 F9): a refusal by the chat route's crew-scope check, kept with the agent of the refused turn and
+  // shown above the composer, as the Ward Room's refusal strip is, so it shows with or without an active thread.
+```
+REPLACE:
+```tsx
+  // BF-1102 (#2034 F9): a refusal by the chat route's crew-scope check, kept with the agent of the refused turn and
+  // shown above the composer, as the Ward Room's refusal strip is, so it shows with or without an active thread.
+  // BF-1111 (#2034 F268): so is a policy refusal (BF-812) of a turn sendText posts.
+```
+
+**PC-E3**
+SEARCH:
+```tsx
+    const conv = useStore.getState().agentConversations.get(requestAgentId);
+    const history = (conv?.messages || [])
+        .slice(-20)  // Last 20 messages (10 exchanges)
+        .map(m => ({
+```
+REPLACE:
+```tsx
+    const conv = useStore.getState().agentConversations.get(requestAgentId);
+    const history = historyTurns(conv?.messages) // BF-1111 (#2034 F268): the turns only
+        .map(m => ({
+```
+
+**PC-E4**
+SEARCH:
+```tsx
+      // BF-1102 (#2034 F9): a refusal by the route's crew-scope check is the vessel's answer, not the agent's: the
+      // notice above the composer, never the agent-authored '(no response)' below.
+      const sendRefusal = crewScopeRefusal(res.status, data);
+```
+REPLACE:
+```tsx
+      // BF-1102 (#2034 F9): a refusal by the route's crew-scope check is the vessel's answer, not the agent's: the
+      // notice above the composer, never the agent-authored '(no response)' below. BF-1111 (#2034 F268): so is a
+      // policy refusal (BF-812), in a chat with or without an active thread.
+      const policyDenial = policyDenialOf(data);
+      const sendRefusal = crewScopeRefusal(res.status, data) ?? (policyDenial ? denialNotice(policyDenial) : null);
+```
+
+**PC-E5**
+SEARCH:
+```tsx
+      // BF-812: an AD-698 refusal has no `response`, so it fell through to the
+      // agent-authored '(no response)' below -- telling the Captain the agent
+      // had nothing to say. A refusal is not an outage; render it as system
+      // policy state and never mirror it into the transcript as an agent turn.
+      const refusal = policyDenialOf(data);
+      if (refusal) {
+        useStore.getState().addAgentMessage(
+          requestAgentId, 'system', denialNotice(refusal),
+        );
+        return;
+      }
+      const reply = data.response || '(no response)';
+```
+REPLACE:
+```tsx
+      const reply = data.response || '(no response)';
+```
+
+**PC-E6**
+SEARCH:
+```tsx
+      historyProvider: () => {
+        const conv = useStore.getState().agentConversations.get(armAgentId);
+        const msgs = conv?.messages ?? [];
+        return msgs.slice(-20).map((m) => ({
+```
+REPLACE:
+```tsx
+      historyProvider: () => {
+        const conv = useStore.getState().agentConversations.get(armAgentId);
+        return historyTurns(conv?.messages).map((m) => ({ // BF-1111 (#2034 F268): the turns only
+```
+(The meeting arm's provider at `:2512-2515` is indented two spaces deeper, so this SEARCH occurs once; the oracle checks it.)
+
+**PC-E7**
+SEARCH:
+```tsx
+      {/* BF-1102 (#2034 F9): the route's crew-scope check refused the last turn from this view; shown while this view shows that turn's agent. */}
+```
+REPLACE:
+```tsx
+      {/* A refusal of the last turn from this view, by the route's crew-scope check (BF-1102, #2034 F9) or, for a turn sendText posts, by policy (BF-1111, #2034 F268); shown while this view shows that turn's agent. */}
+```
+
+## 4. Tests
+
+**Test files (keys).** A block whose id begins with one of these keys is a test block:
+
+| Test file |
+|---|
+| T1 `ui/src/components/profile/__tests__/ProfileChatTab.crewScope.f9.test.tsx` |
+| T2 `ui/src/components/profile/__tests__/ProfileChatTab.bf718.test.tsx` |
+
+- **T1** keeps BF-1102's harness: the real ProfileChatTab, conversation controller, speech arbiter and crewScopeFetch, with doubles only at the edges. It gains two constants, one helper with two call sites (`mountWarm`: P1 and H3) and one `describe` block.
+- **T2** rewrites one case. That case pinned the refusal as a buffer row in a warm thread, which is the defect.
+- **State after a failed assertion:** no new case holds a deferred request (every answer is immediate). T1's existing `afterEach` (`:299-308`) unmounts, resets the controller and the arbiter, unstubs, clears storage, resets the store and restores `/`.
+
+| Case | Base | The first assertion that fails on the base (after the case's premise) |
+|---|---|---|
+| P1 | red | the notice is absent (`notice()` is `null`), expected `POLICY` (premise: one POST, with `thread_id` `dm`) |
+| P2 | red | the notice is absent, expected `POLICY` (premise: no thread mapped; one POST without `thread_id`) |
+| H1 | red | the POST's `history` holds turns 1 to 19 and `{role: 'agent', text: PERSONALITY}`, expected turns 0 to 19 (premise: one POST, message `next`) |
+| H2 | red | the open-mic POST's `history` roles are `['user', 'agent', 'agent']`, expected `['user', 'agent']` (premise: one POST, message `hello`) |
+| H3 | red | the second POST's `history` is `[{user, '/personality formal'}, {agent, PERSONALITY}]`, expected the first row only (premise: the buffer holds the `system` row after the answer, and no notice shows) |
+| T2 case | red | the notice is absent (`getByTestId` throws inside `waitFor`) |
+
+Totals: 5 new cases (5 red); 1 rewritten case (red on the base).
+
+**Green guards** (unchanged, in Runs A and B):
+- T1's V-S1 to V-F2: the slot's key on the agent, its clearing at the next attempt, and the fence `:2315` that now also serves the policy refusal.
+- `ProfileChatTab.bf1088.test.tsx:386`: a history keeps agent rows.
+- `ProfileChatTab.crewScope.f264.test.tsx`: posted histories with no `system` row.
+- T2's other cases.
+
+### 4.1 `ui/src/components/profile/__tests__/ProfileChatTab.crewScope.f9.test.tsx`
+
+**T1-E1**
+SEARCH:
+```tsx
+const REFUSED = "The token in this page's address was refused. Nothing was sent.";
+
+type JsonValue = Record<string, unknown>;
+```
+REPLACE:
+```tsx
+const REFUSED = "The token in this page's address was refused. Nothing was sent.";
+/** BF-1111: `denialNotice` for the reason `rbac` (`chat/policyDenial.ts`), and an AD-809 `/personality` answer. */
+const POLICY = 'Policy refused this request (rbac). Nothing was sent.';
+const PERSONALITY = 'Personality set to `formal` for this thread.';
+
+type JsonValue = Record<string, unknown>;
+```
+
+**T1-E2**
+SEARCH:
+```tsx
+function sendTyped(text: string): void {
+  const input = screen.getByPlaceholderText('Message...');
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+}
+```
+REPLACE:
+```tsx
+function sendTyped(text: string): void {
+  const input = screen.getByPlaceholderText('Message...');
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+}
+
+/** BF-1111: mounts the 1:1 chat on the warm thread `dm` with no open mic (P1, H3). */
+async function mountWarm(): Promise<void> {
+  seed(mkThread('dm', ['captain', AGENT_ID], false));
+  localStorage.removeItem(MIC_KEY);
+  await act(async () => {
+    render(<ProfileChatTab agentId={AGENT_ID} threadId="dm" />);
+    await flush();
+  });
+  expect(useStore.getState().threadIdByAgent.get(AGENT_ID)).toBe('dm');
+  expect(notice()).toBeNull();
+}
+```
+
+**T1-E3**
+SEARCH:
+```tsx
+      expect(getConversationState()).toBe('listening');
+      expect(notice()).toBeNull();
+    } finally {
+      for (const release of held.splice(0)) release();
+    }
+  });
+});
+```
+REPLACE:
+```tsx
+      expect(getConversationState()).toBe('listening');
+      expect(notice()).toBeNull();
+    } finally {
+      for (const release of held.splice(0)) release();
+    }
+  });
+});
+
+describe('BF-1111 a policy refusal is shown above the composer, and no system row is posted back as a turn', () => {
+  // P1: a typed send in the warm thread `dm`, refused by policy (the vessel's 403, api.py's intent_denied body)
+  it('P1 a policy refusal in a warm thread is shown above the composer and adds no system or agent row', async () => {
+    chatAnswer = { status: 403, body: { error: 'intent_denied', reason: 'rbac' } };
+    await mountWarm();
+
+    sendTyped('typed');
+    await act(async () => { await flush(); });
+
+    expect(chatPosts().map((post) => post.body.thread_id)).toEqual(['dm']);
+    await waitFor(() => expect(notice()?.textContent).toBe(POLICY));
+    expect(conversation()).toEqual([{ role: 'user', text: 'typed' }]);
+    expect(threadRows().some((message) => message.role !== 'user')).toBe(false);
+  });
+
+  // P2: a typed send in a 1:1 chat with no thread (a cold chat), refused by policy; the 403 body names no thread
+  it('P2 a policy refusal in a cold chat is shown above the composer, not in the transcript, until the next send', async () => {
+    chatAnswer = { status: 403, body: { error: 'intent_denied', reason: 'rbac' } };
+    seedCold(false);
+    render(<ProfileChatTab agentId={AGENT_ID} />);
+    await act(async () => { await flush(); });
+    expect(useStore.getState().threadIdByAgent.has(AGENT_ID)).toBe(false);
+
+    sendTyped('typed');
+    await act(async () => { await flush(); });
+
+    expect(chatPosts().map((post) => 'thread_id' in post.body)).toEqual([false]);
+    await waitFor(() => expect(notice()?.textContent).toBe(POLICY));
+    expect(screen.getAllByText(POLICY)).toHaveLength(1);
+    expect(conversation()).toEqual([{ role: 'user', text: 'typed' }]);
+
+    chatAnswer = { status: 200, body: { response: 'Answer.' } };
+    sendTyped('again');
+    await act(async () => { await flush(); });
+
+    expect(chatPosts()).toHaveLength(2);
+    expect(notice()).toBeNull();
+  });
+
+  // H1: a cold chat whose buffer holds 20 turns, then a system row (AD-809's /personality answer is one)
+  it('H1 a typed send posts as history the last 20 turns of the buffer and no system row', async () => {
+    seedCold(false);
+    const turns: Array<{ role: 'user' | 'agent'; text: string }> = Array.from({ length: 20 }, (_, index) => ({
+      role: index % 2 === 0 ? 'user' : 'agent',
+      text: `turn ${index}`,
+    }));
+    for (const turn of turns) useStore.getState().addAgentMessage(AGENT_ID, turn.role, turn.text);
+    useStore.getState().addAgentMessage(AGENT_ID, 'system', PERSONALITY);
+    render(<ProfileChatTab agentId={AGENT_ID} />);
+    await act(async () => { await flush(); });
+
+    sendTyped('next');
+    await act(async () => { await flush(); });
+
+    const posts = chatPosts();
+    expect(posts.map((post) => post.body.message)).toEqual(['next']);
+    expect(posts[0].body.history).toEqual(turns);
+  });
+
+  // H2: the 1:1 open mic outside a call, in the warm thread `dm`; the conversation controller posts the arm's history.
+  // The rows' text key is not asserted (§9 FU5).
+  it('H2 an open-mic turn posts as history the buffer turns and no system row', async () => {
+    await openMic(false);
+    await act(async () => {
+      useStore.getState().addAgentMessage(AGENT_ID, 'user', 'before');
+      useStore.getState().addAgentMessage(AGENT_ID, 'system', PERSONALITY);
+      useStore.getState().addAgentMessage(AGENT_ID, 'agent', 'reply');
+      await flush();
+    });
+
+    await captainSays('hello');
+
+    const posts = chatPosts();
+    expect(posts.map((post) => post.body.message)).toEqual(['hello']);
+    const history = posts[0].body.history as Array<Record<string, string>>;
+    expect(history.map((row) => row.role)).toEqual(['user', 'agent']);
+    expect(JSON.stringify(history)).not.toContain(PERSONALITY);
+  });
+
+  // H3: AD-809's /personality answer in the warm thread `dm`, then the Captain's next message
+  it('H3 the next send after a /personality answer does not post that answer as the agent\'s turn', async () => {
+    chatAnswer = { status: 200, body: { system: true, response: PERSONALITY, thread_id: 'dm', applied: 'formal' } };
+    await mountWarm();
+
+    sendTyped('/personality formal');
+    await act(async () => { await flush(); });
+    expect(conversation()).toEqual([
+      { role: 'user', text: '/personality formal' },
+      { role: 'system', text: PERSONALITY },
+    ]);
+    expect(notice()).toBeNull();
+
+    chatAnswer = { status: 200, body: { response: 'Answer.' } };
+    sendTyped('next');
+    await act(async () => { await flush(); });
+
+    const posts = chatPosts();
+    expect(posts.map((post) => post.body.message)).toEqual(['/personality formal', 'next']);
+    expect(posts[1].body.history).toEqual([{ role: 'user', text: '/personality formal' }]);
+  });
+});
+```
+
+### 4.2 `ui/src/components/profile/__tests__/ProfileChatTab.bf718.test.tsx`
+
+**T2-E1**
+SEARCH:
+```tsx
+    const msgs = useStore.getState().agentConversations.get(AGENT_ID)?.messages ?? [];
+    const last = msgs[msgs.length - 1];
+
+    expect(last.role).toBe('system');
+    expect(last.text).toContain('rbac');
+```
+REPLACE:
+```tsx
+    const msgs = useStore.getState().agentConversations.get(AGENT_ID)?.messages ?? [];
+
+    // BF-1111 (#2034 F268): this case pinned the refusal as a per-agent buffer row, which a chat with an active thread
+    // does not show (its transcript is the thread's). The refusal is shown above the composer, as a crew-scope one is.
+    await waitFor(() => {
+      expect(screen.getByTestId('bf1102-crew-scope-notice').textContent)
+        .toBe('Policy refused this request (rbac). Nothing was sent.');
+    });
+    expect(msgs.some((m) => m.role === 'system')).toBe(false);
+```
+
+## 5. Enumeration (for the reviewer)
+
+- **Writers of `system` rows into the per-agent buffer** (Absence 1): `ProfileChatTab.tsx:2388` (`/personality`, kept) and `:2398` (refusal, removed). After the change, `:2388` is the only one.
+- **Readers of the buffer** (Absence 2):
+  - Posted: `:2005` (sendText `history`, changed) and `:2597` (the 1:1 arm, changed).
+  - Never posted: `:2513` (the meeting arm; `conversationController.ts:652` with `ProfileChatTab.tsx:2533-2536`).
+  - Displayed: `:448` (a chat without a thread; `profileTranscript.ts:100-106`; `ChatMessageRow.tsx:49`).
+  - Counted: `CompactApp.tsx:112`. The `minimized` flag: `canvas/agents.tsx:267`.
+- **Tests on the two notes and the history** (Absence 3, 4):
+  - `bf718:440-460` (rewritten, T2-E1).
+  - `ad1062:149` and `src/__tests__/ProfileChatTab.personality.test.tsx` emulate the send and never mount the component.
+  - `bf1088:386`, `crewScope.f264.test.tsx:150-155` and `conversationController.test.ts:963` (its own provider).
+- **Readers as text** (Absence 5): `ProfileChatTab.tsx?raw` in 7 files, and the glob `singleEntry.guard.ad1308.test.ts:9-12`. None asserts a line §3 changes; the guard's predicates match `open*` names only.
+- **Mocks:** T1 and T2 mock audio, camera, `MeetingView` and `WorkspaceFilesRail` only. `ProfileChatTab` itself is replaced in other files, where these lines do not run.
+
+## 6. Mutation table (orchestrator campaign, guarded runner, one worker)
+
+**Rules:**
+- Each `old` is one line, and `grep -c -F` prints 1 in its file at stage `final`.
+- The baseline passes first, and the file is restored after every row.
+- Each row runs only its killer's file.
+- Record the base tree and the file's sha256: this is the campaign of record.
+
+**Files:** `pct` = `ProfileChatTab.tsx`. `T1` and `T2` as in §4.
+
+| Row | File | `old` | `new` | Killed by |
+|---|---|---|---|---|
+| R1 | pct | `  return (messages ?? []).filter((message) => message.role !== 'system').slice(-20);` | `  return (messages ?? []).slice(-20);` | H1 (T1) |
+| R2 | pct | `  return (messages ?? []).filter((message) => message.role !== 'system').slice(-20);` | `  return (messages ?? []).slice(-20).filter((message) => message.role !== 'system');` | H1 (T1) |
+| R3 | pct | `    const history = historyTurns(conv?.messages) // BF-1111 (#2034 F268): the turns only` | `    const history = (conv?.messages \|\| []).slice(-20)` | H1 (T1) |
+| R4 | pct | `        return historyTurns(conv?.messages).map((m) => ({ // BF-1111 (#2034 F268): the turns only` | `        return (conv?.messages ?? []).slice(-20).map((m) => ({` | H2 (T1) |
+| R5 | pct | `      const sendRefusal = crewScopeRefusal(res.status, data) ?? (policyDenial ? denialNotice(policyDenial) : null);` | `      const sendRefusal = crewScopeRefusal(res.status, data);` | P1 (T1) |
+
+- Totals: 5 rows, all in `pct`.
+- R1 and R2 mutate the same line from stage `final`, so they do not interact.
+- In R3, `\|\|` stands for `||`.
+- **No row for the removed BF-812 branch:** it is gone, and R5's mutant shows what a policy refusal does without the new operand (it falls to `'(no response)'`, which P1 and P2 catch).
+- **No row for comments or for the attempt fence:** the fence at `:2315` is unchanged, and T1's V-F1 and V-F2 kill its deletion.
+
+## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB; never `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.tsx`)
+
+**Run M1 (2 files):** `src/components/profile/__tests__/ProfileChatTab.crewScope.f9.test.tsx`, `src/components/profile/__tests__/ProfileChatTab.bf718.test.tsx`.
+
+**Run A (6 files):**
+- `src/components/profile/__tests__/ProfileChatTab.crewScope.f9.test.tsx`
+- `src/components/profile/__tests__/ProfileChatTab.bf718.test.tsx`
+- `src/components/profile/__tests__/ProfileChatTab.bf1088.test.tsx`
+- `src/components/profile/__tests__/ProfileChatTab.crewScope.f264.test.tsx`
+- `src/components/profile/__tests__/ProfileChatTab.threadTranscript.test.tsx`
+- `src/components/profile/__tests__/ProfileChatTab.audioControl.test.tsx`
+
+**Run B (8 files):**
+- `src/components/profile/__tests__/ProfileChatTab.voicewave.test.tsx`
+- `src/components/profile/__tests__/ProfileChatTab.a2ui.test.tsx`
+- `src/components/profile/__tests__/ProfileChatTab.ad1062.test.tsx`
+- `src/components/profile/__tests__/ProfileChatTab.ad1075.test.tsx`
+- `src/audio/__tests__/voice.balancedEnd.test.tsx`
+- `src/__tests__/ProfileChatTab.bf290.test.tsx`
+- `src/__tests__/ProfileChatTab.conversationWiring.test.tsx`
+- `src/navigation/__tests__/singleEntry.guard.ad1308.test.ts`
+
+| M | Who | Blocks | Commands | Records |
+|---|---|---|---|---|
+| Oracle | orchestrator, before M1 | §4's, then §3's | From the saved prompt, on the base: apply T1-E1 to T1-E3 and T2-E1 (stage `tests`), then PC-E1 to PC-E7 (stage `final`). Each SEARCH must match exactly once on the working-tree (CRLF) form, and each §6 `old` once in stage `final`. Type-check the emitted files in a scratch tree (`tsc_oracle.ps1`) before M1. | the base tree; the sha256 of each stage's emitted files |
+| M1 | Builder | T1-E1 to T1-E3, T2-E1 | Apply them on the base; run Run M1. §4's table must hold: P1, P2, H1, H2, H3 and the T2 case red at the named assertions, every other case of both files green. Any departure is a hard stop. | each case's result and first failing assertion; both files' sha256 against stage `tests` |
+| M2 | Builder | PC-E1 to PC-E7 | Runs A and B: all green | each run's counts and warning lines; `ProfileChatTab.tsx`'s sha256 against stage `final` |
+| Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
+| M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
+
+- **Readings for the Builder:**
+  - Apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it.
+  - No `git stash`; stage by path.
+  - A red case that fails at its premise, rather than at the assertion §4 names, is a harness finding for the Architect: stop and report it.
+- **Reruns:** if the production file's sha256 changes after the campaign, rerun every row. If T1 changes, rerun R1 to R5. If a review round changes a block, emit the oracle again before the Builder applies it.
+
+## 8. What does not change
+
+- **The routes and the vessel.** The 403 body, the `/personality` handler and its thread rows, and the agent's prompt.
+- **The `/personality` answer's display** (the thread's row) and its buffer row (`:2388`).
+- **The notice slot:** its test id, its place, its style, its key on the agent, the fence `:2315`, and its clearing (`:1995`, `:2607`).
+- **The crew-scope refusal texts and handling** (`crewScopeFetch.ts:58-70`).
+- **The meeting arm's `historyProvider`** (`:2512-2519`), and the group send's refusal text (BF-1108).
+- **The 1:1 open mic's handling of a policy refusal or a `/personality` answer** (§9, FU1 and FU2).
+- **Every posted history whose buffer holds no `system` row** (§2.2).
+- **IntentSurface** (BF-812, BF-813).
+
+## 9. Follow-ups
+
+**Settled here:** #2034 F268 (the refusal is shown; no `system` row is posted as history) and F271 (`threadRows` has two call sites: V-S2 and P1).
+
+**Considered, deferred** (the orchestrator files each on #2034 after the merge, after a duplicate search; FU1, FU2, FU5 and F269 belong to one later controller wave, with F270):
+- **FU1: the 1:1 open mic drops a policy refusal without a word.** `conversationController.ts:669-680` reads a 401 or 403 body only for `crewScopeRefusal`, so an `intent_denied` 403 returns to listening with no notice.
+- **FU2: the 1:1 open mic treats a `/personality` answer as the agent's reply.** `conversationController.ts:684` reads `json.response` with no `system` check, then `onAgentReply` (`ProfileChatTab.tsx:2620-2625`) writes an `agent` row and the reply may be spoken.
+- **FU3: a policy-refused Captain message stays a `user` row of the buffer** (`ProfileChatTab.tsx:2282`), so the next send's `history` carries it to the agent. Whether a refused text may reach the agent by that path is for the main lane to examine. If the vessel's policy hooks do not see `history`, closing it is a Captain decision then.
+- **FU4: the meeting arm's `historyProvider` is computed and discarded** (§5). It is a size finding.
+- **FU5: the 1:1 open mic's history rows carry `content`** (`ProfileChatTab.tsx:2600-2602`, `conversationController.ts:106`), **while the agent's prompt reads `text`** (`cognitive_agent.py:11359`). By reading, each open-mic history row reaches the prompt with no text.
+- **F269 (post on #2034 as reading results; not re-filed).**
+  - The open-mic post carries no `thread_id` (`conversationController.ts:667`), so the vessel answers in the agent's default thread (`agents.py:3066-3068`).
+  - A view of that thread gets the reply by the vessel's push, which needs the Captain's optional live check.
+  - A view of another thread of the agent gets neither the turn nor the reply.
+- **A reason token wider than the notice slot is not wrapped** (§2.5).
+
+## 10. Review brief (paste to the Diff Reviewer)
+
+> **Change.** BF-1111 (#2034 F268, F271), UI only. In `ProfileChatTab.tsx`, a policy refusal of a turn that `sendText` posts is shown in BF-1102's notice above the composer (`crewScopeNotice`, test id `bf1102-crew-scope-notice`), with or without an active thread, and is no longer written to the per-agent buffer. The send's `history` and the 1:1 open-mic arm's `historyProvider` are built by `historyTurns`, which leaves out `system` rows and keeps the last 20 of the rest. Contract: `prompts/bf-1111-policy-refusal-notice-and-history-without-system-rows.md`, section 2.
+>
+> **Verify these properties:**
+> 1. A body for which `policyDenialOf` is non-null sets the notice to `denialNotice(...)` through the existing fence (`:2315`) and returns: no buffer row, no thread row, no speech, no `'(no response)'` (P1, P2, the T2 case).
+> 2. A crew-scope refusal is handled exactly as before (T1 V-S1 to V-F2).
+> 3. `historyTurns` drops exactly the `system` rows, then takes the last 20 (H1). Both posting sites use it (H1, H2, H3). With no `system` row, both histories are as before.
+> 4. The `/personality` path is unchanged (H3's premise).
+> 5. The meeting arm's provider, the group send and every other path are unchanged (section 8).
+> 6. Each new case asserts its premise first, and its title starts with its case id. `mountWarm` and `threadRows` each have two call sites.
+> 7. The comments added in section 3 state only what the code does.
+>
+> **Consumers:** section 5. **Live probes:** none.
+
+## 11. Tracking (M3, the orchestrator, after merging `origin/main`; after BF-1110's steps in this batch; in this order)
+
+**Before step 3:** `grep -c -F "### BF-1111 -- " DECISIONS.md` prints 0.
+
+1. **This prompt:** append `## Build notes` with M1's results, the run counts, the campaign of record, §12's browser run and any departures.
+2. **`PROGRESS.md`:** a new top entry, above BF-1110's, dated with the host's local date. The heading's first 120 characters must not contain the word `open`. The heading: `**BF-1111 (<date>), #2034 F268 and F271 -- a policy refusal of a profile-chat send is shown above the composer, and no system row of the per-agent buffer is posted back as history.**` Bullets:
+   - **Cause** (§1);
+   - **Change** (§2; the Captain rebuilds `ui/dist`, no restart);
+   - **Tests:** "§4's counts; the mutation campaign of record";
+   - **The Captain sees** (§12);
+   - "F269 reading results posted; FU1 to FU5 filed";
+   - the contract path.
+3. **`DECISIONS.md`:** directly under `## Era V`, above BF-1110's entry, in ASCII:
+
+   ### BF-1111 -- a policy refusal in the profile chat is a notice, and HXI notes are not posted as turns (`<date>`, #2034 F268)
+   - **The rule.** A policy refusal (`intent_denied`) of a turn sendText posts is shown in the notice above the composer that BF-1102 made for crew-scope refusals, with or without an active thread; it is not a per-agent buffer row. The history a profile-chat turn posts (sendText, the 1:1 open-mic arm) leaves out `system` rows and keeps the last 20 of the rest.
+   - **Why.** #2034 F268: in a chat with an active thread the transcript is the thread's, so a buffer-only refusal was not shown; and every non-user buffer row was posted as role agent, which the agent's prompt prints as its own turn.
+   - **Not covered.** The 1:1 open mic's policy refusal, its /personality answer and its history text key (FU1, FU2, FU5); a refused Captain message in the next history (FU3).
+   - **Rejected.** A local thread row (dropped on the next load); a second notice slot; system rows sent as role system; a notice for /personality (the thread already shows the vessel's row).
+4. **`docs/development/roadmap.md`:** no row.
+5. **`docs/research/reference-projects.md`:** no row (UI plumbing; no listed project was examined).
+6. **#2034, after the merge (the orchestrator owns GitHub; #2034 stays open).**
+   - Post: `F268 done by BF-1111 in pull request #<n> (merge commit <sha>, <date>): a policy refusal of a profile-chat send is shown above the composer with or without an active thread, and the posted history leaves out system rows. The /personality half of F268 did not hold: the vessel appends that answer to the thread (routers/agents.py, AD-809), and the thread shows it. F271 settled: threadRows has two call sites. Contract: prompts/bf-1111-policy-refusal-notice-and-history-without-system-rows.md.`
+   - Post §9's F269 reading results under F269.
+   - File FU1 to FU5 as new items, numbered after #2034's highest item id, after a duplicate search. FU3 is addressed to the main lane.
+7. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`, once for the batch.
+8. **One documents commit for the batch,** staged by path. Verify that `gen_ad_ledger.py --check` exits 0 and that `grep -c -F "### BF-1111 -- " DECISIONS.md` prints 1.
+
+## 12. PR text rules and the live check
+
+**One pull request for BF-1110 and BF-1111.** Title: `HXI: the avatar-telemetry reads and sockets carry the crew-scope token, and a policy refusal in a profile chat is shown above the composer`. It has no `AD-` or `BF-`, and none of close, fix or resolve.
+
+**Body (this change's part):**
+- UI only. The Captain rebuilds `ui/dist` himself (`cd ui; npm run build`, then Ctrl+Shift+R); no vessel restart.
+- Decided by the Architect: the policy refusal uses BF-1102's notice in every chat, and HXI notes are not posted as turns (section 2).
+- Review rounds and `Size findings: <n>`; the gate label, its kind and its worker count.
+- The live check below.
+- Follow-ups: section 9.
+- The body ends with `Refs #2034`, with no closing word. It closes no issue.
+
+**Commit messages** end their prose with `Refs #2034`, before the standard trailers.
+
+**Pre-push scan:** `git log origin/main..HEAD --format=%B | grep -n -i -E "(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]:]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+"` prints nothing. Run the same pattern over the title and the body.
+
+**What a person can observe** (line numbers are the merged tree's):
+- A policy refusal of a typed message, in any 1:1 chat: the amber line `Policy refused this request (<reason>). Nothing was sent.` above the composer, until the next message. Before this change, a chat with an active thread showed nothing, and a chat without one showed the same text as a transcript row.
+- `/personality list` in a 1:1 chat: the vessel's answer in the transcript, as before.
+- The next message's request payload `history` no longer carries that answer as an `agent` row.
+
+**The live check (the Captain's actions, after the merge; optional).**
+
+Prerequisites:
+1. In `D:\ProbOS`, pull `main`, run `cd ui; npm run build`, then hard-refresh the HXI (Ctrl+Shift+R). No vessel restart.
+2. Chrome or Edge, with developer tools (F12) open on the Network tab, filtered by `chat`.
+3. A 1:1 chat with a crew member that already has messages (a chat with an active thread).
+
+Steps:
+1. Type `/personality list` and send it. Expected: the transcript shows `Available personalities: …` as a centred note; no amber line. `/personality list` changes no setting (`personality_command.py:41-51`).
+2. Type `hello` and send it. In the Network tab, open the `POST /api/agent/<id>/chat` row, then its Payload. Expected: `history` has no entry whose text begins `Available personalities:`. Before this change it had one, with `"role": "agent"`.
+3. Paste what each step showed on #2034, labelled by step.
+
+| Result | Decision |
+|---|---|
+| Steps 1 and 2 as expected | the change works as section 2 says; acceptance is section 13 |
+| Step 2: an entry with `Available personalities:` in `history` | defect |
+| Step 1: an amber line | defect |
+| Step 1: no note in the transcript | the vessel's push or the thread load did not land: not this change; paste it on #2034 |
+| Anything else | not classified here: paste it on #2034, and the orchestrator triages it |
+
+**What the Captain cannot see:** a policy refusal, unless the vessel's policy refuses one of his messages. The cases P1, P2 and the run below cover it.
+
+**Without the Captain:** the orchestrator runs Playwright against the worktree on the vite dev server (`npx vite --host 127.0.0.1 --port <a free port>`, where `window.__store` exists).
+- Viewports 1280×800 and 390×844, each in a new browser context without `hasTouch`. A pad needs a coarse pointer and the mobile breakpoint (`usePadDevice.ts:43-44`), so the desktop entry is kept.
+- Routes:
+  - the base of BF-1102's section 12 (`page.route('**/api/**')` answers each request, and the event and avatar sockets are answered by `routeWebSocket`);
+  - `GET **/api/threads/*/messages*`: `{messages: []}`;
+  - `POST **/api/agent/ezri/chat`: one stub per run, below. Record every request body.
+
+Runs (after `page.goto('/')`, waiting for `window.__store` and dismissing "Welcome to ProbOS"; seed `ezri` into `agents` as BF-1102's recorded runs do):
+- **W (warm):** seed `chatThreads` with a default 1:1 thread `t-ezri` (participants the Captain and `ezri`, `metadata.is_default: true`) and `threadIdByAgent` `ezri → t-ezri`. Call `openAgentProfile('ezri')`. The chat answers 403 `{error: 'intent_denied', intent: 'x', reason: 'rbac'}`. Type `hello` and press Enter.
+  - Assert: `getByTestId('bf1102-crew-scope-notice')` has the text `Policy refused this request (rbac). Nothing was sent.`
+  - Assert: its box lies inside the viewport's width, its `scrollWidth <= clientWidth`, and its bottom is at or above the composer textarea's top.
+  - Record its height and computed line height (lines = height / line height).
+- **C (cold):** as W without the thread seeding. The same assertions, plus `getByText(<that text>)` matches exactly one element.
+- **P (history):** as W. The first chat answer is 200 `{system: true, response: 'Available personalities: a, b.', thread_id: 't-ezri'}`, every later one 200 `{response: 'stub reply'}`. Send `/personality list`, then `next`. Assert: the second request's `history` has no entry whose `text` is `Available personalities: a, b.`
+
+A routed stub cannot show whether the vessel's policy hooks answer a real message with this 403, the vessel's push of the `/personality` row, or what the agent's prompt receives.
+
+Before the merge: `scripts/nightly_status.py --check-merge`.
+
+## 13. Acceptance criteria
+
+1. Each §6 `old` prints 1 with `grep -c -F` in its file.
+2. `git diff --name-only origin/main...HEAD` lists, for this change: `ProfileChatTab.tsx`, the two test files and this prompt; for the batch also BF-1110's files, `PROGRESS.md`, `DECISIONS.md` and the ledger pair.
+3. M1 and M2 match §4 and §7. `npx tsc -b` and the whole UI suite pass after the merge; report the whole-suite count.
+4. The campaign of record shows every §6 row killed by its named case.
+5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1111 -- " DECISIONS.md` prints 1.
+6. The broad gate is green with a receipt.
+7. The §12 scan prints nothing.
+8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 14. Prior Art and Blind Spots
+
+- [AI SDK, `convertToModelMessages`](https://ai-sdk.dev/docs/reference/ai-sdk-ui/convert-to-model-messages): UI-only data parts are dropped by default when chat UI messages become model messages. **Absorbed:** an HXI note is not a turn, so it is left out of `history`.
+- [TanStack AI, `uiMessageToModelMessages`](https://tanstack.com/ai/latest/docs/reference/functions/uiMessageToModelMessages.md): the same separation of UI messages from model messages. **Absorbed** in the same way.
+- Internal: BF-813 (IntentSurface keeps a server-composed notice as `role: 'system'`; **considered, rejected** here, §2), BF-812, BF-1102 (the notice and its fence), AD-809, AD-430b.
+- `docs/research/reference-projects.md`: not examined (UI plumbing; date used 2026-12-22).
+- Blind spots settled:
+  - the `/personality` premise (the vessel already appends it);
+  - the meeting arm's provider is never posted;
+  - the order of filter and slice (H1, R2);
+  - a cold refusal moves from a row to the notice (P2);
+  - the open-mic history text key (FU5);
+  - a refused message riding in the next history (FU3).
+
+## 15. Verified Against Codebase (2026-12-22 at `4066936b35809c9e74b246dabe9007cbfe4209bc`, read in `D:\ProbOS-worktrees\speech-hxi-f114`)
+
+```
+git ls-tree 4066936b ui/src/components/profile/{ProfileChatTab.tsx,__tests__/ProfileChatTab.bf718.test.tsx,__tests__/ProfileChatTab.crewScope.f9.test.tsx}
+  c6774cebd  c3de80b7e  71396cb73
+git log origin/main..4066936b -- <the two test files>    (no output)
+ProfileChatTab.tsx: 11 import denialNotice, policyDenialOf; 65 AgentProfileMessage; 441-447 before the component;
+  448 conversation; 449-451 activeThreadId; 477-481 notice state, attempt ref; 1693-1711 live refresh; 1995-1996 clear,
+  attempt; 2004-2014 history (2009 role mapping); 2282-2290 the Captain's rows; 2309 POST; 2311-2317 crew-scope branch;
+  2319-2382 thread handling (2337, 2376 setThreadForAgent); 2386-2390 /personality; 2391-2401 BF-812 branch;
+  2402-2415 reply, thread mirror; 2512-2519 meeting provider; 2533-2536 submitTranscript(text); 2596-2603 1:1 provider;
+  2604-2614 onTranscript, onRefused; 2620-2625 onAgentReply; 3068-3073 the notice
+profileTranscript.ts 30 role mapping; 96-106 selectTranscriptMessages; ChatMessageRow.tsx 49 isSystem
+useStore.ts 2344-2387 addAgentMessage (2352 receipt role agent); 2507-2537 setThreadMessages (2511-2513);
+  2540-2545 appendThreadMessage; 3569-3626 chat_thread_message_appended
+conversationController.ts 106 historyProvider type; 646 history; 650-652 submitTranscript(trimmed, history);
+  667 post {message, history}; 669-681 non-OK; 684 replyText; 694 onAgentReply
+chat/policyDenial.ts 30-38 policyDenialOf; 46-48 denialNotice; utils/crewScopeFetch.ts 58-60 texts; 64-70 crewScopeRefusal
+f9 test: 93-95 texts; 191-207 seed; 209-215 flush, captainSays; 217-229 chatPosts, conversation; 231-234 threadRows;
+  237-239 notice; 243-250 seedCold; 252-256 sendTyped; 258-274 openMic; 299-308 afterEach; 335 threadRows; 505-544 V-F2
+bf718 test: 132-140 response (200); 202-243 seed (233 thread mapped); 245-258 mount; 283-287 sendTyped; 440-460 the case
+main.tsx 32-52 entry; usePadDevice.ts 43-44 isPadDevice
+api.py 224-240 403 {error, intent, reason}; agents.py 3066-3068 default thread; 3088-3132 /personality (3106-3115 system
+  row; 3125-3128 thread_id); 3656-3657 session_history; api_models.py 183 history list[dict[str, str]]
+threads/__init__.py 1381-1414, 1583; runtime.py 1483-1517, 1547-1549; cognitive_agent.py 11354-11360
+personality_command.py 41-51 list; 53-57 clear
+d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py   CEILING AD-1433, NEXT AD-1434 (unused: this is a BF)
+git log --all --format=%s | grep -E "BF-11(0[6-9]|1[0-9])"   BF-1107 to BF-1110 only
+gh issue list --state all --search "BF-1110 in:title" / "BF-1111" / "BF-1112"   [] each
+git log --all --format= --name-only -- "prompts/bf-11*"   highest bf-1110; git branch --list -a "*bf-11*"   highest bf-1110
+Grep "BF-11(0[6-9]|1[0-9])\b" PROGRESS.md, DECISIONS.md, roadmap.md   highest BF-1109
+```
+
+### Absence Verified (2026-12-22, `4066936b`)
+
+The Grep tool (ripgrep) ran at `D:\ProbOS-worktrees\speech-hxi-f114`. In the table, `\|` stands for `|`.
+
+| # | Claim | Run | Found | Holds |
+|---|---|---|---|---|
+| 1 | Production writes `system` rows into the per-agent buffer only at `ProfileChatTab.tsx:2388` and `:2398` | Grep `addAgentMessage\(` in `ui/src`; Grep `agentConversations` in `ui/src`, glob `!**/__tests__/**` | production `addAgentMessage` calls: `ProfileChatTab.tsx:1467`, `:2146`, `:2163`, `:2195`, `:2274`, `:2282`, `:2388`, `:2397`, `:2403`, `:2457`, `:2625`; only `:2388` and `:2397-2398` pass `'system'`. Setters: `useStore.ts:2342`, `:2386`, `:2393` | yes |
+| 2 | The buffer's readers are those of §5 | the second Grep of row 1 | `CompactApp.tsx:112`; `canvas/agents.tsx:196`, `:267`; `ProfileChatTab.tsx:448`, `:2005`, `:2513`, `:2597`; `profileTranscript.ts:98` (a comment); `useStore.ts` type, initial value and setters | yes |
+| 3 | The only mounted test of the two notes is bf718's | Grep `Policy refused\|intent_denied\|system: true\|Personality set\|denialNotice` in `ui/src`, glob `**/*ProfileChatTab*` | `bf718.test.tsx:442`; `ad1062.test.tsx:149` (greeter mirror); `src/__tests__/ProfileChatTab.personality.test.tsx:5`, `:69`, `:70` (its own `sendChatTurn`); production `:11`, `:2383-2384`, `:2398` | yes |
+| 4 | Tests that read a posted history | Grep `\.history\b\|history\)\.to\|historyProvider` in `ui/src`, glob `**/{ProfileChatTab*,conversationController*}.test.{ts,tsx}` | `bf1088.test.tsx:386`; `crewScope.f264.test.tsx:152`; `conversationController.test.ts:963`; the rest are `window.history` or fixture names | yes |
+| 5 | No text reader asserts a line §3 changes | Grep `import\.meta\.glob\|\?raw` in `ui`, glob `!{node_modules,dist}/**`; Grep `'system'\|slice\(-20\)\|historyProvider\|role === 'user'\|crewScopeNotice\|bf1102\|denialNotice\|policyDenialOf\|data\?\.system\|fullHistory\|agentConversations\|selectTranscriptMessages\|personality` in the 8 reader files | `ProfileChatTab.tsx?raw` in voice.balancedEnd, a2ui, ad1062, ad1075, audioControl, threadTranscript, voicewave; glob `singleEntry.guard.ad1308.test.ts:9-12`. Second Grep: `ad1062:49` (its own mirror), audioControl's `agentConversations` reads (state, not source), threadTranscript's `selectTranscriptMessages` calls and `:101-102` (a DTO); no source assertion | yes |
+| 6 | The meeting arm's history is not posted | Grep `historyProvider\|submitTranscript` in `conversationController.ts`; Read `ProfileChatTab.tsx:2529-2536` | `:646` history, `:650-652` passed to `submitTranscript`; the view's `submitTranscript` is `async (text: string)` and calls `send(text)` | yes |
+| 7 | `threadRows` had one call site | Grep `threadRows` in the f9 test | `:231` (definition), `:335` | yes |
+| 8 | Every `system: true` answer of the vessel names its thread | Grep `"system": True` in `src/probos` | `mode_command.py:147-148`, `agents.py:3127-3128`, `chat.py:580-581`, each with `thread_id` | yes |
+| 9 | The agent's prompt prints posted history as `role: text` | Grep `session_history` in `src/probos` | `agents.py:3657` (the source), `cognitive_agent.py:11354-11360` (the renderer); `deferred_turns.py:342-344` copies it; `thread_fanout.py` builds its own; `chat.py:272`, `federation/bridge.py:2019` set `[]` | yes |
+| 10 | The open mic's policy refusal is not shown (FU1) | Read `conversationController.ts:666-699` | a 401 or 403 calls `onRefused` only when `crewScopeRefusal` is non-null; otherwise `listening` | yes |
