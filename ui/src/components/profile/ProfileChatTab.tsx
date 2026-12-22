@@ -3474,7 +3474,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                         onPreempted: (by) => {
                           release(); // BF-1107: the capture ends; a browser press-to-talk has the microphone
                           if (current()) { setListening(false); setProcessing(false); } // BF-1107: the mic button shows it ended
-                          console.info(`BF-1107: profile press-to-talk for agent ${agentId} ended: ${by} took the microphone`);
+                          try { // BF-1107: best effort; a throwing console must not stop the browser press-to-talk's grant
+                            console.info(`BF-1107: profile press-to-talk for agent ${agentId} ended: ${by} took the microphone`);
+                          } catch { /* BF-1107: the capture has ended and the button is reset; only the report is lost */ }
                         },
                       });
                       retain(() => { if (lease !== null) releaseMicLease(lease); });
