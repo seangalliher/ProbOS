@@ -7,6 +7,7 @@ import { WardRoomPostItem } from './WardRoomPostItem';
 import { timeAgo } from './timeAgo';
 import { captureScreenShareFrame } from '../../hooks/useScreenShare';
 import { denialNotice, policyDenialOf } from '../../chat/policyDenial';
+import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
 
 // AD-730-1: file-picker attachments for WardRoom DM replies. Mirrors the
 // ProfileChatTab pattern (same /api/agent/{id}/chat endpoint).
@@ -123,15 +124,12 @@ export function WardRoomThreadDetail() {
         role: p.author_id === 'captain' ? 'user' : 'agent',
         text: p.body,
       }));
-      const res = await fetch(`/api/agent/${targetAgentId}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: text,
-          history,
-          // AD-730-1: surface picker-selected attachments to the backend.
-          attachment_ids: pendingAttachments.map(a => a.attachment_id),
-        }),
+      // BF-1102 (#2034 F9): the page's crew-scope token.
+      const res = await jsonPost(`/api/agent/${targetAgentId}/chat`, {
+        message: text,
+        history,
+        // AD-730-1: surface picker-selected attachments to the backend.
+        attachment_ids: pendingAttachments.map(a => a.attachment_id),
       });
       // BF-812: read the body BEFORE deciding, so a policy refusal is never
       // mistaken for a transport failure. Falling through to the catch posts
@@ -151,7 +149,8 @@ export function WardRoomThreadDetail() {
         // unparseable one. Rerouting any of them completes a refused request by
         // another intent, so only transport failures and 5xx use the fallback.
         if (res.status >= 400 && res.status < 500) {
-          setDenial(`The server refused this request (${res.status}). Nothing was sent.`);
+          // BF-1102 (#2034 F9): a crew-scope refusal says what to do; any other 4xx keeps BF-812's text.
+          setDenial(crewScopeRefusal(res.status, data) ?? `The server refused this request (${res.status}). Nothing was sent.`);
           return;
         }
         throw new Error(`chat ${res.status}`);
