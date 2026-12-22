@@ -15,6 +15,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **Why.** The whole-call bound of 5 s charged three interpreter starts to the cleanup and failed a gate on a loaded host while the cleanup took 0.078 s (#2230); the same shape as the three tests of BF-1094 (#2211).
 - **Limits.** One node; the gate wrapper and its supervisor are unchanged; the probes and mutants live outside the repository and are run once, as the campaign of record.
 
+### #2029 S6 -- BF-1037: orjson replaced by meteorjson through its compatibility extra (2026-12-22, #2029)
+- *Scope.* `pyproject.toml` (one dependency, one `[tool.uv]` table), `uv.lock`, the licence register, CI's discord job file list and its pin test, one new test file. Contract `prompts/bf-1037-s6-orjson-meteorjson.md`.
+- *Why.* orjson 3.11.8 carries Dependabot alerts 560 (critical, `dumps`), 561 (high) and 562 (medium) (the `loads` advisories), with no patched release, and chromadb imports orjson at module level. The Architect's ruling of 2026-12-22 (#2029) chose the fork inside the delegation.
+- *Mechanism.* `meteorjson-orjson` ships `meteorjson_orjson_startup.pth` (and a `.start` file, the Python 3.15 form of the same entry point, inert on 3.12), which puts a finder first on `sys.meta_path`; `import orjson` then returns the meteorjson module. `exclude-dependencies` keeps upstream orjson out of the lock, so an interpreter started without `site` fails the import instead of loading the old copy.
+- *Rejected.* A ProbOS stub named `orjson`; `override-dependencies`; waiting for a chromadb release without orjson.
+- *Reversal.* Revert C1 and re-sync. Before 2027-05-31, move to a patched orjson or a chromadb without it (the follow-up issue).
+
 ### BF-1103 -- the wake-word loop's lifecycle is the toggle; the agents' wake phrases are a value set on the running loop (`2026-12-21`, #2034 F260)
 - **The rule.** IntentSurface starts and stops the wake-word loop on wakeWordEnabled only. The agents' wake phrases reach the running loop through setWakeWordAgentTriggers, which replaces the trigger list and touches neither the recognition nor the state. A start that a teardown overtook during its device or model probe returns without arming.
 - **Why.** #2034 F260: the loop restarted on every replacement of the store's agents map, which dropped a command being captured and probed the model again; a stop during a start's probes left a recognition open with nothing to deliver to.

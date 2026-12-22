@@ -187,7 +187,8 @@ jobs:
   # #1905 C2a (BF-1008 F10): the discord extra's own job. The shards install --extra discovery --extra browser,
   # which carry neither aiohttp nor discord.py, so there the Discord test that needs the library skips
   # (pytest.importorskip). This job installs the discord extra from the lock and runs the five adapter test files
-  # only, not a second copy of the shard; its last step fails the job when any of their tests was skipped.
+  # and #2029 S6's meteorjson file (discord.py's orjson import must reach meteorjson), not a second copy of the
+  # shard; its last step fails the job when any of their tests was skipped.
   # tests/test_bf1008_c2_ci_workflows.py pins its install line and its steps.
   discord-adapter-tests:
     runs-on: ubuntu-latest
@@ -222,6 +223,7 @@ jobs:
           tests/test_ad472_channel_adapters.py
           tests/test_bf914_channel_allow_lists.py
           tests/test_bf802_adapter_egress.py
+          tests/test_bf1037_s6_meteorjson.py
           --junitxml "${{ runner.temp }}/discord-adapter-junit.xml"
 
       - name: Require that every adapter test ran

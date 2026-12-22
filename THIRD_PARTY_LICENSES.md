@@ -115,6 +115,14 @@ This is project policy, not legal advice.
 - Used by: `src/probos/cognitive/hidden_profile_probe.py` (`_own_lines`, its `commonmark` preset parser)
 - Installed via `pyproject.toml` `[project.dependencies]`: `markdown-it-py>=2.2.0` (already installed as a required dependency of `rich`).
 
+## meteorjson and meteorjson-orjson (BF-1037 S6, #2029)
+
+- Project: <https://github.com/trailofbits/meteorjson> (PyPI `meteorjson` 3.13.0 and `meteorjson-orjson` 0.1.0, both released 2026-12-09)
+- Author: Trail of Bits; a temporary fork of orjson, maintained to 2027-05-31 (its README)
+- License: `meteorjson` is `MPL-2.0 AND (Apache-2.0 OR MIT)` (PyPI licence expression; licence files `LICENSE-MPL-2.0`, `LICENSE-APACHE`, `LICENSE-MIT`); `meteorjson-orjson` is `MPL-2.0`. Weak copyleft: used unmodified as a normal dependency, as the License policy above allows; no file of either is copied into this repository.
+- Used by: no ProbOS module imports either. `meteorjson-orjson` installs a startup file, `meteorjson_orjson_startup.pth`, whose import hook makes `import orjson` load `meteorjson`; chromadb (`chromadb/api/base_http_client.py`) and discord.py (`discord/utils.py`, with the `discord` extra) import orjson.
+- Installed via `pyproject.toml` `[project.dependencies]`: `meteorjson[orjson]>=3.13.0,<4`, with `[tool.uv] exclude-dependencies = ["orjson"]` keeping upstream orjson out of `uv.lock`.
+
 ## cryptography (AD-706f)
 
 - Project: <https://github.com/pyca/cryptography>
