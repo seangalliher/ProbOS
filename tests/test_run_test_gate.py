@@ -1841,7 +1841,7 @@ def test_streaming_supervisor_kills_resistant_orphan_after_leader_exits(
         f"child=subprocess.Popen([sys.executable, '-c', {orphan_code!r}])\n"
         "try:\n"
         f"    ready = Path({str(ready_file)!r})\n"
-        "    deadline = time.monotonic() + 3.0\n"
+        "    deadline = time.monotonic() + 30.0\n"
         "    while not ready.exists() or ready.read_text().strip() != 'ready':\n"
         "        assert child.poll() is None, 'orphan exited before readiness'\n"
         "        assert time.monotonic() < deadline, 'orphan readiness timed out'\n"
@@ -1867,7 +1867,6 @@ def test_streaming_supervisor_kills_resistant_orphan_after_leader_exits(
             env=os.environ.copy(),
         )
         finished = time.monotonic()
-        elapsed = finished - started
 
         assert exit_code == 0, log.getvalue()
         assert ready_file.read_text().strip() == "ready"
@@ -1875,10 +1874,11 @@ def test_streaming_supervisor_kills_resistant_orphan_after_leader_exits(
         orphan_pid = int(pid_file.read_text())
         leader_exiting = float(leader_exit_file.read_text())
         assert started <= leader_exiting <= finished
-        assert elapsed < 5, (
-            f"startup={leader_exiting - started:.3f}s, "
-            f"cleanup={finished - leader_exiting:.3f}s"
-        )
+        # BF-1105 (#2230): only the cleanup, from the leader's exit to the return, is bounded. Three interpreter
+        # starts and the orphan's readiness come before it, and a loaded host took more than 5 s for them. 30 s is
+        # below the orphan's 60 s sleep, so a supervisor that waits for the orphan instead of killing it still fails.
+        cleanup = finished - leader_exiting
+        assert cleanup < 30, f"startup={leader_exiting - started:.3f}s, cleanup={cleanup:.3f}s"
         assert not _process_exists(orphan_pid)
     finally:
         if pid_file.exists():

@@ -11,11 +11,16 @@
  * detector and NEVER leaves the browser. Only AFTER a wake-word fires does
  * the existing browser SpeechRecognition transcribe (which on some browsers
  * is cloud-routed by the vendor). See AD-705 prompt §1.
+ *
+ * BF-1104 (#2034 F261): that boundary holds on the ONNX path only. In the fallback (`_loadOnnxRuntime` returns false
+ * on each path until the detector's inference exists) the browser recognizer hears everything, before the wake
+ * phrase too, and the indicator says so in every fallback state.
  */
 
 import {
   startListening,
   isSpeechRecognitionSupported,
+  isListening,
   type ListeningHandle,
 } from './speechInput';
 import {
@@ -46,7 +51,9 @@ export type WakeWordState =
 export type WakeFallbackReason =
   | 'onnx_load_failed'
   | 'mic_permission_denied'
-  | 'speech_recognition_unavailable';
+  | 'speech_recognition_unavailable'
+  // BF-1104 (#2034 F262): the loop's recognition failed to start (its constructor or start() threw); the loop is off.
+  | 'recognition_start_failed';
 
 /** AD-736: explicit mic-permission state machine. Separate from
  *  ``WakeWordState`` — the wake loop can be ``off`` for multiple
@@ -143,6 +150,8 @@ let _lastFallbackToastAt = 0;
 // BF-1099 (#2034): the loop's own recognition, which teardown cancels, and its subscription to the arbiter's holder.
 let _listening: ListeningHandle | null = null;
 let _holderUnsubscribe: (() => void) | null = null;
+// BF-1104 (#2034 F261): why the loop runs on the browser recognizer; every fallback state carries it until teardown.
+let _fallbackReason: WakeFallbackReason | null = null;
 
 const _stateListeners = new Set<
   (state: WakeWordState, detail?: WakeWordStateDetail) => void
@@ -269,7 +278,8 @@ export async function startWakeWordLoop(
   if (onnxLoaded) {
     _setState('armed');
   } else {
-    _setState('fallback-armed', { fallbackReason: 'onnx_load_failed' });
+    _fallbackReason = 'onnx_load_failed'; // BF-1104 (#2034 F261): the loop's reason, for every fallback state
+    _setState('fallback-armed');
     _emitFallbackToast(
       'Voice unavailable: ONNX runtime failed to load. Running in degraded fallback mode.',
     );
@@ -384,8 +394,15 @@ function _startContinuousRecognition(): void {
         _setState('off', { fallbackReason: 'speech_recognition_unavailable' });
         console.info('[wakeWord] audio-capture error; voice loop disabled');
         _teardown();
+      } else if (!isListening()) {
+        // BF-1104 (#2034 F262): an error after which nothing listens: speechInput's spawn caught a throw from the
+        // recognizer's constructor or start() (at the first start, the restart after a session ended, or a re-arm).
+        // The loop stops visibly instead of reading armed.
+        _setState('off', { fallbackReason: 'recognition_start_failed' });
+        console.warn('[wakeWord] speech recognition failed to start; voice loop off', { error: err });
+        _teardown(); // BF-1104 (#2034 F262): nothing listens, so the loop ends
       }
-      // Other errors are transient; speechInput auto-restarts.
+      // Other errors come from a running recognizer; speechInput starts a new session when this one ends.
     },
     {
       continuous: true,
@@ -621,11 +638,14 @@ function _setState(
   next: WakeWordState,
   detail: WakeWordStateDetail = {},
 ): void {
+  // BF-1104 (#2034 F261): every fallback state carries the loop's fallback reason; other states carry only their detail.
+  const reason = next.startsWith('fallback-') ? _fallbackReason : null;
+  const merged: WakeWordStateDetail = reason !== null ? { ...detail, fallbackReason: reason } : detail;
   _state = next;
-  _stateDetail = detail;
+  _stateDetail = merged;
   for (const fn of _stateListeners) {
     try {
-      fn(next, detail);
+      fn(next, merged);
     } catch (err) {
       console.warn('[wakeWord] state listener threw', err);
     }
@@ -659,6 +679,7 @@ function _teardown(): void {
   _bargedIn = false;
   _onWake = null;
   _options = undefined;
+  _fallbackReason = null; // BF-1104 (#2034 F261): the reason lives as long as the loop
   if (_holderUnsubscribe) {
     _holderUnsubscribe();
     _holderUnsubscribe = null;

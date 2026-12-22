@@ -22,11 +22,14 @@ verbatim.
 
 ## Fallback
 
-If either the runtime or the model file is missing, the wake-word loop falls
-through to a Tier-2 substring-match fallback over continuous browser
-SpeechRecognition. The Captain sees a "Voice unavailable: ONNX runtime failed
-to load" label on the indicator, and the loop still functions at degraded
-accuracy.
+The wake-word loop runs a Tier-2 substring-match fallback over continuous
+browser SpeechRecognition. It does so even when a model file is present: the
+in-browser detector's inference is not implemented, so `_loadOnnxRuntime`
+returns false. In the fallback the browser's recognizer hears everything,
+before the wake phrase too, and some browsers send that audio to their vendor.
+The indicator says so in every fallback state (BF-1104): "Wake word on browser
+speech recognition (offline detector not running); some browsers send all it
+hears to their vendor".
 
 ## License
 
