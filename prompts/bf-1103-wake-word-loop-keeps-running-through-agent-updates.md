@@ -269,7 +269,7 @@ There are two new files, each written whole:
 **Eight cases:** seven are red on the base, one is a green guard.
 
 - **Release when an assertion fails:**
-  - every deferred probe is resolved, and every start awaited, in its case's `finally`;
+  - a case that holds a start on a deferred probe (T-R1, T-R2, T-R3) resolves the probe and awaits that start in its `finally`;
   - `afterEach` resets the loop, the live recognition, the leases and the stubs.
 - **TW reads the setter from the module namespace at call time,** so the file loads on the base, where the export does not exist.
 
@@ -283,6 +283,8 @@ There are two new files, each written whole:
 | IS-K1 | TS | red | `loop.calls.slice(0, 2)` is `['start']` |
 | IS-K2 | TS | red | the last trigger list is `undefined` |
 | IS-G1 | TS | green | (guard: a toggled-off surface hands the loop nothing) |
+
+On the base every premise assertion holds (IS-K1's toggle-off mount starts nothing; IS-K2's and IS-G1's Map is replaced), so each red case fails at the assertion named here.
 
 **TW (new file `ui/src/__tests__/wakeWord.triggers.bf1103.test.ts`):**
 ```ts
@@ -593,7 +595,13 @@ describe('BF-1103 the main chat\'s wake-word loop and the store\'s agents Map', 
   });
 
   it('IS-K1: turning the toggle on starts the loop once and then hands it the agents\' wake phrases (#2034 F260)', async () => {
+    useStore.setState({ wakeWordEnabled: false });
     render(<IntentSurface />);
+    await act(async () => {});
+    // Premise: with the toggle off, the surface starts and stops nothing.
+    expect(count('start')).toBe(0);
+    expect(count('stop')).toBe(0);
+    act(() => { useStore.setState({ wakeWordEnabled: true }); });
     await act(async () => {});
     // On the base: the list rides on the start's options and the setter is never called.
     expect(loop.calls.slice(0, 2)).toEqual(['start', 'set']);
@@ -604,6 +612,9 @@ describe('BF-1103 the main chat\'s wake-word loop and the store\'s agents Map', 
   it('IS-K2: a changed wake phrase reaches the running loop without a restart (#2034 F260)', async () => {
     render(<IntentSurface />);
     await act(async () => {});
+    // Premise: the loop runs.
+    expect(count('start')).toBe(1);
+    const before = useStore.getState().agents;
     act(() => {
       useStore.setState((s) => {
         const agents = new Map(s.agents);
@@ -611,6 +622,9 @@ describe('BF-1103 the main chat\'s wake-word loop and the store\'s agents Map', 
         return { agents };
       });
     });
+    // Premise: the store replaced its agents Map, and the new Map carries the new phrase.
+    expect(useStore.getState().agents).not.toBe(before);
+    expect(useStore.getState().agents.get('e1')?.voice_profile?.wake_phrase).toBe('Ezri listen');
     // On the base: the loop restarts with the new options and no setter call is recorded.
     expect(loop.triggers[loop.triggers.length - 1]).toEqual([{ callsign: 'ezri', phrase: 'Ezri listen' }]);
     expect(count('start')).toBe(1);
@@ -620,24 +634,30 @@ describe('BF-1103 the main chat\'s wake-word loop and the store\'s agents Map', 
   it('IS-G1: turning the toggle off stops the loop once, and a later replacement of the Map hands it nothing', async () => {
     render(<IntentSurface />);
     await act(async () => {});
+    // Premise: the loop runs.
+    expect(count('start')).toBe(1);
+    const sets = count('set');
     act(() => { useStore.setState({ wakeWordEnabled: false }); });
     expect(count('stop')).toBe(1);
-    const sets = count('set');
+    expect(count('set')).toBe(sets); // turning the toggle off hands the loop nothing
+    const before = useStore.getState().agents;
     act(() => { useStore.getState().handleEvent(frame('trust_update', { agent_id: 'e1', new_score: 0.6, success: false })); });
+    // Premise: the frame replaced the agents Map (useStore.ts:3685).
+    expect(useStore.getState().agents).not.toBe(before);
     expect(count('set')).toBe(sets);
     expect(count('start')).toBe(1);
   });
 });
 ```
 
-## 5. Enumeration (for the reviewer)
+## 5. Enumeration (for the reviewer; at the repaired head, whose `ui` files equal c1 `7dde26a81`'s except TS; each list's command follows it in brackets; §15 is the record at the drafting tree)
 
-- **Production callers of `startWakeWordLoop` and `stopWakeWordLoop`:** `IntentSurface.tsx:312`, `:315`; inside the module, `wakeWord.ts:189` and `:355` (Absence 2, §15).
-- **Production callers of `setWakeWordAgentTriggers` after the change:** `IntentSurface.tsx` (IS-E3) only.
-- **Test files that mock `wakeWord`:** `MicPermissionHint.test.tsx:10`, `useMeetingMic.test.tsx:35`, `IntentSurface.engage.test.tsx:16`. Only engage renders IntentSurface (Absence 3).
-- **Test calls of `startWakeWordLoop`:** 28, each awaited (Absence 4). The two checks of §2.3 act only on a teardown during an await.
-- **Readers as text:** `wakeWord.lazyLoad.test.ts:5`, `:26-31` matches only the `onnxruntime-web` import lines, which §3 leaves alone. `singleEntry.guard.ad1308.test.ts:9-11`, `:17-18` matches `openAgentProfile|openGroupChatThread|openWardRoom`, which §3 does not write.
-- **IntentSurface renderers that set `wakeWordEnabled: true`:** `IntentSurface.audioRender.test.tsx` (spies start and stop; no call counts, Absence 2) and engage (Absence 5).
+- **Production callers of `startWakeWordLoop` and `stopWakeWordLoop`:** `IntentSurface.tsx:302`, `:305`; inside the module, `wakeWord.ts:200` and `:368`. The other hits are the definitions (`wakeWord.ts:181`, `:285`), the import (`IntentSurface.tsx:23-24`) and comments (`wakeWord.ts:116`, `:172`, `:179`). [`Grep "startWakeWordLoop|stopWakeWordLoop" ui/src --glob "!**/__tests__/**"`]
+- **Production callers of `setWakeWordAgentTriggers`:** `IntentSurface.tsx:318` only; the other hits are its import (`IntentSurface.tsx:25`) and its definition (`wakeWord.ts:174`). [`Grep "setWakeWordAgentTriggers" ui/src --glob "!**/__tests__/**"`]
+- **Test files that mock `wakeWord`:** four: `IntentSurface.engage.test.tsx:16`, TS `:15`, `useMeetingMic.test.tsx:35`, `MicPermissionHint.test.tsx:10`. The two that render IntentSurface (engage, TS) supply the setter; the other two are unchanged since §15 Absence 3, which shows that they import no IntentSurface. [`Grep "(doMock|vi\.mock)\(.*wakeWord" ui`]
+- **Test lines with `startWakeWordLoop(`:** 33 in 10 files: `wakeWord.park.bf1099.test.ts` 8, `wakeWord.stateMachine.test.ts` 5, TW 5, `wakeWord.micPermission.test.ts` 4, `wakeWord.escape.test.ts` 2, `wakeWord.fallback.test.ts` 2, `wakeWord.perAgent.test.ts` 2, `WakeWordIndicator.park.bf1099.test.tsx` 2, `WakeWordIndicator.test.tsx` 2, `wakeWord.bargeIn.test.ts` 1. The 28 outside TW are in files this change leaves alone, each `await startWakeWordLoop(` (§15 Absence 4). Of TW's five, T-R1, T-R2 and T-R3 (two) hold their starts on a deferred probe and await them in `finally`; T-K1 awaits its start. The two checks of §2.3 act only on a teardown during an await. [`Grep "startWakeWordLoop\(" ui/src --glob "**/__tests__/**"`, count mode]
+- **Readers as text:** `wakeWord.lazyLoad.test.ts:5` (`?raw` of `wakeWord.ts`) matches at `:26-31` only the `onnxruntime-web` import lines, which §3 leaves alone. `singleEntry.guard.ad1308.test.ts:9-11` (`import.meta.glob` of the production sources, `?raw`) matches at `:17-18` `openAgentProfile|openGroupChatThread|openWardRoom`, which §3 does not write. [`Grep "(wakeWord|IntentSurface)[^'\"]*\?raw|readFileSync\([^)]*(wakeWord|IntentSurface)" ui/src`: `wakeWord.lazyLoad.test.ts:5` only; `Grep "import\.meta\.glob" ui/src`: `singleEntry.guard.ad1308.test.ts:9` only]
+- **IntentSurface renderers that set `wakeWordEnabled: true`:** `IntentSurface.audioRender.test.tsx:93`, `:198` (spies start and stop; no call counts, §15 Absence 2), `IntentSurface.engage.test.tsx:58`, TS `:79` and `:116`. The other hits are engage's `:50` and `:67` (the `probos.wakeWord.enabled` key) and `BridgeEnvironmentFeed.ad1202.test.tsx:196`, which imports no IntentSurface. [`Grep "wakeWordEnabled: true|probos\.wakeWord\.enabled" ui/src`]
 
 ## 6. Mutation table (orchestrator campaign, guarded runner, one worker)
 
@@ -690,7 +710,7 @@ No `tsc` while a gate runs.
 
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
-| Oracle | orchestrator, before M1 | §3.3 and §4's, then §3.1 and §3.2's | From the saved prompt, on the base: write TW and TS (the new files), then apply E-T1, WW-E1 to WW-E4 and IS-E1 to IS-E3 (all seven stage `final`: the checker stages a block as a test block only when its id's prefix is a key of a test file in §4, and E-T1's is not). Each SEARCH must match once on the working-tree (CRLF) form; check each §6 `old` once in stage `final`. | the base tree; the sha256 of the three edited files at `base` and at stage `final`, and of the two new files |
+| Oracle | orchestrator, before M1 | §3.3 and §4's, then §3.1 and §3.2's | From the saved prompt, on the base: write TW and TS (the new files), then apply E-T1, WW-E1 to WW-E4 and IS-E1 to IS-E3 (all eight stage `final`: the checker stages a block as a test block only when its id's prefix is a key of a test file in §4, and E-T1's is not). Each SEARCH must match once on the working-tree (CRLF) form; check each §6 `old` once in stage `final`. | the base tree; the sha256 of the three edited files at `base` and at stage `final`, and of the two new files |
 | M1 | Builder | TW, TS, E-T1 | Write and apply on the base; run Run M1. §4's table must hold, and engage passes 3 of 3; a departure is a hard stop. | each case's result and its first failing assertion; TW's and TS's sha256 against the emitted new files, and the engage file's against stage `final` (E-T1 is that file's only block) |
 | M2 | Builder | WW-E1 to WW-E4, IS-E1 to IS-E3 | Run A, then Run B: all green | each run's counts and warning lines; the two production files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
@@ -699,7 +719,7 @@ No `tsc` while a gate runs.
 - **Readings for the Builder:**
   - Apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it.
   - No `git stash`; stage by path.
-- **Re-runs:** if a mutated file's sha256 changes after the campaign, rerun that file's rows. If a review round changes a block, emit the oracle again before the Builder applies it.
+- **Re-runs:** if a mutated file's sha256 changes after the campaign, rerun that file's rows; if a killing test file changes, rerun the rows it kills (round 1 changed TS: S1 to S4). If a review round changes a block, emit the oracle again before the Builder applies it.
 
 ## 8. What does not change
 
@@ -721,7 +741,7 @@ No `tsc` while a gate runs.
 - **A second start while one is pending, with no teardown between them,** still overwrites the first's subscriptions. The effect pairs every start with a stop, so it cannot produce this sequence.
 
 **Stated limits (not deferred):**
-- The race of §1.2 is a window of milliseconds; no person can observe it (§12).
+- The Captain's live check (§12) does not arrange the race of §1.2 or a frame during a capture; the cases of §4 and the orchestrator's browser scenarios (§12) test both.
 
 ## 10. Review brief (paste to the Diff Reviewer)
 
@@ -730,9 +750,9 @@ No `tsc` while a gate runs.
 > **Verify these properties:**
 > 1. A replacement of the store's agents Map calls neither `startWakeWordLoop` nor `stopWakeWordLoop` (IS-R1).
 > 2. In the commit that turns the toggle on, the start runs before the setter. Each later replacement of the Map calls the setter. With the toggle off, nothing calls it (IS-K1, IS-K2, IS-G1).
-> 3. The setter changes only the trigger list. A capture keeps its recognition, timers and state, and its commit routes with the list current then (T-K1).
+> 3. The setter changes only the trigger list. A capture keeps its recognition, timers and state; a capture started by a static wake phrase routes at its commit with the list current then (§2.1, T-K1).
 > 4. A start resumed after a teardown sets no state and no permission and opens no recognition. A later start owns the loop (T-R1, T-R2, T-R3). No awaited start in the existing tests is affected (contract §5).
-> 5. Each new case asserts its premise first and its title starts with its case id. Every deferred probe is resolved, and every start awaited, in a `finally`.
+> 5. Each new case asserts its premise first and its title starts with its case id. A case that holds a start on a deferred probe resolves the probe and awaits that start in a `finally` (T-R1, T-R2, T-R3).
 >
 > **Consumers:** §5. **Live probes:** none.
 
@@ -779,44 +799,45 @@ No `tsc` while a gate runs.
 
 **The live check (the Captain's actions, after the merge).**
 
-Prerequisites, all of them:
-1. In `D:\ProbOS`, pull `main`, run `cd ui; npm run build`, then hard-refresh the HXI (Ctrl+Shift+R). No vessel restart.
-2. Chrome or Edge, with the HXI's microphone permission granted.
+Line numbers in this section are the candidate's (c1 `7dde26a81`).
+
+Prerequisites, all of them, in this order:
+1. In `D:\ProbOS`, pull `main` and run `cd ui; npm run build`. No vessel restart.
+2. Chrome or Edge, with the HXI's microphone permission granted, and nothing else holding the microphone during the steps: no press-to-talk and no voice conversation. Under a higher-priority holder the loop parks (`wakeWord.ts:353-360`), and the indicator is dim and labelled, not breathing amber.
 3. Wake-word listening off at first: Bridge, Environment, the toggle titled 'Enable wake-word listening ("Computer…")' (`BridgeEnvironment.tsx:265`).
-4. DevTools open (F12) on the HXI tab. Network panel, with the filter `wake-word`.
-5. The vessel running, with crew (the frames of step 3 come from it).
+4. The vessel running, with crew (the frames of step 3 come from it).
+5. DevTools open (F12) on the HXI tab, the Network panel recording, its filter text box empty and its type filter **All**. Then hard-refresh the HXI (Ctrl+Shift+R) with DevTools still open, so the panel records the page's socket from the page's start. Then type `wake-word` in the filter text box, and check that listening is still off (prerequisite 3).
 
 Steps:
-1. Turn wake-word listening on. Expected: requests whose path starts with `/models/wake-word/` appear (the loop's model probe), and the indicator at the bottom right breathes amber.
+1. Turn wake-word listening on. Expected: requests whose path starts with `/models/wake-word/` appear (the loop's model probe), and the indicator at the bottom right breathes amber. Note how many such rows the panel shows.
 2. Say "Computer, what time is it." Expected: it is sent. After this capture, the label "Voice unavailable: ONNX runtime failed to load" is gone, as today (F261, the next change).
-3. In Network, filter WS, select the HXI's socket and open Messages. Find a frame whose type is `agent_state`, `trust_update` or `node_start` that arrived after step 2. If none arrives within two minutes, send another chat command and look again. Then return to the `wake-word` filter. Expected: no new `/models/wake-word/` request after that frame, and the indicator still breathes with no label.
+3. Clear the filter text box, then choose the type filter **WS** (**Socket** in some versions), select the request whose path is `/ws/events` and open its Messages tab. Find a frame whose type is `agent_state` or `trust_update` that arrived after step 2; the store replaces its agents Map on every such frame it accepts (`useStore.ts:3644-3693`). If none arrives within two minutes, send another chat command and look again. Then choose the type filter **All** and type `wake-word` in the filter text box again. Expected: the same number of `/models/wake-word/` rows as at step 1, and the indicator still breathes with no label.
 4. Say "Computer, what time is it." again. Expected: it is sent.
 5. Paste what each step showed on #2034, labelled by step.
 
 | Result | Decision |
 |---|---|
 | Steps 1 to 4 as expected | BF-1103 holds |
-| Step 1: no request, or the indicator does not show | check prerequisites 2 and 3; until step 1 holds, the steps say nothing about this change |
+| Step 1: no request, or the indicator does not breathe amber | check prerequisites 1 to 3; until step 1 holds, the steps say nothing about this change |
 | Step 3: no such frame within two minutes, even after a second command | step 3 says nothing; report it |
-| Step 3: new `/models/wake-word/` requests follow the frame, or the label returns | defect |
+| Step 3: more `/models/wake-word/` rows than at step 1, or the label returns | defect |
 | Step 4: the question is not sent | defect |
 
-**What the Captain cannot see:**
-- the race of §1.2. It is a window of milliseconds: none, nothing a person can observe.
-- a command cut by a restart. It needs a frame to arrive inside the capture's 1.5 to 10 seconds, which he cannot cause on demand. Step 3 observes the restart itself.
+**What the steps above do not arrange:**
+- the race of §1.2, a stop while a start awaits its probes; T-R1 to T-R3 and the race scenario below test it.
+- a frame that arrives while a command is being captured; T-K1, IS-R1 and the capture scenario below test it. Step 3 observes the restart itself.
 
-**Without the Captain:** the orchestrator can run this in Playwright against the worktree on the dev server `npx vite`, where `window.__store` exists (`useStore.ts:4347-4349`).
-- Use Chromium launched with `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream`, with the microphone granted.
-- Install a fake `window.SpeechRecognition` with `page.addInitScript` that counts constructions and `abort()` calls.
-- Stub `POST /api/chat` with `page.route`.
-- **Restart burst:**
-  - `__store.getState().setWakeWordEnabled(true)`, then wait 1 s.
-  - Twenty times, 100 ms apart: `__store.setState(s => ({ agents: new Map(s.agents) }))`.
-  - Assert: 1 construction, 0 aborts, and 2 requests to `/models/wake-word/` in total. On the base: a construction and an abort for each completed restart, and two more requests for each.
-- **Race:**
-  - Delay `/models/wake-word/**` by 500 ms with `page.route`.
-  - Run `setWakeWordEnabled(true)`, wait 100 ms, run `setWakeWordEnabled(false)`, wait 1.5 s.
-  - Assert: constructions minus aborts is 0, and the indicator element is absent. On the base: one live recognizer, and `data-state="fallback-armed"` while the toggle is off.
+**Without the Captain (the orchestrator, before the merge; Playwright with Chromium).** Run each scenario against a vite dev server of the work tree and one of the build base (`npx vite --host 127.0.0.1 --port <p> --strictPort`; `window.__store` exists in a dev build, `useStore.ts:4347-4349`), and record both sets of figures; the base run shows that the scenario discriminates.
+- **Stubs, installed on each new page before it navigates:**
+  - `page.route('**/api/**')` records each `POST /api/chat` body and answers 404;
+  - `page.routeWebSocket('**/ws/events**')` and `page.routeWebSocket('**/avatar-telemetry**')` answer the page's sockets, so the page reaches no vessel through them;
+  - `page.route('**/models/wake-word/**')` records each request and answers 404, so the model probe makes both of its HEAD requests (a successful response ends it, `wakeWord.ts:333-348`);
+  - `page.addInitScript`: `localStorage.setItem('hxi_wake_word_enabled', '0')` (the store reads the toggle at load, `useStore.ts:1972-1978`); a fake `window.SpeechRecognition` (also `webkitSpeechRecognition`) that keeps its instances, counts constructions, `start`, `abort` and `stop`, and fires no event of its own; a fake `navigator.mediaDevices` whose `enumerateDevices` resolves to one `audioinput` device.
+- **Each scenario on a new page.** First assert its premise: `__store.getState().wakeWordEnabled` is false, 0 constructions, 0 model requests, and no element `[data-testid="wake-word-indicator"]`. "Armed" below means: after `__store.getState().setWakeWordEnabled(true)`, poll until the indicator's `data-state` reads `fallback-armed` (the start awaits a device probe, a dynamic import of `onnxruntime-web`, `wakeWord.ts:307`, and the model probe; no fixed wait), then assert 1 construction and 1 `start`.
+- **Restart burst:** armed; assert 2 model requests. Twenty times, 100 ms apart: `__store.setState(s => ({ agents: new Map(s.agents) }))`, sampling the indicator after each; then wait 1 s. Assert: 1 construction, 0 aborts, 2 model requests, and `fallback-armed` at every sample. On the base: more than 1 construction, at least 1 abort, and more than 2 model requests.
+- **Capture:** armed. Deliver to the last instance's `onresult` the final result `{ results: [Object.assign([{ transcript: 'computer what time is it' }], { isFinal: true })] }`; assert `data-state="fallback-capturing"`. Replace the Map twice, 350 ms apart, both within 1 s of the delivery (inside the 1.5 s silence window); then wait 2.6 s. Assert: 1 construction, 0 aborts, `data-state="fallback-armed"`, and exactly one recorded `POST /api/chat`, whose body carries `"message":"what time is it"`. On the base: at least 1 abort, and no `POST /api/chat`.
+- **Race:** the model route holds each request 2.5 s before it answers. Turn the toggle on (no armed wait); wait until the first model request is recorded, then assert 0 constructions and run `__store.getState().setWakeWordEnabled(false)`; wait 7 s (longer than both held requests). Assert: 0 constructions, no indicator element, and 2 model requests (the overtaken start finishes its model probe, then returns at WW-E4's check). On the base: 1 construction with no abort (a live recognizer), and `data-state="fallback-armed"` while the toggle is off.
+- The fake recognizer fires no `onend`, so `speechInput.ts:238-242`'s restart of a continuous recognition is exercised neither here nor by §4.
 
 Before the merge: `scripts/nightly_status.py --check-merge`.
 
@@ -890,7 +911,7 @@ git ls-tree -r --name-only <ref> prompts/   origin/main to bf-1099; feat/bf-1101
 git log origin/main --since="3 days ago" -- wakeWord.ts IntentSurface.tsx WakeWordIndicator.tsx engage useStore.ts   BF-1099, BF-1095, BF-1090 commits only
 ```
 
-### Absence Verified (2026-12-21, tree `44cb8bbf0`)
+### Absence Verified (2026-12-21, tree `44cb8bbf0`, before the build base; row 6 adds the build base's result; §5 holds the candidate's inventories)
 
 | # | Claim | Run | Found | Holds |
 |---|---|---|---|---|
@@ -900,6 +921,6 @@ git log origin/main --since="3 days ago" -- wakeWord.ts IntentSurface.tsx WakeWo
 | 3 | Three test files mock `wakeWord`; only engage renders IntentSurface | `Grep "(doMock\|vi\.mock)\(.*wakeWord" ui`; `Grep "(wakeWord\|IntentSurface\|WakeWordIndicator)(\.tsx?)?['\"`]" ui/src --glob "**/__tests__/**"` | `MicPermissionHint.test.tsx:10`, `useMeetingMic.test.tsx:35`, `IntentSurface.engage.test.tsx:16`; the first two import no IntentSurface | yes |
 | 4 | Every test call of `startWakeWordLoop` is awaited | `Grep "startWakeWordLoop\(" ui/src --glob "**/__tests__/**"` | 28 lines, each `await startWakeWordLoop(` | yes |
 | 5 | Tests that set `wakeWordEnabled: true` | `Grep "wakeWordEnabled: true\|probos\.wakeWord\.enabled" ui/src` | `IntentSurface.audioRender.test.tsx:93`, `:198`; `IntentSurface.engage.test.tsx:49`, `:57`, `:66`; `BridgeEnvironmentFeed.ad1202.test.tsx:196` (no IntentSurface import) | yes |
-| 6 | The new names are free | `Grep "setWakeWordAgentTriggers\|BF-1103" . --glob "!node_modules/**"`; `Grep "controller" ui/src/audio/wakeWord.ts` | `prompts/bf-1102-…:1095` (a search term); nothing | yes |
+| 6 | The new names are free | `Grep "setWakeWordAgentTriggers\|BF-1103" . --glob "!node_modules/**"`; `Grep "controller" ui/src/audio/wakeWord.ts` | `prompts/bf-1102-…:1095` (a search term); nothing. At the build base `71d1065c5` (review round 1): also `docs/development/open-ads-report.md:32` (the report's BF numbering row names BF-1103), and the BF-1102 term is at `:1419`; neither uses the names | yes |
 | 7 | `useEffectEvent` is unused in the UI | `Grep "useEffectEvent" ui/src` | nothing | yes |
 | 8 | No issue covers W5 | `gh search issues --repo seangalliher/ProbOS "wake_phrase agents store voice_profile"`; `"per-agent wake phrase never reaches"`; positive control `"startWakeWordLoop agentsMap"` | `[]`; `[]`; #2034 | yes |
