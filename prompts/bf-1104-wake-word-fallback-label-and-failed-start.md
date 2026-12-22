@@ -1,0 +1,1139 @@
+# BF-1104 -- the wake-word loop's fallback reason survives its states, the label says what is true, and a recognition that fails to start turns the loop off visibly (#2034 F261, F262)
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-21
+**Status:** ready to build after BF-1103's merge. The blocks are written against the blobs in §15, at HEAD `7dde26a81` (tree `67deea5e4`: `origin/main` `71d1065c5` plus BF-1103's candidate). If a blob differs at the build base, re-anchor mechanically; ask the Architect if a design point moves.
+**Dependencies:** BF-1103 merged (TF and T3 use its test file and its `controller` lines are context nearby).
+**Estimated tests:** §4 (9 new cases in 2 new files; 6 blocks in 3 existing test files).
+**Save as:** `prompts/bf-1104-wake-word-fallback-label-and-failed-start.md`
+
+## 0. Scope
+
+**In scope (UI only):**
+- the loop keeps its fallback reason for its life and merges it into every `fallback-*` state's detail;
+- the indicator's label says, in every fallback state, that the wake word runs on the browser's speech recognition and that some browsers send what it hears to their vendor; an off state keeps `Voice unavailable: <reason>`;
+- an error from the loop's recognition after which nothing listens (the recognizer's constructor or `start()` threw) sets the state `off` with the new reason `recognition_start_failed` and tears the loop down.
+
+Files: `ui/src/audio/wakeWord.ts`, `ui/src/components/WakeWordIndicator.tsx`, `ui/public/models/wake-word/README.md`, three existing test files (§4), two new test files.
+
+**Not in scope.** Changing any of these is a hard stop:
+- every file under `src/`, `tests/`, `config/`, `scripts/`, `desktop/`, `ui/e2e/`, and any built `ui/dist`;
+- `speechInput.ts`, `speechRecognitionArbiter.ts`, `IntentSurface.tsx`, `useStore.ts`, `MicPermissionHint.tsx`;
+- #2034 F254, F257, W5, and the second start while one is pending (BF-1103 §9).
+
+## 1. Problem (anchors in HEAD `7dde26a81`)
+
+1. **F261, the reason is lost.** Only `wakeWord.ts:272` puts `fallbackReason: 'onnx_load_failed'` on a fallback state.
+   - `_setState` (`:620-633`) stores the detail it is given (`:625`) and passes it to the listeners (`:628`).
+   - Every later fallback state is given a detail without the reason: re-arm `:428` (`{}`), park `:440` (`{heldBy}` or `{heldBy, commandDropped}`), capture `:467-469` (`{trigger}`), commit `:582` (`{}`), cancel `:589` (`{}`).
+   - The indicator replaces its detail on each notification (`WakeWordIndicator.tsx:50-53`) and builds the label from `detail.fallbackReason` (`:89-91`), so the label disappears at the first capture or park while the loop still runs on the browser recognizer.
+2. **F261, the label is false.** It reads `Voice unavailable: ONNX runtime failed to load` (`:31-32`, `:90`) while the loop works.
+   - `_loadOnnxRuntime` returns false on each of its paths (`wakeWord.ts:342`, `:348`; a rejected import is caught at `:260-265`), because the detector's inference is not implemented. So every loop runs in the fallback, where the browser recognizer hears everything, before the wake phrase too.
+   - The header's privacy note (`:10-13`) describes the ONNX path only.
+   - The model README repeats the old label (`ui/public/models/wake-word/README.md:25-29`).
+3. **F262, armed with nothing listening.** If the recognizer's constructor or `start()` throws, `spawn`'s `catch` cancels the invocation (releasing its lease) and calls `onError(message)` (`speechInput.ts:250-254`).
+   - The loop's error callback acts only on `not-allowed`, `service-not-allowed` and `audio-capture` (`wakeWord.ts:371-389`), so the state stays `fallback-armed`.
+   - Three paths reach that `catch`:
+     - the first start, inside `startListening`, because the arbiter grants a free microphone at once (`speechRecognitionArbiter.ts:88-89`, `:158-171`), so `onError` runs before `_listening` is assigned (`wakeWord.ts:362`);
+     - the restart after a session ends (`speechInput.ts:238-242`);
+     - the re-arm after a holder releases (`wakeWord.ts:426-430`).
+
+## 2. Solution (where another section restates a rule, this section governs)
+
+1. **The fallback reason belongs to the loop.**
+   - `_fallbackReason` is set where the loop announces the fallback, and cleared at teardown.
+   - `_setState` merges it into the detail of every state whose name starts with `fallback-`. Every other state carries only the detail it is given, so an off state keeps its own reason.
+   - The key `onnx_load_failed` is unchanged.
+2. **The label says what is true.**
+   - In a state whose name starts with `fallback-`: `Wake word on browser speech recognition (offline detector not running); some browsers send all it hears to their vendor`.
+   - In the off state with a reason: `Voice unavailable: <reason>`.
+   - `_REASON_LABEL.onnx_load_failed` becomes `offline detector not running`.
+   - The header note of `wakeWord.ts` and the README say the same.
+3. **A failed start is a visible stop.**
+   - In the loop's error callback, after the three existing branches, an error after which `isListening()` is false sets `off` with `recognition_start_failed`, warns in the console, and tears the loop down.
+   - `isListening()` is false there exactly when `spawn`'s `catch` ran. `onerror` forwards an error only while its invocation is current and listening (`speechInput.ts:204`, `:231`, `:124-126`), and the `catch` cancels first (`:156`). The unsupported branch of `startListening` (`:92-95`) cannot reach the loop, whose start returns at `wakeWord.ts:224-231`.
+   - The label reads `Voice unavailable: Speech recognition failed to start; switch wake-word listening off and on to retry`. Switching the toggle off is a no-op on an off loop (`:286`), as for a refused microphone; switching it on starts a new loop.
+
+**Rejected:**
+- The indicator reading the `fallback-` prefix: it would name a reason the loop never gave.
+- A sticky reason in the indicator: the loop owns the reason.
+- An `onStartFailed` option in `speechInput`: it widens a shared contract that `isListening()` already answers.
+- A retry: no evidence of a transient failure, and a persistent throw would spin.
+- Keeping an armed state with a reason: it reads armed while nothing listens.
+- A public detail getter or a subscription that reports the current state: deferred (§9).
+
+*Decided by the Architect within the delegated envelope:* no control is weakened; the change adds a disclosure, and a failed loop releases the microphone and its subscriptions.
+
+## 3. The change
+
+### 3.1 `ui/src/audio/wakeWord.ts`
+
+**WW-E1** (`:10-14`)
+
+SEARCH:
+```ts
+ * Privacy boundary: pre-wake audio is consumed in-browser by the ONNX
+ * detector and NEVER leaves the browser. Only AFTER a wake-word fires does
+ * the existing browser SpeechRecognition transcribe (which on some browsers
+ * is cloud-routed by the vendor). See AD-705 prompt §1.
+ */
+```
+REPLACE:
+```ts
+ * Privacy boundary: pre-wake audio is consumed in-browser by the ONNX
+ * detector and NEVER leaves the browser. Only AFTER a wake-word fires does
+ * the existing browser SpeechRecognition transcribe (which on some browsers
+ * is cloud-routed by the vendor). See AD-705 prompt §1.
+ *
+ * BF-1104 (#2034 F261): that boundary holds on the ONNX path only. In the fallback (`_loadOnnxRuntime` returns false
+ * on each path until the detector's inference exists) the browser recognizer hears everything, before the wake
+ * phrase too, and the indicator says so in every fallback state.
+ */
+```
+
+**WW-E2** (`:16-20`)
+
+SEARCH:
+```ts
+import {
+  startListening,
+  isSpeechRecognitionSupported,
+  type ListeningHandle,
+} from './speechInput';
+```
+REPLACE:
+```ts
+import {
+  startListening,
+  isSpeechRecognitionSupported,
+  isListening,
+  type ListeningHandle,
+} from './speechInput';
+```
+
+**WW-E3** (`:46-49`)
+
+SEARCH:
+```ts
+export type WakeFallbackReason =
+  | 'onnx_load_failed'
+  | 'mic_permission_denied'
+  | 'speech_recognition_unavailable';
+```
+REPLACE:
+```ts
+export type WakeFallbackReason =
+  | 'onnx_load_failed'
+  | 'mic_permission_denied'
+  | 'speech_recognition_unavailable'
+  // BF-1104 (#2034 F262): the loop's recognition failed to start (its constructor or start() threw); the loop is off.
+  | 'recognition_start_failed';
+```
+
+**WW-E4** (`:143-145`)
+
+SEARCH:
+```ts
+// BF-1099 (#2034): the loop's own recognition, which teardown cancels, and its subscription to the arbiter's holder.
+let _listening: ListeningHandle | null = null;
+let _holderUnsubscribe: (() => void) | null = null;
+```
+REPLACE:
+```ts
+// BF-1099 (#2034): the loop's own recognition, which teardown cancels, and its subscription to the arbiter's holder.
+let _listening: ListeningHandle | null = null;
+let _holderUnsubscribe: (() => void) | null = null;
+// BF-1104 (#2034 F261): why the loop runs on the browser recognizer; every fallback state carries it until teardown.
+let _fallbackReason: WakeFallbackReason | null = null;
+```
+
+**WW-E5** (`:271-273`)
+
+SEARCH:
+```ts
+  } else {
+    _setState('fallback-armed', { fallbackReason: 'onnx_load_failed' });
+    _emitFallbackToast(
+```
+REPLACE:
+```ts
+  } else {
+    _fallbackReason = 'onnx_load_failed'; // BF-1104 (#2034 F261): the loop's reason, for every fallback state
+    _setState('fallback-armed');
+    _emitFallbackToast(
+```
+
+**WW-E6** (`:384-389`)
+
+SEARCH:
+```ts
+        _setState('off', { fallbackReason: 'speech_recognition_unavailable' });
+        console.info('[wakeWord] audio-capture error; voice loop disabled');
+        _teardown();
+      }
+      // Other errors are transient; speechInput auto-restarts.
+    },
+```
+REPLACE:
+```ts
+        _setState('off', { fallbackReason: 'speech_recognition_unavailable' });
+        console.info('[wakeWord] audio-capture error; voice loop disabled');
+        _teardown();
+      } else if (!isListening()) {
+        // BF-1104 (#2034 F262): an error after which nothing listens: speechInput's spawn caught a throw from the
+        // recognizer's constructor or start() (at the first start, the restart after a session ended, or a re-arm).
+        // The loop stops visibly instead of reading armed.
+        _setState('off', { fallbackReason: 'recognition_start_failed' });
+        console.warn('[wakeWord] speech recognition failed to start; voice loop off', { error: err });
+        _teardown(); // BF-1104 (#2034 F262): nothing listens, so the loop ends
+      }
+      // Other errors come from a running recognizer; speechInput starts a new session when this one ends.
+    },
+```
+
+**WW-E7** (`:620-628`)
+
+SEARCH:
+```ts
+function _setState(
+  next: WakeWordState,
+  detail: WakeWordStateDetail = {},
+): void {
+  _state = next;
+  _stateDetail = detail;
+  for (const fn of _stateListeners) {
+    try {
+      fn(next, detail);
+```
+REPLACE:
+```ts
+function _setState(
+  next: WakeWordState,
+  detail: WakeWordStateDetail = {},
+): void {
+  // BF-1104 (#2034 F261): every fallback state carries the loop's fallback reason; other states carry only their detail.
+  const reason = next.startsWith('fallback-') ? _fallbackReason : null;
+  const merged: WakeWordStateDetail = reason !== null ? { ...detail, fallbackReason: reason } : detail;
+  _state = next;
+  _stateDetail = merged;
+  for (const fn of _stateListeners) {
+    try {
+      fn(next, merged);
+```
+
+**WW-E8** (`:660-662`)
+
+SEARCH:
+```ts
+  _onWake = null;
+  _options = undefined;
+  if (_holderUnsubscribe) {
+```
+REPLACE:
+```ts
+  _onWake = null;
+  _options = undefined;
+  _fallbackReason = null; // BF-1104 (#2034 F261): the reason lives as long as the loop
+  if (_holderUnsubscribe) {
+```
+
+### 3.2 `ui/src/components/WakeWordIndicator.tsx`
+
+**WI-E1** (`:9-12`)
+
+SEARCH:
+```tsx
+ *   fallback-armed, fallback-capturing → same visual as armed/capturing, plus a one-line
+ *                      "Voice unavailable: <reason>" label.
+ *   parked, fallback-parked → dim dot, no glow, no animation, and the label
+ *                      "Wake word paused: <holder> has the microphone." (BF-1099)
+```
+REPLACE:
+```tsx
+ *   fallback-armed, fallback-capturing → same visual as armed/capturing, plus a one-line label that the
+ *                      wake word runs on the browser's speech recognition (BF-1104; fallback-parked shows it too).
+ *   off with a reason → dim dot and the label "Voice unavailable: <reason>".
+ *   parked, fallback-parked → dim dot, no glow, no animation, and the label
+ *                      "Wake word paused: <holder> has the microphone." (BF-1099)
+```
+
+**WI-E2** (`:31-35`)
+
+SEARCH:
+```tsx
+const _REASON_LABEL: Record<WakeFallbackReason, string> = {
+  onnx_load_failed: 'ONNX runtime failed to load',
+  mic_permission_denied: 'Microphone permission denied',
+  speech_recognition_unavailable: 'Speech recognition not supported',
+};
+```
+REPLACE:
+```tsx
+const _REASON_LABEL: Record<WakeFallbackReason, string> = {
+  // BF-1104 (#2034 F261): the loop runs, on the browser's recognizer; the in-browser detector does not.
+  onnx_load_failed: 'offline detector not running',
+  mic_permission_denied: 'Microphone permission denied',
+  speech_recognition_unavailable: 'Speech recognition not supported',
+  // BF-1104 (#2034 F262): the loop is off; a new start is the retry.
+  recognition_start_failed: 'Speech recognition failed to start; switch wake-word listening off and on to retry',
+};
+```
+
+**WI-E3** (`:66-69`)
+
+SEARCH:
+```tsx
+  const isFallback =
+    state === 'fallback-armed' ||
+    state === 'fallback-capturing' ||
+    (state === 'off' && !!detail.fallbackReason);
+```
+REPLACE:
+```tsx
+  // BF-1104 (#2034 F261): the loop works on the browser's recognizer (parked or not).
+  const isFallback = state.startsWith('fallback-');
+```
+
+**WI-E4** (`:89-91`)
+
+SEARCH:
+```tsx
+  const label = detail.fallbackReason
+    ? `Voice unavailable: ${_REASON_LABEL[detail.fallbackReason]}`
+    : null;
+```
+REPLACE:
+```tsx
+  // BF-1104 (#2034 F261): in a fallback state the label says the browser's recognizer is in use and that some browsers
+  // send what it hears, before the wake phrase too, to their vendor. An off state says why nothing listens.
+  const label = !detail.fallbackReason
+    ? null
+    : isFallback
+      ? `Wake word on browser speech recognition (${_REASON_LABEL[detail.fallbackReason]}); some browsers send all it hears to their vendor`
+      : `Voice unavailable: ${_REASON_LABEL[detail.fallbackReason]}`;
+```
+
+### 3.3 `ui/public/models/wake-word/README.md`
+
+**RM-E1** (`:25-29`)
+
+SEARCH:
+```md
+If either the runtime or the model file is missing, the wake-word loop falls
+through to a Tier-2 substring-match fallback over continuous browser
+SpeechRecognition. The Captain sees a "Voice unavailable: ONNX runtime failed
+to load" label on the indicator, and the loop still functions at degraded
+accuracy.
+```
+REPLACE:
+```md
+The wake-word loop runs a Tier-2 substring-match fallback over continuous
+browser SpeechRecognition. It does so even when a model file is present: the
+in-browser detector's inference is not implemented, so `_loadOnnxRuntime`
+returns false. In the fallback the browser's recognizer hears everything,
+before the wake phrase too, and some browsers send that audio to their vendor.
+The indicator says so in every fallback state (BF-1104): "Wake word on browser
+speech recognition (offline detector not running); some browsers send all it
+hears to their vendor".
+```
+
+## 4. Tests
+
+**Test files (keys).** A block whose id begins with one of these keys is a test block:
+
+| Test file |
+|---|
+| TF `ui/src/__tests__/wakeWord.fallbackReason.bf1104.test.ts` |
+| TI `ui/src/__tests__/WakeWordIndicator.fallback.bf1104.test.tsx` |
+| T1 `ui/src/__tests__/wakeWord.park.bf1099.test.ts` |
+| T2 `ui/src/__tests__/WakeWordIndicator.test.tsx` |
+| T3 `ui/src/__tests__/wakeWord.triggers.bf1103.test.ts` |
+
+- **TF** (new, written whole): the real `wakeWord`, `speechInput` and arbiter. It uses a fake recognizer that can throw from `start()`, and a recognizer class whose constructor throws. `voice` is mocked, and its `onSpeechEvent` returns a spy, so the teardown's release of the barge-in subscription is observable. `fetch` is stubbed.
+- **TI** (new, written whole): the same real modules, with `WakeWordIndicator` rendered.
+- **T1, T2, T3**: blocks `T1-E1` to `T1-E4`, `T2-E1`, `T3-E1` below.
+- **Releasing state after a failed assertion:** F-S3 and I-L2 release the conversation lease in a `finally`. Each `afterEach` resets the loop, the live recognition, the leases and the stubs. No case holds a deferred promise.
+
+| Case | File | Base | The first assertion that fails on the base |
+|---|---|---|---|
+| F-R1 | TF | red | the capture's detail is `{ trigger: 'computer' }`, without `fallbackReason` |
+| F-G1 | TF | green | (guard: an off state keeps its own reason; a stop leaves `{}`) |
+| F-S1 | TF | red | the state is `fallback-armed`, not `off` (after the premise: the constructor was called once and no recognizer exists) |
+| F-S2 | TF | red | the state is `fallback-armed`, not `off` (after the premise: the second recognizer's `start()` threw) |
+| F-S3 | TF | red | the state is `fallback-armed`, not `off` (after the premise: the re-arm's recognizer's `start()` threw) |
+| F-G2 | TF | green | (guard: an error from a running recognizer leaves the loop armed and listening) |
+| I-L1 | TI | red | the label is `Voice unavailable: ONNX runtime failed to load` |
+| I-L2 | TI | red | no fallback label while parked (`undefined`) |
+| I-S1 | TI | red | `data-state` is `fallback-armed`, not `off` (after the premise: the constructor was called once) |
+| L-P1 | T1 | red | `:145`, the parked detail lacks `fallbackReason` |
+| L-D1 | T1 | red | `:167`, the same |
+| L-G2 | T1 | red | `:228`, the same |
+| 17 | T2 | red | the label text differs |
+| T-K1 | T3 | red | `:186`, the capture's detail lacks `fallbackReason` |
+
+Totals: 9 new cases (7 red, 2 green); 5 edited cases, all red on the base. The other cases of T1 (L-R1, L-R2, L-T1, L-G1, L-G3), T2 (16, 18) and T3 (T-R1, T-R2, T-R3) stay green.
+
+**TF (new file `ui/src/__tests__/wakeWord.fallbackReason.bf1104.test.ts`):**
+```ts
+// BF-1104 (#2034 F261, F262): every fallback state carries the loop's fallback reason until teardown, and a
+// recognition that fails to start ends the loop visibly.
+// Real speechInput and arbiter; a faked browser recognizer; fetch stubbed (the model probe answers "no model").
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+const h = vi.hoisted(() => ({ bargeUnsubscribe: vi.fn() }));
+
+vi.mock('../audio/voice', () => ({
+  flushSpeechQueue: vi.fn(),
+  getServerVoiceCatalogue: vi.fn(async () => null),
+  onSpeechEvent: vi.fn(() => h.bargeUnsubscribe),
+}));
+
+import {
+  startWakeWordLoop,
+  stopWakeWordLoop,
+  getWakeWordState,
+  _getStateDetail,
+  _cancelCurrentCapture,
+  _resetForTests as _resetWakeWord,
+} from '../audio/wakeWord';
+import { stopListening } from '../audio/speechInput';
+import {
+  acquire,
+  release,
+  currentHolder,
+  PRIORITY_CONVERSATION,
+  PRIORITY_WAKE_WORD,
+  _resetForTests as _resetArbiter,
+} from '../audio/speechRecognitionArbiter';
+
+interface FakeRecognizer {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: unknown) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  onspeechend: (() => void) | null;
+  start: ReturnType<typeof vi.fn>;
+  abort: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+}
+
+const recognizers: FakeRecognizer[] = [];
+// Recognizers created at this index or later throw from start(), as a browser's start() can (InvalidStateError).
+let startThrowsFrom = Number.POSITIVE_INFINITY;
+
+function fakeRecognizerClass() {
+  // A regular function, so `new` works (speechInput.test.ts:24-27).
+  return vi.fn(function () {
+    const index = recognizers.length;
+    const recognizer: FakeRecognizer = {
+      continuous: false,
+      interimResults: false,
+      lang: '',
+      onresult: null,
+      onerror: null,
+      onend: null,
+      onspeechend: null,
+      start: vi.fn(() => {
+        if (index >= startThrowsFrom) throw new Error('InvalidStateError: recognition could not start');
+      }),
+      abort: vi.fn(),
+      stop: vi.fn(),
+    };
+    recognizers.push(recognizer);
+    return recognizer;
+  });
+}
+
+/** A recognizer class whose constructor throws. */
+function throwingRecognizerClass() {
+  return vi.fn(function () {
+    throw new Error('SpeechRecognition could not be constructed');
+  });
+}
+
+/** A final result, as the browser's recognizer delivers it to `onresult`. */
+function hear(recognizer: FakeRecognizer, transcript: string): void {
+  recognizer.onresult!({ results: { length: 1, 0: { 0: { transcript }, isFinal: true } } });
+}
+
+const WAKE = { holder: 'wake_word', priority: PRIORITY_WAKE_WORD };
+const CONVERSATION = { holder: 'conversation', priority: PRIORITY_CONVERSATION };
+const ONNX = { fallbackReason: 'onnx_load_failed' };
+const START_FAILED = { fallbackReason: 'recognition_start_failed' };
+
+describe('BF-1104 the wake-word loop\'s fallback reason, and a recognition that fails to start', () => {
+  beforeEach(() => {
+    _resetWakeWord();
+    stopListening();
+    _resetArbiter();
+    recognizers.length = 0;
+    startThrowsFrom = Number.POSITIVE_INFINITY;
+    h.bargeUnsubscribe.mockClear();
+    vi.stubGlobal('SpeechRecognition', fakeRecognizerClass());
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false })));
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    // Runs after a failed assertion too: the loop, the live recognition and every lease are released here.
+    _resetWakeWord();
+    stopListening();
+    _resetArbiter();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('F-R1: the fallback reason stays on the loop\'s state through a capture, its commit and an Escape (#2034 F261)', async () => {
+    const onWake = vi.fn();
+    await startWakeWordLoop(onWake);
+    // Premise: the loop runs on the browser recognizer, and its announcement carries the reason.
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual(ONNX);
+    hear(recognizers[0], 'computer status report');
+    expect(getWakeWordState()).toBe('fallback-capturing');
+    // On the base: the capture's detail is { trigger: 'computer' } alone.
+    expect(_getStateDetail()).toEqual({ trigger: 'computer', ...ONNX });
+    await vi.advanceTimersByTimeAsync(1500); // the silence timer commits the command
+    expect(onWake).toHaveBeenCalledExactlyOnceWith({ surface: 'system', cleanedText: 'status report' });
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual(ONNX);
+    hear(recognizers[0], 'computer belay that');
+    expect(getWakeWordState()).toBe('fallback-capturing');
+    _cancelCurrentCapture(); // Escape
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual(ONNX);
+  });
+
+  it('F-G1: a refused microphone ends the loop with its own reason, and a stop leaves an empty detail (#2034 F261)', async () => {
+    await startWakeWordLoop(() => undefined);
+    expect(_getStateDetail()).toEqual(ONNX);
+    recognizers[0].onerror!({ error: 'not-allowed' });
+    expect(getWakeWordState()).toBe('off');
+    expect(_getStateDetail()).toEqual({ fallbackReason: 'mic_permission_denied' });
+    await startWakeWordLoop(() => undefined);
+    expect(getWakeWordState()).toBe('fallback-armed');
+    stopWakeWordLoop();
+    expect(getWakeWordState()).toBe('off');
+    expect(_getStateDetail()).toEqual({});
+  });
+
+  it('F-S1: a recognizer whose constructor throws at the start leaves the loop off with the failed-start reason and its subscriptions released (#2034 F262)', async () => {
+    const ctor = throwingRecognizerClass();
+    vi.stubGlobal('SpeechRecognition', ctor);
+    await startWakeWordLoop(() => undefined);
+    // Premise: speechInput tried to build the loop's recognizer once, and it threw.
+    expect(ctor).toHaveBeenCalledTimes(1);
+    expect(recognizers).toHaveLength(0);
+    expect(currentHolder()).toBeNull();
+    // On the base: the state reads fallback-armed while nothing listens.
+    expect(getWakeWordState()).toBe('off');
+    expect(_getStateDetail()).toEqual(START_FAILED);
+    expect(h.bargeUnsubscribe).toHaveBeenCalledTimes(1); // the teardown ran
+    // The Captain switches wake-word listening off and on; with a working recognizer the loop arms again.
+    stopWakeWordLoop();
+    vi.stubGlobal('SpeechRecognition', fakeRecognizerClass());
+    await startWakeWordLoop(() => undefined);
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual(ONNX);
+    expect(recognizers).toHaveLength(1);
+    expect(currentHolder()).toEqual(WAKE);
+  });
+
+  it('F-S2: a recognizer whose start() throws when the session restarts after it ended leaves the loop off the same way (#2034 F262)', async () => {
+    await startWakeWordLoop(() => undefined);
+    // Premise: the loop listens through its first recognizer.
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(currentHolder()).toEqual(WAKE);
+    startThrowsFrom = 1;
+    recognizers[0].onend!(); // the browser ended the session; speechInput starts a continuous one again
+    // Premise: speechInput built a second recognizer and its start() threw.
+    expect(recognizers).toHaveLength(2);
+    expect(recognizers[1].start.mock.results[0]?.type).toBe('throw');
+    expect(currentHolder()).toBeNull();
+    // On the base: the state reads fallback-armed while nothing listens.
+    expect(getWakeWordState()).toBe('off');
+    expect(_getStateDetail()).toEqual(START_FAILED);
+    expect(h.bargeUnsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('F-S3: a recognizer whose start() throws at the re-arm after a holder releases leaves the loop off the same way (#2034 F262)', async () => {
+    await startWakeWordLoop(() => undefined);
+    const conversation = acquire({ ...CONVERSATION });
+    try {
+      // Premise: the conversation parked the loop.
+      expect(getWakeWordState()).toBe('fallback-parked');
+      startThrowsFrom = 1;
+    } finally {
+      release(conversation!);
+    }
+    await vi.advanceTimersByTimeAsync(0); // the re-arm runs on a microtask
+    // Premise: the re-arm built a second recognizer and its start() threw.
+    expect(recognizers).toHaveLength(2);
+    expect(recognizers[1].start.mock.results[0]?.type).toBe('throw');
+    // On the base: the state reads fallback-armed while nothing listens.
+    expect(getWakeWordState()).toBe('off');
+    expect(_getStateDetail()).toEqual(START_FAILED);
+    expect(currentHolder()).toBeNull();
+  });
+
+  it('F-G2: an error from a running recognizer leaves the loop armed and listening (#2034 F262)', async () => {
+    await startWakeWordLoop(() => undefined);
+    expect(getWakeWordState()).toBe('fallback-armed');
+    recognizers[0].onerror!({ error: 'network' });
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual(ONNX);
+    expect(recognizers[0].abort).not.toHaveBeenCalled();
+    expect(currentHolder()).toEqual(WAKE);
+    expect(h.bargeUnsubscribe).not.toHaveBeenCalled();
+  });
+});
+```
+
+**TI (new file `ui/src/__tests__/WakeWordIndicator.fallback.bf1104.test.tsx`):**
+```tsx
+// BF-1104 (#2034 F261, F262): the indicator says the wake word runs on the browser's speech recognition in every
+// fallback state, and shows a recognition that failed to start as off with that reason.
+// Real wakeWord, speechInput and arbiter; a faked browser recognizer; fetch stubbed.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, act, cleanup } from '@testing-library/react';
+
+vi.mock('../audio/voice', () => ({
+  flushSpeechQueue: vi.fn(),
+  getServerVoiceCatalogue: vi.fn(async () => null),
+  onSpeechEvent: vi.fn(() => () => undefined),
+}));
+
+import { WakeWordIndicator } from '../components/WakeWordIndicator';
+import { startWakeWordLoop, _simulateCommit, _resetForTests as _resetWakeWord } from '../audio/wakeWord';
+import { stopListening } from '../audio/speechInput';
+import {
+  acquire,
+  release,
+  PRIORITY_CONVERSATION,
+  _resetForTests as _resetArbiter,
+  type Lease,
+} from '../audio/speechRecognitionArbiter';
+
+const FALLBACK_LABEL =
+  'Wake word on browser speech recognition (offline detector not running); some browsers send all it hears to their vendor';
+const START_FAILED_LABEL =
+  'Voice unavailable: Speech recognition failed to start; switch wake-word listening off and on to retry';
+
+interface FakeRecognizer {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: unknown) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  onspeechend: (() => void) | null;
+  start: ReturnType<typeof vi.fn>;
+  abort: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+}
+
+const recognizers: FakeRecognizer[] = [];
+
+function fakeRecognizerClass() {
+  // A regular function, so `new` works (speechInput.test.ts:24-27).
+  return vi.fn(function () {
+    const recognizer: FakeRecognizer = {
+      continuous: false,
+      interimResults: false,
+      lang: '',
+      onresult: null,
+      onerror: null,
+      onend: null,
+      onspeechend: null,
+      start: vi.fn(),
+      abort: vi.fn(),
+      stop: vi.fn(),
+    };
+    recognizers.push(recognizer);
+    return recognizer;
+  });
+}
+
+function hear(recognizer: FakeRecognizer, transcript: string): void {
+  recognizer.onresult!({ results: { length: 1, 0: { 0: { transcript }, isFinal: true } } });
+}
+
+const indicator = (container: HTMLElement) => container.querySelector('[data-testid="wake-word-indicator"]');
+const fallbackLabel = (container: HTMLElement) => container.querySelector('[data-testid="wake-word-fallback-label"]');
+
+describe('BF-1104 the wake-word indicator\'s fallback label, and a recognition that fails to start', () => {
+  beforeEach(() => {
+    _resetWakeWord();
+    stopListening();
+    _resetArbiter();
+    recognizers.length = 0;
+    vi.stubGlobal('SpeechRecognition', fakeRecognizerClass());
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false })));
+  });
+  afterEach(() => {
+    // Runs after a failed assertion too: the render, the loop, the live recognition and every lease are released here.
+    cleanup();
+    _resetWakeWord();
+    stopListening();
+    _resetArbiter();
+    vi.unstubAllGlobals();
+  });
+
+  it('I-L1: the label says the browser\'s speech recognition is in use, and stays through a capture and its commit (#2034 F261)', async () => {
+    const { container } = render(<WakeWordIndicator />);
+    await act(async () => {
+      await startWakeWordLoop(() => undefined);
+    });
+    // Premise: the loop runs on the browser recognizer.
+    expect(indicator(container)!.getAttribute('data-state')).toBe('fallback-armed');
+    // On the base: "Voice unavailable: ONNX runtime failed to load".
+    expect(fallbackLabel(container)?.textContent).toBe(FALLBACK_LABEL);
+    act(() => {
+      hear(recognizers[0], 'computer status report');
+    });
+    expect(indicator(container)!.getAttribute('data-state')).toBe('fallback-capturing');
+    expect(fallbackLabel(container)?.textContent).toBe(FALLBACK_LABEL);
+    act(() => {
+      _simulateCommit();
+    });
+    expect(indicator(container)!.getAttribute('data-state')).toBe('fallback-armed');
+    expect(fallbackLabel(container)?.textContent).toBe(FALLBACK_LABEL);
+  });
+
+  it('I-L2: the label stays while the loop is parked under a conversation and after the re-arm (#2034 F261)', async () => {
+    const { container } = render(<WakeWordIndicator />);
+    await act(async () => {
+      await startWakeWordLoop(() => undefined);
+    });
+    let conversation: Lease | null = null;
+    act(() => {
+      conversation = acquire({ holder: 'conversation', priority: PRIORITY_CONVERSATION });
+    });
+    try {
+      // Premise: the conversation parked the loop.
+      expect(indicator(container)!.getAttribute('data-state')).toBe('fallback-parked');
+      // On the base: no fallback label while parked.
+      expect(fallbackLabel(container)?.textContent).toBe(FALLBACK_LABEL);
+    } finally {
+      await act(async () => {
+        if (conversation) release(conversation);
+        await Promise.resolve(); // the re-arm runs on a microtask
+      });
+    }
+    expect(indicator(container)!.getAttribute('data-state')).toBe('fallback-armed');
+    expect(fallbackLabel(container)?.textContent).toBe(FALLBACK_LABEL);
+  });
+
+  it('I-S1: a recognizer whose constructor throws leaves the indicator off and dim, with the failed-start label (#2034 F262)', async () => {
+    const ctor = vi.fn(function () {
+      throw new Error('SpeechRecognition could not be constructed');
+    });
+    vi.stubGlobal('SpeechRecognition', ctor);
+    const { container } = render(<WakeWordIndicator />);
+    await act(async () => {
+      await startWakeWordLoop(() => undefined);
+    });
+    // Premise: speechInput tried to build the loop's recognizer once, and it threw.
+    expect(ctor).toHaveBeenCalledTimes(1);
+    // On the base: data-state is fallback-armed (amber, breathing) while nothing listens.
+    expect(indicator(container)!.getAttribute('data-state')).toBe('off');
+    expect(indicator(container)!.getAttribute('data-fallback-reason')).toBe('recognition_start_failed');
+    expect(fallbackLabel(container)?.textContent).toBe(START_FAILED_LABEL);
+    expect(container.querySelectorAll('circle')).toHaveLength(1); // no outer ring: nothing listens
+  });
+});
+```
+
+**T1-E1** (`wakeWord.park.bf1099.test.ts:144-150`)
+
+SEARCH:
+```ts
+    expect(getWakeWordState()).toBe('fallback-parked');
+    expect(_getStateDetail()).toEqual({ heldBy: 'conversation' });
+    release(conversation!);
+    expect(getWakeWordState()).toBe('fallback-parked'); // the re-arm waits for a microtask
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual({});
+```
+REPLACE:
+```ts
+    expect(getWakeWordState()).toBe('fallback-parked');
+    // BF-1104 (#2034 F261): every fallback state carries the loop's fallback reason.
+    expect(_getStateDetail()).toEqual({ heldBy: 'conversation', fallbackReason: 'onnx_load_failed' });
+    release(conversation!);
+    expect(getWakeWordState()).toBe('fallback-parked'); // the re-arm waits for a microtask
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual({ fallbackReason: 'onnx_load_failed' });
+```
+
+**T1-E2** (`:166-171`)
+
+SEARCH:
+```ts
+    expect(getWakeWordState()).toBe('fallback-parked');
+    expect(_getStateDetail()).toEqual({ heldBy: 'conversation', commandDropped: true });
+    release(conversation!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual({});
+```
+REPLACE:
+```ts
+    expect(getWakeWordState()).toBe('fallback-parked');
+    // BF-1104 (#2034 F261): every fallback state carries the loop's fallback reason.
+    expect(_getStateDetail()).toEqual({ heldBy: 'conversation', commandDropped: true, fallbackReason: 'onnx_load_failed' });
+    release(conversation!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual({ fallbackReason: 'onnx_load_failed' });
+```
+
+**T1-E3** (`:227-229`)
+
+SEARCH:
+```ts
+    // On the base: the detail is still the capture's, while nothing listens.
+    expect(_getStateDetail()).toEqual({ heldBy: 'conversation', commandDropped: true });
+    const onResult = vi.fn();
+```
+REPLACE:
+```ts
+    // On the base: the detail is still the capture's, while nothing listens.
+    // BF-1104 (#2034 F261): every fallback state carries the loop's fallback reason.
+    expect(_getStateDetail()).toEqual({ heldBy: 'conversation', commandDropped: true, fallbackReason: 'onnx_load_failed' });
+    const onResult = vi.fn();
+```
+
+**T1-E4** (`:233-239`)
+
+SEARCH:
+```ts
+    expect(getWakeWordState()).toBe('fallback-parked');
+    expect(_getStateDetail()).toEqual({ heldBy: 'press_to_talk', commandDropped: true });
+    hear(recognizers[1], 'one sentence');
+    recognizers[1].onend!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual({});
+```
+REPLACE:
+```ts
+    expect(getWakeWordState()).toBe('fallback-parked');
+    // BF-1104 (#2034 F261): every fallback state carries the loop's fallback reason.
+    expect(_getStateDetail()).toEqual({ heldBy: 'press_to_talk', commandDropped: true, fallbackReason: 'onnx_load_failed' });
+    hear(recognizers[1], 'one sentence');
+    recognizers[1].onend!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getWakeWordState()).toBe('fallback-armed');
+    expect(_getStateDetail()).toEqual({ fallbackReason: 'onnx_load_failed' });
+```
+
+**T2-E1** (`WakeWordIndicator.test.tsx:49-55`)
+
+SEARCH:
+```tsx
+    // In test env (no onnxruntime-web), state is fallback-armed and the
+    // fallback label is rendered.
+    expect(ind!.getAttribute('data-state')).toBe('fallback-armed');
+    const lbl = container.querySelector(
+      '[data-testid="wake-word-fallback-label"]',
+    );
+    expect(lbl?.textContent).toContain('ONNX runtime failed to load');
+```
+REPLACE:
+```tsx
+    // In test env (no onnxruntime-web), state is fallback-armed and the
+    // fallback label is rendered.
+    expect(ind!.getAttribute('data-state')).toBe('fallback-armed');
+    const lbl = container.querySelector(
+      '[data-testid="wake-word-fallback-label"]',
+    );
+    // BF-1104 (#2034 F261): the label says the browser's speech recognition is in use.
+    expect(lbl?.textContent).toBe(
+      'Wake word on browser speech recognition (offline detector not running); some browsers send all it hears to their vendor',
+    );
+```
+
+**T3-E1** (`wakeWord.triggers.bf1103.test.ts:184-186`)
+
+SEARCH:
+```ts
+    hear(recognizers[0], 'hello nova report');
+    expect(getWakeWordState()).toBe('fallback-capturing');
+    expect(_getStateDetail()).toEqual({ trigger: 'hello nova' });
+```
+REPLACE:
+```ts
+    hear(recognizers[0], 'hello nova report');
+    expect(getWakeWordState()).toBe('fallback-capturing');
+    expect(_getStateDetail()).toEqual({ trigger: 'hello nova', fallbackReason: 'onnx_load_failed' }); // BF-1104 (#2034 F261)
+```
+
+## 5. Enumeration (for the reviewer)
+
+- **`_setState` calls (HEAD):** `wakeWord.ts:226`, `:247`, `:270`, `:272`, `:288`, `:374`, `:384`, `:428`, `:440`, `:467`, `:582`, `:589`, `:708`, `:739`. After §3 the merge acts on the `fallback-*` ones (`:428`, `:440`, `:467`, `:582`, `:589`, `:708` when the loop is in fallback, and WW-E5's announcement).
+- **Production readers of the detail or reason:** `WakeWordIndicator.tsx` (`:47`, `:50-53`, `:57`, `:89-91`, `:106`) only. `getWakeWordState` is also read at `IntentSurface.tsx:601` (Escape; the state only). `MicPermissionHint.tsx` reads only `onMicPermissionState` (`:30`).
+- **Mounts:** `<WakeWordIndicator` only at `IntentSurface.tsx:1022`; `<IntentSurface` only at `App.tsx:130`.
+- **Tests that assert a detail or the label:** `wakeWord.fallback.test.ts:39`, `:49` (one property each; unchanged); `wakeWord.park.bf1099.test.ts:145`, `:150`, `:167`, `:171`, `:228`, `:234`, `:239` (T1); `wakeWord.triggers.bf1103.test.ts:132` (off; unchanged), `:186` (T3); `WakeWordIndicator.test.tsx:55` (T2). `WakeWordIndicator.park.bf1099.test.tsx` asserts the parked label and circle counts only.
+- **`isListening` readers:** `speechInput.test.ts` only, before this change. After it, also `wakeWord.ts` (WW-E6).
+- **Tests that mock `speechInput` and run the loop:** `WakeWordIndicator.test.tsx`, `WakeWordIndicator.park.bf1099.test.tsx`, `wakeWord.bargeIn`, `.escape`, `.fallback`, `.perAgent`, `.stateMachine` (each `startListening: vi.fn()`, which calls no callback) and `wakeWord.micPermission.test.ts`, whose mock calls the loop's `onError` once, with `'not-allowed'` (`:90`), which WW-E6's earlier branch takes. So no mocked factory needs `isListening`.
+- **Readers as text:** `wakeWord.lazyLoad.test.ts:5` (`?raw`; matches the `onnxruntime-web` import, which §3 leaves alone); `singleEntry.guard.ad1308.test.ts:9-11` (glob; `open*` initializers only).
+
+## 6. Mutation table (orchestrator campaign, guarded runner, one worker)
+
+**Rules:**
+- Each `old` is one line, and `grep -c -F` prints 1 in its file at stage `final`.
+- The baseline passes first, and the file is restored after every row.
+- Each row runs only the file of its named case.
+- Record the base tree and the sha256 of each mutated file; this is the campaign of record.
+
+**Files:** `wake` = `wakeWord.ts`; `ind` = `WakeWordIndicator.tsx`.
+
+| Row | File | `old` | `new` | Killed by |
+|---|---|---|---|---|
+| W1 | wake | `    _fallbackReason = 'onnx_load_failed'; // BF-1104 (#2034 F261): the loop's reason, for every fallback state` | (empty) | F-R1 (TF) |
+| W2 | wake | `  const reason = next.startsWith('fallback-') ? _fallbackReason : null;` | `  const reason = null;` | F-R1 (TF) |
+| W3 | wake | `  const reason = next.startsWith('fallback-') ? _fallbackReason : null;` | `  const reason = _fallbackReason;` | F-G1 (TF) |
+| W4 | wake | `      } else if (!isListening()) {` | `      } else if (false) {` | F-S1, F-S2, F-S3 (TF) |
+| W5 | wake | `      } else if (!isListening()) {` | `      } else {` | F-G2 (TF) |
+| W6 | wake | `        _teardown(); // BF-1104 (#2034 F262): nothing listens, so the loop ends` | (empty) | F-S1 (TF) |
+| W7 | wake | `        _setState('off', { fallbackReason: 'recognition_start_failed' });` | `        _setState('off');` | F-S1 (TF) |
+| I1 | ind | `    : isFallback` | `    : false` | I-L1 (TI) |
+| I2 | ind | `  const isFallback = state.startsWith('fallback-');` | `  const isFallback = !state.endsWith('parked') && state.startsWith('fallback-');` | I-L2 (TI) |
+| I3 | ind | `  onnx_load_failed: 'offline detector not running',` | `  onnx_load_failed: 'ONNX runtime failed to load',` | I-L1 (TI) |
+| I4 | ind | `  recognition_start_failed: 'Speech recognition failed to start; switch wake-word listening off and on to retry',` | `  recognition_start_failed: 'Speech recognition not supported',` | I-S1 (TI) |
+
+- Totals: 11 rows (7 wake, 4 ind).
+- W2 and W3, and W4 and W5, each mutate the same line from stage `final`, so they do not interact.
+- **Equivalent mutant, not run:** removing `  _fallbackReason = null; // BF-1104 (#2034 F261): the reason lives as long as the loop`. In a new loop, every fallback state comes after WW-E5's assignment, which runs again in each start (the only fallback writes are `:428`, `:440`, `:467`, `:582`, `:589` and `:708`, all reached after the announcement), and off states are not merged. No test can observe a stale reason. The line keeps the reason's lifetime explicit.
+
+## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB; never `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.tsx`)
+
+**Run M1 (5 files):** TF, TI, `src/__tests__/wakeWord.park.bf1099.test.ts`, `src/__tests__/WakeWordIndicator.test.tsx`, `src/__tests__/wakeWord.triggers.bf1103.test.ts`.
+
+**Run A (12 files):**
+- `src/__tests__/wakeWord.fallbackReason.bf1104.test.ts`
+- `src/__tests__/WakeWordIndicator.fallback.bf1104.test.tsx`
+- `src/__tests__/wakeWord.park.bf1099.test.ts`
+- `src/__tests__/wakeWord.triggers.bf1103.test.ts`
+- `src/__tests__/WakeWordIndicator.test.tsx`
+- `src/__tests__/WakeWordIndicator.park.bf1099.test.tsx`
+- `src/__tests__/wakeWord.fallback.test.ts`
+- `src/__tests__/wakeWord.stateMachine.test.ts`
+- `src/__tests__/wakeWord.escape.test.ts`
+- `src/__tests__/wakeWord.bargeIn.test.ts`
+- `src/__tests__/wakeWord.perAgent.test.ts`
+- `src/audio/__tests__/wakeWord.micPermission.test.ts`
+
+**Run B (6 files):**
+- `src/__tests__/wakeWord.lazyLoad.test.ts`
+- `src/__tests__/IntentSurface.wakeWordLoop.bf1103.test.tsx`
+- `src/__tests__/IntentSurface.engage.test.tsx`
+- `src/__tests__/IntentSurface.audioRender.test.tsx`
+- `src/__tests__/speechInput.test.ts`
+- `src/navigation/__tests__/singleEntry.guard.ad1308.test.ts`
+
+No `tsc` while a gate runs.
+
+| M | Who | Blocks | Commands | Records |
+|---|---|---|---|---|
+| Oracle | orchestrator, before M1 | §4's, then §3's | From the saved prompt, on the base: write TF and TI (the new files), apply T1-E1 to T1-E4, T2-E1, T3-E1 (staged as test blocks: their ids begin with the keys T1, T2, T3 of §4's table), then WW-E1 to WW-E8, WI-E1 to WI-E4 and RM-E1 (stage `final`). Each SEARCH must match once on the working-tree (CRLF) form; check each §6 `old` once in stage `final`. | the base tree; the sha256 of the six edited files at `base` and at stage `final`, and of the two new files |
+| M1 | Builder | TF, TI, T1-E1 to T1-E4, T2-E1, T3-E1 | Write and apply on the base; run Run M1. §4's table must hold; a departure is a hard stop. | each case's result and its first failing assertion; the sha256 of the five test files against the oracle |
+| M2 | Builder | WW-E1 to WW-E8, WI-E1 to WI-E4, RM-E1 | Run A, then Run B: all green | each run's counts and warning lines; the three production files' sha256 against stage `final` |
+| Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
+| M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
+
+- **Readings for the Builder:**
+  - Apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it.
+  - No `git stash`; stage by path.
+- **Re-runs:** if a mutated file's sha256 changes after the campaign, rerun that file's rows. If a review round changes a block, emit the oracle again before the Builder applies it. If BF-1103's merged text differs from HEAD `7dde26a81` in `wakeWord.ts` or `wakeWord.triggers.bf1103.test.ts`, re-anchor before M1.
+
+## 8. What does not change
+
+- **`speechInput.ts`, `speechRecognitionArbiter.ts`, `IntentSurface.tsx`, `useStore.ts`, `MicPermissionHint.tsx`:** unchanged.
+- **The reason keys** `onnx_load_failed`, `mic_permission_denied`, `speech_recognition_unavailable`, and the off-state labels for the last two: unchanged.
+- **Parking and re-arming (BF-1099), the start's abort checks (BF-1103), wake detection, routing, Escape, barge-in, the microphone-permission states:** unchanged.
+- **The console text** of the fallback toast (`wakeWord.ts:273-275`): unchanged (operator console only).
+
+## 9. Follow-ups
+
+**Settled here:** #2034 F261, F262.
+
+**Considered, deferred:**
+- **A mount in the middle of a loop shows the state without its detail** (`WakeWordIndicator.tsx:47`). Nothing in production reaches it (§5, mounts). If a second mount appears, report the current state on subscribe, as `onMicPermissionState` does (`wakeWord.ts:64-78`), or add a public detail getter.
+- **On-device recognition (`SpeechRecognition.processLocally`)** would keep fallback audio in the browser where it is supported. It is a new capability, not this repair.
+
+**Stated limits (not deferred):**
+- After a failed start, switching the toggle off leaves the off label shown until the next start, as a refused microphone does today (`stopWakeWordLoop` returns on an off loop, `:286`).
+- After a failed first start, `_listening` keeps the cancelled invocation until the next start or teardown; `cancel()` on it does nothing (`speechInput.ts:151`).
+
+## 10. Review brief (paste to the Diff Reviewer)
+
+> **Change.** BF-1104 (#2034 F261, F262), UI only. The wake-word loop keeps its fallback reason for its life and merges it into every `fallback-*` state's detail. The indicator's label in a fallback state says the wake word runs on the browser's speech recognition and that some browsers send what it hears to their vendor. An error after which `isListening()` is false (the recognizer's constructor or `start()` threw) sets the loop `off` with `recognition_start_failed` and tears it down. Contract: `prompts/bf-1104-wake-word-fallback-label-and-failed-start.md`, section 2.
+>
+> **Verify these properties:**
+> 1. Every state whose name starts with `fallback-` carries `fallbackReason` while the loop runs. Every other state carries only the detail its call gives; an off state keeps its own reason (F-R1, F-G1, T1, T3).
+> 2. In the loop's error callback, `!isListening()` holds only after `spawn`'s `catch` (`speechInput.ts:250-254`); an error forwarded by `onerror` (`:230-232`) finds it true (F-G2). The three existing branches keep precedence.
+> 3. On a failed start, at the first start, after a session ends or at a re-arm, the state is `off` with `recognition_start_failed`, no lease is held, and the teardown ran (F-S1, F-S2, F-S3). A later start arms normally (F-S1).
+> 4. The label strings in §2 match the code byte for byte; the off-state label for the other reasons is unchanged (I-L1, I-L2, I-S1, T2).
+> 5. Each new case asserts its premise first and its title starts with its case id. Every lease taken in a case is released in a `finally` or by `afterEach`.
+>
+> **Consumers:** §5. **Live probes:** none.
+
+## 11. Tracking (M3, the orchestrator, after merging `origin/main`; in this order)
+
+**Before step 3:** `grep -c -F "### BF-1104 -- " DECISIONS.md` prints 0.
+
+1. **This prompt:** append `## Build notes` with M1's results, the run counts, the campaign of record and any departures.
+2. **`PROGRESS.md`:** a new top entry dated with the host's local date. The heading's first 120 characters must not contain the word `open`. The heading: `**BF-1104 (<date>), #2034 -- the wake-word indicator keeps saying the browser's speech recognition is in use, and a recognizer that cannot start turns the loop off visibly.**` Bullets:
+   - **Cause** (§1);
+   - **Change** (§2; the Captain rebuilds `ui/dist`, no restart);
+   - **Tests:** "§4's counts; the mutation campaign of record";
+   - **The Captain sees** (§12);
+   - "F261 and F262 of #2034 repaired";
+   - the contract path.
+3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
+
+   ### BF-1104 -- the wake-word loop owns its fallback reason, the fallback label discloses the browser recognizer, and a failed recognition start is a visible stop (`<date>`, #2034 F261, F262)
+   - **The rule.** The loop sets its fallback reason when it announces the fallback and clears it at teardown; every fallback state's detail carries it. In a fallback state the indicator says the wake word runs on the browser's speech recognition and that some browsers send what it hears to their vendor. An error from the loop's recognition after which nothing listens sets the loop off with recognition_start_failed and tears it down.
+   - **Why.** #2034 F261: the label vanished at the first capture or park while the browser recognizer kept listening, and its text ("ONNX runtime failed to load") was false. F262: a recognizer whose constructor or start() threw left the loop reading armed with nothing listening.
+   - **Not covered.** A mount of the indicator in the middle of a loop (unreachable today); on-device recognition (processLocally).
+   - **Rejected.** The indicator reading the fallback- prefix; a sticky reason in the indicator; an onStartFailed option in speechInput; a retry; an armed state with a reason.
+4. **`docs/development/roadmap.md`:** no row.
+5. **`docs/research/reference-projects.md`:** no row. The Speech and voice rows (interval 180 days, lines 83-92) were last reviewed between 2026-11-29 and 2026-12-19; none is overdue on 2026-12-21, and none was examined.
+6. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
+7. **One documents commit,** staged by path. Verify that `gen_ad_ledger.py --check` exits 0 and `grep -c -F "### BF-1104 -- " DECISIONS.md` prints 1.
+8. **#2034, after the merge (the orchestrator owns GitHub; #2034 stays open).** In comment `7924417616`, change F261's and F262's `- [ ]` to `- [x]` in place, and add under each: `  - Done: repaired by BF-1104 in pull request #<n> (merge commit <sha>, <date>). Contract: prompts/bf-1104-wake-word-fallback-label-and-failed-start.md.`
+
+## 12. PR text rules and the live check
+
+**Title:** `HXI voice: the hands-free listening label stays while the browser's recognizer is in use, and a recognizer that cannot start turns listening off visibly` (no `AD-` or `BF-`, and none of close, fix or resolve).
+
+**Body:**
+- UI only. The Captain rebuilds `ui/dist` himself (`cd ui; npm run build`, then Ctrl+Shift+R); no vessel restart.
+- Decided by the Architect: the loop owns the fallback reason; the label's wording; a failed start is a visible stop (section 2).
+- Review rounds and `Size findings: <n>`; the gate label, its kind and its worker count.
+- The live check below.
+- Follow-ups: section 9.
+- `Refs #2034`, with no closing word. It closes no issue.
+
+**Commit messages** end their prose with `Refs #2034`, before the standard trailers. **Pre-push scan:** `git log origin/main..HEAD --format=%B | grep -n -i -E "(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]:]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+"` prints nothing; run the same pattern over the title and the body.
+
+**The live check (the Captain's actions, after the merge).**
+
+Prerequisites, all of them:
+1. In `D:\ProbOS`, pull `main`, run `cd ui; npm run build`, then hard-refresh the HXI (Ctrl+Shift+R). No vessel restart.
+2. Chrome or Edge, with the HXI's microphone permission granted.
+3. Wake-word listening off at first: Bridge, Environment, the toggle titled 'Enable wake-word listening ("Computer…")'.
+4. The vessel running.
+
+Steps:
+1. Turn wake-word listening on. Expected: the indicator at the bottom right breathes amber with the label "Wake word on browser speech recognition (offline detector not running); some browsers send all it hears to their vendor".
+2. Say "Computer, what time is it." Expected: it is sent, and the label is still shown afterwards.
+3. Click the main chat's microphone button and say a sentence. Expected: while it listens, the dim dot shows "Wake word paused: press-to-talk has the microphone." and the label above; after it ends, the amber dot returns with the label.
+4. Injected failed start (this is the loop's handling of a constructor that throws, not a real browser fault): turn wake-word listening off. In DevTools (F12) Console, run `window.SpeechRecognition = function () { throw new Error('test'); }; window.webkitSpeechRecognition = window.SpeechRecognition;`, then turn wake-word listening on. Expected: a dim dot with no ring and "Voice unavailable: Speech recognition failed to start; switch wake-word listening off and on to retry". Hard-refresh (Ctrl+Shift+R) to restore the browser's recognizer, then turn it off and on: step 1's state returns.
+5. Paste what each step showed on #2034, labelled by step.
+
+| Result | Decision |
+|---|---|
+| Steps 1 to 4 as expected | BF-1104 holds |
+| Step 1: the indicator does not show | check prerequisites 2 and 3; until step 1 holds, the steps say nothing about this change |
+| Step 2 or 3: the label is gone while the dot is amber or parked | defect |
+| Step 4: the dot is amber, or no label | defect |
+
+**What the Captain cannot see:** a real browser's own start failure (`InvalidStateError` from `start()`, or a recognizer that cannot be built). It cannot be caused on demand; step 4 injects it.
+
+**Without the Captain:** the orchestrator can run this in Playwright against the worktree on the dev server `npx vite`, where `window.__store` exists.
+- Use Chromium with `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream`, microphone granted. Stub `POST /api/chat` with `page.route`.
+- With `page.addInitScript`, install a fake `window.SpeechRecognition` that records each instance on `window.__recognizers`. If `window.__srMode === 'ctor-throws'`, its constructor throws.
+- **Label through a command:** `__store.getState().setWakeWordEnabled(true)`; wait for `[data-testid="wake-word-indicator"][data-state="fallback-armed"]`.
+  - Assert the `wake-word-fallback-label` text equals §2's fallback label.
+  - Call the last recognizer's `onresult` with a final result `computer status report`. Assert `data-state="fallback-capturing"` and the same label.
+  - Wait 2 s. Assert one `/api/chat` request, `data-state="fallback-armed"` and the same label.
+  - On the base: the label reads "Voice unavailable: ONNX runtime failed to load" and is absent once capturing.
+- **Failed start:** a new page with `__srMode = 'ctor-throws'` set before load; `setWakeWordEnabled(true)`; wait 1 s.
+  - Assert `data-state="off"`, `data-fallback-reason="recognition_start_failed"` and the failed-start label.
+  - Set `__srMode = 'ok'`, then `setWakeWordEnabled(false)` and `setWakeWordEnabled(true)`. Assert `data-state="fallback-armed"`.
+  - On the base: `data-state="fallback-armed"` with nothing listening.
+
+Before the merge: `scripts/nightly_status.py --check-merge`.
+
+## 13. Acceptance criteria
+
+1. Each §6 `old` prints 1 with `grep -c -F` in its file.
+2. `git diff --name-only origin/main...HEAD` lists `wakeWord.ts`, `WakeWordIndicator.tsx`, `ui/public/models/wake-word/README.md`, the five §4 test files, this prompt, `PROGRESS.md`, `DECISIONS.md` and the ledger pair.
+3. M1 and M2 match §4 and §7. `npx tsc -b` and the whole UI suite pass after the merge; report the whole-suite count.
+4. The campaign of record shows every §6 row killed by its named case.
+5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1104 -- " DECISIONS.md` prints 1.
+6. The broad gate is green with a receipt.
+7. The §12 scan prints nothing.
+8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 14. Prior Art and Blind Spots
+
+- [MDN, `SpeechRecognition.start()`](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition/start): `start()` throws `InvalidStateError` (already started, document not fully active, bad audio track). **Absorbed:** a throw from `start()` is a real path, so F-S2 and F-S3 model it.
+- [MDN, Using the Web Speech API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API): "Depending on the browser, your audio might be sent to a server-based recognition service". **Absorbed** as the label's disclosure. `processLocally` on-device recognition: **considered, deferred** (§9).
+- `docs/research/reference-projects.md`, judged on 2026-12-21: no Speech and voice row is overdue; none examined.
+- Internal: AD-705 (the loop and indicator), AD-736 (the permission states and the report-on-subscribe pattern), BF-1099 (parking), BF-1103 (the start's controller).
+- Blind spots settled: the re-arm path (F-S3); the barge-in and holder subscriptions after a failure (F-S1); an ordinary error (F-G2); an off state with its own reason (F-G1); the label in a parked fallback state (I-L2); the README's text.
+
+## 15. Verified Against Codebase (2026-12-21 at HEAD `7dde26a81228d5e79ee748a4d27d28a55e06e616`, tree `67deea5e4924e9e9c332cee7f530be5f965621d1`)
+
+```
+git rev-parse origin/main   71d1065c58957579b934a09e917ffe95f850ebd0
+git diff --stat origin/main HEAD   BF-1103's 6 files (prompt, engage test, IntentSurface.wakeWordLoop.bf1103, wakeWord.triggers.bf1103, wakeWord.ts, IntentSurface.tsx)
+git rev-parse HEAD:<f>
+  12c06405546a6900bffc2c59d05d433095902627 ui/src/audio/wakeWord.ts
+  4cdd42eb76d7c1665bacbb5dfb3f60ed7f2958c3 ui/src/components/WakeWordIndicator.tsx
+  609607f73eaacac2503765ebd7691d83f5dc7a75 ui/src/audio/speechInput.ts
+  69aa290afa3d96b3ede4f77ad0ef9421629e8fcb ui/src/audio/speechRecognitionArbiter.ts
+  66dd0b29d59a5159d192a9f262637fe28e053498 ui/public/models/wake-word/README.md
+  cc8d88a88bac04142612e56fa93fe0c45f4f054b ui/src/__tests__/wakeWord.park.bf1099.test.ts
+  94f8d0c82fde47ac6c14deb6155e2155a040a654 ui/src/__tests__/WakeWordIndicator.test.tsx
+  38587f5d7efed6c4c2b6496b647496be85ef4f3d ui/src/__tests__/wakeWord.triggers.bf1103.test.ts
+wakeWord.ts (Read, whole): 10-13 privacy note; 16-20 import; 46-49 WakeFallbackReason; 97-105 detail; 129-145 state;
+  161-168 onWakeWordState; 181-282 start (190-193 controller, 224-231 unsupported, 243, 267 checks, 271-276 announcement);
+  285-289 stop (286 guard); 306-349 _loadOnnxRuntime (342, 348 return false); 353-401 _startContinuousRecognition
+  (362 _listening =, 371-389 error callback, 388 "Other errors are transient"); 418-431 _onHolderChange (425, 426-430);
+  435-441 _park; 620-633 _setState (625, 628); 635-681 _teardown (652-655 abort, 660-661, 668-674 cancel, 678-680 permission)
+Grep wakeWord.ts "_setState\("   226, 247, 270, 272, 288, 374, 384, 428, 440, 467, 582, 589, 620 (definition), 708, 739
+WakeWordIndicator.tsx (Read, whole): 9-12 header; 31-35 _REASON_LABEL; 46-47 initial state and detail; 50-53 subscription;
+  57-59 null when off without reason; 66-69 isFallback (unused); 89-91 label; 106 data-fallback-reason; 136-138 outer ring
+speechInput.ts (Read, whole): 85-103 startListening (92-95 unsupported); 124-126 listening; 128-148 acquire; 150-166 cancel (151, 156);
+  190-255 spawn (204 current, 230-232 onerror, 238-242 respawn, 250-254 catch); 262-264 isListening
+speechRecognitionArbiter.ts (Read): 86-106 acquire (88-89 free grant); 110-129 release; 158-171 _grantSync; 178-182 notify
+README.md (Read, whole): 23-29 Fallback section
+wakeWord.park.bf1099.test.ts (Read, whole): 30-68 fake recognizer; 74-90 hooks; 145, 150, 167, 171, 228, 234, 239 detail assertions
+wakeWord.triggers.bf1103.test.ts (Read, whole): 132 (off), 184-186
+WakeWordIndicator.test.tsx (Read, whole): 49-55
+WakeWordIndicator.park.bf1099.test.tsx (Read, whole): parked label and circle assertions only
+wakeWord.fallback.test.ts (Read, whole): 39, 49 property reads
+wakeWord.micPermission.test.ts (Read, whole): 13-26 mock capturing onError; 90 'not-allowed'
+IntentSurface.tsx (Read): 262-307 loop effect; 601 getWakeWordState (Escape); 1022 <WakeWordIndicator />
+App.tsx (Read): 130 <IntentSurface />
+MicPermissionHint.tsx (Grep): 30 onMicPermissionState, 33
+IntentSurface.audioRender.test.tsx (Grep): 77-78 spies on start and stop
+docs/research/reference-projects.md (Grep): 79 Speech and voice (180 days); 83-92 last reviewed 2026-11-29 to 2026-12-19
+d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py   CEILING AD-1433; NEXT AD-1434 (unused: this is a BF)
+git log --all --format=%s | grep -o -E "BF-11[0-9]{2}"   BF-1103 (3), BF-1102 (15)
+git log --all --format= --name-only -- "prompts/bf-11*"   bf-1100, bf-1101, bf-1102, bf-1103, bf-114b
+git branch --list -a *bf-11*   bf-1100, bf-1101 (main lane), bf-1102, bf-1103
+gh issue list --state all --search "BF-1100 OR ... BF-1107 in:title"   no BF-110x title
+git log origin/main --since="3 days ago" -- ui/src/audio ui/src/components ui/src/store ui/public/models
+  BF-1102, BF-1099, BF-1098, BF-1097, BF-1095, BF-1091, BF-1090, BF-1025, BF-1023 commits; none touches WakeWordIndicator.tsx or the README after BF-1099
+```
+
+### Absence Verified (2026-12-21, HEAD `7dde26a81`)
+
+| # | Claim | Run | Found | Holds |
+|---|---|---|---|---|
+| 1 | Production readers of the loop's detail and reason are `wakeWord.ts` and `WakeWordIndicator.tsx` | `Grep "getWakeWordState\|isWakeWordActive\|WakeWordStateDetail\|onWakeWordState\|_getStateDetail\|WakeFallbackReason\|WakeWordIndicator\|fallbackReason" ui/src --glob "!**/__tests__/**"` | `wakeWord.ts`; `WakeWordIndicator.tsx`; `IntentSurface.tsx:26`, `:29`, `:601`, `:1022` | yes |
+| 2 | Tests asserting a detail or the label are those of §5 | `Grep "fallbackReason\|Voice unavailable\|onnx_load_failed\|_REASON_LABEL\|_getStateDetail\|fallback-label\|ONNX runtime failed" ui/src` | the lines listed in §5 | yes |
+| 3 | Nothing outside the indicator reads `data-fallback-reason`; the new names are free | `Grep "fallback-reason\|recognition_start_failed\|_fallbackReason\|BF-1104\|offline detector" . --glob "!**/node_modules/**"` | `WakeWordIndicator.tsx:106`; BF-1104 only as a search term in the BF-1102 and BF-1103 prompts | yes |
+| 4 | Outside `ui/src`, only the model README holds the old label text | `Grep "Voice unavailable\|ONNX runtime\|fallback-label\|fallback-reason\|wake-word-indicator" ui --glob "!ui/src/**"` | `ui/public/models/wake-word/README.md:27` | yes |
+| 5 | `isListening` has no production reader before this change | `Grep "isListening" ui/src` | `speechInput.ts:262`; `speechInput.test.ts` | yes |
+| 6 | In tests, only `wakeWord.micPermission.test.ts:90` calls a captured `onError` of the loop, with `'not-allowed'` | `Grep "onError\?\.\(\|onError\(" ui/src --glob "**/__tests__/**"`; `Grep "startListening: vi\.fn\(\s*(\(\|function\|async)" ui/src` (multiline) | `micPermission:90`; `agentVRM.test.tsx:110` (a model loader, not speech); a Python string in `ownedStepsApi.test.ts:252`; the second: `voiceE2E.preload.bf1029s2.test.tsx:32` (returns a handle, calls nothing) and `micPermission:14` | yes |
+| 7 | `?raw` and glob readers of the changed files | `Grep "\?raw\|import\.meta\.glob" ui/src` | `wakeWord.lazyLoad.test.ts:5`; `singleEntry.guard.ad1308.test.ts:9-11`; no reader of `WakeWordIndicator.tsx` or the README | yes |
+| 8 | The indicator mounts only inside IntentSurface, which mounts once | `Grep "<IntentSurface\b\|<WakeWordIndicator\b" ui/src --glob "!**/__tests__/**"` | `App.tsx:130`; `IntentSurface.tsx:1022` | yes |
