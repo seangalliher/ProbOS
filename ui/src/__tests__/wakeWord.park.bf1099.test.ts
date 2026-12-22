@@ -142,12 +142,13 @@ describe('BF-1099 the wake-word loop under a holder above it', () => {
     expect(currentHolder()).toEqual(CONVERSATION);
     // On the base: the state stays fallback-armed while nothing listens.
     expect(getWakeWordState()).toBe('fallback-parked');
-    expect(_getStateDetail()).toEqual({ heldBy: 'conversation' });
+    // BF-1104 (#2034 F261): every fallback state carries the loop's fallback reason.
+    expect(_getStateDetail()).toEqual({ heldBy: 'conversation', fallbackReason: 'onnx_load_failed' });
     release(conversation!);
     expect(getWakeWordState()).toBe('fallback-parked'); // the re-arm waits for a microtask
     await vi.advanceTimersByTimeAsync(0);
     expect(getWakeWordState()).toBe('fallback-armed');
-    expect(_getStateDetail()).toEqual({});
+    expect(_getStateDetail()).toEqual({ fallbackReason: 'onnx_load_failed' });
     expect(currentHolder()).toEqual(WAKE);
     expect(recognizers).toHaveLength(2);
   });
@@ -164,11 +165,12 @@ describe('BF-1099 the wake-word loop under a holder above it', () => {
     // On the base: the silence timer sends "open the pod bay" to the main chat.
     expect(onWake).not.toHaveBeenCalled();
     expect(getWakeWordState()).toBe('fallback-parked');
-    expect(_getStateDetail()).toEqual({ heldBy: 'conversation', commandDropped: true });
+    // BF-1104 (#2034 F261): every fallback state carries the loop's fallback reason.
+    expect(_getStateDetail()).toEqual({ heldBy: 'conversation', commandDropped: true, fallbackReason: 'onnx_load_failed' });
     release(conversation!);
     await vi.advanceTimersByTimeAsync(0);
     expect(getWakeWordState()).toBe('fallback-armed');
-    expect(_getStateDetail()).toEqual({});
+    expect(_getStateDetail()).toEqual({ fallbackReason: 'onnx_load_failed' });
     expect(onWake).not.toHaveBeenCalled();
   });
 
@@ -225,18 +227,20 @@ describe('BF-1099 the wake-word loop under a holder above it', () => {
     expect(conversation).not.toBeNull();
     expect(recognizers[0].abort).toHaveBeenCalledTimes(1);
     // On the base: the detail is still the capture's, while nothing listens.
-    expect(_getStateDetail()).toEqual({ heldBy: 'conversation', commandDropped: true });
+    // BF-1104 (#2034 F261): every fallback state carries the loop's fallback reason.
+    expect(_getStateDetail()).toEqual({ heldBy: 'conversation', commandDropped: true, fallbackReason: 'onnx_load_failed' });
     const onResult = vi.fn();
     startListening(onResult);
     // Premise: press-to-talk preempted the conversation.
     expect(currentHolder()).toEqual(PTT);
     expect(getWakeWordState()).toBe('fallback-parked');
-    expect(_getStateDetail()).toEqual({ heldBy: 'press_to_talk', commandDropped: true });
+    // BF-1104 (#2034 F261): every fallback state carries the loop's fallback reason.
+    expect(_getStateDetail()).toEqual({ heldBy: 'press_to_talk', commandDropped: true, fallbackReason: 'onnx_load_failed' });
     hear(recognizers[1], 'one sentence');
     recognizers[1].onend!();
     await vi.advanceTimersByTimeAsync(0);
     expect(getWakeWordState()).toBe('fallback-armed');
-    expect(_getStateDetail()).toEqual({});
+    expect(_getStateDetail()).toEqual({ fallbackReason: 'onnx_load_failed' });
     expect(currentHolder()).toEqual(WAKE);
     expect(onWake).not.toHaveBeenCalled();
   });
