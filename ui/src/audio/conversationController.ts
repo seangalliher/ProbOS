@@ -81,8 +81,10 @@ export type ConversationState =
 
 /** BF-1025 S2a (#1959): an arm's handle to the open mic's capture (``ArmOptions.onCapture``). */
 export interface OpenMicCapture {
-  /** True while this arm owns the controller and its capture listens: the mic lease was granted, the capture is
-   *  tapped, and no speech-worker failure has cancelled it since (BF-1029 S3's ``_sttCaptureLost``). */
+  /** False when this arm no longer owns the controller or holds no capture, and while a speech-worker failure or a
+   *  teardown of the speech module has marked its capture lost (BF-1029 S3's ``_sttCaptureLost``; BF-1112 added the
+   *  teardown). The next status with a worker clears the mark, then queues one retap; clearing the mark does not
+   *  wait for that retap. */
   live(): boolean;
   /** Drops what the capture has heard (an utterance in progress and every utterance not yet transcribed) and
    *  listens afresh; the arm's transcript and voice-activity subscriptions stay. After a speech-worker failure it
@@ -197,7 +199,7 @@ let _opts: ArmOptions | null = null;
 let _bargeInDisarm: (() => void) | null = null;
 let _agentPlaying: boolean | 'group' = false; // BF-1025 S2b-2: the call arm's view reports the agent's reply playing (agentSpeaking); S2b-4: 'group'
 let _sttStatusUnsub: (() => void) | null = null; // BF-1029 S3: this arm's watch on the speech model's status
-let _sttCaptureLost = false; // BF-1029 S3: a speech-worker failure cancelled this arm's capture
+let _sttCaptureLost = false; // BF-1029 S3, BF-1112: a speech-worker failure or a teardown cancelled this arm's capture
 let _ownershipGeneration = 0;
 
 type ControllerOwner = Readonly<{
@@ -506,7 +508,7 @@ function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
   // STT.
   _whisperUnsubArmed = armWhisperStt();
   if (!_owns(owner)) return;
-  // BF-1029 S3 (#1964): a failed worker cancels this capture; the arm taps the next worker an explicit arm starts.
+  // BF-1029 S3 (#1964), BF-1112: a failed worker or a teardown cancels this capture; the arm taps the next worker.
   _sttStatusUnsub = onTransformersSttStatus(() => _onSttStatus(owner));
   if (!_owns(owner)) return;
   _transcriptUnsub = _onWhisperTranscript((text: string) => {
@@ -539,19 +541,23 @@ function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
 
 /** BF-1029 slice 3 (#1964): a failed speech worker cancels every capture, this arm's too (transformersStt's
  *  ``_failWorker``), and the arm went on listening and heard nothing, even after a mic press loaded the model
- *  again. The failure is marked here. When an explicit arm elsewhere (a mic press) starts a new worker, the
- *  status leaves ``error`` and this arm taps that worker once. The arm never starts a worker after a failure
- *  itself: only an explicit arm retries a failed model (BF-1011). */
+ *  again. BF-1112 (#2034 F245): a teardown (``terminateTransformersStt``, which publishes ``idle``) cancels every
+ *  capture too. So a status with no worker, ``error`` or ``idle``, marks this arm's capture lost. The next status
+ *  with a worker (``resolving``, ``loading`` or ``ready``) clears the mark and queues one retap, which taps only
+ *  if the status still has a worker when it runs; a status with no worker before then marks the capture lost
+ *  again. The arm never starts a worker itself after a failure or a teardown: only an explicit arm retries a
+ *  failed model (BF-1011). */
 function _onSttStatus(owner: ControllerOwner): void {
   if (!_owns(owner)) return;
-  if (getTransformersSttStatus().state === 'error') {
+  const state = getTransformersSttStatus().state;
+  if (state === 'error' || state === 'idle') {
     _sttCaptureLost = true;
     return;
   }
   if (!_sttCaptureLost) return;
-  _sttCaptureLost = false; // one tap per failure
-  // The new worker's status is published from inside the other arm's session start (transformersStt.ts
-  // ``_startInit``, before its queue flush), so this arm taps after that arm returns.
+  _sttCaptureLost = false; // at most one tap per lost capture
+  // A new worker's status is published from inside its session start (transformersStt.ts ``_createSession`` or
+  // ``_startInit``, before its queue flush), so this arm taps after that start returns.
   queueMicrotask(() => _retapAfterFailure(owner));
 }
 
