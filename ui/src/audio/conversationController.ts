@@ -37,9 +37,12 @@
  *
  * A higher-priority mic holder preempts the conversation through the
  * BF-318 priority order. ``onPreempted`` triggers a clean disarm; the
- * caller may re-arm on the next active-agent signal. ProfileChatTab's mic
- * press takes no lease: while an arm listens it opens no capture of its
- * own, and restarts the arm's through ``OpenMicCapture`` (BF-1025 S2a).
+ * caller may re-arm on the next active-agent signal. While an arm listens,
+ * ProfileChatTab's mic press opens no capture of its own: it keeps or
+ * restarts the arm's through ``OpenMicCapture`` (BF-1025 S2a), unless that
+ * restart fails (``_restartCapture``). A press that opens a capture takes a
+ * press-to-talk lease, on the browser or the local engine, and its grant
+ * preempts a lease this controller holds (BF-1107).
  *
  * Privacy invariant (AD-733c-7): no audio bytes leave the browser.
  * The controller only sees transcript text; the only outgoing payload
@@ -57,7 +60,7 @@ import {
   disarmTransformersStt as disarmWhisperStt,
   onTransformersTranscript as _onWhisperTranscript,
 } from './transformersStt';
-// BF-1029 S3 (#1964): the status store, not the speech module, so the 28 factory mocks of that module stay as they are.
+// BF-1029 S3 (#1964): the status store, not the speech module, so no factory mock of that module needs a new name.
 import { getTransformersSttStatus, onTransformersSttStatus } from './transformersSttStatus';
 import {
   subscribePcm as _subscribePcm,

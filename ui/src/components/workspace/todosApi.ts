@@ -8,6 +8,7 @@
  */
 import type { StartWorkRequest, StartWorkResult } from '../../store/types';
 import { isCrewSessionDetailProjection } from '../sidebar/threadApi';
+import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
 
 export type { StartWorkRequest, StartWorkResult } from '../../store/types';
 
@@ -101,19 +102,17 @@ export async function startRoomWork(
   threadId: string,
   body: StartWorkRequest,
 ): Promise<StartWorkResult> {
-  const response = await fetch(
-    `/api/threads/${encodeURIComponent(threadId)}/start-work`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    },
-  );
+  // BF-1109 (#2034): the route declares require_crew_scope (threads.py), so the request carries the page's token.
+  const response = await jsonPost(`/api/threads/${encodeURIComponent(threadId)}/start-work`, body);
   if (!response.ok) {
     let detail = `Start Work failed (${response.status})`;
     try {
       const payload = await response.json();
-      if (typeof payload?.detail === 'string' && payload.detail.trim()) {
+      // BF-1109: a refusal by the route's crew-scope check says what to do.
+      const refusal = crewScopeRefusal(response.status, payload);
+      if (refusal !== null) {
+        detail = refusal;
+      } else if (typeof payload?.detail === 'string' && payload.detail.trim()) {
         detail = payload.detail.slice(0, 256);
       }
     } catch {

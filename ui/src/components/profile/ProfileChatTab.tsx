@@ -9,12 +9,18 @@ import {
   speakResponse, stripMarkdownForSpeech, flushSpeechQueue, stopSpeaking, stopSpeakingFor, type VoiceProfile,
 } from '../../audio/voice';
 import { denialNotice, policyDenialOf } from '../../chat/policyDenial';
-import { crewScopeRefusal, jsonPost } from '../../utils/crewScopeFetch';
+import { crewScopeFetch, crewScopeRefusal, jsonPost, readJson } from '../../utils/crewScopeFetch';
 import { useMeetingVoice } from '../../audio/useMeetingVoice';
 import type { PerAgentReply } from '../../audio/meetingVoice';
 import { callSpeaker, mayPlayCallAudio } from '../../audio/callSpeaker';
 import { useCallSpeaker } from '../../audio/useCallSpeaker';
 import { startListening, isSpeechRecognitionSupported, type ListeningHandle } from '../../audio/speechInput';
+import {
+  acquire as acquireMicLease,
+  release as releaseMicLease,
+  PRIORITY_LOCAL_PRESS_TO_TALK,
+  type Lease as MicLease,
+} from '../../audio/speechRecognitionArbiter'; // BF-1107 (#2034 F254)
 import { ArtifactCard, type ArtifactOpenCallback } from '../artifacts/ArtifactCard';
 import { parseArtifactStub } from '../artifacts/artifactApi';
 import { A2UIChoiceCard } from '../a2ui/A2UIChoiceCard';
@@ -1659,11 +1665,18 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   }, [currentTailId, agentId, activeThreadId]);
 
   // AD-430b: Fetch cross-session memories on mount
+  // BF-1108 (#2034 F264): the read carries the page's crew-scope token. A read belongs to one agent: when the agent
+  // changes or the view unmounts, the earlier agent's seeds are dropped and a later answer to its read is ignored.
   useEffect(() => {
-    fetch(`/api/agent/${agentId}/chat/history`)
+    let seedReadLive = true;
+    crewScopeFetch(`/api/agent/${agentId}/chat/history`)
         .then(r => r.json())
-        .then(data => setSeedMemories(data.memories || []))
+        .then(data => { if (seedReadLive) setSeedMemories(data.memories || []); })
         .catch(() => {});  // Non-critical
+    return () => {
+      seedReadLive = false;
+      setSeedMemories([]);
+    };
   }, [agentId]);
 
   // AD-938/AD-1133: load the real transcript on open and repair it only for
@@ -2102,19 +2115,18 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         try {
           // ``body`` has min_length=1 on AppendMessageRequest, so attach-only
           // sends MUST carry the '(attachment)' placeholder or the POST 422s.
-          const res = await fetch(`/api/threads/${groupThreadId}/messages`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              author_id: 'captain',
-              role: 'captain',
-              body: text || '(attachment)',
-              attachment_ids: attachmentIds,
-              ...(Object.keys(attachmentFilenames).length > 0 ? { attachment_filenames: attachmentFilenames } : {}),
-              metadata: { client_message_id: clientMessageId },
-            }),
+          // BF-1108 (#2034 F266): the page's crew-scope token.
+          const res = await jsonPost(`/api/threads/${groupThreadId}/messages`, {
+            author_id: 'captain',
+            role: 'captain',
+            body: text || '(attachment)',
+            attachment_ids: attachmentIds,
+            ...(Object.keys(attachmentFilenames).length > 0 ? { attachment_filenames: attachmentFilenames } : {}),
+            metadata: { client_message_id: clientMessageId },
           });
           if (!res.ok) {
+            // BF-1108: of the answers that are not OK, only a 401 or 403 is read; a crew-scope refusal is the error line below.
+            const groupRefusal = [401, 403].includes(res.status) ? crewScopeRefusal(res.status, await readJson(res)) : null;
             setGroupTyping(null);
             const state = useStore.getState();
             state.setThreadMessages(groupThreadId, (state.threadMessages.get(groupThreadId) ?? [])
@@ -2126,8 +2138,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                 ...draft.attachments,
                 ...pendingAttachments.filter(attachment => !draft.attachments.some(existing => existing.attachment_id === attachment.attachment_id)),
               ],
-              error: pendingAttachments.length > 0
-                ? 'Message not sent. Attachments retained for retry.' : 'Message not sent. Draft retained for retry.',
+              error: groupRefusal ?? (pendingAttachments.length > 0
+                ? 'Message not sent. Attachments retained for retry.' : 'Message not sent. Draft retained for retry.'),
             }));
             return;
           }
@@ -3454,6 +3466,27 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                         scheduleCapture(() => { void sendText(text); }, 100);
                       }
                     }, scope));
+                    if (!released && current()) { // BF-1107 (#2034 F254): the capture's lease, before it arms
+                      // The lease builds no recognizer. The main chat's hands-free capture and the wake-word loop yield to
+                      // it, its grant preempts a conversation's lease, and a browser press-to-talk preempts it.
+                      let lease: MicLease | null = null;
+                      acquireMicLease({
+                        holder: 'press_to_talk',
+                        priority: PRIORITY_LOCAL_PRESS_TO_TALK,
+                        onAcquired: (granted) => {
+                          if (released) releaseMicLease(granted); // BF-1107: a grant that comes after the capture ended
+                          else lease = granted;
+                        },
+                        onPreempted: (by) => {
+                          release(); // BF-1107: the capture ends; a browser press-to-talk has the microphone
+                          if (current()) { setListening(false); setProcessing(false); } // BF-1107: the mic button shows it ended
+                          try { // BF-1107: best effort; a throwing console must not stop the browser press-to-talk's grant
+                            console.info(`BF-1107: profile press-to-talk for agent ${agentId} ended: ${by} took the microphone`);
+                          } catch { /* BF-1107: the capture has ended and the button is reset; only the report is lost */ }
+                        },
+                      });
+                      retain(() => { if (lease !== null) releaseMicLease(lease); });
+                    }
                     if (!released && current()) retain(armWhisperStt(scope));
                   } catch {
                     release();
