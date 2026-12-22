@@ -737,17 +737,18 @@ describe('WorkspaceFilesRail (AD-929)', () => {
     expect(screen.getByTestId('workspace-start-work-confirm')).toBeDisabled();
     expect(fetch).toHaveBeenCalledWith(
       '/api/threads/room%2F1/start-work',
-      {
+      expect.objectContaining({
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           goal: 'Prepare the readiness report',
           success_criteria: ['Report is complete', 'Evidence is attached'],
           expected_deliverable: 'A verified readiness report',
           retry_blocked: true,
         }),
-      },
+      }),
     );
+    // BF-1109: read through `Headers`, so the assertion holds for a plain object and for a `Headers` instance.
+    expect(new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).get('Content-Type')).toBe('application/json');
 
     await act(async () => {
       resolveRequest?.({
@@ -1076,16 +1077,17 @@ describe('WorkspaceFilesRail (AD-929)', () => {
       });
       expect(fetch).toHaveBeenCalledTimes(1);
       expect(confirm).toBeDisabled();
-      expect(fetch).toHaveBeenCalledWith('/api/threads/t1/start-work', {
+      expect(fetch).toHaveBeenCalledWith('/api/threads/t1/start-work', expect.objectContaining({
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           goal: retryCommand.projection.goal,
           success_criteria: retryCommand.projection.success_criteria,
           expected_deliverable: retryCommand.projection.expected_deliverable,
           retry_blocked: true,
         }),
-      });
+      }));
+      // BF-1109: read through `Headers`, so the assertion holds for a plain object and for a `Headers` instance.
+      expect(new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).get('Content-Type')).toBe('application/json');
       const result = startWorkResult('blocked-parent', 't1', 'executing', 'resumed');
       await act(async () => resolveRequest({ ok: true, json: async () => result } as Response));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
