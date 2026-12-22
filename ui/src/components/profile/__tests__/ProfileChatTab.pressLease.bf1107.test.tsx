@@ -129,27 +129,8 @@ interface FakeRecognizer {
 
 const recognizers: FakeRecognizer[] = [];
 
-function fakeRecognizerClass() {
-  // A regular function, so `new` works (wakeWord.park.bf1099.test.ts:45-63).
-  return vi.fn(function () {
-    const recognizer: FakeRecognizer = {
-      continuous: false,
-      interimResults: false,
-      lang: '',
-      onresult: null,
-      onerror: null,
-      onend: null,
-      onspeechend: null,
-      start: vi.fn(),
-      abort: vi.fn(),
-      stop: vi.fn(),
-    };
-    recognizers.push(recognizer);
-    return recognizer;
-  });
-}
-
 let snapshotBefore: ConfigSnapshot | null;
+let scrollIntoViewBefore: PropertyDescriptor | undefined;
 
 function response(body: Record<string, unknown>): Response {
   return { ok: true, status: 200, json: () => Promise.resolve(body) } as Response;
@@ -170,38 +151,6 @@ function mkAgent(id: string, callsign: string): Agent {
     position: [0, 0, 0],
     department: 'science',
   } as Agent;
-}
-
-function mkThread(id: string, participants: string[]): AD791aChatThreadView {
-  return {
-    id,
-    title: id,
-    participants,
-    created_at: 1,
-    last_active_at: 1,
-    metadata: participants.length === 2 ? { is_default: true } : {},
-  };
-}
-
-/** Every POST is answered at once. The voice health answer makes the profile's press capture a local one. */
-function installNetwork(): void {
-  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const method = init?.method ?? 'GET';
-    if (url === '/api/voice/health') {
-      return Promise.resolve(response({
-        primary_stt: 'transformers', engine: 'transformers', backend_available: true, healthy: true,
-      }));
-    }
-    if (url.endsWith('/chat/history')) return Promise.resolve(response({ memories: [] }));
-    if (/\/api\/threads\/[^/?]+\/messages\?limit=200$/.test(url) && method === 'GET') {
-      const threadId = decodeURIComponent(url.match(/\/api\/threads\/([^/?]+)/)?.[1] ?? '');
-      return Promise.resolve(response({ thread_id: threadId, messages: [] }));
-    }
-    if (url === `/api/agent/${AGENT_ID}/chat` && method === 'POST') return Promise.resolve(response({ response: 'Answer.' }));
-    if (url === '/api/chat' && method === 'POST') return Promise.resolve(response({ response: 'Acknowledged.' }));
-    return Promise.resolve(response({}));
-  }));
 }
 
 function resetStore(): void {
@@ -237,7 +186,9 @@ function seed(opts: { wakeWord?: boolean } = {}): void {
     ]),
     agentConversations: new Map(),
     threadIdByAgent: new Map([[AGENT_ID, DM]]),
-    chatThreads: new Map([[DM, mkThread(DM, ['captain', AGENT_ID])]]),
+    chatThreads: new Map<string, AD791aChatThreadView>([[DM, {
+      id: DM, title: DM, participants: ['captain', AGENT_ID], created_at: 1, last_active_at: 1, metadata: { is_default: true },
+    }]]),
     threadMessages: new Map([[DM, []]]),
     callAudioEnabled: true,
     meetingChatVisible: true,
@@ -280,18 +231,12 @@ async function transcribe(): Promise<void> {
   await act(async () => { stt.transcribe(); await flush(); });
 }
 
-async function advance(ms: number): Promise<void> {
-  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-}
-
 function postsTo(url: string): Array<Record<string, unknown>> {
   return vi.mocked(global.fetch).mock.calls
     .filter(([input, init]) => String(input) === url && init?.method === 'POST')
     .map(([, init]) => JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
 }
 
-const chatPosts = (): Array<Record<string, unknown>> =>
-  postsTo(`/api/agent/${AGENT_ID}/chat`).filter((body) => body.system_trigger !== true);
 const profileArmed = (): boolean =>
   [...stt.captures.keys()].some((scope) => typeof scope === 'symbol' && scope.description === undefined);
 const mainArmed = (): boolean =>
@@ -310,17 +255,51 @@ beforeEach(() => {
   localStorage.clear();
   resetStore();
   snapshotBefore = useSettingsStore.getState().snapshot;
-  installNetwork();
-  vi.stubGlobal('SpeechRecognition', fakeRecognizerClass());
-  if (!(Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView) {
-    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
-  }
+  // Every POST is answered at once. The voice health answer makes the profile's press capture a local one.
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (url === '/api/voice/health') {
+      return Promise.resolve(response({
+        primary_stt: 'transformers', engine: 'transformers', backend_available: true, healthy: true,
+      }));
+    }
+    if (url.endsWith('/chat/history')) return Promise.resolve(response({ memories: [] }));
+    if (/\/api\/threads\/[^/?]+\/messages\?limit=200$/.test(url) && method === 'GET') {
+      const threadId = decodeURIComponent(url.match(/\/api\/threads\/([^/?]+)/)?.[1] ?? '');
+      return Promise.resolve(response({ thread_id: threadId, messages: [] }));
+    }
+    if (url === `/api/agent/${AGENT_ID}/chat` && method === 'POST') return Promise.resolve(response({ response: 'Answer.' }));
+    if (url === '/api/chat' && method === 'POST') return Promise.resolve(response({ response: 'Acknowledged.' }));
+    return Promise.resolve(response({}));
+  }));
+  // A regular function, so `new` works (wakeWord.park.bf1099.test.ts:45-63).
+  vi.stubGlobal('SpeechRecognition', vi.fn(function () {
+    const recognizer: FakeRecognizer = {
+      continuous: false,
+      interimResults: false,
+      lang: '',
+      onresult: null,
+      onerror: null,
+      onend: null,
+      onspeechend: null,
+      start: vi.fn(),
+      abort: vi.fn(),
+      stop: vi.fn(),
+    };
+    recognizers.push(recognizer);
+    return recognizer;
+  }));
+  scrollIntoViewBefore = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   vi.useFakeTimers();
 });
 
 afterEach(() => {
   // Runs after a failed assertion too: the views, the loop, the live recognition, the arm and every lease go here.
   cleanup();
+  if (scrollIntoViewBefore) Object.defineProperty(Element.prototype, 'scrollIntoView', scrollIntoViewBefore);
+  else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   wakeWord._resetForTests();
   stopListening();
   _resetConversationControllerForTests();
@@ -355,8 +334,10 @@ describe('BF-1107 a profile press-to-talk on the local engine holds a speech-arb
 
     stt.heard('Status report.');
     await transcribe();
-    await advance(1000);
-    expect(chatPosts().map((body) => body.message)).toEqual(['Status report.']);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(postsTo(`/api/agent/${AGENT_ID}/chat`)
+      .filter((body) => body.system_trigger !== true)
+      .map((body) => body.message)).toEqual(['Status report.']);
     expect(postsTo('/api/chat')).toEqual([]);
     // The capture ended: no holder, the main chat listens again, the line is gone.
     expect({ main: mainArmed(), holder: currentHolder(), paused: pausedLine() })
@@ -497,4 +478,33 @@ describe('BF-1107 a profile press-to-talk on the local engine holds a speech-arb
       }
     },
   );
+
+  it('L8 a console whose info throws during the preemption report does not stop the browser press-to-talk', async () => {
+    seed();
+    await renderView(false);
+    pressMic();
+    await settle();
+    // Premise: the local capture is armed and its button shows it.
+    expect({ profile: profileArmed(), label: micLabel() }).toEqual({ profile: true, label: 'Stop listening' });
+    // Only the preemption report throws, so no other line this case reaches can fail because of it.
+    const info = vi.spyOn(console, 'info').mockImplementation((...args: unknown[]) => {
+      if (String(args[0]).startsWith('BF-1107: ')) throw new Error('console refused');
+    });
+    let thrown: unknown = null;
+    try {
+      // The main chat's microphone button (IntentSurface.tsx) calls this with press-to-talk priority.
+      act(() => {
+        try { startListening(() => undefined); } catch (err) { thrown = err; }
+      });
+      // On the base: no lease, so nothing is preempted and no report runs (reported 0).
+      expect({
+        thrown,
+        holder: currentHolder(),
+        started: recognizers[0]?.start.mock.calls.length ?? 0,
+        reported: info.mock.calls.filter((args) => String(args[0]).startsWith('BF-1107: ')).length,
+      }).toEqual({ thrown: null, holder: BROWSER_PRESS, started: 1, reported: 1 });
+    } finally {
+      stopListening();
+    }
+  });
 });
