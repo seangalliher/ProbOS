@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "last_reviewed": "2026-12-21",
+  "last_reviewed": "2026-12-22",
   "schema_notes": [
     "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
     "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
@@ -439,6 +439,37 @@
       ]
     },
     {
+      "nodeid": "tests/test_ad1270f_impact_selector.py::test_capture_map_accepts_a_clean_tree_far_enough_to_run",
+      "status": "fixed",
+      "class": "C",
+      "marked": false,
+      "repaired_by": [
+        "4f0de94f"
+      ],
+      "issue": 2152,
+      "mechanism": "capture_map read the host's real commit charge, 99.2% on the night of 2026-12-14 (8 workers, tree d78935d2), and its own guard stopped pass 1 at 92.0%, a refusal the test does not accept; the node passed in run b18-a of the same tree. 4f0de94f (BF-1063, #2152) passes charge=lambda: 10.0, the steady value of tests/test_ad1391_map_capture.py; scripts/select_tests.py is unchanged.",
+      "evidence": [
+        {
+          "tree": "d78935d2e110f9db500a87cfff2c4dbab4ff6c68",
+          "failed": {
+            "manifest": "20261214T085714.337520Z-nightly-20261214-010011-aa64f7dfa4e6-p11596-80e7f0c5.json",
+            "label": "nightly-20261214-010011",
+            "started_at": "2026-12-14T08:57:15.128503+00:00",
+            "head": "aa64f7dfa4e6fdf2cbd8327df9e5c7fc40b16a80",
+            "workers": 8,
+            "message": "AssertionError: ['capture stopped: pass-1: the commit charge reached 99.2% of the limit, at or over 92.0%']\nassert False\n +  where False = any(<generator object test_capture_map_accepts_a_clean_tree_far_enough_to_run.<locals>.<genexpr> at 0x000001422A1AB1D0>)"
+          },
+          "passed": {
+            "manifest": "20261214T040507.385139Z-b18-a-af5fe39161bd-p68388-c725b8c8.json",
+            "label": "b18-a",
+            "started_at": "2026-12-14T04:05:07.417695+00:00",
+            "head": "af5fe39161bde8cc8a029c8a9dd2b60d5e673f29",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
       "nodeid": "tests/test_ad1324_provenance_concurrency.py::test_resolve_route_returns_a_request_local_route_result",
       "status": "fixed",
       "class": "C",
@@ -693,7 +724,7 @@
       "marked": false,
       "repaired_by": [],
       "issue": 1523,
-      "mechanism": "Lost worker at 8 workers on the loaded host of tree 4e0d6d2a (run 2 of #2211): the JUnit report holds the node twice, as the crash item (0.003 s) and as a passed test case (43.555 s), so the call phase passed and worker gw5 died after it. The gate log has no Fatal Python, Windows fatal exception, pytest-timeout banner or MemoryError, and the host's Application and System logs for 21:09 to 23:00Z hold no crash or resource-exhaustion record. It passed at 8 workers after the host's restart (13.3 s). Not repaired: record only; evidence on #1523.",
+      "mechanism": "Lost worker at 8 workers on the loaded host of tree 4e0d6d2a (run 2 of #2211): the JUnit report holds the node twice, as the crash item (0.003 s) and as a passed test case (43.555 s), so the call phase passed and worker gw5 died after it. The gate log has no Fatal Python, Windows fatal exception, pytest-timeout banner or MemoryError, and the host's Application and System logs for 21:09 to 23:00Z hold no crash or resource-exhaustion record. It passed at 8 workers after the host's restart (13.3 s). Not repaired: record only; evidence on #1523. A second pair, found by the check of 2026-12-22, is earlier: on the loaded host of 2026-12-16 (12 workers, tree bbf44fda, run k4-b) the worker log records gw1 down as Not properly terminated while it ran this node, 821 s after gw1 reported ready, in the same run as the start-up miss of test_streaming_supervisor_kills_resistant_orphan_after_leader_exits, and the node passed in run k4-c of that tree. Evidence for #1523 only; the #1967 window had completed on 2026-12-04.",
       "evidence": [
         {
           "tree": "4e0d6d2accd62d457cae8856dde2db97ed13ae8a",
@@ -710,6 +741,24 @@
             "label": "bf-1025-s2b4-bf-1091-g2",
             "started_at": "2026-12-21T03:39:08.421744+00:00",
             "head": "5b999c8061a3690168aa200bb33159307868251c",
+            "workers": 8
+          }
+        },
+        {
+          "tree": "bbf44fdaf62b46c1688ab0070b06cb38dcdb4e27",
+          "failed": {
+            "manifest": "20261216T085906.933614Z-k4-b-53ee42718ba4-p76712-74f0b2b5.json",
+            "label": "k4-b",
+            "started_at": "2026-12-16T08:59:06.973643+00:00",
+            "head": "53ee42718ba456d91239d9290a7c5860d1f39ad4",
+            "workers": 12,
+            "message": "worker 'gw1' crashed while running 'tests/test_ad1391_s6_bf_corpus.py::test_live_manifest_holds_at_its_declared_base'"
+          },
+          "passed": {
+            "manifest": "20261216T112727.806072Z-k4-c-53ee42718ba4-p84652-c443f298.json",
+            "label": "k4-c",
+            "started_at": "2026-12-16T11:27:27.848098+00:00",
+            "head": "53ee42718ba456d91239d9290a7c5860d1f39ad4",
             "workers": 8
           }
         }
@@ -1620,6 +1669,35 @@
             "label": "nightly-20261216-070017",
             "started_at": "2026-12-16T14:00:18.781923+00:00",
             "head": "6e55ff9fc2166ce22636b9b40603189726cec268",
+            "workers": 8
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_run_test_gate.py::test_streaming_supervisor_kills_resistant_orphan_after_leader_exits",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 2230,
+      "mechanism": "The test bounded the whole call, three interpreter starts and the orphan's readiness included, at 5 s: on the loaded host of 2026-12-16 (12 workers, tree bbf44fda, run k4-b) the start took 5.156 s and the cleanup the test is about took 0.078 s, and the node passed in run k4-c of the same tree. To be made deterministic by #2230.",
+      "evidence": [
+        {
+          "tree": "bbf44fdaf62b46c1688ab0070b06cb38dcdb4e27",
+          "failed": {
+            "manifest": "20261216T085906.933614Z-k4-b-53ee42718ba4-p76712-74f0b2b5.json",
+            "label": "k4-b",
+            "started_at": "2026-12-16T08:59:06.973643+00:00",
+            "head": "53ee42718ba456d91239d9290a7c5860d1f39ad4",
+            "workers": 12,
+            "message": "AssertionError: startup=5.156s, cleanup=0.078s\nassert 5.234000000054948 < 5"
+          },
+          "passed": {
+            "manifest": "20261216T112727.806072Z-k4-c-53ee42718ba4-p84652-c443f298.json",
+            "label": "k4-c",
+            "started_at": "2026-12-16T11:27:27.848098+00:00",
+            "head": "53ee42718ba456d91239d9290a7c5860d1f39ad4",
             "workers": 8
           }
         }
