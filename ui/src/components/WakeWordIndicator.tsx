@@ -6,11 +6,12 @@
  *   off              → dim dot, no glow, no animation        (mic cold)
  *   armed            → amber stroke, low glow, slow breathing (mic listening)
  *   capturing        → amber stroke, high glow, fast pulse    (mic capturing)
- *   fallback-armed, fallback-capturing → same visual as armed/capturing, plus a one-line label that the
+ *   fallback-armed, fallback-capturing → same visual as armed/capturing, plus a label that the
  *                      wake word runs on the browser's speech recognition (BF-1104; fallback-parked shows it too).
  *   off with a reason → dim dot and the label "Voice unavailable: <reason>".
  *   parked, fallback-parked → dim dot, no glow, no animation, and the label
  *                      "Wake word paused: <holder> has the microphone." (BF-1099)
+ *   The labels stack in one right-aligned column beside the dot, at most 360 px wide (BF-1104).
  *
  * Inline SVG only. No emoji. No Material icons. HXI Design Principle #3.
  */
@@ -135,6 +136,7 @@ export function WakeWordIndicator(): React.JSX.Element | null {
         style={{
           filter: glow,
           animation,
+          flexShrink: 0, // BF-1104 (#2034 F261): the dot keeps its size beside a wrapped label
         }}
         aria-hidden="true"
       >
@@ -143,31 +145,44 @@ export function WakeWordIndicator(): React.JSX.Element | null {
           <circle cx="8" cy="8" r="6" strokeOpacity={0.4} />
         )}
       </svg>
-      {triggerLabel && (
-        <span
-          data-testid="wake-word-trigger-label"
-          style={{ color: _AMBER, fontSize: 11 }}
-        >
-          {triggerLabel}
-        </span>
-      )}
-      {label && (
-        <span
-          data-testid="wake-word-fallback-label"
-          style={{ color: _LABEL, fontSize: 11 }}
-        >
-          {label}
-        </span>
-      )}
-      {parkedLabel && (
-        <span
-          data-testid="wake-word-parked-label"
-          role="status"
-          style={{ color: _LABEL, fontSize: 11 }}
-        >
-          {parkedLabel}
-        </span>
-      )}
+      {/* BF-1104 (#2034 F261): the labels stack in one right-aligned column beside the dot, at most 360 px wide, so a
+          long label wraps there instead of running across the middle of the screen. */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-end',
+          gap: 2,
+          maxWidth: 360,
+          textAlign: 'right',
+        }}
+      >
+        {triggerLabel && (
+          <span
+            data-testid="wake-word-trigger-label"
+            style={{ color: _AMBER, fontSize: 11 }}
+          >
+            {triggerLabel}
+          </span>
+        )}
+        {label && (
+          <span
+            data-testid="wake-word-fallback-label"
+            style={{ color: _LABEL, fontSize: 11 }}
+          >
+            {label}
+          </span>
+        )}
+        {parkedLabel && (
+          <span
+            data-testid="wake-word-parked-label"
+            role="status"
+            style={{ color: _LABEL, fontSize: 11 }}
+          >
+            {parkedLabel}
+          </span>
+        )}
+      </div>
       <style>{`
         @keyframes wake-pulse-fast {
           0%, 100% { opacity: 1; transform: scale(1); }

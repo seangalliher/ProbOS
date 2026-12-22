@@ -69,13 +69,6 @@ function fakeRecognizerClass() {
   });
 }
 
-/** A recognizer class whose constructor throws. */
-function throwingRecognizerClass() {
-  return vi.fn(function () {
-    throw new Error('SpeechRecognition could not be constructed');
-  });
-}
-
 /** A final result, as the browser's recognizer delivers it to `onresult`. */
 function hear(recognizer: FakeRecognizer, transcript: string): void {
   recognizer.onresult!({ results: { length: 1, 0: { 0: { transcript }, isFinal: true } } });
@@ -142,7 +135,9 @@ describe('BF-1104 the wake-word loop\'s fallback reason, and a recognition that 
   });
 
   it('F-S1: a recognizer whose constructor throws at the start leaves the loop off with the failed-start reason and its subscriptions released (#2034 F262)', async () => {
-    const ctor = throwingRecognizerClass();
+    const ctor = vi.fn(function () {
+      throw new Error('SpeechRecognition could not be constructed');
+    });
     vi.stubGlobal('SpeechRecognition', ctor);
     await startWakeWordLoop(() => undefined);
     // Premise: speechInput tried to build the loop's recognizer once, and it threw.
