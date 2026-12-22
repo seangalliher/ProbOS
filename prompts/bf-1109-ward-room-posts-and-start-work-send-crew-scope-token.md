@@ -3,7 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-22
 **Status:** ready to build on BF-1108's candidate (the two are gated and merged as one batch). Blocks are written against `origin/main` `52a97a8fcd17041576f0e67f6061c8cd8b1da46b`; neither BF-1107 nor BF-1108 changes any file here. If a blob differs at the build base, re-anchor mechanically; ask the Architect if a design point moves.
 **Dependencies:** none in code. The main lane's later `Depends(require_crew_scope)` on `POST /api/wardroom/threads/{thread_id}/posts` depends on this change, and on F9's chat route.
-**Estimated tests:** §4. 16 new cases: 13 in 1 new file, 3 appended to 1 existing file. Two existing assertions are rewritten.
+**Estimated tests:** §4. 17 new cases: 14 in 1 new file, 3 appended to 1 existing file. Two existing assertions are rewritten.
 **Save as:** `prompts/bf-1109-ward-room-posts-and-start-work-send-crew-scope-token.md`
 
 ## 0. Scope
@@ -44,7 +44,7 @@ Files:
    - A 4xx sets the thread's notice and returns without re-reading the thread.
    - The sent text (trimmed) goes back into the composer only if the store's open thread is still the one it was sent from and the composer is empty.
    - A 5xx and a network failure keep today's handling.
-   - The strip above the composer (`:339-382`) now also shows outside a DM when the open thread has a notice.
+   - The strip above the composer (`:339-382`) now also shows outside a DM when the open thread has a notice. Its attachment chips and its upload and share errors still show only in a DM with a resolvable target, as on the base.
 5. **The nested reply's refusal.** A 4xx keeps the input open with its text and shows the notice on a line under the input row. Any other resolved answer closes it, as today; a network failure is swallowed, as today.
 6. **Start Work.** A non-OK answer's body is read as today. `crewScopeRefusal`'s text, when it matches, becomes the error message; otherwise the string `detail` or the status fallback is used, as today. `WorkspaceFilesRail` passes the message through unchanged (`:87-88`).
 7. **Visible text.**
@@ -101,7 +101,7 @@ REPLACE:
   });
 ```
 
-**WD-E3** (the open thread's notice, `:88-90`)
+**WD-E3** (the open thread's notice and the strip's DM rule, `:88-90`)
 
 SEARCH:
 ```tsx
@@ -113,6 +113,8 @@ REPLACE:
 ```tsx
   const isThinking = dmPending?.threadId === activeThread;
   const shownDenial = denials[activeThread] ?? null;
+  // BF-1109: the strip's attachment chips and its upload and share errors show only in a DM with a resolvable target.
+  const resolvableDm = Boolean(isDm && targetAgentId);
 
   // AD-574b: Synchronous DM reply via /api/agent/{id}/chat with dual-write to
 ```
@@ -243,7 +245,7 @@ REPLACE:
       });
 ```
 
-**WD-E8** (the strip's condition, `:336-339`)
+**WD-E8** (the strip's condition and its chips, `:336-349`)
 
 SEARCH:
 ```tsx
@@ -251,26 +253,58 @@ SEARCH:
           textarea when the picker has staged at least one file or after a
           failed upload so the operator sees the error. */}
       {isDm && targetAgentId && (pendingAttachments.length > 0 || attachError || shareError || denial) && (
+        <div
+          data-testid="wardroom-dm-attachment-chips"
+          style={{
+            padding: '4px 12px',
+            borderTop: '1px solid rgba(255,255,255,0.04)',
+            display: 'flex', flexWrap: 'wrap', gap: 4,
+            fontSize: 11,
+          }}
+        >
+          {pendingAttachments.map(a => (
 ```
 REPLACE:
 ```tsx
       {/* AD-730-1: attachment chip strip (DM-only). Renders above the
           textarea when the picker has staged at least one file or after a
           failed upload so the operator sees the error.
-          BF-1109 (#2034 F266): it also holds the open thread's notice, outside a DM too. */}
-      {(shownDenial || (isDm && targetAgentId && (pendingAttachments.length > 0 || attachError || shareError))) && (
+          BF-1109 (#2034 F266): it also holds the open thread's notice, outside a DM too; its chips and errors stay DM-only. */}
+      {(shownDenial || (resolvableDm && (pendingAttachments.length > 0 || attachError || shareError))) && (
+        <div
+          data-testid="wardroom-dm-attachment-chips"
+          style={{
+            padding: '4px 12px',
+            borderTop: '1px solid rgba(255,255,255,0.04)',
+            display: 'flex', flexWrap: 'wrap', gap: 4,
+            fontSize: 11,
+          }}
+        >
+          {resolvableDm && pendingAttachments.map(a => (
 ```
 
-**WD-E9** (the notice span, `:378-380`)
+**WD-E9** (the strip's errors and notice, `:372-380`)
 
 SEARCH:
 ```tsx
+          {attachError && (
+            <span style={{ color: '#ff8080' }}>{attachError}</span>
+          )}
+          {shareError && (
+            <span data-testid="wardroom-dm-share-error" style={{ color: '#ff8080' }}>{shareError}</span>
+          )}
           {denial && (
             <span data-testid="wardroom-dm-policy-denial" style={{ color: '#f0b060' }}>{denial}</span>
           )}
 ```
 REPLACE:
 ```tsx
+          {resolvableDm && attachError && (
+            <span style={{ color: '#ff8080' }}>{attachError}</span>
+          )}
+          {resolvableDm && shareError && (
+            <span data-testid="wardroom-dm-share-error" style={{ color: '#ff8080' }}>{shareError}</span>
+          )}
           {shownDenial && (
             <span data-testid="wardroom-dm-policy-denial" style={{ color: '#f0b060' }}>{shownDenial}</span>
           )}
@@ -493,6 +527,7 @@ REPLACE:
 | C5 | TW | red | the notice's text is `undefined`, expected "The server refused this request (400). Nothing was sent." (premise: one answer given) |
 | C6 | TW | green | (guard: a 500 shows no notice, clears the text and re-reads the thread once) |
 | K1 | TW | red | thread B's notice is `undefined` after B's 401 (premise: A's post is held; B's composer was empty after the switch; one post to B) |
+| C7 | TW | red | the notice's text is `undefined`, expected "The server refused this request (400). Nothing was sent." (premise: in the DM the strip shows the staged `drill.png` chip and the "Too large" error; after the switch to the channel view the attach button is gone; one post, with today's body). On c2, before round 1's repair, it fails later: `drill.png` still shows beside the notice |
 | D1 | TW | red | the two DM copies' `Authorization` headers are `[null, null]` (premise: two posts, `captain` then the agent) |
 | D2 | TW | green | (guard: no token: both copies carry only `content-type`, with today's bodies) |
 | N1 | TW | red | the nested post's `Authorization` is `null` (premise: one post with `parent_id`) |
@@ -503,7 +538,7 @@ REPLACE:
 | S2 | T1 | green | (guard: no token: only `content-type`, the same body, and the 409's detail kept) |
 | S3 | T1 | red | the message is `missing_or_malformed_authorization`, expected the crew-scope text (premise: one call) |
 
-Totals: 16 new cases (10 red, 6 green), plus T2-E1 and T2-E2 (green on the base and after).
+Totals: 17 new cases (11 red, 6 green), plus T2-E1 and T2-E2 (green on the base and after). C7 guards round 1's repair (R1): it is red on the base, where no notice shows outside a DM, and red on c2 at its chip assertion.
 
 **TW (new file `ui/src/components/wardroom/__tests__/WardRoomPosts.crewScope.f266.test.tsx`):**
 ```tsx
@@ -561,28 +596,6 @@ function threadOf(id: string): WardRoomThread {
     pinned: false, locked: false, thread_mode: 'discuss', max_responders: 0, reply_count: 0, net_score: 0,
     author_callsign: 'Captain', channel_name: 'general', target_agent_id: AGENT,
   };
-}
-
-function installNetwork(): void {
-  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const method = init?.method ?? 'GET';
-    const post = /^\/api\/wardroom\/threads\/([^/]+)\/posts$/.exec(url);
-    if (post !== null && method === 'POST') {
-      if (post[1] === heldThread) return new Promise<Response>((resolve) => { pendingPost = resolve; });
-      const response = answer(postAnswer.status, postAnswer.body);
-      postResponses.push(response);
-      return Promise.resolve(response);
-    }
-    const detail = /^\/api\/wardroom\/threads\/([^/]+)$/.exec(url);
-    if (detail !== null && method === 'GET') {
-      return Promise.resolve(answer(200, { thread: threadOf(detail[1]), posts: [] }));
-    }
-    if (url === `/api/agent/${AGENT}/chat` && method === 'POST') {
-      return Promise.resolve(answer(200, { response: 'Acknowledged.' }));
-    }
-    return Promise.resolve(answer(200, {}));
-  }));
 }
 
 /** The posts made to `threadId`, in order, with their headers read through `Headers`. */
@@ -653,7 +666,28 @@ beforeEach(() => {
   heldThread = null;
   pendingPost = null;
   postResponses.length = 0;
-  installNetwork();
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const post = /^\/api\/wardroom\/threads\/([^/]+)\/posts$/.exec(url);
+    if (post !== null && method === 'POST') {
+      if (post[1] === heldThread) return new Promise<Response>((resolve) => { pendingPost = resolve; });
+      const response = answer(postAnswer.status, postAnswer.body);
+      postResponses.push(response);
+      return Promise.resolve(response);
+    }
+    const detail = /^\/api\/wardroom\/threads\/([^/]+)$/.exec(url);
+    if (detail !== null && method === 'GET') {
+      return Promise.resolve(answer(200, { thread: threadOf(detail[1]), posts: [] }));
+    }
+    if (url === `/api/agent/${AGENT}/chat` && method === 'POST') {
+      return Promise.resolve(answer(200, { response: 'Acknowledged.' }));
+    }
+    if (url === '/api/chat/attachments/multipart' && method === 'POST') {
+      return Promise.resolve(answer(200, { attachment_id: 'f266-att', mime: 'image/png' }));
+    }
+    return Promise.resolve(answer(200, {}));
+  }));
 });
 
 afterEach(() => {
@@ -787,6 +821,34 @@ describe('BF-1109 the channel reply carries the page\'s crew-scope token; a refu
     } finally {
       releasePost(answer(200, {}));
     }
+  });
+
+  it('C7 a notice outside a DM shows none of the DM\'s staged attachments or its upload error', async () => {
+    postAnswer = { status: 400, body: { detail: 'Thread is locked' } };
+    seedDm();
+    render(<WardRoomThreadDetail />);
+    const picker = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(picker).not.toBeNull();
+    const oversized = new File(['x'], 'big.png', { type: 'image/png' });
+    Object.defineProperty(oversized, 'size', { value: 10 * 1024 * 1024 + 1 });
+    Object.defineProperty(picker, 'files', {
+      value: [new File(['x'], 'drill.png', { type: 'image/png' }), oversized], configurable: true,
+    });
+    fireEvent.change(picker);
+    await waitFor(() => expect(screen.queryByText(/^Too large: big\.png/)).not.toBeNull());
+    expect(screen.queryByText('drill.png')).not.toBeNull();
+
+    await act(async () => { useStore.getState().setWardRoomView('channels'); });
+    expect(screen.queryByTestId('wardroom-dm-attach-button')).toBeNull();
+
+    typeAndEnter(TEXT);
+    await waitFor(() => expect(posts(THREAD_A)).toHaveLength(1));
+    await flush();
+
+    expect(posts(THREAD_A)[0].body).toEqual({ author_id: 'captain', body: TEXT, author_callsign: 'Captain' });
+    expect(screen.queryByTestId(NOTICE)?.textContent).toBe(REFUSED_400);
+    expect(screen.queryByText('drill.png')).toBeNull();
+    expect(screen.queryByText(/^Too large: big\.png/)).toBeNull();
   });
 });
 
@@ -1015,7 +1077,7 @@ REPLACE:
 
 - **UI callers of the posts route** (Absence 1): `WardRoomThreadDetail.tsx:98` (`postCaptain`, called at `:110`, `:161`, `:173`), `:162`, and `WardRoomPostItem.tsx:19`.
 - **Start Work's one production caller** (Absence 2): `todosApi.ts:105`, reached through `startRoomWork` from `WorkspaceFilesRail.tsx:697`.
-- **Writers of the strip's notice before §3** (Absence 8): `WardRoomThreadDetail.tsx:116`, `:143`, `:153`; read at `:339` and `:378-379`. After §3: `setDenial` in WD-E4 (twice), WD-E5 and WD-E6; read through `shownDenial` in WD-E8 and WD-E9.
+- **Writers of the strip's notice before §3** (Absence 8): `WardRoomThreadDetail.tsx:116`, `:143`, `:153`; read at `:339` and `:378-379`. After §3: `setDenial` in WD-E4 (twice), WD-E5 and WD-E6; read through `shownDenial` in WD-E8 and WD-E9. The strip's chips and its upload and share errors read `resolvableDm` (WD-E3), in WD-E8 and WD-E9.
 - **Tests that check these requests' init** (Absence 3): `WorkspaceFilesRail.test.tsx:738-750` and `:1079-1088` (rewritten by T2-E1 and T2-E2). `:859` uses `objectContaining({ method })`. The Ward Room tests read only URLs, bodies (`WardRoomDmSync.test.tsx:199-200`) or the chat request's headers (`WardRoomThreadDetail.bf812.test.tsx:207`, `:218-220`).
 - **Readers as text** (Absence 4): no `?raw` import of the four production files. `singleEntry.guard.ad1308.test.ts:9-11` globs production files for `openAgentProfile`, `openGroupChatThread` and `openWardRoom` (`:17-18`), which §3 does not write.
 - **Rendered by** (Absence 9): `WardRoomPanel.lifecycle.ad1308s3a`, `WardRoomPanel.windowmode`, `closedSurfaces.ad1202` and `dockedPanels.ad1308s2b` render the panel; they are in Run A.
@@ -1040,7 +1102,7 @@ REPLACE:
 | R6 | wtd | `          if (useStore.getState().wardRoomActiveThread === activeThread) setReplyText((current) => current \|\| text);` | `          setReplyText((current) => current \|\| text);` | K1 |
 | R7 | wtd | `          if (useStore.getState().wardRoomActiveThread === activeThread) setReplyText((current) => current \|\| text);` | `          if (useStore.getState().wardRoomActiveThread === activeThread) setReplyText((current) => current);` | C3 |
 | R8 | wtd | ``      await jsonPost(`/api/wardroom/threads/${activeThread}/posts`, {`` | ``      await ((url: string, payload: unknown) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }))(`/api/wardroom/threads/${activeThread}/posts`, {`` | D1 |
-| R9 | wtd | `      {(shownDenial \|\| (isDm && targetAgentId && (pendingAttachments.length > 0 \|\| attachError \|\| shareError))) && (` | `      {isDm && targetAgentId && (pendingAttachments.length > 0 \|\| attachError \|\| shareError \|\| shownDenial) && (` | C3 |
+| R9 | wtd | `      {(shownDenial \|\| (resolvableDm && (pendingAttachments.length > 0 \|\| attachError \|\| shareError))) && (` | `      {resolvableDm && (pendingAttachments.length > 0 \|\| attachError \|\| shareError \|\| shownDenial) && (` | C3 |
 | R10 | wtd | `          setDenial(activeThread, refusalNotice(res.status, data));` | ``          setDenial(activeThread, `The server refused this request (${res.status}). Nothing was sent.`);`` | W-R1 (`WardRoomThreadDetail.bf812.test.tsx`) |
 | R11 | wrr | `  if (!(response.status >= 400 && response.status < 500)) return null;` | `  if (!(response.status >= 400)) return null;` | C6 |
 | R12 | wrr | `  return refusalNotice(response.status, [401, 403].includes(response.status) ? await readJson(response) : null);` | `  return refusalNotice(response.status, [401].includes(response.status) ? await readJson(response) : null);` | C4 |
@@ -1051,15 +1113,18 @@ REPLACE:
 | R17 | wpi | `      {refusal && (` | `      {false && (` | N3 |
 | R18 | tda | ``  const response = await jsonPost(`/api/threads/${encodeURIComponent(threadId)}/start-work`, body);`` | ``  const response = await ((url: string, payload: unknown) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }))(`/api/threads/${encodeURIComponent(threadId)}/start-work`, body);`` | S1 |
 | R19 | tda | `      const refusal = crewScopeRefusal(response.status, payload);` | `      const refusal = null;` | S3 |
+| R20 | wtd | `          {resolvableDm && pendingAttachments.map(a => (` | `          {pendingAttachments.map(a => (` | C7 |
+| R21 | wtd | `          {resolvableDm && attachError && (` | `          {attachError && (` | C7 |
 
 The `\|` in table cells stands for one `|` in the file.
 
-- Totals: 19 rows (10 `wtd`, 4 `wrr`, 3 `wpi`, 2 `tda`).
+- Totals: 21 rows (12 `wtd`, 4 `wrr`, 3 `wpi`, 2 `tda`).
 - R6 and R7, and R12 and R13, each mutate the same line from stage `final`, so they do not interact.
 - **No row for these lines:**
   - The imports: a missing import fails every case of the file at load.
   - The `return;` that skips the reselect on a refusal: it is not unique in its file. K1's `wardRoomActiveThread` and `detailReads(THREAD_A)` assertions guard it.
   - `setRefusal(null)` in the nested reply: its effect shows only while a retry is in flight.
+  - The `shareError` guard (`{resolvableDm && shareError && (`): no case stages a share, which needs the screen-capture hook mocked (`WardRoomThreadDetail.shareScreen.test.tsx`). It reads the same `resolvableDm` as R20 and R21.
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB; never `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.tsx`)
 
@@ -1092,7 +1157,7 @@ No `tsc` while a gate runs.
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
 | Oracle | orchestrator, before M1 | §4's, then §3's | From the saved prompt, on the base: write TW and apply T1-E1, T1-E2, T2-E1 and T2-E2 (stage `tests`). Then apply WD-E1 to WD-E9, write WR, apply WP-E1, WP-E2, SW-E1 and SW-E2 (stage `final`). Each SEARCH must match exactly once on the working-tree (CRLF) form, and each §6 `old` once in stage `final`. Type-check the emitted files in a scratch tree (`tsc_oracle.ps1`) before M1. | the base tree; the sha256 of the seven edited or new files per stage |
-| M1 | Builder | TW, T1-E1, T1-E2, T2-E1, T2-E2 | Write and apply them on the base; run Run M1. §4's table must hold: 10 red at the named assertions, 6 green, and every existing case of T1 and T2 green. Any departure is a hard stop. | each case's result and first failing assertion; the three test files' sha256 against stage `tests` |
+| M1 | Builder | TW, T1-E1, T1-E2, T2-E1, T2-E2 | Write and apply them on the base; run Run M1. §4's table must hold: 11 red at the named assertions, 6 green, and every existing case of T1 and T2 green. Any departure is a hard stop. | each case's result and first failing assertion; the three test files' sha256 against stage `tests` |
 | M2 | Builder | WD-E1 to WD-E9, WR, WP-E1, WP-E2, SW-E1, SW-E2 | Runs A and B: all green | each run's counts and warning lines; the four production files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
@@ -1105,6 +1170,7 @@ No `tsc` while a gate runs.
     - C5: one answer given.
     - K1: A's post held, B's composer empty after the switch, one post to B.
     - D1: two posts, `captain` then the agent.
+    - C7: the DM strip shows the staged chip and the upload error; the attach button is gone after the switch; one post with today's body.
     - S1, S3: one call.
 - **Reruns:** if a mutated file's sha256 changes after the campaign, rerun that file's rows. If a named killer changes, rerun the rows it kills. If a review round changes a block, emit the oracle again before the Builder applies it.
 
@@ -1116,7 +1182,7 @@ No `tsc` while a gate runs.
 - **A nested reply's non-4xx answers:** text cleared and the input closed. Its network failure: swallowed, text kept.
 - **Start Work's other answers:** the string `detail`, the status fallback, and `WorkspaceFilesRail`'s guidance map (`:56-90`).
 - **Thread creation, votes, the lock toggle, every Ward Room read, `crewScopeFetch.ts`.**
-- **Visible text:** the strip now also shows outside a DM when the open thread has a notice; one line is added under the nested-reply input (§2 item 7).
+- **Visible text:** the strip now also shows outside a DM when the open thread has a notice, with the notice alone; one line is added under the nested-reply input (§2 item 7).
 
 ## 9. Follow-ups
 
@@ -1134,9 +1200,9 @@ No `tsc` while a gate runs.
 - **The Ward Room composer's draft is one per component, not per thread:** in the three-pane layout, typed text follows a thread switch.
 
 **Stated limits (not deferred):**
-- A refused DM copy shows nothing. The copies follow an accepted chat answer, and the gating order (§11) puts both routes behind one check, so only a token change between the two requests reaches this case.
+- A refused DM copy shows nothing: neither copy's answer is checked. The copies follow an accepted chat answer, and the posts route can still refuse them: its handler's own 400 (a locked thread or a restricted author, `messages.py:183-196`), or a crew-scope answer that differs from the chat's (another token, or BF-908's lock when the keyring becomes unreadable between the two requests). The gating order (§11) removes only one case: the posts route gated while the chat route is not.
 - A channel reply refused after the Captain left its thread: the notice shows when he returns, but the text is not restored.
-- Two channel replies in flight on one thread: a late refusal of the first sets that thread's notice after the second's answer. The notice says which answer it was by its text, not by its post.
+- Two channel replies in flight on one thread: each refusal sets that thread's notice when it arrives, so the notice shows the last refusal to arrive. Nothing ties it to a submission, and two refusals with one status read the same.
 - A 5xx or network failure of a channel reply clears the text with nothing shown, as today.
 
 ## 10. Review brief (paste to the Diff Reviewer)
@@ -1146,7 +1212,7 @@ No `tsc` while a gate runs.
 > **Verify these properties:**
 > 1. Each request carries `Authorization: Bearer <t>` exactly when the page address has `?token=<t>`. Otherwise it carries `content-type` only. Method, URL and body are as today (C1, C2, D1, D2, N1, N2, S1, S2).
 > 2. `postRefusal` returns `null` for any status outside 400 to 499 and reads the body only for a 401 or 403 (C5, C6). `refusalNotice` gives `crewScopeRefusal`'s text when it matches, otherwise BF-812's text (C3, C4, C5, W-R1).
-> 3. The strip shows only the open thread's notice. A notice is set and cleared only for the thread it was sent from, and a notice for one thread never replaces another's (K1). The DM's existing notices keep their texts (`WardRoomThreadDetail.bf812.test.tsx`).
+> 3. The strip shows only the open thread's notice. A notice is set and cleared only for the thread it was sent from, and a notice for one thread never replaces another's (K1). The DM's existing notices keep their texts (`WardRoomThreadDetail.bf812.test.tsx`). Outside a resolvable DM the strip shows the notice alone: no attachment chip, upload error or share error (C7).
 > 4. After a channel reply's 4xx, the thread is not re-read, and the text returns only when its thread is still open and the composer is empty (C3, K1). A 5xx keeps today's handling (C6).
 > 5. A nested reply's 4xx keeps the input open with its text and shows the line (N3); an accepted reply closes it as today (N4).
 > 6. Start Work's crew-scope refusal becomes the error message; any other detail is kept (S2, S3, `WorkspaceFilesRail.test.tsx:796-897`).
@@ -1170,7 +1236,7 @@ No `tsc` while a gate runs.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1109 -- the Ward Room's thread posts and Start Work send the page's crew-scope token (`<date>`, #2034 F266)
-   - **The rule.** Every post to POST /api/wardroom/threads/{id}/posts (the channel reply, the DM's two copies and fallback, the nested reply) and Start Work's POST /api/threads/{id}/start-work go through jsonPost. Each carries Authorization: Bearer <t> when the page address has ?token=<t>, and content-type only otherwise. wardRoomRefusal.ts names a 4xx: crewScopeRefusal's text when it matches, otherwise BF-812's. Only a 401 or 403 body is read. The thread view keeps one notice per thread and shows the open thread's. A refused channel reply does not reselect its thread, and its text returns only while that thread is open and the composer is empty. A refused nested reply stays open with its text.
+   - **The rule.** Every post to POST /api/wardroom/threads/{id}/posts (the channel reply, the DM's two copies and fallback, the nested reply) and Start Work's POST /api/threads/{id}/start-work go through jsonPost. Each carries Authorization: Bearer <t> when the page address has ?token=<t>, and content-type only otherwise. wardRoomRefusal.ts names a 4xx: crewScopeRefusal's text when it matches, otherwise BF-812's. Only a 401 or 403 body is read. The thread view keeps one notice per thread and shows the open thread's. Outside a resolvable DM the strip shows that notice alone; its attachment chips and upload and share errors stay DM-only. A refused channel reply does not reselect its thread, and its text returns only while that thread is open and the composer is empty. A refused nested reply stays open with its text.
    - **Why.** #2034 F266: the posts route takes a client-supplied Captain author and no crew scope; the UI must send the token before the main lane gates it. Start Work's route is already gated, and the UI sent no token.
    - **Not covered.** The route (main lane; with or after F9's chat route); thread creation, votes and the lock toggle (ungated, no token sent); a refused DM copy (shown nowhere; stated limit); a 5xx or network failure of a channel reply (as before).
    - **Rejected.** Clearing one notice slot when the thread changes; a single notice slot keyed by thread id; a notice for a refused DM copy; sending the token from the ungated sites before their refusals are shown.
@@ -1203,11 +1269,11 @@ No `tsc` while a gate runs.
 **Pre-push scan:** `git log origin/main..HEAD --format=%B | grep -n -i -E "(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]:]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+"` prints nothing. Run the same pattern over the title and the body.
 
 **What a person can observe:**
-- Until the main lane's route change, the Ward Room shows only the request headers, because the posts route does not check the token yet.
-- Start Work's route is already gated. On a vessel with a crew-scope token configured, opened without the token, the dialog's error now reads "The vessel requires its crew-scope token: open the HXI with it. Nothing was sent." instead of `missing_or_malformed_authorization`. With the token, Start Work is no longer refused.
-- The Ward Room notices show only on a token install opened without the token or with a wrong one, after the main lane gates the posts route.
+- Today, before the main lane gates the posts route: the Ward Room's posts carry the header when the page has `?token=`. A refusal the route already makes, such as a locked thread (`messages.py:183-184`, a 400 at `wardroom.py:362-363`), now shows "The server refused this request (400). Nothing was sent." and keeps the Captain's text. Before this change it was dropped silently.
+- Start Work's route is already gated. On a vessel with a crew-scope token configured, opened without the token, the dialog's error now reads "The vessel requires its crew-scope token: open the HXI with it. Nothing was sent." instead of `missing_or_malformed_authorization`. With the token, its crew-scope check no longer refuses it. The route's other answers are unchanged, for example its 503 "CrewSession ingress is not available" when the orchestrator or its services are off (`threads.py:279-290`).
+- The Ward Room's crew-scope notices show only after the main lane gates the posts route, on a vessel with a crew-scope token configured, opened without the token or with a wrong one.
 
-**The live check (the Captain's actions, after the merge; optional).**
+**The live check (the Captain's actions, after the merge; optional).** Steps 1 to 3, 5 and 6 expect the same before and after the main lane gates the posts route; step 4 gives each window's expectation.
 
 Prerequisites, all of them:
 1. In `D:\ProbOS`, pull `main`, run `cd ui; npm run build`, then hard-refresh the HXI (Ctrl+Shift+R). No vessel restart.
@@ -1218,19 +1284,22 @@ Steps:
 1. Open the HXI with `?token=<the vessel's crew-scope token>` added to its address (if the vessel has none, use `tok-f266`). In the Ward Room, open a channel thread and send a reply. Expected: the request named `posts` (method POST) shows the request header `Authorization: Bearer <what you typed>`, and the reply appears.
 2. Click Reply under a post and send a nested reply. Expected: the same header on its `posts` request.
 3. In a DM thread, send a message. Expected: the `chat` request and both `posts` requests carry the header.
-4. Open the HXI without `?token=` and repeat steps 1 to 3. Expected: no request has an `Authorization` header, and the posts appear as usual.
-5. Only on a vessel with a crew-scope token configured, and only if you mean to start that work: in a room, submit Start Work with the page opened with `?token=`. Expected: the `start-work` request carries the header and the work starts. Opened without the token: the dialog shows the crew-scope text above.
-6. Paste what each step showed on #2034, labelled by step.
+4. Open the HXI without `?token=` and repeat steps 1 to 3. Expected: no request has an `Authorization` header. Before the main lane gates the posts route, or on a vessel with no crew-scope token configured, the posts appear as usual. After it gates the route, on a vessel with a token configured: the channel reply shows "The vessel requires its crew-scope token: open the HXI with it. Nothing was sent." above the composer and keeps its text; the nested reply shows the same text under its input and keeps its text; the DM message shows it above the composer once the chat route is gated too (BF-1102).
+5. A refusal the route makes today. On the Bridge, open the Communications station. Its THREADS list has a lock button beside each recently active thread (its label reads `Lock thread <title>`). Lock the channel thread from step 1. Then, with the page opened as in step 1, send a channel reply and a nested reply in it. Expected: each `posts` request answers 400; "The server refused this request (400). Nothing was sent." shows above the composer and under the nested input; each keeps its text; no post appears. Unlock the thread with the same button.
+6. Only on a vessel with a crew-scope token configured, and only if you mean to start that work: in a room, submit Start Work with the page opened with `?token=`. Expected: the `start-work` request carries the header and is not refused for its token. The work starts when the route's services are on; otherwise the route answers 503 "CrewSession ingress is not available" (`threads.py:279-290`), shown in the dialog as before. Opened without the token: the dialog shows the crew-scope text above.
+7. Paste what each step showed on #2034, labelled by step.
 
 | Result | Decision |
 |---|---|
-| Steps 1 to 4 as expected | the requests carry the header as section 2 says; acceptance is section 13 |
-| Step 1, 2, 3 or 5: no `Authorization` header with `?token=` | defect |
+| Steps 1 to 6 as expected | the requests carry the header and the refusals show as section 2 says; acceptance is section 13 |
+| Step 1, 2, 3 or 6: no `Authorization` header with `?token=` | defect |
 | Step 4: an `Authorization` header | defect |
-| Step 5 without the token: the raw code shows | defect |
+| Step 4 after the gating, or step 5: the text cleared, or no notice | defect |
+| Step 6 without the token: the raw code shows | defect |
+| Any step: "The crew-scope token cannot be read on the vessel. Nothing was sent." | the vessel's keyring (BF-908's lock, `auth.py:52-53`), not this change |
 | Any step: no answer | check the vessel first |
 
-**What the Captain cannot see:** the Ward Room notices (they need the main lane's change and a token install), the per-thread rule (K1), and a refused DM copy (a stated limit).
+**What the Captain cannot see:** before the main lane gates the posts route, the Ward Room's crew-scope notices (step 4 shows them after it); at any time, the per-thread rule (K1) and a refused DM copy (shown nowhere: a stated limit).
 
 **Without the Captain:** the orchestrator can run Playwright against the worktree on the vite dev server (`npx vite --host 127.0.0.1 --port <a free port>`, where `window.__store` exists). Use the stubs and socket routes of BF-1102's section 12 recipe (`prompts/bf-1102-dm-posts-send-crew-scope-token.md`), plus:
 - `POST **/api/wardroom/threads/*/posts`: 200 `{id: 'srv-post'}` when `authorization` is `Bearer tok-f266`, otherwise 401 `{detail: 'missing_or_malformed_authorization'}`;
@@ -1249,7 +1318,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 ## 13. Acceptance criteria
 
 1. Each §6 `old` prints 1 with `grep -c -F` in its file.
-2. `git diff --name-only origin/main...HEAD` lists the four production files, TW, T1, T2, this prompt, `PROGRESS.md`, `DECISIONS.md` and the ledger pair.
+2. `git diff --name-only origin/main...HEAD` lists only the files of the batch's contracts: this contract's (the four production files, TW, T1, T2 and this prompt); BF-1108's (the files its contract names, and its prompt); BF-1107's while BF-1107 is on this branch and not yet on `origin/main`; and the tracking files the batch's M3 writes (`PROGRESS.md`, `DECISIONS.md` and the ledger pair). No other file is listed.
 3. M1 and M2 match §4 and §7. `npx tsc -b` and the whole UI suite pass after the merge; report the whole-suite count.
 4. The campaign of record shows every §6 row killed by its named case.
 5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1109 -- " DECISIONS.md` prints 1.
@@ -1268,6 +1337,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
   - the nested reply, which F266 does not name (N1 to N4);
   - the DM's agent copy (D1);
   - the strip stays mounted across threads, and a late answer arrives (K1);
+  - the DM's staged attachments and upload errors survive a switch to the channel view, because the panel stays mounted (C7; round 1 R1);
   - the reselect that pulls the view back (K1; §9);
   - another 4xx such as "Thread is locked" (C5);
   - a 5xx keeps today's handling (C6).
@@ -1291,7 +1361,7 @@ git diff --stat HEAD <bf-1104 branch> -- ui/src   (wakeWord.ts, WakeWordIndicato
 crewScopeFetch.ts (Read, whole): 5-7 pageToken; 11-16 crewScopeFetch; 18-24 jsonPost; 27-33 readJson; 47-50 errorCode; 64-70 crewScopeRefusal
 WardRoomThreadDetail.tsx (Read, whole): 9-10 imports; 64 replyText; 74-76 denial; 78 early return; 88 isThinking; 93-117 submitReply to the DM pending;
   98-106 postCaptain; 108-113 channel path; 116 setDenial(null); 140-145 policy notice; 146-157 4xx (153); 161-169 dual-write; 170-174 fallback;
-  175-180 finally (179 reselect); 336-339 strip comment and condition; 341 chips testid; 378-380 notice span; 487-499 textarea "Reply..."
+  175-180 finally (179 reselect); 336-339 strip comment and condition; 341 chips testid; 349 chips map; 372-377 upload and share errors; 378-380 notice span; 487-499 textarea "Reply..."
 WardRoomPostItem.tsx (Read, whole): 1-5 imports; 9-55 ReplyInput (14 text; 16-33 submit; 35-54 return); 101 "Reply"; 104 ReplyInput
 WardRoomPanel.tsx 370-407: the three-pane detail at 386-388 and 406-407 is not keyed
 useStore.ts 2644-2653 selectWardRoomThread sets wardRoomActiveThread then reads the detail; 740 wardRoomThreadDetail; 742 wardRoomView; 749 wardRoomDmChannels
@@ -1305,6 +1375,13 @@ WardRoomDmSync.test.tsx (Read, whole): Response doubles with status; 84-102 and 
 routers: wardroom.py 255, 277, 317, 331-363, 366, 380, 394, 459 (no require_crew_scope); threads.py 30, 266-270;
   agents.py 2966-2967 (agent_chat, no crew scope); auth.py 31, 52-53, 55-56, 68, 72
 ward_room/messages.py 163-198: create_post's ValueErrors at 174, 182, 184, 196, before the INSERT (comment 198)
+round 1 repair (2026-12-22, read at c2 dee571bec; none of these files is in the batch):
+  stations.tsx 101-104 Communications' Expand calls setWardRoomView('channels'); 105-108 its THREADS list renders BridgeThreads
+  useStore.ts 2680 setWardRoomView sets wardRoomView only; App.tsx 137 and WardRoomPanel.tsx 406-407 keep the detail mounted
+  BridgeSystem.tsx 166 ThreadManagement (245-246 BridgeThreads); 172 activity limit=10; 188-196 toggleLock; 217-219 "Lock thread <title>"
+  wardroom.py 362-363 ValueError -> HTTPException(400); threads.py 279-290 503 "CrewSession ingress is not available"
+  auth.py 52-53 BF-908 lock (403), 54-56 pass-through without a configured token
+  WardRoomThreadDetail.tsx (c2) 195-216 uploadAttachment: 196-197 "Too large", 211 the chip; no `locked` read in ui/src/components/wardroom (Grep: 0)
 d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py   CEILING AD-1433, NEXT AD-1434 (unused: this is a BF)
 git log --all --format=%s | grep -o -E "BF-11[0-9][0-9]"   BF-1102, BF-1103, BF-1104, BF-1107, BF-1108
 git log --all --format= --name-only -- "prompts/bf-11*"   bf-1100 to bf-1105, bf-1107, bf-1108
@@ -1319,11 +1396,11 @@ Grep "BF-11(0[89]|1[0-9])\b" PROGRESS.md, DECISIONS.md, docs/development/roadmap
 |---|---|---|---|---|
 | 1 | The UI posts to the posts route only from the sites §5 names | Grep `api/wardroom\|wardroom/` in `ui/src`, glob `!**/__tests__/**`; Grep ``['"`]/api/['"`]\s*\+\|`/api/\$\{\|/api/\$\{\|apiBase\|API_BASE`` in `ui/src` (same glob); Grep -i ``['"`]wardroom\|/wardroom['"`$]\|WARDROOM_\|wardroomUrl\|wardroomBase`` in `ui/src` (same glob) | Posts: `WardRoomThreadDetail.tsx:98`, `:162`, `WardRoomPostItem.tsx:19`. Other writes: `WardRoomThreadList.tsx:21`, `WardRoomEndorsement.tsx:13-14`, `BridgeSystem.tsx:190`, `FullSystem.tsx:105`. Reads: `useStore.ts:2604`, `:2632`, `:2647`, `:2659`, `:2673`, `:2712`, `BridgeCommunications.tsx:31`, `BridgeSystem.tsx:172`, `FullSystem.tsx:84`. `FullSystem.test.tsx:45` is a test outside `__tests__`. Second Grep: no matches. Third: test ids, navigation names, storage keys | yes |
 | 2 | Start Work has one production caller | Grep `start-work` in `ui` (glob `!dist/**`); Grep -l `start-work\|startRoomWork` in `ui/src` | `todosApi.ts:105`. Files: todosApi, WorkspaceFilesRail.tsx (`:42`, `:697`), ApprovalsCenterPanel.tsx (comment `:53`), and three test files; e2e `conversation-viewport.spec.ts:841`, `:1228` | yes |
-| 3 | Only two tests check these requests' exact init | Grep `/posts\|headers\|toHaveBeenCalledWith\|calls\[` in `ui/src` glob `**/{WardRoom*,*wardroom*,*WardRoom*}.test.tsx`; Grep `headers\|toHaveBeenCalledWith\(.*start-work` in `ProfileChatTab.crewSession.test.tsx`; Read `WorkspaceFilesRail.test.tsx:725-950`, `:1040-1099`; Read `holdRequest` in `WorkStateReconciliation.issue1375.test.tsx:1059-1073` | Ward Room: URLs or bodies only, and BF-1102's chat headers (`bf812:207`, `:218-220`). crewSession `:113` (an artifact answer). WorkspaceFilesRail `:738-750`, `:1079-1088` exact; `:859` objectContaining. WorkStateReconciliation routes by URL only | yes |
-| 4 | No text reader of the four production files | Grep `\?raw\|import\.meta\.glob\|readFileSync` in `ui/src`; Read `singleEntry.guard.ad1308.test.ts:1-40` | no `?raw` of WardRoomThreadDetail, WardRoomPostItem, todosApi or wardRoomRefusal. The one glob (`:9-11`) tests `open*` names (`:17-18`) | yes |
+| 3 | Only two tests check these requests' exact init | Grep `/posts\|headers\|toHaveBeenCalledWith\|calls\[` in `ui/src` glob `**/{WardRoom*,*wardroom*,*WardRoom*}.test.tsx`; Grep `headers\|toHaveBeenCalledWith\(.*start-work` in `ProfileChatTab.crewSession.test.tsx`; Read `WorkspaceFilesRail.test.tsx:725-950`, `:1040-1099`; Read `holdRequest` in `WorkStateReconciliation.issue1375.test.tsx:1059-1073` | Ward Room: URLs or bodies only (`WardRoomDmSync.test.tsx:62`, `:100`, `:119`, `:199`, `:230`), and BF-1102's chat headers (`bf812:207`, `:218-220`); `WardRoomThreadList.multiAgent.test.tsx:76` and `wardroomDestination.consumers.ad1308s3d.test.tsx:88` check store calls, not a request. crewSession `:113` (an artifact answer). WorkspaceFilesRail `:738-750`, `:1079-1088` exact; `:859` objectContaining. WorkStateReconciliation routes by URL only | yes |
+| 4 | No explicit `?raw` import or `readFileSync` names the four production files; the one glob that reads every production file matches nothing §3 writes (re-run at c2 `dee571bec`) | Grep `\?raw\|import\.meta\.glob\|readFileSync` in `ui/src`; Read `singleEntry.guard.ad1308.test.ts:1-30`; Grep `openAgentProfile\|openGroupChatThread\|openWardRoom` in the four production files at stage `final`; Grep `WardRoomThreadDetail\|WardRoomPostItem\|todosApi\|wardRoomRefusal` in `tests`, `scripts`, `src`, `desktop`, `.github`, and in `ui` outside `src`, `dist` and `node_modules` | Explicit `?raw` and `readFileSync` name other files only (the nearest, `WorkspaceFilesRail.test.tsx:48`, reads `WorkspaceFilesRail.tsx`). `singleEntry.guard.ad1308.test.ts:9-11` is the only `import.meta.glob`. It reads every production `.ts`/`.tsx` under `src/` (exclusions at `:10`), the four files included. It blanks comments (`:21-25`) and flags only member reads and bare calls of the three `open*` initializers (`:17-18`, `:27-30`). The four files name none of them (0 matches). Elsewhere: comments only (`tests/test_ad1271_scaffolding_is_not_work.py:27`, `src/probos/routers/wardroom.py:336`, `:338`) and a type import (`ui/e2e/conversation-viewport.spec.ts:10`, `TodoStep`); no reader | yes |
 | 5 | The posts route declares no crew scope | Grep `^@router\.\|HTTPException\|status_code=\|require_crew_scope\|JSONResponse\(` in `wardroom.py`; Grep -B4 `require_crew_scope` in `threads.py` | wardroom.py: routes and `HTTPException` lines only, no `require_crew_scope`. threads.py: `:30` import, `:270` start-work | yes |
 | 6 | No e2e spec checks these requests' headers | Grep ``wardroom/threads\|wardroom/posts\|wardroom/channels/[^'"`]*threads\|start-work`\|/posts` `` in `ui/e2e`; Read `conversation-viewport.spec.ts:836-855`; Grep `Reply\.\.\.\|wardroom-dm-policy-denial\|wardroom-dm-attachment-chips` in `ui/e2e` | GET thread-list stubs in nine specs; the Start Work fixture matches `postDataJSON()` only (`:842`); third Grep: no matches | yes |
-| 7 | No existing test submits a nested reply | Grep `fetch\|Reply\|fireEvent` in `WardRoomPostItem.test.tsx` | `:11-12` stub; `:58` a body string; no `fireEvent` | yes |
+| 7 | No test at the base clicks a post item's Reply button, so none submits a nested reply (re-run at c2 `dee571bec`) | Grep -l ``<WardRoomThreadDetail\|<WardRoomPostItem\|<WardRoomPanel\|from ['"][./]*wardroom['"]\|WardRoomPanel['"]`` in `ui/src`, glob `**/*.test.*`; Grep -i ``ByText\(\s*['"/]\^?reply\|name:\s*['"/]\^?reply\|['"]reply['"]`` in `ui`, glob `{src/**/*.test.*,e2e/**}` | Renderers: nine files at the base (`WardRoomThreadDetail.bf812`, `WardRoomPanel.lifecycle.ad1308s3a`, `WardRoomPanel.windowmode`, `closedSurfaces.ad1202`, `dockedPanels.ad1308s2b`, `WardRoomThreadDetail.shareScreen`, `WardRoomDmSync`, `WardRoomPostItem`, `WardRoomThreadDetail.attach`), plus TW. "Reply" matches: TW `:135` (this change's), `WardRoomPostItem.test.tsx:63`, `:99`, `:107` (the flat view's "replying to" label), and data strings in `liveToolProgress.shells:163`, `conversationController:926`, `:998`, `ProfileChatTab.metadata:99`, `ProfileChatTab.threadTranscript:181-182`, `threadMessages:19`, `:46`, `:48`, `:158`, `:163`; none in `ui/e2e` | yes |
 | 8 | The strip's notice has the writers and readers §5 names | Grep `setDenial\|denial\b\|setReplyText` in `WardRoomThreadDetail.tsx` | `:64`, `:76`, `:96`, `:116`, `:143`, `:153`, `:339`, `:378-379`, `:489` | yes |
 | 9 | Tests that render the panel | Grep -l (wardroom index or `WardRoomPanel` import) in `ui/src` glob `**/*.test.*` | 4 files, all in Run A | yes |
-| 10 | Thread detail views are not keyed by thread | Grep `<WardRoomThreadDetail\|<WardRoomPostItem\|<ReplyInput` in `ui/src` | `WardRoomPanel.tsx:388`, `:407` (no `key`); `WardRoomThreadDetail.tsx:328`, `:331` (`key={post.id}`); `WardRoomPostItem.tsx:104` | yes |
+| 10 | Thread detail views are not keyed by thread | Grep `<WardRoomThreadDetail\|<WardRoomPostItem\|<ReplyInput` in `ui/src` | `WardRoomPanel.tsx:388`, `:407` (no `key`); `WardRoomThreadDetail.tsx:328`, `:331` (`key={post.id}`); `WardRoomPostItem.tsx:104` (`ReplyInput`), `:107-108` (the recursive child, `key={child.id}`) | yes |
