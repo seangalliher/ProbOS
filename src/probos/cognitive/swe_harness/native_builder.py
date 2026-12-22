@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
 from probos.cognitive.agentic_dispatch import (
@@ -23,6 +25,7 @@ from probos.cognitive.swe_harness.tool_call import (
     dedupe_llm_definitions,
     tool_registration_to_llm_definition,
 )
+from probos.cognitive.swe_harness.turn_diff import TurnDiffTracker, write_targets
 from probos.execution.workspace_results import resolve_workspace_results
 from probos.fault_detection import (
     ToolFaultTurn,
@@ -34,6 +37,7 @@ from probos.repository_instructions import (
     instruction_read_policy,
     repository_instruction_directory,
 )
+from probos.security.file_access import ReadFloor
 
 if TYPE_CHECKING:
     from probos.cognitive.builder import BuildSpec
@@ -167,6 +171,17 @@ class NativeBuilderHarness:
         # carries the SAME authorized registry view this harness's executor serves,
         # only when a real owner was injected.
         loop.workspace_results = resolve_workspace_results(self._runtime)
+        # AD-1332 S2 (#1535): the turn's net change on disk (turn_diff.py). The tracker reads a file a write call names
+        # before the call and again after the run, each time only if read_file's policy admits it, and masks the diff
+        # text with this loop's masker, handed over as it is so that a failed masking pass reaches the tracker.
+        # Assigned after construction, like the two slots above.
+        tracker = TurnDiffTracker(
+            targets_of=lambda tool_id, params: write_targets(self._registry, tool_id, params),
+            read_policy=lambda: ReadFloor(self._runtime).permits,
+            display_root=Path(work_dir) if work_dir else None,
+            masker=loop.secret_masker,
+        )
+        loop.turn_diff = tracker
         agentic_result: AgenticResult = await loop.run(
             system_prompt=system_prompt,
             user_message=user_message,
@@ -199,11 +214,16 @@ class NativeBuilderHarness:
         from probos.build_pipeline import BuildPipeline
 
         file_changes = BuildPipeline.parse_file_blocks(agentic_result.final_text)
+        # AD-1332 S2 (#1535): only a turn that called write_file, edit_file or apply_patch carries the key, so every
+        # other turn returns the four keys it always did (test_ad1205_fault_paths.py pins them). The comparison reads
+        # and diffs files, so it runs in a worker thread, as tools.py runs its listing.
+        turn_diff = await asyncio.to_thread(tracker.finish) if tracker.touched else None
 
         return {
             "file_changes": file_changes,
             "llm_output": agentic_result.final_text,
             "builder_source": "native_harness",
+            **({"turn_diff": turn_diff.to_dict()} if turn_diff is not None else {}),
             "metadata": {
                 "builder_type": "native_harness",
                 "iterations": agentic_result.iterations,

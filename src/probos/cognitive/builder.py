@@ -2587,6 +2587,7 @@ Rules for MODIFY blocks:
                             "file_changes": result.get("file_changes", []),
                             "llm_output": result.get("llm_output", ""),
                             "builder_source": "native_harness",
+                            **({"turn_diff": result["turn_diff"]} if "turn_diff" in result else {}),  # AD-1332 S2 (#1535)
                         }
                         self._native_harness_metadata = result.get("metadata", {})
                         logger.info(
@@ -2670,6 +2671,8 @@ Rules for MODIFY blocks:
                 "change_count": len(file_changes),
                 "builder_source": decision.get("builder_source", "native"),
             }
+            if "turn_diff" in decision:  # AD-1332 S2 (#1535): the native build's net change on disk, handed back as is
+                result_dict["turn_diff"] = decision["turn_diff"]
             # AD-546/549: Propagate native-harness metadata when present.
             metadata = getattr(self, "_native_harness_metadata", None)
             if metadata:

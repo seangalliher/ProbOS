@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
+import sys
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -348,6 +350,69 @@ def _emit_queue_snapshot(rt: Any) -> None:
     })
 
 
+#: AD-1332 S2 (#1535): the bytes the key adds to a non-empty JSON object besides its value's own (``,"turn_diff":``).
+_TURN_DIFF_KEY_BYTES = len(',"turn_diff":')
+
+
+def _stream_frame_bytes(data: dict[str, Any]) -> int | None:
+    """AD-1332 S2 (#1535): the UTF-8 bytes of the largest frame the HXI event stream can publish for a
+    ``build_generated`` event holding ``data``, measured as the stream measures one (``ws_event_stream``: its public
+    ``detach_json_value``, then compact JSON with ``ensure_ascii=False``, ``_json_text``), around the longest float
+    timestamp and the largest stream position; None when the stream's detach refuses ``data``. Ingress measures the
+    same frame without its stream position (``_prepare_ingress``), so a frame within the bound passes there too."""
+    from probos.ws_event_stream import detach_json_value
+
+    try:
+        frame = {
+            "type": EventType.BUILD_GENERATED.value,
+            "data": detach_json_value(data),
+            "timestamp": sys.float_info.max,
+            "stream": {"generation": "0" * 32, "sequence": 2**63 - 1},
+        }
+        return len(json.dumps(frame, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8"))
+    except Exception:
+        return None
+
+
+def _with_turn_diff(result_data: dict[str, Any], rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    """AD-1332 S2 (#1535), round 2 (R2-1): ``payload`` with the native build's ``turn_diff`` fitted into what the
+    event stream's frame (``MAX_FRAME_BYTES``) leaves after this event's own fields, so the key never makes the stream
+    drop the event (one violation drops the whole event, ``ws_event_stream.py:416-445``). ``payload`` unchanged when
+    the result has no turn diff, when the stream refuses the event without the key (it drops it as before S2), or when
+    no fitted form passes the stream's own measure. v9 (R9-1, #2238): ``payload`` unchanged too when the runtime's
+    intent bus forwards to peers (``forwards_to_peers`` not False): the selected result may then be a peer's, made
+    under its masker, so a federation-wired runtime gets no turn diff, a local build's included, until #2238 lands."""
+    if "turn_diff" not in result_data:
+        return payload
+    # v9 (R9-1, #2238): with federation wired the selected result may be a peer's, made under its masker
+    if rt.intent_bus.forwards_to_peers is not False:
+        logger.debug("AD-1332 S2: federation is wired, so the result may be a peer's; the turn diff is left out")
+        return payload
+    from probos.cognitive.swe_harness.turn_diff import fit_handback
+    from probos.security.secret_masking import secret_masker_of
+    from probos.ws_event_stream import MAX_FRAME_BYTES
+
+    base = _stream_frame_bytes(payload)
+    if base is None:
+        return payload
+    masker = secret_masker_of(rt)  # the runtime's one masker, the one the native build's executor masks with
+    fitted = fit_handback(
+        result_data["turn_diff"],
+        MAX_FRAME_BYTES - base - _TURN_DIFF_KEY_BYTES,
+        reason=f"the build_generated event's {MAX_FRAME_BYTES:,}-byte frame bound was reached",
+        masker=masker,  # round 4 (R4-1): the masker as it is, so a failed pass reaches the fit
+    )
+    if fitted is None:
+        logger.warning("AD-1332 S2: the turn diff does not fit the build_generated event; the key is left out")
+        return payload
+    candidate = {**payload, "turn_diff": fitted}
+    size = _stream_frame_bytes(candidate)
+    if size is None or size > MAX_FRAME_BYTES:
+        logger.warning("AD-1332 S2: the fitted turn diff fails the event stream's measure; the key is left out")
+        return payload
+    return candidate
+
+
 async def _run_build(
     req: BuildRequest,
     build_id: str,
@@ -441,7 +506,8 @@ async def _run_build(
         llm_output = result_data.get("llm_output", "")
         builder_source = result_data.get("builder_source", "native")
 
-        rt.emit_event(EventType.BUILD_GENERATED, {
+        # AD-1332 S2 (#1535): the native build's turn diff joins the event fitted to its frame (_with_turn_diff).
+        rt.emit_event(EventType.BUILD_GENERATED, _with_turn_diff(result_data, rt, {
             "build_id": build_id,
             "title": req.title,
             "description": req.description,
@@ -451,7 +517,7 @@ async def _run_build(
             "llm_output": llm_output,
             "builder_source": builder_source,
             "message": f"Generated {change_count} file(s) for '{req.title}' \u2014 review and approve to apply.",
-        })
+        }))
 
     except Exception as e:
         logger.warning("Build pipeline failed: %s", e, exc_info=True)

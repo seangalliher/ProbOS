@@ -22,6 +22,19 @@ class ReviewResult:
     summary: str = ""
 
 
+#: AD-1332 S2 (#1535): the most characters of a turn's net diff the review prompt carries (about 8,000 tokens).
+REVIEW_TURN_DIFF_MAX_CHARS = 32_000
+
+
+def _turn_diff_section(text: str) -> str:
+    """AD-1332 S2: the review prompt's section for a native build's net change on disk, or "" for none."""
+    if not text:
+        return ""
+    if len(text) > REVIEW_TURN_DIFF_MAX_CHARS:
+        text = text[:REVIEW_TURN_DIFF_MAX_CHARS] + f"\n[cut at {REVIEW_TURN_DIFF_MAX_CHARS:,} characters]"
+    return f"## Net change on disk this turn\n{text}\n\n"
+
+
 class CodeReviewAgent(CognitiveAgent):
     """Reviews code changes against ProbOS engineering standards.
 
@@ -68,6 +81,8 @@ RULES:
         file_changes: list[dict[str, Any]],
         spec_title: str,
         llm_client: Any,
+        *,
+        turn_diff_text: str = "",
     ) -> ReviewResult:
         """Review file changes against Standing Orders.
 
@@ -75,6 +90,8 @@ RULES:
             file_changes: List of file change dicts from Builder output.
             spec_title: Title of the build spec being reviewed.
             llm_client: LLM client for the review call.
+            turn_diff_text: AD-1332 S2 (#1535): a native build's net change on disk (``TurnDiff.render``), bounded
+                at ``REVIEW_TURN_DIFF_MAX_CHARS``; "" (the default) leaves the prompt as it was.
 
         Returns:
             ReviewResult with approval status and any issues found.
@@ -93,6 +110,7 @@ RULES:
         prompt = (
             f"## Build Spec\n{spec_title}\n\n"
             f"## Code Changes to Review\n{changes_text}\n\n"
+            f"{_turn_diff_section(turn_diff_text)}"
             "Review these changes against the engineering standards in your "
             "Standing Orders. Return your review as a JSON object."
         )
