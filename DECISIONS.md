@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1108 -- the profile chat's history read and the HXI's thread-message posts send the page's crew-scope token (`2026-12-22`, #2034 F264, F266)
+- **The rule.** The history read (GET /api/agent/{id}/chat/history) goes through crewScopeFetch; the group-thread send and threadApi.appendMessage (POST /api/threads/{id}/messages) go through jsonPost. Each carries Authorization: Bearer <t> when the page address has ?token=<t>, and the headers of today otherwise. A history read applies its answer only while the effect that made it is current, and its cleanup empties the seeds. On a group send that is not OK, only a 401 or 403 body is read; a crew-scope refusal (crewScopeRefusal) replaces the text of the draft's error line.
+- **Why.** #2034 F264 and F266: the routes take no crew scope today; the UI must send the token before the main lane gates them. A history answer could also seed another agent's first send, because the view is not remounted across agents.
+- **Not covered.** The routes (main lane); the Ward Room's posts route (the next HXI change); a refused meeting-end marker (AD-923, not shown); a history read refused while a later send is accepted.
+- **Rejected.** BF-1102's notice strip for the group send (it repeats the draft's error line); a notice for a refused read; seeds kept per agent in state; reading the body of every answer that is not OK.
+
 ### BF-1107 -- a profile's local press-to-talk holds a speech-arbiter lease between press-to-talk and conversation (`2026-12-22`, #2034 F254)
 - **The rule.** A profile's press-to-talk on the local speech engine holds a lease at PRIORITY_LOCAL_PRESS_TO_TALK (90) while its capture runs, released by each way the capture ends; a queued grant that comes after the capture ended is released at once. The holders that yield to a holder above the wake word (the main chat's hands-free capture, the wake-word loop) yield to it; its grant preempts a conversation's lease; a browser press-to-talk preempts it, and the local capture then ends visibly.
 - **Why.** #2034 F254: the local press took no lease, so the main chat's hands-free capture transcribed and submitted the same utterance and the wake-word loop's browser recognizer heard it.

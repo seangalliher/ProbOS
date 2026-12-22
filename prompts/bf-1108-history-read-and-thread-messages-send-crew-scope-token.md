@@ -1076,3 +1076,96 @@ Grep "BF-11(0[5-9]|1[0-9])\b" PROGRESS.md, roadmap.md, DECISIONS.md   (no matche
 | 10 | No `?raw` reader matches a changed line | Grep `\?raw\|import\.meta\.glob\|readFileSync` in `ui/src`; Grep `history\|/messages\|Message not sent\|seed` in `voice.balancedEnd`, `.a2ui`, `.ad1062`, `.ad1075`, `.voicewave` tests; Grep `profileChatSource` in `.audioControl`; Grep in `callLive.bf1027` and `.threadTranscript` | `ProfileChatTab.tsx?raw`: seven readers; `threadApi.ts?raw`: two; the five-file Grep: no matches; audioControl `:1067-1068`; threadTranscript `:541-605` (no emoji, other strings); callLive `:490-508` (exports answering a thread view) | yes |
 | 11 | No e2e spec calls these routes with the request client | Grep `request\.(post\|get)\([^)]*(threads\|wardroom\|chat/history)` in `ui/e2e` | no matches | yes |
 | 12 | The desktop shell opens the HXI without a token | Grep -c `token=\|crew_scope\|searchParams\.set\(['"]token` in `desktop/src` | 0 | yes |
+
+## Build notes
+
+Written at M3 on 2026-12-22 from the tree at `df1c24f3c` (the HXI batch branch `fix/bf-1107-1108-1109-hxi-lease-and-crew-scope-token-sites-20261222`, which holds this change, BF-1107's and BF-1109's), the Builders' reports and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's (12 new cases: 10 in the new test file TP and 2 appended to `threadApi.appendMessage.test.ts` (T1); 7 of the 16 cases of the two files red on the base; 9 mutation rows); the figures below are measurements, each labelled with its command and tree. The contract is the Architect's design and draft of 2026-12-22 (wave 8 of the HXI queue), written against main `52a97a8fc` and built on BF-1107's contract and first candidate (`343452fa1`, which this branch starts from: BF-1107 changes four lines of `ProfileChatTab.tsx` near `:3463` and its own test file, none that this change touches). The build took two review rounds: round 1 (the whole candidate) returned `NOT READY` with seven P3 findings, one of them a size finding, and no defect in the production code; round 2 (the delta of the repair) returned `READY` with `Size findings: 0`.
+
+### What was built
+
+- `5364dc099` BF-1108: the build prompt (the profile chat's history read and the HXI's thread-message posts carry the page's crew-scope token, and a crew-scope refusal of a group send says what to do)
+- `51d7f0f3f` BF-1108, M1: the tests (red first on the base)
+- `b694c99aa` BF-1108, M2: the history read and the thread-message posts carry the page's crew-scope token, a history read seeds only its own agent, and a crew-scope refusal of the group send says what to do (candidate c2, reviewed in round 1)
+- `bec3cf29a` BF-1108: the contract after review round 1 (the Architect's 12 pairs on the findings R1 to R7)
+- `7bdaf72cc` BF-1108, round 1 repair: the test fixture empties both draft maps, H4 asserts the peer's answer was read, and the single-use helper installNetwork is inlined (R1, R2, R7) (candidate c3, reviewed in round 2)
+- `030c12b7f` BF-1108: the contract after the BF-1109 brake's second decision (two text-only pairs: the Oracle row's per-stage file count and the keyring-state sentence of the text for the main lane)
+- `12a495ef0` BF-1108: the contract after review round 3 (the round-three brake's decision: rescope; three sentences that stated the refusal conditions too narrowly, text only)
+
+BF-1109's commits sit between these on the branch (its build prompt, tests, code and contract repairs): they touch none of this change's files. The change's own files, `git diff --numstat 343452fa1 7bdaf72cc` limited to them (the production code is unchanged since c2):
+
+```
+22	16	ui/src/components/profile/ProfileChatTab.tsx
+2	5	ui/src/components/sidebar/threadApi.ts
+474	0	ui/src/components/profile/__tests__/ProfileChatTab.crewScope.f264.test.tsx
+31	4	ui/src/components/sidebar/__tests__/threadApi.appendMessage.test.ts
+```
+
+The two production files are the contract's blocks PC-E1 to PC-E4 (`ProfileChatTab.tsx`: the history read through `crewScopeFetch`, the effect's `seedReadLive` flag and cleanup, the group send through `jsonPost`, the refusal branch) and AP-E1 and AP-E2 (`threadApi.ts`: `appendMessage` through `jsonPost`); TP is the section 4 block written whole and T1 has two edits (T1-E1 rewrites the first case's header assertion, T1-E2 appends A1 and A2).
+
+| File | At the branch's start (`343452fa1`) | At c3 (this change alone) | In the batch head |
+|---|---|---|---|
+| `ProfileChatTab.tsx` | `588D2425DEB62BBF186CEB8BDACF732B7D22B7E7317EC4116C188ED07B2D28DE` | `DE9F40112255959F3C6AEB370BC369B72AF10F3519400648AE97A84F8C4F09B7` (201,669 bytes) | `D715D694B21253BAE9DB00580D86BFDEA62923B3CC6357DE27951CB76C48A658` (201,921 bytes: with BF-1107's round-1 repair merged) |
+| `threadApi.ts` | `2880CB2F68E97F7089234122114FE690786C190CB4191FE4CCB359D94FD55F5B` | `45BB20FEFECE253B3CA08F950820E59A00509CC02569D29CCC7EB7D79125651A` (34,668 bytes) | the same |
+| `threadApi.appendMessage.test.ts` | `156E620340259CD2986A971AA4D4524911E61CE9FDF5B5DDDB43B4BA300F52D5` | `142C1310659DDF854BB4360414931D50F751542D29AC4515B12348157403E9C3` (4,548 bytes) | the same |
+| `ProfileChatTab.crewScope.f264.test.tsx` (new) | none | `2F054B2AD8EC1E9EE248E0B4D51FDC9B5F77BAAC68A62450B09EF0FD50A09D11` (17,551 bytes; at c2 `9DE65128E16FB9F69A027FF50EE1A821C833779B7E84C10D70A5EAACC7177A48`, 17,459 bytes) | the same |
+
+The four files equal the files the orchestrator's script emitted from the contract's blocks (`check_blocks_bf1108.py`, working-tree line endings, CRLF), at c2 and again after round 1's repair (TP only).
+
+### Red first (M1) and the focused set (M2)
+
+The Builders' guarded runs (`vitest_guarded.ps1`, one worker, a 1,024 MB cap; each row is the run's `Test Files` and `Tests` summary lines, read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`), and the orchestrator's own runs:
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Run M1 (the two test files; the Builder, `m1-bf1108-red`) | the base's production files, M1's tests | 2 | 7 failed, 9 passed (16) |
+| The same two files with TP at c3 (the orchestrator, `base-bf1108-r1b`) | the base's production files, c3's tests | 2 | 7 failed, 9 passed (16) |
+| Run A (12 files; the Builder, `m2-bf1108-runA`) | c2 | 12 | 276 passed |
+| Run B (12 files; the Builder, `m2-bf1108-runB`) | c2 | 12 | 101 passed |
+| Run C (8 files; the Builder, `m2-bf1108-runC`) | c2 | 8 | 111 passed |
+| Run A (12 files; the Builder, `m1r-bf1108-runA`) | c3 | 12 | 276 passed |
+| The consolidated focused set of the three changes of the batch (78 files in seven guarded runs of at most 12; the orchestrator, `batchfocus-1` to `batchfocus-7`) | the batch head after merging main and BF-1107 | 78 | 1,125 passed |
+
+The 7 red cases fail at the assertions the contract's section 4 table names (c3's line numbers: H1 at TP 329 `expected null to be 'Bearer tok-f264'`, H4 at 371 and H5 at 398 (the peer's first POST history contains the host's recall: the effect's late answer and the earlier agent's seeds), G1 at 416 (the group POST's `Authorization` is `null`), G3 at 443 and G4 at 457 (`queryByText` of the crew-scope text is `null`: the line reads "Message not sent. Draft retained for retry."), and A1 in T1 at 93 (the append's `Authorization` is `null`)); H2, H3, G2, G5 and A2 are green on the base (they guard behaviour the change keeps: no header without a token, an agent's own seeds, a 500's existing text) with the four existing T1 cases. After round 1's repair H4 still fails on the base at the stale-seed assertion, not at its new premise (the peer's answer was read). The Run A logs of c2 and c3 have the same single `not wrapped in act` line, on H5.
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_bf1108.py` (not in the repository; a row counts as killed only when EVERY case id its cell names fails), one guarded run (one worker) of the test file section 6 names per row, the file restored and hashed after each run, on the candidate's tree (the production files equal the oracle's emission). First on c2 (labels `b1108-`, 12:19:06 to 12:21:02Z on 2026-12-22), then again on c3 (labels `b1108r1-`, 13:50:36 to 13:52:37Z) because round 1's repair changed TP, the killer of eight of the nine rows:
+
+| Row | File mutated | Killer run | Failed cases (identical on c2 and c3) |
+|---|---|---|---|
+| BASE (TP and T1, unedited code) | none | both files | 0 of 16 |
+| R1 | `ProfileChatTab.tsx` | TP | 1 of 10: H1 |
+| R2 | `ProfileChatTab.tsx` | TP | 2 of 10: H3, H5 |
+| R3 | `ProfileChatTab.tsx` | TP | 1 of 10: H4 |
+| R4 | `ProfileChatTab.tsx` | TP | 1 of 10: H5 |
+| R5 | `ProfileChatTab.tsx` | TP | 1 of 10: G1 |
+| R6 | `ProfileChatTab.tsx` | TP | 1 of 10: G4 |
+| R7 | `ProfileChatTab.tsx` | TP | 1 of 10: G5 |
+| R8 | `ProfileChatTab.tsx` | TP | 2 of 10: G3, G4 |
+| R9 | `threadApi.ts` | T1 | 1 of 6: A1 |
+
+0 restore failures in the 10 runs on c2 and in the 10 on c3; every run ended as expected and every named killer is among the failed cases of its row (R2 also fails H5 and R8 also fails G4: the same line's effect on a second case).
+
+### Type check, the whole UI suite and a real-browser check
+
+- `npx tsc -b` through `tsc_guarded.ps1` (milestone `bf1109-c3-5ba2ebfb4`, the branch head that holds this change at c3 and BF-1109's c3): **exit 0** in 21.7 s (peak 1,435 MB). On the batch head `9a3df884d` (`ui` tree `1468fb820ec667ee58f8ea579022eb18be18b278`, the tree of every later commit: they change contract text only), milestone `batch1-merged-ui1468fb82` at 16:09:52Z 2026-12-22, run while the main lane's gate `bf-1106` was running (the Architect's ruling of 2026-12-18 on #2173: one guarded run per milestone): **exit 0** in 23.6 s (peak 1,366 MB, start charge 74.3%).
+- The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards, no gate running): on the batch head `12a495ef0` (`ui` tree `1468fb820ec667ee58f8ea579022eb18be18b278`): shard 1/2 (label `batch1-s1of2-12a495ef0`, 17:19:27 to 17:29:44Z 2026-12-22) **exit 0**, 286 files and 3,545 tests passed (616.8 s, peak 1,392 MB); shard 2/2 (label `batch1-s2of2-12a495ef0`, 17:29:54 to 17:39:14Z) **exit 0**, 286 files, 3,289 tests passed and 1 skipped (560.8 s, peak 1,471 MB); together 572 files and 6,834 tests passed, 1 skipped; no gate was running (the main lane ran single pytest processes beside them), and the operator's live archive file was unchanged after each shard. The main lane's merge of `origin/main` (`8cb5184f5`: the music host client's bound; no file under `ui/`) came after the shards and changes no `ui/` file, so the batch's `ui` tree is the same at the gate.
+- A real-browser check by the orchestrator (record `live-bf1108-chromium.md`, outside the repository): Chromium through Playwright against a vite dev server of the candidate (the batch head's work tree) and one of the base (main `9c2838d18`), one at a time because the work trees share `ui/node_modules` and so vite's dependency cache; every `/api/` request answered inside the browser, nothing reached a vessel. With `?token=tok-f264` the group send and the history read carried `Bearer tok-f264` on the candidate and no header on the base; without a token the candidate showed "The vessel requires its crew-scope token: open the HXI with it. Nothing was sent." above the composer (two lines at 11 px: 366 px wide at 1280 and 336 px wide at 390, no overflow) and kept the text, a wrong token and the keyring text showed their own lines, and the base showed the generic "Message not sent. Draft retained for retry." in all cases; and the seed fence: after the host's late history answer, the peer's first send carried `history: []` on the candidate and the host's recall on the base (the defect). The check does not cover the group send's thrown-request path, a refused meeting-end marker, `appendMessage`'s UI route, Edge or Firefox.
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builders), by reading.
+
+- **Round 1** (the whole candidate c2, 23 minutes): `NOT READY`, `Size findings: 1`, seven P3 findings; the design and the production code held (the bearer exactly when the page has a token, the seed rule across agent switches, the group send's refusal, `appendMessage`, the module doubles). R1: the test fixture `resetStore` left the composer drafts behind. R2: H4 did not assert the response-ordering premise it documents. R3: the recorded `git log` command used root-relative paths and could not print its recorded coverage. R4: Absence row 5's census of the history readers was narrower than its claim (`:(glob)ui/src/**/__tests__/**` is needed to reach `ui/src/__tests__/`: 24 files, not 22). R5: "47 files" was 47 matching lines in 36 files. R6: the stated lengths of the visible texts were not the literals' lengths (63 to 81 characters against the draft's 43 and 49). R7 (size): `installNetwork` had one call site. The Architect repaired it with 12 pairs (A1 to A12) on the contract; the test file was edited by a Builder to match the re-emitted oracle (R7 deleted in this round, with the round's other repairs).
+- **Round 2** (the delta c2 to c3: the contract's 12 pairs and TP; 19.3 minutes): `READY`, `Size findings: 0`. R1 to R7 resolved; the delta changed no shared contract. Two P4 observations about the verification records, not about the artifacts: the Architect's expected count of `vi.stubGlobal('fetch'` (1) is 3 in the contract (TP's block once, T1's two blocks), and the review brief's "no other store field is left out of `resetStore`" overstated it (five non-draft fields the component reads keep their defaults; no case depends on them).
+- **Round 3** (the delta of two text-only pairs, 8.1 minutes; after BF-1109's second brake decision found the same two sentences wrong in the sibling contract: the Oracle row's per-stage file count, and section 11 step 6's keyring-state sentence for the main lane, now the wording BF-1109 carries): `NOT READY`, `Size findings: 0`. Both pairs held; no code or test question. R1 (P3, ordinary reach, not introduced by the repair): sections 9 and 12 (lines 888, 959 and 981) stated the refusal conditions as "a vessel with a crew-scope token configured" and "a token install", which excludes BF-908's lock (a gated route answers 403 `crew_scope_token_unavailable` whatever the page carries and with no token configured). R2 (P4, a record error of the orchestrator's review brief, not of the candidate): the brief said an unfiltered `--stat` of the delta lists one file, but the commit before it changed BF-1109's contract, so it lists two.
+- **The round-three brake** (the Architect, a read-only call at effort high; recorded on #2034, comment 7959540877): **rescope, no round four.** The three sentences are narrowed as text only so that each points to section 11 step 6's `require_crew_scope` answers instead of listing conditions, checked by string counts only (the wave-2 precedent); the contract was still 1,078 lines after the repair and the oracle's emitted files are unchanged by construction (the hunks are in sections 9 and 12 only). Totals for BF-1108: review 50.4 minutes over three rounds (23, 19.3, 8.1).
+
+### Departures
+
+None in the production code: its files at c3 equal the oracle's final stage. The contract's text changed after the build: 12 pairs after round 1 (A1 to A12: the Architect's; his expected count of `vi.stubGlobal('fetch'` was 1 and is 3, no sentence of the contract depends on it), two text-only pairs after BF-1109's second brake decision (the Oracle row's "four edited or new files per stage" became "each stage's emitted files"; the keyring-state sentence of the text for the main lane became BF-1109's), and three text-only pairs under BF-1108's own brake (lines 888, 959 and 981). TP changed after round 1 (c3; the Builder's edits A4 to A7 equal the oracle's re-emission). T1 and the two production files did not change after M2. The oracle's six emitted files were re-emitted from the contract after the two later rounds' pairs and are identical (0 of 6 sha256 values differ; all 9 mutation rows hold once).
+
+### Findings recorded
+
+- **To be filed on #2034 after the merge, after a duplicate search** (the contract's section 9 and round 1's follow-up): the group send's thrown-request path (`ProfileChatTab.tsx`, the `catch` after the `jsonPost`) clears the typing indicator and adds "(communication error)" to the agent's buffer but does not restore the draft or remove the optimistic row, unlike the response-refusal branch (older than this change; with `redirect: 'error'` a redirect now rejects into it); the Ward Room's other write routes (thread creation, the endorsements, the lock `PATCH`) take a Captain identity from the client and are ungated, and their UI sites send no token and drop a refusal silently (also recorded in BF-1109's contract). The first deferral of section 9, Start Work's missing token, is repaired by BF-1109 in the same batch and is not filed.
+- **Stated limits** (section 9): a history read refused while a later send to the same agent is accepted leaves that send without its seeds, and nothing is shown; a refused meeting-end marker is shown nowhere (the meeting ends without it, AD-923); the group send's error line belongs to its thread's draft, so a late refusal of an older send writes into that draft, as any failure does; the mirror test `ProfileChatTab.groupsend.test.tsx:42-78` keeps its copy of the old request.
