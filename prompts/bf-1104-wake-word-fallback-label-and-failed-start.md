@@ -1253,7 +1253,7 @@ git log origin/main --since="3 days ago" -- ui/src/audio ui/src/components ui/sr
 Grep "width: 380|z\.bridge" ui/src/components/BridgePanel.tsx   402 width: 380; 408 zIndex: z.bridge
 Grep "bridge:" ui/src/components/ui/tokens.ts   30 bridge: 26
 Read wakeWord.ts 363-372   367 heldBy = _holderAboveWakeWord(); 368-371 park and return; 372 _listening = startListening(
-Grep wakeWord.ts "_onWake\(routed\)|_setState\(isFallback"   593; 599, 606
+Grep wakeWord.ts "_onWake\(routed\)|_setState\(isFallback"   484 and 729 (the capture announcements, in `_ingestTranscript` and in `_simulateWakeFire`); 593 (the callback); 599 and 606 (the re-arm announcements of the commit and of the cancel)
 Grep wakeWord.ts "_listening = null"   690 (teardown)
 Grep "stopWakeWordLoop" ui/src --glob "!**/__tests__/**"   wakeWord.ts:123, 188, 209, 295, 378; IntentSurface.tsx:24, 305
 Grep IntentSurface.tsx "setWakeWordEnabled|startWakeWordLoop\("   302 only
