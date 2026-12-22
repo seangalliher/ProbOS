@@ -1676,12 +1676,14 @@
     },
     {
       "nodeid": "tests/test_run_test_gate.py::test_streaming_supervisor_kills_resistant_orphan_after_leader_exits",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "A",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1105"
+      ],
       "issue": 2230,
-      "mechanism": "The test bounded the whole call, three interpreter starts and the orphan's readiness included, at 5 s: on the loaded host of 2026-12-16 (12 workers, tree bbf44fda, run k4-b) the start took 5.156 s and the cleanup the test is about took 0.078 s, and the node passed in run k4-c of the same tree. To be made deterministic by #2230.",
+      "mechanism": "The test bounded the whole call, three interpreter starts and the orphan's readiness included, at 5 s: on the loaded host of 2026-12-16 (12 workers, tree bbf44fda, run k4-b) the start took 5.156 s and the cleanup the test is about took 0.078 s, and the node passed in run k4-c of the same tree. BF-1105 bounds only the cleanup, from the leader's exit to the return of _run_streaming_command, at 30 s, below the orphan's 60 s sleep, so an orphan that is waited for and not killed still fails, and gives the leader's readiness wait 30 s instead of 3 s; scripts/run_test_gate.py and scripts/_gate_process_supervisor.py are unchanged.",
       "evidence": [
         {
           "tree": "bbf44fdaf62b46c1688ab0070b06cb38dcdb4e27",
