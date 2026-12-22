@@ -924,3 +924,95 @@ git log origin/main --since="3 days ago" -- wakeWord.ts IntentSurface.tsx WakeWo
 | 6 | The new names are free | `Grep "setWakeWordAgentTriggers\|BF-1103" . --glob "!node_modules/**"`; `Grep "controller" ui/src/audio/wakeWord.ts` | `prompts/bf-1102-…:1095` (a search term); nothing. At the build base `71d1065c5` (review round 1): also `docs/development/open-ads-report.md:32` (the report's BF numbering row names BF-1103), and the BF-1102 term is at `:1419`; neither uses the names | yes |
 | 7 | `useEffectEvent` is unused in the UI | `Grep "useEffectEvent" ui/src` | nothing | yes |
 | 8 | No issue covers W5 | `gh search issues --repo seangalliher/ProbOS "wake_phrase agents store voice_profile"`; `"per-agent wake phrase never reaches"`; positive control `"startWakeWordLoop agentsMap"` | `[]`; `[]`; #2034 | yes |
+
+## Build notes
+
+Written at M3 on 2026-12-21 from the tree at `785860767` (branch `fix/bf-1103-wake-word-loop-keeps-running-through-agent-updates-20261221`), the Builders' reports and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's (8 new cases in 2 new files, 7 of them red on the base; 8 blocks; 7 mutation rows); the figures below are measurements, each labelled with its command and tree. The contract is the Architect's design and draft of 2026-12-21, written against BF-1102's candidate; the number BF-1103 was re-checked on 2026-12-22 at 01:57Z with the orchestrator's enumeration (`enum_bf.ps1`: no BF number above 1102 on its sources; BF-1103 appears only as this branch's name). Before the build the orchestrator corrected two cells of the draft's section 7 (see Departures). The build took two review rounds: round 1 returned `NOT READY` with nine P3 findings and none in the production code, round 2 returned `READY` with no findings.
+
+### What was built
+
+- `45a11a48f` BF-1103: the build prompt (the wake-word loop no longer restarts when the store replaces its agents map, and a start overtaken by a stop arms nothing)
+- `9176765e4` BF-1103 M1: the tests first (seven of the eight new cases are red on the base)
+- `7dde26a81` BF-1103 M2: the wake-word loop's lifecycle is the toggle; the agents' wake phrases are a value set on the running loop (candidate c1, reviewed in round 1)
+- `628796f80` BF-1103: the contract after review round 1 (the Architect's 16 pairs on the findings R1 to R9)
+- `c26fb7396` BF-1103, round 1 repair, tests: IS-K1 starts from a toggle that is off, IS-K2 and IS-G1 assert that the agents Map was replaced (candidate c2, reviewed in round 2)
+- `7a7362b7d` #2029 S5: ui/ locks mammoth 1.12.3 for alert 559 (a different issue's slice, batched into this pull request by the Architect's ruling; its record is its own entry in `PROGRESS.md` and `DECISIONS.md` and its comment on #2029, not this contract)
+- `785860767` Merge origin/main (46234b001) into the BF-1103 branch before its broad gate (main gained the other lane's pull request 2227: `src/`, `tests/`, trackers, the ledger pair and one prompt; nothing under `ui/`)
+
+The base of this change is `71d1065c5` (the merge of #2226 into `origin/main`). `git diff --numstat 71d1065c5 c26fb7396 -- ui` (395 insertions, 15 deletions; the `ui` tree is `1f4a3a1115b79e2e687dffdcb0335d5d77318652` at c2):
+
+```
+1	0	ui/src/__tests__/IntentSurface.engage.test.tsx
+162	0	ui/src/__tests__/IntentSurface.wakeWordLoop.bf1103.test.tsx
+194	0	ui/src/__tests__/wakeWord.triggers.bf1103.test.ts
+14	1	ui/src/audio/wakeWord.ts
+24	14	ui/src/components/IntentSurface.tsx
+```
+
+The two production files are the contract's 7 production blocks (WW-E1 to WW-E4 in `wakeWord.ts`; IS-E1 to IS-E3 in `IntentSurface.tsx`), the engage test's one added line is E-T1, and the two new test files are its two whole-file blocks (TW and TS). The orchestrator's script `check_blocks_s2b4.py` (not in the repository) dry-applied the blocks to the base's files in memory (each SEARCH once at its step; each `old` line of section 6 once) and emitted the expected files, for the draft, for the contract as saved, and after the round 1 repair (`oracle-bf1103-final`, `oracle-bf1103-r2`); its companion `emit_newfile_blocks.py` wrote the two whole-file blocks, and `tsc_oracle.ps1` type-checked the emitted files in a scratch work tree before the Builder started (exit 0, 24.1 s). The sha256 of each file (working-tree line endings), which the files in the tree equal after each commit:
+
+| File | Base (`71d1065c5`) | At c2 |
+|---|---|---|
+| `wakeWord.ts` | `B865980CCC200CAF6A00F522C1CFC5F69F176D92B2CDA07CD33FCC3B17B65D0A` | `175DC9081A5F5AEFE725C369A7AE21E0474D81B47304F3805C5B5F126EF4080C` (27,685 bytes; unchanged since c1) |
+| `IntentSurface.tsx` | `148678D3CD70B939E38891A396DA8D876C41EFEF29CF54F93F59A098F385A035` | `B033D2114388197E6A8A7039441F28EDBE26EFE5FB6B705B4C3B263C7757A048` (133,449 bytes; unchanged since c1) |
+| `IntentSurface.engage.test.tsx` | `0187340378F371D8B7D4D4ED553C3DAD1706EB5059E463D9EED7665C44B35169` | `4EEC27443C675C95CACD17798427E95D09A04CD3789137C600870D4FA99BC834` (4,962 bytes) |
+| `wakeWord.triggers.bf1103.test.ts` (new) | none | `4846DCDF07091F3F08957CD8AB8B3F8BD8C445449832698759F0841E7055A3DB` (8,637 bytes) |
+| `IntentSurface.wakeWordLoop.bf1103.test.tsx` (new) | none | `A4FFDFC4135CA9EE7359E69A0C438D3D593D154C87E7660A68BD13DE23467E8F` (6,840 bytes; at c1 `A3B326E014838911A00F7F381F0D90A25B97C19604159A9639A1E7A795CE0557`, 5,841 bytes) |
+
+### Red first (M1) and the focused set (M2)
+
+The Builders' guarded runs (`vitest_guarded.ps1`, one worker; each row is the run's `Test Files` and `Tests` summary lines, read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`), and the orchestrator's own runs:
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Base A (the ten existing files of Run A) | base | 10 | 59 passed; 69 `not wrapped in act` lines |
+| Base B (Run B, 4 files) | base | 4 | 43 passed; 0 act lines |
+| Run M1 (TW, TS and the engage file) | the base's production files, M1's tests | 2 failed, 1 passed | 7 failed, 4 passed (11) |
+| Run A (12 files) | c1 | 12 | 67 passed; 69 act lines |
+| Run B (4 files) | c1 | 4 | 43 passed; 0 act lines |
+| Run M1 on c2's three test files (the orchestrator, `bf1103-c2-tests-on-base-b`) | the base's production files, c2's tests | 2 failed, 1 passed | 7 failed, 4 passed (11) |
+| Run M1 (the Builder, `r1-bf1103-m1`) | c2 | 3 | 11 passed |
+| Run A (12 files; the Builder, `r1-bf1103-runA`) | c2 | 12 | 67 passed; 69 act lines and 26 "Approval capability queue read failed" console lines (the first build's Run A has the same 69 and 26) |
+
+M1's 7 failures were each an assertion failure at the first assertion the contract's section 4 table names, on c2's tests: T-R1 (TW:111, state `fallback-armed` where `off` is expected: the stale start arms), T-R2 (TW:132, a detail `{ fallbackReason: 'speech_recognition_unavailable' }` where `{}` is expected), T-R3 (TW:156, 2 recognizers where 1 is expected), T-K1 (TW:174, `TypeError: setWakeWordAgentTriggers is not a function`), IS-R1 (TS:105, `start` was called 4 times where 1 is expected), IS-K1 (TS:119, calls `['start']` where `['start', 'set']` is expected) and IS-K2 (TS:141, the last trigger list `undefined` where `[{ callsign: 'ezri', phrase: 'Ezri listen' }]` is expected; its premise lines 137-139 pass on the base); IS-G1 and the three engage cases are green guards on the base. The round 1 repair (c2) changed three cases of TS to assert their premises (IS-K1 mounts with the toggle off and asserts that nothing was started or stopped before the toggle goes on; IS-K2 and IS-G1 assert that the store replaced its agents Map); the base's red table did not change (7 red, 4 green).
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_generic2.py` (not in the repository; a row counts as killed only when EVERY case id its cell names fails), one guarded run (one worker) of the test file section 6 names per row, the file restored and hashed after each run, on the candidate's tree (the production files equal the oracle's emission). First on c1 (labels `b1103-`, 02:37:53 to 02:39:21Z on 2026-12-22), then, because round 1 changed TS, the baseline and rows S1 to S4 again on c2 (labels `b1103r2-`, 04:41:25 to 04:42:28Z; `wakeWord.ts` and TW are unchanged, so W1 to W3 stand):
+
+| Row | File mutated | Test file run | On c1: failed of total, cases | On c2: failed of total, cases |
+|---|---|---|---|---|
+| BASE (the two new test files, unedited code) | none | TW and TS | 0 of 8 | 0 of 8 |
+| W1 | `wakeWord.ts` | TW | 1 of 4: T-K1 | not rerun |
+| W2 | `wakeWord.ts` | TW | 1 of 4: T-R2 | not rerun |
+| W3 | `wakeWord.ts` | TW | 2 of 4: T-R1, T-R3 | not rerun |
+| S1 | `IntentSurface.tsx` | TS | 2 of 4: IS-K2, IS-R1 | 2 of 4: IS-K2, IS-R1 |
+| S2 | `IntentSurface.tsx` | TS | 1 of 4: IS-G1 | 2 of 4: IS-G1, IS-K1 |
+| S3 | `IntentSurface.tsx` | TS | 2 of 4: IS-K1, IS-K2 | 2 of 4: IS-K1, IS-K2 |
+| S4 | `IntentSurface.tsx` | TS | 1 of 4: IS-K2 | 1 of 4: IS-K2 |
+
+0 restore failures in the 8 runs on c1 and in the 5 on c2; every run ended as expected (the runner's `expect_ok`). S2 now also fails IS-K1 (the Architect predicted it from the repaired case, which mounts with the toggle off; the campaign measured it); the contract's section 6 names the case each row must be killed by and each still is.
+
+### Type check, the whole UI suite and a real-browser check
+
+- `npx tsc -b` through `tsc_guarded.ps1` (milestones `bf1103-c1` and `bf1103-c2`): **exit 0 on c1** in 23.0 s (peak 1,383 MB) and **exit 0 on c2** in 21.1 s (peak 1,336 MB). The guarded vitest runs strip types, so the new test files were also type-checked before the Builder started (`tsc_oracle.ps1` on the emitted files, the lesson of BF-1102).
+- The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards, no gate), on c1 in a scratch work tree (02:43 to 03:05Z): shard 1 284 files, 3511 passed (702.3 s, peak 1,375 MB), shard 2 283 files, 3275 passed and 1 skipped (608.2 s, peak 1,454 MB): **567 files, 6786 passed and 1 skipped** (BF-1102's run: 565 files, 6778 and 1; the difference is this change's 2 new files and 8 new cases); the operator's live archive was unchanged after each shard. Round 1's repair changed one test file (`git diff --stat 7dde26a81 c26fb7396 -- ui` lists only TS, 19 insertions and 1 deletion), which Run M1, Run A and the campaign cover, so the suite was not run again.
+- Two real-browser checks by the orchestrator (record `live-bf1103-chromium.md`, outside the repository): Chromium through Playwright against vite dev servers of the candidate's and the base's work trees (the store is reachable as `window.__store` only in a dev build), every `/api/**` request answered inside the browser, both sockets stubbed and the model route answering 404, so nothing reached a vessel; a fake `SpeechRecognition` counts constructions, starts, aborts and stops. The first run (c1) had a flaw found by the Architect reading the probe: it set the stored toggle after each page had loaded, so two scenarios started with the toggle on; the record says so and **the rerun on c2's production code (identical to c1's) with the toggle set before the page loads and each page's premise asserted first** (toggle off, no recognizer, no model request, no indicator; true on all six pages) is the figure of record. Restart burst (twenty replacements of the agents Map, 100 ms apart): the candidate constructed 1 recognizer and aborted 0, made 2 model requests before and after, and the indicator read `fallback-armed` at every sample; the base constructed 21, aborted 20, made 42 model requests, and the indicator element was absent at 20 of 20 samples. Capture (a command delivered, the Map replaced twice inside the silence window): the candidate kept `fallback-capturing`, 1 construction, 0 aborts, and made one `POST /api/chat` with the message "what time is it"; the base constructed 3, aborted 2, dropped the capture and made no post. Race (the toggle turned off while the start waits for its held model request): the candidate ended with 0 constructions and no indicator; the base ended with one live recognizer and `fallback-armed` with the toggle off. The checks do not show the Captain's live check of section 12 (a real microphone and a vessel), the recognition's own `onend` restart (the fake never fires it), or Edge and Firefox.
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builders), by reading.
+
+- **Round 1** (the whole candidate c1, 37.5 minutes): `NOT READY`, `Size findings: 0`, nine P3 findings and none in the production code. R1: the browser recipe's race step followed the burst on the same page, so its toggle change was a no-op and it could pass without a pending start. R2: the Network-panel steps of the Captain's check hid the evidence they asked for (build order, filters, the socket recorded from the page's start). R3: the manual check did not establish a free microphone or a frame that replaces the Map. R4: three TS cases did not assert their premises (IS-K1 mounted with the toggle on, IS-K2 and IS-G1 did not assert that the Map was replaced). R5: the review brief promised current-list routing for every capture, but a capture started by a per-agent trigger commits to the callsign it had. R6: "a window of milliseconds" had no timing bound (0.5 to 2.6 s measured). R7: section 5 mixed the base's and the candidate's inventories. R8: "every start awaited in finally" was false for T-K1. R9: the orchestrator's own correction of section 7 miscounted the edits (seven stages for eight blocks). The Architect's repair: 16 pairs on the contract (A1 to A16) and the three repaired cases.
+- **Round 2** (the delta c1 to c2: the contract's 16 pairs and TS's three cases; 19 minutes): `READY`, `Size findings: 0`, no findings. R1 to R9 resolved; the reviewer ran the section 5 searches against the frozen commit, traced IS-K1, IS-K2 and IS-G1 and the mutation killers by reading (S2 now fails IS-G1 at the setter count and IS-K1 too), and read the oracle's parser forms unchanged. It did not verify by running: c2's focused runs, the base's red table, the campaign reruns, the browser rerun and the gate; those are the measurements above.
+
+### Departures
+
+None in the production code: its files at c2 equal the oracle's final stage, unchanged since c1. The contract's text changed after the build: two cells of section 7 (the Oracle and M1 rows) before it was saved (the draft said the checker stages E-T1 as a test block; it stages a block as a test block only when its id's prefix is a test-file key of a section 4 table, and E-T1's is not, so E-T1 is stage `final`), and 16 pairs after round 1 (one of which, A1, repairs the orchestrator's own miscount, R9). TS changed after round 1 (c2). The first browser run's record was corrected after the Architect found its flaw, and the rerun above replaced its capture and race rows.
+
+### Findings recorded
+
+- **W5** (section 9), to be filed on #2034 as a new item after the merge, after a duplicate search: the per-agent wake phrases (AD-718c) never reach the loop in production. The store's agents never carry `voice_profile` (the snapshot mapping `useStore.ts:3401-3413` lists no such field, and no production `setState` writes `agents` outside `useStore.ts`), and neither snapshot builder names `wake_phrase`; so the list IntentSurface hands the loop is empty, and the routing of a "computer ..." command by callsign has nothing to match. The repair needs a server field, so it is not UI-only.
+- **A second start while one is pending, with no teardown between them,** still overwrites the first's subscriptions; the effect pairs every start with a stop, so it cannot produce that sequence (section 9).
+- **F261 and F262 stay open on #2034** (the fallback label's wrong reason and a recognition that fails to start): the next change, BF-1104, drafted by the Architect on 2026-12-21 against this candidate.
+- **Stated limit** (section 9): the Captain's live check does not arrange the race of section 1.2 or a frame during a capture; the cases of section 4 and the orchestrator's browser scenarios above test both.
