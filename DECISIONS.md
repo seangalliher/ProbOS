@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2029 S6 -- BF-1037: orjson replaced by meteorjson through its compatibility extra (2026-12-22, #2029)
+- *Scope.* `pyproject.toml` (one dependency, one `[tool.uv]` table), `uv.lock`, the licence register, CI's discord job file list and its pin test, one new test file. Contract `prompts/bf-1037-s6-orjson-meteorjson.md`.
+- *Why.* orjson 3.11.8 carries Dependabot alerts 560 (critical, `dumps`), 561 (high) and 562 (medium) (the `loads` advisories), with no patched release, and chromadb imports orjson at module level. The Architect's ruling of 2026-12-22 (#2029) chose the fork inside the delegation.
+- *Mechanism.* `meteorjson-orjson` ships `meteorjson_orjson_startup.pth` (and a `.start` file, the Python 3.15 form of the same entry point, inert on 3.12), which puts a finder first on `sys.meta_path`; `import orjson` then returns the meteorjson module. `exclude-dependencies` keeps upstream orjson out of the lock, so an interpreter started without `site` fails the import instead of loading the old copy.
+- *Rejected.* A ProbOS stub named `orjson`; `override-dependencies`; waiting for a chromadb release without orjson.
+- *Reversal.* Revert C1 and re-sync. Before 2027-05-31, move to a patched orjson or a chromadb without it (the follow-up issue).
+
 ### BF-1102 -- the HXI's direct-message posts send the page's crew-scope token, and a crew-scope refusal is shown (2026-12-21, #2034 F9)
 - **The rule.** Every UI post to `POST /api/agent/{agent_id}/chat` goes through `jsonPost` (crewScopeFetch), so it carries `Authorization: Bearer <t>` when the page address has `?token=<t>` and no Authorization header otherwise. A refusal by `require_crew_scope` (401 `missing_or_malformed_authorization` or `invalid_token`, 403 `crew_scope_token_unavailable`), matched on status and code together, is shown in the Captain's words: a strip above the composer in the chat and for the open-mic voice turn (component state, so it shows with or without an active thread), the Ward Room's refusal strip. A refused call greeting stays quiet.
 - **Why.** #2034 F9 (moved from #2200): the route labels a message "captain" for any caller that reaches it; the UI must send the token before the main lane gates the route, or the HXI's own DMs fail, silently or as a false "(no response)".
