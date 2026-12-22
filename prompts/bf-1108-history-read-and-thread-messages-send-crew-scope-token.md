@@ -885,7 +885,7 @@ No `tsc` while a gate runs.
 - a refused channel reply or nested reply is silent today and clears its text.
 
 **Considered, deferred (the orchestrator files each on #2034 after the merge, after a duplicate search):**
-- **Start Work sends no token to a gated route:** `POST /api/threads/{id}/start-work` declares `require_crew_scope` (`threads.py:266-270`), and `todosApi.ts:104-111` posts with `Content-Type` only. On a token install the route refuses it with 401.
+- **Start Work sends no token to a gated route:** `POST /api/threads/{id}/start-work` declares `require_crew_scope` (`threads.py:266-270`), and `todosApi.ts:104-111` posts with `Content-Type` only. The route refuses it whenever `require_crew_scope` refuses a request that carries no token (§11 step 6's answers).
 - **`wardroom.py` gates no write route:** besides F266's posts, thread creation (`wardroom.py:277`; UI `WardRoomThreadList.tsx:21-30`, `author_id: 'captain'`) and the endorsements (`:366`, `:380`; UI `WardRoomEndorsement.tsx:19`, `voter_id: 'captain'`) take a Captain identity from the client. The main lane decides; the UI sites would join wave 9.
 
 **Stated limits (not deferred):**
@@ -956,7 +956,7 @@ No `tsc` while a gate runs.
 
 **Commit messages** end their prose with `Refs #2034`, before the standard trailers. **Pre-push scan:** `git log origin/main..HEAD --format=%B | grep -n -i -E "(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]:]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+"` prints nothing; run the same pattern over the title and the body.
 
-**What a person can observe.** Until the main lane's route change, only the request headers (the routes do not yet check the token). The refusal line shows only on a vessel with a crew-scope token configured, opened without it or with a wrong one, after the main lane gates `POST /api/threads/{id}/messages`. The seed rule (H4, H5) is not visible.
+**What a person can observe.** Until the main lane's route change, only the request headers (the routes do not yet check the token). The refusal line shows only after the main lane gates `POST /api/threads/{id}/messages`, when that route refuses the send (§11 step 6's `require_crew_scope` answers). The seed rule (H4, H5) is not visible.
 
 **The live check (the Captain's actions, after the merge; optional).**
 
@@ -978,7 +978,7 @@ Steps:
 | Step 3: an `Authorization` header | defect |
 | Any step: no answer | check the vessel first; the routes do not check the token until the main lane's change |
 
-**What the Captain cannot see:** the refusal line (it needs the main lane's change and a token install), the seed rule across an agent switch (H4, H5), and the marker's header (it is sent only when a meeting ends).
+**What the Captain cannot see:** the refusal line (it needs the main lane's change; §11 step 6 lists when that route refuses), the seed rule across an agent switch (H4, H5), and the marker's header (it is sent only when a meeting ends).
 
 **Without the Captain:** the orchestrator can run Playwright against the worktree on the vite dev server (`npx vite --host 127.0.0.1 --port <a free port>`, where `window.__store` exists), with the stubs and socket routes of BF-1102's section 12 recipe (`prompts/bf-1102-dm-posts-send-crew-scope-token.md`), plus:
 - `GET **/api/agent/*/chat/history`: 200 `{memories: []}` when `authorization` is `Bearer tok-f264`, otherwise 401 `{detail: 'missing_or_malformed_authorization'}`;
