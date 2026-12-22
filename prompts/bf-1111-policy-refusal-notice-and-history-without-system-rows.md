@@ -33,14 +33,15 @@ Files:
    - So in a warm 1:1 chat, the Captain's message stays unanswered and nothing says why.
 2. **`system` rows go back to the vessel as the agent's turns.**
    - The send's `history` (`:2006-2011`) and the 1:1 open-mic arm's `historyProvider` (`:2596-2602`) map every non-`user` row to `role: 'agent'`.
-   - The vessel puts the request's `history` into the turn (`agents.py:3657`), and the agent's prompt prints each row as `  {role}: {text}` (`cognitive_agent.py:11354-11360`).
+   - The vessel puts the last 10 rows of the request's `history` into the turn (`agents.py:3657`, `req.history[-10:]`), and the agent's prompt prints each as `  {role}: {text}` (`cognitive_agent.py:11354-11360`).
    - The buffer's `system` rows have two writers: the refusal (`:2398`) and AD-809's `/personality` answer (`:2388`).
-3. **The `/personality` answer is already shown.**
+3. **On the handler's success path, the `/personality` answer is already shown.**
    - The vessel appends the command and a `role="system"` reply to the thread (`agents.py:3099-3115`) and returns `thread_id` (`:3125-3128`).
    - Each committed row is pushed (`threads/__init__.py:1405-1414`, `:1583`; `runtime.py:1483-1517`).
    - The open thread reloads (`useStore.ts:3600-3625`; `ProfileChatTab.tsx:1693-1700`).
    - The view is pointed at the answered thread before `:2386` (`:2337`, `:2376`).
    - Its buffer row (`:2388`) is not what shows it; that row is only posted back.
+   - **Not on its failure path.** The handler and both appends share one `try` (`agents.py:3093-3115`). When any of them raises, the `except` branch sets the reply `Personality command failed; please try again.` (`:3116-3124`), and the route returns it with `thread_id` and `system: true` (`:3125-3132`), with no reply appended. The UI's `system: true` branch writes it only to the buffer (`:2386-2390`), which a chat with an active thread does not show (`profileTranscript.ts:100-106`), so that reply is hidden. The UI cannot tell it apart: `applied` is `None` for a list, a clear and an unknown name too (`personality_command.py:49`, `:59`, `:70`), and the response carries no other field. The fix is the vessel's: append the failure reply, as `/mode` does on every path (`mode_command.py:134-142`). It is outside this UI wave: §9 FU6.
 4. **F271.** `threadRows` (`ProfileChatTab.crewScope.f9.test.tsx:231-234`) has one call site (`:335`).
 
 ## 2. Solution (where another section restates a rule, this section governs)
@@ -56,7 +57,7 @@ Files:
    - `historyTurns(messages)` returns the rows that are not `system`, then the last 20 of them.
    - `sendText`'s `history` and the 1:1 arm's `historyProvider` are built from it, with their mappings unchanged.
    - With no `system` row in the buffer, both histories are as before.
-3. **`/personality` is unchanged.** Its answer shows from the thread (§1.3), and its buffer row stays: hidden while the view shows a thread, and no longer posted.
+3. **`/personality` is unchanged.** On the handler's success path its answer shows from the thread (§1.3), and its buffer row stays: hidden while the view shows a thread, and no longer posted. Its failure reply stays hidden in a chat with an active thread, as on the base (§1.3; FU6, the vessel's).
 4. **F271.** P1 calls `threadRows()`, which gives it a second call site.
 5. **Visible text.**
    - The refusal's text is unchanged: `denialNotice` (`chat/policyDenial.ts:46-48`), `Policy refused this request (rbac). Nothing was sent.` for the reason `rbac`, which is 53 characters.
@@ -70,7 +71,7 @@ Files:
 - A second notice slot: a second state and a second fence for the same "the vessel refused this turn".
 - Keeping the refusal as a buffer row in a chat without a thread: two places for one send's two refusal kinds, a `system` row to filter, and a rule for "warm at answer time".
 - Sending `system` rows as `role: 'system'` (BF-813's IntentSurface form): the agent's prompt would print the HXI's own sentence ("Nothing was sent.") as context.
-- A notice for `/personality`: the thread already shows the vessel's row, so it would show twice.
+- A notice for `/personality`: on success the thread already shows the vessel's row, so it would show twice; a notice for its failure alone needs a signal the response does not carry (§1.3).
 - Changing the meeting arm's `historyProvider`: its result goes to `submitTranscript` (`conversationController.ts:652`), which takes only `text` (`ProfileChatTab.tsx:2533-2536`), so it is never posted.
 
 *Decided by the Architect within the delegated envelope:* an existing text moves to an existing slot, and the HXI stops posting its own notes as turns. No security or governance control changes.
@@ -203,9 +204,9 @@ REPLACE:
 | T1 `ui/src/components/profile/__tests__/ProfileChatTab.crewScope.f9.test.tsx` |
 | T2 `ui/src/components/profile/__tests__/ProfileChatTab.bf718.test.tsx` |
 
-- **T1** keeps BF-1102's harness: the real ProfileChatTab, conversation controller, speech arbiter and crewScopeFetch, with doubles only at the edges. It gains two constants, one helper with two call sites (`mountWarm`: P1 and H3) and one `describe` block.
+- **T1** keeps BF-1102's harness: the real ProfileChatTab, conversation controller, speech arbiter and crewScopeFetch, with doubles only at the edges. It gains two constants, one helper with two call sites (`mountWarm`: P1 and H3) and one `describe` block, and its `resetStore` also clears `composerDrafts` (T1-E4).
 - **T2** rewrites one case. That case pinned the refusal as a buffer row in a warm thread, which is the defect.
-- **State after a failed assertion:** no new case holds a deferred request (every answer is immediate). T1's existing `afterEach` (`:299-308`) unmounts, resets the controller and the arbiter, unstubs, clears storage, resets the store and restores `/`.
+- **State after a failed assertion:** no new case holds a deferred request (every answer is immediate). T1's existing `afterEach` (`:299-308`) unmounts, resets the controller and the arbiter, unstubs, clears storage, resets the store and restores `/`. With T1-E4 the store reset also clears `composerDrafts`, the composer's draft map, which an open-mic transcript writes through `setInput` (`ProfileChatTab.tsx:453-460`, `:2604-2605`; H2's `captainSays('hello')`). Before T1-E4 it cleared only the legacy `chatDrafts`, and no global setup resets the map (Absence 12). **Stated limit:** the `scrollIntoView` shim of T1's `beforeEach` (`:290-295`, BF-1102's) is not removed. It is installed only when jsdom lacks the method, with the same `vi.fn()` value each time, and `vitest.config.ts` does not turn off per-file isolation (it has no `isolate` key), so the shim cannot reach another test file. Restoring it would change a BF-1102 line for no observable effect.
 
 | Case | Base | The first assertion that fails on the base (after the case's premise) |
 |---|---|---|
@@ -216,7 +217,7 @@ REPLACE:
 | H3 | red | the second POST's `history` is `[{user, '/personality formal'}, {agent, PERSONALITY}]`, expected the first row only (premise: the buffer holds the `system` row after the answer, and no notice shows) |
 | T2 case | red | the notice is absent (`getByTestId` throws inside `waitFor`) |
 
-Totals: 5 new cases (5 red); 1 rewritten case (red on the base).
+Totals: 5 new cases (5 red); 1 rewritten case (red on the base). The saved base run (6 red, 39 green) predates T1-E4; T1-E4 changes no case's setup, and M1 measures the table again with it.
 
 **Green guards** (unchanged, in Runs A and B):
 - T1's V-S1 to V-F2: the slot's key on the agent, its clearing at the next attempt, and the fence `:2315` that now also serves the policy refusal.
@@ -397,6 +398,24 @@ describe('BF-1111 a policy refusal is shown above the composer, and no system ro
 });
 ```
 
+**T1-E4**
+SEARCH:
+```tsx
+    voiceEnabled: false,
+    chatDrafts: {},
+  });
+}
+```
+REPLACE:
+```tsx
+    voiceEnabled: false,
+    chatDrafts: {},
+    composerDrafts: new Map(), // BF-1111: the composer's draft, which an open-mic transcript writes (H2)
+  });
+}
+```
+(T1's `resetStore`, run by `beforeEach` and `afterEach`; the same reset as `ProfileChatTab.crewScope.f264.test.tsx:201`. The SEARCH occurs once: `voiceEnabled: false,` also appears in `seed`, which is not followed by `chatDrafts`.)
+
 ### 4.2 `ui/src/components/profile/__tests__/ProfileChatTab.bf718.test.tsx`
 
 **T2-E1**
@@ -434,7 +453,7 @@ REPLACE:
   - `ad1062:149` and `src/__tests__/ProfileChatTab.personality.test.tsx` emulate the send and never mount the component.
   - `bf1088:386`, `crewScope.f264.test.tsx:150-155` and `conversationController.test.ts:963` (its own provider).
 - **Readers as text** (Absence 5): `ProfileChatTab.tsx?raw` in 7 files, and the glob `singleEntry.guard.ad1308.test.ts:9-12`. None asserts a line §3 changes; the guard's predicates match `open*` names only.
-- **Mocks:** T1 and T2 mock audio, camera, `MeetingView` and `WorkspaceFilesRail` only. `ProfileChatTab` itself is replaced in other files, where these lines do not run.
+- **Mocks:** T1 and T2 mock audio, camera, `MeetingView` and `WorkspaceFilesRail` only. Fourteen other files mock `ProfileChatTab` (Absence 11). Two of them call through to the real component in one case each, and neither case sends a chat turn: `CompactApp.sidebar-integration.test.tsx:36-43` (`chatMode.real`, set at `:100`) and `CompactApp.shell.ad1308s3b.test.tsx:45-56` (`hoisted.realChat`, set at `:284`; the case asserts no POST at `:304`). So no behaviour §3 changes is reached there. The other twelve render a stub.
 
 ## 6. Mutation table (orchestrator campaign, guarded runner, one worker)
 
@@ -484,8 +503,8 @@ REPLACE:
 
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
-| Oracle | orchestrator, before M1 | §4's, then §3's | From the saved prompt, on the base: apply T1-E1 to T1-E3 and T2-E1 (stage `tests`), then PC-E1 to PC-E7 (stage `final`). Each SEARCH must match exactly once on the working-tree (CRLF) form, and each §6 `old` once in stage `final`. Type-check the emitted files in a scratch tree (`tsc_oracle.ps1`) before M1. | the base tree; the sha256 of each stage's emitted files |
-| M1 | Builder | T1-E1 to T1-E3, T2-E1 | Apply them on the base; run Run M1. §4's table must hold: P1, P2, H1, H2, H3 and the T2 case red at the named assertions, every other case of both files green. Any departure is a hard stop. | each case's result and first failing assertion; both files' sha256 against stage `tests` |
+| Oracle | orchestrator, before M1 | §4's, then §3's | From the saved prompt, on the base: apply T1-E1 to T1-E4 and T2-E1 (stage `tests`), then PC-E1 to PC-E7 (stage `final`). Each SEARCH must match exactly once on the working-tree (CRLF) form, and each §6 `old` once in stage `final`. Type-check the emitted files in a scratch tree (`tsc_oracle.ps1`) before M1. | the base tree; the sha256 of each stage's emitted files |
+| M1 | Builder | T1-E1 to T1-E4, T2-E1 | Apply them on the base; run Run M1. §4's table must hold: P1, P2, H1, H2, H3 and the T2 case red at the named assertions, every other case of both files green. Any departure is a hard stop. | each case's result and first failing assertion; both files' sha256 against stage `tests` |
 | M2 | Builder | PC-E1 to PC-E7 | Runs A and B: all green | each run's counts and warning lines; `ProfileChatTab.tsx`'s sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
@@ -498,8 +517,8 @@ REPLACE:
 
 ## 8. What does not change
 
-- **The routes and the vessel.** The 403 body, the `/personality` handler and its thread rows, and the agent's prompt.
-- **The `/personality` answer's display** (the thread's row) and its buffer row (`:2388`).
+- **The routes and the vessel.** The 403 body, the `/personality` handler and its thread rows (and its failure branch, which appends no reply: FU6), and the agent's prompt.
+- **The `/personality` answer's display** (the thread's row on success; nothing in a chat with an active thread on failure, as on the base) and its buffer row (`:2388`).
 - **The notice slot:** its test id, its place, its style, its key on the agent, the fence `:2315`, and its clearing (`:1995`, `:2607`).
 - **The crew-scope refusal texts and handling** (`crewScopeFetch.ts:58-70`).
 - **The meeting arm's `historyProvider`** (`:2512-2519`), and the group send's refusal text (BF-1108).
@@ -509,14 +528,15 @@ REPLACE:
 
 ## 9. Follow-ups
 
-**Settled here:** #2034 F268 (the refusal is shown; no `system` row is posted as history) and F271 (`threadRows` has two call sites: V-S2 and P1).
+**Settled here:** #2034 F268's UI part (the refusal is shown; no `system` row is posted as history; the `/personality` answer already shows on the handler's success path) and F271 (`threadRows` has two call sites: V-S2 and P1). F268's residual, the `/personality` failure reply, is FU6.
 
-**Considered, deferred** (the orchestrator files each on #2034 after the merge, after a duplicate search; FU1, FU2, FU5 and F269 belong to one later controller wave, with F270):
+**Considered, deferred** (the orchestrator files each on #2034 after the merge, after a duplicate search; FU1, FU2, FU5 and F269 belong to one later controller wave, with F270; FU3 and FU6 are addressed to the main lane):
 - **FU1: the 1:1 open mic drops a policy refusal without a word.** `conversationController.ts:669-680` reads a 401 or 403 body only for `crewScopeRefusal`, so an `intent_denied` 403 returns to listening with no notice.
 - **FU2: the 1:1 open mic treats a `/personality` answer as the agent's reply.** `conversationController.ts:684` reads `json.response` with no `system` check, then `onAgentReply` (`ProfileChatTab.tsx:2620-2625`) writes an `agent` row and the reply may be spoken.
 - **FU3: a policy-refused Captain message stays a `user` row of the buffer** (`ProfileChatTab.tsx:2282`), so the next send's `history` carries it to the agent. Whether a refused text may reach the agent by that path is for the main lane to examine. If the vessel's policy hooks do not see `history`, closing it is a Captain decision then.
 - **FU4: the meeting arm's `historyProvider` is computed and discarded** (§5). It is a size finding.
-- **FU5: the 1:1 open mic's history rows carry `content`** (`ProfileChatTab.tsx:2600-2602`, `conversationController.ts:106`), **while the agent's prompt reads `text`** (`cognitive_agent.py:11359`). By reading, each open-mic history row reaches the prompt with no text.
+- **FU5: the 1:1 open mic's history rows carry `content`** (`ProfileChatTab.tsx:2600-2602`, `conversationController.ts:106`), **while the agent's prompt reads `text`** (`cognitive_agent.py:11359`). The UI posts up to 20 rows, and the vessel keeps the last 10 (`agents.py:3657`). By reading, on this dispatch path each row it keeps reaches the prompt with empty text.
+- **FU6 (main lane, a vessel change): a failed `/personality` command's reply is not appended to the thread** (`agents.py:3116-3132`; the inline `/personality` of `chat.py:566-585` has the same shape), so a chat with an active thread shows nothing (§1.3). `/mode` appends its failure reply (`mode_command.py:134-142`). Once the vessel appends it, the thread's push and load show it, with no HXI change. F268's box is ticked when FU6 is filed (§11 step 6).
 - **F269 (post on #2034 as reading results; not re-filed).**
   - The open-mic post carries no `thread_id` (`conversationController.ts:667`), so the vessel answers in the agent's default thread (`agents.py:3066-3068`).
   - A view of that thread gets the reply by the vessel's push, which needs the Captain's optional live check.
@@ -531,14 +551,22 @@ REPLACE:
 > 1. A body for which `policyDenialOf` is non-null sets the notice to `denialNotice(...)` through the existing fence (`:2315`) and returns: no buffer row, no thread row, no speech, no `'(no response)'` (P1, P2, the T2 case).
 > 2. A crew-scope refusal is handled exactly as before (T1 V-S1 to V-F2).
 > 3. `historyTurns` drops exactly the `system` rows, then takes the last 20 (H1). Both posting sites use it (H1, H2, H3). With no `system` row, both histories are as before.
-> 4. The `/personality` path is unchanged (H3's premise).
+> 4. The `/personality` path is unchanged (H3's premise); its failure reply, which the vessel does not append to the thread, stays out of scope (contract §1.3, FU6).
 > 5. The meeting arm's provider, the group send and every other path are unchanged (section 8).
 > 6. Each new case asserts its premise first, and its title starts with its case id. `mountWarm` and `threadRows` each have two call sites.
 > 7. The comments added in section 3 state only what the code does.
 >
 > **Consumers:** section 5. **Live probes:** none.
 
-## 11. Tracking (M3, the orchestrator, after merging `origin/main`; after BF-1110's steps in this batch; in this order)
+## 11. Tracking (M3, the orchestrator, after merging `origin/main`)
+
+**Batch order.** BF-1110 and BF-1111 share one gate, one ledger run and one documents commit. This order supersedes BF-1110 §11's standalone steps 7 and 8 for this batch; BF-1110's frozen text is not edited.
+1. BF-1110 §11 steps 1 to 5, then this section's steps 1 to 5 (BF-1111's `PROGRESS.md` and `DECISIONS.md` entries go above BF-1110's).
+2. This section's step 7, once for the batch.
+3. This section's step 8, once for the batch.
+4. After the merge: BF-1110 §11 step 6, then this section's step 6.
+
+The numbers below are this section's steps. They are carried out in the batch order, not in numeric order.
 
 **Before step 3:** `grep -c -F "### BF-1111 -- " DECISIONS.md` prints 0.
 
@@ -548,23 +576,23 @@ REPLACE:
    - **Change** (§2; the Captain rebuilds `ui/dist`, no restart);
    - **Tests:** "§4's counts; the mutation campaign of record";
    - **The Captain sees** (§12);
-   - "F269 reading results posted; FU1 to FU5 filed";
+   - "F269 reading results posted; FU1 to FU6 filed (FU3 and FU6 for the main lane)";
    - the contract path.
 3. **`DECISIONS.md`:** directly under `## Era V`, above BF-1110's entry, in ASCII:
 
    ### BF-1111 -- a policy refusal in the profile chat is a notice, and HXI notes are not posted as turns (`<date>`, #2034 F268)
    - **The rule.** A policy refusal (`intent_denied`) of a turn sendText posts is shown in the notice above the composer that BF-1102 made for crew-scope refusals, with or without an active thread; it is not a per-agent buffer row. The history a profile-chat turn posts (sendText, the 1:1 open-mic arm) leaves out `system` rows and keeps the last 20 of the rest.
-   - **Why.** #2034 F268: in a chat with an active thread the transcript is the thread's, so a buffer-only refusal was not shown; and every non-user buffer row was posted as role agent, which the agent's prompt prints as its own turn.
-   - **Not covered.** The 1:1 open mic's policy refusal, its /personality answer and its history text key (FU1, FU2, FU5); a refused Captain message in the next history (FU3).
-   - **Rejected.** A local thread row (dropped on the next load); a second notice slot; system rows sent as role system; a notice for /personality (the thread already shows the vessel's row).
+   - **Why.** #2034 F268: in a chat with an active thread the transcript is the thread's, so a buffer-only refusal was not shown; and every non-user buffer row was posted as role agent, and the vessel prints the last 10 posted rows in the agent's prompt as its own turns.
+   - **Not covered.** The 1:1 open mic's policy refusal, its /personality answer and its history text key (FU1, FU2, FU5); a refused Captain message in the next history (FU3); a failed /personality command's reply, which the vessel does not append to the thread, so a chat with an active thread shows nothing (FU6, main lane).
+   - **Rejected.** A local thread row (dropped on the next load); a second notice slot; system rows sent as role system; a notice for /personality (on success the thread already shows the vessel's row, and no field of the response marks a failure).
 4. **`docs/development/roadmap.md`:** no row.
 5. **`docs/research/reference-projects.md`:** no row (UI plumbing; no listed project was examined).
 6. **#2034, after the merge (the orchestrator owns GitHub; #2034 stays open).**
-   - Post: `F268 done by BF-1111 in pull request #<n> (merge commit <sha>, <date>): a policy refusal of a profile-chat send is shown above the composer with or without an active thread, and the posted history leaves out system rows. The /personality half of F268 did not hold: the vessel appends that answer to the thread (routers/agents.py, AD-809), and the thread shows it. F271 settled: threadRows has two call sites. Contract: prompts/bf-1111-policy-refusal-notice-and-history-without-system-rows.md.`
+   - Post: `F268 done by BF-1111 in pull request #<n> (merge commit <sha>, <date>): a policy refusal of a typed or call-spoken profile-chat send is shown above the composer with or without an active thread, and the posted history leaves out system rows. The /personality half of F268 holds only on the handler's failure path. On success the vessel appends the command and its reply to the thread (routers/agents.py, AD-809), and the thread shows it. When the handler or an append raises, the route returns "Personality command failed; please try again." with system: true and appends no reply, so a chat with an active thread shows nothing. That residual is a vessel change, filed for the main lane as <FU6's item id>. F271 settled: threadRows has two call sites. Contract: prompts/bf-1111-policy-refusal-notice-and-history-without-system-rows.md.`
    - Post §9's F269 reading results under F269.
-   - File FU1 to FU5 as new items, numbered after #2034's highest item id, after a duplicate search. FU3 is addressed to the main lane.
-7. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`, once for the batch.
-8. **One documents commit for the batch,** staged by path. Verify that `gen_ad_ledger.py --check` exits 0 and that `grep -c -F "### BF-1111 -- " DECISIONS.md` prints 1.
+   - File FU1 to FU6 as new items, numbered after #2034's highest item id, after a duplicate search; FU3 and FU6 are addressed to the main lane. File FU6 before the F268 post, which names its id; then tick F268's box.
+7. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`, once for the batch, in place of BF-1110's step 7.
+8. **One documents commit for the batch,** in place of BF-1110's step 8, staged by path: both prompts' Build notes, both `PROGRESS.md` and `DECISIONS.md` entries, and the ledger pair. Verify that `gen_ad_ledger.py --check` exits 0, and that `grep -c -F "### BF-1110 -- " DECISIONS.md` and `grep -c -F "### BF-1111 -- " DECISIONS.md` each print 1.
 
 ## 12. PR text rules and the live check
 
@@ -601,10 +629,10 @@ Steps:
 
 | Result | Decision |
 |---|---|
-| Steps 1 and 2 as expected | the change works as section 2 says; acceptance is section 13 |
+| Steps 1 and 2 as expected | a typed send's posted history leaves out the `/personality` answer (§2.2, `sendText` only). This check does not reach the policy-refusal notice or the open-mic history: the notice rests on P1, P2, the T2 case and the routed runs W and C, the open-mic history on H2. Acceptance is section 13 |
 | Step 2: an entry with `Available personalities:` in `history` | defect |
 | Step 1: an amber line | defect |
-| Step 1: no note in the transcript | the vessel's push or the thread load did not land: not this change; paste it on #2034 |
+| Step 1: no note in the transcript | read the response in the Network tab. If its `response` is `Personality command failed; please try again.`, it is FU6 (the vessel appends no failure reply); otherwise the vessel's push or the thread load did not land. Neither is this change: paste it on #2034 with that response |
 | Anything else | not classified here: paste it on #2034, and the orchestrator triages it |
 
 **What the Captain cannot see:** a policy refusal, unless the vessel's policy refuses one of his messages. The cases P1, P2 and the run below cover it.
@@ -613,15 +641,16 @@ Steps:
 - Viewports 1280×800 and 390×844, each in a new browser context without `hasTouch`. A pad needs a coarse pointer and the mobile breakpoint (`usePadDevice.ts:43-44`), so the desktop entry is kept.
 - Routes:
   - the base of BF-1102's section 12 (`page.route('**/api/**')` answers each request, and the event and avatar sockets are answered by `routeWebSocket`);
-  - `GET **/api/threads/*/messages*`: `{messages: []}`;
+  - `GET **/api/threads/*/messages*`: `{thread_id: <the thread id of the request's path, URL-decoded>, messages: []}`, exactly these two keys: `repairThreadMessages` (`threadApi.ts:816-820`) refuses any other key set or another id, and `listMessages` (`:843-852`) reads `messages`;
   - `POST **/api/agent/ezri/chat`: one stub per run, below. Record every request body.
 
 Runs (after `page.goto('/')`, waiting for `window.__store` and dismissing "Welcome to ProbOS"; seed `ezri` into `agents` as BF-1102's recorded runs do):
 - **W (warm):** seed `chatThreads` with a default 1:1 thread `t-ezri` (participants the Captain and `ezri`, `metadata.is_default: true`) and `threadIdByAgent` `ezri → t-ezri`. Call `openAgentProfile('ezri')`. The chat answers 403 `{error: 'intent_denied', intent: 'x', reason: 'rbac'}`. Type `hello` and press Enter.
+  - Assert, before typing (W and P; a cold chat loads no thread): the route answered at least one `GET .../messages` for `t-ezri`, and `window.__store.getState().liveDrops` holds no record whose `detail` is `fetch_failed` (`ProfileChatTab.tsx:1065-1068`), so the transcript load succeeded.
   - Assert: `getByTestId('bf1102-crew-scope-notice')` has the text `Policy refused this request (rbac). Nothing was sent.`
-  - Assert: its box lies inside the viewport's width, its `scrollWidth <= clientWidth`, and its bottom is at or above the composer textarea's top.
-  - Record its height and computed line height (lines = height / line height).
-- **C (cold):** as W without the thread seeding. The same assertions, plus `getByText(<that text>)` matches exactly one element.
+  - Assert: its box lies inside the viewport's width, its `scrollWidth <= clientWidth`, and its bottom is at or above the top of the composer, `getByPlaceholder('Message...')` (an `<input>`; the component has no `<textarea>`).
+  - Record its height, its computed `line-height` and its vertical padding (`6px` each side, `:3070`), and its line count as the number of distinct `top` values among the `getClientRects()` of a `Range` over its text node. Its height includes the padding, so height divided by line height is not a line count.
+- **C (cold):** as W without the thread seeding. W's notice assertions (not its load assertion), plus `getByText(<that text>)` matches exactly one element.
 - **P (history):** as W. The first chat answer is 200 `{system: true, response: 'Available personalities: a, b.', thread_id: 't-ezri'}`, every later one 200 `{response: 'stub reply'}`. Send `/personality list`, then `next`. Assert: the second request's `history` has no entry whose `text` is `Available personalities: a, b.`
 
 A routed stub cannot show whether the vessel's policy hooks answer a real message with this 403, the vessel's push of the `/personality` row, or what the agent's prompt receives.
@@ -646,7 +675,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 - Internal: BF-813 (IntentSurface keeps a server-composed notice as `role: 'system'`; **considered, rejected** here, §2), BF-812, BF-1102 (the notice and its fence), AD-809, AD-430b.
 - `docs/research/reference-projects.md`: not examined (UI plumbing; date used 2026-12-22).
 - Blind spots settled:
-  - the `/personality` premise (the vessel already appends it);
+  - the `/personality` premise: the vessel appends the answer on the handler's success path only, and its failure reply is not appended (§1.3, FU6; found in review round 1);
   - the meeting arm's provider is never posted;
   - the order of filter and slice (H1, R2);
   - a cold refusal moves from a row to the notice (P2);
@@ -679,6 +708,15 @@ api.py 224-240 403 {error, intent, reason}; agents.py 3066-3068 default thread; 
   row; 3125-3128 thread_id); 3656-3657 session_history; api_models.py 183 history list[dict[str, str]]
 threads/__init__.py 1381-1414, 1583; runtime.py 1483-1517, 1547-1549; cognitive_agent.py 11354-11360
 personality_command.py 41-51 list; 53-57 clear
+agents.py 3093-3115 try (3099, 3106 the two appends); 3116-3124 except: failure reply, nothing appended; 3125-3132 the one return;
+  3657 req.history[-10:]
+personality_command.py 41-51 list, 53-61 clear, 63-72 unknown name (applied None at 49, 59, 70); 74-81 set (applied arg at 80)
+mode_command.py 134-142 /mode's failure reply appended (_append_transcript at 142); chat.py 549-585 inline /personality, same shape
+ProfileChatTab.tsx 453-460 composerDrafts read, setInput; 1058-1069 repairThreadMessages, fetch_failed drop; 3070 padding 6px 12px;
+  3122, 3253 the only <input> elements, 3259 placeholder="Message..."; no <textarea>
+threadApi.ts 800-835 repairThreadMessages (816-820 exact keys and thread id); 843-852 listMessages
+useStore.ts 705 liveDrops; 3302-3314 recordLiveDrop; 820, 1948, 1952-1957 composerDrafts
+f9 test 171-189 resetStore (187 chatDrafts only); 290-295 the scrollIntoView shim; vitest.config.ts 9 setupFiles, no isolate key
 d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py   CEILING AD-1433, NEXT AD-1434 (unused: this is a BF)
 git log --all --format=%s | grep -E "BF-11(0[6-9]|1[0-9])"   BF-1107 to BF-1110 only
 gh issue list --state all --search "BF-1110 in:title" / "BF-1111" / "BF-1112"   [] each
@@ -694,11 +732,14 @@ The Grep tool (ripgrep) ran at `D:\ProbOS-worktrees\speech-hxi-f114`. In the tab
 |---|---|---|---|---|
 | 1 | Production writes `system` rows into the per-agent buffer only at `ProfileChatTab.tsx:2388` and `:2398` | Grep `addAgentMessage\(` in `ui/src`; Grep `agentConversations` in `ui/src`, glob `!**/__tests__/**` | production `addAgentMessage` calls: `ProfileChatTab.tsx:1467`, `:2146`, `:2163`, `:2195`, `:2274`, `:2282`, `:2388`, `:2397`, `:2403`, `:2457`, `:2625`; only `:2388` and `:2397-2398` pass `'system'`. Setters: `useStore.ts:2342`, `:2386`, `:2393` | yes |
 | 2 | The buffer's readers are those of §5 | the second Grep of row 1 | `CompactApp.tsx:112`; `canvas/agents.tsx:196`, `:267`; `ProfileChatTab.tsx:448`, `:2005`, `:2513`, `:2597`; `profileTranscript.ts:98` (a comment); `useStore.ts` type, initial value and setters | yes |
-| 3 | The only mounted test of the two notes is bf718's | Grep `Policy refused\|intent_denied\|system: true\|Personality set\|denialNotice` in `ui/src`, glob `**/*ProfileChatTab*` | `bf718.test.tsx:442`; `ad1062.test.tsx:149` (greeter mirror); `src/__tests__/ProfileChatTab.personality.test.tsx:5`, `:69`, `:70` (its own `sendChatTurn`); production `:11`, `:2383-2384`, `:2398` | yes |
-| 4 | Tests that read a posted history | Grep `\.history\b\|history\)\.to\|historyProvider` in `ui/src`, glob `**/{ProfileChatTab*,conversationController*}.test.{ts,tsx}` | `bf1088.test.tsx:386`; `crewScope.f264.test.tsx:152`; `conversationController.test.ts:963`; the rest are `window.history` or fixture names | yes |
+| 3 | On the base, the only test that mounts the real ProfileChatTab and reaches either note is bf718's; every other match is a helper, another surface, or a test that emulates the send | Grep `Policy refused\|intent_denied\|system: true\|Personality set\|denialNotice\|policyDenialOf` in `ui/src`, no glob, output count | 11 files, 40 lines: `components/IntentSurface.tsx` (3), `__tests__/IntentSurface.bf812.test.tsx` (1), `components/wardroom/WardRoomThreadDetail.tsx` (3) and its `bf812` test (3): other surfaces; `chat/policyDenial.ts` (6), `chat/__tests__/policyDenial.test.ts` (13), `utils/__tests__/crewScopeFetch.refusal.f9.test.ts` (1): helpers and their tests; `ProfileChatTab.tsx` (5): production; `ProfileChatTab.bf718.test.tsx` (1): mounted, rewritten (T2-E1); `ProfileChatTab.ad1062.test.tsx` (1, greeter mirror) and `src/__tests__/ProfileChatTab.personality.test.tsx` (3, its own `sendChatTurn`): emulate the send. Mounted call-throughs: Absence 11 | yes |
+| 4 | Tests that read a posted history | Grep `body\.history\|history\)\.to\|historyProvider\|\.history as` in `ui/src`, no glob; Grep `history` in `ProfileChatTab.crewScope.f264.test.tsx` | `ProfileChatTab.bf1088.test.tsx:386`; `conversationController.test.ts:963` (its own provider); `IntentSurface.refusalNotAgentTurn.test.tsx:136`, `:139` (IntentSurface's post, not this file's); `useStore.test.ts:195`, `:203`, `:700`, `:717` (`chatHistory`, not a post); production `conversationController.ts:106`, `:646`, `ProfileChatTab.tsx:2512`, `:2596`. Second Grep: `f264:152` (each chat POST's `history`, serialised); the rest are its history read (`/chat/history`) and `window.history` | yes |
 | 5 | No text reader asserts a line §3 changes | Grep `import\.meta\.glob\|\?raw` in `ui`, glob `!{node_modules,dist}/**`; Grep `'system'\|slice\(-20\)\|historyProvider\|role === 'user'\|crewScopeNotice\|bf1102\|denialNotice\|policyDenialOf\|data\?\.system\|fullHistory\|agentConversations\|selectTranscriptMessages\|personality` in the 8 reader files | `ProfileChatTab.tsx?raw` in voice.balancedEnd, a2ui, ad1062, ad1075, audioControl, threadTranscript, voicewave; glob `singleEntry.guard.ad1308.test.ts:9-12`. Second Grep: `ad1062:49` (its own mirror), audioControl's `agentConversations` reads (state, not source), threadTranscript's `selectTranscriptMessages` calls and `:101-102` (a DTO); no source assertion | yes |
 | 6 | The meeting arm's history is not posted | Grep `historyProvider\|submitTranscript` in `conversationController.ts`; Read `ProfileChatTab.tsx:2529-2536` | `:646` history, `:650-652` passed to `submitTranscript`; the view's `submitTranscript` is `async (text: string)` and calls `send(text)` | yes |
 | 7 | `threadRows` had one call site | Grep `threadRows` in the f9 test | `:231` (definition), `:335` | yes |
 | 8 | Every `system: true` answer of the vessel names its thread | Grep `"system": True` in `src/probos` | `mode_command.py:147-148`, `agents.py:3127-3128`, `chat.py:580-581`, each with `thread_id` | yes |
 | 9 | The agent's prompt prints posted history as `role: text` | Grep `session_history` in `src/probos` | `agents.py:3657` (the source), `cognitive_agent.py:11354-11360` (the renderer); `deferred_turns.py:342-344` copies it; `thread_fanout.py` builds its own; `chat.py:272`, `federation/bridge.py:2019` set `[]` | yes |
 | 10 | The open mic's policy refusal is not shown (FU1) | Read `conversationController.ts:666-699` | a 401 or 403 calls `onRefused` only when `crewScopeRefusal` is non-null; otherwise `listening` | yes |
+| 11 | Of the files that mock `ProfileChatTab`, two can render the real one, and neither sends a chat turn | Grep `vi\.mock\([^)]*ProfileChatTab\|vi\.doMock\([^)]*ProfileChatTab` in `ui/src`; Grep `chatMode\.real\s*=\|Message\.\.\.\|/chat` in `CompactApp.sidebar-integration.test.tsx`; Grep `realChat\s*=\|hoisted\.realChat\|sendTyped\|Message\.\.\.` and the two literals `/chat'` and `/chat` + backtick in `CompactApp.shell.ad1308s3b.test.tsx`; Read `MobileShell.conversation.ad1308s3b.test.tsx:32-43` | 14 files. Call-through: `CompactApp.sidebar-integration.test.tsx:36-43` (`chatMode.real`: false at `:50`, true at `:100`; no `Message...` and no `/chat` in the file) and `CompactApp.shell.ad1308s3b.test.tsx:45-56` (`hoisted.realChat`: false at `:203`, true at `:284` in case 6.9-3, which finds the composer at `:291` and asserts `net.posts()` is `[]` at `:304`). `MobileShell.conversation.ad1308s3b.test.tsx:32` imports no original (a stub). The other 11 return a stub | yes |
+| 12 | Nothing but T1-E4 resets `composerDrafts` for T1 | Grep `composerDrafts` in `ui/src`, no glob; Grep `composerDrafts\|chatDrafts\|setState\|scrollIntoView` in `ui/src/test`; Grep `^import\|renderHelpers\|INITIAL_STATE` in the f9 test; Grep `isolate\|pool\|setupFiles` in `ui`, glob `{vite,vitest}.config.*` | production `useStore.ts:820`, `:1948`, `:1952-1957`, `ProfileChatTab.tsx:453`; the f9 test: none; nine other test files set or read it themselves; `ui/src/test`: only `renderHelpers.tsx:23`, `:27`, which the f9 test does not import (imports `:5-84`); config: `vitest.config.ts:9` `setupFiles` only | yes |
+| 13 | No field of the route's `/personality` response tells a failure from a list, a clear or an unknown name; nothing appends the failure reply | Grep `applied` in `personality_command.py`; Read `agents.py:3060-3139`; Grep `"system": True\|failed; please try again` in `src/probos`; Read `chat.py:545-586`, `mode_command.py:100-151` | `applied: None` at `:49` (list), `:59` (clear), `:70` (unknown), `applied: arg` only at `:80`; `agents.py:3121-3124` sets `applied: None`, and the one return `:3125-3132` carries `response`, `thread_id`, `system`, `applied`, `dag`, `results` on every path; both appends are inside the `try` (`:3099`, `:3106`); `chat.py:549-585` has the same shape; `/mode` appends on every path, failure included (`mode_command.py:134-142`) | yes |
