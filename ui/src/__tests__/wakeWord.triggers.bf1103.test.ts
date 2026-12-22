@@ -183,7 +183,7 @@ describe('BF-1103 the wake-word loop\'s trigger list, and a start overtaken by a
     expect(getWakeWordState()).toBe('fallback-armed'); // the replaced phrase no longer wakes the loop
     hear(recognizers[0], 'hello nova report');
     expect(getWakeWordState()).toBe('fallback-capturing');
-    expect(_getStateDetail()).toEqual({ trigger: 'hello nova' });
+    expect(_getStateDetail()).toEqual({ trigger: 'hello nova', fallbackReason: 'onnx_load_failed' }); // BF-1104 (#2034 F261)
     _cancelCurrentCapture();
     wakeWordModule.setWakeWordAgentTriggers([]);
     hear(recognizers[0], 'hello nova report');

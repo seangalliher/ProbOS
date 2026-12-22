@@ -29,13 +29,13 @@ Derived from all four authorities. A tree scan sees only the numbers that reache
 | Series | Highest allocated | Next free | Highest with code | Allocated above the code ceiling |
 |---|---|---|---|---|
 | AD | **AD-1433** | **AD-1434** | AD-1433 | _(none)_ |
-| BF | **BF-1103** | **BF-1104** | BF-1103 | _(none)_ |
+| BF | **BF-1104** | **BF-1105** | BF-1104 | _(none)_ |
 
 ## Where each layer came from
 
 | Authority | Availability | Captured | Extent |
 |---|---|---|---|
-| `git log` commit subjects | pinned snapshot | 2026-12-22T11:03:21+00:00 at `c01ce3195` | 6398 subjects, 1108 numbers |
+| `git log` commit subjects | pinned snapshot | 2026-12-22T12:36:32+00:00 at `05fd24da7` | 6402 subjects, 1109 numbers |
 | `DECISIONS.md, decisions-era-1-genesis.md, decisions-era-2-emergence.md, decisions-era-3-product.md, decisions-era-4-evolution.md, decisions-era-5-unification.md` | live, every run | at check time | AD/BF entry headings |
 | `PROGRESS.md, progress-era-1-genesis.md, progress-era-2-emergence.md, progress-era-3-product.md, progress-era-4-evolution.md, progress-era-5-unification.md` | live, every run | at check time | AD/BF status head lines |
 | `gh issue list --state all` | pinned snapshot (network) | 2026-10-12T09:12:39+00:00 | 1410 issues, 971 numbers |
@@ -50,7 +50,7 @@ The two pinned layers are refreshed by running the generator (`--online` for iss
 | `deferred` | 0 | 0 | assigned, explicitly postponed |
 | `superseded` | 1 | 0 | replaced by a later number |
 | `retired` | 10 | 0 | abandoned, number **not** reusable |
-| `shipped` | 1025 | 722 | code in history |
+| `shipped` | 1025 | 723 | code in history |
 
 ## Allocated and open — **do not reuse these numbers**
 
@@ -158,7 +158,7 @@ _(none)_
 
 **AD** (1025): 1, 19-139, 142-153, 228, 262-273, 293-300, 302, 311, 313-314, 316-317, 321-322, 324, 348-355, 357-373, 376-388, 393-419, 423-502, 507-530, 532, 534, 538-541, 543, 550-554, 556-558, 560-577, 579-623, 625-680, 682-683, 685-692, 694-702, 704, 706-708, 710-766, 790-813, 815-828, 832-839, 841, 843, 845-847, 853-956, 958-966, 972, 975-1019, 1021-1038, 1040-1055, 1065, 1068-1089, 1091-1095, 1119-1133, 1135, 1137-1148, 1151-1187, 1189-1192, 1194-1198, 1200-1224, 1226-1236, 1239-1248, 1250-1251, 1256-1261, 1265, 1267, 1269-1271, 1273-1289, 1291-1306, 1308, 1312, 1315-1316, 1320-1328, 1332, 1336-1337, 1340-1341, 1343-1344, 1346-1347, 1349-1350, 1356-1361, 1373-1375, 1378, 1391, 1393, 1426-1428, 1433
 
-**BF** (722): 4, 6, 8-13, 23-25, 27, 29-37, 39-41, 43-44, 49, 53, 57-60, 63-69, 71, 76, 78-80, 82-86, 99-104, 106, 108-116, 118, 123-175, 177-179, 183-201, 203-204, 206-219, 222-326, 331-332, 597-680, 682-879, 883-884, 886, 889-890, 892-898, 900-953, 955, 957-961, 970, 980-1002, 1006-1010, 1012-1014, 1018-1023, 1025, 1027, 1029-1036, 1040-1041, 1043, 1047-1083, 1085-1091, 1093-1099, 1102-1103
+**BF** (723): 4, 6, 8-13, 23-25, 27, 29-37, 39-41, 43-44, 49, 53, 57-60, 63-69, 71, 76, 78-80, 82-86, 99-104, 106, 108-116, 118, 123-175, 177-179, 183-201, 203-204, 206-219, 222-326, 331-332, 597-680, 682-879, 883-884, 886, 889-890, 892-898, 900-953, 955, 957-961, 970, 980-1002, 1006-1010, 1012-1014, 1018-1023, 1025, 1027, 1029-1036, 1040-1041, 1043, 1047-1083, 1085-1091, 1093-1099, 1102-1104
 
 ## Unaccounted — silent, **not** free
 
@@ -325,8 +325,8 @@ A *collision* below means two issues each **lead** with the identical number. Su
 9 head-shaped lines could not be parsed. A malformed or historical entry is skipped and counted, never fatal — five eras of formatting conventions are represented in these files.
 
 ```
-PROGRESS.md:3114 head-shaped line yielded no AD/BF token
-PROGRESS.md:3120 head-shaped line yielded no AD/BF token
+PROGRESS.md:3122 head-shaped line yielded no AD/BF token
+PROGRESS.md:3128 head-shaped line yielded no AD/BF token
 progress-era-3-product.md:146 head-shaped line yielded no AD/BF token
 progress-era-3-product.md:167 head-shaped line yielded no AD/BF token
 progress-era-3-product.md:190 head-shaped line yielded no AD/BF token

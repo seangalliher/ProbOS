@@ -52,7 +52,10 @@ describe('WakeWordIndicator (AD-705 D7)', () => {
     const lbl = container.querySelector(
       '[data-testid="wake-word-fallback-label"]',
     );
-    expect(lbl?.textContent).toContain('ONNX runtime failed to load');
+    // BF-1104 (#2034 F261): the label says the browser's speech recognition is in use.
+    expect(lbl?.textContent).toBe(
+      'Wake word on browser speech recognition (offline detector not running); some browsers send all it hears to their vendor',
+    );
   });
 
   it('18. capturing state renders trigger label and pulses', async () => {
