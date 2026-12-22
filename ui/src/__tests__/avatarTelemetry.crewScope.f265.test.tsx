@@ -1,6 +1,6 @@
 /** BF-1110 (#2034 F265): the avatar-telemetry reads carry the page's crew-scope token as a bearer, and the per-agent
  *  and fleet avatar-telemetry sockets carry it, URL-encoded, as `?token=`. Real SelfImageTab, useFleetAvatarTelemetry
- *  and crewScopeFetch; fetch and the WebSocket constructor are the only doubles. */
+ *  and crewScopeFetch; fetch and WebSocket are the only replaced globals. */
 import { cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -29,13 +29,11 @@ class FakeSocket {
   onmessage: ((event: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
   onclose: (() => void) | null = null;
-  closed = false;
   constructor(public readonly url: string) {
     FakeSocket.urls.push(url);
   }
-  close(): void {
-    this.closed = true;
-  }
+  /** The tab and the fleet hook call it when they unmount. */
+  close(): void {}
 }
 
 function answer(status: number, body: unknown): Response {
@@ -55,7 +53,7 @@ function authorizationOf(call: Call): string | null {
   return new Headers(call.init?.headers).get('authorization');
 }
 
-/** The tab with no WebSocket constructor: it falls back to its telemetry read at once (`SelfImageTab.tsx:218-221`). */
+/** The tab with no WebSocket constructor: it falls back to its telemetry read at once (`SelfImageTab.tsx:219-222`). */
 function renderPolling(): void {
   vi.stubGlobal('WebSocket', undefined);
   render(<SelfImageTab agentId={AGENT} isActive={true} />);

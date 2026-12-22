@@ -102,7 +102,7 @@ export function useFleetAvatarTelemetry({
 
 function deriveFleetUrl(): string {
   // AD-722b-4 (revised pass-2 2026-05-14): full path resolves under the
-  // ``agents`` router prefix ``/api/agent`` (src/probos/routers/agents.py:30).
+  // ``agents`` router prefix ``/api/agent`` (src/probos/routers/agents.py:69).
   // BF-1110 (#2034 F265): the page's crew-scope token, when there is one, rides as ``?token=``.
   return crewScopeSocketUrl("/api/agent/avatar-telemetry/stream");
 }
