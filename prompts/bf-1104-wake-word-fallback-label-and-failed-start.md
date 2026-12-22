@@ -1267,3 +1267,107 @@ Grep scripts/wave-close-precheck.ps1 "wakeWord|function Get-ExportedSymbols"   5
 git show <c1>:TF | grep -n   72-73 the helper; 79 hear's docstring; 145 its one call
 git diff <base> <c1> -- wakeWord.ts WakeWordIndicator.tsx | grep -n -E "^[-+][[:space:]]*export"   nothing
 ```
+
+## Build notes
+
+Written at M3 on 2026-12-22 from the tree at `5c1daba2c` (branch `fix/bf-1104-wake-word-fallback-label-and-failed-start-20261221`), the Builders' reports and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's (9 new cases in 2 new files and 5 edited cases in 3 existing files, 12 of the 24 cases in the five files red on the base; 21 blocks; 11 mutation rows); the figures below are measurements, each labelled with its command and tree. The contract is the Architect's design and draft of 2026-12-21, written against BF-1103's first candidate (`7dde26a81`) and re-anchored at this change's base, the head of BF-1103's pull request (`ebce6048a`, merged as `52a97a8fc`): the six blobs it edits are the same there. The number BF-1104 was re-checked on 2026-12-22 at 06:2xZ with the orchestrator's enumeration (`enum_bf.ps1`: no BF number above 1103 on its sources; BF-1104 appears only as this branch's name). One line of the draft was corrected before it was saved (section 6's `Files` line names the two mutated files by their base names, as the campaign's runner reads it). The build took three review rounds: round 1 (the whole candidate) returned `NOT READY` with eleven P3 findings and none in the loop's production code, round 2 (the delta of the repair) returned `NOT READY` with one P3 finding in an evidence line, and round 3 (the one-line delta of that repair) returned `READY` with no findings and `Size findings: 0`.
+
+### What was built
+
+- `e2c7d6dec` BF-1104: the build prompt (the wake-word loop's fallback reason survives its states, the label says what is true, and a recognition that fails to start turns the loop off visibly)
+- `adc725b86` BF-1104 M1: the tests first (twelve of the 24 cases in the five files are red on the base)
+- `87fd2db25` BF-1104 M2: the loop owns its fallback reason, the fallback label discloses the browser recognizer, and a recognition that fails to start turns the loop off (candidate c1, reviewed in round 1)
+- `295ca8349` BF-1104: the contract after review round 1 (the Architect's 35 pairs on the findings R1 to R11 and the label's layout)
+- `f8b61caad` BF-1104 c2: the indicator's labels stack in one right-aligned column and the one-caller test helper is inlined (candidate c2, reviewed in round 2)
+- `7272add9c` BF-1104: the contract after review round 2 (R12: one evidence line of section 15 recorded three of the five matches of its own search; no code change: the `ui` tree equals c2's)
+- `5c1daba2c` Merge origin/main (52a97a8fc) into the BF-1104 branch before its broad gate (a clean merge that changes no file: the merged tree equals the branch's own tree, `c8c1e7edd`; main moved with this lane's pull request 2229, whose head is this change's base)
+
+The base of this change is `ebce6048a`. `git diff --numstat ebce6048a f8b61caad -- ui` (465 insertions, 54 deletions in 8 files; the `ui` tree is `cbe04c1ba7a982f9fab57e15b9faebf569877f9b` at c2 and at the commit after it):
+
+```
+8	5	ui/public/models/wake-word/README.md
+151	0	ui/src/__tests__/WakeWordIndicator.fallback.bf1104.test.tsx
+4	1	ui/src/__tests__/WakeWordIndicator.test.tsx
+208	0	ui/src/__tests__/wakeWord.fallbackReason.bf1104.test.ts
+11	7	ui/src/__tests__/wakeWord.park.bf1099.test.ts
+1	1	ui/src/__tests__/wakeWord.triggers.bf1103.test.ts
+26	5	ui/src/audio/wakeWord.ts
+56	35	ui/src/components/WakeWordIndicator.tsx
+```
+
+The three production files are the contract's 15 production blocks (WW-E1 to WW-E8 in `wakeWord.ts`; WI-E1 to WI-E6 in `WakeWordIndicator.tsx`, of which WI-E5 and WI-E6 were added after round 1; RM-E1 in the model README), the six edit blocks of three existing test files are T1-E1 to T1-E4, T2-E1 and T3-E1, and the two new test files are its two whole-file blocks (TF and TI). The orchestrator's script `check_blocks_s2b4.py` (not in the repository) dry-applied the blocks to the base's files in memory (each SEARCH once at its step; each `old` line of section 6 once) and emitted the expected files, for the draft, for the contract as saved (19 blocks) and after the round 1 repair (21 blocks; `oracle-bf1104` and `oracle-bf1104-r1`); its companion `emit_newfile_blocks.py` wrote the two whole-file blocks, and `tsc_oracle.ps1` type-checked the first emission in a scratch work tree before the Builder started (exit 0, 29.9 s). The sha256 of each file (working-tree line endings), which the files in the tree equal after each commit:
+
+| File | Base (`ebce6048a`) | At c2 |
+|---|---|---|
+| `wakeWord.ts` | `175DC9081A5F5AEFE725C369A7AE21E0474D81B47304F3805C5B5F126EF4080C` | `D513706A82876EC493367A042D6B57D56187E11DB804E39BCB7E4EB66B41ADFA` (29,427 bytes; unchanged since c1) |
+| `WakeWordIndicator.tsx` | `1828B9128C9C2E3DAE366C3A73B68AF79352E18FB61B6A3EB814AC7793F29686` | `A06750937587756A13EF10B58F338FF3DF00316A8FA0E1DDE74DD3325BC83035` (7,524 bytes; at c1 `9FFD3BFCAF6898FAB35F29605E933BA5E30C910930230B73E2134C22F00B1D61`, 6,838 bytes) |
+| `wake-word/README.md` | `7ACA87A239C97EF3621AD8612CD3DBDDB9BCD2494D260EB7D9FD85FA5519CBC4` | `166D17BB8732D9DF0BDE148C152A2D0CAA45F71555BC9B718AC86C999A008C48` (1,697 bytes; unchanged since c1) |
+| `wakeWord.park.bf1099.test.ts` | `4DC4BA63E1E391F55010AB470B26B3A608B877A15C6D2A576F00070784201301` | `6608633AE3496FF3AE72F0C2A0A5956AF6755EC35E9F4AE35425F10AC8487253` (12,635 bytes; unchanged since c1) |
+| `WakeWordIndicator.test.tsx` | `5A24304EA375200A621F3AE59A422B67A80A0278FCEF6C1B420DBDF66EAD294C` | `B058B49C6A75919734216AD1A40BB63836D0DF63C52F6BE08F965D62844AB6AE` (2,655 bytes; unchanged since c1) |
+| `wakeWord.triggers.bf1103.test.ts` | `4846DCDF07091F3F08957CD8AB8B3F8BD8C445449832698759F0841E7055A3DB` | `691ADAC44CB85519C70D563298ABACA87A3A802DE6B209F4A17A0EC88839DCB5` (8,697 bytes; unchanged since c1) |
+| `wakeWord.fallbackReason.bf1104.test.ts` (new) | none | `F2D9D76CF3074ADE7D923446209B9F2D951F5199A7205E4C295E0A0ACBC2288F` (9,123 bytes; at c1 `AE37E220516427CA41CC3ECA275167740E6C1E9B7F15A6CCDD4B242044B613C8`, 9,252 bytes) |
+| `WakeWordIndicator.fallback.bf1104.test.tsx` (new) | none | `812809AD9B20314ACBD1A64991097DC7238E06FCC1077B4E4EF3F3B458003AF0` (6,382 bytes; unchanged since c1) |
+
+### Red first (M1) and the focused set (M2)
+
+The Builders' guarded runs (`vitest_guarded.ps1`, one worker; each row is the run's `Test Files` and `Tests` summary lines, read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`), and the orchestrator's own runs:
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Base A (the ten existing files of Run A; the Builder) | base | 10 | 39 passed; 0 `not wrapped in act` lines |
+| Base B (Run B, 6 files; the Builder) | base | 6 | 71 passed; 69 act lines and 26 "Approval capability queue read failed" lines |
+| Run M1 (the five test files; the Builder, `m1-bf1104-red`) | the base's production files, M1's tests | 5 | 12 failed, 12 passed (24) |
+| The same five test files (the orchestrator, `bf1104-c1-tests-on-base`) | the base's production files, c1's tests | 5 | 12 failed, 12 passed (24) |
+| Run A (12 files; the Builder, `m2-bf1104-runA`) | c1 | 12 | 48 passed; 0 act lines |
+| Run B (6 files; the Builder, `m2-bf1104-runB`) | c1 | 6 | 71 passed; 69 act lines and 26 approval lines (the same as the base) |
+| TF alone (the orchestrator, `bf1104-c2-tf`) | c2 | 1 | 6 passed |
+| Run A (12 files; the orchestrator, `bf1104-c2-runA`) | c2 | 12 | 48 passed; 0 act lines |
+| Run B (6 files; the orchestrator, `bf1104-c2-runB`) | c2 | 6 | 71 passed; 69 act lines and 26 approval lines |
+
+M1's 12 failures were each an assertion failure at the first assertion the contract's section 4 table names (line numbers at c1): F-R1 (TF:119, the capture's detail is `{ trigger: 'computer' }` without `fallbackReason`), F-S1, F-S2 and F-S3 (TF:153, :178 and :198, the state is `fallback-armed`, not `off`, after each case's premise: the constructor was called once and no recognizer exists; the second recognizer's `start()` threw; the re-arm's recognizer's `start()` threw), I-L1 (TI:97, the label is `Voice unavailable: ONNX runtime failed to load`), I-L2 (TI:123, no fallback label while parked), I-S1 (TI:146, `data-state` is `fallback-armed`, not `off`), the three edited cases of the park file L-P1, L-D1 and L-G2 (park:146, :169 and :231, the parked detail lacks `fallbackReason`), case 17 of the indicator file (:56, the label text differs) and T-K1 of the triggers file (:186, the capture's detail lacks `fallbackReason`); the new guards F-G1 and F-G2 and the other ten cases of the five files are green on the base. Round 1's repair (c2) changed TF's F-S1 only by inlining a one-caller helper: its red/green status is unchanged (TF alone is green on c2's production files, red at the same first assertion on the base).
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_generic2.py` (not in the repository; a row counts as killed only when EVERY case id its cell names fails), one guarded run (one worker) of the test file section 6 names per row, the file restored and hashed after each run, on the candidate's tree (the production files equal the oracle's emission). First on c1 (labels `b1104-`, 06:45:43 to 06:47:22Z on 2026-12-22), then, because round 1's repair changed TF (the killer of W4, W6 and W7) and the indicator (the mutated file of I1 to I4), those seven rows and the baseline again on c2 (labels `b1104r1-`, 09:21:23 to 09:22:29Z; `wakeWord.ts` is unchanged, so W1, W2, W3 and W5 stand):
+
+| Row | File mutated | Test file run | On c1: failed of total, cases | On c2: failed of total, cases |
+|---|---|---|---|---|
+| BASE (the new test files, unedited code; on c2 the four test files of section 6) | none | TF and TI (c2: TF, TI, T1, T2) | 0 of 9 | 0 of 20 |
+| W1 | `wakeWord.ts` | TF | 4 of 6: F-G1, F-G2, F-R1, F-S1 | not rerun |
+| W2 | `wakeWord.ts` | TF | 4 of 6: F-G1, F-G2, F-R1, F-S1 | not rerun |
+| W3 | `wakeWord.ts` | TF | 4 of 6: F-G1, F-S1, F-S2, F-S3 | not rerun |
+| W4 | `wakeWord.ts` | TF | 3 of 6: F-S1, F-S2, F-S3 | 3 of 6: F-S1, F-S2, F-S3 |
+| W5 | `wakeWord.ts` | TF | 1 of 6: F-G2 | not rerun |
+| W6 | `wakeWord.ts` | TF | 2 of 6: F-S1, F-S2 | 2 of 6: F-S1, F-S2 |
+| W7 | `wakeWord.ts` | TF | 3 of 6: F-S1, F-S2, F-S3 | 3 of 6: F-S1, F-S2, F-S3 |
+| I1 | `WakeWordIndicator.tsx` | TI | 2 of 3: I-L1, I-L2 | 2 of 3: I-L1, I-L2 |
+| I2 | `WakeWordIndicator.tsx` | TI | 1 of 3: I-L2 | 1 of 3: I-L2 |
+| I3 | `WakeWordIndicator.tsx` | TI | 2 of 3: I-L1, I-L2 | 2 of 3: I-L1, I-L2 |
+| I4 | `WakeWordIndicator.tsx` | TI | 1 of 3: I-S1 | 1 of 3: I-S1 |
+
+0 restore failures in the 12 runs on c1 and in the 8 on c2; every run ended as expected (the runner's `expect_ok`), and every named killer is among the failed cases of its row (the table lists all the failed cases: several rows also fail others, which follow from the code: W1 and W2 remove the reason that F-G1, F-G2 and F-S1's retry read). The equivalent mutant of section 6 (removing the reason's clear at teardown) is not run: the contract scopes its equivalence to the production callbacks (a completion callback that stops the loop, see S1 below, is the one ordering that shows the difference). The layout repair has no row: jsdom computes no layout, and a case reading its inline style would restate the code; the browser layout run below is its check.
+
+### Type check, the whole UI suite and a real-browser check
+
+- `npx tsc -b` through `tsc_guarded.ps1` (milestones `bf1104-c1` and `bf1104-c2`): **exit 0 on c1** in 23.1 s (peak 1,352 MB) and **exit 0 on c2** in 20.1 s (peak 1,332 MB). The guarded vitest runs strip types, so the first emission of the new test files was also type-checked before the Builder started (`tsc_oracle.ps1`, the lesson of BF-1102).
+- The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards): on c1 in a scratch work tree (07:00 to 07:21Z, no gate running): shard 1 285 files, 3518 passed (654.3 s, peak 1,384 MB), shard 2 284 files, 3277 passed and 1 skipped (597.3 s, peak 1,475 MB): **569 files, 6795 passed and 1 skipped** (BF-1103's run: 567 files, 6786 and 1; the difference is this change's 2 new files and 9 new cases); the operator's live archive was unchanged after each shard. The repair (c2) changed the indicator and TF, so the suite ran again on c2 (09:25 to 09:44Z, the same way: one worker, two shards, no gate running, the nightly's capture on the host): shard 1 285 files, 3518 passed (606.0 s, peak 1,375 MB), shard 2 284 files, 3277 passed and 1 skipped (547.7 s, peak 1,448 MB): **569 files, 6795 passed and 1 skipped**, the same counts as c1; the operator's live archive was unchanged after each shard.
+- Two real-browser checks by the orchestrator (record `live-bf1104-chromium.md`, outside the repository): Chromium through Playwright against vite dev servers (the store is reachable as `window.__store` only in a dev build), every `/api/**` request answered inside the browser, both sockets stubbed and the model route answering 404, so nothing reached a vessel; a fake `SpeechRecognition` counts constructions, starts and aborts and throws from its constructor on request. The stored toggle is set before the page loads (the lesson of BF-1103's first run) and each page asserts its premise first (toggle off, no recognizer, no model request, no indicator): true on all four pages of the first check and on all three of the layout run. **The label and the failed start (c1 against the base):** the candidate's label read "Wake word on browser speech recognition (offline detector not running); some browsers send all it hears to their vendor" when armed, while capturing a command and when armed again, and the command was posted once; the base read "Voice unavailable: ONNX runtime failed to load" when armed and showed no label while capturing and afterwards. With a recognizer whose constructor throws, the candidate ended `off` with the reason `recognition_start_failed`, the failed-start label, one circle and no recognizer (the store's toggle still on; switching it off left the label shown, the contract's stated limit; switching it on again armed in 103 ms with the fallback label), and the base stayed `fallback-armed` with two circles and no recognizer. **The layout (found by this check on c1, repaired in c2):** the first candidate's label was one 720 px line, so at 1280 px it ran across the centre "Ask ProbOS..." pill, parked it shared one 1,056 px line with the parked label (no separator; crossing the pill at 1920 px as well), and at 390 px the dot shrank to about 8 px; the Architect ruled one right-aligned column at most 360 px wide beside a dot that keeps its size (WI-E5, WI-E6), and the run on c2 (viewports 1280 x 720, 1920 x 1080 and 390 x 844, both states, the pill found by its text, boxes read from the page) shows the indicator's left edge at 882 px at 1280 and 1522 px at 1920 against the pill's right edge at 720 and 1040 px, the parked label on its own line beneath the three-line fallback label, and at 390 px the indicator inside the viewport with a 16 x 16 dot (the column still overlaps the pill there: a stated limit). The checks do not show the Captain's live check of section 12 (a real microphone and a vessel), a real browser's own start failure (it cannot be caused on demand: the probe makes the constructor throw, as step 4 of the live check does in the console), the recognition's own `onend` restart (the fake never fires it; the unit case F-S2 covers it), or Edge and Firefox.
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builders), by reading.
+
+- **Round 1** (the whole candidate c1, 57 minutes): `NOT READY`, `Size findings: 1`, eleven P3 findings and none in the loop's production code: the label strings, the reason's lifetime, the failed-start branch on its three paths, the blocks and the campaign all held. R1: the Captain's steps lacked two prerequisites (nothing else may hold the microphone, or the loop parks at its start; the open Bridge covers the indicator). R2: the browser recipe's retry could be two store writes in one JavaScript turn. R3: the equivalent-mutant claim ("no test can observe a stale reason") was false: `_commitUtterance` calls `onWake` and then announces armed without a check. R4: section 8's "unchanged" list contradicted section 2. R5: the rejected-alternative sentence rejected the indicator reading the `fallback-` prefix, which the implementation does to choose wording. R6: "no case holds a deferred promise" was false for the triggers file. R7: the readers-as-text inventory omitted the single-entry guard's real glob and `scripts/wave-close-precheck.ps1`. R8: Absence row 5's search also matched `isListeningChanged`. R9: the stale handle's lifetime. R10: the decision entry's rule dropped "after the three existing branches". R11 (size): `throwingRecognizerClass` had one caller. S1 (pre-existing, injected-only): the same `_commitUtterance` ordering. The orchestrator's own browser run added the layout defect (L1). The Architect's repair: 35 pairs on the contract (A1 to A35), the blocks WI-E5 and WI-E6 and a changed WI-E1 comment, and TF's helper inlined (R11 deleted in this round, with the round's other repairs).
+- **Round 2** (the delta c1 to c2: the contract's 35 pairs, the indicator and TF; 20.6 minutes): `NOT READY`, `Size findings: 0`, one P3 finding. R1 to R11 and L1 resolved; the deferral of S1 accepted. R12: the appended evidence line for the search `_onWake\(routed\)|_setState\(isFallback` recorded three of the five matches the search prints (484 and 729, the two capture announcements, were missing); the orchestrator verified it by command, re-ran the other lines of that evidence block against their own searches (they agree) and corrected the one line.
+- **Round 3** (the one-line delta c2 to c3): `READY`, `Size findings: 0`, no findings (a narrow re-read, 9 minutes). R12 is resolved: the stated search prints exactly the five lines the repaired line records (484 and 729 the two capture announcements, 593 the callback, 599 and 606 the re-arm announcements of the commit and of the cancel; each role was read in `wakeWord.ts`); the delta is one line of the contract and the `ui` tree equals c2's; the other lines of that evidence block reproduce at their stated revision (the Bridge's width and z-index, the `_listening` clear, the `stopWakeWordLoop` list, the files that name the four test ids, the precheck script's two lines, TF's helper lines); no other sentence cites the old record; the commit message ends with `Refs #2034`. Like every round it ran nothing; it noted that the committed blobs are LF while the working tree is CRLF (`core.autocrlf`), which is not a defect of the candidate.
+
+### Departures
+
+None in the production code: its files at c2 equal the oracle's final stage. The contract's text changed after the build: 35 pairs after round 1 (A1 to A35: the Architect's; his own expected count of `flexShrink: 0` in the contract was 1 and is 2, WI-E5 and the section 10 brief, which no sentence of the contract depends on), and one line of section 15's appended evidence after round 2 (the orchestrator's correction of the Architect's record, R12). TF and the indicator changed after round 1 (c2). The first oracle's runner copy for c2 (`hashes.runner.json`) was written by hand from the emission and cross-checked against it (8 of 8 hashes equal). The delta Builder made the two files' edits only (no test run: a gate held the host), and the orchestrator ran the focused set, the campaign rows, `tsc -b` and the browser on c2.
+
+### Findings recorded
+
+- **S1** (section 9), to be filed on #2034 as a new item after the merge, after a duplicate search: `_commitUtterance` announces `armed` or `fallback-armed` unconditionally after `onWake`; if the callback stops the loop, the late announcement leaves the state armed with no listening invocation, lease or `onWake`, and the next `startWakeWordLoop` returns at once (it refuses a start while the state is not `off`) until a stop runs. The ordering is older than this change, and no production callback stops the loop (the only production call of `stopWakeWordLoop` outside the module is the effect cleanup, `IntentSurface.tsx:305`).
+- **An empty label column** (the state with no label at all, for instance armed on the ONNX path, which `_loadOnnxRuntime` never reaches) leaves a 6 px gap beside the dot: noted by round 2, no reachable state.
+- **Stated limits** (section 9): a mount of the indicator in the middle of a loop shows the state without its detail (nothing in production reaches it); on-device recognition is a new capability and is not in this change; after a failed start, switching the toggle off leaves the off label shown until the next start (as a refused microphone does today); the stale `_listening` handle after a failed first start or re-arm is harmless; on a narrow window (390 px) the label column still overlaps the centre pill, and nothing is blocked (`pointer-events: none`).
+- **The Captain's live check** (section 12, optional, after the merge): a free microphone and the Bridge closed are now prerequisites; it needs Chrome or Edge, his microphone and a vessel.
