@@ -6,8 +6,9 @@
  *   off              → dim dot, no glow, no animation        (mic cold)
  *   armed            → amber stroke, low glow, slow breathing (mic listening)
  *   capturing        → amber stroke, high glow, fast pulse    (mic capturing)
- *   fallback-armed, fallback-capturing → same visual as armed/capturing, plus a one-line
- *                      "Voice unavailable: <reason>" label.
+ *   fallback-armed, fallback-capturing → same visual as armed/capturing, plus a one-line label that the
+ *                      wake word runs on the browser's speech recognition (BF-1104; fallback-parked shows it too).
+ *   off with a reason → dim dot and the label "Voice unavailable: <reason>".
  *   parked, fallback-parked → dim dot, no glow, no animation, and the label
  *                      "Wake word paused: <holder> has the microphone." (BF-1099)
  *
@@ -29,9 +30,12 @@ const _DIM = '#666680';
 const _LABEL = '#aaaabb';
 
 const _REASON_LABEL: Record<WakeFallbackReason, string> = {
-  onnx_load_failed: 'ONNX runtime failed to load',
+  // BF-1104 (#2034 F261): the loop runs, on the browser's recognizer; the in-browser detector does not.
+  onnx_load_failed: 'offline detector not running',
   mic_permission_denied: 'Microphone permission denied',
   speech_recognition_unavailable: 'Speech recognition not supported',
+  // BF-1104 (#2034 F262): the loop is off; a new start is the retry.
+  recognition_start_failed: 'Speech recognition failed to start; switch wake-word listening off and on to retry',
 };
 
 /** BF-1095: a speech-arbiter holder as the HXI names it. BF-1099 moved it here from `IntentSurface.tsx`, so the main
@@ -63,10 +67,8 @@ export function WakeWordIndicator(): React.JSX.Element | null {
   const isArmed = state === 'armed' || state === 'fallback-armed';
   // BF-1099 (#2034 F255): parked under a holder above the wake word: dim, still, no outer ring, and labelled.
   const isParked = state === 'parked' || state === 'fallback-parked';
-  const isFallback =
-    state === 'fallback-armed' ||
-    state === 'fallback-capturing' ||
-    (state === 'off' && !!detail.fallbackReason);
+  // BF-1104 (#2034 F261): the loop works on the browser's recognizer (parked or not).
+  const isFallback = state.startsWith('fallback-');
 
   const dotColor = isArmed || isCapturing ? _AMBER : _DIM;
   const glow = isCapturing
@@ -86,9 +88,13 @@ export function WakeWordIndicator(): React.JSX.Element | null {
       ? 'wake-pulse-slow 2s ease-in-out infinite'
       : undefined;
 
-  const label = detail.fallbackReason
-    ? `Voice unavailable: ${_REASON_LABEL[detail.fallbackReason]}`
-    : null;
+  // BF-1104 (#2034 F261): in a fallback state the label says the browser's recognizer is in use and that some browsers
+  // send what it hears, before the wake phrase too, to their vendor. An off state says why nothing listens.
+  const label = !detail.fallbackReason
+    ? null
+    : isFallback
+      ? `Wake word on browser speech recognition (${_REASON_LABEL[detail.fallbackReason]}); some browsers send all it hears to their vendor`
+      : `Voice unavailable: ${_REASON_LABEL[detail.fallbackReason]}`;
 
   // BF-1099 (#2034 F255, F256): the holder that has the microphone, and whether a command was dropped at the park.
   const parkedLabel = isParked
