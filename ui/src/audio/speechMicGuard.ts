@@ -100,7 +100,7 @@ export const speechMicGuard: SpeechMicGuard = {
     const reported = track?.getSettings?.().channelCount;
     const channelCount = typeof reported === 'number' ? reported : null;
     const refusal = speechMicVerdict({ label, channelCount }, await hearingForGuard());
-    // A startup that is no longer current publishes nothing: the slot belongs to the newer one.
+    // A startup that is no longer current publishes nothing: the slot belongs to a newer startup or to nobody.
     if (owner !== undefined && !owner.current()) return false;
     slotOwner = owner;
     useHearingStore.getState().setSpeech({ label, channelCount, armed: refusal === null, refusal });

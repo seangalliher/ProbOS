@@ -86,16 +86,19 @@ let _episodeObserverFailureReported = false;
 /** BF-1025 S2b-2 (#1959): log-and-degrade, once per page. The detector is already detached and only that episode's
  *  report is lost; an observer that throws may throw again at every later disarm. The warning's text is fixed and
  *  holds no audio, no transcript and no agent id; its second argument is the observer's own thrown value, passed as it
- *  is (the record the detector hands the observer is numbers and one boolean). */
+ *  is (the record the detector hands the observer is numbers and one boolean). BF-1112 (#2034 F257): the report is
+ *  best effort, as BF-1095's arbiter report is: a console that throws is ignored, so the disarm still resets the
+ *  detector and returns. */
 function _reportEpisodeObserverFailure(err: unknown): void {
   if (_episodeObserverFailureReported) return;
   _episodeObserverFailureReported = true;
-  console.warn('[voice] BF-1025: a barge-in episode observer failed; the detector is detached and that episode is not reported.', err);
+  try { console.warn('[voice] BF-1025: a barge-in episode observer failed; the detector is detached and that episode is not reported.', err); } catch { /* BF-1112: best effort; a console that throws must not stop the disarm */ }
 }
 
 /** BF-1091 (#2034 F252): the detector's two other callback failures, each reported once per page like ``onEpisode``'s
  *  (log-and-degrade). The texts are fixed and hold no audio, no transcript and no agent id; the second argument is the
- *  thrown value, passed as it is. */
+ *  thrown value, passed as it is. BF-1112 (#2034 F257): best effort, like ``onEpisode``'s: a console that throws is
+ *  ignored, so the frame handler returns and the disarm still reports the episode. */
 type DetectorCallbackFailure = 'barge-in' | 'unsubscribe';
 const _CALLBACK_FAILURE_WARNINGS: Readonly<Record<DetectorCallbackFailure, string>> = {
   'barge-in': '[voice] BF-1091: a barge-in callback failed after the detector fired; the speech may not have stopped. The episode still records the fire.',
@@ -105,7 +108,7 @@ const _callbackFailuresReported = new Set<DetectorCallbackFailure>();
 function _reportCallbackFailure(which: DetectorCallbackFailure, err: unknown): void {
   if (_callbackFailuresReported.has(which)) return;
   _callbackFailuresReported.add(which);
-  console.warn(_CALLBACK_FAILURE_WARNINGS[which], err);
+  try { console.warn(_CALLBACK_FAILURE_WARNINGS[which], err); } catch { /* BF-1112: best effort; a console that throws must not stop the frame handler or the disarm */ }
 }
 
 /** BF-1025 S2b-2 (#1959): clears the once-per-page reports, for test order (BF-1091: the two callback reports too). */
