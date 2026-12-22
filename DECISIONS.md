@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1112 -- a speech-model teardown marks the conversation arm's capture lost (`2026-12-22`, #2034 F245)
+- **The rule.** A speech status with no worker (error or idle) marks the conversation arm's capture lost; the next status with a worker clears the mark and queues one retap, which taps only while the status still has a worker. The arm's end clears the mark. live() reads false while the mark is set, so a press restarts the capture.
+- **Why.** terminateTransformersStt publishes idle and cancels every capture; before this change an idle cleared or skipped the mark, so the arm stayed deaf while live() read true, and the press did nothing.
+- **Also.** The barge-in detector's two failure reports are best effort (a console that throws is ignored), as BF-1095's arbiter report is.
+- **Rejected.** Clearing the mark only at a tap (misses a teardown with no failure before it); a pageshow re-arm; a shared safe-warn helper.
+
 ### BF-1111 -- a policy refusal in the profile chat is a notice, and HXI notes are not posted as turns (`2026-12-22`, #2034 F268)
 - **The rule.** A policy refusal (`intent_denied`) of a turn sendText posts is shown in the notice above the composer that BF-1102 made for crew-scope refusals, with or without an active thread; it is not a per-agent buffer row. The history a profile-chat turn posts (sendText, the 1:1 open-mic arm) leaves out `system` rows and keeps the last 20 of the rest.
 - **Why.** #2034 F268: in a chat with an active thread the transcript is the thread's, so a buffer-only refusal was not shown; and every non-user buffer row was posted as role agent; the vessel keeps the last 10 posted rows and prints each in the agent's prompt with its posted role, so a system row among them was printed as an agent turn.

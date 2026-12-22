@@ -689,3 +689,101 @@ A row's `Grep` ran the Grep tool (ripgrep) on that tree. The glob `!**/__tests__
 
 Sources:
 - [web.dev — Back/forward cache](https://web.dev/bfcache)
+
+## Build notes
+
+Written at M3 on 2026-12-22 from the tree at `ad10042f6` (the HXI batch branch `fix/bf-1110-avatar-telemetry-reads-and-sockets-send-crew-scope-token-20261222`, which holds this change with BF-1110 and BF-1111), the Builder's report and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's (6 new cases in two existing test files: C11, C12 and C13 in T1, D7, D8 and D9 in T2, all 6 red on the base; 5 mutation rows); the figures below are measurements, each labelled with its command and tree. The contract is the Architect's design and draft of 2026-12-22 (wave 12 of the HXI queue), written against the batch-1 tree `4066936b3`. The build took four review rounds and one round-three brake: round 1 (the whole candidate) returned `NOT READY` with seven findings (six P3, one P4) and none against the rule the change adds; round 2 (the delta of the repair) returned `NOT READY` with two findings introduced by that repair; round 3 (the delta of round 2's repair) returned `NOT READY` with one P3 finding, the third time one sentence about what `live()` reads between a worker status and the queued retap was found wrong; the round-three brake (a fresh read-only Architect call, design check `Design: holds`) decided **continue** and replaced the claim by the predicate and the order of two statements; and round 4 returned `READY` with `Size findings: 0`.
+
+### What was built
+
+- `21dd9250c` BF-1112: the build prompt (a speech-model teardown marks the conversation arm's capture lost as a failure does, the barge-in detector's failure reports are best effort, and three comments state the rules the code implements)
+- `94c6c1262` BF-1112: the contract after review round 1 (the Architect's 18 pairs on the findings R1 to R7)
+- `acf079af6` BF-1112: the contract after review round 2 (the Architect's 3 pairs on the findings R1 and R2)
+- `100be6f9a` BF-1112: the contract after review round 3 and the round-three brake (the Architect's 2 pairs on the finding R1) (the candidate of round 4, `READY`)
+- `f6605ae83` BF-1112, M1: the tests (six red on the base: C11, C12, C13, D7, D8 and D9)
+- `4e0a3da03` BF-1112, M2: a speech-model teardown marks the open mic's capture lost as a failure does, the barge-in detector's failure reports are best effort, and three comments state the rules (#2034 F245, F257, F244, F242)
+- `ad10042f6` Merge BF-1112 into the HXI batch-2 branch (clean: no file changed on both sides; the six code and test files have the oracle's stage-final sha256 there, and the eight BF-1110 and BF-1111 files keep theirs)
+
+The change's own files, `git diff --numstat 4066936b3 4e0a3da03` limited to `ui/`:
+
+```
+46	0	ui/src/__tests__/BargeInDetector.test.ts
+43	0	ui/src/audio/__tests__/conversationController.sttRecovery.bf1029s3.test.ts
+7	4	ui/src/audio/bargeInDetector.ts
+17	11	ui/src/audio/conversationController.ts
+1	1	ui/src/audio/speechMicGuard.ts
+7	5	ui/src/audio/transformersStt.ts
+```
+
+The code changes are two: CC-E4's one condition in `conversationController.ts` (`_onSttStatus` marks the capture lost at `idle` as at `error`) and the `try`/`catch` around the `console.warn` of each of the detector's failure reports (BD-E1 and BD-E3). The other blocks are comments: CC-E1 to CC-E3 and CC-E4's docblock, BD-E2, ST-E1 and ST-E2 (`transformersStt.ts`), MG-E1 (`speechMicGuard.ts`). T1 gains C11, C12 and C13 and T2 gains D7, D8 and D9 (D8's assertions sit inside a `try` with the disarm in `finally`, after round 1).
+
+| File | At the batch-1 tree (`4066936b3`) | At `4e0a3da03` (the oracle's stage final) |
+|---|---|---|
+| `conversationController.ts` | `46FF96DF2727BC0057B93F9725ED228BDA484DBE65B4F4F16D2153301B7F04BD` (43,628 bytes) | `BB4CF85576CD3FE3D9AE555696480129C32128D9AB1EE6CFB7C676092CF07046` (44,188 bytes) |
+| `bargeInDetector.ts` | `268AA768C2ED6EFF2A0D5546AC781FA3151415125CE2D5A188858DD89FEB12D8` (10,121 bytes) | `1BE1AC8D55D1D2BE3B2AF3F37397E1E6CFEC61AF44B19866B41726C4CB238977` (10,673 bytes) |
+| `transformersStt.ts` | `F62640CE1D7CA8448FF3AB30EC2FD4344006F16B2E338EF0A1F7D2D60CF4B4E0` (41,118 bytes) | `48724CC0C380031FA32EBAE7EE55B5168155046E1228EFDB05DDC5C9DCD5D176` (41,297 bytes) |
+| `speechMicGuard.ts` | `F0A7297E1794A6511F517E1144E312F3D2493D7D32F4DC0CAF84F8B28FD58217` (5,719 bytes) | `A437637AF8C8D97324B00A679E578A263BB4E917065CE980556F852B2AB906B0` (5,734 bytes) |
+| `conversationController.sttRecovery.bf1029s3.test.ts` (T1) | `4C2525F68BD96B34630C9F624734151ADB4B1D5570429074360DDC3EE5FF5451` (6,090 bytes) | `58D4E6D8951BDAA3BF5DFEFA0D2DF15001DDFD85D76595B6E0BB43713EF3879F` (8,405 bytes) |
+| `BargeInDetector.test.ts` (T2) | `ABC278C93696AC2593D265B7834E19D88495779D60297643B83859DDEFA3FA0E` (15,358 bytes) | `424B4DF7E229FB7D013FBF8D8DC5B41E673A57380CCFDC45BB27E849681D9A7B1` (18,454 bytes) |
+
+The six files equal the files the orchestrator's script emitted from the contract's blocks (`check_blocks_bf1110.py`: 12 blocks, 10 production and 2 test, each SEARCH once; working-tree line endings, CRLF). Across the contract's rounds the emitted controller changed three times (`52F25A3C...` at the draft, `B27764F7...` after round 1, `55FF7587...` after round 2, `BB4CF855...` after round 3: CC-E1's comment lines) and the two test files once (after round 1: C13's title and D8's `try`/`finally`; T1 `EFA1DAD6...` to `58D4E6D8...`, T2 `EDC94C58...` to `424B4DF7...`); the other three production files never changed.
+
+### Red first (M1) and the focused set (M2)
+
+The guarded runs (`vitest_guarded.ps1`, one worker, a 1,024 MB cap, `--reporter=verbose`; each row is the run's summary line, read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`):
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Run M1 (T1 and T2; the Builder, `m1-bf1112-red`) | the production files at the base, M1's tests | 2 | 6 failed, 27 passed (33) |
+| The same two files (the orchestrator's saved run, `base-bf1112-c1`; the tests are unchanged since) | the batch-1 tree | 2 | 6 failed, 27 passed (33) |
+| Run A on the base (the orchestrator, `bf1112-baseA`) | the batch-1 tree | 6 | 106 passed |
+| Run B on the base (the orchestrator, `bf1112-baseB`) | the batch-1 tree | 3 | 78 passed |
+| Run A (6 files; the Builder, `m2-bf1112-runA`) | `4e0a3da03` | 6 | 112 passed |
+| Run B (3 files; the Builder, `m2-bf1112-runB`) | `4e0a3da03` | 3 | 78 passed |
+
+The 6 red cases fail after their premises pass, at the assertions the contract's section 4 table names (locations from Run M1's `.err.txt`: T1 185, 197 and 211, T2 407, 421 and 438): C11 and C12 the arm has 1 call, expected 2; C13 `{ arms: 1, live: true }`, expected `{ arms: 1, live: false }`; D7 and D8 `thrown` is `Error: console refused`, expected `null`; D9 `{ thrown: Error('console refused'), episodes: 0 }`, expected `{ thrown: null, episodes: 1 }`. The other 27 cases of the two files are green on the base. Run M1's stderr is byte-identical (sha256 `06CEA38441FE...`, 5,170 bytes) to the saved base run's.
+
+**Warnings** (the runs' stderr, taken with `--reporter=verbose`, which prints console output): Run A prints 1,575 bytes and Run B 8,856 bytes, with no `not wrapped in act` line in either; the base runs of the same files with the same reporter print the same sizes and the same lines but for 6 and 3 stack-frame lines (the work-tree path and the line numbers the added comment lines shift), so no line is new in kind.
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_bf1112.py` (not in the repository; a row counts as killed only when EVERY case id its cell names fails), one guarded run (one worker) of the killer's test file per row, the file restored and hashed after each run, on the candidate's tree `4e0a3da03` (labels `b1112-`, runs between 23:10:42 and 23:11:31Z on 2026-12-22, each 2.4 to 3.5 s):
+
+| Row | File mutated | Killer run | Failed cases |
+|---|---|---|---|
+| BASE (T1 and T2, unedited code) | none | both files | 0 of 33 |
+| R1 (`idle` dropped from the marking condition) | `conversationController.ts` | T1 | 3 of 14: C11, C12, C13 |
+| R2 (`idle` dropped from the retap's guard) | `conversationController.ts` | T1 | 1 of 14: C12 |
+| R3 (`_sttCaptureLost = false;` deleted) | `conversationController.ts` | T1 | 3 of 14: C6, C11, C13 |
+| R4 (the episode observer's `console.warn` unguarded) | `bargeInDetector.ts` | T2 | 1 of 19: D7 |
+| R5 (the callback failures' `console.warn` unguarded) | `bargeInDetector.ts` | T2 | 2 of 19: D8, D9 |
+
+0 restore failures in the 6 runs; every run ended as expected and every named killer is among the failed cases of its row (R3 also fails C11 and C13: the same deleted line changes the retap count that C11 reads and the `live()` that C13 reads).
+
+### Type check, the whole UI suite and the browser
+
+- `npx tsc -b` through `tsc_guarded.ps1`: on this change's branch before the merge (milestone `bf1112-m2-4e0a3da03`) **exit 0** in 19.5 s (peak 1,469 MB); the oracle's emitted files were type-checked over the batch-1 tree before each build (`tsc_oracle.ps1`: 19.1 s, 28.2 s and 24.1 s for the draft, round 1 and round 2, and 22.0 s for round 3, **exit 0** each). On the batch head `ad10042f6` (milestone `bf1112-batch-ad10042f6`, with BF-1110 and BF-1111): **exit 0** in 20.8 s (peak 1,391 MB).
+- The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards, no gate running): the batch's whole suite (BF-1110, BF-1111 and this change) on `ad10042f6`: 573 files, 6,852 tests passed and 1 skipped (`agentVRM.test.tsx:165`, a `test.skip` this batch does not touch). Shard 1 (`bf1112-b3-cad10042f6-s1`, 23:13:14 to 23:23:18Z): 287 files and 3,553 tests in 600.37 s, peak tree 1,369 MB, runner exit 0; shard 2 (`-s2`, 23:23:19 to 23:32:46Z): 286 files and 3,299 tests, 1 skipped, in 563.32 s, peak 1,487 MB, runner exit 0. No gate was running and no pre-start note of the other lane was out; the live archive (`archive.db`, 61,440 bytes, modified 2026-12-19 09:41:45Z) was unchanged after each shard (`LIVE UNCHANGED: True`). The six new cases fall in shard 1 (3,547 tests on `52649d51d` before this change was merged, 3,553 now).
+- **No browser run: a stated validation limit.** F245's recovery needs a teardown the page survives (no handler in `ui/src` cancels an unload, and a back/forward-cache restore with an open microphone was not checked), and F257's guards need a console whose `warn` throws; the jsdom cases inject both, so whether a real browser differs from them is untested (section 12).
+
+### Supersession
+
+Three shipped contracts quote the text this change replaces. They are archival and are not edited; this change supersedes the quoted lines: `prompts/bf-1029-s2-speech-model-preload.md:158` (ST-E1's old comment), `prompts/bf-1029-s3-inference-error-class.md:476` and `:1151` (CC-E4's old line `_sttCaptureLost = false; // one tap per failure`, and the mutation row that quotes it) and `prompts/bf-1091-gate-ceiling-and-silent-voice-failures.md:159` (BD-E3's old line).
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builder), by reading.
+
+- **Round 1** (the whole candidate, 22.2 minutes): `NOT READY`, `Size findings: 0`, seven findings (six P3, one P4); the reviewer found the departure from the filed F245 owner text supported and the rule's edges sound. R1 (P3): case D8 skipped its detector's disarm when its assertion failed (no `finally`). R2 (P3): `live()` reads true between the status with a worker and the queued retap (the mark clears at the status, not at the tap), so "false until the next worker is tapped" overstated it. R3 (P3): the mock census (Absence row 9) omitted two of the four changed modules (the controller and the speech module; the commit message of `94c6c1262` says "three of the four", which the report does not support), and row 7 misclassified one file and miscounted. R4 (P3): "two worker statuses before the retap (C2, C6)" is not what those cases do. R5 (P3): "injected-only reach" was asserted over an unverified page lifecycle (a `beforeunload` the page survives). R6 (P3): section 11's order put the post-merge #2034 post before the pre-merge ledger and documents commit. R7 (P4): section 10's "no file outside section 0" contradicted section 11. The Architect repaired it with 18 pairs (6.3 minutes): three blocks changed (CC-E1's comment, C13's title, D8's `try`/`finally`).
+- **Round 2** (the delta, 15.9 minutes): `NOT READY`, `Size findings: 0`, two findings, both introduced by round 1's repair: R1 (P3) the replacement comment and section 2 promised that `live()` reads true from the status with a worker until the queued retap runs, which is not so when a status with no worker arrives first (case C12's order); R2 (P4) Absence row 9's recorded factory check had a stray apostrophe in its `transformersStt` alternative and could not match the ordinary factory-less form. The Architect repaired it with 3 pairs (2.1 minutes); the orchestrator re-ran the row's eight searches: they match his results.
+- **Round 3** (the delta, 11.3 minutes): `NOT READY`, `Size findings: 0`, one P3 finding: on the restart path (`ProfileChatTab.tsx:3384`, then `_restartCapture`) the worker status is published inside the speech arm while the controller's handle is null, so `live()` reads false at the status, and the arm taps the new worker before it returns, so the worker can already be tapped before the queued retap runs; "reads true from that status" and "the new worker not yet tapped" were not general. **The round-three brake** (a fresh read-only Architect call, 1.1 minutes): `Design: holds` (what `live()` reads in that interval depends on who published the status; the design never relies on it); decision **continue**, round 4 on the delta (rescope is never for a regression of a repair, and this was the same sentence for the third time); the repair is a deletion: 2 pairs, so section 2 item 2 and CC-E1's comment now state only the order of the two statements in `_onSttStatus` and the three operands of `live()`; recorded on #2034.
+- **Round 4** (the two-pair delta, 4.8 minutes): `READY`, `Size findings: 0`; round 3's finding resolved at every place the claim appeared. Totals: review 54.2 minutes over four rounds, Architect 26.9 (17.4 for the draft, 6.3, 2.1 and 1.1).
+
+### Departures
+
+None in the code: the four production files and the two test files at `4e0a3da03` equal the oracle's stage final (sha256 compared), the Builder (a fresh `claude-sonnet-5.5` agent, about 5 minutes, no refused run and no wait) applied every block once without a departure, and it reported no finding against the contract or the tree. The contract's text changed after the draft: 18 pairs after round 1, 3 after round 2 and 2 after round 3 (687 lines at the draft, 691 from round 1's repair on).
+
+### Findings recorded
+
+- **To be filed on #2034 after the merge, after a duplicate search** (section 9): a failed retap leaves `live()` true (pre-existing; it needs the retap's arm to throw: `_retapAfterFailure`'s `catch` leaves the old handle and a cleared mark, so the press returns and only the console says why; proposal: set the handle to null and stop watching the status, as `_restartCapture`'s `catch` does); a capture lost to a teardown shows no notice (the status `idle` renders nothing, so the conversation keeps listening and hears nothing until the Captain presses).
+- **Stated limit** (sections 9 and 14): whether a page with an open microphone can be restored from the back/forward cache after `beforeunload` was not checked, and no browser run is made: the recovery needs a teardown the page survives, so the change is exercised by the test cases only.
