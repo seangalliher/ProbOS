@@ -10,6 +10,24 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1104 -- the wake-word loop owns its fallback reason, the fallback label discloses the browser recognizer, and a failed recognition start is a visible stop (`2026-12-22`, #2034 F261, F262)
+- **The rule.** The loop sets its fallback reason when it announces the fallback and clears it at teardown; every fallback state's detail carries it. In a fallback state the indicator says the wake word runs on the browser's speech recognition and that some browsers send what it hears to their vendor. After the three existing error branches (permission refused, service refused, no audio capture), an error from the loop's recognition after which nothing listens sets the loop off with recognition_start_failed and tears it down.
+- **Why.** #2034 F261: the label vanished at the first capture or park while the browser recognizer kept listening, and its text ("ONNX runtime failed to load") was false. F262: a recognizer whose constructor or start() threw left the loop reading armed with nothing listening.
+- **Not covered.** A mount of the indicator in the middle of a loop (unreachable today); on-device recognition (processLocally).
+- **Rejected.** The indicator naming a reason from the fallback- prefix alone (it uses the prefix only to word a reason the loop sent); a sticky reason in the indicator; an onStartFailed option in speechInput; a retry; an armed state with a reason.
+
+### #2230 -- BF-1105: a process-tree test bounds the cleanup it asserts, not the starts before it (2026-12-22, #2230)
+- **The rule.** A test of process cleanup times the cleanup alone, from the moment its subject begins (here the leader's exit) to the return, with a bound below the lifetime of the process that must be killed, so waiting for that process still fails; the starts and readiness before it get deadlines of their own, as premises.
+- **Why.** The whole-call bound of 5 s charged three interpreter starts to the cleanup and failed a gate on a loaded host while the cleanup took 0.078 s (#2230); the same shape as the three tests of BF-1094 (#2211).
+- **Limits.** One node; the gate wrapper and its supervisor are unchanged; the probes and mutants live outside the repository and are run once, as the campaign of record.
+
+### #2029 S6 -- BF-1037: orjson replaced by meteorjson through its compatibility extra (2026-12-22, #2029)
+- *Scope.* `pyproject.toml` (one dependency, one `[tool.uv]` table), `uv.lock`, the licence register, CI's discord job file list and its pin test, one new test file. Contract `prompts/bf-1037-s6-orjson-meteorjson.md`.
+- *Why.* orjson 3.11.8 carries Dependabot alerts 560 (critical, `dumps`), 561 (high) and 562 (medium) (the `loads` advisories), with no patched release, and chromadb imports orjson at module level. The Architect's ruling of 2026-12-22 (#2029) chose the fork inside the delegation.
+- *Mechanism.* `meteorjson-orjson` ships `meteorjson_orjson_startup.pth` (and a `.start` file, the Python 3.15 form of the same entry point, inert on 3.12), which puts a finder first on `sys.meta_path`; `import orjson` then returns the meteorjson module. `exclude-dependencies` keeps upstream orjson out of the lock, so an interpreter started without `site` fails the import instead of loading the old copy.
+- *Rejected.* A ProbOS stub named `orjson`; `override-dependencies`; waiting for a chromadb release without orjson.
+- *Reversal.* Revert C1 and re-sync. Before 2027-05-31, move to a patched orjson or a chromadb without it (the follow-up issue).
+
 ### BF-1103 -- the wake-word loop's lifecycle is the toggle; the agents' wake phrases are a value set on the running loop (`2026-12-21`, #2034 F260)
 - **The rule.** IntentSurface starts and stops the wake-word loop on wakeWordEnabled only. The agents' wake phrases reach the running loop through setWakeWordAgentTriggers, which replaces the trigger list and touches neither the recognition nor the state. A start that a teardown overtook during its device or model probe returns without arming.
 - **Why.** #2034 F260: the loop restarted on every replacement of the store's agents map, which dropped a command being captured and probed the model again; a stop during a start's probes left a recognition open with nothing to deliver to.
