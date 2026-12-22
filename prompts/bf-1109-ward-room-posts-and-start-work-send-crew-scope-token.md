@@ -1429,3 +1429,120 @@ Grep "BF-11(0[89]|1[0-9])\b" PROGRESS.md, DECISIONS.md, docs/development/roadmap
 | 8 | The strip's notice has the writers and readers §5 names | Grep `setDenial\|denial\b\|setReplyText` in `WardRoomThreadDetail.tsx` | `:64`, `:76`, `:96`, `:116`, `:143`, `:153`, `:339`, `:378-379`, `:489` | yes |
 | 9 | Tests that render the panel | Grep -l (wardroom index or `WardRoomPanel` import) in `ui/src` glob `**/*.test.*` | 4 files, all in Run A | yes |
 | 10 | Thread detail views are not keyed by thread | Grep `<WardRoomThreadDetail\|<WardRoomPostItem\|<ReplyInput` in `ui/src` | `WardRoomPanel.tsx:388`, `:407` (no `key`); `WardRoomThreadDetail.tsx:328`, `:331` (`key={post.id}`); `WardRoomPostItem.tsx:104` (`ReplyInput`), `:107-108` (the recursive child, `key={child.id}`) | yes |
+
+## Build notes
+
+Written at M3 on 2026-12-22 from the tree at `df1c24f3c` (the HXI batch branch `fix/bf-1107-1108-1109-hxi-lease-and-crew-scope-token-sites-20261222`, which holds this change, BF-1107's and BF-1108's), the Builders' reports and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's (17 new cases: 14 in the new test file TW and 3 in `todosApi.test.ts` (T1), plus two rewritten exact-init assertions in `WorkspaceFilesRail.test.tsx` (T2); 11 of the 100 cases of the three files red on the base; 21 mutation rows: 12 in `WardRoomThreadDetail.tsx`, 4 in `wardRoomRefusal.ts`, 3 in `WardRoomPostItem.tsx` and 2 in `todosApi.ts`); the figures below are measurements, each labelled with its command and tree. The contract is the Architect's design and draft of 2026-12-22 (wave 9 of the HXI queue), written against main `52a97a8fc` and built on BF-1108's candidate (the branch's order: BF-1107's contract and first code, BF-1108, then this change; this change's files are disjoint from theirs: BF-1107 and BF-1108 both change `ProfileChatTab.tsx` and this change does not touch it). The build took four review rounds under two decisions of the Captain's round-three brake: round 1 (the whole candidate) returned `NOT READY` with one P2 finding in a production file and six P3 and one size finding; round 2 (the delta of the repair) returned `NOT READY` with five P3 findings in the contract's text and one P4 correction of a record; round 3 (the delta of round 2's repair) returned `NOT READY` with six findings in the contract's live-check text; and round 4 (the delta of round 3's repair, under the brake's first decision: continue, one more round, text only) resolved all six and returned `NOT READY` with one P4 finding, a file count in the Oracle row, which the brake's second decision (rescope) repaired as text only, with no round five. After round 1 no review found anything in the production code or the tests.
+
+### What was built
+
+- `2fd723646` BF-1109: the build prompt (the Ward Room's thread posts and Start Work carry the page's crew-scope token, and a refused channel or nested reply keeps its text and names the refusal on its own thread)
+- `e908d2a34` BF-1109, M1: the tests (red first on the base)
+- `dee571bec` BF-1109, M2: the Ward Room's posts and Start Work carry the page's crew-scope token, and a refused channel or nested reply keeps its text and names the refusal on its own thread (#2034 F266 in part) (candidate c2, reviewed in round 1)
+- `3d321af31` BF-1109: the contract after review round 1 (the Architect's 32 pairs on the findings R1 to R8)
+- `5ba2ebfb4` BF-1109, c3: a DM's staged attachments and its upload and share errors show only in a DM with a resolvable target (review round 1, R1 and R8) (candidate c3, reviewed in round 2)
+- `7c588e20f` BF-1109: the contract after review round 2 (the Architect's 20 pairs on the findings R1 to R6: the live check's windows, the decision table, Start Work's promise, one false sentence of section 9)
+- `9a3df884d` BF-1109: the contract after review round 3 (the Architect's 15 pairs on the findings R1 to R6 and three preventive narrowings, under the round-three decision: continue, one more round, text only)
+- `3da0bc059` BF-1109: the contract after review round 4 (the brake's second decision: rescope; one phrase, the Oracle row's per-stage file count, text only)
+- `c4831cf1b` BF-1109: the contract after BF-1110's round 2 (item C of the Architect's answer: two narrowings of the guard's coverage claim, text only)
+
+BF-1108's and BF-1107's commits sit between these on the branch: they touch none of this change's files. The change's own files, `git diff --numstat 52a97a8fc 7c588e20f` limited to them (the production code is unchanged since c3):
+
+```
+37	26	ui/src/components/wardroom/WardRoomPostItem.tsx
+42	28	ui/src/components/wardroom/WardRoomThreadDetail.tsx
+15	0	ui/src/components/wardroom/wardRoomRefusal.ts
+8	9	ui/src/components/workspace/todosApi.ts
+384	0	ui/src/components/wardroom/__tests__/WardRoomPosts.crewScope.f266.test.tsx
+50	1	ui/src/components/workspace/__tests__/todosApi.test.ts
+8	6	ui/src/components/workspace/__tests__/WorkspaceFilesRail.test.tsx
+```
+
+The production files are the contract's 13 blocks (`WardRoomThreadDetail.tsx`: WD-E1 to WD-E9, the channel reply, the DM's two copies and the fallback copy through `jsonPost`, the per-thread notice map and its strip, and round 1's `resolvableDm`; `WardRoomPostItem.tsx`: WP-E1 and WP-E2, the nested reply; the new `wardRoomRefusal.ts`: `refusalNotice` and `postRefusal`; `todosApi.ts`: SW-E1 and SW-E2, Start Work through `jsonPost` with the crew-scope words in the error), the four edit blocks of two existing test files (T1-E1, T1-E2, T2-E1, T2-E2) and the new test file TW written whole.
+
+| File | Base (main `52a97a8fc`) | At c3 (unchanged since) |
+|---|---|---|
+| `WardRoomThreadDetail.tsx` | `86EF9FD180A26B126888F4A4A038F718C2D0F155DA590680B3F78E391FFEED8A` | `09BC35C31048295431D17FFBAB400CEF1958BB7B56AA7BA7783A72D6C4CF6452` (23,371 bytes; at c2 `58D04F47...2A1C`, 23,121 bytes) |
+| `WardRoomPostItem.tsx` | `24D3587ACFE43CD877DD3F51016798D806B5108CEB9C6DEF88E380BCE5914223` | `6EA1373D8B6A11089CC2E59F33B284F692D01A312677B3C01E0B2A1652B95CCC` (4,843 bytes) |
+| `wardRoomRefusal.ts` (new) | none | `EA70C08A8F148979E3C5052FF0DF1CEF1CB9010250C042C4B6FDD9DD528374CD` (1,015 bytes) |
+| `todosApi.ts` | `099CFD690E44F9F8044470C8DADF1B9AC658AEE69585418651A2786F8BA7AD1C` | `A719509015D0FC4B946EB7D4337ED32EF95E09F8774E91F221961596DBBB7870` (5,491 bytes) |
+| `todosApi.test.ts` | `1BDC37B9B1E6694BA59FC9981841FDCC900ADFF806695C70B8BDA7FB22C27242` | `7812364BCF47A2EB5F3FCC212A7CB6EE50DF1BC10C309FA7C0796575D475EDD4` (5,016 bytes) |
+| `WorkspaceFilesRail.test.tsx` | `767E60CA920FEBF527E847DFF5BAEA7EA24BCB10BD8C130B5D38FD0B7F250B36` | `D62872E49A5281EF7D658E6C13122437DDE117CA90734FC5394E332892E4E79D` (56,728 bytes) |
+| `WardRoomPosts.crewScope.f266.test.tsx` (new) | none | `F1BA115478121488327717BDD8232C2517CE4607392EA93581E5B61B6F043BB8` (16,176 bytes; at c2 `C1D70FE9...2092`, 14,612 bytes) |
+
+The seven files equal the files the orchestrator's script emitted from the contract's blocks (`check_blocks_bf1109.py`, working-tree line endings, CRLF), at c2, after round 1's repair, and again after the contract-only repairs of rounds 2, 3 and 4 (the same 3 sha256 values of stage `tests` and 7 of stage `final`: the oracle's `hashes.json` is identical).
+
+### Red first (M1) and the focused set (M2)
+
+The Builders' guarded runs (`vitest_guarded.ps1`, one worker, a 1,024 MB cap; read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`), and the orchestrator's own runs:
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Run M1 (TW, T1 and T2; the Builder) | the base's production files, M1's tests | 3 | 10 of the 16 new cases red (C1, C3, C4, C5, K1, D1, N1, N3, S1, S3), 6 green, all 83 existing green |
+| The base's red table with the repaired tests (the orchestrator, `base-bf1109-r1`) | main `52a97a8fc`'s production files, c3's tests | 3 | 11 failed, 89 passed (100) |
+| Run A (10 files; the Builder, `m2-bf1109-runA`) | c2 | 10 | 82 passed |
+| Run B (8 files; the Builder, `m2-bf1109-runB`) | c2 | 8 | 166 passed |
+| TW alone (the Builder, `m1r-bf1109-tw`) | c2's production files, c3's TW | 1 | 1 failed (C7), 13 passed (14) |
+| Run A plus `singleEntry.guard.ad1308.test.ts` (11 files; the Builder, `m2r-bf1109-runA`) | c3 | 11 | 87 passed |
+| The consolidated focused set of the three changes of the batch (78 files in seven guarded runs of at most 12; the orchestrator, `batchfocus-1` to `batchfocus-7`) | the batch head after merging main and BF-1107's repair | 78 | 1,125 passed |
+
+The base's 11 red cases fail at the assertions the contract's section 4 table names (TW's line numbers at c3: C1 at 170, C3 at 193, C4 at 214, C5 at 228, K1 at 260, C7 at 305, D1 at 321, N1 at 348 and N3 at 371; T1's S1 at 83 and S3 at 107): C7 fails on the base at the notice (no strip exists outside a DM) and on c2's production file at the staged chip (TW 306, `drill.png` still shown), which is how round 1's P2 was proved; the 6 new cases green on the base (C2, C6, D2, N2, N4, S2) are compatibility guards. The `.err.txt` of the repair's Run A has the same sha256 as c2's (one `not wrapped in act` line on `dockedPanels.ad1308s2b` and the lifecycle test's "suspended inside an act scope": no line names this change).
+
+**Which Run B files the repair round ran.** Round 1's repair (c3) ran Run A plus `singleEntry.guard.ad1308.test.ts`: 11 files, 87 cases, all green (the guard's four cases at `m2r-bf1109-runA-20261222-064659.out.txt:78-81`). The guard reads, through its glob (`:9-11`), the non-test TypeScript sources under `ui/src/` that its pattern matches (`:10`), the four production files of this change included, so it covers the changed `WardRoomThreadDetail.tsx`; it is a Run B file, and the Architect's first statement that Run B was not needed because no file it covers changes was wrong about it. The other seven Run B files were not run: none reaches either changed file (`WardRoomThreadDetail.tsx` reaches production only through `WardRoomPanel.tsx:4`, `wardroom/index.ts:1` and `App.tsx:20`; none of the seven imports or mocks `main`, `App`, `components/wardroom` or a Ward Room module). Round 2's repair changed the contract only and ran nothing.
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_bf1109.py` (not in the repository; a row counts as killed only when EVERY case id its cell names fails), one guarded run (one worker) of the test file section 6 names per row (TW for the Ward Room rows, T1 for `todosApi.ts`, and `WardRoomThreadDetail.bf812.test.tsx` for R10), the file restored and hashed after each run. First on c2 (19 rows, baseline 109 of 109 over TW, T1, T2 and the BF-812 file), then, because round 1's repair changed `WardRoomThreadDetail.tsx` and TW, again on c3 with the two new rows (R20 and R21; 13:54:04 to 13:57:12Z):
+
+| Row | File mutated | Killer run | Failed cases on c3 |
+|---|---|---|---|
+| BASE (TW, T1, T2 and the BF-812 file, unedited code) | none | all four | 0 of 110 |
+| R1 | `WardRoomThreadDetail.tsx` | TW | 1 of 14: K1 |
+| R2 | `WardRoomThreadDetail.tsx` | TW | 1 of 14: K1 |
+| R3 | `WardRoomThreadDetail.tsx` | TW | 1 of 14: C3 |
+| R4 | `WardRoomThreadDetail.tsx` | TW | 2 of 14: C1, D1 |
+| R5 | `WardRoomThreadDetail.tsx` | TW | 5 of 14: C3, C4, C5, C7, K1 |
+| R6 | `WardRoomThreadDetail.tsx` | TW | 1 of 14: K1 |
+| R7 | `WardRoomThreadDetail.tsx` | TW | 4 of 14: C3, C4, C5, K1 |
+| R8 | `WardRoomThreadDetail.tsx` | TW | 1 of 14: D1 |
+| R9 | `WardRoomThreadDetail.tsx` | TW | 5 of 14: C3, C4, C5, C7, K1 |
+| R10 | `WardRoomThreadDetail.tsx` | the BF-812 file | 1 of 10: W-R1 |
+| R11 | `wardRoomRefusal.ts` | TW | 1 of 14: C6 |
+| R12 | `wardRoomRefusal.ts` | TW | 2 of 14: C4, K1 |
+| R13 | `wardRoomRefusal.ts` | TW | 1 of 14: C5 |
+| R14 | `wardRoomRefusal.ts` | TW | 4 of 14: C3, C4, K1, N3 |
+| R15 | `WardRoomPostItem.tsx` | TW | 1 of 14: N1 |
+| R16 | `WardRoomPostItem.tsx` | TW | 1 of 14: N3 |
+| R17 | `WardRoomPostItem.tsx` | TW | 1 of 14: N3 |
+| R18 | `todosApi.ts` | T1 | 1 of 7: S1 |
+| R19 | `todosApi.ts` | T1 | 1 of 7: S3 |
+| R20 | `WardRoomThreadDetail.tsx` | TW | 1 of 14: C7 |
+| R21 | `WardRoomThreadDetail.tsx` | TW | 1 of 14: C7 |
+
+0 restore failures on c2 and in the 22 runs on c3; every run ended as expected and every named killer is among the failed cases of its row (several rows also fail others, which follow from the code: R5, R7, R9, R12 and R14 break the refusal text or its routing that K1, C4 and C5 read). Round 2's contract-only repair changes no file: the campaign stands.
+
+### Type check, the whole UI suite and a real-browser check
+
+- `npx tsc -b` through `tsc_guarded.ps1` (milestone `bf1109-c3-5ba2ebfb4`, the branch head at c3): **exit 0** in 21.7 s (peak 1,435 MB). On the batch head `9a3df884d` (`ui` tree `1468fb820ec667ee58f8ea579022eb18be18b278`, the tree of every later commit: they change contract text only), milestone `batch1-merged-ui1468fb82` at 16:09:52Z 2026-12-22, run while the main lane's gate `bf-1106` was running (the Architect's ruling of 2026-12-18 on #2173: one guarded run per milestone): **exit 0** in 23.6 s (peak 1,366 MB, start charge 74.3%).
+- The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards, no gate running): on the batch head `12a495ef0` (`ui` tree `1468fb820ec667ee58f8ea579022eb18be18b278`): shard 1/2 (label `batch1-s1of2-12a495ef0`, 17:19:27 to 17:29:44Z 2026-12-22) **exit 0**, 286 files and 3,545 tests passed (616.8 s, peak 1,392 MB); shard 2/2 (label `batch1-s2of2-12a495ef0`, 17:29:54 to 17:39:14Z) **exit 0**, 286 files, 3,289 tests passed and 1 skipped (560.8 s, peak 1,471 MB); together 572 files and 6,834 tests passed, 1 skipped; no gate was running (the main lane ran single pytest processes beside them), and the operator's live archive file was unchanged after each shard. The main lane's merge of `origin/main` (`8cb5184f5`: the music host client's bound; no file under `ui/`) came after the shards and changes no `ui/` file, so the batch's `ui` tree is the same at the gate.
+- A real-browser check by the orchestrator at c3 and at the base (record `live-bf1109-chromium.md`, outside the repository): Chromium through Playwright against a vite dev server of the candidate and one of the base (main `9c2838d18`), one at a time (the work trees share `ui/node_modules` and so vite's dependency cache), every `/api/` request answered inside the browser, nothing reached a vessel. With `?token=tok-f266` the channel reply and the nested reply each carried `Bearer tok-f266`; without a token the stub's 401 gave the strip's text above the composer (2 lines at 11 px, 395 px wide in a 419 px parent, no overflow at 1280 or 390 px) and the nested line's text under its input, each keeping its text; a wrong token and the keyring text showed their own notices; a stubbed 400 "Thread is locked" showed "The server refused this request (400). Nothing was sent." (one line) on both and kept both texts. On the base the same pages sent no header, showed no notice and cleared both texts: the Captain's words were lost without a word. The check did not cover the DM's chat-first path, Start Work, or round 1's repair (a staged DM chip leaving with the view): that needs a resolvable DM and a real upload, which case C7 reproduces in jsdom and its rows R20 and R21 kill.
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builders), by reading.
+
+- **Round 1** (the whole candidate c2, 27 minutes): `NOT READY`, `Size findings: 1`, eight findings, the design otherwise holding (the bearer at all seven sites, the refusal helper, the per-thread notice map, the channel and nested refusals, Start Work, the 19 rows, the readers and mocks, the gating order). **R1 (P2, production):** the notice strip opens outside a DM (this change added the open thread's notice to it) but its three DM-only children, the staged attachment chips, `attachError` and `shareError`, rendered unconditionally; Bridge Communications' Expand sets the Ward Room's view to `channels` while the panel stays mounted, so a DM's staged chip or error could show under a channel's refused reply. R2: the live check's text had false premises (a locked thread already gives a 400 notice today; the steps against the gating window; Start Work answers 503). R3: a refused DM copy needs no token change. R4: "the notice says which answer it was by its text" was false. R5: section 13's file enumeration could not hold for the batch. R6: Absence row 4 denied the glob text reader it enumerates. R7: Absence row 7 searched less than it claimed. R8 (size): `installNetwork` had one caller. The Architect repaired it: 32 pairs on the contract, `resolvableDm` in the production file and the new case C7 (red on the base and on c2, green after), and the helper inlined (R8 deleted in this round, with the round's other repairs).
+- **Round 2** (the delta c2 to c3: the contract's 32 pairs, `WardRoomThreadDetail.tsx` and TW; 19.7 minutes): `NOT READY`, `Size findings: 0`. R1 and R8 of round 1 resolved and the production repair and C7 held (`resolvableDm` equals the base's DM condition; the notice span is gated only by `shownDenial`; the fixture and the mutation rows R9, R20 and R21 hold); the delta changed no shared contract. Five P3 findings, all in the contract's text with ordinary reach, two introduced by the repair: R1 a decision-table row called an accepted post a defect on a vessel with no crew-scope token; R2 the live check treated the chat route's gate and the posts route's gate as one window (the DM refuses on the chat gate alone: it posts to the chat route first and returns before either copy); R3 the "only" visibility statement left out BF-908's lock, which answers before the no-token pass-through; R4 step 6 promised that Start Work starts when its services are on (its admission codes can still answer 404, 409 or 422); R5 "two refusals with one status read the same" is false (a 401 has two texts); and R6 (P4), a record correction (the guard is a Run B file: see above). The Architect repaired it with 20 pairs, a windows table derived from the code and seven more sentences of the same classes found on re-reading; no block changed.
+- **Round 3** (the delta of round 2's repair: the contract's 20 pairs; 21.6 minutes): `NOT READY`, `Size findings: 0`. Round 2's R1, R2, R4, R5 and R6 resolved, R3 in part; no finding in the production file or the test file (the oracle's hashes were round 1's); no shared contract changed. Six findings in the contract's live-check text, all with ordinary reach: R1 (P3, introduced by round 2's repair) the windows table said to read the route handlers "on the vessel's `main`" while the first prerequisite pulls `main` and rebuilds the UI without a restart, but the running backend serves the handlers it loaded when it started; R2 (P3, half introduced) the keyring states: a host with no secure keyring backend passes through when no token is configured, and BF-908's lock is `UNREAD` or `UNAVAILABLE` with an empty configured token, which the text omitted or called "cannot be read"; R3 (P3, introduced) "two when the agent answers" is not an invariant (a network failure of either copy makes the catch post the Captain's copy again) and the table's outcomes assumed an answering agent; R4 (P3, introduced) "any other answer of the route shows in the dialog" (a success closes it); R5 (P3, older) section 2 gave the accepted-chat rationale for every refused DM copy, the fallback copy included; R6 (P4, introduced) section 7's repair-round rule required Run A for a prose-only repair.
+- **The round-three brake, first decision** (the Architect, a read-only call at effort high; recorded on #2034, comment 7958015687): **continue**, one more round, text only, scope R1 to R6 and three preventive narrowings from his re-read, the contract only; reason: four of the six were regressions of round 2's repair (a rescope cannot carry them) and a split would land the code beside known false sentences in the check the Captain follows. His 15 pairs were applied (commit `9a3df884d`; the oracle's hashes unchanged, all 21 rows hold once; the contract is still 1,431 lines). No code or test file was run for a repair that changes only prose and leaves every emitted file's sha256 unchanged (section 7's rule, as repaired).
+- **Round 4** (the delta of those 15 pairs; 12.9 minutes): `NOT READY`, `Size findings: 0`. All six findings of round 3 resolved; nothing in the code or the tests; sections 3, 4 and 6 and the DECISIONS block unchanged. One finding: R1 (P4, ordinary reach, not introduced by any repair; it is in the first draft) the milestone table's Oracle row said the record is "the sha256 of the seven edited or new files per stage", while the oracle's `hashes.json` holds 3 files in stage `tests` and 7 in stage `final`.
+- **The round-three brake, second decision** (comment 7958802115 on #2034): **rescope, no round five.** The row is repaired as text only ("the sha256 of each stage's emitted files", commit `3da0bc059`), checked by string counts only (the wave-2 precedent). The same phrase was repaired in BF-1108 and BF-1110. After BF-1110's round 2 found that "one glob reads every production file" is false (the guard's glob matches the non-test `.ts` and `.tsx` sources under `ui/src/`; `ui/src/audio/pcmCaptureWorklet.js` is production code outside it), the Architect extended the rescope to the two places this contract says so (section 7's run rule and an Absence row), as text only and with the rule unchanged (commit `c4831cf1b`). Totals for BF-1109: review 81.5 minutes over four rounds (27, 20, 21.6, 12.9), Architect about 26, build and repair about 36.
+
+### Departures
+
+None in the design. The contract's text changed after the build: 32 pairs after round 1, 20 after round 2 (the Architect's; his expected line count after the second set was 1,432 and is 1,431, because one pair adds nine lines, not ten), 15 after round 3 (the first brake decision), one after round 4 (the second) and two glob narrowings (item C of BF-1110's round 2 answer); every later set left the contract at 1,431 lines and every emitted file's sha256 unchanged (the oracle script re-emitted all of them after each set: 0 changed, 21 rows hold once). `WardRoomThreadDetail.tsx` (7 lines inserted, 5 deleted) and TW changed after round 1 (c3: the Builder's edits equal the oracle's re-emission). The Architect's first statement that no Run B file needed a run was corrected in the Build notes (above). The other four production files and T1 and T2 did not change after M2.
+
+### Findings recorded
+
+- **To be filed on #2034 after the merge, after a duplicate search** (the contract's section 9): the Ward Room's other writes take a Captain identity from the client and are ungated, and their UI sites send no token and drop a refusal silently: thread creation (`wardroom.py:277`; `WardRoomThreadList.tsx`), the endorsements (`:366`, `:380`; `WardRoomEndorsement.tsx`) and the lock `PATCH` (`wardroom.py:317`; `BridgeSystem.tsx`, `FullSystem.tsx`); a post's answer reselects its thread (`useStore.ts`), so an answer that lands after the Captain moved on pulls the view back, and the Ward Room composer's draft is one per component, so in the three-pane layout typed text follows a thread switch. The first deferral of BF-1108's section 9, Start Work's missing token, is repaired by this change.
+- **Stated limits** (section 9): a refused DM copy is shown nowhere (neither copy's answer is checked, nor the fallback copy's); the strip's notice is kept in the thread view's state, so it shows when the Captain returns only if that view stayed mounted; two channel replies in flight on one thread show the last refusal to arrive, with no tie to a submission; the Ward Room's crew-scope notices show on the channel and nested replies once the posts route is gated and in the DM once the chat route is gated.
