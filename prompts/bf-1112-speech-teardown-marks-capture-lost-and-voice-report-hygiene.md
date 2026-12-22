@@ -48,7 +48,7 @@ Files:
    - The arm's end clears the mark (`:936`, unchanged).
 
    The change is one condition in `_onSttStatus`, plus the four comments that state the rule (CC-E1 to CC-E4).
-2. **`live()` reads false after a teardown** until the next worker is tapped. The Captain's next press therefore restarts the capture (`ProfileChatTab.tsx:3384`, unchanged), and that restart is the explicit arm that starts a worker.
+2. **`live()` reads false while the capture is marked lost,** from a status with no worker to the next status with a worker. The Captain's press in that time therefore restarts the capture (`ProfileChatTab.tsx:3384`, unchanged), and that restart is the explicit arm that starts a worker. From that next status until the retap it queues runs, `live()` reads true although nothing new is tapped yet, as after an `error` on the base (CC-E1's comment says so).
 3. **The two failure reports are best effort (F257)**, in the arbiter's form (`speechRecognitionArbiter.ts:199`): `try { console.warn(...); } catch { /* ... */ }`. The once-per-page flags are set before the report, as today.
 4. **Three comments are reworded:** two for F244 (ST-E1, ST-E2) and one for F242 (MG-E1). Each states the rule at the lines §1 cites. `transformersStt.ts:43` was checked and is not changed: "another model" there means another than the resident model, and a busy worker is retried at `:500`.
 5. **Visible text:** none added or changed. **Log lines:** none added. The two reports keep their texts.
@@ -78,9 +78,10 @@ REPLACE:
 ```ts
 /** BF-1025 S2a (#1959): an arm's handle to the open mic's capture (``ArmOptions.onCapture``). */
 export interface OpenMicCapture {
-  /** True while this arm owns the controller and its capture listens: the mic lease was granted, the capture is
-   *  tapped, and neither a speech-worker failure nor a teardown of the speech module has cancelled it since
-   *  (BF-1029 S3's ``_sttCaptureLost``; BF-1112 added the teardown). */
+  /** False when this arm no longer owns the controller or holds no capture, and while a speech-worker failure or a
+   *  teardown of the speech module has marked its capture lost (BF-1029 S3's ``_sttCaptureLost``; BF-1112 added the
+   *  teardown). The next status with a worker clears the mark and queues one retap, so from that status until the
+   *  retap runs this reads true although the new worker is not tapped yet. */
   live(): boolean;
 ```
 
@@ -294,7 +295,7 @@ REPLACE:
 | T1 `ui/src/audio/__tests__/conversationController.sttRecovery.bf1029s3.test.ts` |
 | T2 `ui/src/__tests__/BargeInDetector.test.ts` |
 
-- **T1** mocks the speech module at the import boundary. `_stt.arm` is a call counter that returns a no-op disarm. The status store is the real module, written by the cases. The cases rely only on the arm's call count. The real arm creates no session while one is resident (`transformersStt.ts:860`), so a retap publishes nothing, and neither does the mock. T1's `beforeEach` and `afterEach` reset the controller, the arbiter and the status.
+- **T1** mocks the speech module at the import boundary. `_stt.arm` is a call counter that returns a no-op disarm. The status store is the real module, written by the cases. The cases rely on the arm's call count; C13 also reads the conversation state and the `live()` of the capture its arm hands to `onCapture`. The real arm creates no session while one is resident (`transformersStt.ts:860`), so a retap publishes nothing, and neither does the mock. T1's `beforeEach` and `afterEach` reset the controller, the arbiter and the status.
 - **T2** replaces `voiceActivity`'s `subscribePcm`; `captured.unsub` is the real unsubscribe's shape (it returns `void`). The `afterEach` of the BF-1091 `describe` restores the `console.warn` spy, which is where the new cases go.
 - **State after a failed assertion:** no case holds a deferred request or a recognition. The `afterEach` blocks above also run after a failure.
 
@@ -365,7 +366,7 @@ REPLACE:
     expect(_stt.arm).toHaveBeenCalledTimes(2);
   });
 
-  it('C13 a teardown (idle) alone marks the capture lost: live() reads false until the next worker is tapped', async () => {
+  it('C13 a teardown (idle) alone marks the capture lost: live() reads false while the mark is set, and the next worker is tapped once', async () => {
     const captures: Array<{ live(): boolean }> = [];
     armConversationMode({ agentId: 'ezri', onCapture: (capture) => { captures.push(capture); } });
     expect(getConversationState()).toBe('listening');
@@ -425,12 +426,15 @@ REPLACE:
     const onBargeIn = vi.fn((): void => { throw new Error('stop failed'); });
     const onEpisode = vi.fn();
     const disarm = attachBargeInDetector({ ...OPTS, onBargeIn, onEpisode });
-    let thrown: unknown = null;
-    try { fire(); } catch (err) { thrown = err; }
-    expect(onBargeIn.mock.results.map((result) => result.type)).toEqual(['throw']); // premise: the detector fired and the callback threw
-    expect(warn.mock.results.map((result) => result.type)).toEqual(['throw']); // premise: its report reached the console, which threw
-    expect(thrown).toBeNull();
-    disarm();
+    try {
+      let thrown: unknown = null;
+      try { fire(); } catch (err) { thrown = err; }
+      expect(onBargeIn.mock.results.map((result) => result.type)).toEqual(['throw']); // premise: the detector fired and the callback threw
+      expect(warn.mock.results.map((result) => result.type)).toEqual(['throw']); // premise: its report reached the console, which threw
+      expect(thrown).toBeNull();
+    } finally {
+      disarm(); // released even when an assertion above fails
+    }
     expect(onEpisode.mock.calls).toEqual([[expect.objectContaining({ fired: true })]]);
   });
 
@@ -456,9 +460,9 @@ REPLACE:
 - **`_sttCaptureLost`** (Absence 3): written at `:548`, `:552` and `:936` (the arm's end); read at `:417` (`live()`) and `:551`; named in comments at `:85` and `:571`. The `:571` comment (`_restartCapture`: the status its arm publishes clears the mark) stays true and is not changed.
 - **`idle` producers** (Absence 1): `transformersStt.ts:895` (`terminateTransformersStt`, before it cancels every capture at `:896`) and `transformersSttStatus.ts:92` (the test seam). Callers: `:956` (`beforeunload`), `:245` and `:262` (`_resetTransformersStt`). In `ui/e2e`, `meeting-avatars.spec.ts:471` calls it in a `finally` cleanup.
 - **Status consumers** (Absence 2): the controller (`:510`, `:547`, `:559`); `transformersStt.ts:456`, `:729`, `:823`; `CameraLiveIndicator.tsx:85` (reacts to `ready` only); `ProfileChatTab.tsx:659`. This change alters only the controller's own reaction.
-- **`live()` consumer** (Absence 4): `ProfileChatTab.tsx:3384`. After a teardown, `live()` is false, so the press calls `restart()`.
+- **`live()` consumer** (Absence 4): `ProfileChatTab.tsx:3384`. While a status with no worker has marked the capture lost, `live()` is false, so the press calls `restart()`.
 - **The detector's production caller** (Absence 6): `conversationController.ts:274`. Its disarm is wrapped in a `try` at `:291`, and the PCM tap isolates a throw from `onFrame` (`voiceActivity.ts:229-234`).
-- **Existing tests where a status with no worker meets a real controller** (Absence 7): T1's C3 and §4's new cases. In every other file that runs a real controller, the `idle` producers are in a `beforeEach`, an `afterEach`, a `finally` or a setup helper, after the controller is reset or before it is armed.
+- **Existing tests where a status with no worker meets a real controller** (Absence 7): T1's C3 and §4's new cases. In the other five files of Absence 7 that publish `idle` beside a real controller, and in `ProfileChatTab.pressStop`, each publication is in a hook, in a setup helper before the arm, or in a dispose after the controller reset or at the end of its case, so no assertion reads a listening controller after it.
 - **Readers of the files as text** (Absence 8): no per-file `?raw` import. One glob reads every non-test source (`singleEntry.guard.ad1308.test.ts:9-12`); its predicates (`:17-18`) match `open*` names only.
 - **Shipped contracts quoting the old text:** `prompts/bf-1029-s2-speech-model-preload.md:158` (ST-E1's old text), `prompts/bf-1029-s3-inference-error-class.md:476` and `:1151` (CC-E4's old line), `prompts/bf-1091-gate-ceiling-and-silent-voice-failures.md:159` (BD-E3's old line). They are archival and are not edited; the Build notes record the supersession.
 
@@ -531,7 +535,7 @@ The comment-only files (`transformersStt.ts`, `speechMicGuard.ts`) change no cod
 **Settled here:** #2034 F245 (with sequence (c), a teardown with no failure before it), F257, F244, F242.
 
 **Considered, deferred (the orchestrator files each on #2034 after the merge, after a duplicate search):**
-- **A failed retap leaves `live()` true** (pre-existing, injected-only). `_retapAfterFailure`'s `catch` (`:563-565`) leaves the old `_whisperUnsubArmed` and a cleared mark, so the press at `ProfileChatTab.tsx:3384` returns, and only the console says why. Proposal: in that `catch`, set `_whisperUnsubArmed = null` and stop watching the status, as `_restartCapture`'s `catch` does (`:578-584`), so that presses open a capture of their own.
+- **A failed retap leaves `live()` true** (pre-existing; it needs the retap's arm to throw). `_retapAfterFailure`'s `catch` (`:563-565`) leaves the old `_whisperUnsubArmed` and a cleared mark, so the press at `ProfileChatTab.tsx:3384` returns, and only the console says why. Proposal: in that `catch`, set `_whisperUnsubArmed = null` and stop watching the status, as `_restartCapture`'s `catch` does (`:578-584`), so that presses open a capture of their own.
 - **A capture lost to a teardown shows no notice.** The status `idle` renders nothing (`ProfileChatTab.tsx:3632`, `:3690`). The conversation keeps listening and hears nothing until the Captain presses.
 
 **Stated limit:** whether a page with an open microphone can be restored from the back/forward cache after `beforeunload` was not checked (§14).
@@ -542,7 +546,7 @@ The comment-only files (`transformersStt.ts`, `speechMicGuard.ts`) change no cod
 >
 > **Verify these properties:**
 > 1. In `conversationController.ts`, a status of `error` or `idle` sets `_sttCaptureLost`. The next status with a worker clears it and queues one retap, which taps only while the status has a worker. Nothing else clears it except the arm's end (`:936`). Check this against the three sequences of §1 item 1 and against C1 to C13.
-> 2. `live()` reads false after a teardown until the next tap (C13), and the press path (`ProfileChatTab.tsx:3384`) is unchanged.
+> 2. `live()` reads false while the capture is marked lost, from a status with no worker to the next status with a worker (C13), and the press path (`ProfileChatTab.tsx:3384`) is unchanged.
 > 3. Both `console.warn` calls in `bargeInDetector.ts` are inside a `try`. The once-per-page flags are set before the report. The texts and arguments are unchanged (D3, D5, D6 still pass).
 > 4. Each new case asserts its premise first and its title starts with its case id. Each negative assertion follows the flush or call it is about.
 > 5. **Each reworded comment states only what the code does.** Check each against these lines:
@@ -550,11 +554,11 @@ The comment-only files (`transformersStt.ts`, `speechMicGuard.ts`) change no cod
 >    - ST-E1 and ST-E2 against `transformersStt.ts:474-476`, `:493-504`, `:460-465`, `:558-560`, `:704`, `:860`;
 >    - MG-E1 against `voiceActivity.ts:359`, `:551`, `:580-582`, `:612-613`, `:823`, `:842`;
 >    - BD-E1 to BD-E3 against `bargeInDetector.ts:219-230`.
-> 6. No file outside §0's list changes.
+> 6. No production or test file outside §0's list changes; §11's tracking files change too.
 >
 > **Consumers:** §5. **Live probes:** none.
 
-## 11. Tracking (M3, the orchestrator, after merging `origin/main`; in this order)
+## 11. Tracking (M3, the orchestrator, after merging `origin/main`; steps 1 to 7 in this order before the merge, step 8 after it)
 
 **Before step 3:** `grep -c -F "### BF-1112 -- " DECISIONS.md` prints 0.
 
@@ -563,7 +567,7 @@ The comment-only files (`transformersStt.ts`, `speechMicGuard.ts`) change no cod
    - **Cause** (§1);
    - **Change** (§2; the Captain rebuilds `ui/dist`, no restart);
    - **Tests:** "§4's counts; the mutation campaign of record";
-   - "injected-only reach: nothing changes that the Captain sees in normal use";
+   - "reach: F245's recovery needs a teardown that the page survives (restoration from the back/forward cache with an open microphone is unverified), and F257's guards need a console whose warn throws; validated in jsdom only, with no browser run";
    - the contract path.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
@@ -574,11 +578,11 @@ The comment-only files (`transformersStt.ts`, `speechMicGuard.ts`) change no cod
    - **Rejected.** Clearing the mark only at a tap (misses a teardown with no failure before it); a pageshow re-arm; a shared safe-warn helper.
 4. **`docs/development/roadmap.md`:** no row.
 5. **`docs/research/reference-projects.md`:** no row. The change is UI plumbing, and no row was examined.
-6. **#2034, after the merge (the orchestrator owns GitHub; #2034 stays open).**
+6. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
+7. **One documents commit,** staged by path, before the merge (it is part of the pull request). Verify that `gen_ad_ledger.py --check` exits 0 and that `grep -c -F "### BF-1112 -- " DECISIONS.md` prints 1.
+8. **#2034, after the merge (the orchestrator owns GitHub; #2034 stays open).**
    - Post: `F245 (with a teardown that has no failure before it), F257, F244 and F242 done by BF-1112 in pull request #<n> (merge commit <sha>, <date>). Contract: prompts/bf-1112-speech-teardown-marks-capture-lost-and-voice-report-hygiene.md.`
    - File §9's two deferrals as new items, numbered after #2034's highest item id, after a duplicate search.
-7. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
-8. **One documents commit,** staged by path. Verify that `gen_ad_ledger.py --check` exits 0 and that `grep -c -F "### BF-1112 -- " DECISIONS.md` prints 1.
 
 ## 12. PR text rules and the live check
 
@@ -596,12 +600,12 @@ The comment-only files (`transformersStt.ts`, `speechMicGuard.ts`) change no cod
 
 **Pre-push scan:** `git log origin/main..HEAD --format=%B | grep -n -i -E "(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]:]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+"` prints nothing. Run the same pattern over the title and the body.
 
-**What a person can observe:** nothing in normal use.
+**What a person can observe:** a change only after a teardown that the page survives, or with a console whose `warn` throws.
 - F245 needs a teardown (`beforeunload`) that the page survives. No handler in `ui/src` cancels an unload (§15 Absence 5), and a back/forward-cache restore with an open microphone was not checked.
 - F257 needs a console whose `warn` throws.
 - F244 and F242 change comments only.
 
-**The live check:** none for the Captain. **Without the Captain:** no browser run. Every changed path needs an injected status or a throwing console, so a real browser shows nothing the jsdom cases of §4 do not.
+**The live check:** none for the Captain. **Without the Captain:** no browser run, a stated validation limit. The jsdom cases of §4 inject the statuses and the throwing console; a browser run of F245 would need a page that survives its `beforeunload` teardown, which was not reproduced, so whether a real browser differs from them is untested.
 
 Before the merge: `scripts/nightly_status.py --check-merge`.
 
@@ -625,7 +629,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
   - a teardown with no failure before it (C13);
   - `live()` while the capture is lost (C13);
   - a status with no worker between the queue and the retap (C12; R2's killer moved there from C3);
-  - two worker statuses before the retap (C2, C6, unchanged);
+  - two worker statuses after a lost capture, before the retap runs: by reading, the first clears the mark (`:552`) and the second returns at `:551`, on the base too. Not tested: C2 flushes after one worker status, C6 flushes between its two, and C4 has no lost capture;
   - the detector's production caller and the PCM tap already isolate a throw, so the guard protects the detector's own disarm (D9's episode count).
 
 ## 15. Verified Against Codebase (2026-12-22 at `4066936b35809c9e74b246dabe9007cbfe4209bc`; read by path at `D:\ProbOS-worktrees\speech-hxi-f114`, whose HEAD could not be printed: `git -C` was denied)
@@ -673,9 +677,9 @@ A row's `Grep` ran the Grep tool (ripgrep) on that tree. The glob `!**/__tests__
 | 4 | `live()` has one production consumer | Grep `\.live\(\)\|onCapture` in `ui/src`, glob `!**/__tests__/**` | controller `:82`, `:154`, `:416`; `ProfileChatTab.tsx:2508`, `:2592` (handlers), `:3384` (the only `.live()` call) | yes |
 | 5 | No production handler cancels an unload | Grep `beforeunload\|returnValue\|pagehide\|pageshow` in `ui/src`, glob `!**/__tests__/**`; Read `App.tsx:69-75` | `App.tsx:73-74`, `CompactApp.tsx:123-124`, `transformersStt.ts:890` (comment), `:955`, `useCameraStream.ts:6` (comment); no `returnValue` | yes |
 | 6 | The detector has one production caller, and its throws are isolated there | Grep `attachBargeInDetector\|bargeInDetector'` in `ui/src`, glob `!**/__tests__/**`; Grep `\.onFrame\(` in `voiceActivity.ts` | `bargeInDetector.ts:130` (definition); `conversationController.ts:70`, `:274` (disarm in `try` at `:291`); `voiceActivity.ts:230` inside `try` at `:229-234` | yes |
-| 7 | Outside T1's C3, no existing case publishes a status with no worker to a listening real controller and then asserts | Grep `armConversationMode` in `**/__tests__/**` (38 files); Grep `_resetTransformersStt\(\|_resetTransformersSttStatus\(\|terminateTransformersStt\(\|'beforeunload'` in `**/__tests__/**` (23 files); Grep `vi\.mock\([^)]*conversationController` in the five `voiceE2E`/`ProfileChatTab.bf*` files; context reads | The controller is mocked in `ProfileChatTab.bf1022`, `bf1029`, `bf301`, `voiceE2E.preload`, `voiceE2E.smoke`. With a real controller: sttRecovery `:64`, `:71` (hooks) and `:100` (C3); conversationSttRecovery `:81`, `:90` (hooks); bargeIn `:89` (`_resetAll`, after the controller reset); capture `:126` (hook); conversationController.test `:140` (setup before the arm), `:190` (dispose, after the controller reset); IntentSurface.audioRender `:51` (setup), `:120` (dispose, after the cases' controller reset); ProfileChatTab.preload `:199`, `:208`, pressStop `:522`, `:548` (hooks). The other 9 of the 23 do not appear in the 38 and render no ProfileChatTab | yes |
+| 7 | Outside T1's C3, no existing case publishes a status with no worker to a listening real controller and then asserts | Grep `armConversationMode` in `ui/src`, glob `**/__tests__/**` (38 files); Grep `_resetTransformersStt\(\|_resetTransformersSttStatus\(\|terminateTransformersStt\(\|'beforeunload'` likewise (23 files); Grep `setTransformersSttStatus\([^)]*idle\|setTransformersSttStatus\(\s*IDLE` in `ui/src`; Grep `vi\.mock\([^)]*conversationController` in `ui/src` (24 files, row 9); Grep `ProfileChatTab'\|conversationController'\|IntentSurface'` in the ten files named last; context reads. The glob also matches `ui/src/__tests__/`; the git pathspec `ui/src/**/__tests__/**` misses that folder and prints 24 and 13 | In both the 38 and the 23: 12 files. The controller is mocked in six of them: `ProfileChatTab.bf1022` (`:45`), `ProfileChatTab.bf1029` (`:46`), `ProfileChatTab.bf301` (`:48`), `voiceE2E.preload` (`:57`), `voiceE2E.smoke` (`:87`) and `ProfileChatTab.preload.bf1029s2` (`:64`; its hooks `:199`, `:208` reset the status beside the mock). Real in the other six: sttRecovery `:64`, `:71` (hooks) and `:100` (C3); conversationSttRecovery `:81`, `:90` (hooks); bargeIn `:89` (`_resetAll`, after the controller reset); capture `:126` (hook); conversationController.test `:140` (setup, before the arm), `:190` (dispose, after the controller reset); IntentSurface.audioRender `:51` (setup), `:120` (dispose, called at the end of each case). In the 23 but not the 38: 11. `ProfileChatTab.pressStop` renders ProfileChatTab with a real controller and publishes `idle` only in its hooks (`:522`, `:548`). The other ten (`CameraLiveIndicator.bf1011`, `voiceActivity.inflight`, `voiceActivity.loopStop.bf1032`, `useMeetingMic`, `sttErrorClass.bf1029s3`, `transformersStt.preload.bf1029s2`, `transformersStt`, `transformersStt.bf1011`, `transformersStt.bf1029`, `transformersStt.bf301`) import no ProfileChatTab, controller or IntentSurface. In tests, `idle` is set directly only at `transformersStt.bf1011:802` (no controller) and C3 | yes |
 | 8 | No per-file text reader of the four production files | Grep `\?raw\|import\.meta\.glob` in `ui/src`; Grep `(conversationController\|bargeInDetector\|transformersStt\|speechMicGuard)\.ts` in `ui/src/**/__tests__/**`, `ui/e2e`, `ui/scripts`, `tests`, `scripts` | no `?raw` of the four; the one glob at `singleEntry.guard.ad1308.test.ts:9-12` (predicates `:17-18`); other hits are comments or e2e dynamic `import('/src/audio/transformersStt.ts')` (`meeting-avatars.spec.ts`, `bf1029-speech-model-status.spec.ts`), which run the module rather than read its text | yes |
-| 9 | None of the changed modules is mocked by name | Grep `vi\.mock\([^)]*(bargeInDetector\|transformersSttStatus\|speechMicGuard)` in `ui/src` | no matches | yes |
+| 9 | No mock of a changed module runs the changed code or reads its text | Grep `vi\.mock\([^)]*(bargeInDetector\|transformersSttStatus\|speechMicGuard)` in `ui/src`; Grep `vi\.mock\([^)]*conversationController` in `ui/src`; Grep `vi\.mock\([^)]*transformersStt'` in `ui/src`; Grep `vi\.mock\([^)]*(conversationController\|transformersStt')'\)` and `(importActual\|importOriginal)[^;]*(conversationController\|transformersStt['/])` in `ui/src` | The three: 0 files. `conversationController`: 24 files; `transformersStt'`: 36 files (T1 at `:14`). No call omits its factory, and no factory loads the actual module, so none of the 60 runs the controller's changed guard; no mock reads a module's text (row 8). `vi.importActual` loads the real `transformersStt` at `conversationController.test.ts:139`, `useMeetingMic.test.tsx:57` and `IntentSurface.audioRender.test.tsx:50`; that module's change is comments only | yes |
 | 10 | A failed session leaves no resident session, so an arm replaces it | Read `transformersStt.ts:702-715`, `:860` | `:704` `_session = null`; `:860` `if (!_session) _createSession(_knownModel)` | yes |
 | 11 | `owner.current()` turns false only when the generation moves | Grep `_generation\s*(\+=\|=\|\+\+)\|\+\+_generation` in `voiceActivity.ts`; Grep `_releaseLoop\(\|_beginStartup\(` there | writes at `:359` (in `_beginStartup`), `:370` (the declaration), `:842` (in `_releaseLoop`); `_releaseLoop` is called at `:551`, `:580`, `:823`; `_beginStartup` at `:355`, `:582` | yes |
 
