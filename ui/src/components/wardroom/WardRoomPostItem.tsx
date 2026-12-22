@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useStore } from '../../store/useStore';
 import type { WardRoomPost } from '../../store/types';
+import { jsonPost } from '../../utils/crewScopeFetch';
 import { EndorsementButtons } from './WardRoomEndorsement';
+import { postRefusal } from './wardRoomRefusal';
 import { timeAgo } from './timeAgo';
 
 const MAX_THREAD_DEPTH = 2;
@@ -12,20 +14,24 @@ function ReplyInput({ threadId, parentId, onDone }: {
   onDone: () => void;
 }) {
   const [text, setText] = useState('');
+  // BF-1109 (#2034 F266): a refused reply keeps its text and its input open, and names the refusal below the input.
+  const [refusal, setRefusal] = useState<string | null>(null);
 
   const submit = async () => {
     if (!text.trim()) return;
+    setRefusal(null);
     try {
-      await fetch(`/api/wardroom/threads/${threadId}/posts`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          author_id: 'captain',
-          body: text.trim(),
-          parent_id: parentId,
-          author_callsign: 'Captain',
-        }),
+      const res = await jsonPost(`/api/wardroom/threads/${threadId}/posts`, {
+        author_id: 'captain',
+        body: text.trim(),
+        parent_id: parentId,
+        author_callsign: 'Captain',
       });
+      const refused = await postRefusal(res);
+      if (refused !== null) {
+        setRefusal(refused);
+        return;
+      }
       setText('');
       onDone();
       useStore.getState().selectWardRoomThread(threadId);
@@ -33,23 +39,28 @@ function ReplyInput({ threadId, parentId, onDone }: {
   };
 
   return (
-    <div style={{ marginTop: 6, display: 'flex', gap: 6 }}>
-      <input
-        value={text}
-        onChange={e => setText(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter') submit(); }}
-        placeholder="Reply..."
-        style={{
-          flex: 1, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
-          borderRadius: 4, padding: '4px 8px', color: '#e0dcd4', fontSize: 12,
-          fontFamily: "'Inter', sans-serif", outline: 'none',
-        }}
-      />
-      <button onClick={submit} style={{
-        background: 'rgba(240,176,96,0.15)', border: '1px solid rgba(240,176,96,0.3)',
-        borderRadius: 4, color: '#f0b060', fontSize: 11, cursor: 'pointer', padding: '4px 10px',
-        fontFamily: "'JetBrains Mono', monospace",
-      }}>Send</button>
+    <div style={{ marginTop: 6 }}>
+      <div style={{ display: 'flex', gap: 6 }}>
+        <input
+          value={text}
+          onChange={e => setText(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') submit(); }}
+          placeholder="Reply..."
+          style={{
+            flex: 1, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
+            borderRadius: 4, padding: '4px 8px', color: '#e0dcd4', fontSize: 12,
+            fontFamily: "'Inter', sans-serif", outline: 'none',
+          }}
+        />
+        <button onClick={submit} style={{
+          background: 'rgba(240,176,96,0.15)', border: '1px solid rgba(240,176,96,0.3)',
+          borderRadius: 4, color: '#f0b060', fontSize: 11, cursor: 'pointer', padding: '4px 10px',
+          fontFamily: "'JetBrains Mono', monospace",
+        }}>Send</button>
+      </div>
+      {refusal && (
+        <div data-testid="wardroom-reply-refusal" style={{ marginTop: 4, color: '#f0b060', fontSize: 11 }}>{refusal}</div>
+      )}
     </div>
   );
 }
