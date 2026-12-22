@@ -135,41 +135,6 @@ function groupThread(): AD791aChatThreadView {
   };
 }
 
-function installNetwork(): void {
-  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const method = init?.method ?? 'GET';
-    if (url === '/api/voice/health') {
-      return Promise.resolve(answer(200, {
-        primary_stt: 'browser', engine: 'browser', backend_available: true, healthy: true,
-      }));
-    }
-    const history = /^\/api\/agent\/([^/]+)\/chat\/history$/.exec(url);
-    if (history !== null && method === 'GET') {
-      const read = historyFor.get(history[1]);
-      return read ? read() : Promise.resolve(answer(200, { memories: [] }));
-    }
-    if (url.endsWith('/profile')) {
-      return Promise.resolve(answer(200, { voiceProfile: { voice_name: 'test', pitch: 1, rate: 1, volume: 1 } }));
-    }
-    if (url === `${GROUP_URL}?limit=200` && method === 'GET') {
-      return Promise.resolve(answer(200, { thread_id: GROUP, messages: [] }));
-    }
-    if (url === `/api/threads/${GROUP}` && method === 'GET') {
-      return Promise.resolve(answer(200, groupThread() as unknown as JsonValue));
-    }
-    if (url === GROUP_URL && method === 'POST') {
-      const response = answer(groupAnswer.status, groupAnswer.body);
-      groupResponses.push(response);
-      return Promise.resolve(response);
-    }
-    if (/^\/api\/agent\/[^/]+\/chat$/.test(url) && method === 'POST') {
-      return Promise.resolve(answer(200, { response: 'Answer.' }));
-    }
-    return Promise.resolve(answer(200, {}));
-  }));
-}
-
 /** The requests made to `path` with `method`, in order, with their headers read through `Headers`. */
 function requests(path: string, method: string): Array<{ init: RequestInit | undefined; headers: Headers }> {
   return vi.mocked(globalThis.fetch).mock.calls
@@ -233,6 +198,7 @@ function resetStore(): void {
     typingAgent: null,
     voiceEnabled: false,
     chatDrafts: {},
+    composerDrafts: new Map(),
   });
 }
 
@@ -305,7 +271,38 @@ beforeEach(() => {
   groupResponses.length = 0;
   localStorage.clear();
   resetStore();
-  installNetwork();
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (url === '/api/voice/health') {
+      return Promise.resolve(answer(200, {
+        primary_stt: 'browser', engine: 'browser', backend_available: true, healthy: true,
+      }));
+    }
+    const history = /^\/api\/agent\/([^/]+)\/chat\/history$/.exec(url);
+    if (history !== null && method === 'GET') {
+      const read = historyFor.get(history[1]);
+      return read ? read() : Promise.resolve(answer(200, { memories: [] }));
+    }
+    if (url.endsWith('/profile')) {
+      return Promise.resolve(answer(200, { voiceProfile: { voice_name: 'test', pitch: 1, rate: 1, volume: 1 } }));
+    }
+    if (url === `${GROUP_URL}?limit=200` && method === 'GET') {
+      return Promise.resolve(answer(200, { thread_id: GROUP, messages: [] }));
+    }
+    if (url === `/api/threads/${GROUP}` && method === 'GET') {
+      return Promise.resolve(answer(200, groupThread() as unknown as JsonValue));
+    }
+    if (url === GROUP_URL && method === 'POST') {
+      const response = answer(groupAnswer.status, groupAnswer.body);
+      groupResponses.push(response);
+      return Promise.resolve(response);
+    }
+    if (/^\/api\/agent\/[^/]+\/chat$/.test(url) && method === 'POST') {
+      return Promise.resolve(answer(200, { response: 'Answer.' }));
+    }
+    return Promise.resolve(answer(200, {}));
+  }));
   if (!(Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView) {
     Object.defineProperty(Element.prototype, 'scrollIntoView', {
       configurable: true,
@@ -356,11 +353,13 @@ describe('BF-1108 the history read carries the page\'s crew-scope token and seed
   it('H4 a late answer to the previous agent\'s read does not seed the next agent\'s first send', async () => {
     seedAgents();
     const hostRead = holdHistory(HOST);
+    const peerAnswer = answerHistory(PEER, []);
     try {
       const view = await mountCold(HOST);
       await waitFor(() => expect(hostRead.held()).toBe(true));
       await switchTo(view, PEER);
       await waitFor(() => expect(historyReads(PEER)).toHaveLength(1));
+      await waitFor(() => expect(peerAnswer.json).toHaveBeenCalled());
       await flush();
       await act(async () => { hostRead.release([{ role: 'user', text: RECALL }]); });
       await flush();
