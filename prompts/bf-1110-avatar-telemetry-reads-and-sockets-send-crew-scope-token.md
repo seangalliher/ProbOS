@@ -733,3 +733,96 @@ A row's `Grep` ran the Grep tool (ripgrep) at `dee571bec`; its `git grep` reads 
 | 12 | The desktop shell builds no `token` parameter | `git grep -n token cc8f277e0 -- desktop/src` | `desktop/src/main/deepLink.ts:75` and `:122`, comments on other tokens (a path-traversal token, a `probos://` link token) | yes |
 | 13 | The page address's `.get('token')` readers all use `URLSearchParams` | `git grep -n -F ".get('token')" cc8f277e0 -- ui/src` | `ui/src/components/bridge/BridgeNotifications.tsx:38`, `ui/src/components/sidebar/threadApi.ts:104`, `ui/src/hooks/useConsultedTrace.ts:79`, `ui/src/hooks/useWebSocket.ts:11` (the event socket's own reader, which this change replaces with the helper) and `ui/src/utils/crewScopeFetch.ts:6`; each reads the address with `new URLSearchParams(...)` | yes |
 | 14 | No console call in the four production files receives a URL or the token | `git grep -n -F "console." cc8f277e0 -- ui/src/utils/crewScopeFetch.ts ui/src/hooks/useWebSocket.ts ui/src/components/profile/SelfImageTab.tsx ui/src/avatars/useFleetAvatarTelemetry.ts`; §3's blocks | `SelfImageTab.tsx:206` only, with fixed text (`:206-208`); no §3 block contains `console` | yes |
+
+## Build notes
+
+Written at M3 on 2026-12-22 from the tree at `52649d51d` (the HXI batch-2 branch `fix/bf-1110-avatar-telemetry-reads-and-sockets-send-crew-scope-token-20261222`, which holds this change and BF-1111), the Builder's report and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's (7 new cases in one new test file TA: A1 to A5, F1 and F2; 4 of the 7 red on the base; 9 mutation rows); the figures below are measurements, each labelled with its command and tree. The contract is the Architect's design and draft of 2026-12-22 (wave 10 of the HXI queue), written against main `cc8f277e0`. The build took three review rounds: round 1 (the whole candidate) returned `NOT READY` with ten findings (one P2, seven P3, one P4 and one P4 size finding) and none in the production code's behaviour; round 2 (the delta of the repair) returned `NOT READY` with three findings in the contract's text; and round 3 (the delta of round 2's repair) returned `READY` with `Size findings: 0`.
+
+### What was built
+
+- `734cfdd5e` BF-1110: the build prompt (the avatar-telemetry reads carry the page's crew-scope token as a bearer, and the per-agent and fleet avatar-telemetry sockets carry it as ?token=)
+- `6a5a73471` BF-1110, M1: the tests (red first on the base)
+- `e8cb284ae` BF-1110, M2: the avatar-telemetry reads and sockets carry the page's crew-scope token (#2034 F265) (candidate c2, reviewed in round 1)
+- `e38a087e9` BF-1110: the contract after review round 1 (the Architect's 44 pairs on the findings R1 to R10)
+- `4448f7aa6` BF-1110, round 1 repair: the test file's fake socket drops its never-read closed field, and the replaced block's comment cites the router prefix's declaration (R9 and R10) (candidate c3, reviewed in round 2)
+- `d72668f05` BF-1110: the contract after review round 2 (the Architect's 12 pairs on the findings R1 to R3, his pair C1, and the keyring-state sentences) (candidate c4, reviewed in round 3)
+- `5eec09de8` Merge origin/main (`1140c4b9f`: the HXI batch 1, BF-1104, BF-1106) into the HXI batch-2 branch (clean: no file changed on both sides; BF-1110's five files have the same sha256 at the batch head `52649d51d` as at c4). BF-1111's commits on the same branch are in its own notes.
+
+The change's own files, `git diff --numstat 734cfdd5e d72668f05` limited to `ui/` (the production code is unchanged since c2 except one comment line):
+
+```
+152	0	ui/src/__tests__/avatarTelemetry.crewScope.f265.test.tsx
+5	3	ui/src/avatars/useFleetAvatarTelemetry.ts
+5	4	ui/src/components/profile/SelfImageTab.tsx
+2	3	ui/src/hooks/useWebSocket.ts
+11	2	ui/src/utils/crewScopeFetch.ts
+```
+
+The four production files are the contract's blocks CS-E1 (`crewScopeFetch.ts`: the new `crewScopeSocketUrl(path, location)` and a `location` parameter on `pageToken`), WS-E1 and WS-E2 (`useWebSocket.ts`: `buildEventWebSocketUrl` becomes one call of the helper), SI-E1 to SI-E4 (`SelfImageTab.tsx`: the two reads through `crewScopeFetch` and the per-agent socket URL through the helper, plus the import) and FT-E1 and FT-E2 (`useFleetAvatarTelemetry.ts`: `deriveFleetUrl` through the helper); TA is the section 4 block written whole.
+
+| File | At the base (`cc8f277e0`) | At c4 (the oracle's final stage) |
+|---|---|---|
+| `crewScopeFetch.ts` | `DF9F12F71072DCACB80EA783D839768384CCED10C45681CF9195F41DA8C4D3C5` | `7173B18E44F64184FC08F6EB36AB926A20BF03EDCF9DAFA2B5A4DD7695F541EA` (4,120 bytes) |
+| `useWebSocket.ts` | `BDAA206BDDBF5CE1E4AFC9941F7877E1058AFA0021FB055A111D3F66D00AB2C0` | `371D9C2AAE327C213CA1B1F5008C3556F4A44C1CB2D172816FEF1785B9A66CA2` (2,587 bytes) |
+| `SelfImageTab.tsx` | `51D7C231DF80D6710F6C744A8AA3FDA9FDB6A0D2EC267DACAA00C06D99BEB566` | `0C5671FBD9BECCEC344B2974180834A77AE526058ADC29894BAA66E28F127F20` (19,662 bytes) |
+| `useFleetAvatarTelemetry.ts` | `25180902C15E0791BB064FE34146247B20E3E0484882CB35E58927A3704DA4B8` | `5EFCFE9A9C8D2A3B9809CB2EAD7997E6173B7050677F6C2151C8894FCC100085` (3,431 bytes; at c2 `B280B3F85F030D7C70F02E29DC8B419DF6522C6430E8AF882B80BA71B108FF99`, one comment line different) |
+| `avatarTelemetry.crewScope.f265.test.tsx` (new) | none | `3FAA1C0DFBBA4D8315700BBDB5325A39A3C86C0FFA64758B136C64B8F5AA2640` (6,814 bytes; at c2 `CC81BC10449C93A3E67AB04312D43C69C1110B272B90EDCF646FC40CA6D7790A`, 6,805 bytes) |
+
+The five files equal the files the orchestrator's script emitted from the contract's blocks (`check_blocks_bf1110.py`, working-tree line endings, CRLF), at c2, after round 1's repair (TA and the comment) and again after round 2's contract-only repair (the six emitted files' sha256 values identical, 9 mutation rows hold once).
+
+### Red first (M1) and the focused set (M2)
+
+The guarded runs (`vitest_guarded.ps1`, one worker, a 1,024 MB cap; each row is the run's `Test Files` and `Tests` summary lines, read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`):
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Run M1 (TA alone; the Builder, `m1-bf1110-red`) | the base's production files, M1's tests | 1 | 4 failed, 3 passed (7) |
+| The same file with TA at c3 (the orchestrator, `r1-base-bf1110`) | the base's production files, c3's tests | 1 | 4 failed, 3 passed (7) |
+| Run A (8 files; the Builder, `m2-bf1110-runA`) | c2 | 8 | 67 passed |
+| Run B (the single-entry guard; the Builder, `m2-bf1110-runB`) | c2 | 1 | 4 passed |
+| Run A (8 files; the Builder, `r1-bf1110-runA`) | c3 | 8 | 67 passed |
+| Run B (the orchestrator, `r1-bf1110-runB-orch`) | c3 | 1 | 4 passed |
+
+The 4 red cases fail at the assertions the contract's section 4 table names, each an `AssertionError` after its premise passed (c3's line numbers: A1 at TA 99 and F1 at 113 (the socket URL has no query), A3 at 130 and A5 at 150 (`expected null to be 'Bearer tok f265&x'`); at c2: 101, 115, 132 and 152); A2, F2 and A4 are green on the base (they guard behaviour the change keeps: no query and no header without a token). The Run A logs have an empty `.err.txt` (no `not wrapped in act` line); the `[live-drop]` console lines of `useWebSocket.test.ts` come from an emitter that exists at the base (`useStore.ts:3307`).
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_bf1110.py` (not in the repository; a row counts as killed only when EVERY case id its cell names fails), one guarded run (one worker) of the test file section 6 names per row, the file restored and hashed after each run, on the candidate's tree. First on c2 (labels `b1110-`, 13:59:39 to 14:01:03Z on 2026-12-22), then again on c3 (labels `r1b1110-`, 16:11:49 to 16:13:13Z) because round 1's repair changed TA and the fleet hook's comment:
+
+| Row | File mutated | Killer run | Failed cases (identical on c2 and c3) |
+|---|---|---|---|
+| BASE (TA and `useWebSocket.test.ts`, unedited code) | none | both files | 0 of 17 |
+| R1 | `crewScopeFetch.ts` | `useWebSocket.test.ts` | 1 of 10 |
+| R2 | `crewScopeFetch.ts` | TA | 2 of 7: A1, F1 |
+| R3 | `crewScopeFetch.ts` | TA | 2 of 7: A1, F1 |
+| R4 | `crewScopeFetch.ts` | `useWebSocket.test.ts` | 1 of 10 |
+| R5 | `useWebSocket.ts` | `useWebSocket.test.ts` | 1 of 10 |
+| R6 | `SelfImageTab.tsx` | TA | 1 of 7: A1 |
+| R7 | `SelfImageTab.tsx` | TA | 1 of 7: A3 |
+| R8 | `SelfImageTab.tsx` | TA | 1 of 7: A5 |
+| R9 | `useFleetAvatarTelemetry.ts` | TA | 1 of 7: F1 |
+
+0 restore failures in the 10 runs on c2 and in the 10 on c3; every run ended as expected and every named killer is among the failed cases of its row (R2 and R3 also fail F1: the same line's effect on a second case).
+
+### Type check, the whole UI suite and a real-browser check
+
+- `npx tsc -b` through `tsc_guarded.ps1`: on c2 (milestone `bf1110-m2-e8cb284ae`) **exit 0** in 19.9 s (peak 1,362 MB); on c3 (milestone `bf1110-r1-c3-4448f7aa6`) **exit 0** in 21.7 s (peak 1,443 MB). On the batch head `52649d51d` (milestone `bf1111-m2-52649d51d`): **exit 0** in 21.2 s (peak 1,376 MB).
+- The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards, no gate running): the batch's whole suite (this change and BF-1111) on `52649d51d`: 573 files, 6,846 tests passed and 1 skipped (`agentVRM.test.tsx:165`, a `test.skip` this batch does not touch). Shard 1: 287 files and 3,547 tests in 619.89 s; shard 2: 286 files and 3,299 tests, 1 skipped, in 521.28 s; both runner exit 0, no gate running, live archive unchanged (BF-1111's Build notes carry each shard's labels and peaks).
+- A real-browser check by the orchestrator (record `live-bf1110-chromium.md`, outside the repository): Chromium through the Playwright MCP server against vite dev servers, one at a time, on 2026-12-22 (18:11 to 18:13Z): the candidate at `d72668f05` (this contract's last commit; its five files have the same sha256 at the batch head) against the base (`734cfdd5e`, the candidate's `ui` tree less the five BF-1110 files). Nothing reached a vessel: every `/api/` request and every WebSocket was answered inside the browser, with the routes of section 12. With the token in the address (run T, `/?token=tok-f265`) the candidate holds A1 (the fleet socket opens with `?token=tok-f265`), A2 (the frame renders, then the per-agent socket opens with `?token=tok-f265`) and A3 (the history read carries `Bearer tok-f265`); the base fails all three (no token on either socket, no header on the read). Without the token (run N, `/`) the candidate and the base are identical (no `?token=`, no header), and A4 (no `self-image-error` line) holds in all four runs; no page error and no failed request occurred. Not covered in the browser: the vessel's refusal before accept and its token checks (the Captain's live-check steps after the merge), layout (no visible text changes), and the fallback read's header (a routed socket that opens makes no fallback read; the contract's test cases cover it in jsdom).
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builder), by reading.
+
+- **Round 1** (the whole candidate c2, 30.5 minutes): `NOT READY`, `Size findings: 1`, ten findings; the production code's behaviour held (the bearer on both reads, the three socket URLs through one helper, `buildEventWebSocketUrl`'s unchanged output, no log line with a URL or the token, every consumer's handling of answers and closes). R1 (P2): the routed browser check's no-token page never mounted the history panel (a routed socket that opens and sends no frame leaves the tab on its loading view), so its assertion waited for a request its setup never produced. R2: the manual check's prerequisites missed the 503 answers of a disabled avatars or telemetry feature, a missing agent and the history panel's own setting. R3: the text for the main lane promised a history state the code does not guarantee. R4: the e2e helper at `ui/e2e/_helpers.ts:309` also requires `!url.search`. R5: Absence row 9 denied the glob reader of the guard. R6: two censuses counted lines as files (15 against 12). R7: the omitted-import rationale was false (an omitted import fails when the code that uses it runs). R8: "every socket URL" is not built by the helper (an explicit fleet `url` bypasses it) and the request policy is observable. R9 (P4): a stale `agents.py:30` (the prefix is declared at `:69`). R10 (P4, size): the fake socket's `closed` field, read by nothing (deleted in this round). The Architect repaired it with 44 pairs (A1 to A44; three adjusted by the orchestrator after running his recorded commands at the base: A20, A43 and A44); the test file and one comment were edited by the Builder to match the re-emitted oracle.
+- **Round 2** (the delta c2 to c3: the contract's 44 pairs, TA and one comment; 16.2 minutes): `NOT READY`, `Size findings: 0`. R1 to R10 resolved except R2 in part; the delta changed no shared contract; the recipe's routes and premises, the red table, the 15 recorded commands and the oracle hashes held. Three findings in the contract's text, all with ordinary reach: R1 (P3) the manual check's prerequisites ("all of them") and decision table omitted `avatar_telemetry.fleet_stream_enabled`, which closes the fleet socket before accept when it is off; R2 (P4, introduced by round 1's repair) "the fallback read runs only if the socket does not open" (the tab starts it from four places, one of them every close); R3 (P4) "one glob reads every production file" (the guard's glob matches the non-test `.ts` and `.tsx` sources; `ui/src/audio/pcmCaptureWorklet.js` is production code outside it). The Architect repaired it with 12 pairs: the three findings, his pair C1 (the Oracle row's "five files per stage" became "each stage's emitted files", the same phrase repaired in BF-1108 and BF-1109), the keyring-state sentences (the wording BF-1108 and BF-1109 carry) and section 15's new citations; he also extended BF-1109's text-only rescope to its two glob-claim lines.
+- **Round 3** (the delta c3 to c4: the contract only; 10.2 minutes): `READY`, `Size findings: 0`. R1 to R3 resolved; every refusal path of the four handlers is classified by a row or the catch-all (the reviewer enumerated 10 socket closes, 3 error frames and the auth checks); no shared contract changed. Totals: review 56.9 minutes over three rounds, Architect 25.6 (17.5 and 8.1).
+
+### Departures
+
+None in the production code's behaviour: its files at c4 equal the oracle's final stage. The contract's text changed after the build: 44 pairs after round 1 and 12 after round 2 (702 lines became 728 and then 735). TA changed after round 1 (c3: R10, plus its header comment, a doc comment on `close()` and one citation; the Builder's edits equal the oracle's re-emission) and `useFleetAvatarTelemetry.ts` by one comment line (R9). The other three production files did not change after M2.
+
+### Findings recorded
+
+- **To be filed on #2034 after the merge, after a duplicate search** (the contract's section 9): the self-image tab polls a refused read without end (the telemetry read every 2 s and the history read every 5 s while the tab is open, and the line shows a raw `HTTP 401`; proposal: stop on a 401 or 403 and name the crew-scope refusal in words that do not say "Nothing was sent."); `useConsultedTrace.ts:78` keeps its own `pageToken` (consolidate with `crewScopeFetch.ts` when that file is next touched); F267's design must cover the three sockets, which cannot carry an `Authorization` header.
+- **Stated limits** (section 9): the socket URL with its token shows in the developer tools, and a browser may print it on a failed handshake (the page address already carries the token, as does the event socket since AD-1133); a token that holds a `+` in the page address reads as a space (form decoding), as for the page's other `?token=` readers.
