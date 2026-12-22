@@ -39,6 +39,10 @@ dependencies = [
     # import is now direct and load-bearing.
     "jsonschema>=4.0",
     "chromadb>=1.0",
+    # BF-1037 S6 (#2029): chromadb imports orjson at module level, and orjson 3.11.8 carries Dependabot alerts
+    # 560 to 562 with no patched release. The extra's startup hook makes every `import orjson` load meteorjson,
+    # Trail of Bits' API-compatible fork, maintained to 2027-05-31; [tool.uv] below keeps upstream orjson out.
+    "meteorjson[orjson]>=3.13.0,<4",
     "sentence-transformers>=3.0",
     # BF-313: torch >=2.4 required by transformers >=4.46 (the version
     # pulled in transitively by sentence-transformers + facenet-pytorch).
@@ -176,6 +180,12 @@ probos = "probos.__main__:main"
 # entry points here — discovery is no-op until an overlay is installed.
 [project.entry-points."probos.extensions"]
 # (intentionally empty)
+
+[tool.uv]
+# BF-1037 S6 (#2029): upstream orjson is never installed, even as chromadb's dependency; meteorjson[orjson]
+# answers `import orjson` (the dependency above). uv reads this from the workspace root only. Move off meteorjson
+# before its maintenance window ends on 2027-05-31.
+exclude-dependencies = ["orjson"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

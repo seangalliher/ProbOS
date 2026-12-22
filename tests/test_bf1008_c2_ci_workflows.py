@@ -11,8 +11,8 @@ Given up, stated: a ``run`` line that unsets or overrides ``UV_LOCKED`` in shell
 in a job without setup-uv (its version only: ``UV_LOCKED`` still applies to it); a ``container.env``. The guard
 defends against good-faith edits.
 
-F10. ``discord-adapter-tests`` installs the discord extra from the lock, runs the five adapter files, and fails
-when any of their tests was skipped.
+F10. ``discord-adapter-tests`` installs the discord extra from the lock, runs the five adapter files and #2029
+S6's meteorjson file, and fails when any of their tests was skipped.
 
 Run: d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1008_c2_ci_workflows.py -q -n 0
 """
@@ -47,6 +47,7 @@ DISCORD_FILES = (
     "tests/test_ad472_channel_adapters.py",
     "tests/test_bf914_channel_allow_lists.py",
     "tests/test_bf802_adapter_egress.py",
+    "tests/test_bf1037_s6_meteorjson.py",  # #2029 S6: discord.py's orjson import reaches meteorjson
 )
 JUNIT = "${{ runner.temp }}/discord-adapter-junit.xml"
 SELECTION_FLAGS = {"-k", "-m", "--deselect", "--ignore", "--ignore-glob", "--lf", "--last-failed"}
@@ -311,7 +312,7 @@ def test_discord_job_installs_the_discord_extra_from_the_lock() -> None:
     assert install["run"] == "uv sync --locked --group dev --extra discord"
 
 
-def test_discord_job_runs_the_five_adapter_files_and_fails_on_a_skip() -> None:
+def test_discord_job_runs_its_listed_files_and_fails_on_a_skip() -> None:
     job = _job("ci.yml", DISCORD_JOB)
     steps = job["steps"]
     run = _step_named(job, "Run the Discord adapter tests")
