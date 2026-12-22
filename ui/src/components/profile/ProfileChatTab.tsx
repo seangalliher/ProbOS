@@ -15,6 +15,12 @@ import type { PerAgentReply } from '../../audio/meetingVoice';
 import { callSpeaker, mayPlayCallAudio } from '../../audio/callSpeaker';
 import { useCallSpeaker } from '../../audio/useCallSpeaker';
 import { startListening, isSpeechRecognitionSupported, type ListeningHandle } from '../../audio/speechInput';
+import {
+  acquire as acquireMicLease,
+  release as releaseMicLease,
+  PRIORITY_LOCAL_PRESS_TO_TALK,
+  type Lease as MicLease,
+} from '../../audio/speechRecognitionArbiter'; // BF-1107 (#2034 F254)
 import { ArtifactCard, type ArtifactOpenCallback } from '../artifacts/ArtifactCard';
 import { parseArtifactStub } from '../artifacts/artifactApi';
 import { A2UIChoiceCard } from '../a2ui/A2UIChoiceCard';
@@ -3454,6 +3460,25 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                         scheduleCapture(() => { void sendText(text); }, 100);
                       }
                     }, scope));
+                    if (!released && current()) { // BF-1107 (#2034 F254): the capture's lease, before it arms
+                      // The lease builds no recognizer. The main chat's hands-free capture and the wake-word loop yield to
+                      // it, its grant preempts a conversation's lease, and a browser press-to-talk preempts it.
+                      let lease: MicLease | null = null;
+                      acquireMicLease({
+                        holder: 'press_to_talk',
+                        priority: PRIORITY_LOCAL_PRESS_TO_TALK,
+                        onAcquired: (granted) => {
+                          if (released) releaseMicLease(granted); // BF-1107: a grant that comes after the capture ended
+                          else lease = granted;
+                        },
+                        onPreempted: (by) => {
+                          release(); // BF-1107: the capture ends; a browser press-to-talk has the microphone
+                          if (current()) { setListening(false); setProcessing(false); } // BF-1107: the mic button shows it ended
+                          console.info(`BF-1107: profile press-to-talk for agent ${agentId} ended: ${by} took the microphone`);
+                        },
+                      });
+                      retain(() => { if (lease !== null) releaseMicLease(lease); });
+                    }
                     if (!released && current()) retain(armWhisperStt(scope));
                   } catch {
                     release();
