@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1107 -- a profile's local press-to-talk holds a speech-arbiter lease between press-to-talk and conversation (`2026-12-22`, #2034 F254)
+- **The rule.** A profile's press-to-talk on the local speech engine holds a lease at PRIORITY_LOCAL_PRESS_TO_TALK (90) while its capture runs, released by each way the capture ends; a queued grant that comes after the capture ended is released at once. The holders that yield to a holder above the wake word (the main chat's hands-free capture, the wake-word loop) yield to it; its grant preempts a conversation's lease; a browser press-to-talk preempts it, and the local capture then ends visibly.
+- **Why.** #2034 F254: the local press took no lease, so the main chat's hands-free capture transcribed and submitted the same utterance and the wake-word loop's browser recognizer heard it.
+- **Not covered.** A local press made while a browser press-to-talk holds the microphone (its lease queues; both listen until the browser press ends); the AD-760 one-shot fallback's idle button.
+- **Rejected.** Priority 100 (a browser press-to-talk would queue behind it); a priority below conversation (a call's open mic and the press would both send); tie preemption in the arbiter; a second busy signal beside the arbiter; pausing and resuming the local capture.
+
 ### #2231 -- BF-1106: end of file on a worker's pipe is a fast path; the waiting call's reply deadline is the bound (2026-12-22, #2231)
 - **The rule.** A supervised worker that stops its output but keeps running is bounded by the deadline of the call waiting for its reply, not by the end of file: on Windows a launcher between the client and the worker (CPython's venv launcher) holds the pipe until the tree ends. A test of the end-of-file path runs on a direct interpreter (`sys._base_executable`); a second test holds the deadline bound on the interpreter the suite runs under.
 - **Why.** The pin failed deterministically in a venv made by `uv sync` and passed in the standing `uv venv` venv (#2231). No change inside the client sees a grandchild shut a handle the launcher also holds; every design that would (a private CPython variable, a watchdog, a new transport) changes what the client runs or says to the worker for a fault no real worker has shown.

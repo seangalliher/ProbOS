@@ -1107,3 +1107,93 @@ Test precedents
 | 9 | the stubbed components have one importer | Grep imports of `MeetingView` and `WorkspaceFilesRail` in `ui/src`, non-test | `ProfileChatTab.tsx:81`, `:102` | yes |
 | 10 | TP's hub covers every production import of `transformersStt` | Grep importers of `transformersStt` in `ui/src`, non-test | `conversationController.ts:59` (arm, disarm, transcript), `transformersWorker.ts:31` (types only), `useMeetingMic.ts:21-23` (arm, disarm, transcript), `IntentSurface.tsx:15` (arm, transcript, transcribing), `ProfileChatTab.tsx:50` (arm, transcript, transcribing, progress) | yes |
 | 11 | no file under `ui` imports `speechRecognitionArbiter.ts` or `conversationController.ts` directly with `?raw`; one glob reads all three changed production files as text | at c2 `a3cb2a24d`: Grep `(speechRecognitionArbiter\|conversationController)(\.ts)?\?raw` in `ui`, excluding `node_modules`; Grep `import\.meta\.glob` in `ui`, excluding `node_modules` | no matches; `singleEntry.guard.ad1308.test.ts:9` (patterns `:10`: every `.ts` and `.tsx` under `ui/src` outside the test folders and test files; `query: '?raw'` `:11`), which flags only `.openAgentProfile`, `.openGroupChatThread`, `.openWardRoom` and their bare calls (`:17-18`) | yes |
+
+## Build notes
+
+Written at M3 on 2026-12-22 from the tree at `df1c24f3c` (the HXI batch branch `fix/bf-1107-1108-1109-hxi-lease-and-crew-scope-token-sites-20261222`, which holds this change, BF-1108's and BF-1109's), the Builders' reports and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's (10 new cases in 1 new file, `ProfileChatTab.pressLease.bf1107.test.tsx` (TP), at the repaired candidate; 6 of the 59 cases of TP and the existing press-to-talk stop file red on the base; 11 mutation rows); the figures below are measurements, each labelled with its command and tree. The contract is the Architect's design and draft of 2026-12-22 (wave 7 of the HXI queue), written against `7be0dc35c` (BF-1104's candidate merged with main `52a97a8fc`); none of its three production files is one BF-1104 changes, and this change is built on main `52a97a8fc`. The build took two review rounds: round 1 (the whole candidate) returned `NOT READY` with eleven findings (six P3 and five size findings) and none in the design, and round 2 (the delta of the repair) returned `READY` with `Size findings: 0`.
+
+### What was built
+
+- `271f3c934` BF-1107: the build prompt (a profile's press-to-talk on the local speech engine holds a speech-arbiter lease, so the main chat's hands-free capture and the wake word yield to it)
+- `441b43e80` BF-1107, M1: the tests (red first on the base)
+- `a3cb2a24d` BF-1107, M2: a profile's press-to-talk on the local speech engine holds a speech-arbiter lease (#2034 F254, F246(a)) (candidate c2, reviewed in round 1)
+- `343452fa1` BF-1107: the contract after review round 1 (the Architect's 35 pairs on the findings R1 to R11)
+- `0fdd8d3f3` BF-1107, round 1 repair: the preemption report cannot escape the arbiter's call, and the test file's single-use helpers are inlined (R1, R2, R7 to R11) (candidate c3, reviewed in round 2)
+- `96fc53138` Merge BF-1107's reviewed candidate (c3, 0fdd8d3f3) into the HXI batch branch
+
+The branch of BF-1108 and BF-1109 starts from `343452fa1`; this change's round-1 code repair (`0fdd8d3f3`) reached the batch by a merge commit. The change's own files, `git diff --numstat 52a97a8fc 0fdd8d3f3 -- ui`:
+
+```
+7	4	ui/src/audio/conversationController.ts
+12	0	ui/src/audio/speechRecognitionArbiter.ts
+27	0	ui/src/components/profile/ProfileChatTab.tsx
+510	0	ui/src/components/profile/__tests__/ProfileChatTab.pressLease.bf1107.test.tsx
+```
+
+The three production files are the contract's blocks (the arbiter: the new priority constant `PRIORITY_LOCAL_PRESS_TO_TALK = 90`; `ProfileChatTab.tsx`: the lease taken in `startLocalCapture` before `armWhisperStt(scope)`, released through `retain`, and the best-effort preemption report; `conversationController.ts`: two comments); TP is the section 4 block written whole.
+
+| File | Base (main `52a97a8fc`) | At c3 |
+|---|---|---|
+| `speechRecognitionArbiter.ts` | `EA825F33DB0B23AA458198207C0541E80DA58F2ABAB684DD7A71E6CF0CD6C3E2` | `4821E3B3AA172EE4C308039D107BA90DC4B3B586A47185FFDA38960767BCF2FB` (10,459 bytes) |
+| `ProfileChatTab.tsx` | `48F5A597AEF481A1AD80F27E1B48F5557CA1FFF8F0355F41FE7CD9C22D521FC6` | `EE3002A7B9BCCC4C8A7F97AA8262813CDFF063829E199FA4731109E2B409F26C` (201,327 bytes) |
+| `conversationController.ts` | `5622BD3FB498AB2B88C203673F8BEBD0162F7F98181054B9D3D7CB5C4D98F2FC` | `46FF96DF2727BC0057B93F9725ED228BDA484DBE65B4F4F16D2153301B7F04BD` (43,628 bytes) |
+| `ProfileChatTab.pressLease.bf1107.test.tsx` (new) | none | `48625732B8E2FB6A5B31F52B47EE5192F4A3C396A94808DAD9F94A397286C4D8` (21,872 bytes) |
+
+The four files equal the files the orchestrator's script emitted from the contract's blocks (working-tree line endings, CRLF), at c2 and again after round 1's repair. In the batch head `ProfileChatTab.tsx` is `D715D694B21253BAE9DB00580D86BFDEA62923B3CC6357DE27951CB76C48A658` (201,921 bytes: with BF-1108's changes merged in; the two changes touch different lines).
+
+### Red first (M1) and the focused set (M2)
+
+The Builders' guarded runs (`vitest_guarded.ps1`, one worker, a 1,024 MB cap; read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`), and the orchestrator's own runs:
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Run M1r (TP and the press-to-talk stop file; the Builder of the repair, `m1r-bf1107`) | c2's production files, c3's tests | 2 | 1 failed (L8), 58 passed (59) |
+| The same two files after the code repair (the Builder, `m2r-bf1107-m1`) | c3 | 2 | 59 passed |
+| Run A (12 files; the Builder) | c3 | 12 | 147 passed (146 at c2) |
+| Run B (12 files; the Builder) | c3 | 12 | 126 passed |
+| Run C (12 files; the Builder) | c3 | 12 | 250 passed |
+| Run D (10 files; the Builder) | c3 | 10 | 177 passed |
+| The base's red table (the orchestrator, `bf1107-base-r1-red`: TP copied into a base-state scratch tree) | main `52a97a8fc`'s production files, c3's tests | 2 | 6 failed (L1, L2, L3, L4, L7 [still capturing], L8), 53 passed (59) |
+| The consolidated focused set of the three changes of the batch (78 files in seven guarded runs of at most 12; the orchestrator, `batchfocus-1` to `batchfocus-7`) | the batch head after merging main and this change's c3 | 78 | 1,125 passed |
+
+The act-warning counts of the repair's runs equal c2's (84, 22, 0 and 2 in Runs A to D). L8, the one case round 1 added, is red on c2's production file at its assertion after its premise passed (expected `{ thrown: null, holder: { holder: 'press_to_talk', priority: 100 }, started: 1, reported: 1 }`, received `{ thrown: Error('console refused'), holder: null, started: 0, reported: 1 }`): a console whose `info` throws made the arbiter's `acquire` exit before the browser press-to-talk was granted.
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_bf1107.py` (not in the repository; a row counts as killed only when EVERY case id its cell names fails), one guarded run (one worker) of TP per row, the file restored and hashed after each run, on the candidate's tree. First on c2 (`bf1107-rows`, 03:53 local on 2026-12-22: 9 cases of TP), then again on c3 (`bf1107-r1-rows`, 12:25:23 to 12:27:55Z: 10 cases), because round 1's repair changed the production file and TP. On c3 BASE passes 10 of 10 and every row is killed by the cases it names (0 restore failures, every file restored to its hash):
+
+| Row | File mutated | Failed cases on c3 |
+|---|---|---|
+| A1 | `speechRecognitionArbiter.ts` | 2 of 10: L4, L8 |
+| A2 | `speechRecognitionArbiter.ts` | 1 of 10: L3 |
+| P1 | `ProfileChatTab.tsx` | 6 of 10: L1, L2, L3, L4, L7 [still capturing], L8 |
+| P2 | `ProfileChatTab.tsx` | 4 of 10: L1, L2, L3, L7 [still capturing] |
+| P3 | `ProfileChatTab.tsx` | 1 of 10: L7 [ended first] |
+| P4 | `ProfileChatTab.tsx` | 6 of 10: L1, L2, L5 [second press], L5 [unmount], L6, L7 [still capturing] |
+| P5 | `ProfileChatTab.tsx` | 1 of 10: L4 |
+| P6 | `ProfileChatTab.tsx` | 1 of 10: L4 |
+| P7 | `ProfileChatTab.tsx` | 2 of 10: L4, L8 |
+| P8 | `ProfileChatTab.tsx` | 6 of 10: L1, L2, L5 [second press], L5 [unmount], L6, L7 [still capturing] |
+| P9 | `ProfileChatTab.tsx` | 1 of 10: L8 |
+
+### Type check, the whole UI suite and a real-browser check
+
+- `npx tsc -b` through `tsc_guarded.ps1`: **exit 0** on c3 (20.4 s, peak 1,350 MB), and on the batch's branch head `5ba2ebfb4` (21.7 s, peak 1,435 MB: milestone `bf1109-c3-5ba2ebfb4`, which holds this change at c2's production code). On the batch head `9a3df884d` (`ui` tree `1468fb820ec667ee58f8ea579022eb18be18b278`, the tree of every later commit: they change contract text only), milestone `batch1-merged-ui1468fb82` at 16:09:52Z 2026-12-22, run while the main lane's gate `bf-1106` was running (the Architect's ruling of 2026-12-18 on #2173: one guarded run per milestone): **exit 0** in 23.6 s (peak 1,366 MB, start charge 74.3%).
+- The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards, no gate running): on c2, shard 1 alone, in a scratch work tree: 284 files, 3,518 passed (632.1 s, peak 1,381 MB, 10:54:47 to 11:05:21Z; the operator's archive file unchanged); the second shard was not run on c2. On the batch head: on the batch head `12a495ef0` (`ui` tree `1468fb820ec667ee58f8ea579022eb18be18b278`): shard 1/2 (label `batch1-s1of2-12a495ef0`, 17:19:27 to 17:29:44Z 2026-12-22) **exit 0**, 286 files and 3,545 tests passed (616.8 s, peak 1,392 MB); shard 2/2 (label `batch1-s2of2-12a495ef0`, 17:29:54 to 17:39:14Z) **exit 0**, 286 files, 3,289 tests passed and 1 skipped (560.8 s, peak 1,471 MB); together 572 files and 6,834 tests passed, 1 skipped; no gate was running (the main lane ran single pytest processes beside them), and the operator's live archive file was unchanged after each shard. The main lane's merge of `origin/main` (`8cb5184f5`: the music host client's bound; no file under `ui/`) came after the shards and changes no `ui/` file, so the batch's `ui` tree is the same at the gate.
+- A real-browser check by the orchestrator at c3 and at the base (record `live-bf1107-chromium.md`, outside the repository): Chromium through Playwright against two vite dev servers (the candidate's work tree and the base's), every request answered inside the browser (the speech worker's model request held forever, so the capture stays armed), a fake offline speech-to-text setting. On the candidate a local press took `{press_to_talk, 90}`, parked the wake word with the label "Wake word paused: press-to-talk has the microphone.", a browser press-to-talk preempted it (the holder became `{press_to_talk, 100}`, the profile mic returned to "Voice input" and the `BF-1107:` info line was logged), and with offline speech-to-text on the main chat's strip showed "Hands-free listening paused: press-to-talk has the microphone."; the base took no lease in any of these (the holder stayed `{wake_word, 50}`, both captures live, no strip). Layout note, not a defect of this change: BF-1095's pause strip wraps to three lines at 390 px and overlaps the top-left launcher; with this change the local-engine press reaches it for the first time.
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builders), by reading.
+
+- **Round 1** (the whole candidate c2): `NOT READY`, `Size findings: 5`, eleven findings and none in the design (the lease's release on every way the capture ends, the queued grant, the priorities, the arbiter's rules, the consumers). R1: the preemption handler's `console.info` was not contained, so a console that throws made the arbiter's `acquire` exit before the browser press-to-talk was granted. R2: the test file's `scrollIntoView` prototype stub was never restored. R3: the contract denied raw readers that its own glob (`import.meta.glob(..., { query: '?raw' })` in the single-entry guard) includes. R4: Absence row 7 searched less than it claimed. R5: the mutation rationale called an invalidated lease active. R6: the stated limit did not say that 90 against 100 is not a tie. R7 to R11 (size): five single-caller test helpers. The Architect repaired it: 35 pairs on the contract, the report moved into a `try` whose `catch` swallows only the report (PC-E2), the new case L8, the `scrollIntoView` descriptor saved and restored, and the five helpers inlined (R7 to R11 deleted in this round, with the round's other repairs).
+- **Round 2** (the delta c2 to c3: the contract's 35 pairs, `ProfileChatTab.tsx`'s four lines and TP): `READY`, `Size findings: 0`. R1 to R11 resolved; the delta changed no shared contract (the arbiter's API and rules are untouched, and so are the other holders' handlers). One P3 finding recorded as a follow-up (injected-only, not a regression): `release()`'s own cleanup `catch` calls `console.warn` uncontained, so a cleanup that throws and a console whose `warn` throws interrupt the browser press-to-talk's grant (see below).
+
+### Departures
+
+None in the design. The contract's text changed after the build: 35 pairs after round 1 (A1 to A35: the Architect's; two were adjusted by the orchestrator before they were applied, as the commit message of the contract repair names: A27, because the base's red table is run by the orchestrator in a scratch tree (the Builder may not write git state), and A35, because Absence row 11 follows row 10). `ProfileChatTab.tsx` and TP changed after round 1 (c3; the Builder's edits equal the oracle's re-emission). The conversation controller's two comments and the arbiter did not change after M2.
+
+### Findings recorded
+
+- **To be filed on #2034 after the merge, after a duplicate search:** round 2's P3 (injected-only, older than this change): `startLocalCapture`'s `release()` runs each cleanup in a `try` whose `catch` calls `console.warn` uncontained; `onPreempted` calls `release()` first, and the arbiter calls `onPreempted` inside `_preemptActive` before `_grantSync`, so a cleanup that throws AND a console whose `warn` throws interrupt the browser press-to-talk's grant; the AD-760 one-shot local fallback shows the mic idle while its capture runs (`ProfileChatTab.tsx` `startLocalCapture(false); setListening(false);`: older than this change; with it the main chat's pause line names press-to-talk during that capture); BF-1095's pause strip at 390 px (the layout note above).
+- **Stated limits** (section 9): a local press made while a browser press-to-talk holds the microphone queues its lease and both listen until the browser press ends (90 does not displace 100); two local presses in two profile rooms both capture; a preempted local capture drops what it heard but has not transcribed yet, as a stop press does.
