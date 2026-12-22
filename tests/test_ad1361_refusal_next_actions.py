@@ -43,7 +43,7 @@ _TOOL_NAME = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b")
 _REFUSED_BY = {
     _READ_NEXT: ("read_file",),
     _LIST_NEXT: ("list_files",),
-    _WRITE_NEXT: ("write_file", "edit_file"),
+    _WRITE_NEXT: ("write_file", "edit_file", "apply_patch"),  # AD-1332 S1 (#1535): its refusals end with it too
     _STANDING_ORDERS_NEXT: ("standing_orders_lookup",),
 }
 
@@ -54,6 +54,10 @@ _ERROR_RETURNS = {
     "CodebaseFindTestsTool": 3, "CodebaseGetImportsTool": 3, "CodebaseReadSourceTool": 4,
     "StandingOrdersLookupTool": 5, "SystemSelfModelTool": 1, "WriteFileTool": 6, "EditFileTool": 7,
     "RunCommandTool": 4,
+    # AD-1332 S1 (#1535): an undeclared parameter, a non-text patch and the five engine outcomes are input errors
+    # (apply_patch_invalid:), refusals that end with the write sentence (apply_patch refused:) or failures; one refusal
+    # is the strict route's.
+    "ApplyPatchTool": 8,
 }
 
 

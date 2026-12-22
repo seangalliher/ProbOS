@@ -200,6 +200,7 @@ FILE_WRITE_FILES: Final[dict[str, Pending | OutsideRuntime | System]] = {
     "src/probos/cognitive/skill_catalog.py": System(SHIP, "import_skill copies a skill directory, _rewrite_frontmatter adds ProbOS metadata to a SKILL.md frontmatter and remove_skill deletes a skill directory; none sets an author id (D239)"),
     "src/probos/cognitive/skill_forge.py": System(SHIP, "SkillForge._write_files writes the files a model call generated into a temporary staging directory, with no author id (D239); forge removes the directory"),
     "src/probos/cognitive/swe_harness/tools.py": System(SHIP, "WriteFileTool.invoke and EditFileTool.invoke write the text they are passed or edit, with no author id (D239); _locked_native_target opens a target read-write"),
+    "src/probos/cognitive/swe_harness/apply_patch.py": System(SHIP, "AD-1332 S1: write_atomic writes, and remove_file deletes, the files a patch names, with no author id (D239), each path checked first by ApplyPatchTool; an undo rewrites them from byte snapshots"),
     # AD-1346 M3e4c3d: the ship's (D239, D269).
     "src/probos/attachments/filesystem_store.py": System(SHIP, "FilesystemAttachmentStore.write writes a blob named by the content hash it is passed and an index entry of its origin, time, MIME type and size, with no author id (D239); unlink and unlink_if_unchanged delete blobs"),
     "src/probos/attachments/image_budget_store.py": System(SHIP, "save writes the timestamps and image counts of each key of the budget tracker: no text"),

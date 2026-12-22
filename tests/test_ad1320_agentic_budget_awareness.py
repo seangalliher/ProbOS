@@ -9,7 +9,6 @@ passes; it adds no model call and never alters accounting or stop behaviour.
 
 from __future__ import annotations
 
-import hashlib
 import re
 import math
 from pathlib import Path
@@ -614,7 +613,7 @@ async def test_executor_omits_state_when_absent_and_forwards_unchanged_when_pres
 
 
 def test_native_builder_and_continue_or_ask_are_untouched_negative_pins() -> None:
-    # Git blob id from the contract; native_builder.py is still pinned byte-exact.
+    # native_builder.py was pinned byte-exact by git blob id until AD-1332 S1.
     # AD-1240 (#1239): native_builder.py now assigns the workspace-results slot and merges the delivery
     # context (7 added lines); the protected property (no budget_awareness in this file) is unchanged.
     # The blob before AD-1240 was 764d0f86d2fc339e83ec8f3a71cc3631c26876b3.
@@ -626,9 +625,11 @@ def test_native_builder_and_continue_or_ask_are_untouched_negative_pins() -> Non
     # comment, one import, one blank line, one assignment); the protected property (no budget_awareness in this
     # file) is unchanged.
     # The blob before AD-1337 S3 was 6641aa6aa67c91244efc6189d7044397bd46eaf1.
-    rel, blob = "cognitive/swe_harness/native_builder.py", "5f0fac6ffc9ef52e0c4f04068f65df9832f24877"
+    # AD-1332 S1 (#1535): native_builder.py now offers apply_patch and names it in one prompt sentence. As with
+    # continue_or_ask.py below (AD-1323 amendment 3), the byte pin gives way to the property it protected: no
+    # budget_awareness in this file. The last pinned blob was 5f0fac6ffc9ef52e0c4f04068f65df9832f24877.
+    rel = "cognitive/swe_harness/native_builder.py"
     data = (_SRC / rel).read_bytes().replace(b"\r\n", b"\n")
-    assert hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() == blob, rel
     assert b"budget_awareness" not in data
 
     # AD-1323 amendment 3 (D9): continue_or_ask.py used to be pinned by blob id

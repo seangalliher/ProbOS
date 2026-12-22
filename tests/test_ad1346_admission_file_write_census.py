@@ -164,9 +164,9 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
     found = file_write_files()
     assert sorted(found - FILE_WRITE_FILES.keys()) == []
     assert sorted(FILE_WRITE_FILES.keys() - found) == []
-    assert len(found) == 78, len(found)  # AD-1378: 74 on main after S0; S1's hearing listener, S2's recording store and S2b L6b1's skill nature ledger each add one file; BF-1017 S4 (#1909) adds bridge_alert_state.py
+    assert len(found) == 79, len(found)  # AD-1378: 74 on main after S0; S1's hearing listener, S2's recording store and S2b L6b1's skill nature ledger each add one file; BF-1017 S4 (#1909) adds bridge_alert_state.py; AD-1332 S1 (#1535) adds swe_harness/apply_patch.py
     kinds = Counter(_kind(cover) for cover in FILE_WRITE_FILES.values())
-    assert kinds == {"Pending M3e4d": 3, "System": 73, "OutsideRuntime": 2}, kinds  # AD-1378 S1 (#1935), S2 L2 and S2b L6b1: System 69 -> 72; BF-1017 S4: 72 -> 73
+    assert kinds == {"Pending M3e4d": 3, "System": 74, "OutsideRuntime": 2}, kinds  # AD-1378 S1 (#1935), S2 L2 and S2b L6b1: System 69 -> 72; BF-1017 S4: 72 -> 73; AD-1332 S1: 73 -> 74
     assert Counter(name for _path, _scope, _line, name in file_write_points()) == {
         # #1805: commit_write's one-step write: write_text -1; unlink, replace and open (its "x" create) +1 each.
         # AD-1378 S0 M3 (music/host_client.py): rmtree +2, open +1.
@@ -178,14 +178,16 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
         # BF-1017 S4 (#1909) (bridge_alert_state.py): unlink +1 (the temporary file), replace +2 (save, _set_aside), fdopen +1.
         # #2089 D1 and D2 (bridge_alert_state.py): open +2 (_set_aside's exclusive create, save's open by name), unlink +1
         # (_set_aside deletes a reservation whose rename failed), fdopen -1 (save opens its temporary file by name).
-        "unlink": 73,
+        # AD-1332 S1 (#1535) (swe_harness/apply_patch.py): unlink +1 (remove_file), replace +1 and open +1 (write_atomic's
+        # "xb" temporary file).
+        "unlink": 74,
         "rmtree": 16,
         "copy2": 2,
         "copyfile": 1,
         "copytree": 1,
-        "replace": 28,
+        "replace": 29,
         "rename": 2,
-        "open": 24,
+        "open": 25,
         "fdopen": 10,
         "write": 2,
         "link": 4,

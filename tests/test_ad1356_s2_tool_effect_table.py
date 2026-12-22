@@ -64,7 +64,7 @@ async def _native(rig: Any, tmp_path: Path, *, read_roots: list[Path]) -> Any:
     security = rig.runtime.config.security_infra.model_copy(update={"read_roots": [str(root) for root in read_roots]})
     rig.runtime.config = rig.runtime.config.model_copy(update={"execution": execution, "security_infra": security})
     rig.runtime.workspace_results = store
-    assert register_native_swe_tools(rig.tools, rig.runtime) == 12
+    assert register_native_swe_tools(rig.tools, rig.runtime) == 13  # AD-1332 S1 (#1535): apply_patch
     for tool_id in ("read_file", "list_files", "codebase_query"):  # #1796: the loop runs only offered tools; a dispatch run offers its granted tools.
         await rig.permissions.issue_grant("forge-1", tool_id, ToolPermission.READ)
     await store.start()

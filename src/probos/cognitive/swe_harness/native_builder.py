@@ -48,6 +48,7 @@ _HARNESS_TOOL_IDS_BUILD = [
     "read_file",
     "edit_file",
     "write_file",
+    "apply_patch",  # AD-1332 S1 (#1535)
     "list_files",
     "run_command",
     "codebase_query",
@@ -259,7 +260,10 @@ class NativeBuilderHarness:
             "Use the provided tools to inspect the codebase before writing. "
             "Use `read_file` and `codebase_*` tools to understand existing code. "
             "Use `edit_file` for surgical changes within existing files; use `write_file` "
-            "for new files. Use `run_command pytest <path>` to validate before claiming "
+            "for new files. "
+            "Prefer one `apply_patch` call per logical change over many `edit_file` calls; "
+            "it changes several files at once, all or nothing. "
+            "Use `run_command pytest <path>` to validate before claiming "
             "completion. End your final response with the final file content as either "
             "===FILE: path=== blocks (new files) or ===MODIFY: path=== blocks "
             "(with ===SEARCH===/===REPLACE===/===END REPLACE=== triples for changes).\n\n"
