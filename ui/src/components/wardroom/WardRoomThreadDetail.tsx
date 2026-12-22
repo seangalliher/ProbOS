@@ -7,6 +7,8 @@ import { WardRoomPostItem } from './WardRoomPostItem';
 import { timeAgo } from './timeAgo';
 import { captureScreenShareFrame } from '../../hooks/useScreenShare';
 import { denialNotice, policyDenialOf } from '../../chat/policyDenial';
+import { jsonPost } from '../../utils/crewScopeFetch';
+import { postRefusal, refusalNotice } from './wardRoomRefusal';
 
 // AD-730-1: file-picker attachments for WardRoom DM replies. Mirrors the
 // ProfileChatTab pattern (same /api/agent/{id}/chat endpoint).
@@ -72,7 +74,14 @@ export function WardRoomThreadDetail() {
   const [shareError, setShareError] = useState<string | null>(null);
   // BF-812: an AD-698 refusal is shown here rather than posted, so nothing the
   // policy refused reaches the thread by any route.
-  const [denial, setDenial] = useState<string | null>(null);
+  // BF-1109 (#2034 F266): one notice per thread, shown only while that thread is open.
+  const [denials, setDenials] = useState<Readonly<Record<string, string>>>({});
+  const setDenial = (threadId: string, text: string | null) => setDenials((current) => {
+    const next = { ...current };
+    if (text === null) delete next[threadId];
+    else next[threadId] = text;
+    return next;
+  });
 
   if (!detail || !activeThread) return null;
 
@@ -85,6 +94,9 @@ export function WardRoomThreadDetail() {
     view, activeChannel, dmChannels, thread.target_agent_id,
   );
   const isThinking = dmPending?.threadId === activeThread;
+  const shownDenial = denials[activeThread] ?? null;
+  // BF-1109: the strip's attachment chips and its upload and share errors show only in a DM with a resolvable target.
+  const resolvableDm = Boolean(isDm && targetAgentId);
 
   // AD-574b: Synchronous DM reply via /api/agent/{id}/chat with dual-write to
   // Ward Room. Falls back to async post-only path when not a DM view, when
@@ -93,26 +105,32 @@ export function WardRoomThreadDetail() {
     const text = replyText.trim();
     if (!text || isThinking) return;
     setReplyText('');
+    setDenial(activeThread, null);
 
-    const postCaptain = () => fetch(`/api/wardroom/threads/${activeThread}/posts`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        author_id: 'captain',
-        body: text,
-        author_callsign: 'Captain',
-      }),
+    // BF-1109 (#2034 F266): the page's crew-scope token.
+    const postCaptain = () => jsonPost(`/api/wardroom/threads/${activeThread}/posts`, {
+      author_id: 'captain',
+      body: text,
+      author_callsign: 'Captain',
     });
 
     if (!isDm || !targetAgentId) {
       // Existing async path — proactive cycle responds.
-      try { await postCaptain(); } catch { /* swallow */ }
+      try {
+        // BF-1109: a refused post is named on its own thread and does not reselect it; its text returns to the
+        // composer only while that thread is open and the composer is empty.
+        const refused = await postRefusal(await postCaptain());
+        if (refused !== null) {
+          setDenial(activeThread, refused);
+          if (useStore.getState().wardRoomActiveThread === activeThread) setReplyText((current) => current || text);
+          return;
+        }
+      } catch { /* swallow */ }
       useStore.getState().selectWardRoomThread(activeThread);
       return;
     }
 
     // Synchronous DM path with thinking indicator + dual-write.
-    setDenial(null);
     useStore.getState().setWardRoomDmPending({
       threadId: activeThread,
       captainText: text,
@@ -123,15 +141,12 @@ export function WardRoomThreadDetail() {
         role: p.author_id === 'captain' ? 'user' : 'agent',
         text: p.body,
       }));
-      const res = await fetch(`/api/agent/${targetAgentId}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: text,
-          history,
-          // AD-730-1: surface picker-selected attachments to the backend.
-          attachment_ids: pendingAttachments.map(a => a.attachment_id),
-        }),
+      // BF-1102 (#2034 F9): the page's crew-scope token.
+      const res = await jsonPost(`/api/agent/${targetAgentId}/chat`, {
+        message: text,
+        history,
+        // AD-730-1: surface picker-selected attachments to the backend.
+        attachment_ids: pendingAttachments.map(a => a.attachment_id),
       });
       // BF-812: read the body BEFORE deciding, so a policy refusal is never
       // mistaken for a transport failure. Falling through to the catch posts
@@ -142,7 +157,7 @@ export function WardRoomThreadDetail() {
       const data = await res.json().catch(() => null);
       const refusal = policyDenialOf(data);
       if (refusal) {
-        setDenial(denialNotice(refusal));
+        setDenial(activeThread, denialNotice(refusal));
         return;
       }
       if (!res.ok) {
@@ -151,7 +166,8 @@ export function WardRoomThreadDetail() {
         // unparseable one. Rerouting any of them completes a refused request by
         // another intent, so only transport failures and 5xx use the fallback.
         if (res.status >= 400 && res.status < 500) {
-          setDenial(`The server refused this request (${res.status}). Nothing was sent.`);
+          // BF-1102 (#2034 F9): a crew-scope refusal says what to do; any other 4xx keeps BF-812's text.
+          setDenial(activeThread, refusalNotice(res.status, data));
           return;
         }
         throw new Error(`chat ${res.status}`);
@@ -160,13 +176,9 @@ export function WardRoomThreadDetail() {
       // Dual-write: post Captain message, then agent response. Sequential to
       // preserve created_at ordering.
       await postCaptain();
-      await fetch(`/api/wardroom/threads/${activeThread}/posts`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          author_id: targetAgentId,
-          body: responseText,
-        }),
+      await jsonPost(`/api/wardroom/threads/${activeThread}/posts`, {
+        author_id: targetAgentId,
+        body: responseText,
       });
     } catch {
       // Fallback: ensure the user message lands so the proactive cycle can
@@ -336,8 +348,9 @@ export function WardRoomThreadDetail() {
 
       {/* AD-730-1: attachment chip strip (DM-only). Renders above the
           textarea when the picker has staged at least one file or after a
-          failed upload so the operator sees the error. */}
-      {isDm && targetAgentId && (pendingAttachments.length > 0 || attachError || shareError || denial) && (
+          failed upload so the operator sees the error.
+          BF-1109 (#2034 F266): it also holds the open thread's notice, outside a DM too; its chips and errors stay DM-only. */}
+      {(shownDenial || (resolvableDm && (pendingAttachments.length > 0 || attachError || shareError))) && (
         <div
           data-testid="wardroom-dm-attachment-chips"
           style={{
@@ -347,7 +360,7 @@ export function WardRoomThreadDetail() {
             fontSize: 11,
           }}
         >
-          {pendingAttachments.map(a => (
+          {resolvableDm && pendingAttachments.map(a => (
             <span key={a.attachment_id} style={{
               display: 'inline-flex', alignItems: 'center', gap: 4,
               background: 'rgba(240,176,96,0.10)',
@@ -370,14 +383,14 @@ export function WardRoomThreadDetail() {
               >×</button>
             </span>
           ))}
-          {attachError && (
+          {resolvableDm && attachError && (
             <span style={{ color: '#ff8080' }}>{attachError}</span>
           )}
-          {shareError && (
+          {resolvableDm && shareError && (
             <span data-testid="wardroom-dm-share-error" style={{ color: '#ff8080' }}>{shareError}</span>
           )}
-          {denial && (
-            <span data-testid="wardroom-dm-policy-denial" style={{ color: '#f0b060' }}>{denial}</span>
+          {shownDenial && (
+            <span data-testid="wardroom-dm-policy-denial" style={{ color: '#f0b060' }}>{shownDenial}</span>
           )}
         </div>
       )}

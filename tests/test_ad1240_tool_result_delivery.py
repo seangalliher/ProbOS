@@ -700,7 +700,7 @@ def _environment(owned: Path) -> tuple[SimpleNamespace, ToolExecutor, dict[str, 
         ),
     )
     assert store.root.is_relative_to(owned) and runtime.data_dir.is_relative_to(owned)
-    assert register_native_swe_tools(registry, runtime) == 12
+    assert register_native_swe_tools(registry, runtime) == 13  # AD-1332 S1 (#1535): apply_patch
     executor = ToolExecutor(registry=registry)
     context = {
         "agent_id": agent.id, "department": "engineering", "rank": "lieutenant",
@@ -4219,7 +4219,7 @@ def _arm_owned_rig_reader(rig: Any, owned: Path) -> None:
     config.execution = SimpleNamespace(workspace_root=str(rig.runtime.workspace_results.root))
     config.security_infra = SimpleNamespace(read_roots=[str(owned)])
     rig.runtime.data_dir = owned / "data"
-    assert register_native_swe_tools(rig.runtime.tool_registry, rig.runtime) == 12
+    assert register_native_swe_tools(rig.runtime.tool_registry, rig.runtime) == 13  # AD-1332 S1 (#1535): apply_patch
 
 
 def _record_owned_steps_results(

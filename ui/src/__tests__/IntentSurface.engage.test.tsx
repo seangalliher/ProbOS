@@ -19,6 +19,7 @@ vi.mock('../audio/wakeWord', () => ({
     return Promise.resolve();
   },
   stopWakeWordLoop: () => {},
+  setWakeWordAgentTriggers: () => {}, // BF-1103 (#2034 F260): IntentSurface hands the loop the agents' wake phrases
   getWakeWordState: () => 'idle',
   onWakeWordState: (_cb: any) => () => {},
   _cancelCurrentCapture: () => {},

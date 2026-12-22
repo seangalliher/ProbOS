@@ -13,6 +13,20 @@ thread, ``health`` is answered while a phrase plays, and the event loop never to
 Nothing the worker sends is trusted. A line that is not one JSON object naming a request in flight, or a reply that fails
 ``decode_reply``, is a protocol violation: it is logged (a short ``repr`` of the line at most), the worker is killed, and the
 call answers ``host_failed`` (``host_unavailable`` during the hello).
+
+A worker that stops its output (BF-1106, #2231). The reader learns it from the end of file on the worker's stdout, reaps the
+worker within ``_REAP_S`` and kills it if it still runs. On Windows, when the interpreter is CPython's venv launcher (the
+``python.exe`` of a venv made by ``python -m venv`` or ``uv sync``), the launcher holds its own copy of that pipe until the
+worker's process ends, so a worker that shuts its output and keeps running gives no end of file. It is then a silent
+worker, stopped by the deadline of the call waiting for its reply: ``HELLO_TIMEOUT_S`` for a hello or an ``exchange``, and
+for a probe once its request line is written; for a play, once its line is written, ``phrase.total_s + RENDER_MARGIN_S``,
+then the ``stop`` and ``STOP_GRACE_S``. Each deadline kills the process the client started, here the launcher; CPython's
+launcher runs the interpreter in a job object that ends it when the launcher ends (``PC/launcher.c``, ``run_child``).
+Until then ``health`` answers ``False`` after ``HEALTH_TIMEOUT_S`` once its line is written, and ``describe`` answers the
+cached hello, as for a worker that hangs. These deadlines limit the wait for a reply, not the write of the request line,
+which has no deadline of its own (``exchange`` alone times it): a worker that also stops reading its input can hold a
+probe, a play or ``health`` before its deadline starts, and a play's ``stop`` before its grace starts.
+``scripts/musichost-fetch.ps1`` makes its venv with ``uv venv``, whose launcher does not hold the pipe.
 """
 
 from __future__ import annotations

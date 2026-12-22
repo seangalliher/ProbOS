@@ -60,6 +60,26 @@ _DEFAULT_CONFIG_RULE = (
     "observation digest into observation_sha256. Never re-capture the golden. "
     "See docs/development/agentic-event-correlation.md, 'Validation lineage'."
 )
+# AD-1332 S1 (#1535): the native build now offers apply_patch and names it in one sentence of its prompt. The golden
+# keeps the base's request: each is asserted present exactly once in every recorded native request, then removed, so
+# any other change to that request still fails, as _ScriptedClient drops AD-1324's defaulted fields.
+_APPLY_PATCH_GUIDANCE = (
+    "Prefer one `apply_patch` call per logical change over many `edit_file` calls; "
+    "it changes several files at once, all or nothing. "
+)
+
+
+def _without_apply_patch(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    for recorded in requests:
+        request = recorded["request"]
+        names = [tool["function"]["name"] for tool in request["tools"]]
+        assert names.count("apply_patch") == 1, names
+        request["tools"] = [tool for tool in request["tools"] if tool["function"]["name"] != "apply_patch"]
+        assert request["system_prompt"].count(_APPLY_PATCH_GUIDANCE) == 1
+        request["system_prompt"] = request["system_prompt"].replace(_APPLY_PATCH_GUIDANCE, "")
+    return requests
+
+
 LOOP_EVENTS = (
     EventType.AGENTIC_LOOP_ITERATION.value,
     EventType.AGENTIC_TOOL_CALL_STARTED.value,
@@ -602,7 +622,7 @@ async def _off_observation(
             "output_hex": output.hex(), "output_sha256": output_ref["content_hash"],
             "plan_bytes": plan_bytes.decode("utf-8"),
             "plan_seed_hash": plan_seed, "plan_hash": plan_hash,
-            "native_requests": crew_runtime.llm_client.requests,
+            "native_requests": _without_apply_patch(crew_runtime.llm_client.requests),
             "native_result": build_result,
         }
     finally:

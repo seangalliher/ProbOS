@@ -37,9 +37,12 @@
  *
  * A higher-priority mic holder preempts the conversation through the
  * BF-318 priority order. ``onPreempted`` triggers a clean disarm; the
- * caller may re-arm on the next active-agent signal. ProfileChatTab's mic
- * press takes no lease: while an arm listens it opens no capture of its
- * own, and restarts the arm's through ``OpenMicCapture`` (BF-1025 S2a).
+ * caller may re-arm on the next active-agent signal. While an arm listens,
+ * ProfileChatTab's mic press opens no capture of its own: it keeps or
+ * restarts the arm's through ``OpenMicCapture`` (BF-1025 S2a), unless that
+ * restart fails (``_restartCapture``). A press that opens a capture takes a
+ * press-to-talk lease, on the browser or the local engine, and its grant
+ * preempts a lease this controller holds (BF-1107).
  *
  * Privacy invariant (AD-733c-7): no audio bytes leave the browser.
  * The controller only sees transcript text; the only outgoing payload
@@ -57,7 +60,7 @@ import {
   disarmTransformersStt as disarmWhisperStt,
   onTransformersTranscript as _onWhisperTranscript,
 } from './transformersStt';
-// BF-1029 S3 (#1964): the status store, not the speech module, so the 28 factory mocks of that module stay as they are.
+// BF-1029 S3 (#1964): the status store, not the speech module, so no factory mock of that module needs a new name.
 import { getTransformersSttStatus, onTransformersSttStatus } from './transformersSttStatus';
 import {
   subscribePcm as _subscribePcm,
@@ -66,6 +69,7 @@ import {
 import { stopSpeaking as _stopSpeaking } from './voice';
 import { attachBargeInDetector as _attachBargeInDetector, type BargeInEpisode } from './bargeInDetector';
 import { CONVERSATION_PAUSE_DEFAULT_MS } from './conversationTuning';
+import { crewScopeRefusal, jsonPost, readJson } from '../utils/crewScopeFetch';
 
 export type ConversationState =
   | 'inactive'
@@ -107,6 +111,9 @@ export interface ArmOptions {
   onTranscript?: (text: string) => void;
   /** Fires when the controller posts a chat reply (HXI hook). */
   onAgentReply?: (text: string) => void;
+  /** BF-1102 (#2034 F9): fires with the Captain's words when the route's crew-scope check refuses the built-in chat
+   *  POST (`crewScopeRefusal`). The controller then returns to listening, as for any other non-OK answer. */
+  onRefused?: (notice: string) => void;
   /** AD-985: group-meeting submission override. When provided, a completed
    *  utterance is handed to this callback INSTEAD of the built-in 1:1
    *  ``/api/agent/{id}/chat`` POST — the meeting path routes it to the group
@@ -657,13 +664,18 @@ async function _onTranscript(owner: ControllerOwner, text: string, fromHold = fa
     return;
   }
   try {
-    const resp = await fetch(`/api/agent/${owner.agentId}/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: trimmed, history }),
-    });
+    const resp = await jsonPost(`/api/agent/${owner.agentId}/chat`, { message: trimmed, history }); // BF-1102: the page's crew-scope token
     if (!_owns(owner)) return;
     if (!resp.ok) {
+      // BF-1102 (#2034 F9): only a 401 or 403 is read; every other non-OK answer returns to listening as before.
+      if (resp.status === 401 || resp.status === 403) {
+        const refusal = crewScopeRefusal(resp.status, await readJson(resp));
+        if (!_owns(owner)) return;
+        if (refusal !== null) {
+          try { owner.opts.onRefused?.(refusal); } catch (err) { console.warn('[voice] BF-1102: the crew-scope refusal notice of a conversation arm failed; the refusal is not shown.', err); }
+          if (!_owns(owner)) return;
+        }
+      }
       _setState(owner, 'listening');
       return;
     }
