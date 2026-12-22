@@ -11,6 +11,7 @@
 **In scope (UI only):**
 - the loop keeps its fallback reason for its life and merges it into every `fallback-*` state's detail;
 - the indicator's label says, in every fallback state, that the wake word runs on the browser's speech recognition and that some browsers send what it hears to their vendor; an off state keeps `Voice unavailable: <reason>`;
+- the indicator's labels stack in one right-aligned column, at most 360 px wide, beside a dot that keeps its size;
 - an error from the loop's recognition after which nothing listens (the recognizer's constructor or `start()` threw) sets the state `off` with the new reason `recognition_start_failed` and tears the loop down.
 
 Files: `ui/src/audio/wakeWord.ts`, `ui/src/components/WakeWordIndicator.tsx`, `ui/public/models/wake-word/README.md`, three existing test files (§4), two new test files.
@@ -48,18 +49,21 @@ Files: `ui/src/audio/wakeWord.ts`, `ui/src/components/WakeWordIndicator.tsx`, `u
    - In the off state with a reason: `Voice unavailable: <reason>`.
    - `_REASON_LABEL.onnx_load_failed` becomes `offline detector not running`.
    - The header note of `wakeWord.ts` and the README say the same.
+   - The labels (trigger, fallback, parked, in that order) stack in one right-aligned column, at most 360 px wide, beside the dot; each label starts on its own line, and the dot does not shrink. The text is unchanged and wraps inside the column.
 3. **A failed start is a visible stop.**
    - In the loop's error callback, after the three existing branches, an error after which `isListening()` is false sets `off` with `recognition_start_failed`, warns in the console, and tears the loop down.
    - `isListening()` is false there exactly when `spawn`'s `catch` ran. `onerror` forwards an error only while its invocation is current and listening (`speechInput.ts:204`, `:231`, `:124-126`), and the `catch` cancels first (`:156`). The unsupported branch of `startListening` (`:92-95`) cannot reach the loop, whose start returns at `wakeWord.ts:224-231`.
    - The label reads `Voice unavailable: Speech recognition failed to start; switch wake-word listening off and on to retry`. Switching the toggle off is a no-op on an off loop (`:286`), as for a refused microphone; switching it on starts a new loop.
 
 **Rejected:**
-- The indicator reading the `fallback-` prefix: it would name a reason the loop never gave.
+- The indicator naming a reason from the `fallback-` prefix alone: it would name a reason the loop never gave. The indicator uses the prefix only to choose the wording of a reason the loop sent (WI-E3, WI-E4).
 - A sticky reason in the indicator: the loop owns the reason.
 - An `onStartFailed` option in `speechInput`: it widens a shared contract that `isListening()` already answers.
 - A retry: no evidence of a transient failure, and a persistent throw would spin.
 - Keeping an armed state with a reason: it reads armed while nothing listens.
 - A public detail getter or a subscription that reports the current state: deferred (§9).
+- Shortening the fallback label: it must name the browser's speech recognition and say that some browsers send what it hears to their vendor; its width, not its words, ran across the screen.
+- A tooltip in place of the text: the indicator has `pointer-events: none`, so a title never shows.
 
 *Decided by the Architect within the delegated envelope:* no control is weakened; the change adds a disclosure, and a failed loop releases the microphone and its subscriptions.
 
@@ -249,11 +253,12 @@ SEARCH:
 ```
 REPLACE:
 ```tsx
- *   fallback-armed, fallback-capturing → same visual as armed/capturing, plus a one-line label that the
+ *   fallback-armed, fallback-capturing → same visual as armed/capturing, plus a label that the
  *                      wake word runs on the browser's speech recognition (BF-1104; fallback-parked shows it too).
  *   off with a reason → dim dot and the label "Voice unavailable: <reason>".
  *   parked, fallback-parked → dim dot, no glow, no animation, and the label
  *                      "Wake word paused: <holder> has the microphone." (BF-1099)
+ *   The labels stack in one right-aligned column beside the dot, at most 360 px wide (BF-1104).
 ```
 
 **WI-E2** (`:31-35`)
@@ -312,6 +317,96 @@ REPLACE:
       : `Voice unavailable: ${_REASON_LABEL[detail.fallbackReason]}`;
 ```
 
+**WI-E5** (`:129-132`)
+
+SEARCH:
+```tsx
+        style={{
+          filter: glow,
+          animation,
+        }}
+```
+REPLACE:
+```tsx
+        style={{
+          filter: glow,
+          animation,
+          flexShrink: 0, // BF-1104 (#2034 F261): the dot keeps its size beside a wrapped label
+        }}
+```
+
+**WI-E6** (`:140-164`)
+
+SEARCH:
+```tsx
+      {triggerLabel && (
+        <span
+          data-testid="wake-word-trigger-label"
+          style={{ color: _AMBER, fontSize: 11 }}
+        >
+          {triggerLabel}
+        </span>
+      )}
+      {label && (
+        <span
+          data-testid="wake-word-fallback-label"
+          style={{ color: _LABEL, fontSize: 11 }}
+        >
+          {label}
+        </span>
+      )}
+      {parkedLabel && (
+        <span
+          data-testid="wake-word-parked-label"
+          role="status"
+          style={{ color: _LABEL, fontSize: 11 }}
+        >
+          {parkedLabel}
+        </span>
+      )}
+```
+REPLACE:
+```tsx
+      {/* BF-1104 (#2034 F261): the labels stack in one right-aligned column beside the dot, at most 360 px wide, so a
+          long label wraps there instead of running across the middle of the screen. */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-end',
+          gap: 2,
+          maxWidth: 360,
+          textAlign: 'right',
+        }}
+      >
+        {triggerLabel && (
+          <span
+            data-testid="wake-word-trigger-label"
+            style={{ color: _AMBER, fontSize: 11 }}
+          >
+            {triggerLabel}
+          </span>
+        )}
+        {label && (
+          <span
+            data-testid="wake-word-fallback-label"
+            style={{ color: _LABEL, fontSize: 11 }}
+          >
+            {label}
+          </span>
+        )}
+        {parkedLabel && (
+          <span
+            data-testid="wake-word-parked-label"
+            role="status"
+            style={{ color: _LABEL, fontSize: 11 }}
+          >
+            {parkedLabel}
+          </span>
+        )}
+      </div>
+```
+
 ### 3.3 `ui/public/models/wake-word/README.md`
 
 **RM-E1** (`:25-29`)
@@ -351,7 +446,7 @@ hears to their vendor".
 - **TF** (new, written whole): the real `wakeWord`, `speechInput` and arbiter. It uses a fake recognizer that can throw from `start()`, and a recognizer class whose constructor throws. `voice` is mocked, and its `onSpeechEvent` returns a spy, so the teardown's release of the barge-in subscription is observable. `fetch` is stubbed.
 - **TI** (new, written whole): the same real modules, with `WakeWordIndicator` rendered.
 - **T1, T2, T3**: blocks `T1-E1` to `T1-E4`, `T2-E1`, `T3-E1` below.
-- **Releasing state after a failed assertion:** F-S3 and I-L2 release the conversation lease in a `finally`. Each `afterEach` resets the loop, the live recognition, the leases and the stubs. No case holds a deferred promise.
+- **Releasing state after a failed assertion:** F-S3 and I-L2 release the conversation lease in a `finally`. Each `afterEach` resets the loop, the live recognition, the leases and the stubs. T3's T-R1 to T-R3 hold deferred gates and release them in a `finally` (unchanged).
 
 | Case | File | Base | The first assertion that fails on the base |
 |---|---|---|---|
@@ -445,13 +540,6 @@ function fakeRecognizerClass() {
   });
 }
 
-/** A recognizer class whose constructor throws. */
-function throwingRecognizerClass() {
-  return vi.fn(function () {
-    throw new Error('SpeechRecognition could not be constructed');
-  });
-}
-
 /** A final result, as the browser's recognizer delivers it to `onresult`. */
 function hear(recognizer: FakeRecognizer, transcript: string): void {
   recognizer.onresult!({ results: { length: 1, 0: { 0: { transcript }, isFinal: true } } });
@@ -518,7 +606,9 @@ describe('BF-1104 the wake-word loop\'s fallback reason, and a recognition that 
   });
 
   it('F-S1: a recognizer whose constructor throws at the start leaves the loop off with the failed-start reason and its subscriptions released (#2034 F262)', async () => {
-    const ctor = throwingRecognizerClass();
+    const ctor = vi.fn(function () {
+      throw new Error('SpeechRecognition could not be constructed');
+    });
     vi.stubGlobal('SpeechRecognition', ctor);
     await startWakeWordLoop(() => undefined);
     // Premise: speechInput tried to build the loop's recognizer once, and it threw.
@@ -879,7 +969,11 @@ REPLACE:
 - **Tests that assert a detail or the label:** `wakeWord.fallback.test.ts:39`, `:49` (one property each; unchanged); `wakeWord.park.bf1099.test.ts:145`, `:150`, `:167`, `:171`, `:228`, `:234`, `:239` (T1); `wakeWord.triggers.bf1103.test.ts:132` (off; unchanged), `:186` (T3); `WakeWordIndicator.test.tsx:55` (T2). `WakeWordIndicator.park.bf1099.test.tsx` asserts the parked label and circle counts only.
 - **`isListening` readers:** `speechInput.test.ts` only, before this change. After it, also `wakeWord.ts` (WW-E6).
 - **Tests that mock `speechInput` and run the loop:** `WakeWordIndicator.test.tsx`, `WakeWordIndicator.park.bf1099.test.tsx`, `wakeWord.bargeIn`, `.escape`, `.fallback`, `.perAgent`, `.stateMachine` (each `startListening: vi.fn()`, which calls no callback) and `wakeWord.micPermission.test.ts`, whose mock calls the loop's `onError` once, with `'not-allowed'` (`:90`), which WW-E6's earlier branch takes. So no mocked factory needs `isListening`.
-- **Readers as text:** `wakeWord.lazyLoad.test.ts:5` (`?raw`; matches the `onnxruntime-web` import, which §3 leaves alone); `singleEntry.guard.ad1308.test.ts:9-11` (glob; `open*` initializers only).
+- **Readers as text** (Absence row 7):
+  - `wakeWord.lazyLoad.test.ts:5` (`?raw`; matches the `onnxruntime-web` import, which §3 leaves alone).
+  - `singleEntry.guard.ad1308.test.ts:9-11`: a glob over every production `.ts`/`.tsx` file under `src/`, `wakeWord.ts` and `WakeWordIndicator.tsx` among them. It matches only the three `open*` initializer names, which neither file holds.
+  - `scripts/wave-close-precheck.ps1:172` maps `audio/wakeWord` to `ui/src/audio/wakeWord.ts`; its `Get-ExportedSymbols` (`:55-88`) extracts the exported names by regular expression. `tests/test_wave_close_precheck.py:49` writes a fixture `wakeWord.ts` for it, and `:73` mocks the module.
+  - The change keeps the export names of both files: `git diff <base> <candidate> -- ui/src/audio/wakeWord.ts ui/src/components/WakeWordIndicator.tsx | grep -n -E "^[-+][[:space:]]*export"` prints nothing (`WakeFallbackReason` gains a union member; `isListening` is an import).
 
 ## 6. Mutation table (orchestrator campaign, guarded runner, one worker)
 
@@ -906,8 +1000,9 @@ REPLACE:
 | I4 | ind | `  recognition_start_failed: 'Speech recognition failed to start; switch wake-word listening off and on to retry',` | `  recognition_start_failed: 'Speech recognition not supported',` | I-S1 (TI) |
 
 - Totals: 11 rows (7 wake, 4 ind).
+- **No row for WI-E5 and WI-E6:** jsdom computes no layout, and a case reading their inline style would restate the code. §12's layout run is their check; the existing cases keep the three label test ids and the circle count.
 - W2 and W3, and W4 and W5, each mutate the same line from stage `final`, so they do not interact.
-- **Equivalent mutant, not run:** removing `  _fallbackReason = null; // BF-1104 (#2034 F261): the reason lives as long as the loop`. In a new loop, every fallback state comes after WW-E5's assignment, which runs again in each start (the only fallback writes are `:428`, `:440`, `:467`, `:582`, `:589` and `:708`, all reached after the announcement), and off states are not merged. No test can observe a stale reason. The line keeps the reason's lifetime explicit.
+- **Equivalent under the production callbacks, not run:** removing `  _fallbackReason = null; // BF-1104 (#2034 F261): the reason lives as long as the loop`. In a new loop, every fallback state comes after WW-E5's assignment, which runs again in each start (the fallback writes `:428`, `:440`, `:467`, `:582`, `:589` and `:708` are reached after the announcement), and off states are not merged. One ordering can show the difference: `_commitUtterance` calls `onWake` and then announces `fallback-armed` without a check (HEAD `:574-582`), so an `onWake` that stops the loop gets a late `fallback-armed` with `{}` here, and with `onnx_load_failed` without the clear. The production `onWake` does not stop the loop: `Grep "stopWakeWordLoop" ui/src --glob "!**/__tests__/**"` prints, at c1, `wakeWord.ts:123`, `:188` (comments), `:209`, `:295` (the definition), `:378`, and `IntentSurface.tsx:24` (the import) and `:305` (the effect cleanup); `IntentSurface.tsx` never calls `setWakeWordEnabled`. That ordering is older than this change and is recorded on #2034 (§9). The line keeps the reason's lifetime explicit.
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB; never `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.tsx`)
 
@@ -939,22 +1034,22 @@ No `tsc` while a gate runs.
 
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
-| Oracle | orchestrator, before M1 | §4's, then §3's | From the saved prompt, on the base: write TF and TI (the new files), apply T1-E1 to T1-E4, T2-E1, T3-E1 (staged as test blocks: their ids begin with the keys T1, T2, T3 of §4's table), then WW-E1 to WW-E8, WI-E1 to WI-E4 and RM-E1 (stage `final`). Each SEARCH must match once on the working-tree (CRLF) form; check each §6 `old` once in stage `final`. | the base tree; the sha256 of the six edited files at `base` and at stage `final`, and of the two new files |
+| Oracle | orchestrator, before M1 | §4's, then §3's | From the saved prompt, on the base: write TF and TI (the new files), apply T1-E1 to T1-E4, T2-E1, T3-E1 (staged as test blocks: their ids begin with the keys T1, T2, T3 of §4's table), then WW-E1 to WW-E8, WI-E1 to WI-E6 and RM-E1 (stage `final`). Each SEARCH must match once on the working-tree (CRLF) form; check each §6 `old` once in stage `final`. | the base tree; the sha256 of the six edited files at `base` and at stage `final`, and of the two new files |
 | M1 | Builder | TF, TI, T1-E1 to T1-E4, T2-E1, T3-E1 | Write and apply on the base; run Run M1. §4's table must hold; a departure is a hard stop. | each case's result and its first failing assertion; the sha256 of the five test files against the oracle |
-| M2 | Builder | WW-E1 to WW-E8, WI-E1 to WI-E4, RM-E1 | Run A, then Run B: all green | each run's counts and warning lines; the three production files' sha256 against stage `final` |
+| M2 | Builder | WW-E1 to WW-E8, WI-E1 to WI-E6, RM-E1 | Run A, then Run B: all green | each run's counts and warning lines; the three production files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
 
 - **Readings for the Builder:**
   - Apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it.
   - No `git stash`; stage by path.
-- **Re-runs:** if a mutated file's sha256 changes after the campaign, rerun that file's rows. If a review round changes a block, emit the oracle again before the Builder applies it. If BF-1103's merged text differs from HEAD `7dde26a81` in `wakeWord.ts` or `wakeWord.triggers.bf1103.test.ts`, re-anchor before M1.
+- **Re-runs:** if a mutated file's sha256 changes after the campaign, rerun that file's rows; if a named killer's case changes, rerun the rows it kills. If a review round changes a block, emit the oracle again before the Builder applies it. If BF-1103's merged text differs from HEAD `7dde26a81` in `wakeWord.ts` or `wakeWord.triggers.bf1103.test.ts`, re-anchor before M1.
 
 ## 8. What does not change
 
 - **`speechInput.ts`, `speechRecognitionArbiter.ts`, `IntentSurface.tsx`, `useStore.ts`, `MicPermissionHint.tsx`:** unchanged.
 - **The reason keys** `onnx_load_failed`, `mic_permission_denied`, `speech_recognition_unavailable`, and the off-state labels for the last two: unchanged.
-- **Parking and re-arming (BF-1099), the start's abort checks (BF-1103), wake detection, routing, Escape, barge-in, the microphone-permission states:** unchanged.
+- **Parking and re-arming (BF-1099), the start's abort checks (BF-1103), wake detection, routing, Escape, barge-in, the microphone-permission states:** their mechanics are unchanged. Two outcomes change, as §2 governs: every `fallback-*` state they announce carries the loop's reason (§2.1), and a re-arm whose recognition fails to start ends `off` with `recognition_start_failed` (§2.3).
 - **The console text** of the fallback toast (`wakeWord.ts:273-275`): unchanged (operator console only).
 
 ## 9. Follow-ups
@@ -963,11 +1058,13 @@ No `tsc` while a gate runs.
 
 **Considered, deferred:**
 - **A mount in the middle of a loop shows the state without its detail** (`WakeWordIndicator.tsx:47`). Nothing in production reaches it (§5, mounts). If a second mount appears, report the current state on subscribe, as `onMicPermissionState` does (`wakeWord.ts:64-78`), or add a public detail getter.
+- **A completion callback that stops the loop is followed by a late armed announcement** (`_commitUtterance`, HEAD `:574-582`; older than this change). Only a callback that production does not pass reaches it (§6); it is recorded on #2034 after the merge.
 - **On-device recognition (`SpeechRecognition.processLocally`)** would keep fallback audio in the browser where it is supported. It is a new capability, not this repair.
 
 **Stated limits (not deferred):**
 - After a failed start, switching the toggle off leaves the off label shown until the next start, as a refused microphone does today (`stopWakeWordLoop` returns on an off loop, `:286`).
-- After a failed first start, `_listening` keeps the cancelled invocation until the next start or teardown; `cancel()` on it does nothing (`speechInput.ts:151`).
+- After a failed first start or a failed re-arm, `_listening` keeps the cancelled invocation after the teardown. A later recognition start overwrites it (`wakeWord.ts:362`) and a later teardown clears it. A later loop start can return before that assignment (it parks under a holder above the wake word, or the browser has no recognition or no audio input), so the handle stays until one of the two happens. `cancel()` on it does nothing (`speechInput.ts:151`).
+- On a narrow window (390 px in §12's layout run) the label column still overlaps the centre pill; nothing is blocked (`pointer-events: none`).
 
 ## 10. Review brief (paste to the Diff Reviewer)
 
@@ -979,6 +1076,7 @@ No `tsc` while a gate runs.
 > 3. On a failed start, at the first start, after a session ends or at a re-arm, the state is `off` with `recognition_start_failed`, no lease is held, and the teardown ran (F-S1, F-S2, F-S3). A later start arms normally (F-S1).
 > 4. The label strings in §2 match the code byte for byte; the off-state label for the other reasons is unchanged (I-L1, I-L2, I-S1, T2).
 > 5. Each new case asserts its premise first and its title starts with its case id. Every lease taken in a case is released in a `finally` or by `afterEach`.
+> 6. The indicator's labels stack in one right-aligned column at most 360 px wide beside a dot with `flexShrink: 0`; the three label test ids, their order and the circles are unchanged (WI-E5, WI-E6). No unit case holds the layout (jsdom has none); §12's layout run does.
 >
 > **Consumers:** §5. **Live probes:** none.
 
@@ -986,7 +1084,7 @@ No `tsc` while a gate runs.
 
 **Before step 3:** `grep -c -F "### BF-1104 -- " DECISIONS.md` prints 0.
 
-1. **This prompt:** append `## Build notes` with M1's results, the run counts, the campaign of record and any departures.
+1. **This prompt:** append `## Build notes` with M1's results, the run counts, the campaign of record, §12's layout run and any departures.
 2. **`PROGRESS.md`:** a new top entry dated with the host's local date. The heading's first 120 characters must not contain the word `open`. The heading: `**BF-1104 (<date>), #2034 -- the wake-word indicator keeps saying the browser's speech recognition is in use, and a recognizer that cannot start turns the loop off visibly.**` Bullets:
    - **Cause** (§1);
    - **Change** (§2; the Captain rebuilds `ui/dist`, no restart);
@@ -997,10 +1095,10 @@ No `tsc` while a gate runs.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1104 -- the wake-word loop owns its fallback reason, the fallback label discloses the browser recognizer, and a failed recognition start is a visible stop (`<date>`, #2034 F261, F262)
-   - **The rule.** The loop sets its fallback reason when it announces the fallback and clears it at teardown; every fallback state's detail carries it. In a fallback state the indicator says the wake word runs on the browser's speech recognition and that some browsers send what it hears to their vendor. An error from the loop's recognition after which nothing listens sets the loop off with recognition_start_failed and tears it down.
+   - **The rule.** The loop sets its fallback reason when it announces the fallback and clears it at teardown; every fallback state's detail carries it. In a fallback state the indicator says the wake word runs on the browser's speech recognition and that some browsers send what it hears to their vendor. After the three existing error branches (permission refused, service refused, no audio capture), an error from the loop's recognition after which nothing listens sets the loop off with recognition_start_failed and tears it down.
    - **Why.** #2034 F261: the label vanished at the first capture or park while the browser recognizer kept listening, and its text ("ONNX runtime failed to load") was false. F262: a recognizer whose constructor or start() threw left the loop reading armed with nothing listening.
    - **Not covered.** A mount of the indicator in the middle of a loop (unreachable today); on-device recognition (processLocally).
-   - **Rejected.** The indicator reading the fallback- prefix; a sticky reason in the indicator; an onStartFailed option in speechInput; a retry; an armed state with a reason.
+   - **Rejected.** The indicator naming a reason from the fallback- prefix alone (it uses the prefix only to word a reason the loop sent); a sticky reason in the indicator; an onStartFailed option in speechInput; a retry; an armed state with a reason.
 4. **`docs/development/roadmap.md`:** no row.
 5. **`docs/research/reference-projects.md`:** no row. The Speech and voice rows (interval 180 days, lines 83-92) were last reviewed between 2026-11-29 and 2026-12-19; none is overdue on 2026-12-21, and none was examined.
 6. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`.
@@ -1028,20 +1126,23 @@ Prerequisites, all of them:
 2. Chrome or Edge, with the HXI's microphone permission granted.
 3. Wake-word listening off at first: Bridge, Environment, the toggle titled 'Enable wake-word listening ("Computer…")'.
 4. The vessel running.
+5. Before steps 1 and 4, nothing else holds the microphone: no press-to-talk listening and no voice conversation open. A holder above the wake word parks the loop at its start (`_startContinuousRecognition`), so no recognizer is built and those steps say nothing about this change.
+6. After each toggle, close the Bridge before looking at the indicator. The open Bridge covers the right 380 px of the window (`BridgePanel.tsx:402`, z-index `z.bridge` 26) above the indicator (z-index 12) at the bottom right.
 
 Steps:
-1. Turn wake-word listening on. Expected: the indicator at the bottom right breathes amber with the label "Wake word on browser speech recognition (offline detector not running); some browsers send all it hears to their vendor".
+1. Turn wake-word listening on, then close the Bridge. Expected: the indicator at the bottom right breathes amber with the label "Wake word on browser speech recognition (offline detector not running); some browsers send all it hears to their vendor", wrapped in a narrow column right of the dot; on a window at least 1,280 px wide the label stays clear of the centre "Ask ProbOS..." box.
 2. Say "Computer, what time is it." Expected: it is sent, and the label is still shown afterwards.
-3. Click the main chat's microphone button and say a sentence. Expected: while it listens, the dim dot shows "Wake word paused: press-to-talk has the microphone." and the label above; after it ends, the amber dot returns with the label.
-4. Injected failed start (this is the loop's handling of a constructor that throws, not a real browser fault): turn wake-word listening off. In DevTools (F12) Console, run `window.SpeechRecognition = function () { throw new Error('test'); }; window.webkitSpeechRecognition = window.SpeechRecognition;`, then turn wake-word listening on. Expected: a dim dot with no ring and "Voice unavailable: Speech recognition failed to start; switch wake-word listening off and on to retry". Hard-refresh (Ctrl+Shift+R) to restore the browser's recognizer, then turn it off and on: step 1's state returns.
+3. Click the main chat's microphone button and say a sentence. Expected: while it listens, the dim dot shows the label with "Wake word paused: press-to-talk has the microphone." on its own line beneath it; after it ends, the amber dot returns with the label.
+4. Injected failed start (this is the loop's handling of a constructor that throws, not a real browser fault): turn wake-word listening off. In DevTools (F12) Console, run `window.SpeechRecognition = function () { throw new Error('test'); }; window.webkitSpeechRecognition = window.SpeechRecognition;`, then turn wake-word listening on and close the Bridge. Expected: a dim dot with no ring and "Voice unavailable: Speech recognition failed to start; switch wake-word listening off and on to retry". Hard-refresh (Ctrl+Shift+R) to restore the browser's recognizer. The toggle is kept across the reload (local storage `hxi_wake_word_enabled`, `useStore.ts:1972-1978`), so the loop starts on load and step 1's state returns; if it does not, turn wake-word listening off and on and close the Bridge.
 5. Paste what each step showed on #2034, labelled by step.
 
 | Result | Decision |
 |---|---|
 | Steps 1 to 4 as expected | BF-1104 holds |
-| Step 1: the indicator does not show | check prerequisites 2 and 3; until step 1 holds, the steps say nothing about this change |
+| Step 1: the indicator does not show | check prerequisites 2, 3, 5 and 6; until step 1 holds, the steps say nothing about this change |
 | Step 2 or 3: the label is gone while the dot is amber or parked | defect |
 | Step 4: the dot is amber, or no label | defect |
+| Step 1 or 3, on a window at least 1,280 px wide: the label runs across the centre "Ask ProbOS..." box, or the two labels share one line | defect |
 
 **What the Captain cannot see:** a real browser's own start failure (`InvalidStateError` from `start()`, or a recognizer that cannot be built). It cannot be caused on demand; step 4 injects it.
 
@@ -1055,8 +1156,15 @@ Steps:
   - On the base: the label reads "Voice unavailable: ONNX runtime failed to load" and is absent once capturing.
 - **Failed start:** a new page with `__srMode = 'ctor-throws'` set before load; `setWakeWordEnabled(true)`; wait 1 s.
   - Assert `data-state="off"`, `data-fallback-reason="recognition_start_failed"` and the failed-start label.
-  - Set `__srMode = 'ok'`, then `setWakeWordEnabled(false)` and `setWakeWordEnabled(true)`. Assert `data-state="fallback-armed"`.
+  - Set `__srMode = 'ok'`. Call `setWakeWordEnabled(false)` in one awaited `page.evaluate` and assert `__store.getState().wakeWordEnabled` is false; wait 300 ms; then call `setWakeWordEnabled(true)` in a second awaited `page.evaluate`. Two calls in one turn may render only the last value, and the loop's effect runs only when the boolean it reads changes (`IntentSurface.tsx:262-307`). Assert `data-state="fallback-armed"`.
   - On the base: `data-state="fallback-armed"` with nothing listening.
+- **Layout (WI-E5, WI-E6):** viewports 1280 x 720, 1920 x 1080 and 390 x 844. States: `fallback-armed`, and `fallback-parked` under a press-to-talk started from the page (`(await import('/src/audio/speechInput.ts')).startListening(...)`, the app's module instance). Read the bounding boxes of the indicator, the two labels, the dot (`svg`) and the collapsed pill whose text is `Ask ProbOS...` (`IntentSurface.tsx:2659`).
+  - Premise: the pill's box is found and is not empty.
+  - At 1280 and 1920, in both states: the indicator's left edge is right of the pill's right edge.
+  - Parked: the fallback label's bottom is at or above the parked label's top.
+  - At 390: the indicator lies inside the viewport, and the dot's box is 16 x 16.
+  - On c1 (the orchestrator's run of 2026-12-22): at 1280 the armed label runs from x 544, across the pill (about x 560 to 720); parked, the two labels share one line; at 390 the dot is about 8 px wide.
+  - Record the boxes in the build notes.
 
 Before the merge: `scripts/nightly_status.py --check-merge`.
 
@@ -1069,7 +1177,8 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 5. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1104 -- " DECISIONS.md` prints 1.
 6. The broad gate is green with a receipt.
 7. The §12 scan prints nothing.
-8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+8. §12's layout run holds at 1280, 1920 and 390 px; the build notes record its boxes.
+9. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## 14. Prior Art and Blind Spots
 
@@ -1077,7 +1186,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 - [MDN, Using the Web Speech API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API): "Depending on the browser, your audio might be sent to a server-based recognition service". **Absorbed** as the label's disclosure. `processLocally` on-device recognition: **considered, deferred** (§9).
 - `docs/research/reference-projects.md`, judged on 2026-12-21: no Speech and voice row is overdue; none examined.
 - Internal: AD-705 (the loop and indicator), AD-736 (the permission states and the report-on-subscribe pattern), BF-1099 (parking), BF-1103 (the start's controller).
-- Blind spots settled: the re-arm path (F-S3); the barge-in and holder subscriptions after a failure (F-S1); an ordinary error (F-G2); an off state with its own reason (F-G1); the label in a parked fallback state (I-L2); the README's text.
+- Blind spots settled: the re-arm path (F-S3); the barge-in and holder subscriptions after a failure (F-S1); an ordinary error (F-G2); an off state with its own reason (F-G1); the label in a parked fallback state (I-L2); the README's text; the label's width, found by the orchestrator's browser run on c1 (the column, §2.2; §12's layout run).
 
 ## 15. Verified Against Codebase (2026-12-21 at HEAD `7dde26a81228d5e79ee748a4d27d28a55e06e616`, tree `67deea5e4924e9e9c332cee7f530be5f965621d1`)
 
@@ -1133,7 +1242,28 @@ git log origin/main --since="3 days ago" -- ui/src/audio ui/src/components ui/sr
 | 2 | Tests asserting a detail or the label are those of §5 | `Grep "fallbackReason\|Voice unavailable\|onnx_load_failed\|_REASON_LABEL\|_getStateDetail\|fallback-label\|ONNX runtime failed" ui/src` | the lines listed in §5 | yes |
 | 3 | Nothing outside the indicator reads `data-fallback-reason`; the new names are free | `Grep "fallback-reason\|recognition_start_failed\|_fallbackReason\|BF-1104\|offline detector" . --glob "!**/node_modules/**"` | `WakeWordIndicator.tsx:106`; BF-1104 only as a search term in the BF-1102 and BF-1103 prompts | yes |
 | 4 | Outside `ui/src`, only the model README holds the old label text | `Grep "Voice unavailable\|ONNX runtime\|fallback-label\|fallback-reason\|wake-word-indicator" ui --glob "!ui/src/**"` | `ui/public/models/wake-word/README.md:27` | yes |
-| 5 | `isListening` has no production reader before this change | `Grep "isListening" ui/src` | `speechInput.ts:262`; `speechInput.test.ts` | yes |
+| 5 | `isListening` has no production reader before this change (re-run at c1 `87fd2db25`, 2026-12-22) | `Grep "\bisListening\b" ui/src` | `speechInput.ts:262` (the definition); `wakeWord.ts:23`, `:397` (this change: WW-E2, WW-E6); `speechInput.test.ts:6`, `:116`, `:119`, `:126`, `:290`, `:308`, `:371`, `:382`, `:393`. Without the word bound the search also prints the unrelated `isListeningChanged` (`hearingApi.ts`, `useHearingStore.ts`) | yes |
 | 6 | In tests, only `wakeWord.micPermission.test.ts:90` calls a captured `onError` of the loop, with `'not-allowed'` | `Grep "onError\?\.\(\|onError\(" ui/src --glob "**/__tests__/**"`; `Grep "startListening: vi\.fn\(\s*(\(\|function\|async)" ui/src` (multiline) | `micPermission:90`; `agentVRM.test.tsx:110` (a model loader, not speech); a Python string in `ownedStepsApi.test.ts:252`; the second: `voiceE2E.preload.bf1029s2.test.tsx:32` (returns a handle, calls nothing) and `micPermission:14` | yes |
-| 7 | `?raw` and glob readers of the changed files | `Grep "\?raw\|import\.meta\.glob" ui/src` | `wakeWord.lazyLoad.test.ts:5`; `singleEntry.guard.ad1308.test.ts:9-11`; no reader of `WakeWordIndicator.tsx` or the README | yes |
+| 7 | Text readers of the changed files: `?raw`, `import.meta.glob`, and readers outside `ui/src` (re-run at c1 `87fd2db25`, 2026-12-22) | `Grep "(wakeWord\|WakeWordIndicator\|README).*\?raw\|import\.meta\.glob" ui/src`; `Grep "wakeWord\|WakeWordIndicator\|wake-word/README" . --glob "{scripts/**,tests/**,ui/e2e/**,ui/*.ts,ui/*.js,ui/*.mjs,.github/workflows/**}"` | `wakeWord.lazyLoad.test.ts:5`; `singleEntry.guard.ad1308.test.ts:9` (its glob takes both changed production files and matches only the `open*` names, §5); `scripts/wave-close-precheck.ps1:172`; `tests/test_wave_close_precheck.py:49`, `:73`; no reader of the README | yes |
 | 8 | The indicator mounts only inside IntentSurface, which mounts once | `Grep "<IntentSurface\b\|<WakeWordIndicator\b" ui/src --glob "!**/__tests__/**"` | `App.tsx:130`; `IntentSurface.tsx:1022` | yes |
+
+### Round 1 repair, verified at c1 `87fd2db25` (2026-12-22)
+
+```
+Grep "width: 380|z\.bridge" ui/src/components/BridgePanel.tsx   402 width: 380; 408 zIndex: z.bridge
+Grep "bridge:" ui/src/components/ui/tokens.ts   30 bridge: 26
+Read wakeWord.ts 363-372   367 heldBy = _holderAboveWakeWord(); 368-371 park and return; 372 _listening = startListening(
+Grep wakeWord.ts "_onWake\(routed\)|_setState\(isFallback"   593; 599, 606
+Grep wakeWord.ts "_listening = null"   690 (teardown)
+Grep "stopWakeWordLoop" ui/src --glob "!**/__tests__/**"   wakeWord.ts:123, 188, 209, 295, 378; IntentSurface.tsx:24, 305
+Grep IntentSurface.tsx "setWakeWordEnabled|startWakeWordLoop\("   302 only
+Grep IntentSurface.tsx "Ask ProbOS"   2438 (placeholder), 2659 (the collapsed pill)
+Read useStore.ts 1971-1978   wakeWordEnabled read from localStorage 'hxi_wake_word_enabled'
+git rev-parse <base>:ui/src/components/WakeWordIndicator.tsx   4cdd42eb76d7c1665bacbb5dfb3f60ed7f2958c3 (the §15 blob)
+git show <base>:ui/src/components/WakeWordIndicator.tsx | grep -n   129-132 the dot's style; 140-164 the three labels
+Grep "wake-word-(indicator|fallback-label|parked-label|trigger-label)" . (no node_modules)   the indicator; TI; WakeWordIndicator.test.tsx; WakeWordIndicator.park.bf1099.test.tsx; the BF-1099, BF-1103, BF-1104 prompts
+Grep "openAgentProfile|openGroupChatThread|openWardRoom" wakeWord.ts, WakeWordIndicator.tsx   no match in either
+Grep scripts/wave-close-precheck.ps1 "wakeWord|function Get-ExportedSymbols"   55, 172
+git show <c1>:TF | grep -n   72-73 the helper; 79 hear's docstring; 145 its one call
+git diff <base> <c1> -- wakeWord.ts WakeWordIndicator.tsx | grep -n -E "^[-+][[:space:]]*export"   nothing
+```
