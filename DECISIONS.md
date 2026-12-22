@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2231 -- BF-1106: end of file on a worker's pipe is a fast path; the waiting call's reply deadline is the bound (2026-12-22, #2231)
+- **The rule.** A supervised worker that stops its output but keeps running is bounded by the deadline of the call waiting for its reply, not by the end of file: on Windows a launcher between the client and the worker (CPython's venv launcher) holds the pipe until the tree ends. A test of the end-of-file path runs on a direct interpreter (`sys._base_executable`); a second test holds the deadline bound on the interpreter the suite runs under.
+- **Why.** The pin failed deterministically in a venv made by `uv sync` and passed in the standing `uv venv` venv (#2231). No change inside the client sees a grandchild shut a handle the launcher also holds; every design that would (a private CPython variable, a watchdog, a new transport) changes what the client runs or says to the worker for a fault no real worker has shown.
+- **Limits.** The music host client only; no code line changes. The deadlines limit the wait for a reply; the request write has no deadline of its own outside `exchange`, carried by a follow-up. The hearing listener relies on the end of file the same way and its tests already run on the base interpreter.
+
 ### #2029 S6 -- BF-1037: orjson replaced by meteorjson through its compatibility extra (2026-12-22, #2029)
 - *Scope.* `pyproject.toml` (one dependency, one `[tool.uv]` table), `uv.lock`, the licence register, CI's discord job file list and its pin test, one new test file. Contract `prompts/bf-1037-s6-orjson-meteorjson.md`.
 - *Why.* orjson 3.11.8 carries Dependabot alerts 560 (critical, `dumps`), 561 (high) and 562 (medium) (the `loads` advisories), with no patched release, and chromadb imports orjson at module level. The Architect's ruling of 2026-12-22 (#2029) chose the fork inside the delegation.
