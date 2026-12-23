@@ -699,3 +699,98 @@ A4 CLAIM: BF-1119 is free
    RUN:   Grep "BF-11[0-9][0-9]" in docs/development/roadmap.md                                     FOUND: no matches
    HOLDS: yes (run again before the commit)
 ```
+
+## Build notes
+
+Written at M3 on 2026-12-23 (the host's local date; the clock times below are UTC) from the tree at `8e5244444` (the branch `fix/bf-1119-bf-1120-hxi-create-forms-20261223`: BF-1119's code is `ba0a152bc`, BF-1120's is `882af7728`, and the last merge brought `origin/main` `7d7d546a6`, the merge of pull request #2242 with BF-1116 and BF-1118), the Builder's report and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's (6 new test instances, all red on the base, in 1 new test file; one existing case changed, its stubbed failure value; 13 mutation rows); the figures below are measurements, each labelled with its command and tree. The contract is the Architect's design and draft of 2026-12-23 (wave 5 of the HXI queue; Opus 5.6), written against `d120cd426`. The build took three review rounds of the contract: round 1 returned `NOT READY` with six findings (two P2, one P3, three P4), round 2 `NOT READY` with one finding (P3) that concerned the commit interval the brief named and not the contract, and round 3 `READY` with `Size findings: 0` and nothing to repair.
+
+### What was built
+
+- `768325b7b` BF-1119: the build prompt for New Chat (one create request at a time, and the reason a group was not opened) (c0)
+- `c8d9527fb` BF-1119: the build prompt after review round 1 (R13's anchor occurs once, an inherited host path is recorded, and the tests and the notes say what they do and when) (c1, the candidate of rounds 2 and 3)
+- `ba0a152bc` BF-1119: New Chat sends one create request at a time and says why a group was not opened (M1 and M2 together)
+- `8e5244444` Merge `origin/main` (`7d7d546a6`) into the branch (clean; no file changed on both sides; the branch also holds BF-1120's code `882af7728`, which these notes do not cover)
+
+The change's own files, `git diff --numstat c8d9527fb ba0a152bc -- ui`:
+
+```
+32	9	ui/src/components/chats/NewChatModal.tsx
+2	2	ui/src/components/chats/__tests__/NewChatModal.hydrate.test.tsx
+136	0	ui/src/components/chats/__tests__/NewChatModal.start.f105.test.tsx
+1	1	ui/src/components/sidebar/ThreadSidebar.tsx
+20	10	ui/src/components/sidebar/threadApi.ts
+```
+
+`createThread` (`threadApi.ts`) now returns the thread or a `CreateThreadFailure` `{ failure, status }` and never rejects: `no_answer` (the fetch rejected; `status` null), `refused` (a non-2xx answer; its HTTP status) and `unreadable` (a 2xx answer whose body is not JSON or has no string `id`; its HTTP status). The live-call mark is still taken before the request and the thread it returns is still fenced, and the request's URL and `init` are unchanged. `NewChatModal.tsx` keeps `creating` and `note` in its own state. A press of Start for a group clears the note and marks the creation running before the request, and every answer ends the running state. While it runs, Start is the shared `Button` with `pending` and reads `Creating` and the ellipsis character (U+2026), and the chips and the picker are `inert`, because the request already carries the participants; Cancel and Escape still close the modal. A failure that arrives while the modal is mounted sets one text in a `role="status"` element (`data-testid="new-chat-status"`, beside Start) and changes nothing else, so the selection stays and Start can be pressed again: `The vessel refused to create the group (<status>).`, `Creating the group got no answer from the vessel. The group may still have been created.` or `The vessel's answer about the new group could not be read. The group may have been created.` Only a refusal says the vessel turned the request down. `ThreadSidebar.tsx` changes one line, for the new return type; its New chat button still returns silently on a failure (the contract's section 9 row 1). The 1:1 path, a Cancel during a creation, the route and every other file are unchanged; no log line, setting or stored value changes.
+
+| File | At the base (`d120cd426`, the working-tree CRLF form) | At `ba0a152bc` (the oracle's stage final) |
+|---|---|---|
+| `threadApi.ts` | `45BB20FEFECE253B3CA08F950820E59A00509CC02569D29CCC7EB7D79125651A` (34,668 bytes) | `0241EF7CE85B7E6B1BFF455F05B061032E10DD3B5A7F8593544CED410CF53CB8` (35,168 bytes) |
+| `ThreadSidebar.tsx` | `0BE31B41DF008671A86CC508458FCD0BF440A1BEAC4813B6C2E9467FE13AF3C3` (49,415 bytes) | `7B8CFE06BB345B8FFB3910A4FBAE4245EE3871D1F62849D1E5908B5708DBA800` (49,427 bytes) |
+| `NewChatModal.tsx` | `30AC0627534625B38D7BF0344252F2B388F5A307EFA6C55EF87B8AF44ACC764D` (9,216 bytes) | `EEB6AAA0D2670B140C37487DBD973132B699435DA77BE48EB2A73B883097CB7D` (10,544 bytes) |
+| `NewChatModal.hydrate.test.tsx` (T1) | `17B8324947AD77D1B045C252B878AFDD65FFE47D7F13A62E066FB1347A2CEE47` (3,861 bytes) | `951D60005834805CC9DDC53221ACE6EBC6A6BFA8D639566FE0BF16F20845599E` (3,889 bytes) |
+| `NewChatModal.start.f105.test.tsx` (TP, new) | none | `FC43C5F597A1BF0172CDD7EA9D985CADD09F9FCB521F3AB9E7E8E9E8EA39C21E` (6,096 bytes) |
+
+The five files equal the files the orchestrator's script emitted from the contract's blocks (`check_blocks_bf1116.py` over `d120cd426`: 13 production blocks, 1 test-file edit block and 1 new file, each SEARCH once, working-tree line endings, CRLF); the orchestrator compared the sha256 of every file after the Builder applied the blocks (all five equal, and again at the staged diff and at the commit). The type-check oracle (`tsc_guarded.ps1`, milestone `bf1119-oracle-r1`, the emitted files over `d120cd426`) exited 0 in 25.2 s (peak 1,342 MB) at 15:08Z.
+
+### Red first (M1) and the focused set (M2)
+
+The guarded runs (`vitest_guarded.ps1` or the base-measurement wrapper over it, one worker, a 1,024 MB cap, `--reporter=verbose`; each row is the run's summary read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`):
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Run M1 on the base (the orchestrator, `base-bf1119-m1`, 9.2 s, peak 425 MB; TP over `d120cd426`) | scratch tree | 1 | 6 failed (6) |
+| Run M1 (the Builder, `m1-bf1119-red`, 13.3 s, peak 395 MB; TP over the base's production files) | the branch at the contracts' commit | 1 | 6 failed (6) |
+| Run A on the base (`base-bf1119-A7`, Run A's 7 existing files, 14.2 s, peak 407 MB) | scratch tree | 7 | 65 passed |
+| Run B on the base (`base-bf1119-B`, 34.4 s, peak 458 MB) | scratch tree | 7 | 184 passed; 11 `not wrapped in act` lines |
+| Run A (the Builder, `m2-bf1119-runA`, 16.9 s, peak 389 MB) | `ba0a152bc`'s files | 8 | 71 passed (the base's 65 and TP's 6); 8 `not wrapped in act` lines |
+| Run B (the Builder, `m2-bf1119-runB`, 35.7 s, peak 474 MB) | `ba0a152bc`'s files | 7 | 184 passed (the base's); 11 `not wrapped in act` lines |
+
+The 6 red cases are exactly the 6 new instances (G-N1 x4, G-P1, G-P2). Each passes its premise (one create request) first and fails at the assertion the contract's section 4 table names: G-N1 x4 and G-P2 at `getByTestId('new-chat-status')` (no element is found, inside `waitFor`, after about one second) and G-P1 at `expect(start).toHaveAttribute('aria-busy', 'true')` (received `null`); no case failed at its premise, at import or at type level, and the base logs hold no `not wrapped in act` or `Unhandled` line from TP. The other cases of the seven existing files are green on the base. After the five files are in place the 6 cases are green.
+
+One difference the build produced: Run A prints 8 `not wrapped in act` lines where the base's 7 existing files printed 0 (Run B prints the same 11 lines as the base, at the same line numbers). They come from seven existing cases that wait with `vi.waitFor`, which opens no act scope, and leave the modal mounted when the awaited creation reaches the new `setCreating(false)` (and `setNote` in the failure case): `NewChatModal.presenter.ad1308s3b.test.tsx` 6.8-2, 6.8-3 and 6.8-6 (one line each), `NewChatModal.test.tsx` the group-creation case and the AD-937 seed case (one line each), and `NewChatModal.hydrate.test.tsx` the hydrate case (one) and the failure case that T1-E1 changes (two). All pass, no assertion is affected, and no wait or `act` was added to those existing cases, because the contract forbids edits to cases it does not name. The candidate review judged it a P3 test-hygiene delta, with no update-after-unmount defect; it goes to #2034 as a row at the merge.
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_spec.py` (not in the repository; a row counts as killed only when EVERY case its cell names fails, the run is complete, its stderr log is found and no framework timeout occurred; the baseline needs exit 0), one guarded run of TP per row, the file restored and hashed after each run, on a scratch tree holding the candidate's files at `ba0a152bc` (15:41:02 to 15:43:45Z on 2026-12-23; record `bf1119-campaign.json`). 14 runs: the BASE passed 6 of 6, and each of the 13 rows of section 6 was killed by every case its cell names (G-N1 is four instances); 0 restore failures, and every run ended as expected.
+
+| Run | File | Named killer | Counts | Cases that failed (the named killer in bold) |
+|---|---|---|---|---|
+| BASE | none (baseline: TP, the new test file) | none | 6 passed (6) | none |
+| R1 | `NewChatModal.tsx` | G-N1 (a refusal) | 2 failed, 4 passed (6) | **G-N1**, G-P2 |
+| R2 | `NewChatModal.tsx` | G-N1 (no answer) | 1 failed, 5 passed (6) | **G-N1** |
+| R3 | `NewChatModal.tsx` | G-P2 | 1 failed, 5 passed (6) | **G-P2** |
+| R4 | `NewChatModal.tsx` | G-P1 | 1 failed, 5 passed (6) | **G-P1** |
+| R5 | `NewChatModal.tsx` | G-N1 | 5 failed, 1 passed (6) | **G-N1**, G-P2 |
+| R6 | `NewChatModal.tsx` | G-N1 | 5 failed, 1 passed (6) | **G-N1**, G-P2 |
+| R7 | `NewChatModal.tsx` | G-P1 | 1 failed, 5 passed (6) | **G-P1** |
+| R8 | `NewChatModal.tsx` | G-P1 | 1 failed, 5 passed (6) | **G-P1** |
+| R9 | `NewChatModal.tsx` | G-P1 | 1 failed, 5 passed (6) | **G-P1** |
+| R10 | `NewChatModal.tsx` | G-P1 | 1 failed, 5 passed (6) | **G-P1** |
+| R11 | `threadApi.ts` | G-N1 (no answer) | 1 failed, 5 passed (6) | **G-N1** |
+| R12 | `threadApi.ts` | G-N1 (a refusal) | 2 failed, 4 passed (6) | **G-N1**, G-P2 |
+| R13 | `threadApi.ts` | G-N1 (a body with no thread id) | 1 failed, 5 passed (6) | **G-N1** |
+
+### Type check, the whole UI suite and the browser
+
+- `npx tsc -b` and the whole UI suite on `8e5244444` (it holds BF-1119 and BF-1120): `npx tsc -b` through `tsc_guarded.ps1` (milestone `w5-merged-8e5244444`, 15:57Z): **exit 0** in 23.0 s (peak 1,427 MB). The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards, no gate running): **574 files, 6,947 tests passed and 1 skipped** (the previous pull request's 6,923, BF-1119's 6 new cases and BF-1120's 18). Shard 1 (`w5-8e5244444-s1`, 15:58:02 to 16:09:31Z): 287 files and 3,612 tests in 687 s, peak tree 1,383 MB, runner exit 0; shard 2 (`w5-8e5244444-s2`, 16:09:33 to 16:20:06Z): 287 files and 3,335 tests, 1 skipped, in 632 s, peak 1,495 MB, runner exit 0. The live archive (`archive.db`, 61,440 bytes) was unchanged across each shard (`LIVE UNCHANGED: True`). CI's `ui-tests` job runs the suite again on the pull request.
+- **A real browser** (Chromium through Playwright against Vite dev servers, every request answered inside the browser, the base (a scratch tree at `d120cd426`) against the candidate (the branch's files at `8e5244444`); 2026-12-23, the four result files were saved at 16:19Z; records `live-bf1119-base.result.json` and `live-bf1119-candidate.result.json`), with two crew agents in the store and Conversations open. A create held for 2 s with Start pressed twice: the base sends two requests (Start not busy, the picker usable, no text); the candidate sends one, Start has `aria-busy="true"` and reads `Creating` and the ellipsis character, the picker and the chip are `inert`, and the modal is gone after the answer. A create answered 503, aborted, or answered 200 with `{}`: on the base the modal stays open with no text; on the candidate it shows the contract's three texts exactly, keeps both chips, and Start is enabled again, with no page error. Layout at 390 and 1280 px, the contract's section 12 check: with two crew members picked and nothing running, Start's box on the candidate equals the base's (x 266.5, y 618, 100.5 x 27 at 390 px; x 384.5, y 618, 100.5 x 27 at 1280 px), as do its row (344 x 27 and 410 x 27) and the picker; the status element is an empty box of height 0 at the same `flex`; with the refusal text shown, Start and its row keep their boxes and the text takes 26 px at 390 px (two lines, beside Start) and 13 px at 1280 px (one line), each fitting its element (`scrollWidth` not above `clientWidth`). A routed stub cannot show a real vessel's answer; what the HXI shows after it loses its socket was not read here.
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builder), by reading, and a candidate review of the built diff.
+
+- **Round 1** (the whole contract): `NOT READY`, six findings. R1 (P2): R13's `old` matched six places in `threadApi.ts`, so the prescribed campaign could not run. R2 (P2, inherited, recorded and scheduled): a fresh-room host displacement does not necessarily unmount New Chat, so a creation that succeeds after the profile agent changes presents the earlier room's group (the contract's section 9 row 3). R3 (P3): the new tests request a room presentation, they do not open a real room. R4 (P4): the PROGRESS heading claimed the group was not created when it may have been. R5 (P4): the failure-retention promise left out the close-before-answer outcome. R6 (P4): a recorded history command did not give its recorded result from the repository root. The Architect repaired it with 13 pairs (`c8d9527fb`).
+- **Round 2** (the delta): `NOT READY`, one finding (P3): the interval named in the brief held BF-1120's separate contract commit as well as the one-file repair. No defect in the repair itself.
+- **Round 3** (the delta, with the corrected interval): `READY`, `Size findings: 0`, nothing to repair; the delta was 22 insertions and 16 deletions, all 13 anchors occurred once, applying the 13 replacements in memory reproduced the repaired file exactly, and nothing in it was unaccounted for.
+- **The built candidate** (the staged diff, about 12 minutes): `READY`, `Size findings: 0`, one P3 (the act lines above), no must-fix. It read the five path-limited diffs against sections 3 and 4, found the beginning and closing staged inventories to be exactly the five paths (191 insertions, 22 deletions), found no unused addition and no comment of the Builder's own, confirmed that the census still recognises `createThread` and that the Playwright Start selectors still find the native button by its unchanged test id, and that the pending label holds exactly U+2026.
+
+### Departures
+
+None from the contract. The five files equal the oracle's stage final, and the Builder (a fresh `claude-sonnet-5.5` agent, in one delegation, with the host window open and no refused run) applied every block once and returned one finding, the act lines above, and none against the contract or the tree.
+
+### Findings recorded
+
+- **To file on #2034 at the merge** (after a duplicate search): the 8 `not wrapped in act` lines of Run A (seven existing cases that wait with `vi.waitFor` beside the new `setCreating(false)`; wrap those waits in `waitFor` from Testing Library or in `act`).
+- **The contract's section 9 rows:** 1. the sidebar's New chat button (Compact and Mobile) has the same two defects, no in-flight guard and a silent return on a failure (`ThreadSidebar.tsx:683-690`; the collapsed sidebar is 56 px wide, so where a text goes is a design choice); 2. for the main lane, after an HXI step: `POST /api/threads` (`threads.py:250`) declares no `Depends(require_crew_scope)`, the same class and order as F277; 3. pre-existing: New Chat opened from Add people in a crew room with no thread survives a change of the profile agent to another crew member with no thread (`AgentProfilePanel.tsx:875`, `ProfileChatTab.tsx:2938` and `EmptyChatAddPeople.tsx:27` are unkeyed), and a creation that succeeds after the change presents the earlier room's group (smallest repair: `key={agentId}` on `EmptyChatAddPeople`, with a displacement case between two rooms with no thread).
+- **Stated limits** (the contract's section 8): a Cancel during a creation lets the creation go on, its room is added to Conversations without opening, and a failure then shows nothing, because the modal is gone; a New Chat opened after the Cancel has its own pending state; a request the vessel never answers keeps Start pending until the browser gives up (Cancel still works); at idle Start is the shared `Button` and the empty spacer beside it is an empty status element with the same `flex`, which the layout check above measured.

@@ -1246,3 +1246,112 @@ A7 CLAIM: BF-1120 is free
    FOUND: nothing at or above BF-1119; no title contains BF-1120
    HOLDS: yes (run again before the commit)
 ```
+
+## Build notes
+
+Written at M3 on 2026-12-23 (the host's local date; the clock times below are UTC) from the tree at `8e5244444` (the branch `fix/bf-1119-bf-1120-hxi-create-forms-20261223`: BF-1120's code is `882af7728`, on top of BF-1119's code `ba0a152bc`, and the last merge brought `origin/main` `7d7d546a6`, the merge of pull request #2242 with BF-1116 and BF-1118), the Builder's report and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's (18 new test instances in 2 existing test files, T1 14 and T2 4: 16 red on the base and 2 green by design, W-C2 and W-L3; two test setups gain a line each and one mock gains a return value; 30 mutation rows); the figures below are measurements, each labelled with its command and tree. The contract is the Architect's design and draft of 2026-12-23 (wave 5 of the HXI queue; Opus 5.6), written against `d120cd426`. The build took two review rounds of the contract: round 1 returned `NOT READY` with eleven findings (one P2, four P3, six P4; `Size findings: 1`), and round 2 `READY` with `Size findings: 0` and nothing to repair.
+
+### What was built
+
+- `1bf9de3ed` BF-1120: the build prompt for the Work tab's create forms (what was typed is kept, per agent, and a failed create says why) (c0)
+- `56c35ccdb` BF-1120: the build prompt after review round 1 (an error answer does not say the item was not created, the logging cannot lock the form, and the texts say what the code does) (c1, the candidate of round 2)
+- `882af7728` BF-1120: the Work tab's create forms keep what was typed, per agent, when the tab goes or a create fails, and say why it failed (M1 and M2 together)
+- `8e5244444` Merge `origin/main` (`7d7d546a6`) into the branch (clean; no file changed on both sides)
+
+The change's own files, `git diff --numstat ba0a152bc 882af7728 -- ui` (BF-1119's code is the commit below it):
+
+```
+223	3	ui/src/components/profile/ProfileWorkTab.create.test.tsx
+68	48	ui/src/components/profile/ProfileWorkTab.tsx
+45	0	ui/src/components/profile/__tests__/AgentProfilePanel.escapeTabs.ad1308s2.test.tsx
+17	26	ui/src/store/useStore.ts
+90	0	ui/src/store/workTabForms.ts
+```
+
+Both create forms are now one entry per agent id in the store (`workTabForms` and `updateWorkTabForms`, seven blocks in `useStore.ts`; the types, the empty values and the request are in the new `workTabForms.ts`). The Work tab reads and writes only its own agent's entry, so what was typed outlives the tab and the room, and another agent's tab does not show it; a page reload still loses it, as it loses the composer's drafts. `createWorkItem` and `createFromTemplate` return an outcome, `{ ok: true }` for a 2xx or `{ ok: false, status, detail }` (`status` is null when no `Response` was obtained: the fetch rejected, or the request could not be prepared; `detail` is the error answer's text or code when its body carries one), and the request is `sendWorkItemCreate`, which logs the failure to the console inside a `try` so that a console that throws does not change the outcome. An answer goes to the entry of the agent whose form sent the request, whether or not the tab is still mounted: a success empties and closes that form; a failure keeps what was typed and shows one note below the form (`work-task-note` or `work-template-note`, `role="alert"`). The notes never say "refused", because an error answer does not say whether the item exists (the store commits the row and then refreshes its snapshot, which can fail): `Creating the <what> got no answer from the vessel. The <what> may still have been created. What you typed is kept.` or `The vessel did not confirm that the <what> was created (<status>: <detail>). What you typed is kept.`, and with no reason `The vessel did not confirm that the <what> was created (<status>). The <what> may still have been created. What you typed is kept.`, where `<what>` is `task` or `work item`. While a create runs its form is locked (the fields are read-only, Create reads `Creating` and the ellipsis character (U+2026) with `aria-busy`, and a press, or Enter in a template variable, sends nothing); Cancel and Escape still hide the Create Task form, and Back and Escape do not leave the template. A note goes when its form's next create starts, when the Create Task form is closed by Cancel or Escape, or when the template is left by Back or Escape. When the tab goes, a form with nothing typed closes, as it did when its state lived in the tab; a form with a typed value (a title, instructions, a priority other than P3, Dispatch switched off, or a filled template variable), and a template form whose create is running, stay. The Work Board's two callers of the actions ignore the outcome, as before; no route, setting or stored value changes, and the failure is still logged to the console.
+
+| File | At the base (`d120cd426`, the working-tree CRLF form) | At `882af7728` (the oracle's stage final) |
+|---|---|---|
+| `workTabForms.ts` (WF, new) | none | `C9F4CB1BE122EA3BB8302E69039DDB19DCB70C6C8BB860FFC58B7C1035957E58` (4,238 bytes) |
+| `useStore.ts` | `862E5C2A4AD5DFC612DE4E8E806D1E71BE005C10364076C2765F89EE76089790` (191,558 bytes) | `B8DAB1D1048DF3EEA4CBAF8F5A00BD66F73B4E8C0CA65BDB342347FDD4EE0EF6` (191,466 bytes) |
+| `ProfileWorkTab.tsx` | `6C4EA32FE6E98EB9B663FAE14E28647A3A3B8A1CFCFCAAB446DC626561D39EC9` (22,020 bytes) | `25D96FF501D8422451AC82C99AFA138D1F1C4ABBE84180A9B49483FD46FFF290` (23,743 bytes) |
+| `ProfileWorkTab.create.test.tsx` (T1) | `DA42E7F20E2C62CBE73A017E7E15C9DF6700148B032E1452F2B25C25416756DD` (3,024 bytes) | `274724038F4BF77F2EC6FA7C6CD98CF767DEBE512F188A6C2352427B8E7175CE` (13,435 bytes) |
+| `AgentProfilePanel.escapeTabs.ad1308s2.test.tsx` (T2) | `D5721C606663C0779112D881B289236B176F209B645E7B5BDA9BE8EF3DC4948F` (13,155 bytes) | `ADB5018AFAED4C79008F4E2C7CE1BC2BBC72B71099F4ADB86330E964BBC982B9` (15,237 bytes) |
+
+The five files equal the files the orchestrator's script emitted from the contract's blocks (`check_blocks_bf1116.py` over `d120cd426`: 29 production blocks (US-E1 to US-E7 and PW-E1 to PW-E22), 6 test-file edit blocks (T1-E1 to T1-E4, T2-E1 and T2-E2) and 1 new file, each SEARCH once, working-tree line endings, CRLF); the orchestrator compared the sha256 of every file after the Builder applied the blocks (all five equal), again when it copied them into the branch's tree, at the staged diff and at the commit. The type-check oracle (`tsc_guarded.ps1`, milestone `bf1120-oracle-r1`, the emitted files over `d120cd426`) exited 0 in 22.0 s (peak 1,433 MB) at 15:09Z.
+
+### Red first (M1) and the focused set (M2)
+
+The guarded runs (`vitest_guarded.ps1` or the base-measurement wrapper over it, one worker, a 1,024 MB cap, `--reporter=verbose`; each row is the run's summary read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`):
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Run M1 on the base (the orchestrator, `base-bf1120-m1`, 16.8 s, peak 486 MB; T1 and T2 over `d120cd426`) | scratch tree | 2 | 16 failed, 8 passed (24); 17 `not wrapped in act` lines |
+| Run M1 (the Builder, `m1-bf1120-red`, 19.2 s, peak 495 MB; T1 and T2 over the base's production files) | scratch tree at the contracts' commit | 2 | 16 failed, 8 passed (24); the same 16 case ids and first-failure messages as the orchestrator's run; 17 `not wrapped in act` lines |
+| Run A on the base (`base-bf1120-A`, 37.9 s, peak 520 MB) | scratch tree | 11 | 159 passed; 20 `not wrapped in act` lines |
+| Run A (the Builder, `m2-bf1120-runA`, 44.5 s, peak 485 MB) | `882af7728`'s files | 11 | 177 passed (the base's 159 and the 18); 14 `not wrapped in act` lines |
+
+The 16 red cases are the new instances except W-C2 and W-L3, which are green on the base on purpose (a success empties and closes the form on the base too; an untouched form closes with the tab on the base too: they hold what must not change, and rows R1, R10, R17 and R20 need them); the 8 green are those two and the 6 existing cases of the two files. Each red case passes its premise first and fails at the assertion the contract's section 4 table names: W-C1 x3 (no answer, an error with a reason, an error with no reason) at `findByTestId('work-task-note')` (no element); W-C3 at `resolves` (the base action's promise rejects with the console's error); W-P1 and W-T2 at `aria-busy` (received `null`); W-L1 at `work-task-note` after the tab came back; W-L2 x4 (the title, the instructions, the priority, the dispatch flag) at the field's query after the tab came back, because the form had closed; W-T1 at `toHaveAttribute('readonly')`; W-R1 x3 (Close, Minimize, another tab) at `getByPlaceholderText('Task title...')` after the room came back; W-R2 at `expect(titleInput()).toBeNull()`, because the other agent's room showed the task typed for the first. After the five files are in place all 18 are green.
+
+One difference the build produced, in the other direction: Run A prints 14 `not wrapped in act` lines against the base's 20. The two AD-834 create cases in `ProfileWorkTab.create.test.tsx` fall from 16 lines to 8, because the five post-create setters became one store update; the 4 lines of `ChatsPanel` are unchanged; W-R2 adds 2 lines `An update to WorkspaceFolder`, the warning the base's AD-834 cases already print. No wait or `act` was added to an existing case, and no line in Run A's stdout or stderr names `workTabForms`, `work-task-note`, `Unhandled`, `Cannot update a component`, `Maximum update depth`, `getSnapshot` or `Failed to create`.
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_spec.py` (not in the repository; a row counts as killed only when EVERY case its cell names fails, the run is complete, its stderr log is found and no framework timeout occurred; the baseline needs exit 0), one guarded run of the killer's test file per row, the file restored and hashed after each run, on a scratch tree holding the candidate's five files (15:44:21 to 15:51:11Z on 2026-12-23; record `bf1120-campaign.json`). 31 runs: the BASE (T1 and T2) passed 24 of 24, and each of the 30 rows of section 6 was killed by every case its cell names; 0 restore failures, and every run ended as expected. A row whose killer is a case id names every instance of it (W-C1 and W-L2 have several).
+
+| Run | File | Named killer | Counts | Cases that failed (the named killer in bold) |
+|---|---|---|---|---|
+| BASE | none (baseline: T1 and T2, the two test files) | none | 24 passed (24) | none |
+| R1 | `workTabForms.ts` | W-C2 | 3 failed, 14 passed (17) | **W-C2**, W-P1, W-T2 |
+| R2 | `workTabForms.ts` | W-C1 (no answer) | 1 failed, 16 passed (17) | **W-C1** |
+| R3 | `workTabForms.ts` | W-C1 (an error with a reason) | 3 failed, 14 passed (17) | **W-C1**, W-L1, W-T1 |
+| R4 | `workTabForms.ts` | W-L2 (the title) | 1 failed, 16 passed (17) | **W-L2** |
+| R5 | `workTabForms.ts` | W-L2 (the instructions) | 1 failed, 16 passed (17) | **W-L2** |
+| R6 | `workTabForms.ts` | W-L2 (the priority) | 1 failed, 16 passed (17) | **W-L2** |
+| R7 | `workTabForms.ts` | W-L2 (the dispatch flag) | 1 failed, 16 passed (17) | **W-L2** |
+| R8 | `workTabForms.ts` | W-T2 | 1 failed, 16 passed (17) | **W-T2** |
+| R9 | `workTabForms.ts` | W-T1 | 1 failed, 16 passed (17) | **W-T1** |
+| R10 | `useStore.ts` | W-L3 | 1 failed, 16 passed (17) | **W-L3** |
+| R11 | `ProfileWorkTab.tsx` | W-R2 | 1 failed, 6 passed (7) | **W-R2** |
+| R12 | `ProfileWorkTab.tsx` | W-P1 | 1 failed, 16 passed (17) | **W-P1** |
+| R13 | `ProfileWorkTab.tsx` | W-P1 | 1 failed, 16 passed (17) | **W-P1** |
+| R14 | `ProfileWorkTab.tsx` | W-P1 | 1 failed, 16 passed (17) | **W-P1** |
+| R15 | `ProfileWorkTab.tsx` | W-P1 | 1 failed, 16 passed (17) | **W-P1** |
+| R16 | `ProfileWorkTab.tsx` | W-C1, W-L1 | 4 failed, 13 passed (17) | **W-C1**, **W-L1** |
+| R17 | `ProfileWorkTab.tsx` | W-C2, W-P1 | 2 failed, 15 passed (17) | **W-C2**, **W-P1** |
+| R18 | `ProfileWorkTab.tsx` | W-C1 | 4 failed, 13 passed (17) | **W-C1**, W-L1 |
+| R19 | `ProfileWorkTab.tsx` | W-C1 (after Cancel) | 3 failed, 14 passed (17) | **W-C1** |
+| R20 | `ProfileWorkTab.tsx` | W-L3 | 1 failed, 16 passed (17) | **W-L3** |
+| R21 | `ProfileWorkTab.tsx` | W-P1 | 1 failed, 16 passed (17) | **W-P1** |
+| R22 | `ProfileWorkTab.tsx` | W-P1 | 1 failed, 16 passed (17) | **W-P1** |
+| R23 | `ProfileWorkTab.tsx` | W-T2 | 1 failed, 16 passed (17) | **W-T2** |
+| R24 | `ProfileWorkTab.tsx` | W-T2 | 1 failed, 16 passed (17) | **W-T2** |
+| R25 | `ProfileWorkTab.tsx` | W-T1 | 1 failed, 16 passed (17) | **W-T1** |
+| R26 | `ProfileWorkTab.tsx` | W-T2 | 1 failed, 16 passed (17) | **W-T2** |
+| R27 | `ProfileWorkTab.tsx` | W-T1, W-T2 | 2 failed, 15 passed (17) | **W-T1**, **W-T2** |
+| R28 | `ProfileWorkTab.tsx` | W-T1 | 1 failed, 16 passed (17) | **W-T1** |
+| R29 | `workTabForms.ts` | W-C3 | 1 failed, 16 passed (17) | **W-C3** |
+| R30 | `workTabForms.ts` | W-C1 (an error with no reason) | 1 failed, 16 passed (17) | **W-C1** |
+
+### Type check, the whole UI suite and the browser
+
+- `npx tsc -b` and the whole UI suite on `8e5244444` (it holds BF-1119 and BF-1120): `npx tsc -b` through `tsc_guarded.ps1` (milestone `w5-merged-8e5244444`, 15:57Z): **exit 0** in 23.0 s (peak 1,427 MB). The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards, no gate running): **574 files, 6,947 tests passed and 1 skipped** (the previous pull request's 6,923, BF-1119's 6 new cases and BF-1120's 18). Shard 1 (`w5-8e5244444-s1`, 15:58:02 to 16:09:31Z): 287 files and 3,612 tests in 687 s, peak tree 1,383 MB, runner exit 0; shard 2 (`w5-8e5244444-s2`, 16:09:33 to 16:20:06Z): 287 files and 3,335 tests, 1 skipped, in 632 s, peak 1,495 MB, runner exit 0. The live archive (`archive.db`, 61,440 bytes) was unchanged across each shard (`LIVE UNCHANGED: True`). CI's `ui-tests` job runs the suite again on the pull request.
+- **A real browser** (Chromium through Playwright against Vite dev servers, every request answered inside the browser, the base (a scratch tree at `d120cd426`) against the candidate (the branch's files at `8e5244444`); 2026-12-23, the four result files were saved at 16:19Z; records `live-bf1120-base.result.json` and `live-bf1120-candidate.result.json`), with two crew agents (Bones and Scott) in the store. **K, the contract's section 12 steps 1 and 3:** a title typed in Bones' Work tab, then Scott's room: the base shows the title in Scott's room (and Scott's tab has no Create button, because the form is open); the candidate shows no title there and the Create button. Back in Bones' room the title is there on both; after another tab and back, and after Close profile and a new room, the base has lost the form and the candidate holds the title. **E, step 2:** Create answered 503 `{"detail":"Workforce engine not enabled"}`: the base closes the form and shows no note (the title is gone); the candidate shows `The vessel did not confirm that the task was created (503: Workforce engine not enabled). What you typed is kept.`, with the form open and the title kept, and the request body is the base's. **H:** a create held for 2 s and Create pressed twice: the base sends two requests (Create not busy); the candidate sends one, Create has `aria-busy="true"` and reads `Creating` and the ellipsis character, the title is read-only, and the form is gone after the answer. **T:** a template create answered 503: the candidate shows `The vessel did not confirm that the work item was created (503: Workforce engine not enabled). What you typed is kept.`, keeps the variable, and holds both after the tab is left and chosen again; the base shows no note and the form is gone. **Idle check** (the contract's section 12): the Work tab's root `outerHTML` (length and SHA-1) is equal on the base and the candidate with both forms closed (2,040 characters, `51b0c158849cf227e2e11e2846538a4790007a85`), with an untouched Create Task form open (3,498, `8d7c80a3921a8e9232c70a9cfd7ec2a01e5a0a6f`) and with the template list open (2,726, `337dbe6be71388679fc611593cce4ec632c04198`), at 1280 px and at 390 px; the candidate's seven verdict lines are all true, and no page error was raised. A routed stub cannot show a real vessel's answer; what the HXI shows after it loses its socket was not read here.
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builder), by reading, and a candidate review of the built diff.
+
+- **Round 1** (the whole contract): `NOT READY`, eleven findings, `Size findings: 1`. R1 (P2): an HTTP error does not establish that creation was refused, and the note said "refused". R2 (P3): the real room host did not provide the promised title focus on return. R3 (P3): the list of tests that mount the real Work tab left out an existing integration test. R4 (P3): the four host-test instances did not assert that Alpha held the typed draft before leaving it. R5 (P3, injected-only): `sendWorkItemCreate` could reject when the diagnostic log throws, which would leave the form locked. R6 to R10 (P4): a case that did not cross the create-response boundary, `status === null` described as exactly a rejected fetch, a DECISIONS paragraph that did not stand alone, three restatements that left out the pending-template exception, and a reader-absence claim that left out a reader the contract names. R11 (P4, size): the exported name `WorkItemCreateFailure` had no external consumer. The Architect repaired it (design held; the repairs are in the notes' wording, one guarded log call, a test premise and prose), `56c35ccdb`.
+- **Round 2** (the delta): `READY`, `Size findings: 0`, nothing to repair, no finding to schedule; it traced R29 and R30 of the mutation table by hand against the repaired text.
+- **The built candidate** (the staged diff, about 12 minutes): `READY`, `Size findings: 0`, no finding. It read the five path-limited diffs against sections 3 and 4 and found the seven blocks of `useStore.ts` to be the only changes there, the staged paths to be exactly the five (443 insertions, 77 deletions), no comment of the Builder's own and no added name left unused (`WorkItemCreateFailure` stays private to its module), the Work Board's two callers unchanged in behaviour, the three idle states' markup unchanged by reading, and the post-commit uncertainty of the warning supported by `workforce.py` (the transaction commits before the snapshot refresh). It noted that the import `BookableResourceView` in `ProfileWorkTab.tsx` was already unused at the base; it stays.
+
+### Departures
+
+None from the contract. The five files equal the oracle's stage final, and the Builder (a fresh `claude-sonnet-5.5` agent, in one delegation of about 14 minutes, with the host window open and no refused run) applied every block once and returned no finding against the contract or the tree.
+
+### Findings recorded
+
+- **F84 stays open.** Other in-room forms still hold typed text in component state: the voice revision note (`ProfileInfoTab.tsx:100`), the avatar revision note (`CrewAvatarPopout.tsx:131`), Start Work's goal and criteria (`WorkspaceFilesRail.tsx:207-208`), the step-repair text (`TodosList.tsx:137` and `:405`) and the room title (`GroupChatHeader.tsx:38`); how each behaves on every trigger was not traced. The row is amended with them after the merge.
+- **The contract's section 9 rows, to file on #2034 after a duplicate search:** 1. the Work Board's quick create and template create empty and close their form after a failure, with no word (`WorkBoard.tsx:476-489` and `:497-503`); the outcome is there to read now. 2. For the main lane, after an HXI step: `POST /api/work-items` and `POST /api/work-items/from-template/{template_id}` (`workforce.py:216` and `:188`) declare no `Depends(require_crew_scope)`; a dispatchable work item starts an agent's work; the same class and order as F277. 3. The Work tab's Reassign, Cancel and Retry only log a failure (`moveWorkItem` and `assignWorkItem`, `useStore.ts:2976` and `:2989`). 4. Create with instructions but no title does nothing and says nothing (`ProfileWorkTab.tsx:109`). 5. For the main lane: a create whose row is committed answers an error when the snapshot refresh after it raises (`src/probos/workforce.py:7785`), so a retry can make a second item.
+- **Stated limits** (the contract's section 8): what the form holds is lost by a page reload; a template form whose create is running stays when the tab goes; editing a form while its create runs is locked, because a success empties the form; a note shows below its form also while the form is closed; Cancel and Escape hide the Create Task form and keep its text, which stays hidden after a Cancel; a failure that arrives while the tab is gone is shown on the next visit to that agent's Work tab and not elsewhere; where focus goes on a return visit is not promised and no case asserts it (the title field keeps the base's `autoFocus`, and a room that opens focuses its composer or its heading, `AgentProfilePanel.tsx:377-387`); and a create the vessel never answers keeps its form locked until the browser gives up.
