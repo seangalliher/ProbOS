@@ -98,6 +98,7 @@ function seedStore(): void {
     chatThreads: new Map(),
     chatDrafts: {},
     composerDrafts: new Map(),
+    workTabForms: new Map(),
     voiceEnabled: false,
     workItems: [],
     workBookings: [],
@@ -275,5 +276,49 @@ describe('the crew room Work and Profile tab Escape layers (AD-1308 S2a)', () =>
     expect(escapeTakenBy(note)).toBe(true);
     expect(screen.queryByLabelText('Captain revision note')).toBeNull();
     expect(roomIsOpen()).toBe(true);
+  });
+});
+
+describe('the crew room keeps a typed task for its own agent (BF-1120, #2034 F84)', () => {
+  const titleInput = () => screen.queryByPlaceholderText('Task title...');
+
+  async function typeTaskForAlpha(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    render(<AgentProfilePanel />);
+    openRoom();
+    await user.click(screen.getByRole('button', { name: 'Work' }));
+    await user.click(screen.getByRole('button', { name: '+ Create Task' }));
+    await user.type(screen.getByPlaceholderText('Task title...'), 'Draft the report');
+    expect(screen.getByPlaceholderText('Task title...')).toHaveValue('Draft the report');
+  }
+
+  it.each([
+    ['Close', 'Close profile'],
+    ['Minimize', 'Minimize profile'],
+    ['another tab', 'Profile'],
+  ])('W-R1 a typed task is still there after leaving the tab: %s', async (_name, control) => {
+    const user = userEvent.setup();
+    await typeTaskForAlpha(user);
+    await user.click(screen.getByRole('button', { name: control }));
+    expect(titleInput()).toBeNull();
+
+    openRoom();
+    await user.click(screen.getByRole('button', { name: 'Work' }));
+    expect(screen.getByPlaceholderText('Task title...')).toHaveValue('Draft the report');
+  });
+
+  it("W-R2 another agent's room does not show the task typed for this one, which is there on return", async () => {
+    const user = userEvent.setup();
+    useStore.setState({ agents: new Map([[ALPHA, agent(ALPHA, 'Alpha')], ['bravo', agent('bravo', 'Bravo')]]) });
+    await typeTaskForAlpha(user);
+
+    act(() => { navigate({ kind: 'crew', agentId: 'bravo' }); });
+    expect(screen.getByRole('region', { name: 'Bravo' })).toBeInTheDocument();
+    expect(titleInput()).toBeNull();
+    // Bravo's room is on its Work tab, so the form could have been here.
+    expect(screen.getByRole('button', { name: '+ Create Task' })).toBeInTheDocument();
+
+    openRoom();
+    expect(room()).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Task title...')).toHaveValue('Draft the report');
   });
 });
