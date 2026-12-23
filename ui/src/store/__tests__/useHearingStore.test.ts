@@ -33,10 +33,21 @@ let routes: InstalledRoutes | undefined;
 const store = () => useHearingStore.getState();
 const agent = () => store().agents[ID];
 
+/** UH-F24 (#1990): every answer a case holds back, so the file's afterEach can release one an assertion failure left
+ *  held. A release rejects the answer; one already resolved stays resolved. */
+const heldAnswers: Array<(reason: Error) => void> = [];
+
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => { resolve = r; });
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((r, j) => { resolve = r; reject = j; });
+  promise.catch(() => undefined); // an answer no request took is released without an unhandled rejection
+  heldAnswers.push(reject);
   return { promise, resolve };
+}
+
+function releaseHeldAnswers(): void {
+  for (const release of heldAnswers.splice(0)) release(new Error('UH-F24: released by the cleanup'));
 }
 
 function mutedState(changedAt: string | null = '2026-12-01T18:00:05Z', durable = true) {
@@ -59,11 +70,16 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  uninstallRoutes(routes);
-  routes = undefined;
-  vi.useRealTimers();
-  useStore.setState({ liveGeneration: null, liveSequence: 0, liveRepairEpoch: 0 });
-  resetHearingStoreForTests();
+  try {
+    uninstallRoutes(routes);
+  } finally {
+    routes = undefined;
+    vi.useRealTimers();
+    useStore.setState({ liveGeneration: null, liveSequence: 0, liveRepairEpoch: 0 });
+    resetHearingStoreForTests();
+    // After the reset, so the store's epoch fences whatever a released answer ends.
+    releaseHeldAnswers();
+  }
 });
 
 describe('useHearingStore reads', () => {
@@ -217,7 +233,7 @@ describe('useHearingStore reads', () => {
 
   it('a_hung_read_counts_as_an_error_after_the_timeout', async () => {
     vi.useFakeTimers();
-    routes = installRoutes({ [STATE]: () => new Promise<RouteSpec>(() => {}) });
+    routes = installRoutes({ [STATE]: () => deferred<RouteSpec>().promise });
     const loading = store().load();
     await vi.advanceTimersByTimeAsync(HEARING_READ_TIMEOUT_MS - 1);
     expect(store().status).toBe('unknown');
@@ -228,7 +244,7 @@ describe('useHearingStore reads', () => {
   });
 
   it('an_aborted_signal_ends_the_read_as_an_error', async () => {
-    routes = installRoutes({ [STATE]: () => new Promise<RouteSpec>(() => {}) });
+    routes = installRoutes({ [STATE]: () => deferred<RouteSpec>().promise });
     const controller = new AbortController();
     const loading = store().load(controller.signal);
     await settle();
