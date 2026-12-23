@@ -3,7 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-22
 **Status:** Ready to build after BF-1115 and the HXI batch 2 (BF-1110, BF-1111, BF-1112) merge, in its own branch. The blocks are written against `bfcf902d807504dc5bec9855ca7bc2381ce81996`. If a blob differs at the build base, re-anchor mechanically, and ask the Architect if a design point moves.
 **Dependencies:** none.
-**Estimated tests:** §4. 36 new test instances (36 red, 0 green) in 3 existing test files. No existing case changes.
+**Estimated tests:** §4. 37 new test instances (37 red, 0 green) in 3 existing test files. No existing case changes.
 **Save as:** `prompts/bf-1116-bridge-writes-show-the-vessels-answer.md`
 
 ## 0. Scope
@@ -38,7 +38,7 @@ Files:
    - Success, refusal and no answer all end the same way: the button reads SHUTDOWN.
 2. **F39, Mark read** (`BridgeNotifications.tsx:212-216`, button `:348-352`). `POST /api/notifications/{id}/ack` answers 200 `{acknowledged}` (`system.py:544-548`). `acknowledged` is false exactly when the vessel holds no notification with that id (`notifications.py:142-145`). The card awaits the fetch and discards the answer.
 3. **F39, Accept** (`:218-223`, button `:358-383`). `POST /api/notifications/{id}/accept` answers 200 (`system.py:558-615`) with one of:
-   - `{dispatched: false, reason}`, the reason being `not_found` (`:573-574`), `no_action` (`:577-581`, which acknowledges), `no_bus` (`:583-584`), `denied` (`:594-606`, left unacknowledged by BF-771) or `dispatch_error` (`:607-613`, left unacknowledged);
+   - `{dispatched: false, reason}`, the reason being `not_found` (`:573-574`), `no_action` (`:577-581`, which acknowledges), `no_bus` (`:583-584`), `denied` (`:594-606`, BF-771) or `dispatch_error` (`:607-613`). `denied` and `dispatch_error` do not acknowledge the notification; its acknowledgement state stays as it was;
    - `{dispatched: true, intent, responders}` (`:614-615`, which acknowledges).
    The card discards every one of them.
 4. **F39, Mark all read** (`BridgePanel.tsx:373-377`, button `:444-455`). `POST /api/notifications/ack-all` answers 200 `{acknowledged: n}` (`system.py:551-555`). The vessel sends its snapshot only when n > 0 (`notifications.py:151-160`). The panel discards the answer.
@@ -61,7 +61,7 @@ Files:
 3. **A notification card's write** is one entry `{ busy, text }` for its notification id in a `NotificationWrites` (§3 BW):
    - The Bridge holds one for all its cards and passes it to each (`writes`), so an entry outlives the card. The vessel's acknowledgement (Accept's `no_action` and a dispatch, `system.py:577-581` and `:614-615`) moves a card from Attention to Notifications (`BridgePanel.tsx:349-363`), which mounts a new card in another `BridgeSection`. A card mounted without `writes` (the tests that mount it alone) holds its own.
    - A press of Mark read or Accept sets `busy` and clears `text`. While `busy` is true, both buttons are `pending` (the shared `Button`: focusable, `aria-busy`, activation blocked) on whichever card shows the notification, so no second write starts.
-   - When the answer arrives, `busy` is cleared and `text` is set, whether or not the card that started the write is still mounted.
+   - When the answer arrives, `busy` is cleared and `text` is set, whether or not the card that started the write is still mounted. If the entry is no longer the one that press made (its notification left the list, or a later write replaced it), the answer changes nothing.
    - The text shows in `role="status"` `data-testid="notification-write-status"` after the Accept button, only while it is not null. A card reads only its own notification's entry.
    - The Notifications section opens whenever its set of cards with a running write or a text changes to a non-empty one, so a card moved there with either is shown even if the section was collapsed.
    - An entry goes when its notification leaves the vessel's list (`retain`, on every change of `notifications`); the notification's next write replaces it.
@@ -200,11 +200,14 @@ export class NotificationWrites {
     return this.entries.get(id) ?? IDLE;
   }
 
-  /** Sends `init` to `input` for notification `id`: busy with no text while it runs, then the text `note` gives. */
+  /** Sends `init` to `input` for notification `id`: busy with no text while it runs, then the text `note` gives. The
+   *  answer is dropped when the entry is no longer the one this call put: `retain` dropped it, or a later call replaced
+   *  it. */
   async run(id: string, input: string, init: RequestInit, note: (answer: WriteAnswer) => string | null): Promise<void> {
-    this.put(id, { busy: true, text: null });
+    const started: NotificationWrite = { busy: true, text: null };
+    this.put(id, started);
     const text = note(await sendWrite(input, init));
-    this.put(id, { busy: false, text });
+    if (this.entries.get(id) === started) this.put(id, { busy: false, text });
   }
 
   /** Drops the write of every notification not in `ids`. */
@@ -311,8 +314,9 @@ SEARCH:
 ```
 REPLACE:
 ```tsx
-  // BF-1116 (#2034 F39): while a write runs both controls are pending, so a press starts one only when none runs. A
-  // write clears the earlier text when it starts and sets the text for the vessel's answer when it ends.
+  // BF-1116 (#2034 F39): both controls are pending while the notification's entry is busy, so a press then starts
+  // nothing. A write clears the earlier text when it starts; the vessel's answer sets the text, unless the entry is no
+  // longer that write's (`NotificationWrites.run`).
   async function handleAck() {
     await cardWrites.run(notification.id, `/api/notifications/${notification.id}/ack`, { method: 'POST' }, markReadNote);
   }
@@ -795,8 +799,9 @@ REPLACE:
 - A stub answer that stands for one of a route's outcomes has that route's shape (§1). The rows of an answer that cannot be read (N-R1's HTML body, N-A1's object without `dispatched`, B-M1's list) deliberately do not. A refusal carries FastAPI's `{"detail": ...}`. "No answer" is a rejected fetch (`TypeError('Failed to fetch')`).
 - Each case first asserts its premise: the request it is about was sent (with its exact `init` where the case names one).
 - **A negative case** (N-R2, N-A2, B-M2) asserts "no text" only after all of these hold: its request was sent and the stub produced its answer (`sent` is defined), the answer's `bodyUsed` is true, and the control is no longer `aria-busy`. The write sets `busy` before its fetch and clears it in the same state update that sets the text, so the absence is read after the answer has been applied.
-- **Cases that hold a request** release it in a `finally`. N-P1, B-P1, B-S2 and S-F2 create the held answer only after a first answer's text is shown; on the base the first text never shows, so no request is held. B-P1 holds every later Mark all read on one gate (`hold`, `:59-65`), so its `finally` settles each of them. N-P1 holds only its second request (`mockImplementationOnce`; a later call gets the file's default answer). B-S2 and S-F2 make one request after the first answer. B-R2 holds its Accept from the start (`hold`).
-- **B-R1 and B-R2** mount the real `BridgePanel` with one unread `action_required` notification, so its card is in Attention. They stand for the vessel's acknowledgement by setting `useStore`'s `notifications` to the acknowledged notification: B-R1 after the answer, B-R2 while the request is held.
+- **B-R3 is negative too,** but its card is gone when its answer arrives, so it waits for the answer's `bodyUsed` alone. Testing Library's `waitFor` ends with a `setTimeout(0)` turn, and the rest of the write runs before that turn, so the absence is read after the answer has been handled.
+- **Cases that hold a request** release it in a `finally`. N-P1, B-P1, B-S2 and S-F2 create the held answer only after a first answer's text is shown; on the base the first text never shows, so no request is held. B-P1 holds every later Mark all read on one gate (`hold`, `:59-65`), so its `finally` settles each of them. N-P1 holds only its second request (`mockImplementationOnce`; a later call gets the file's default answer). B-S2 and S-F2 make one request after the first answer. B-R2 (`hold`) and B-R3 hold their only Accept, so the press that starts it and the premise that counts it are inside the `try`.
+- **B-R1, B-R2 and B-R3** mount the real `BridgePanel` with one unread `action_required` notification, so its card is in Attention. B-R1 and B-R2 stand for the vessel's acknowledgement by setting `useStore`'s `notifications` to the acknowledged notification: B-R1 after the answer, B-R2 while the request is held. B-R3 empties `notifications` while the request is held, and puts the unread notification back after the answer.
 - T1's `afterEach` unstubs `fetch` (`:81-86`); T2's `afterEach` runs `resetBridge` and `vi.unstubAllGlobals()` (`:82-87`); T3's new `afterEach` restores `global.fetch`.
 
 | Case | Base | The first assertion that fails on the base (after the case's premise) |
@@ -814,10 +819,11 @@ REPLACE:
 | B-S2 | red | premise: one request. The first `findByTestId('bridge-shutdown-status')` rejects; no request is held |
 | B-R1 | red | premise: one Accept request. The first `findByTestId('notification-write-status')` rejects |
 | B-R2 | red | premise: one Accept request, then no Attention section. `findByTestId('notification-accept')` rejects: the base mounts the moved card in a collapsed Notifications section. The `finally` releases the held request |
+| B-R3 | red | premise: one Accept request. `expect(accept).toHaveAttribute('aria-busy', 'true')` fails: the base's Accept has no pending state. The `finally` releases the held request. The late answer itself is §6 R28's |
 | S-F1 (3 rows) | red | premise: the request with today's `init`. `findByTestId('system-shutdown-status')` rejects |
 | S-F2 | red | premise: one request. The first `findByTestId('system-shutdown-status')` rejects; no request is held |
 
-Totals: 36 new instances (T1 20, T2 12, T3 4), 36 red, 0 green; no existing case changes.
+Totals: 37 new instances (T1 20, T2 13, T3 4), 37 red, 0 green; no existing case changes.
 
 **Green guards (existing, unchanged):**
 - T1: `renders an Accept button and POSTs to the accept endpoint on click` (`:89-103`) and `marks read through a separate native control without opening or accepting` (`:291-298`), which pin the `init`.
@@ -1161,9 +1167,9 @@ describe('BF-1116 the Bridge\'s writes show the vessel\'s answer', () => {
     useStore.setState({ notifications: [ACTION] });
     const mock = transport(held.taken);
     mount();
-    await user.click(await screen.findByTestId('notification-accept'));
-    expect(requestsTo(mock, ACCEPT)).toHaveLength(1);
     try {
+      await user.click(await screen.findByTestId('notification-accept'));
+      expect(requestsTo(mock, ACCEPT)).toHaveLength(1);
       acknowledge();
       expect(screen.queryByRole('button', { name: /^Attention \(/ })).toBeNull();
       expect(await screen.findByTestId('notification-accept')).toHaveAttribute('aria-busy', 'true');
@@ -1172,6 +1178,30 @@ describe('BF-1116 the Bridge\'s writes show the vessel\'s answer', () => {
     }
     expect((await screen.findByTestId('notification-write-status')).textContent).toBe('The action was sent; no agent responded.');
     expect(screen.getByTestId('notification-accept')).not.toHaveAttribute('aria-busy');
+  });
+
+  it('B-R3 an Accept whose notification leaves the list before it answers leaves no write behind: the notification comes back with no text and not pending', async () => {
+    const user = userEvent.setup();
+    const sent = json(NO_RESPONDER);
+    let release: ((response: Response) => void) | undefined;
+    useStore.setState({ notifications: [ACTION] });
+    const mock = transport(url => (url.pathname === ACCEPT ? new Promise<Response>(resolve => { release = resolve; }) : undefined));
+    mount();
+    const accept = await screen.findByTestId('notification-accept');
+    try {
+      await user.click(accept);
+      expect(requestsTo(mock, ACCEPT)).toHaveLength(1);
+      expect(accept).toHaveAttribute('aria-busy', 'true');
+      act(() => { useStore.setState({ notifications: [] }); });
+      expect(screen.queryByTestId('notification-accept')).toBeNull();
+    } finally {
+      await act(async () => { release?.(sent); });
+    }
+    // No card shows the write now, so the case waits for its answer to be read.
+    await waitFor(() => expect(sent.bodyUsed).toBe(true));
+    act(() => { useStore.setState({ notifications: [ACTION] }); });
+    expect(screen.getByTestId('notification-accept')).not.toHaveAttribute('aria-busy');
+    expect(screen.queryByTestId('notification-write-status')).toBeNull();
   });
 });
 ```
@@ -1305,7 +1335,7 @@ describe("BF-1116 the System view's Shutdown shows the vessel's answer", () => {
 | R13 | bn | `      {write.text && (` | `      {false && (` | N-R1 |
 | R14 | bn | `        <Button onClick={handleAck} pending={write.busy} style={CARD_SECONDARY}>` | `        <Button onClick={handleAck} style={CARD_SECONDARY}>` | N-P1 (both rows) |
 | R15 | bn | `          pending={write.busy}` | (an empty line) | N-P1 (both rows) |
-| R16 | bw | `    this.put(id, { busy: true, text: null });` | `    this.put(id, { busy: true, text: this.get(id).text });` | N-P1 (both rows) |
+| R16 | bw | `    const started: NotificationWrite = { busy: true, text: null };` | `    const started: NotificationWrite = { busy: true, text: this.get(id).text };` | N-P1 (both rows) |
 | R17 | bp | `              pending={ackAll.busy}` | (an empty line) | B-P1 |
 | R18 | bp | `        {ackAll.text && (` | `        {false && (` | B-M1 |
 | R19 | bp | `    setAckAll({ busy: true, text: null });` | `    setAckAll((prev) => ({ busy: true, text: prev.text }));` | B-P1 |
@@ -1316,16 +1346,19 @@ describe("BF-1116 the System view's Shutdown shows the vessel's answer", () => {
 | R24 | bp | `            {attentionNotifs.map(n => <NotificationCard key={n.id} notification={n} writes={notificationWrites} />)}` | `            {attentionNotifs.map(n => <NotificationCard key={n.id} notification={n} />)}` | B-R1, B-R2 |
 | R25 | bp | `            {infoNotifs.map(n => <NotificationCard key={n.id} notification={n} writes={notificationWrites} />)}` | `            {infoNotifs.map(n => <NotificationCard key={n.id} notification={n} />)}` | B-R1, B-R2 |
 | R26 | bp | `  useEffect(() => { if (revealKey) setOpen(true); }, [revealKey]);` | (an empty line) | B-R1, B-R2 |
-| R27 | bp | `    notificationWrites.retain(new Set((notifications ?? []).map(n => n.id)));` | (an empty line) | B-R1 (its last assertion) |
+| R27 | bp | `    notificationWrites.retain(new Set((notifications ?? []).map(n => n.id)));` | (an empty line) | B-R1, B-R3 (the last assertion of each) |
+| R28 | bw | `    if (this.entries.get(id) === started) this.put(id, { busy: false, text });` | `    this.put(id, { busy: false, text });` | B-R3 (its last assertion) |
 
-- Totals: 27 rows (13 `bw`, 3 `bn`, 7 `bp`, 2 `bs`, 2 `fs`).
+- Totals: 28 rows (14 `bw`, 3 `bn`, 7 `bp`, 2 `bs`, 2 `fs`).
 - R4 and R5 share an `old`; each row is run alone.
 - **No rows** for:
   - the imports and the comments;
   - the two conditional `flexWrap` styles: layout, which jsdom does not compute (§12's layout check reads it);
   - the other fixed texts of the four notes (`ACCEPT_REASONS`' `not_found`, `no_action`, `no_bus` and `dispatch_error`; the no-answer, refusal and could-not-be-read returns that R1 and R10 do not mutate; `markAllReadNote`'s zero text; `shutdownNote`'s acceptance): each is pinned by exact equality in its own row of N-R1, N-A1, N-A3, B-M1, B-S1 or S-F1, so deleting or changing it turns that row red, as R1, R3, R6 and R10 show for their lines;
-  - `NotificationWrites`' `subscribe`, `snapshot`, `get` and `put`: every case that shows a card's text or pending state depends on them;
-  - the card's keyed read `cardWrites.get(notification.id)` and its fallback `writes ?? ownWrites`: every mount is keyed by id (BP-E7), so no case can give a mounted card another id, and every T1 case runs on the fallback;
+  - `NotificationWrites`' `put`, `subscribe` and `get`: the T1 cases that show a card's text or pending state depend on them through the card's own store, and B-R1 to B-R3 through the Bridge's;
+  - `NotificationWrites`' `snapshot`: only `BridgePanel` reads it, for the reveal, and B-R1 and B-R2 depend on that. No T1 case reads it;
+  - the card's keyed read `cardWrites.get(notification.id)` and its fallback `writes ?? ownWrites`: every T1 case runs on the fallback, and B-R1 and B-R2 on `writes` (R24, R25). The two production mounts are keyed by id (BP-E7). T1 mounts the card without a key, and no case re-renders one instance with another id, so that replacement is untested. This is accepted: the card reads its entry by `notification.id` at every render, so a reused instance reads the new id's entry;
+  - R28's check comparing the entry itself, rather than only that one exists: the two differ only when a notification leaves the list, comes back and is written again while its first request still runs, which no case does;
   - `retain`'s early return when it drops nothing: it saves a render and changes no output.
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB; never `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.tsx`)
@@ -1366,7 +1399,7 @@ No `tsc` while a gate runs.
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
 | Oracle | orchestrator, before M1 | §4's stage lists, then §3's | From the saved prompt, on the base: apply stage `tests`, then stage `final`. Each SEARCH must match exactly once on the working-tree (CRLF) form, ignoring leading whitespace. Each §6 `old` must occur once at stage `final`. Type-check the emitted files in a scratch tree (`tsc_oracle.ps1`) before M1. | the base tree; the sha256 of each stage's emitted files |
-| M1 | Builder | T1-E1, T2-E1, T3-E1 | Apply them on the base; run Run M1. §4's table must hold: 36 red at the named assertions, and every existing case green. Any departure is a hard stop. | each new case's result and first failing assertion; the three files' sha256 against stage `tests` |
+| M1 | Builder | T1-E1, T2-E1, T3-E1 | Apply them on the base; run Run M1. §4's table must hold: 37 red at the named assertions, and every existing case green. Any departure is a hard stop. | each new case's result and first failing assertion; the three files' sha256 against stage `tests` |
 | M2 | Builder | BW, BN-E1 to BN-E6, BP-E1 to BP-E7, BS-E1 to BS-E4, FS-E1 to FS-E3 | Run A, then Run B (10 files): all green. `grep -c -F "catch { /* swallow */ }" src/components/bridge/BridgeNotifications.tsx` prints 0; the same grep on `src/components/bridge/BridgeSystem.tsx` prints 2 (the thread-list read, `:182`, and the thread lock, `:198`, wave 2) and on `src/components/bridge/FullSystem.tsx` prints 2 (the thread read and the thread lock, wave 2). | the counts, the runs' counts and warning lines; the eight files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
@@ -1396,7 +1429,7 @@ The Builder must print these counts at stage `final`. If a count differs, compar
 - The System view's Shutdown has no pending state. A second confirmed press while one runs sends a second request, as on the base; BF-1047 makes it inert on the vessel.
 - The thread lock, build Reject, task-card Approve/Reject, rank changes and `ConnectPhoneCard` (§9).
 - A success of Mark read, Accept (with responders other than 0) or Mark all read (a count above 0) shows no text; the vessel's events update the list as before.
-- A notification write's text stays until that notification's next write, or until the notification leaves the vessel's list (on the Bridge) or its card unmounts (a card mounted without `writes`). Every other write's text stays until its control's next write or until its component unmounts.
+- A notification write's text stays until that notification's next write, or until the notification leaves the vessel's list (on the Bridge) or its card unmounts (a card mounted without `writes`). On the Bridge, an answer that arrives after its notification left the list sets no text, even if the notification comes back. Every other write's text stays until its control's next write or until its component unmounts.
 
 ## 9. Follow-ups
 
@@ -1424,6 +1457,8 @@ The Builder must print these counts at stage `final`. If a count differs, compar
 
 **Considered, deferred:** an always-present live region for the Bridge's write texts (MDN: a region should exist before its content changes). The card's existing status and 12 test lines (§5) assume at most one unnamed status per card.
 
+**Evidence for #2034 F41 (an existing row; file no new one).** The vessel's acknowledgement of an Accept moves the whole card, which is one more case of F41 (focus falls to `body` when a card control replaces itself). Measured on the base in Chromium (the orchestrator's `live-bf1116-base.result.json`): `document.activeElement` is the Accept button before the acknowledgement and `body` after it, with the answer already back or still held. The orchestrator measures the candidate at M3 before adding this to F41. The same reading is expected, since the moved card is a new element. BF-1116 makes no change to the focus.
+
 ## 10. Review brief (paste to the Diff Reviewer)
 
 > **Change.** BF-1116 (#2034 F37, F39 in part), UI only. Contract: `prompts/bf-1116-bridge-writes-show-the-vessels-answer.md`, section 2.
@@ -1435,7 +1470,7 @@ The Builder must print these counts at stage `final`. If a count differs, compar
 > 2. `BridgeNotifications.tsx`, `bridgeWrites.ts`'s `NotificationWrites`, and `BridgePanel.tsx`'s use of it:
 >    - A card's write is the entry for its notification id in the store the Bridge passes (`writes`), or in the card's own store when none is passed; a card reads only its own id's entry.
 >    - While the entry is `busy`, Mark read and Accept are both `pending`, also on a card mounted while the write runs.
->    - `run` sets `busy` and clears `text` before its request, and clears `busy` and sets `text` together after it, whether or not the card that started it is still mounted.
+>    - `run` sets `busy` and clears `text` before its request. After it, if the entry is still the one that call put, it clears `busy` and sets `text` together, whether or not the card that started it is still mounted; otherwise it changes nothing.
 >    - The status renders only while `text` is not null. The Notifications section opens when its set of cards with a running write or a text changes to a non-empty one. An entry goes when its notification leaves `notifications`.
 >    - Accept still calls `stopPropagation`.
 > 3. `BridgePanel.tsx`: the same state rule for Mark all read; the status sits inside the header (`headerRef`), so its height is measured with the header; the header has `flexWrap: 'wrap'` only while the text shows.
@@ -1476,6 +1511,7 @@ The Builder must print these counts at stage `final`. If a count differs, compar
    - Amend F39's row: `Mark read, Accept and Mark all read repaired: BF-1116, #<pr> (merged <date>); thread lock, build Reject, task-card Approve/Reject and rank changes remain (waves 2 and 3).`
    - Tick F23 and F172 with §9's evidence. Amend F174 with §9's evidence for its SkillManagement half.
    - File §9's new rows 1 to 3 on #2034, row 4 for the main lane, and row 5 on #2034 next to F277 (the main lane's routes, after the HXI's wave 1b), each after a duplicate search.
+   - Post §9's focus evidence on #2034 as a comment on F41, with the base's reading and M3's reading of the candidate. It is not a new row.
    - Post on #2034: `F37 and F39's Mark read, Accept and Mark all read done by BF-1116 in pull request #<n> (merge commit <sha>, <date>). Contract: prompts/bf-1116-bridge-writes-show-the-vessels-answer.md.`
 
 ## 12. PR text rules and the live check
@@ -1516,9 +1552,9 @@ The Builder must print these counts at stage `final`. If a count differs, compar
 
 If the Bridge cannot be opened without a vessel, report it; the jsdom cases of §4 then stand alone.
 
-**Layout check (the orchestrator, Chromium, outside any gate window; the result goes in the Build notes).** A scratch Playwright run on a dev `ui` server of the base and of the candidate, with the Bridge open, at viewport widths 390 px and 1280 px:
-1. With no write text: the header's and the shutdown group's computed `flex-wrap` is `nowrap`, and the header's and the footer's heights and the Close button's box equal the base's.
-2. With a Mark all read text (an unread notification injected as in step 2 above; `/api/notifications/ack-all` stubbed to answer `{"acknowledged":0}`) and a Shutdown note (`/api/system/shutdown` stubbed to answer 500): the heading, Mark all read, Pin and Close stay on one line with Close at its right end; each text is one row under its line; the scroll area starts below the taller header and ends above the taller footer (the `ResizeObserver`, `BridgePanel.tsx:300-315`).
+**Layout check (the orchestrator, Chromium, outside any gate window; the result goes in the Build notes).** A scratch Playwright run on a dev `ui` server, with the Bridge open, at viewport widths 390 px and 1280 px:
+1. On the base and on the candidate, with no write text: the header's and the shutdown group's computed `flex-wrap` is `nowrap`, and the candidate's header and footer heights and Close button box equal the base's.
+2. On the candidate only (the base discards both answers, so it shows no text), with a Mark all read text (an unread notification injected as in step 2 above; `/api/notifications/ack-all` stubbed to answer `{"acknowledged":0}`) and a Shutdown note (`/api/system/shutdown` stubbed to answer 500): the heading, Mark all read, Pin and Close stay on one line with Close at its right end; each text is one row under its line; the scroll area starts below the taller header and ends above the taller footer (the `ResizeObserver`, `BridgePanel.tsx:300-315`).
 A departure goes to the Architect before the merge.
 
 Before the merge: `scripts/nightly_status.py --check-merge`.
@@ -1540,7 +1576,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 - [MDN, ARIA status role](https://developer.mozilla.org/docs/Web/Accessibility/ARIA/Reference/Roles/status_role) (implicit `aria-live="polite"`) and [MDN, live regions](https://developer.mozilla.org/docs/Web/Accessibility/ARIA/Guides/Live_regions) (a region should exist before its content changes). **Absorbed:** `role="status"`. **Deferred:** an always-present region (§9).
 - Internal:
   - BF-937 (`store/buildQueueApprove.ts`): Approve shows the vessel's message and never rejects. This helper takes that shape.
-  - BF-771 (`system.py:595-599`): the server leaves a refused Accept unacknowledged. The HXI says the action was not dispatched and does not claim the card's read state, because an already acknowledged card shows Accept too (`BridgeNotifications.tsx:358`).
+  - BF-771 (`system.py:595-599`): a refused Accept does not acknowledge the notification, and leaves its acknowledgement state as it was. The HXI says the action was not dispatched and does not claim the card's read state, because an already acknowledged card shows Accept too (`BridgeNotifications.tsx:358`).
   - AD-1202 1b: the shared `Button`'s `pending`.
   - BF-1047: a second shutdown request is inert on the vessel.
 - `docs/research/reference-projects.md`: not examined (UI plumbing; date used 2026-12-22).
@@ -1550,7 +1586,8 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
   - a Mark all read the vessel answers with 0, after which no snapshot comes (its text);
   - the header and footer clearances (measured through `ResizeObserver`);
   - the Retry-open button keyed on the open message's words (`BridgeNotifications.tsx:353`): the write text is separate state, so it never shows that button;
-  - a card the vessel's acknowledgement moves from Attention to Notifications (a new card in another section, perhaps collapsed): its write is held by notification id in the Bridge, and the section opens for it (B-R1, B-R2).
+  - a card the vessel's acknowledgement moves from Attention to Notifications (a new card in another section, perhaps collapsed): its write is held by notification id in the Bridge, and the section opens for it (B-R1, B-R2);
+  - a notification that leaves the list while its write runs: the late answer is dropped (B-R3). The vessel keeps only its 50 newest acknowledged notifications (`notifications.py:192-196`), so an Accept's own acknowledgement can drop an old one before the answer returns.
 
 ## 15. Verified Against Codebase (2026-12-22 at `bfcf902d807504dc5bec9855ca7bc2381ce81996`; read by path at `D:\ProbOS-worktrees\speech-hxi-f115`; git run by commit id, `cd` and `git -C` denied)
 
@@ -1586,6 +1623,9 @@ crewScopeFetch.ts exports (crewScopeFetch :20, readJson :36); system.py 556-616
 BridgeNotifications.test.tsx 1-90 (default fetch answer :77); BridgeSystemComms.ad1202.test.tsx 1-90 (hold :59-65)
 App.bf710.test.tsx 44-124 (returnedTree: no new `return (` line in BridgePanel); tests/test_ad1214_decision_pre_clearance.py 1178-1189
 ui/vite.approval-ui.config.ts 1-123; BridgeFaults.test.tsx :55 (mounts BridgePanel)
+round 2, read by path at `speech-hxi-f118`:
+notifications.py 138-196 (`acknowledge` prunes at :147 before it emits at :148; `_max_acknowledged` 50 :70); system.py 540-615
+@testing-library/react dist/pure.js 83-99, in `D:/ProbOS/ui/node_modules` (`asyncWrapper`: a `setTimeout(0)` turn after `waitFor`)
 Grep "catch { /* swallow */ }": BridgeSystem.tsx :112, :182, :198; FullSystem.tsx :97, :113, :230
 ```
 
