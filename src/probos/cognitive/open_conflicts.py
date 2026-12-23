@@ -234,6 +234,8 @@ def _entry_from_record(raw: object) -> OpenConflict | None:
         cid = raw["conflict_id"]
         if not isinstance(cid, str) or not cid.strip() or len(cid) > MAX_CONFLICT_ID_CHARS:
             return None
+        if not cid.strip().isprintable():  # BF-1113 (#2200): a line break or a surrogate; list_text writes the id as is
+            return None
         state = ConflictState(raw["state"])
         settled_at = None if raw["settled_at"] is None else _timestamp(raw["settled_at"])
         kept = None if raw["kept"] is None else ClaimSide(raw["kept"])
