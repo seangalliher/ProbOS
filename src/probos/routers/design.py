@@ -105,6 +105,7 @@ async def _run_design(
             "message": "\u2b21 Generating architectural proposal via deep LLM...",
         })
 
+        from probos.routers.build import RESULT_DOES_NOT_FIT, event_reaches_stream
         from probos.types import IntentMessage
         intent = IntentMessage(
             intent="design_feature",
@@ -129,11 +130,14 @@ async def _run_design(
                 errors = [r.error for r in results if r and r.error]
                 if errors:
                     error_msg = "; ".join(errors)
-            rt.emit_event(EventType.DESIGN_FAILURE, {
+            failure = {
                 "design_id": design_id,
                 "message": f"Design failed: {error_msg}",
                 "error": error_msg,
-            })
+            }
+            if not event_reaches_stream(rt, EventType.DESIGN_FAILURE, failure):
+                failure.update(message=f"Design failed: {RESULT_DOES_NOT_FIT}", error=RESULT_DOES_NOT_FIT)
+            rt.emit_event(EventType.DESIGN_FAILURE, failure)
             return
 
         rt.emit_event(EventType.DESIGN_PROGRESS, {
@@ -157,13 +161,7 @@ async def _run_design(
         proposal = result_data.get("proposal", {})
         llm_output = result_data.get("llm_output", "")
 
-        # Store proposal for later approval
-        pending_designs[design_id] = {
-            "proposal": proposal,
-            "build_spec": proposal.get("build_spec", {}),
-        }
-
-        rt.emit_event(EventType.DESIGN_GENERATED, {
+        generated = {
             "design_id": design_id,
             "title": proposal.get("title", req.feature),
             "summary": proposal.get("summary", ""),
@@ -175,7 +173,22 @@ async def _run_design(
             "build_spec": proposal.get("build_spec", {}),
             "llm_output": llm_output,
             "message": f"Architect proposes: {proposal.get('title', req.feature)} — review and approve to forward to Builder.",
-        })
+        }
+        if not event_reaches_stream(rt, EventType.DESIGN_GENERATED, generated):
+            rt.emit_event(EventType.DESIGN_FAILURE, {
+                "design_id": design_id,
+                "message": f"Design failed: {RESULT_DOES_NOT_FIT}",
+                "error": RESULT_DOES_NOT_FIT,
+            })
+            return
+
+        # Store proposal for later approval
+        pending_designs[design_id] = {
+            "proposal": proposal,
+            "build_spec": proposal.get("build_spec", {}),
+        }
+
+        rt.emit_event(EventType.DESIGN_GENERATED, generated)
 
     except Exception as e:
         logger.warning("Design pipeline failed: %s", e, exc_info=True)

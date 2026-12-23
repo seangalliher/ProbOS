@@ -354,9 +354,13 @@ def _emit_queue_snapshot(rt: Any) -> None:
 _TURN_DIFF_KEY_BYTES = len(',"turn_diff":')
 
 
-def _stream_frame_bytes(data: dict[str, Any]) -> int | None:
-    """AD-1332 S2 (#1535): the UTF-8 bytes of the largest frame the HXI event stream can publish for a
-    ``build_generated`` event holding ``data``, measured as the stream measures one (``ws_event_stream``: its public
+#: BF-1117 (#2238): what a failure event says when the event stream would drop the event that holds the result.
+RESULT_DOES_NOT_FIT = "the result does not fit the HXI event stream"
+
+
+def _stream_frame_bytes(data: dict[str, Any], event: EventType = EventType.BUILD_GENERATED) -> int | None:
+    """AD-1332 S2 (#1535): the UTF-8 bytes of the largest frame the HXI event stream can publish for an ``event``
+    (``build_generated`` by default) holding ``data``, measured as the stream measures one (``ws_event_stream``: its public
     ``detach_json_value``, then compact JSON with ``ensure_ascii=False``, ``_json_text``), around the longest float
     timestamp and the largest stream position; None when the stream's detach refuses ``data``. Ingress measures the
     same frame without its stream position (``_prepare_ingress``), so a frame within the bound passes there too."""
@@ -364,7 +368,7 @@ def _stream_frame_bytes(data: dict[str, Any]) -> int | None:
 
     try:
         frame = {
-            "type": EventType.BUILD_GENERATED.value,
+            "type": event.value,
             "data": detach_json_value(data),
             "timestamp": sys.float_info.max,
             "stream": {"generation": "0" * 32, "sequence": 2**63 - 1},
@@ -380,11 +384,12 @@ def _with_turn_diff(result_data: dict[str, Any], rt: Any, payload: dict[str, Any
     drop the event (one violation drops the whole event, ``ws_event_stream.py:416-445``). ``payload`` unchanged when
     the result has no turn diff, when the stream refuses the event without the key (it drops it as before S2), or when
     no fitted form passes the stream's own measure. v9 (R9-1, #2238): ``payload`` unchanged too when the runtime's
-    intent bus forwards to peers (``forwards_to_peers`` not False): the selected result may then be a peer's, made
-    under its masker, so a federation-wired runtime gets no turn diff, a local build's included, until #2238 lands."""
+    intent bus forwards to peers (``forwards_to_peers`` not False): the selected result may then be a peer's, whose
+    turn diff describes files on the peer's disk. The bridge masks a peer's result on receipt (BF-1117), but no result
+    names its node, so until one does a federation-wired runtime gets no turn diff, a local build's included."""
     if "turn_diff" not in result_data:
         return payload
-    # v9 (R9-1, #2238): with federation wired the selected result may be a peer's, made under its masker
+    # v9 (R9-1, #2238): with federation wired the selected result may be a peer's, about files on the peer's disk
     if rt.intent_bus.forwards_to_peers is not False:
         logger.debug("AD-1332 S2: federation is wired, so the result may be a peer's; the turn diff is left out")
         return payload
@@ -411,6 +416,26 @@ def _with_turn_diff(result_data: dict[str, Any], rt: Any, payload: dict[str, Any
         logger.warning("AD-1332 S2: the fitted turn diff fails the event stream's measure; the key is left out")
         return payload
     return candidate
+
+
+def event_reaches_stream(rt: Any, event: EventType, data: dict[str, Any]) -> bool:
+    """BF-1117 (#2238): False when ``rt``'s intent bus forwards to peers and the HXI event stream would drop ``event``.
+
+    A peer's result is masked on receipt, and a placeholder can be longer than the value it replaces, so a text that
+    fitted when the peer sent it can pass a bound of the stream, which then drops the whole event. The caller sends a
+    failure with constant text instead. On a bus that does not forward nothing is measured and the answer is True.
+    """
+    if rt.intent_bus.forwards_to_peers is False:
+        return True
+    from probos.ws_event_stream import MAX_FRAME_BYTES
+
+    size = _stream_frame_bytes(data, event)
+    if size is not None and size <= MAX_FRAME_BYTES:
+        return True
+    logger.warning(
+        "BF-1117: the event stream would drop the %s event; a failure with constant text is sent instead", event.value,
+    )
+    return False
 
 
 async def _run_build(
@@ -476,11 +501,14 @@ async def _run_build(
                 errors = [r.error for r in results if r and r.error]
                 if errors:
                     error_msg = "; ".join(errors)
-            rt.emit_event(EventType.BUILD_FAILURE, {
+            failure = {
                 "build_id": build_id,
                 "message": f"Build failed: {error_msg}",
                 "error": error_msg,
-            })
+            }
+            if not event_reaches_stream(rt, EventType.BUILD_FAILURE, failure):
+                failure.update(message=f"Build failed: {RESULT_DOES_NOT_FIT}", error=RESULT_DOES_NOT_FIT)
+            rt.emit_event(EventType.BUILD_FAILURE, failure)
             return
 
         rt.emit_event(EventType.BUILD_PROGRESS, {
@@ -507,7 +535,7 @@ async def _run_build(
         builder_source = result_data.get("builder_source", "native")
 
         # AD-1332 S2 (#1535): the native build's turn diff joins the event fitted to its frame (_with_turn_diff).
-        rt.emit_event(EventType.BUILD_GENERATED, _with_turn_diff(result_data, rt, {
+        generated = _with_turn_diff(result_data, rt, {
             "build_id": build_id,
             "title": req.title,
             "description": req.description,
@@ -517,7 +545,15 @@ async def _run_build(
             "llm_output": llm_output,
             "builder_source": builder_source,
             "message": f"Generated {change_count} file(s) for '{req.title}' \u2014 review and approve to apply.",
-        }))
+        })
+        if not event_reaches_stream(rt, EventType.BUILD_GENERATED, generated):
+            rt.emit_event(EventType.BUILD_FAILURE, {
+                "build_id": build_id,
+                "message": f"Build failed: {RESULT_DOES_NOT_FIT}",
+                "error": RESULT_DOES_NOT_FIT,
+            })
+            return
+        rt.emit_event(EventType.BUILD_GENERATED, generated)
 
     except Exception as e:
         logger.warning("Build pipeline failed: %s", e, exc_info=True)
