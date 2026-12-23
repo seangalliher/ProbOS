@@ -84,8 +84,8 @@ describe('AD-938 NewChatModal hydrate-on-create', () => {
     expect(useStore.getState().threadIdByAgent.get('mccoy')).toBeUndefined();
   });
 
-  it('does not hydrate when createThread honest-degrades to null', async () => {
-    vi.mocked(createThread).mockResolvedValue(null);
+  it('does not hydrate when createThread answers a failure', async () => {
+    vi.mocked(createThread).mockResolvedValue({ failure: 'no_answer', status: null });
     seedStore();
     render(<NewChatModal onClose={vi.fn()} />);
     fireEvent.click(screen.getAllByTestId('add-participant-row')[0]);
