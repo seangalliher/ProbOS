@@ -3,7 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-23
 **Status:** Ready for review. Written against `refs/review/w5-docs` `714dd6b347fa6b7916c42de411a3380f8effa557` and BF-1121's stage `final`. If a blob differs from §15 at the build base, re-anchor mechanically, and ask the Architect if a design point moves.
 **Dependencies:** BF-1121 (`unconfirmedNote` in `bridgeWrites.ts`) and BF-1120 (`useStore.ts`), both merged first.
-**Estimated tests:** §4. 25 new test instances (25 red, 0 green) in 1 new test file. No existing test file changes.
+**Estimated tests:** §4. 26 new test instances (26 red, 0 green) in 1 new test file. No existing test file changes.
 **Save as:** `prompts/bf-1123-communications-ranks-and-search-show-the-answer.md`
 
 ## 0. Scope
@@ -37,8 +37,8 @@ Files:
 ## 2. Solution (where another section restates a rule, this section governs)
 
 1. **A select shows the rank chosen last while its change runs, and otherwise the store's rank.** While a change runs the select has `aria-busy` and stays usable.
-2. **One request at a time for each setting.** A rank chosen while that setting's change runs is sent when the answer is in. If several are chosen, only the last is sent. The two settings do not wait for each other.
-3. **A change is confirmed when the answer is OK and its value for that setting is the rank sent.** The store then sets that setting only. Every other answer leaves the store's rank and gives a text under the row.
+2. **One request at a time for each setting.** When the answer is in, the rank chosen last is sent, unless the answer was for that rank. Ranks chosen in between are not sent. The two settings do not wait for each other.
+3. **A change is confirmed when the answer is OK, carries both settings, and gives that setting the rank sent.** The store then sets that setting only. Every other answer leaves the store's rank and gives a text under the row.
 4. **The texts of a change.** `<Name>` is the row's label and the chosen option in double quotes, such as `"Minimum rank to DM: Commander"`:
 
    | Answer | Text |
@@ -49,9 +49,9 @@ Files:
    | another error with no reason | `The vessel did not confirm <Name> (<status>). The change may still have been made.` |
    | OK, not confirmed | `The vessel's answer does not confirm <Name>.` |
 
-   When a later rank is already waiting, the text of the earlier answer is not shown: the later change decides.
-5. **The settings read.** If the store's settings changed while a read ran, the read is made again. A read that fails leaves the ranks and shows, above the first section, why it failed, followed by `The ranks shown here may not be the vessel's.` The next read that succeeds takes the text away.
-6. **The search.** A search starts only when none runs. Starting one clears the earlier results and text. The outcome is the vessel's rows, or one text:
+   When another rank is then sent (item 2), the text of the earlier answer is not shown: the later change decides.
+5. **The settings read.** If the store's settings were set while a read ran (by a confirmed change or by another read), the read is made again and its answer is not applied. A read that fails leaves the ranks and shows, above the first section, why it failed, followed by `The ranks shown here may not be the vessel's.` The next read that succeeds takes the text away.
+6. **The search.** A station starts a search only when none of its own runs. Starting one clears the earlier results and text. If the station closes first, the answer is not shown, and a station opened again can start another search before that answer arrives. The outcome is the vessel's rows, or one text:
 
    | Answer | Text |
    |---|---|
@@ -67,10 +67,11 @@ Files:
 
 **Rejected:**
 - Ignoring a rank chosen while a change runs: the choice would be dropped with no word.
+- Sending a rank a second time because it was chosen again while its own change ran: after a failure, the second request would go out before the text of the failure shows.
 - Native `disabled` while a change runs: focus drops to `body`.
 - `NotificationWrites` for the two settings: it holds neither the chosen rank nor a rank that waits.
 - Setting both settings from a change's answer: §1 item 2.
-- "Refused" in the texts of a change: §1 item 7.
+- "Refused" in the texts of a change, apart from the crew-scope words: §1 item 7.
 - A second read after every failed change: the station reads the settings again on its next visit.
 - A count above the results: the rows show that the search worked.
 
@@ -151,8 +152,9 @@ export async function readCommunicationsSettings(): Promise<CommunicationsSettin
   return `${why} The ranks shown here may not be the vessel's.`;
 }
 
-/** Asks the vessel to set `setting` to `rank` (`routers/system.py:474-488`). `null`: its answer says the setting is as
- *  asked. A string is the text to show. An answer can be lost after the change was made, so no text says "refused". */
+/** Asks the vessel to set `setting` to `rank` (`routers/system.py:474-488`). `null`: its answer carries both settings, this
+ *  one as asked. A string is the text to show. An answer can be lost after the change was made, so no text says "refused",
+ *  except the crew-scope words. */
 export async function sendRankChange(setting: RankSetting, rank: string): Promise<string | null> {
   const answer = await sendWrite(SETTINGS_URL, {
     method: 'PATCH',
@@ -242,19 +244,20 @@ REPLACE:
   refreshCommunicationsSettings: async () => {
     const before = get().communicationsSettings;
     const read = await readCommunicationsSettings();
-    // BF-1123: the settings changed while this read ran, so its answer may be older than they are.
+    // BF-1123: the settings were set while this read ran, so its answer may be older than they are.
     if (get().communicationsSettings !== before) return get().refreshCommunicationsSettings();
     set(typeof read === 'string'
       ? { communicationsReadNote: read }
       : { communicationsSettings: read, communicationsReadNote: null });
   },
-  // BF-1123 (#2034 F39): one request at a time for each setting. A rank chosen while one runs is sent after its answer.
+  // BF-1123 (#2034 F39): one request at a time for each setting. When it is answered, the rank chosen last is sent, unless
+  // the answer was for that rank.
   updateCommunicationsSettings: async (setting, rank) => {
     const put = (change: RankChange) =>
       set({ communicationsRankChanges: { ...get().communicationsRankChanges, [setting]: change } });
     const running = get().communicationsRankChanges[setting].asked !== null;
     put({ asked: rank, note: null });
-    if (running) return; // the loop of the running change sends this rank
+    if (running) return; // the running change's loop reads the rank chosen last
     let note: string | null = null;
     let next: string | null = rank;
     while (next !== null) {
@@ -469,7 +472,7 @@ REPLACE:
 - The cases mount `BridgeCommunications` alone. Its vessel holds `lieutenant` and `senior`, not the store's defaults, so `openStation` can wait until the ranks shown are the vessel's.
 - An accepted change answers both settings with the asked one changed, as the route does. The other setting's value in it can be older than a later change of that setting: C-4 uses this.
 - A 401 has FastAPI's `{"detail": "<code>"}`. The plain-text 500 is an unhandled error. `[]` and `ok` are bodies the routes do not send.
-- C-2 to C-6, S-3 and S-4 hold a request. The action that starts it is inside the `try`, and the `finally` releases it.
+- C-2 to C-7, S-3 and S-4 hold a request. The action that starts it is inside the `try`, and the `finally` releases it.
 - **Isolation:** the store outlives a mount. A case that changes a rank waits for its outcome before it ends, and `afterEach` puts the store's fields back.
 - Stage `tests` is not type-checked alone: `afterEach` names two store fields that US-E2 adds. On the base they are `undefined`.
 
@@ -481,6 +484,7 @@ REPLACE:
 | C-4 | red | premise: two changes, and the second is answered first. After the first one's answer the play select's `toHaveValue('ensign')` fails: the base shows `senior` |
 | C-5 | red | premise: one read, and the change is confirmed before it is answered. After the read's answer the DM select's `toHaveValue('commander')` fails: the base shows `lieutenant` |
 | C-6 | red | premise: one change. In the station opened again `toHaveValue('commander')` fails: the base shows `lieutenant` |
+| C-7 | red | premise: one change. After two more choices `toHaveLength(1)` fails: the base has sent 3 |
 | L-1 (4 rows) | red | premise: one read, and the selects show the store's default. `findByTestId('comms-settings-status')` rejects |
 | L-2 | red | as L-1's 500 |
 | K-1 (2 pages) | red | premise: three requests. The comparison fails: the base's have no `mode`, `redirect` or `cache`, and no `authorization` on the page with `?token=` |
@@ -489,7 +493,7 @@ REPLACE:
 | S-3 | red | premise: one search. After a second Enter the list of searches has two entries |
 | S-4 | red | premise: the first search shows its row, and a second is sent. While it runs the earlier row is still there |
 
-Totals: 25 new instances, 25 red, 0 green.
+Totals: 26 new instances, 26 red, 0 green.
 
 **Green guards (existing, unchanged):** `BridgeSystemComms.ad1202.test.tsx` (the labels, the pending Search, the 24 px controls and the count of fields); `BridgeEnvironmentFeed.ad1202.test.tsx`; `convertedAreas.guard.test.ts` (no raw control in `BridgeCommunications.tsx`).
 
@@ -721,6 +725,26 @@ describe('BF-1123 a change of a minimum rank', () => {
       .toBe('The vessel did not confirm "Minimum rank to DM: Commander" (500). The change may still have been made.');
     expect(rankSelect('DM')).toHaveValue('lieutenant');
   });
+
+  it('C-7 the rank being sent, chosen again after another one, is not sent a second time, and its failure shows', async () => {
+    const held = hold(serverError);
+    const { changes } = vessel({ change: held.answer });
+    await openStation();
+    try {
+      choose('DM', 'commander');
+      expect(changes()).toHaveLength(1);
+      choose('DM', 'ensign');
+      choose('DM', 'commander');
+      expect(changes()).toHaveLength(1);
+      expect(rankSelect('DM')).toHaveValue('commander');
+    } finally {
+      await held.release();
+    }
+    expect((await screen.findByTestId('comms-dm_min_rank-status')).textContent)
+      .toBe('The vessel did not confirm "Minimum rank to DM: Commander" (500). The change may still have been made.');
+    expect(changes()).toEqual([{ dm_min_rank: 'commander' }]);
+    expect(rankSelect('DM')).toHaveValue('lieutenant');
+  });
 });
 
 describe('BF-1123 the read of the minimum ranks', () => {
@@ -879,7 +903,7 @@ describe('BF-1123 the message search', () => {
 | R7 | us | `    if (get().communicationsSettings !== before) return get().refreshCommunicationsSettings();` | `    if (get().communicationsSettings !== before) return;` | C-5 |
 | R8 | us | `      : { communicationsSettings: read, communicationsReadNote: null });` | `      : { communicationsSettings: read });` | L-2 |
 | R9 | us | `    put({ asked: rank, note: null });` | `    put({ asked: rank, note: get().communicationsRankChanges[setting].note });` | C-2 |
-| R10 | us | `    if (running) return; // the loop of the running change sends this rank` | (an empty line) | C-3 |
+| R10 | us | `    if (running) return; // the running change's loop reads the rank chosen last` | (an empty line) | C-3 |
 | R11 | us | `      if (note === null) set({ communicationsSettings: { ...get().communicationsSettings, [setting]: sent } });` | `      set({ communicationsSettings: { ...get().communicationsSettings, [setting]: sent } });` | C-1 |
 | R12 | us | `      if (note === null) set({ communicationsSettings: { ...get().communicationsSettings, [setting]: sent } });` | (an empty line) | C-2 |
 | R13 | us | `      next = asked === sent ? null : asked;` | `      next = null;` | C-3 |
@@ -914,7 +938,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
 | Oracle | orchestrator, before M1 | §4's stage lists, then §3's | On a tree that holds BF-1120 and BF-1121: apply stage `tests`, then stage `final`. Each SEARCH matches exactly once, ignoring leading whitespace. Each §6 `old` occurs once at stage `final`. Type-check the emitted files of stage `final` in a scratch tree. | the base tree; each stage's sha256 |
-| M1 | Builder | TP | Run M1 on the base. §4's table must hold: 25 red at the named assertions. Any departure is a hard stop. | each case's result and first failing assertion |
+| M1 | Builder | TP | Run M1 on the base. §4's table must hold: 26 red at the named assertions. Any departure is a hard stop. | each case's result and first failing assertion |
 | M2 | Builder | CS, US-E1 to US-E4, BC-E1 to BC-E6 | Run A: all green. | the run's counts; the four files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 | the campaign of record |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11; §12 | the whole-suite count; the tracking |
@@ -926,12 +950,12 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 ## 8. What does not change
 
 - The three requests' URLs, methods and bodies, and the routes.
-- The station reads its settings once each time it opens. Before the first read is answered the selects show the store's default.
+- The station reads its settings each time it opens. A read is repeated only under §2 item 5's condition. Before the first read is answered the selects show the store's default.
 - A search with a blank box does nothing.
 - The results' look, and that they carry no count.
-- Search shows `...` and is pending while a search runs. Its look at idle.
+- Search shows `...` and is pending while the station's own search runs. Its look at idle.
 - The DM channel list (§9).
-- A request is not cancelled and has no time limit here. While a change does not end, its select stays busy, and a rank chosen after it waits. A page reload clears that state.
+- A request is not cancelled and has no time limit here. While a change does not end, its select stays busy, and no rank chosen after it is sent. A page reload clears that state.
 - A second tab or device can still change the same setting. This page shows it when the station next reads the settings.
 
 ## 9. Follow-ups
@@ -950,12 +974,12 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 > **Change.** BF-1123 (#2034 F39, F43), UI only, on BF-1120 and BF-1121. Contract: `prompts/bf-1123-communications-ranks-and-search-show-the-answer.md`, section 2.
 >
 > **Verify these properties:**
-> 1. A setting's rank in the store changes only from a confirmed change of that setting or from a settings read, and a read that overlapped a change of the store's settings is made again, not applied.
-> 2. Each setting has at most one change request running on a page. A rank chosen meanwhile is sent after the answer, and only the last one.
+> 1. A setting's rank in the store changes only from a confirmed change of that setting or from a settings read. If the store's settings were set while a read ran, that read is made again and its answer is not applied.
+> 2. Each setting has at most one change request running on a page. When it is answered, the rank chosen last is sent, unless the answer was for that rank. Ranks chosen in between are not sent.
 > 3. The loop in `updateCommunicationsSettings` ends when the rank chosen last has been answered. No path leaves `asked` set after the last answer.
 > 4. Neither store action rejects.
 > 5. Each text is true for every answer that shows it. No text of a change says "refused", except the crew-scope words.
-> 6. At most one search runs, and what shows belongs to the last search that was started.
+> 6. A mounted station starts a search only when none of its own runs, and the outcome it shows belongs to the last search it started.
 > 7. The three requests are the base's URL, method and body, sent through `sendWrite`.
 > 8. With no text and nothing running, the rendered markup is the base's, apart from generated ids.
 > 9. In `useStore.ts` only the lines of US-E1 to US-E4 change.
@@ -972,8 +996,8 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 2. **`PROGRESS.md`:** a new top entry with the host's local date. Heading: `**BF-1123 (<date>), #2034 F39 and F43 -- the Communications station's minimum ranks and message search show what the vessel answered.**` Bullets: cause (§1), change (§2; the Captain rebuilds `ui/dist`, no restart), tests, reach (validated in jsdom and Chromium with stubs; live reach not measured), the contract path. The word `open` must not be in the heading's first 120 characters.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
-   ### BF-1123 -- a minimum rank is the vessel's answer, and a rank chosen meanwhile waits its turn (`<date>`, #2034 F39, F43)
-   - **The rule.** While a change of a minimum rank runs, its select shows the rank chosen last. A rank chosen while a change of the same setting runs is sent after the answer, and only the last one. A confirmed change sets its own setting only, and a settings read that overlapped a change is made again. A change, a read or a search that fails says so in the Communications station. One search runs at a time.
+   ### BF-1123 -- a minimum rank is the vessel's answer, and another rank chosen meanwhile waits its turn (`<date>`, #2034 F39, F43)
+   - **The rule.** While a change of a minimum rank runs, its select shows the rank chosen last. When the answer is in, the rank chosen last is sent, unless the answer was for that rank; ranks chosen in between are not sent. A confirmed change sets its own setting only. If the store's settings were set while a settings read ran, that read is made again. The Communications station shows a text when a setting's last change was not confirmed, when the last settings read failed, and when a search failed while the station that started it was still open. A station starts a search only when none of its own runs.
    - **Why.** A failed change put the old rank back with no word, an older answer could undo a newer change on screen, and a failed search looked like one that found nothing.
    - **Rejected.** Ignoring a rank chosen while a change runs; setting both ranks from one change's answer; native disabled, which drops focus.
 4. **`docs/development/roadmap.md`** and **`docs/research/reference-projects.md`:** no row.
@@ -993,7 +1017,9 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 **The live check (the Captain, optional).**
 - **Prerequisites:** `ui/dist` rebuilt from this merge and the page reloaded with Ctrl+Shift+R (so the page runs this change); the vessel running (so it answers); the Bridge open with Communications expanded (so the station is mounted).
 - **Actions:**
-  1. Note the rank that "Minimum rank to play:" shows, and choose another. **Expected:** the select keeps the new rank and no text shows. Collapse Communications and expand it again: the select still shows it. Then choose the noted rank again, because the setting takes effect at once.
+  1. The station does not show whether its settings read has been answered, so read the vessel's own value first. In a second tab, open `/api/system/communications/settings` at the page's scheme, host and port, and note the value of `recreation_min_rank` (`ensign` is `Ensign (all crew)`; the other labels are the same words). If the tab does not show that value, or "Minimum rank to play:" does not show the noted rank, skip this action.
+     Choose another rank. **Expected:** the select keeps the new rank, no text shows, and the second tab shows that rank when it is reloaded. Collapse Communications and expand it again: the select still shows it.
+     Whatever showed, end on the noted rank, because the setting takes effect at once: choose it and reload the second tab. If the tab shows another rank, reload the page and choose the noted rank again.
   2. Type `zzqx` in Message History Search and press Enter. **Expected:** `The vessel's search found nothing for "zzqx".` If rows show, a DM holds that text: use another nonsense word.
   3. Only if the station lists a DM channel: search for a word you know is in a DM thread's title or first message. **Expected:** the matching rows, and no text. If nothing is found, §9 row 3 names the search's limits, so nothing is attributed.
   4. Optional, during a planned restart: leave Communications expanded, stop the vessel, and choose another rank. **Expected:** the select goes back to the earlier rank, and `"Minimum rank to play: <the rank>" got no answer from the vessel. The change may still have been made.` What the HXI shows after it loses its socket was not read here. If the station is gone, nothing is attributed.
@@ -1021,7 +1047,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 
 ## 14. Prior Art and Blind Spots
 
-- Internal: BF-1116 (`sendWrite`, a text beside the control), BF-1118 (the token), BF-1120 (state in the store for a surface that unmounts), BF-1121 (`unconfirmedNote`; a value changes when the answer confirms it), BF-1122 (one write at a time across mounts). **Absorbed.** The rule that differs from BF-1121 and BF-1122: a select stays usable while its change runs, and a later choice waits instead of being ignored.
+- Internal: BF-1116 (`sendWrite`, a text beside the control), BF-1118 (the token), BF-1120 (state in the store for a surface that unmounts), BF-1121 (`unconfirmedNote`; a value changes when the answer confirms it), BF-1122 (one write at a time across mounts). **Absorbed.** The rule that differs from BF-1121 and BF-1122: a select stays usable while its change runs, and another rank chosen meanwhile waits instead of being ignored.
 - External: no search. This is ProbOS-specific plumbing over helpers that exist. `docs/research/reference-projects.md` was not examined for the same reason.
 - Blind spots settled: an older answer that undoes the other setting; a slow first read that undoes a change; a station that closes while a change runs; a default rank shown as the vessel's after a failed read; an empty answer whose text must not claim that no message exists.
 - Considered, deferred: a time limit for a request that never ends; a result count.
