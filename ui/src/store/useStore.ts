@@ -42,6 +42,7 @@ import type {
 import { useSettingsStore } from './useSettingsStore';
 import { applyHearingEvent } from './useHearingStore';
 import { applyLessonEvent } from './useLessonsStore';
+import { EMPTY_WORK_TAB_FORMS, sendWorkItemCreate, type WorkItemCreateOutcome, type WorkTabForms } from './workTabForms';
 
 // AD-562: Knowledge Browser types
 import type {
@@ -819,6 +820,9 @@ export interface HXIState {
   chatDrafts: Record<string, string>;
   composerDrafts: ReadonlyMap<string, ComposerDraft>;
   updateComposerDraft: (owner: string, update: (draft: ComposerDraft) => ComposerDraft) => void;
+  // BF-1120: the Work tab's create forms, by agent id. An update that returns null drops the agent's entry.
+  workTabForms: ReadonlyMap<string, WorkTabForms>;
+  updateWorkTabForms: (agentId: string, update: (forms: WorkTabForms) => WorkTabForms | null) => void;
 
   // Audio state
   soundEnabled: boolean;
@@ -1063,13 +1067,13 @@ export interface HXIState {
   setWorkItemReadState: (key: string, state: WorkItemReadState | null) => void;
   moveWorkItem: (itemId: string, newStatus: string) => Promise<void>;
   assignWorkItem: (itemId: string, resourceId: string) => Promise<void>;
-  createWorkItem: (item: { title: string; priority?: number; work_type?: string; assigned_to?: string; description?: string; metadata?: Record<string, unknown>; value_band?: string; stakes?: string }) => Promise<void>;
+  createWorkItem: (item: { title: string; priority?: number; work_type?: string; assigned_to?: string; description?: string; metadata?: Record<string, unknown>; value_band?: string; stakes?: string }) => Promise<WorkItemCreateOutcome>;
   // AD-1321: Captain confirmation of a declared value/stakes; resolves with the API error text on refusal
   confirmWorkItemValueContext: (itemId: string) => Promise<{ ok: boolean; error?: string }>;
   // AD-498: Template actions
   fetchWorkTypes: () => Promise<void>;
   fetchWorkTemplates: () => Promise<void>;
-  createFromTemplate: (templateId: string, variables?: Record<string, string>, overrides?: Record<string, any>) => Promise<void>;
+  createFromTemplate: (templateId: string, variables?: Record<string, string>, overrides?: Record<string, any>) => Promise<WorkItemCreateOutcome>;
   // AD-526b: Recreation Game (Captain vs Crew)
   activeGame: GameState | null;
   gamePending: 'challenge' | 'move' | 'retry' | 'forfeit' | null;
@@ -1957,6 +1961,13 @@ export const useStore = create<HXIState>((set, get) => ({
       return { composerDrafts: drafts };
     });
   },
+  workTabForms: new Map(),
+  updateWorkTabForms: (agentId, update) => set((state) => {
+    const next = new Map(state.workTabForms);
+    const kept = update(next.get(agentId) ?? EMPTY_WORK_TAB_FORMS);
+    if (kept) next.set(agentId, kept); else next.delete(agentId);
+    return { workTabForms: next };
+  }),
   soundEnabled: false,
   voiceEnabled: false,
   // AD-949: call audio ON by default — combined with the hook's meetingActive
@@ -3019,18 +3030,7 @@ export const useStore = create<HXIState>((set, get) => ({
       return { ok: false, error: 'Confirmation request failed' };
     }
   },
-  createWorkItem: async (item: { title: string; priority?: number; work_type?: string; assigned_to?: string; description?: string; metadata?: Record<string, unknown>; value_band?: string; stakes?: string }) => {
-    try {
-      const resp = await fetch('/api/work-items', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(item),
-      });
-      if (!resp.ok) throw new Error(await resp.text());
-    } catch (e) {
-      console.error('Failed to create work item:', e);
-    }
-  },
+  createWorkItem: (item) => sendWorkItemCreate('/api/work-items', item),
   // AD-498: Work type and template actions
   fetchWorkTypes: async () => {
     try {
@@ -3052,18 +3052,9 @@ export const useStore = create<HXIState>((set, get) => ({
       console.error('Failed to fetch templates:', e);
     }
   },
-  createFromTemplate: async (templateId: string, variables?: Record<string, string>, overrides?: Record<string, any>) => {
-    try {
-      const resp = await fetch(`/api/work-items/from-template/${templateId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ variables: variables || {}, overrides: overrides || {} }),
-      });
-      if (!resp.ok) throw new Error(await resp.text());
-    } catch (e) {
-      console.error('Failed to create from template:', e);
-    }
-  },
+  createFromTemplate: (templateId, variables, overrides) => sendWorkItemCreate(
+    `/api/work-items/from-template/${templateId}`, { variables: variables || {}, overrides: overrides || {} },
+  ),
   setShowIntro: (v) => set({ showIntro: v }),
   setShowLegend: (v) => set({ showLegend: v }),
   setShowHistory: (v) => set({ showHistory: v }),
