@@ -234,10 +234,11 @@ def _read_side(path: str) -> _Side:
     Round 4 (R4-2): the size ``os.stat`` reports only chooses a fast path; the bytes actually read decide. A file the
     stat reports small is read at most ``MAX_TEXT_BYTES + 1`` bytes at once; when more than ``MAX_TEXT_BYTES`` came
     back (another writer grew it after the stat), those bytes are not kept and the rest is hashed in ``_CHUNK`` pieces.
-    No read here is unbounded."""
+    No read here is unbounded. A path under a regular file is absent too (POSIX raises ``NotADirectoryError`` for it,
+    Windows ``FileNotFoundError``), so the same turn gives the same hand-back on both."""
     try:
         info = os.stat(path)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return _ABSENT
     if not stat.S_ISREG(info.st_mode):
         return _OTHER
@@ -571,7 +572,8 @@ class TurnDiffTracker:
 
     ``targets_of(tool_id, params)`` gives the absolute files a call names (``write_targets`` in production);
     ``read_policy()`` composes the predicate on an absolute path that ``read_file``'s policy applies, called again
-    for each phase; ``display_root`` is the directory paths are shown relative to; ``masker`` (the run's masker,
+    for each phase; ``display_root`` is the directory paths are shown relative to (one whose real path cannot be found is
+    logged and dropped, so paths are shown whole); ``masker`` (the run's masker,
     taken with its own protocol, ``_TextMasker``; round 4) masks a handed-out string.
     ``note_call`` and ``finish`` read files: production calls them in a worker thread, one call at a time. The tracker
     keeps the first touches, the outcomes and the baselines' lifetime; each ``finish`` compares through its own
@@ -588,7 +590,12 @@ class TurnDiffTracker:
     ) -> None:
         self._targets_of = targets_of
         self._read_policy = read_policy
-        self._root = os.path.realpath(display_root) if display_root is not None else None
+        self._root: str | None = None
+        if display_root is not None:
+            try:
+                self._root = os.path.realpath(display_root)
+            except Exception as exc:  # POSIX raises ValueError for a NUL character, Windows does not: paths show whole
+                _logged("root", exc)
         self._masker = masker
         self._entries: dict[str, _Entry] = {}
         self._problems: list[str] = []

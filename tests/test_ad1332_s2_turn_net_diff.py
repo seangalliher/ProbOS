@@ -1454,8 +1454,8 @@ async def test_a_failed_mask_withholds_each_string_and_makes_the_result_incomple
 
 # --- T45 to T50: review round 3 (contract section 2a's five rules) ---------------------------------------------------
 
-#: The step labels of turn_diff.py's nine ``_logged`` sites (contract section 2a, rule 1's census); T46 holds them so.
-_LOG_LABELS = ("mask", "targets", "record", "outcome", "policy", "policy check", "compare", "finish", "fit")
+#: The step labels of turn_diff.py's ten ``_logged`` sites (contract section 2a, rule 1's census); T46 holds them so.
+_LOG_LABELS = ("mask", "root", "targets", "record", "outcome", "policy", "policy check", "compare", "finish", "fit")
 
 
 @pytest.mark.parametrize("label", _LOG_LABELS)
@@ -1498,7 +1498,10 @@ def test_a_failure_log_carries_no_registered_value(
         monkeypatch.setattr(turn_diff_module, "_from_dict", raise_boom)
         assert turn_diff_module.fit_handback({"files": []}, 1, reason="r") is None
     else:
-        tracker = TurnDiffTracker(targets_of=targets_of, read_policy=policy, display_root=tmp_path, masker=masker)
+        with monkeypatch.context() as scope:
+            if label == "root":
+                scope.setattr(os.path, "realpath", raise_boom)  # the constructor's step only
+            tracker = TurnDiffTracker(targets_of=targets_of, read_policy=policy, display_root=tmp_path, masker=masker)
         keys = tracker.note_call("write_file", {"path": str(secret_path)})
         if label == "compare":
             monkeypatch.setattr(turn_diff_module, "_read_side", raise_boom)
@@ -2608,3 +2611,72 @@ def test_the_gate_keeps_the_key_only_for_a_bus_that_answers_false(answer: Any) -
         assert routed["turn_diff"] is net  # the control: a bus that answers False keeps the key
     else:
         assert routed is payload and "turn_diff" not in routed  # M126; M127 for none, zero and empty-text
+
+
+@pytest.mark.parametrize("case", [
+    "stand-in",
+    pytest.param("real", marks=pytest.mark.skipif(os.name != "posix", reason="only POSIX rejects a NUL character")),
+])
+def test_a_work_directory_that_posix_rejects_is_dropped_and_the_tracker_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, case: str,
+) -> None:
+    """T70 (v10, CI-1, the checks of #2225, 2026-12-23): ``os.path.realpath`` raises ``ValueError`` for a NUL character
+    on POSIX and not on Windows (``ntpath`` catches it since CPython 3.12). The ``stand-in`` case makes it raise as
+    POSIX does, on every platform (the red-before proof on Windows); the ``real`` case runs on POSIX only, where the
+    real function raises. A work directory it rejects is logged by step label and exception type only and
+    dropped: nothing leaves the constructor (``run_build`` builds the tracker for any ``work_dir``; test_ad1200's
+    ``bad\\x00path`` case), the turn is tracked as usual, and its path is shown whole."""
+    real = os.path.realpath
+    if case == "stand-in":
+        def posix_like(path: Any, *args: Any, **kwargs: Any) -> str:
+            if "\x00" in os.fspath(path):
+                raise ValueError("lstat: embedded null character in path")
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(os.path, "realpath", posix_like)
+    root = Path("bad\x00path")
+    with pytest.raises(ValueError):  # premise: the function raises here, as POSIX does
+        os.path.realpath(root)
+    target = tmp_path / "f.txt"
+    target.write_bytes(b"before\n")
+    with caplog.at_level(logging.WARNING, logger=turn_diff_module.logger.name):
+        tracker = _tracker(root)
+    assert caplog.messages == ["AD-1332 S2: the turn diff's root step failed (ValueError)"]
+    _write_turn(tracker, target, b"after\n")
+    diff = tracker.finish()
+    assert diff.complete is True and diff.problems == ()
+    assert [(item.path, item.status) for item in diff.files] == [(Path(real(target)).as_posix(), "modified")]
+
+
+@pytest.mark.parametrize("case", [
+    "stand-in",
+    pytest.param("real", marks=pytest.mark.skipif(os.name != "posix", reason="Windows reports such a path as absent")),
+])
+def test_a_path_under_a_regular_file_is_absent_on_every_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str,
+) -> None:
+    """T71 (v10, CI-2): ``os.stat`` of a path whose parent is a regular file raises ``NotADirectoryError`` on POSIX and
+    ``FileNotFoundError`` on Windows. The ``stand-in`` case makes ``os.stat`` raise the POSIX error for the target on
+    every platform (the red-before proof on Windows); the ``real`` case runs on POSIX only. A failed write to such a
+    path leaves no entry and no problem: absent on both reads, as on Windows."""
+    parent = tmp_path / "f"
+    parent.write_bytes(b"x")
+    child = parent / "child"
+    shown = os.path.realpath(child)  # the path the tracker reads: its key's path
+    if case == "stand-in":
+        real_stat = os.stat
+
+        def posix_like(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+            if os.path.normcase(os.fspath(path)) == os.path.normcase(shown):
+                raise NotADirectoryError(20, "Not a directory", shown)
+            return real_stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "stat", posix_like)
+    with pytest.raises(NotADirectoryError):  # premise: the stat raises here, as POSIX does
+        os.stat(shown)
+    tracker = _tracker(tmp_path)
+    keys = tracker.note_call("write_file", {"path": str(child)})
+    assert keys is not None  # premise: the target was recorded (a tombstone would still give its key)
+    tracker.note_outcome(keys, ToolResult(error="write_file failed: Not a directory"))
+    diff = tracker.finish()
+    assert diff.files == () and diff.problems == () and diff.complete is True
