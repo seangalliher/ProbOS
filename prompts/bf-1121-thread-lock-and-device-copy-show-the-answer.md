@@ -3,7 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-23
 **Status:** Ready for review. Written against `origin/main` `7d7d546a6162224d3206eee0e34bcca8cb970cc7`. If a blob differs from §15 at the build base, re-anchor mechanically, and ask the Architect if a design point moves.
 **Dependencies:** none. BF-1122 depends on this change. No file is shared with BF-1119 or BF-1120.
-**Estimated tests:** §4. 18 new test instances (18 red, 0 green) in 3 existing test files. Two existing cases change their setup or an assertion and stay green before and after.
+**Estimated tests:** §4. 23 new test instances (23 red, 0 green) in 3 existing test files. Two existing cases change their setup or an assertion and stay green before and after.
 **Save as:** `prompts/bf-1121-thread-lock-and-device-copy-show-the-answer.md`
 
 ## 0. Scope
@@ -51,7 +51,7 @@ Files:
 
 3. **Each surface holds its locks' writes by thread id** in a `NotificationWrites` of its own (`useThreadLocks`). While a thread's write runs, its control is pending and a press sends nothing. A press clears that row's earlier text. Other rows are not affected.
 4. **The request** goes through `sendWrite`, so it carries the page's crew-scope token when the page address has one. Its URL, method, body and `Content-Type` are the base's.
-5. **Copy** goes through `copyText`. A confirmed copy shows the check mark for 1.5 s. Otherwise the card shows `The browser did not copy the address. Select it and copy it by hand.` until the next press.
+5. **Copy** goes through `copyText`, and a rejected `copyText` counts as not confirmed. The card shows what came of the latest press, and the result of an earlier one is ignored. A confirmed copy shows the check mark for 1.5 s, or until the next press. Otherwise the card shows `The browser did not copy the address. Select it and copy it by hand.` until the next press. The check mark's timer ends with the next press or when the card goes away.
 6. **At idle (no text, nothing running)** the rendered markup is the base's. §12 measures it.
 7. **When the surface goes away** (Communications collapses, or the System view is left), its pending states and texts go. The next visit reads the thread list again. A write is not cancelled.
 
@@ -80,8 +80,8 @@ import { crewScopeFetch, crewScopeRefusal, readJson } from '../../utils/crewScop
 REPLACE:
 ```ts
  * route's own outcomes. `NotificationWrites` holds the notification cards' writes by notification id, so a write
- * outlives the card that started it. BF-1121 (#2034 F39): a route that can fail after its effect gets "did not confirm"
- * (`unconfirmedNote`), not "refused". */
+ * outlives the card that started it. BF-1121 (#2034 F39): for a route that can fail after its effect, an HTTP error that
+ * is not a crew-scope refusal reads "did not confirm" (`unconfirmedNote`), not "refused". */
 
 import { crewScopeFetch, crewScopeRefusal, errorCode, readJson } from '../../utils/crewScopeFetch';
 ```
@@ -143,7 +143,10 @@ import { NotificationWrites, threadLockNote } from './bridgeWrites';
 
 /** `lockOf(id)` is a thread's write: `busy` while it runs, then the text to show under its row. `toggleLock` sends one
  *  request per thread at a time, and calls `onLocked` with the state the vessel's answer confirmed. */
-export function useThreadLocks(onLocked: (threadId: string, locked: boolean) => void) {
+export function useThreadLocks(onLocked: (threadId: string, locked: boolean) => void): {
+  lockOf: (threadId: string) => { busy: boolean; text: string | null };
+  toggleLock: (threadId: string, currently: boolean) => Promise<void>;
+} {
   const [locks] = useState(() => new NotificationWrites());
   useSyncExternalStore(locks.subscribe, locks.snapshot);
 
@@ -352,10 +355,16 @@ REPLACE:
 **CP-E2**
 SEARCH:
 ```tsx
+import { useState } from 'react';
+import type { ReactElement } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import { Check } from '../icons/Glyphs';
 ```
 REPLACE:
 ```tsx
+import { useEffect, useRef, useState } from 'react';
+import type { ReactElement } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import { Check } from '../icons/Glyphs';
 import { copyText } from '../ui/clipboard';
 ```
@@ -367,8 +376,14 @@ SEARCH:
 ```
 REPLACE:
 ```tsx
-  const [copied, setCopied] = useState(false);
-  const [notCopied, setNotCopied] = useState(false);
+  // BF-1121: what came of the latest press. The check mark goes after 1.5 s; the text stays until the next press.
+  const [copy, setCopy] = useState<'copied' | 'not copied' | null>(null);
+  const presses = useRef(0);
+  useEffect(() => {
+    if (copy !== 'copied') return undefined;
+    const timer = window.setTimeout(() => setCopy(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copy]);
 ```
 
 **CP-E4**
@@ -384,14 +399,12 @@ SEARCH:
 ```
 REPLACE:
 ```tsx
-    setCopied(false);
-    setNotCopied(false);
-    if (await copyText(url)) {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } else {
-      setNotCopied(true);
-    }
+    presses.current += 1;
+    const press = presses.current;
+    setCopy(null);
+    // `copyText` logs a refused write. If that log throws, `copyText` rejects, and the copy is not confirmed either.
+    const confirmed = await copyText(url).catch(() => false);
+    if (press === presses.current) setCopy(confirmed ? 'copied' : 'not copied');
 ```
 
 **CP-E5**
@@ -403,10 +416,10 @@ SEARCH:
 ```
 REPLACE:
 ```tsx
-          {copied ? <Check size={14} style={{ color: ACTIVE_AMBER }} /> : <CopyGlyph />}
+          {copy === 'copied' ? <Check size={14} style={{ color: ACTIVE_AMBER }} /> : <CopyGlyph />}
         </button>
       </div>
-      {notCopied && (
+      {copy === 'not copied' && (
         <div role="status" data-testid="connect-phone-copy-status" style={{ color: '#bbb', fontSize: 11, marginTop: 6, padding: '0 2px', overflowWrap: 'anywhere' }}>
           The browser did not copy the address. Select it and copy it by hand.
         </div>
@@ -429,24 +442,28 @@ REPLACE:
 
 **Harness notes.**
 - An OK answer to the lock is the thread, as the route sends it. An error has the routes' `{"detail": ...}`, or the plain text of an unhandled 500.
-- L-B2 and L-S2 hold a request. The press that starts it is inside the `try`, and the `finally` releases it.
+- L-B2 and L-S2 hold a request, and C-4 holds two clipboard writes. The press that starts each is inside the `try`, and the `finally` releases it.
 - L-B1 and L-S1 assert that one request went to the lock's path before they read the text.
-- The copy glyph is two `<rect>` elements and the check mark is a `<path>`, so C-1 to C-3 tell them apart by counting `<rect>`.
+- The copy glyph is two `<rect>` elements and the check mark is one `<path>`. The C-cases compare the list of shapes the button draws, so an empty button matches neither.
+- C-5 and C-6 use fake timers, which their `afterEach` puts back.
 - jsdom has no `isSecureContext`; T3's `browser` helper sets it, and the `afterEach` puts it back.
 
 | Case | Base | The first assertion that fails on the base (after the case's premise) |
 |---|---|---|
-| L-B1 (6 rows) | red | premise: one request. `findByTestId('bridge-lock-status')` rejects |
+| L-B1 (7 rows) | red | premise: one request. `findByTestId('bridge-lock-status')` rejects |
 | L-B2 | red | premise: one request, answered 500. `findByTestId('bridge-lock-status')` rejects |
 | L-B3 (2 pages) | red | premise: one request to the path. The comparison of the `init` fails: the base's has no `mode`, `redirect` or `cache`, and no `authorization` on the page with `?token=` |
 | L-S1 (2 rows) | red | premise: one request. `findByTestId('system-lock-status')` rejects |
 | L-S2 | red | as L-B2, with `system-lock-status` |
 | L-S3 (2 pages) | red | as L-B3 |
-| C-1 (2 rows) | red | `findByTestId('connect-phone-copy-status')` rejects. The base shows the check mark for the first row and nothing for the second |
+| C-1 (3 rows) | red | premise: the copy glyph shows, and after the press one write was attempted (none in the first row, which has no clipboard). `findByTestId('connect-phone-copy-status')` rejects. The base shows the check mark for the first row and nothing for the other two |
 | C-2 | red | as C-1's first row |
-| C-3 | red | premise: the check mark shows after a copy that worked. `findByTestId('connect-phone-copy-status')` rejects |
+| C-3 | red | premise: one write, and the check mark shows after it. `findByTestId('connect-phone-copy-status')` rejects |
+| C-4 | red | premise: two writes. `findByTestId('connect-phone-copy-status')` rejects |
+| C-5 | red | premise: the check mark shows after the first copy, and two writes after the second. 1,499 ms after the second copy the button draws the copy glyph: the base's first timer removed the check mark |
+| C-6 | red | premise: the check mark shows and one timer is pending. After the unmount `toBe(0)` fails: the base leaves its timer |
 
-Totals: 18 new instances (T1 9, T2 5, T3 4), 18 red, 0 green.
+Totals: 23 new instances (T1 10, T2 5, T3 8), 23 red, 0 green. An OK answer that is not a thread has a row in L-B1 only: both surfaces take that text from `threadLockNote`, and L-S1 covers how the System view shows a text.
 
 **Changed existing cases, green before and after:** T1's icon-button case (its lock now gets a thread for an answer, and its `init` is compared by method and body; L-B3 compares the whole `init`), and T3's `copy button writes the URL to the clipboard` (it now runs in a secure context).
 
@@ -514,6 +531,7 @@ describe("BF-1121 the Bridge's thread lock shows the vessel's answer", () => {
     ['Lock with no answer', false, () => Promise.reject(new TypeError('Failed to fetch')), 'Lock got no answer from the vessel. The thread may still have been locked.'],
     ['Lock refused by the crew-scope check (401)', false, () => json({ detail: 'missing_or_malformed_authorization' }, 401), 'The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.'],
     ['Lock answered with a thread that is not locked', false, () => json({ ...THREAD, locked: false }), "The vessel's answer does not say that the thread was locked."],
+    ['Unlock answered OK with a body that is not a thread', true, () => new Response('ok'), "The vessel's answer does not say that the thread was unlocked."],
     ['Unlock with no answer', true, () => Promise.reject(new TypeError('Failed to fetch')), 'Unlock got no answer from the vessel. The thread may still have been unlocked.'],
   ];
 
@@ -691,11 +709,21 @@ describe("BF-1121 the System view's thread lock shows the vessel's answer", () =
 **T3-E1 (M1)**
 SEARCH:
 ```tsx
+ * directly; nothing else is mocked beyond `window.location.port` (to make the
+ * client-side URL deterministic) and `navigator.clipboard` (cases 4 & 5).
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 ```
 REPLACE:
 ```tsx
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+ * directly. `window.location.port` is stubbed to make the client-side URL
+ * deterministic. The copy cases replace `navigator.clipboard`, and through
+ * `browser` also `window.isSecureContext`. BF-1121's cases replace
+ * `console.warn`, and two of them use fake timers.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
 ```
 
 **T3-E2 (M1)**
@@ -760,8 +788,17 @@ REPLACE:
 describe('BF-1121 the copy says what the browser did', () => {
   const NOT_COPIED = 'The browser did not copy the address. Select it and copy it by hand.';
   const copyButton = () => screen.getByTestId('connect-phone-copy');
-  /** The copy glyph is two rects; the check mark is a path. */
-  const showsCheck = () => copyButton().querySelectorAll('rect').length === 0;
+  /** The shapes the copy button draws: the check mark is one path, the copy glyph two rects. */
+  const drawn = () => Array.from(copyButton().querySelectorAll('svg > *'), (shape) => shape.tagName);
+  const CHECK = ['path'];
+  const COPY = ['rect', 'rect'];
+
+  /** A secure page whose clipboard confirms every write. */
+  function browserConfirms() {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    browser(true, { writeText });
+    return writeText;
+  }
 
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -769,14 +806,19 @@ describe('BF-1121 the copy says what the browser did', () => {
   });
 
   it.each([
-    ['a page with no clipboard (an http address on the LAN)', false, undefined],
-    ['a write the browser refuses', true, { writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError')) }],
-  ] as const)('C-1 %s: the card says so and shows no check mark', async (_label, secure, clipboard) => {
-    browser(secure, clipboard);
+    ['a page with no clipboard (an http address on the LAN)', false, () => undefined],
+    ['a write the browser refuses', true, () => undefined],
+    ['a write the browser refuses while the console throws', true, () => { throw new Error('no console'); }],
+  ] as const)('C-1 %s: the card says so and shows no check mark', async (_label, secure, warn) => {
+    vi.spyOn(console, 'warn').mockImplementation(warn);
+    const writeText = vi.fn().mockRejectedValue(new DOMException('denied', 'NotAllowedError'));
+    browser(secure, secure ? { writeText } : undefined);
     render(<ConnectPhoneCard />);
+    expect(drawn()).toEqual(COPY);
     fireEvent.click(copyButton());
+    expect(writeText).toHaveBeenCalledTimes(secure ? 1 : 0);
     expect((await screen.findByTestId('connect-phone-copy-status')).textContent?.trim()).toBe(NOT_COPIED);
-    expect(showsCheck()).toBe(false);
+    expect(drawn()).toEqual(COPY);
   });
 
   it('C-2 a copy that works after one that did not removes the text and shows the check mark', async () => {
@@ -784,21 +826,79 @@ describe('BF-1121 the copy says what the browser did', () => {
     render(<ConnectPhoneCard />);
     fireEvent.click(copyButton());
     expect(await screen.findByTestId('connect-phone-copy-status')).toBeInTheDocument();
-    browser(true, { writeText: async () => undefined });
+    const writeText = browserConfirms();
     fireEvent.click(copyButton());
-    await waitFor(() => expect(showsCheck()).toBe(true));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(drawn()).toEqual(CHECK));
     expect(screen.queryByTestId('connect-phone-copy-status')).toBeNull();
   });
 
   it('C-3 a copy that fails right after one that worked removes the check mark', async () => {
-    browser(true, { writeText: async () => undefined });
+    const writeText = browserConfirms();
     render(<ConnectPhoneCard />);
     fireEvent.click(copyButton());
-    await waitFor(() => expect(showsCheck()).toBe(true));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(drawn()).toEqual(CHECK));
     browser(false, undefined);
     fireEvent.click(copyButton());
     expect(await screen.findByTestId('connect-phone-copy-status')).toBeInTheDocument();
-    expect(showsCheck()).toBe(false);
+    expect(drawn()).toEqual(COPY);
+  });
+
+  it('C-4 an earlier copy that ends after a later one changes nothing', async () => {
+    const writes: Array<{ resolve: () => void; reject: (reason: unknown) => void }> = [];
+    const writeText = vi.fn(() => new Promise<void>((resolve, reject) => { writes.push({ resolve, reject }); }));
+    browser(true, { writeText });
+    render(<ConnectPhoneCard />);
+    try {
+      fireEvent.click(copyButton());
+      fireEvent.click(copyButton());
+      expect(writeText).toHaveBeenCalledTimes(2);
+      writes[1].reject(new DOMException('denied', 'NotAllowedError'));
+      expect(await screen.findByTestId('connect-phone-copy-status')).toBeInTheDocument();
+      await act(async () => {
+        writes[0].resolve();
+        await new Promise((resolve) => { setTimeout(resolve, 0); });
+      });
+      expect(screen.getByTestId('connect-phone-copy-status')).toBeInTheDocument();
+      expect(drawn()).toEqual(COPY);
+    } finally {
+      writes.forEach((write) => { write.resolve(); });
+    }
+  });
+
+  describe("the check mark's 1.5 s", () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    const elapse = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+    it('C-5 each copy that works shows its check mark for 1.5 s', async () => {
+      const writeText = browserConfirms();
+      render(<ConnectPhoneCard />);
+      fireEvent.click(copyButton());
+      await elapse(0);
+      expect(drawn()).toEqual(CHECK);
+      await elapse(1000);
+      fireEvent.click(copyButton());
+      await elapse(0);
+      expect(writeText).toHaveBeenCalledTimes(2);
+      await elapse(1499);
+      expect(drawn()).toEqual(CHECK);
+      await elapse(1);
+      expect(drawn()).toEqual(COPY);
+    });
+
+    it('C-6 a card that goes away while its check mark shows leaves no timer', async () => {
+      browserConfirms();
+      const { unmount } = render(<ConnectPhoneCard />);
+      fireEvent.click(copyButton());
+      await elapse(0);
+      expect(drawn()).toEqual(CHECK);
+      expect(vi.getTimerCount()).toBe(1);
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 });
 
@@ -810,6 +910,7 @@ describe('ConnectPhoneCard QR (AD-708f-1)', () => {
 - **Callers of the lock's `PATCH`** (Absence A1): the two sites of §1 item 1.
 - **Mounts:** `BridgeThreads` in `stations.tsx:108`; `FullSystem` in `App.tsx:128`; `ConnectPhoneCard` in `FullSystem.tsx`.
 - **Tests that press a lock:** T1's icon-button case. `BridgeEnvironmentFeed.ad1202.test.tsx:504` and `ui/e2e/ad1202-bridge-stations.spec.ts:536` name it and do not press it.
+- **Vitest files that open Communications on the real Bridge, and so mount the thread list:** T1, `BridgeEnvironmentFeed.ad1202.test.tsx:497`, `BridgeShell.ad1202.test.tsx:147`, `stations.test.tsx:203`, and `StationRowsKeyboard.bf725.test.tsx:65-76`, which opens it by keyboard. All are in Run A.
 - **Text readers:** `convertedAreas.guard.test.ts:17` (`BridgeSystem.tsx?raw`) and `singleEntry.guard.ad1308.test.ts:9` (a glob). Both are in Run A.
 
 ## 6. Mutation table (orchestrator campaign, guarded runner, one worker)
@@ -834,18 +935,21 @@ describe('ConnectPhoneCard QR (AD-708f-1)', () => {
 | R12 | fs | `                aria-busy={lockOf(t.id).busy \|\| undefined}` | (an empty line) | L-S2 |
 | R13 | fs | `                aria-disabled={lockOf(t.id).busy \|\| undefined}` | (an empty line) | L-S2 |
 | R14 | fs | `            {lockOf(t.id).text && (` | `            {false && (` | L-S1 |
-| R15 | cp | `    if (await copyText(url)) {` | `    if ((await copyText(url)) \|\| url) {` | C-1 |
-| R16 | cp | `      setNotCopied(true);` | (an empty line) | C-1 |
-| R17 | cp | `    setNotCopied(false);` | (an empty line) | C-2 |
-| R18 | cp | `    setCopied(false);` | (an empty line) | C-3 |
+| R15 | cp | `    const confirmed = await copyText(url).catch(() => false);` | `    const confirmed = (await copyText(url).catch(() => false)) \|\| true;` | C-1 |
+| R16 | cp | `    const confirmed = await copyText(url).catch(() => false);` | `    const confirmed = await copyText(url);` | C-1 (the console throws) |
+| R17 | cp | `    setCopy(null);` | (an empty line) | C-5 |
+| R18 | cp | `    if (press === presses.current) setCopy(confirmed ? 'copied' : 'not copied');` | `    setCopy(confirmed ? 'copied' : 'not copied');` | C-4 |
+| R19 | cp | `    return () => window.clearTimeout(timer);` | (an empty line) | C-5, C-6 |
+| R20 | cp | `      {copy === 'not copied' && (` | `      {false && (` | C-1 |
+| R21 | bw | `` return fields(answer.body)?.locked === locked ? null : `The vessel's answer does not say that the thread was ${state}.`; `` (2 leading spaces) | `` return Boolean(fields(answer.body)?.locked) === locked ? null : `The vessel's answer does not say that the thread was ${state}.`; `` (2 leading spaces) | L-B1 (not a thread) |
 
-**No rows** for imports, comments and styles. **BF-1116's and BF-1118's rows are not rerun:** no line they mutate changes, and T1 and T2 only gain cases and one loosened assertion about the lock.
+**No rows** for imports, comments and styles. **BF-1116's and BF-1118's rows are not rerun:** no line they mutate changes. T1 and T2 gain cases, and T1's icon-button case changes: its fixture now answers the lock with a thread, and one assertion about the lock is loosened.
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB; never `ConsultedEvidence.test.tsx`, `IntentSurface.bf812.test.tsx` or `BridgeFaults.test.tsx`)
 
 **Run M1 (3 files):** T1, T2, T3.
 
-**Run A (10 files):**
+**Run A (11 files):**
 - `src/components/bridge/__tests__/BridgeSystemComms.ad1202.test.tsx`
 - `src/components/bridge/FullSystem.test.tsx`
 - `src/components/bridge/__tests__/ConnectPhoneCard.test.tsx`
@@ -853,6 +957,7 @@ describe('ConnectPhoneCard QR (AD-708f-1)', () => {
 - `src/components/bridge/__tests__/BridgeEnvironmentFeed.ad1202.test.tsx`
 - `src/components/bridge/__tests__/BridgeShell.ad1202.test.tsx`
 - `src/components/bridge/__tests__/stations.test.tsx`
+- `src/components/__tests__/StationRowsKeyboard.bf725.test.tsx`
 - `src/components/ui/__tests__/convertedAreas.guard.test.ts`
 - `src/components/profile/__tests__/AgentProfilePanel.copyLink.ad1308s2.test.tsx`
 - `src/navigation/__tests__/singleEntry.guard.ad1308.test.ts`
@@ -862,7 +967,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
 | Oracle | orchestrator, before M1 | §4's stage lists, then §3's | Apply stage `tests`, then stage `final`. Each SEARCH matches exactly once, ignoring leading whitespace. Each §6 `old` occurs once at stage `final`. Type-check the emitted files in a scratch tree. | the base tree; each stage's sha256 |
-| M1 | Builder | T1-E1 to T1-E3, T2-E1, T3-E1 to T3-E5 | Run M1 on the base. §4's table must hold: 18 red at the named assertions, every existing case green. Any departure is a hard stop. | each case's result and first failing assertion |
+| M1 | Builder | T1-E1 to T1-E3, T2-E1, T3-E1 to T3-E5 | Run M1 on the base. §4's table must hold: 23 red at the named assertions, every existing case green. Any departure is a hard stop. | each case's result and first failing assertion |
 | M2 | Builder | BW-E1 to BW-E3, UL, BS-E1 to BS-E5, FS-E1 to FS-E5, CP-E1 to CP-E5 | Run A: all green. | the run's counts; the eight files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 | the campaign of record |
 | M3 | orchestrator, after merging `origin/main`, with BF-1122's | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11; §12 | the whole-suite count; the tracking |
@@ -874,7 +979,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 ## 8. What does not change
 
 - The lock's URL, method, body and `Content-Type`, and the route.
-- The two lists' reads: each surface still reads its threads once, when it mounts. A lock changed elsewhere shows on the next visit.
+- The two lists' reads: each surface still reads its threads once, when it mounts. A visit shows what its one read returned; a read that fails shows an empty list (§9).
 - The System view's lock keeps its size and its `title` as its name.
 - The Bridge's and the System view's Shutdown.
 - The Connect a Device card renders only when `discovery.enabled` is true.
@@ -888,8 +993,9 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 - F27: `ConnectPhoneCard.tsx` now uses `copyText`. `ArtifactViewer.tsx:117` and `CodeWorkstation.tsx:208` remain; the second says nothing whether the copy worked or not.
 - F277: the lock's site sends the token. The thread creation and the two endorsements do not.
 
-**New row to file on #2034** (after a duplicate search):
+**New rows to file on #2034** (after a duplicate search):
 1. Both thread lists show a failed read as an empty list: the answer's status is not checked and the failure is swallowed (`BridgeSystem.tsx`, `FullSystem.tsx`, `fetchThreads` in each). The Bridge then says "No threads".
+2. The settings snapshot is read with no token: `useSettingsStore.ts:177` calls `fetch('/api/config')`, and `GET /api/config` requires crew scope (`src/probos/routers/config.py:231`). When the page's first read is refused, the snapshot stays absent and `ConnectPhoneCard.tsx:54-61` renders nothing.
 
 **For the main lane:** `PATCH /api/wardroom/threads/{thread_id}` can take `Depends(require_crew_scope)` once a `ui/dist` built from this change is in use.
 
@@ -902,7 +1008,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 > 2. Each text is true for every answer that shows it. No text says "refused" for this route except the crew-scope words.
 > 3. A thread has at most one request running per surface, and another thread's row is not affected by it.
 > 4. The request is the base's URL, method, body and `Content-Type`, sent through `sendWrite`.
-> 5. The check mark shows only after `copyText` answered true. The card's text is true for a missing clipboard and for a refused write.
+> 5. The check mark shows only after `copyText` answered true for the latest press. An earlier press's result changes nothing, and no timer outlives the card. The card's text is true for a missing clipboard, for a refused write and for a rejected `copyText`.
 > 6. With no text and nothing running, the rendered markup is the base's on the three surfaces.
 > 7. Each new case asserts its premise first, and every held request is released in a `finally`.
 > 8. No file outside §0's list changes, apart from §11's tracking files and BF-1122's.
@@ -918,13 +1024,13 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1121 -- a thread's lock is the vessel's answer (`<date>`, #2034 F39, F28)
-   - **The rule.** On the Bridge and on the System view, a thread's row changes only when the vessel's answer says that the thread is as asked. Any other answer, or none, leaves the row and shows a text under it. For a route that can fail after its effect the text says "did not confirm", not "refused". The device card shows its check mark only when the browser confirmed the copy.
+   - **The rule.** On the Bridge and on the System view, a thread's row changes only when the vessel's answer says that the thread is as asked. Any other answer, or none, leaves the row and shows a text under it while the surface is mounted. An HTTP error that is not a crew-scope refusal reads "did not confirm", not "refused", because this route can fail after its effect. The device card shows its check mark only when the browser confirmed the latest copy.
    - **Why.** Both locks flipped whatever came back, so an error showed a lock the vessel might not hold. On an http address the device card reported a copy that did not happen.
    - **Rejected.** A flip on the press that is reverted on failure; an ok check that then flips locally.
 4. **`docs/development/roadmap.md`** and **`docs/research/reference-projects.md`:** no row.
 5. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`; then `--check` exits 0.
 6. **One documents commit** for both changes, staged by path, before the merge.
-7. **#2034, after the merge:** tick F28; amend F27, F39 and F277 (§9); file §9's row after a duplicate search; comment with the pull request and the merge commit; tell the main lane that the lock's route can be gated.
+7. **#2034, after the merge:** tick F28; amend F27, F39 and F277 (§9); file §9's rows after a duplicate search; comment with the pull request and the merge commit; tell the main lane that the lock's route can be gated.
 
 ## 12. PR text rules and the live check
 
@@ -938,11 +1044,11 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 **Pre-push scan:** `git log origin/main..HEAD --format=%B | grep -n -i -E "(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]:]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+"` prints nothing. Run the same pattern over the title and the body.
 
 **The live check (the Captain, optional).**
-- **Prerequisites:** `ui/dist` rebuilt; the page reloaded with Ctrl+Shift+R; the vessel running; at least one Ward Room thread.
+- **Prerequisites:** `ui/dist` rebuilt; the page reloaded with Ctrl+Shift+R; the vessel running; at least one unlocked thread in the Bridge's thread list.
 - **Actions:**
-  1. On the Bridge, expand Communications and press a thread's lock. **Expected:** the icon changes to a closed lock. Press it again: it changes back.
-  2. Only if `discovery.enabled` is true and the vessel is bound to the LAN: open the HXI from another device at `http://<the vessel's LAN address>:<port>`, open the System view, and press the copy button of Connect a Device. **Expected:** "The browser did not copy the address. Select it and copy it by hand."
-  3. Optional, during a planned restart: stop the vessel with the page open and press a thread's lock. **Expected:** "Lock got no answer from the vessel. The thread may still have been locked." and the icon unchanged. What the HXI shows after it loses its socket was not read here. If the row is gone, nothing is attributed.
+  1. On the Bridge, expand Communications and press an unlocked thread's lock. **Expected:** the icon changes to a closed lock. Press it again: it changes back.
+  2. Only if `discovery.enabled` is true, the vessel is bound to the LAN and it has no crew-scope token configured (the page reads its settings without one, and after a refused first read the card does not show, §9): open the HXI from another device at `http://<the vessel's LAN address>:<port>`, open the System view, and press the copy button of Connect a Device. **Expected:** "The browser did not copy the address. Select it and copy it by hand."
+  3. Optional, during a planned restart: stop the vessel with the page open and press an unlocked thread's lock. **Expected:** "Lock got no answer from the vessel. The thread may still have been locked." and the icon unchanged. What the HXI shows after it loses its socket was not read here. If the row is gone, nothing is attributed.
 - **Not visible on demand:** an error answer, and the pending state.
 
 **Without the Captain (the orchestrator, Chromium, outside any gate window; the result goes in the Build notes).** Use BF-1116's harness: a dev `ui` server, every request answered inside the browser, `window.__store.setState` to open the Bridge or set `mainViewer: 'system'`. Stub `/api/wardroom/activity` with one thread.
@@ -991,30 +1097,36 @@ Glyphs.tsx:180-184   Check is one <path>; ConnectPhoneCard.tsx's CopyGlyph is tw
 
 ### Absence Verified (2026-12-23)
 
-`git grep` was denied. The Grep tool ran in `D:\ProbOS-worktrees\speech-hxi-f118` (branch tip `0b29d9002`; `git diff --stat refs/review/w17-main 0b29d9002 -- ui src tests` prints nothing), or in `speech-hxi-f109` for `src` (`git diff --stat HEAD refs/review/w17-main` over the routers, `ward_room` and the build modules prints nothing).
+The orchestrator ran A1 to A4 at `refs/review/w17-main` = `7d7d546a6162224d3206eee0e34bcca8cb970cc7`. A5 is about live numbering, not about that tree.
 
 ```
 A1 CLAIM: the lock's PATCH has two production callers
-   RUN:   Grep "build/queue|wardroom/threads/" in ui (not node_modules); Grep "method: '(POST|PATCH|PUT|DELETE)'" in ui/src (not tests)
-   FOUND: PATCH on a Ward Room thread in BridgeSystem.tsx and FullSystem.tsx only; the other wardroom/threads hits are GETs,
-          posts, endorsements and tests
+   RUN:   git grep -n -E "wardroom/threads/" refs/review/w17-main -- ui/src
+          git grep -n -F "method: 'PATCH'" refs/review/w17-main -- ui/src
+   FOUND: outside tests, a PATCH of a Ward Room thread at BridgeSystem.tsx:199-200 and FullSystem.tsx:106-107 only. The other
+          thread URLs are WardRoomEndorsement.tsx:13, WardRoomPostItem.tsx:24, WardRoomThreadDetail.tsx:111 and :179 (an
+          endorsement and posts) and useStore.ts:2647 (a GET). The other PATCHes go to other routes: SkillManagement.tsx:200
+          and :226, projectApi.ts:70, threadApi.ts:570, todosApi.ts:93, useStore.ts:2932
    HOLDS: yes
 A2 CLAIM: the lock's route has no crew-scope check
-   RUN:   Grep "require_crew_scope" in src/probos/routers/{build,wardroom,design,chat}.py
-   FOUND: no matches
+   RUN:   git grep -n -F require_crew_scope refs/review/w17-main -- src/probos/routers/build.py
+          src/probos/routers/wardroom.py src/probos/routers/design.py src/probos/routers/chat.py   (one command)
+   FOUND: 0 hits
    HOLDS: yes
 A3 CLAIM: no Playwright spec presses a lock or the device card's Copy
-   RUN:   Grep "Lock thread|Unlock thread|connect-phone|toggleLock" in ui/src, ui/e2e, tests, scripts, desktop/src
-   FOUND: ui/e2e/ad1202-bridge-stations.spec.ts:536 (a list of names); the rest are the components and T1, T3, and
-          BridgeEnvironmentFeed.ad1202.test.tsx:504
+   RUN:   git grep -n -E "Lock thread|Unlock thread|connect-phone|toggleLock" refs/review/w17-main -- ui/src ui/e2e tests
+          scripts desktop/src   (one command)
+   FOUND: 26 hits. In ui/e2e only ad1202-bridge-stations.spec.ts:536 (a list of names). The rest are BridgeSystem.tsx,
+          FullSystem.tsx, ConnectPhoneCard.tsx, T1, T3 and BridgeEnvironmentFeed.ad1202.test.tsx:504
    HOLDS: yes
 A4 CLAIM: the clipboard is written in four production files
-   RUN:   Grep "navigator\.clipboard|isSecureContext" in ui/src
-   FOUND: ArtifactViewer.tsx:117, ConnectPhoneCard.tsx:70, clipboard.ts:11 and :13, CodeWorkstation.tsx:208; the rest are tests
+   RUN:   git grep -n -E "navigator\.clipboard|isSecureContext" refs/review/w17-main -- ui/src
+   FOUND: outside tests, ArtifactViewer.tsx:117, ConnectPhoneCard.tsx:70, clipboard.ts:11 and :13, CodeWorkstation.tsx:208
+          (and :205, a comment)
    HOLDS: yes
 A5 CLAIM: BF-1121 is free
    RUN:   git log --all subjects; prompts/bf-11[12]*.md on every ref and in two worktrees; git branch --list -a "*bf-11*";
           gh issue list and gh search issues; the saved text of #2034; roadmap.md
    FOUND: nothing above BF-1120
-   HOLDS: yes (run again before the commit)
+   HOLDS: on 2026-12-23. PENDING: run again before the commit
 ```
