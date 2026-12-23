@@ -53,7 +53,7 @@ Files:
    - Start is `pending` (the shared `Button`: focusable, `aria-busy`, activation blocked) and reads `Creating…`;
    - the chips and the picker are `inert`, because the request already carries the participants;
    - Cancel and Escape still close the modal, as before.
-4. **After a failure** the modal stays open with its selection, and Start can be pressed again. A press of Start for a group clears the text.
+4. **After a failure,** if the modal is still mounted when it arrives, the modal stays open with its selection and shows the text, and Start can be pressed again. A press of Start for a group clears the text.
 5. A 1:1 (one crew member selected) sends no create request and is unchanged.
 
 **Rejected:**
@@ -165,8 +165,8 @@ SEARCH:
 ```
 REPLACE:
 ```tsx
- *                 (createdThreads.ts), in both paths. BF-1119: one creation at a time; a
- *                 failed one keeps the modal and its selection and says why.
+ *                 (createdThreads.ts), in both paths. BF-1119: one creation at a time; if the
+ *                 modal is still mounted when one fails, it keeps its selection and says why.
 ```
 
 **NC-E2**
@@ -311,7 +311,7 @@ REPLACE:
 T1-E1 is not in stage `tests`: its stubbed failure is the new return value, which the base would take for a thread.
 
 **Harness notes.**
-- TP uses the real `threadApi` with a stubbed `fetch`, so each case crosses from the HTTP answer to the text or the opened room.
+- TP uses the real modal and `threadApi` with a stubbed `fetch` and a recording presenter. Its cases go from the HTTP answer to the text, to the request to present the room, or to both. They do not show a room opening.
 - "No answer" is a rejected fetch (`TypeError('Failed to fetch')`). The refusal has the route's shape (§1 item 3).
 - G-P1 and G-P2 hold a request. The press that starts it is inside the `try`, and the `finally` releases it.
 
@@ -335,8 +335,9 @@ Totals: 6 new instances, 6 red, 0 green.
 
 **TP (new file `ui/src/components/chats/__tests__/NewChatModal.start.f105.test.tsx`):** (M1)
 ```tsx
-/* BF-1119 (#2034 F105): Start sends one create request at a time, and a creation that gives no group says why. The real
- * modal, threadApi and store; only `fetch` is stubbed. */
+/* BF-1119 (#2034 F105): Start sends one create request at a time, and a creation that hands back no thread says why.
+ * The modal, threadApi and store are real; `fetch` is stubbed and the destination presenter is a recorder, so a success
+ * ends at the request to present the room. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
@@ -426,7 +427,7 @@ describe('New Chat group creation (BF-1119, #2034 F105)', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('G-P1 while a creation runs, a second press sends nothing and the selection cannot change; the answer opens one room', async () => {
+  it('G-P1 while a creation runs, a second press sends nothing and the selection cannot change; the answer requests one room presentation', async () => {
     const release = holdNextCreate();
     const start = pickTwo();
     const picker = screen.getByTestId('add-participant-popover');
@@ -513,7 +514,7 @@ REPLACE:
 | R10 | nc | `          {creating ? 'Creating…' : 'Start chat'}` | `          {'Start chat'}` | G-P1 |
 | R11 | ta | `    return { failure: 'no_answer', status: null };` | `    return { failure: 'unreadable', status: null };` | G-N1 (no answer) |
 | R12 | ta | `  if (!res.ok) return { failure: 'refused', status: res.status };` | (an empty line) | G-N1 (a refusal) |
-| R13 | ta | `  return data && typeof data.id === 'string'` | `  return data` | G-N1 (a body with no thread id) |
+| R13 | ta | `    : { failure: 'unreadable', status: res.status };` | `    : data ?? { failure: 'unreadable', status: res.status };` | G-N1 (a body with no thread id) |
 
 **No rows** for: imports and comments; `flexShrink`, `lineHeight` and the status element's style (layout, which §12's check reads); TS-E1 (it keeps the sidebar's existing silent return, and no case covers that return).
 
@@ -556,7 +557,8 @@ The peak memory of these runs is not measured. If a run hits the cap, split it i
 
 - The request's URL and `init`, and the server's route.
 - The 1:1 path (one crew member selected).
-- A Cancel during a creation: the creation goes on, and its room is added to Conversations without opening. If that creation fails, nothing is shown, because the modal is gone.
+- A Cancel during a creation: the creation goes on, and its room is added to Conversations without opening. If that creation fails, nothing is shown, because the modal is gone. A New Chat opened after the Cancel has its own pending state, so its Start can send a request while the cancelled creation still runs.
+- New Chat opened from Add people in a crew room with no thread: it stays mounted when the profile agent changes to another crew member with no thread, as on the base. `NewChatModal`'s `live` flag turns false only when the modal itself unmounts, so a creation that succeeds after that change still presents its group (§9 row 3).
 - The sidebar's New chat button: its behaviour is the base's (§9 row 1).
 - A request the vessel never answers keeps Start pending until the browser gives up. Cancel still works.
 - **At idle** (no creation, no failure) Start is now the shared `Button`, and the empty spacer beside it is an empty status element with the same `flex`. §12's layout check measures both.
@@ -568,6 +570,7 @@ The peak memory of these runs is not measured. If a run hits the cap, split it i
 **New rows to file on #2034** (after a duplicate search):
 1. The sidebar's New chat button (Compact and Mobile) has the same two defects: no in-flight guard, and a failed creation returns silently (`ThreadSidebar.tsx:683-690`). The collapsed sidebar is 56 px wide, so where a text goes is a design choice.
 2. **For the main lane, after an HXI step:** `POST /api/threads` (`threads.py:250`) declares no `Depends(require_crew_scope)`. Same class and order of work as F277: the HXI sends the token first, then the route is gated.
+3. **Pre-existing; found by reading, not run.** New Chat opened from Add people in a crew room with no thread survives a change of the profile agent to another crew member with no thread, and a group creation that succeeds after the change presents the earlier room's group over the newly selected one. `AgentProfilePanel.tsx:875` mounts `ProfileChatTab` and `ProfileChatTab.tsx:2938` mounts `EmptyChatAddPeople`, both without a key; `EmptyChatAddPeople.tsx:27` holds the open flag and `:68-70` renders the modal from it. Smallest repair: `key={agentId}` on `EmptyChatAddPeople`, with a displacement case between two rooms with no thread. The existing displacement case (`innerLayers.focusReturn.ad1308s3a.test.tsx:509-535`) uses two rooms that have threads, whose header is keyed (`ProfileChatTab.tsx:2923`).
 
 ## 10. Review brief (paste to the Diff Reviewer)
 
@@ -576,7 +579,7 @@ The peak memory of these runs is not measured. If a run hits the cap, split it i
 > **Verify these properties:**
 > 1. `createThread` never rejects, takes its live mark before the request, fences the thread it returns, and returns the `failure` and `status` of §2 item 1 for each answer.
 > 2. Both callers handle a failure before they use the thread.
-> 3. For a group, a press of Start clears the text and marks the creation running before the request. Every answer ends the running state. A failure sets its text and changes nothing else.
+> 3. For a group, a press of Start clears the text and marks the creation running before the request. Every answer ends the running state. A failure that arrives while the modal is mounted sets its text and changes nothing else.
 > 4. While a creation runs, Start sends nothing on another press, and the chips and picker are `inert`. Cancel and Escape still work.
 > 5. Each text is true for every answer that shows it.
 > 6. The 1:1 path and a Cancel during a creation behave as on the base.
@@ -590,11 +593,11 @@ The peak memory of these runs is not measured. If a run hits the cap, split it i
 **Before step 3:** `grep -c -F "### BF-1119 -- " DECISIONS.md` prints 0.
 
 1. **This prompt:** append `## Build notes` (M1's results, the run counts, the campaign of record, §12's layout check, any departures).
-2. **`PROGRESS.md`:** a new top entry with the host's local date. Heading: `**BF-1119 (<date>), #2034 F105 -- New Chat sends one create request at a time and says why a group was not made.**` Bullets: cause (§1), change (§2; the Captain rebuilds `ui/dist`, no restart), tests, reach (validated in jsdom; live reach not measured), the contract path. The word `open` must not be in the heading's first 120 characters.
+2. **`PROGRESS.md`:** a new top entry with the host's local date. Heading: `**BF-1119 (<date>), #2034 F105 -- New Chat sends one create request at a time and says why it has no new thread to show.**` Bullets: cause (§1), change (§2; the Captain rebuilds `ui/dist`, no restart), tests, reach (validated in jsdom; live reach not measured), the contract path. The word `open` must not be in the heading's first 120 characters.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
-   ### BF-1119 -- a New Chat group creation runs once and says why it failed (`<date>`, #2034 F105)
-   - **The rule.** While a group creation runs, Start sends nothing more and the selection is locked. A creation that gives no group keeps the modal and its selection and shows which failure it was: a refusal with its HTTP status, no answer, or an answer that could not be read. Only a refusal says the vessel turned it down; the other two say the group may exist.
+   ### BF-1119 -- New Chat sends one create request at a time and says why it has no new thread to show (`<date>`, #2034 F105)
+   - **The rule.** While a group creation runs in a mounted New Chat, that modal's Start sends nothing more and its selection is locked. If the modal is still mounted when a failure arrives, it keeps its selection and shows which failure it was: a refusal with its HTTP status, no answer, or an answer that could not be read. Only a refusal says the vessel turned it down; the other two say the group may exist.
    - **Why.** Start had no in-flight guard, so a second press made a second group, and every failure was one silent `null`.
    - **Rejected.** A guard alone; native `disabled` while pending; a picker left usable while the request runs.
 4. **`docs/development/roadmap.md`** and **`docs/research/reference-projects.md`:** no row.
@@ -654,13 +657,16 @@ git ls-tree refs/review/bf1118-c1 <files>
   580243d04e9afc966b8cef378e44a3389b821c86 ui/src/components/ui/Button.tsx
   a059017751a407bac67787aca39ff0a4bdfce5c5 ui/src/utils/crewScopeFetch.ts
 git diff --stat d120cd426 refs/review/bf1118-c1 -- ui src     (nothing printed)
-git log refs/review/bf1118-c1 -5 -- NewChatModal.tsx          newest f2930e614 2026-12-05
+git log -1 --format="%h %ad" --date=short refs/review/bf1118-c1 -- ui/src/components/chats/NewChatModal.tsx
+  f2930e614 2026-12-05
 NewChatModal.tsx, AddParticipantPopover.tsx, Button.tsx, crewScopeFetch.ts: whole files
 threadApi.ts 1-60, 495-554; ThreadSidebar.tsx 15-64, 672-711, 920-1134
 callLive.bf1027.test.ts 405-528 (the census regex accepts `AD791aChatThreadView | CreateThreadFailure`)
 src/probos/routers/threads.py 38-42, 250-263
-grep -c -F " * principles stack." threadApi.ts                1
-grep -c -F "if (!thread) return;" ThreadSidebar.tsx           1
+EmptyChatAddPeople.tsx: whole file; AgentProfilePanel.tsx 780-894; ProfileChatTab.tsx 453-469, 2885-2940; App.tsx 135
+innerLayers.focusReturn.ad1308s3a.test.tsx 500-539; navigation/destinations.ts 56-80
+grep -c -F " * principles stack." ui/src/components/sidebar/threadApi.ts                1
+grep -c -F "if (!thread) return;" ui/src/components/sidebar/ThreadSidebar.tsx           1
 ```
 
 ### Absence Verified (2026-12-23)
