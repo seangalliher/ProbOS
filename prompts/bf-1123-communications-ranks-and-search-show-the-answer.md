@@ -3,7 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-23
 **Status:** Ready for review. Written against `refs/review/w5-docs` `714dd6b347fa6b7916c42de411a3380f8effa557` and BF-1121's stage `final`. If a blob differs from §15 at the build base, re-anchor mechanically, and ask the Architect if a design point moves.
 **Dependencies:** BF-1121 (`unconfirmedNote` in `bridgeWrites.ts`) and BF-1120 (`useStore.ts`), both merged first.
-**Estimated tests:** §4. 26 new test instances (26 red, 0 green) in 1 new test file. No existing test file changes.
+**Estimated tests:** §4. 27 new test instances (27 red, 0 green) in 1 new test file. No existing test file changes.
 **Save as:** `prompts/bf-1123-communications-ranks-and-search-show-the-answer.md`
 
 ## 0. Scope
@@ -51,7 +51,7 @@ Files:
 
    When another rank is then sent (item 2), the text of the earlier answer is not shown: the later change decides.
 5. **The settings read.** If the store's settings were set while a read ran (by a confirmed change or by another read), the read is made again and its answer is not applied. A read that fails leaves the ranks and shows, above the first section, why it failed, followed by `The ranks shown here may not be the vessel's.` The next read that succeeds takes the text away.
-6. **The search.** A station starts a search only when none of its own runs. Starting one clears the earlier results and text. If the station closes first, the answer is not shown, and a station opened again can start another search before that answer arrives. The outcome is the vessel's rows, or one text:
+6. **The search.** A station starts a search only when none of its own runs. Starting one clears the earlier results and text. If the station closes first, the answer is not shown, and a station opened again can start another search before that answer arrives. For a query with an unpaired surrogate the base sends no request; this change sends U+FFFD in the surrogate's place. In the texts, `<query>` is the query as sent. The outcome is the vessel's rows, or one text:
 
    | Answer | Text |
    |---|---|
@@ -376,10 +376,12 @@ SEARCH:
 REPLACE:
 ```tsx
     if (searching || !searchQuery.trim()) return;
-    const url = `/api/wardroom/dms/archive?q=${encodeURIComponent(searchQuery)}`;
+    // `encodeURIComponent` throws on an unpaired surrogate, so U+FFFD takes its place.
+    const query = searchQuery.replace(/\p{Surrogate}/gu, '\ufffd');
+    const url = `/api/wardroom/dms/archive?q=${encodeURIComponent(query)}`;
     setSearching(true);
     setFound(NO_SEARCH);
-    setFound(searchOutcome(await sendWrite(url, {}), searchQuery));
+    setFound(searchOutcome(await sendWrite(url, {}), query));
     setSearching(false);
 ```
 
@@ -492,8 +494,9 @@ REPLACE:
 | S-2 | red | premise: one search. `findByTestId('comms-search-status')` rejects |
 | S-3 | red | premise: one search. After a second Enter the list of searches has two entries |
 | S-4 | red | premise: the first search shows its row, and a second is sent. While it runs the earlier row is still there |
+| S-5 | red | premise: the search box holds the typed query. The list of searches is empty: the base sends no request |
 
-Totals: 26 new instances, 26 red, 0 green.
+Totals: 27 new instances, 27 red, 0 green.
 
 **Green guards (existing, unchanged):** `BridgeSystemComms.ad1202.test.tsx` (the labels, the pending Search, the 24 px controls and the count of fields); `BridgeEnvironmentFeed.ad1202.test.tsx`; `convertedAreas.guard.test.ts` (no raw control in `BridgeCommunications.tsx`).
 
@@ -874,6 +877,16 @@ describe('BF-1123 the message search', () => {
     }
     expect(await screen.findByText('Warp core status')).toBeInTheDocument();
   });
+
+  it('S-5 an unpaired surrogate in a query is sent as U+FFFD, and the text names the query as sent', async () => {
+    const typed = 'warp \ud83d\ude80 \ud800'; // a surrogate pair, then an unpaired surrogate
+    const { searches } = vessel();
+    await openStation();
+    search(typed);
+    expect(screen.getByRole('textbox', { name: 'Message History Search' })).toHaveValue(typed);
+    expect(searches()).toEqual([`${ARCHIVE_URL}?q=warp%20%F0%9F%9A%80%20%EF%BF%BD`]);
+    expect((await screen.findByTestId('comms-search-status')).textContent).toBe('The vessel\'s search found nothing for "warp \ud83d\ude80 \ufffd".');
+  });
 });
 ```
 
@@ -916,6 +929,7 @@ describe('BF-1123 the message search', () => {
 | R20 | bc | `    if (searching \|\| !searchQuery.trim()) return;` | `    if (!searchQuery.trim()) return;` | S-3 |
 | R21 | bc | `    setFound(NO_SEARCH);` | (an empty line) | S-4 |
 | R22 | bc | `        {found.note && <div role="status" data-testid="comms-search-status" style={NOTE_STYLE}>{found.note}</div>}` | (an empty line) | S-1, S-2 |
+| R23 | bc | `    const query = searchQuery.replace(/\p{Surrogate}/gu, '\ufffd');` | `    const query = searchQuery;` | S-5 |
 
 **No rows** for imports, comments and styles. BF-1120's rows on `useStore.ts` are not rerun: no line they mutate changes.
 
@@ -938,7 +952,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
 | Oracle | orchestrator, before M1 | §4's stage lists, then §3's | On a tree that holds BF-1120 and BF-1121: apply stage `tests`, then stage `final`. Each SEARCH matches exactly once, ignoring leading whitespace. Each §6 `old` occurs once at stage `final`. Type-check the emitted files of stage `final` in a scratch tree. | the base tree; each stage's sha256 |
-| M1 | Builder | TP | Run M1 on the base. §4's table must hold: 26 red at the named assertions. Any departure is a hard stop. | each case's result and first failing assertion |
+| M1 | Builder | TP | Run M1 on the base. §4's table must hold: 27 red at the named assertions. Any departure is a hard stop. | each case's result and first failing assertion |
 | M2 | Builder | CS, US-E1 to US-E4, BC-E1 to BC-E6 | Run A: all green. | the run's counts; the four files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 | the campaign of record |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11; §12 | the whole-suite count; the tracking |
@@ -980,7 +994,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 > 4. Neither store action rejects.
 > 5. Each text is true for every answer that shows it. In a change's text the HXI's own words say "refused" only for a crew-scope refusal; a reason the vessel gives is quoted as it came.
 > 6. A mounted station starts a search only when none of its own runs, and the outcome it shows belongs to the last search it started.
-> 7. The three requests are the base's URL, method and body, sent through `sendWrite`.
+> 7. The three requests are the base's URL, method and body, sent through `sendWrite`. For a search query with an unpaired surrogate the base sends no request, and this change sends one with U+FFFD in its place.
 > 8. With no text and nothing running, the rendered markup is the base's, apart from generated ids.
 > 9. In `useStore.ts` only the lines of US-E1 to US-E4 change.
 > 10. Each new case asserts its premise first, and every held request is released in a `finally`.
