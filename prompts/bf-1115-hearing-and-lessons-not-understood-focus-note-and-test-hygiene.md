@@ -1,4 +1,4 @@
-# BF-1115 -- the hearing guard and the Lessons tab name an answer they did not understand and the tab reads the lesson again, the delete dialog leaves a note that says why it closed and takes the focus only when it would be lost, and two test files wait with patience and release what they hold (#1990 UH-F9, UH-F13, UH-F18, UH-F23, UH-F24)
+# BF-1115 -- the hearing guard and the Lessons tab name an answer they did not understand and the tab reads the lesson again, the delete dialog leaves a note that says why it closed and takes the focus only when no element holds it, and two test files wait with patience and release what they hold (#1990 UH-F9, UH-F13, UH-F18, UH-F23, UH-F24)
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-22
 **Status:** Ready to build after the HXI batch 2 (BF-1110, BF-1111, BF-1112) merges, in its own branch. Blocks are written against `bfcf902d807504dc5bec9855ca7bc2381ce81996`. If a blob differs at the build base, re-anchor mechanically, and ask the Architect if a design point moves.
@@ -38,7 +38,7 @@ Files:
 2. **UH-F13.** While the delete dialog is open, `chosen` can become empty in three ways (`LessonRecordings.tsx:237-240`): a new `groups` prop, a recording added to `player.removedNow`, or `selected` changing.
    - The closing effect then sets `confirming` false (`:257`).
    - The focus effect (`:250`) then finds the Delete button disabled or absent, and `resultsRef.current` null, because `outcomes` was cleared when the dialog opened (`:348`).
-   - Nothing takes the focus. After a new `groups` or a `removedNow` change, Cancel unmounts and the focus is left on `<body>`. After a deselection (the row checkboxes stay usable while the dialog is open, `:164-175`), the focus is on that checkbox and stays there.
+   - Nothing takes the focus. When a new `groups` or a `removedNow` change closes the dialog, the focus is left on `<body>` if the focused element unmounts: Cancel (where opening the dialog put the focus, `:246`) or the dialog's Delete, or the checkbox or Play button of a row that stops being kept (`:170-177`, `:183-191`). A control that survives keeps the focus. After a deselection (the row checkboxes stay usable while the dialog is open, `:164-175`), the focus is on that checkbox and stays there.
    - The lists of earlier crews render with `heading={null}` (`LessonProgress.tsx:154`).
 3. **UH-F18.** When the guard's status is `error`, `speechMicVerdict` returns `unchecked` (`speechMicGuard.ts:33`). Its text says "because the vessel did not answer" (`:61`). The guard's status is `error` when the store's status is `error` (`:88-90`), and that happens for:
    - a network failure;
@@ -57,7 +57,7 @@ Files:
 1. **UH-F9.** Each `vi.waitFor` in the file passes `WORKER_PATIENCE_MS` (10 000 ms). The describe `issue1367 actual worker module over MessageChannel` takes `{ timeout: 60_000 }`. A case there makes at most five waits (§5).
 2. **UH-F13.** When `confirming` is true and `chosen` is empty, the closing effect closes the dialog and sets `nothingLeft`.
    - While `nothingLeft` is true, the list shows the note `Delete confirmation closed: no kept recording was selected.` (`role="status"`, `tabIndex={-1}`, `data-testid="delete-nothing-left"`). The text is true for each way `chosen` empties (§5): a reload, `removedNow`, a deselection.
-   - When the dialog closes, the focus goes to the first of these that exists: the enabled Delete button, the results, the note. The note takes it only when the focus is on `<body>` or nowhere (it was in the dialog). A checkbox that cleared the last choice keeps the focus, as on the base.
+   - When the dialog closes, the focus goes to the first of these that exists: the enabled Delete button, the results, the note. The note takes it only when no element holds the focus, that is, when the active element is `<body>` or null. A surviving control that holds the focus keeps it, as on the base: a checkbox that cleared the last choice, or any other control reached by Tab while the dialog was open (the dialog does not trap the focus). A focused row control that a reload removes leaves the focus on `<body>`, and the note takes it.
    - Opening the dialog clears `nothingLeft`.
 3. **UH-F18.** The guard's status takes a fourth value, `not_understood`.
    - `hearingForGuard` returns it when the store's status is `error` and `notUnderstood` is true.
@@ -134,8 +134,8 @@ REPLACE:
     else if (wasConfirming.current) {
       const button = deleteButtonRef.current;
       // After a deletion the selection is empty and the button disabled: the results take the focus. When the
-      // dialog closed because no kept recording was selected, the note that says so takes it, but only if the focus
-      // is on <body> or nowhere (it was in the dialog): a checkbox that cleared the last choice keeps it (UH-F13).
+      // dialog closed because no kept recording was selected, the note that says so takes it, but only if no element
+      // holds the focus (the active element is <body> or null): a surviving control keeps it (UH-F13).
       const focusLost = document.activeElement === null || document.activeElement === document.body;
       (button !== null && !button.disabled ? button : resultsRef.current ?? (focusLost ? nothingLeftRef.current : null))?.focus();
     }
@@ -1090,7 +1090,7 @@ No `tsc` while a gate runs.
 >    - The two texts name the causes `HearingStatus.tsx:174-177` names.
 > 2. `LessonRecordings.tsx`:
 >    - The closing effect sets `nothingLeft` whenever it closes the dialog.
->    - The focus chain is: enabled button, then results, then the note, and the note only when the focus is on `<body>` or nowhere. A checkbox that cleared the last choice keeps the focus (F13-R2).
+>    - The focus chain is: enabled button, then results, then the note, and the note only when no element holds the focus (the active element is `<body>` or null). A surviving control that holds the focus keeps it, such as a checkbox that cleared the last choice (F13-R2).
 >    - The note's text is true for each way §5 lists that empties `chosen`.
 >    - Opening the dialog clears the note.
 >    - Check it against every path in §5 that empties the selection, and against the `heading={null}` instance.
@@ -1126,7 +1126,7 @@ No `tsc` while a gate runs.
    - **Cause** (§1);
    - **Change** (§2; the Captain rebuilds `ui/dist`, no restart);
    - **Tests:** "§4's counts; the mutation campaign of record";
-   - "reach: UH-F13 is seen by a keyboard user when a reload removes the chosen recordings while the dialog is open (a deselection there shows the note and leaves the focus on the checkbox); UH-F18's reworded unchecked text is seen when the speech path opens while no hearing read has given a state (a network failure, an HTTP error, the 3 s bound, a rejected load), and its new not_understood text needs a first hearing read that answers 200 with a body the HXI cannot read; UH-F23 needs a 2xx action answer the HXI cannot read; UH-F9 and UH-F24 are test-only; validated in jsdom";
+   - "reach: UH-F13 is seen by a keyboard user when a reload removes the chosen recordings while the dialog is open: the note shows, and takes the focus when no element holds it then, as when the focus was on Cancel (a deselection there shows the note and leaves the focus on the checkbox); UH-F18's reworded unchecked text is seen when the speech path opens while no hearing read has given a state (a network failure, an HTTP error, the 3 s bound, a rejected load), and its new not_understood text needs a first hearing read that answers 200 with a body the HXI cannot read; UH-F23 needs a 2xx action answer the HXI cannot read; UH-F9 and UH-F24 are test-only; validated in jsdom";
    - the contract path.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
@@ -1134,11 +1134,11 @@ No `tsc` while a gate runs.
    - **The rule.**
      - The speech-mic guard names the cause the hearing block names: not_understood when no read has given a state and the latest answered 200 with a body the HXI did not understand; otherwise unchecked ("the hearing state could not be read"). The states it refuses are unchanged.
      - The Lessons tab reads the status again after an action answer it did not understand, as after lesson_not_found and not_allowed_now.
-     - When the delete dialog closes because no kept recording is selected, a note says so; it takes the focus only when the focus left with the dialog.
+     - When the delete dialog closes because no kept recording is selected, a note says so; it takes the focus only when no element holds it (the active element is the body or null), and a surviving control that holds the focus keeps it.
    - **Why.**
      - "The vessel did not answer" was false for a 200 not understood and for an HTTP error.
      - The shown lesson stayed unconfirmed after an answer that was not understood.
-     - The keyboard position was lost.
+     - After a reload closed the dialog while Cancel held the focus, no element held it.
    - **Rejected.** A focusable heading (the embedded lists have none); a field on unchecked; re-reading after a network failure; aborting the store's read in the test reset.
 4. **`docs/development/roadmap.md`:** no row.
 5. **`docs/research/reference-projects.md`:** no row (UI plumbing; no row examined).
@@ -1151,7 +1151,7 @@ No `tsc` while a gate runs.
 
 ## 12. PR text rules and the live check
 
-**Title:** `HXI: the speech guard names a hearing answer it did not understand, the Lessons tab re-reads after an action answer it did not understand, the delete dialog's note takes a lost focus, two test files wait longer and release held answers` (235 characters). It contains no `AD-` or `BF-`, and none of close, fix or resolve.
+**Title:** `HXI: the speech guard names a hearing answer it did not understand, the Lessons tab re-reads after an action answer it did not understand, the delete dialog's note takes the focus no element holds, two test files wait longer and release held answers` (249 characters). It contains no `AD-` or `BF-`, and none of close, fix or resolve.
 
 **Body:**
 - UI only. The Captain rebuilds `ui/dist` himself (`cd ui; npm run build`, then Ctrl+Shift+R); no vessel restart.
@@ -1215,7 +1215,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
   - an HTTP error first read (the reworded `unchecked` text);
   - a never-settling read under fake timers (`:220`, now released);
   - a network failure after an action (F23-L2: no re-read);
-  - a reload during a deletion in flight: the closing effect already closes the dialog then, and the focus stays on the note when the results or the failure appear.
+  - a reload during a deletion in flight: the closing effect already closes the dialog then; the note takes the focus only if no element holds it at that moment, and the results or the failure that appear later do not move the focus, because the focus effect runs only when `confirming` changes.
 
 ## 15. Verified Against Codebase (2026-12-22 at `bfcf902d807504dc5bec9855ca7bc2381ce81996`; read by path at `D:\ProbOS-worktrees\speech-hxi-f115`; git run by commit id, `git -C` denied)
 
