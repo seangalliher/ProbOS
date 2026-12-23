@@ -405,3 +405,67 @@ describe('ServiceReadiness scope population', () => {
     expect(view.container).not.toHaveTextContent('initialization checks');
   });
 });
+
+// BF-1116 (#2034 F37): the System view's Shutdown shows the text for the vessel's answer (src/probos/routers/system.py:384-438).
+describe("BF-1116 the System view's Shutdown shows the vessel's answer", () => {
+  let originalFetch: typeof global.fetch;
+  let shutdownReply: () => Response | Promise<Response>;
+  let shutdownFetch: ReturnType<typeof vi.fn<typeof fetch>>;
+
+  beforeEach(() => {
+    originalFetch = global.fetch;
+    const router = makeRouter();
+    shutdownFetch = vi.fn<typeof fetch>().mockImplementation(() => Promise.resolve(shutdownReply()));
+    global.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => (
+      String(input) === '/api/system/shutdown' ? shutdownFetch(input, init) : router(input)
+    )) as typeof fetch;
+  });
+
+  afterEach(() => {
+    cleanup();
+    global.fetch = originalFetch;
+  });
+
+  /** Arms the control and confirms it: the second press sends the request. */
+  function confirmShutdown(): void {
+    const button = screen.getByRole('button', { name: 'SHUTDOWN' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+  }
+
+  const ROWS: Array<[string, () => Response | Promise<Response>, string]> = [
+    ['acceptance', () => res({ status: 'shutting_down', reason: '' }), 'The vessel accepted the shutdown request.'],
+    ['a refusal (500)', () => res({ detail: 'Internal Server Error' }, false, 500), 'The vessel refused the shutdown request (500).'],
+    ['no answer', () => Promise.reject(new TypeError('Failed to fetch')), 'The shutdown request got no answer from the vessel.'],
+  ];
+
+  it.each(ROWS)('S-F1 Shutdown answered with %s shows its text', async (_label, reply, text) => {
+    shutdownReply = reply;
+    render(<FullSystem />);
+    confirmShutdown();
+    expect(shutdownFetch).toHaveBeenCalledWith('/api/system/shutdown', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: '' }),
+    });
+    expect((await screen.findByTestId('system-shutdown-status')).textContent).toBe(text);
+  });
+
+  it('S-F2 a second request clears the earlier text while it runs; its answer then shows', async () => {
+    let release: ((response: Response) => void) | undefined;
+    shutdownReply = () => res({ detail: 'Internal Server Error' }, false, 500);
+    render(<FullSystem />);
+    confirmShutdown();
+    expect(shutdownFetch).toHaveBeenCalledTimes(1);
+    expect((await screen.findByTestId('system-shutdown-status')).textContent).toBe('The vessel refused the shutdown request (500).');
+    shutdownReply = () => new Promise<Response>((resolve) => { release = resolve; });
+    try {
+      confirmShutdown();
+      expect(shutdownFetch).toHaveBeenCalledTimes(2);
+      expect(screen.queryByTestId('system-shutdown-status')).toBeNull();
+    } finally {
+      await act(async () => { release?.(res({ status: 'shutting_down', reason: '' })); });
+    }
+    expect((await screen.findByTestId('system-shutdown-status')).textContent).toBe('The vessel accepted the shutdown request.');
+  });
+});
