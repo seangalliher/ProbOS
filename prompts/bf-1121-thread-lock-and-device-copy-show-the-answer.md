@@ -805,11 +805,13 @@ describe('BF-1121 the copy says what the browser did', () => {
     seed({ config: { discovery: { enabled: true, hostname: 'probos' } } });
   });
 
-  it.each([
+  const ROWS: Array<[string, boolean, () => void]> = [
     ['a page with no clipboard (an http address on the LAN)', false, () => undefined],
     ['a write the browser refuses', true, () => undefined],
     ['a write the browser refuses while the console throws', true, () => { throw new Error('no console'); }],
-  ] as const)('C-1 %s: the card says so and shows no check mark', async (_label, secure, warn) => {
+  ];
+
+  it.each(ROWS)('C-1 %s: the card says so and shows no check mark', async (_label, secure, warn) => {
     vi.spyOn(console, 'warn').mockImplementation(warn);
     const writeText = vi.fn().mockRejectedValue(new DOMException('denied', 'NotAllowedError'));
     browser(secure, secure ? { writeText } : undefined);
