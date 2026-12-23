@@ -8,7 +8,7 @@ For current state (latest AD/BF, test counts, what's next) read `PROGRESS.md` an
 
 | Agent | File | Model | Role |
 |---|---|---|---|
-| `claude-architect` | `.claude/agents/claude-architect.md` | Opus 5.5 | Drafts and reviews build prompts, triages failures, makes architectural decisions, updates trackers. Does not write production code. |
+| `claude-architect` | `.claude/agents/claude-architect.md` | Opus 5.6 | Drafts and reviews build prompts, triages failures, makes architectural decisions, updates trackers. Does not write production code. |
 | `claude-builder` | `.claude/agents/claude-builder.md` | Sonnet 5.5 | Executes one build prompt from `prompts/`: code, focused tests, section audit, tracker updates. Makes no architectural decisions. |
 | `claude-diff-reviewer` | `.claude/agents/claude-diff-reviewer.md` | Haiku 5.5 | Adversarial pre-commit review: does the next component accept this change? Read-only. |
 
@@ -33,7 +33,7 @@ An alternative to the all-Claude workflow above, for when the build and gate run
 
 1. **`claude-architect`** drafts or reviews the build prompt and saves it in `prompts/`, with its dated **Verified Against Codebase** section and its **Drafted by** / **Revised by** provenance line (see `.claude/agents/claude-architect.md`, Prompt Drafting Standards). It does not build, review the diff or run the gate.
 2. **The Copilot orchestrator builds it.** The Copilot Builder, the GPT-6.1 Sol Diff Reviewer and the single receipted broad gate run there, per `.github/agents/orchestrator.agent.md`, selected as **ProbOS Orchestrator** in the agent picker.
-3. **The orchestrator calls `claude-architect` itself** for every Architect step — drafting, option ranking, hard-stop and test-failure triage — through `scripts/claude_architect.py`, which runs the Claude Code CLI headless (`claude -p --agent claude-architect --model claude-opus-5-5`) on the Captain's claude.ai login. No relay by the Captain is needed. The script refuses to run unless the CLI is logged in through claude.ai with no API-key, token, non-official base-URL, profile or provider variable set (environment or settings `env` block); the Copilot `Architect` is the reported fallback.
+3. **The orchestrator calls `claude-architect` itself** for every Architect step — drafting, option ranking, hard-stop and test-failure triage — through `scripts/claude_architect.py`, which runs the Claude Code CLI headless (`claude -p --agent claude-architect --model claude-opus-5-6`) on the Captain's claude.ai login. No relay by the Captain is needed. The script refuses to run unless the CLI is logged in through claude.ai with no API-key, token, non-official base-URL, profile or provider variable set (environment or settings `env` block); the Copilot `Architect` is the reported fallback.
 
 The Captain can still run `claude-architect` directly from a Claude Code session; the prompt and provenance rules are the same. Headless runs log their raw JSON to `logs/architect/` (gitignored).
 

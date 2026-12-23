@@ -2,7 +2,7 @@
 
 Why this exists (2026-10-10): the Copilot orchestrator needs an Architect it can
 call without the Captain relaying messages, and the Captain wants that Architect
-to be the Claude Code `claude-architect` (Opus 5.5) billed to the Claude plan.
+to be the Claude Code `claude-architect` (Opus 5.6) billed to the Claude plan.
 Copilot cannot launch Claude Code subagents, and picking `claude-architect`
 from the Copilot agent picker runs the file under Copilot instead. A terminal
 call to the Claude Code CLI is the bridge: the orchestrator runs this script the
@@ -69,7 +69,7 @@ from pathlib import Path
 from typing import Callable
 
 AGENT = "claude-architect"
-MODEL = "claude-opus-5-5"
+MODEL = "claude-opus-5-6"
 DEFAULT_TIMEOUT_SECONDS = 3600
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 # Anthropic recommends at least `high` for intelligence-sensitive work, and
