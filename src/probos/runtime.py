@@ -211,6 +211,7 @@ if TYPE_CHECKING:
     from probos.identity_key_binding import IdentityKeyBinding  # AD-1196
     from probos.identity_service import IdentityService  # AD-1346 M1a
     from probos.infrastructure.backup import BackupResult, BackupService
+    from probos.knowledge.claim_currency import ClaimCurrencyMonitor  # AD-1302 S1
     from probos.knowledge.records_store import RecordsStore
     from probos.knowledge.store import KnowledgeStore
     from probos.ontology import VesselOntologyService
@@ -554,6 +555,7 @@ class ProbOSRuntime:
     identity_key_binding: IdentityKeyBinding | None  # AD-1196
     identity_service: IdentityService | None  # AD-1346 M1a: built at Phase 2 entry, released with the identity registry
     admission_service: AdmissionService | None  # AD-1346 M3a: set in start() after identity_service; set to None in shutdown
+    claim_currency: ClaimCurrencyMonitor | None  # AD-1302 S1: set in start() while records.claim_currency_shadow_enabled is on
     admission_shadow_store: AdmissionShadowStore | None  # AD-1346 M3b: opened in start() before admission_service; stopped in shutdown
     admission_shadow_recorder: ShadowRecorder | None  # AD-1346 M3b: started in start() after its store; stopped in shutdown before it
     pool_scaler: PoolScaler | None
@@ -1271,6 +1273,7 @@ class ProbOSRuntime:
         self.identity_key_binding: IdentityKeyBinding | None = None  # AD-1196
         self.identity_service: IdentityService | None = None  # AD-1346 M1a: set at Phase 2 entry in start()
         self.admission_service: AdmissionService | None = None  # AD-1346 M3a: set after identity_service in start()
+        self.claim_currency: ClaimCurrencyMonitor | None = None  # AD-1302 S1: set in start() while its switch is on
         self.admission_shadow_store: AdmissionShadowStore | None = None  # AD-1346 M3b: set in start() once it opened
         self.admission_shadow_recorder: ShadowRecorder | None = None  # AD-1346 M3b: set in start() once it started
 
@@ -3520,7 +3523,15 @@ class ProbOSRuntime:
         self.decision_pre_clearance_store = comm.decision_pre_clearance_store  # AD-1214
         self.continue_extension_permit_store = comm.continue_extension_permit_store  # AD-1323
         self.tool_registry = comm.tool_registry
+        # AD-1302 S1: the claim currency monitor over the Records store, while its switch is on (off by default). Set on
+        # every start, so a second start with the switch off keeps no earlier monitor.
+        self.claim_currency = None
+        if self.config.records.claim_currency_shadow_enabled is True and self._records_store is not None:
+            from probos.knowledge.claim_currency import ClaimCurrencyMonitor
+
+            self.claim_currency = ClaimCurrencyMonitor(self._records_store)
         if self.tool_registry is not None:  # AD-1343: every tool path ends in check_and_invoke
+            self.tool_registry.set_claim_currency(self.claim_currency)  # AD-1302 S1: in shadow; None checks nothing
             self.tool_registry.set_stop_gate(self.agent_stops)
             self.tool_registry.set_admission(self.admission_service)  # AD-1346 M3c: its shadow statement; None shadows nothing
         if isinstance(self.llm_client, OpenAICompatibleClient):  # AD-1346 M3d3a (D127): the model gateway's sink check; None checks nothing

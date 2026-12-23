@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from probos import work_item_steps as owned_steps
 from probos.admission.seam import hold_at, shadow_at  # AD-1346 M3c; hold_at: AD-1346 M3d2
+from probos.knowledge.claim_currency import claim_ledger_scope  # AD-1302 S1
 from probos.cycle_trace import (  # AD-1360
     CycleIdRegistry, bind_cycle, current_cycle_id, cycle_scope, is_cycle_registry, new_cycle_id, unbind_cycle,
 )
@@ -8477,7 +8478,9 @@ class CognitiveAgent(BaseAgent):
         # it refuses): a root in the carrier when the registry issues one, ended on every path by the finally. It blocks nothing.
         _intent_hold = hold_at(getattr(getattr(self, "_runtime", None), "admission_service", None), presented_id=self.id, work_kind="intent", seam=SEAM_INTENT, child=False)
         try:
-            return await self._handle_admitted_intent(intent)
+            # AD-1302 S1: the Records claims this intent's context is shown, for the tool sink; None holds no ledger.
+            with claim_ledger_scope(getattr(getattr(self, "_runtime", None), "claim_currency", None)):
+                return await self._handle_admitted_intent(intent)
         finally:
             _intent_hold.end()
 

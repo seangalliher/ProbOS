@@ -15,10 +15,11 @@ import json
 import logging
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from probos.cognitive.episodic import reciprocal_rank_fusion  # AD-979c / BF-684
+from probos.knowledge import claim_currency  # AD-1302 S1
 from probos.knowledge.archive_store import LABEL_THIS_CREW, inheritance_label  # AD-1341 S2
 from probos.knowledge.records_store import (  # BF-1015 S2 (#1904)
     CONTENT_CHARS_KEY,
@@ -51,6 +52,8 @@ class OracleResult:
     # Default-OFF: only populated for the episodic tier when the Oracle's
     # match_reason gate is enabled; "" everywhere else (byte-identical).
     match_reason: str = ""
+    # AD-1302 S1: the (reader_id, reader_department) a records result was retrieved for, while a claim ledger is held.
+    records_reader: tuple[str, str] | None = field(default=None, repr=False, compare=False)
 
 
 # AD-688: Tier 6 (graph) tunables — inline caps, NOT config (escalate to
@@ -740,6 +743,11 @@ class OracleService:
                     query_text, k=k_per_tier,
                     reader_id=reader_id, reader_department=reader_department,
                 )
+                if claim_currency.CURRENT_CLAIM_LEDGER.get() is not None:
+                    # AD-1302 S1: each result keeps the reader it was retrieved for, so no renderer looks it up again.
+                    tier_results = [
+                        replace(r, records_reader=(reader_id, reader_department)) for r in tier_results
+                    ]
                 all_results.extend(tier_results)
             except Exception:
                 logger.debug("Oracle: Tier 2 (records) query failed", exc_info=True)
@@ -843,6 +851,7 @@ class OracleService:
 
         lines = ["=== ORACLE QUERY RESULTS ==="]
         char_count = len(lines[0])
+        rendered: list[tuple[OracleResult, str]] = []  # AD-1302 S1: each result shown here, with its line
 
         for r in results:
             meta_parts = []
@@ -883,10 +892,16 @@ class OracleService:
             if char_count + len(line) + 1 > max_chars:
                 break
             lines.append(line)
+            rendered.append((r, line))
             char_count += len(line) + 1
             if sources_out is not None:
                 sources_out.append((r.source_tier, str(r.metadata.get("path") or "")))
 
+        # AD-1302 S1: a generator, so nothing is computed without a claim ledger; it never raises here.
+        claim_currency.offer_claims(
+            ((r.source_tier, r.metadata, r.records_reader, line) for r, line in rendered),
+            via=claim_currency.VIA_QUERY_FORMATTED,
+        )
         lines.append("=== END ORACLE RESULTS ===")
         return "\n".join(lines)
 
