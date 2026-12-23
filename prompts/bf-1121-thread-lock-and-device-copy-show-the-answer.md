@@ -1047,7 +1047,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 - **Prerequisites:** `ui/dist` rebuilt; the page reloaded with Ctrl+Shift+R; the vessel running; at least one unlocked thread in the Bridge's thread list.
 - **Actions:**
   1. On the Bridge, expand Communications and press an unlocked thread's lock. **Expected:** the icon changes to a closed lock. Press it again: it changes back.
-  2. Only if `discovery.enabled` is true, the vessel is bound to the LAN and it has no crew-scope token configured (the page reads its settings without one, and after a refused first read the card does not show, §9): open the HXI from another device at `http://<the vessel's LAN address>:<port>`, open the System view, and press the copy button of Connect a Device. **Expected:** "The browser did not copy the address. Select it and copy it by hand."
+  2. Only if the vessel is bound to the LAN: open the HXI from another device at `http://<the vessel's LAN address>:<port>` and open the System view. If that page does not show the Connect a Device card, skip this action: the card needs a settings snapshot with `discovery.enabled` true, and a refused first read leaves the snapshot absent (§9). If it shows the card, press the card's copy button. **Expected:** "The browser did not copy the address. Select it and copy it by hand."
   3. Optional, during a planned restart: stop the vessel with the page open and press an unlocked thread's lock. **Expected:** "Lock got no answer from the vessel. The thread may still have been locked." and the icon unchanged. What the HXI shows after it loses its socket was not read here. If the row is gone, nothing is attributed.
 - **Not visible on demand:** an error answer, and the pending state.
 
