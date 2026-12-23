@@ -853,3 +853,76 @@ A7 CLAIM: a page's only source of notifications is its event socket
           api.py:420-423 and auth.py:88-108 (the socket is refused before it is served)
    HOLDS: yes
 ```
+
+## Build notes
+
+Written at M3 on 2026-12-23 (the host's local date; the clock times below are UTC) from the tree at `0d7eaeb0f` (the branch `fix/bf-1116-bridge-writes-show-the-vessels-answer-20261222`, on top of BF-1116's code `06f7f049b`; BF-1118's code is `25cacd519`; the last merge brought `origin/main` `4feda6493`, the merge of the main lane's pull request #2241, with nothing under `ui/`), the Builder's report and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's (25 new test instances, all red on the base, in 3 existing test files: 10 in T1, 10 in T2 and 5 in T3; ten existing assertions in 4 test files loosened, their cases green before and after; 5 mutation rows, and BF-1116's 28 rerun); the figures below are measurements, each labelled with its command and tree. The contract is the Architect's design and draft of 2026-12-23 (wave 1b of the HXI queue; Opus 5.6), written against BF-1116's stage `final` over `d120cd426`. The build took three review rounds of the contract: round 1 returned `NOT READY` with two findings (P3, P4), round 2 `NOT READY` with two (P3, P4), both regressions of the round-1 repair and both prose, and round 3 `READY` with `Size findings: 0` and nothing to repair.
+
+### What was built
+
+- `14a3f78e1` BF-1118: the build prompt (the five Bridge writes send the page's crew-scope token, and a refusal by the crew-scope check shows the crew-scope words) (c0)
+- `c52fe3007` BF-1118: the build prompt after review round 1 (where the crew-scope words can show, and the DECISIONS rule limited to non-OK answers) (c1)
+- `a05c24a45` BF-1118: the build prompt after review round 2 (the condition for notification cards is the event socket's own check, and the evidence rows name a frozen tree) (c2, the candidate of round 3)
+- `25cacd519` BF-1118: the five Bridge writes send the page's crew-scope token, and a refusal by the crew-scope check shows the crew-scope words (M1 and M2 together)
+- `0d7eaeb0f` Merge `origin/main` (`4feda6493`) into the branch (clean; `ui/` is `25cacd519`'s)
+
+The change's own files, `git diff --numstat 06f7f049b 25cacd519 -- ui`:
+
+```
+1	1	ui/src/components/approvals/__tests__/ApprovalsKeyboard.bf724.test.tsx
+38	3	ui/src/components/bridge/FullSystem.test.tsx
+46	7	ui/src/components/bridge/__tests__/BridgeNotifications.test.tsx
+64	3	ui/src/components/bridge/__tests__/BridgeSystemComms.ad1202.test.tsx
+14	11	ui/src/components/bridge/bridgeWrites.ts
+```
+
+The code change is one file. `bridgeWrites.ts`: `sendWrite` calls `crewScopeFetch` (`utils/crewScopeFetch.ts`, imported only) instead of `fetch`: `Authorization: Bearer <t>` when the page address has a non-empty `?token=<t>`, none otherwise, and the request is `mode: 'same-origin'`, `redirect: 'error'`, `cache: 'no-store'`; the whole call, including a synchronous throw while the headers are built, sits inside the `catch` that gives `status: null`. Each of the four note functions, for an answer that is not OK, returns `crewScopeRefusal(status, body)` when that is not `null` (401 `missing_or_malformed_authorization`, 401 `invalid_token`, 403 `crew_scope_token_unavailable`, matched on status and code together) and otherwise BF-1116's text with the status. No call site, component, style or server file changes, and no new string. The four test files take the 25 new instances and loosen ten `init` pins to `expect.objectContaining(...)` on the path, the method and (T2, T3) the body; each of the five sites has one case that compares its whole `init`.
+
+| File | At the base (BF-1116's `06f7f049b`, the working-tree CRLF form) | At `25cacd519` (the oracle's stage final) |
+|---|---|---|
+| `bridgeWrites.ts` | `07250B812066218E47ECB1BFDD4BB38219B7F7E9A3FCDB55B037D4328969AB4B` (6,928 bytes) | `4859EAD75960B63ECC7AD58A8A7F336688CE2C43BA57DCCA6DECCD312867052E` (7,417 bytes) |
+| `BridgeNotifications.test.tsx` (T1) | `724BFEB8176A79FB41E8E3A002058C68DAF1CA9091232A5935605D1FBF2BE168` (28,180 bytes) | `2C8CDFDD1C76A371EDE6BDC5B1466EA389DD7E699724EAFEA7B9466F1FE7744F` (30,608 bytes) |
+| `BridgeSystemComms.ad1202.test.tsx` (T2) | `F1A094FC69EC29F530CB6FA5BB6D50752BC85B6DF16B07451899A4693BFF0870` (26,593 bytes) | `04DCCB8210A1E748B11913649213652C1DECC99F337F8F27989ACDA851067610` (29,757 bytes) |
+| `FullSystem.test.tsx` (T3) | `50D0DBB7B37651CE23081CA89DD62076756F3EC2690059D6702632BFDFED9694` (23,049 bytes) | `BA125C28BC2B04D9E72E44E29989F7D163EA99BC150FA73057D57E9186A5E820` (25,165 bytes) |
+| `ApprovalsKeyboard.bf724.test.tsx` (T4) | `9E6A30B59867E29157C7E541B4518EEBD9DB8DAAA6A372EDB7449B48095AF822` | `DDEFEB5F296D214BC02E15247DB6EFD3D68DC2E811EF0A78C25D5025212473F7` (23,419 bytes) |
+
+The five files equal the files the orchestrator's script emitted from the contract's blocks (`check_blocks_bf1116.py` patched for this contract: 6 production blocks, 13 test blocks and 0 new files, each SEARCH once, working-tree line endings, CRLF); the orchestrator compared the sha256 of every file after the Builder applied the blocks (all five equal, and again at the staged diff and at the commit). The type-check oracle (`tsc_oracle.ps1`, BF-1116's and this change's emitted files over `d120cd426`) exited 0 in 22 s before the build.
+
+### Red first (M1) and the focused set (M2)
+
+The guarded runs (`vitest_guarded.ps1`, one worker, a 1,024 MB cap, `--reporter=verbose`; each row is the run's summary line, read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`):
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Run M1 on the base (the orchestrator, `base-bf1118-m1`; BF-1116's final over `d120cd426` plus stage `tests`) | scratch tree | 4 | 25 failed, 151 passed (176) |
+| Run M1 (the Builder, `m1-bf1118-red`; the production file at BF-1116's, M1's tests) | the branch at M1 | 4 | 25 failed, 151 passed (176) |
+| Run A (the Builder, `m2-bf1118-runA`) | `25cacd519` | 12 | 290 passed (BF-1116's 265 + 25); 216 `not wrapped in act` lines, the same as BF-1116's |
+
+The 25 red cases are exactly the 25 new instances (N-T1 x4, N-C1 x6 in T1; B-T1 x4, B-C1 x6 in T2; S-T1 x2, S-C1 x3 in T3); each passes its premise (one request, to the control's path) and fails at the assertion the contract's section 4 table names: the request cases at the `init` comparison (the base's has no `mode`, `redirect` or `cache`, and no `authorization` on a page opened with `?token=`), the refusal cases at the status text (the base shows `The vessel refused Mark read (401).`, or the same with another control or `(403)`). The other 151 cases of the four files are green on the base. In `bridgeWrites.ts` `await fetch(` occurs 0 times and `await crewScopeFetch(` once.
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_spec.py` (not in the repository; a row counts as killed only when EVERY case id its cell names fails, the run is complete, its stderr log is found and no framework timeout occurred; the baseline needs exit 0), one guarded run of the killer's test file(s) per row, the file restored and hashed after each run, on a scratch tree holding the candidate's five files over BF-1116's code (11:29 to 11:41Z on 2026-12-23). **BF-1118's five rows** (6 runs; record `bf1118-campaign.json`): the BASE (T1, T2, T3) passed 157 of 157; R1 (`crewScopeFetch` back to `fetch`) failed 10 of 157 (N-T1 x4, B-T1 x4, S-T1 x2); R2 (Mark read's refusal line) 3 of 57, the three N-C1 instances of Mark read; R3 (Accept's) 3 of 57, the three of Accept; R4 (Mark all read's) 3 of 31; R5 (the shutdown note's) 6 of 100 (B-C1 x3 and S-C1 x3). **BF-1116's 28 rows rerun at this final** (29 runs; record `bf1116-at-1118-campaign.json`; its R10's `old` aimed at the changed line, as the contract's section 6 says; the contract's file with that one row swapped is the runner's input): the BASE passed 157 of 157 and every row was killed by every case its cell names: R1 1 of 57, R2 1 of 57, R3 4 of 57, R4 1 of 57, R5 1 of 57, R6 5 of 57, R7 1 of 57, R8 4 of 31, R9 1 of 31, R10 10 of 100, R11 5 of 157, R12 10 of 57, R13 28 of 57, R14 2 of 57, R15 2 of 57, R16 2 of 57, R17 1 of 31, R18 10 of 31, R19 1 of 31, R20 9 of 31, R21 1 of 31, R22 9 of 69, R23 1 of 69, R24 to R27 2 of 31 each (R27: B-R1 and B-R3) and R28 1 of 31 (B-R3). 0 restore failures in the 35 runs, and every run ended as expected.
+
+### Type check, the whole UI suite and the browser
+
+- `npx tsc -b` and the whole UI suite on the merged tree (`0d7eaeb0f`; its `ui/` tree is `25cacd519`'s): `npx tsc -b` through `tsc_guarded.ps1` (milestone `bf1116-1118-0d7eaeb0f`, 12:09Z): **exit 0** in 29.9 s (peak 1,390 MB). The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards, no gate running): **573 files, 6,923 tests passed and 1 skipped** (BF-1115's 6,861 plus BF-1116's 37 new cases and this change's 25; BF-1115's run had one skip too). Shard 1 (`hxi-b1116-1118-s1`, 11:43:34 to 11:55:32Z on 2026-12-23): 287 files and 3,594 tests in 716 s, peak tree 1,362 MB, runner exit 0; shard 2 (`hxi-b1116-1118-s2`, 11:55:35 to 12:05:51Z): 286 files and 3,329 tests, 1 skipped, in 614 s, peak 1,474 MB, runner exit 0. The live archive (`archive.db`, 61,440 bytes, modified 2026-12-19 09:41:45Z) was unchanged after each shard (`LIVE UNCHANGED: True`). The merge of `origin/main` (`4feda6493`) changed nothing under `ui/`, so the run stands for the branch's head; CI's `ui-tests` job runs the suite again on the pull request.
+- **A real browser** (Chromium through Playwright against vite dev servers, every request answered inside the browser by the Authorization header it carries, base against candidate; 2026-12-23 11:24 to 11:30Z; records `live-bf1118-base.result.json` and `live-bf1118-candidate.result.json`): the contract's runs T (`/?token=tok-bf1118`), N (`/`), W (`/?token=stale`) and L (`/?token=tok-bf1118` with the vessel locked: 403 `crew_scope_token_unavailable`), each pressing Mark read, Accept, Mark all read, the Bridge's Shutdown (SHUTDOWN, then CONFIRM) and the System view's Shutdown. On the candidate every one of the 20 cells carries the header the contract names (`Bearer tok-bf1118`, none, `Bearer stale`, `Bearer tok-bf1118`), shows the text it names (in T BF-1116's, here the shutdown acceptance and no text for the other three; in N `The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.`; in W `The token in this page's address was refused. Nothing was sent.`; in L `The crew-scope token cannot be read on the vessel. Nothing was sent.`), has no `token=` in any request URL, and raised no page error. On BF-1116's final the same run N sends no header and shows `The vessel refused ... (401).` at every control. Run N at 390 and 1280 px: the crew-scope texts (81 characters) wrap to two lines (24 px for Mark all read and Shutdown, 26 px for Mark read; the Bridge's header 65 px with BF-1116's text, 77 px with this one), each fits its element (`scrollWidth` not above `clientWidth`) and the heading, Mark all read, Pin and Close stay on one line. A routed stub cannot show a gated route of a real vessel: the four routes are ungated today, and the refusal texts need the main lane's change.
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builder), by reading, and a candidate review of the built diff.
+
+- **Round 1** (the whole candidate, 26 minutes): `NOT READY`, two findings. R1 (P3): a page opened without `?token=` on a vessel with a crew-scope token gets no notifications, because the vessel refuses its event socket (`auth.py:95-108`), so the live check's step 2 and the note for the desktop shell were false. R2 (P4): the DECISIONS sentence was not limited to non-OK answers. The Architect repaired it with 10 pairs.
+- **Round 2** (the delta): `NOT READY`, two findings, both regressions of the repair and both prose: R1 (P3) the HTTP check strips the presented token and the socket check does not, so a configured token with a space at either end is matched by the socket while every request is refused (401 `invalid_token`): a general implication between the two checks was false; R2 (P4) an Absence row named a mutable work tree. The Architect repaired it with 5 pairs: the contract now states the socket's own condition and two examples of a page that has its cards while its writes are refused, and the Absence row names a frozen tree.
+- **Round 3** (the delta of the five hunks): `READY`, `Size findings: 0`, nothing to repair; it confirmed that nothing else in the contract changed (one file, 6 insertions and 6 deletions between the candidates).
+- **The built candidate** (the staged diff, about 10 minutes): `READY`, `Size findings: 0`, no finding; it traced the five sites through `crewScopeFetch`, the three answers against `auth.py:52-72`, the Playwright stubs and the BF-1116 seam, and read each of the 25 new cases as red with its production block reverted.
+
+### Departures
+
+None. The five files equal the oracle's stage final, and the Builder (a fresh `claude-sonnet-5.5` agent, in one delegation of about 6 minutes, with the host window open and no refused run) applied every block once and returned no finding against the contract or the tree.
+
+### Findings recorded
+
+- **Stated limits** (the contract's sections 9 and 12): a redirect makes the request reject (`redirect: 'error'`), so a control would show its no-answer text (none of the four handlers redirects); a token the browser cannot put in a header makes `crewScopeFetch` throw before the request, and the control shows its no-answer text; the page's own `?token=` in the address is #2034 F267; where the crew-scope words can show: a page's notifications come only from its event socket, which a vessel with a token refuses for a page with no token or a wrong one, so on such a page only the two Shutdown controls can show them.
+- **For the main lane** (the server step of the contract's section 9 row 5 of BF-1116): the four routes can gain `Depends(require_crew_scope)` now; the note in section 11 step 7 is posted on #2173 after the merge.

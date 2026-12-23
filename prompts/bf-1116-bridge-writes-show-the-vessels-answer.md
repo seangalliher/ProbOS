@@ -1693,3 +1693,89 @@ A11 CLAIM: no issue or #2034 row covers the four routes of §9 row 5
    RUN:   gh issue view 2200 and 1523 (body and comments) | grep -i -E "system/shutdown|api/notifications|ack-all"   FOUND: nothing
    HOLDS: yes (F277 on #2034 covers the Ward Room's writes only; search again before filing)
 ```
+
+## Build notes
+
+Written at M3 on 2026-12-23 (the host's local date; the clock times below are UTC) from the tree at `0d7eaeb0f` (the branch `fix/bf-1116-bridge-writes-show-the-vessels-answer-20261222`, cut from `origin/main` `6aedfc6c8`, merged with `origin/main` `d120cd426` (the merge of the BF-1115 pull request) at `af932a280` and with `origin/main` `4feda6493` (the merge of the main lane's pull request #2241) at `0d7eaeb0f`; BF-1118's code, the next contract on this branch, is `25cacd519`), the Builder's report and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's (37 new test instances, all red on the base, in 3 existing test files: 20 in T1, 13 in T2 and 4 in T3; 28 mutation rows); the figures below are measurements, each labelled with its command and tree. The contract is the Architect's design and draft of 2026-12-22 (wave 14 of the HXI queue), written against `bfcf902d8`. The build took four review rounds of the contract and one round-three brake decision: round 1 (the whole candidate) returned `NOT READY` with ten findings (four P2, three P3, three P4); round 2 (the delta) `NOT READY` with five (two P3, three P4); round 3 (the delta) `NOT READY` with two (one P3 injected-only and inherited, one P4); the round-three brake (a fresh read-only Architect call on Opus 5.6) held the design and chose `continue`; round 4 (one repaired sentence) returned `READY`.
+
+### What was built
+
+- `80858a30c` BF-1116: the build prompt (c0)
+- `5da722e48` BF-1116: the build prompt after review round 1 (a card's write is held by notification id in the Bridge and the Notifications section opens for it, the two wraps are conditional, and the other repairs of the ten findings) (c1)
+- `f574a53ba` BF-1116: the build prompt after review round 2 (a late answer publishes only to the write that started it and a new case for that, the held cases start inside their `try`, and four wording repairs) (c2)
+- `bd108bab5` BF-1116: the build prompt after the round-three brake (one sentence of the omission note stated exactly) (c3, the candidate of round 4)
+- `af932a280` Merge `origin/main` (`d120cd426`, the merge of BF-1115) into the BF-1116 branch
+- `06f7f049b` BF-1116: the five Bridge writes show the vessel's answer (M1 and M2 together: the tests first and the production files)
+- `0d7eaeb0f` Merge `origin/main` (`4feda6493`, the merge of pull request #2241) into the branch (clean: no file changed on both sides; nothing under `ui/` changed on main)
+
+The change's own files, `git diff --numstat d120cd426 06f7f049b -- ui`:
+
+```
+37	8	ui/src/components/BridgePanel.tsx
+22	10	ui/src/components/bridge/BridgeNotifications.tsx
+18	9	ui/src/components/bridge/BridgeSystem.tsx
+64	0	ui/src/components/bridge/FullSystem.test.tsx
+16	7	ui/src/components/bridge/FullSystem.tsx
+134	0	ui/src/components/bridge/__tests__/BridgeNotifications.test.tsx
+193	0	ui/src/components/bridge/__tests__/BridgeSystemComms.ad1202.test.tsx
+136	0	ui/src/components/bridge/bridgeWrites.ts
+```
+
+The code is one new module and four edited components. `bridgeWrites.ts` (new): `sendWrite(input, init)` calls `fetch` once with the `init` it was given, never rejects and returns `{ ok, status, body }` (`status` is `null` exactly when the fetch rejected); four note functions (`markReadNote`, `acceptNote`, `markAllReadNote`, `shutdownNote`) map an answer to the text a control shows (21 strings) or to `null`; `NotificationWrites` is a small external store, read with `useSyncExternalStore`, holding one `{ busy, text }` entry per notification id: `run` publishes an answer only to the entry that call put (an entry that left the list or was replaced is not overwritten), and `retain` drops the entries of notifications that left the vessel's list. `BridgeNotifications.tsx` (Mark read and Accept, both pending while either runs, a `role="status"` text under Accept), `BridgePanel.tsx` (the Bridge holds one `NotificationWrites` for all its cards, so a card's write survives the vessel's acknowledgement moving it from Attention to Notifications; the Notifications section opens when its set of cards with a running write or a text changes to a non-empty one; Mark all read is pending and its text is a row inside the measured header, which gains `flexWrap: 'wrap'` only while the text shows), `BridgeSystem.tsx` and `FullSystem.tsx` (a status row under the Shutdown control; the Bridge's shutdown group gains `flexWrap: 'wrap'` only while the note shows). Every request's URL and `init` are unchanged.
+
+| File | At the base (`d120cd426`, the working-tree CRLF form) | At `06f7f049b` (the oracle's stage final) |
+|---|---|---|
+| `bridgeWrites.ts` | absent | `07250B812066218E47ECB1BFDD4BB38219B7F7E9A3FCDB55B037D4328969AB4B` (6,928 bytes) |
+| `BridgeNotifications.tsx` | `6F6459BFBBBDFD2FBEDE5E4A8666D4B64A389D93E2D0501FF2359D4C09D7CA9A` (15,997 bytes) | `84D570C6C427E821E4F5007F5F4814337C92BE6A0FAB2D4548E8BD700DB1553B` (17,115 bytes) |
+| `BridgePanel.tsx` | `EE7510231A8689CD477CDED9473F75FC084D42770C4909FD595C6CCD8CD2EA80` (27,787 bytes) | `9B767D9CF89086D5437A7575BB0D57504286DB512EC67F86642777CC4EC24456` (29,906 bytes) |
+| `BridgeSystem.tsx` | `4403A82EC4C2CA3C07A7E3B781B8C8352398215B6EC3D08369949A718155D3DB` (9,597 bytes) | `C17805A71C342681A8EBC3399A9A9EC747481E734F1442ED9B15823A4F802A5A` (10,130 bytes) |
+| `FullSystem.tsx` | `ECCAD35AFA6219621A4225CA7EFEAB4EA0EAE6393C27142FA6CCF6885421B5FA` (10,613 bytes) | `EA0F2CDDF36B976BBAF3468C281CF978825779F6B8F5373DBFCE90E64F65B617` (11,119 bytes) |
+| `BridgeNotifications.test.tsx` (T1) | `C25ADA59A0AB8759CF65A6BEC27A9C2DF6DA13BDA36930280EF1222FC0D03571` (19,999 bytes) | `724BFEB8176A79FB41E8E3A002058C68DAF1CA9091232A5935605D1FBF2BE168` (28,180 bytes) |
+| `BridgeSystemComms.ad1202.test.tsx` (T2) | `0632D9EFC405427FE365425DD9A93A277DCD2E9310F8904CB48F3B0DCF5CEE7E` (15,647 bytes) | `F1A094FC69EC29F530CB6FA5BB6D50752BC85B6DF16B07451899A4693BFF0870` (26,593 bytes) |
+| `FullSystem.test.tsx` (T3) | `9C109C98BEEBDBF11D64168F1224A3489ABA4E3175B0008D3C707C541CD87D4A` (19,974 bytes) | `50D0DBB7B37651CE23081CA89DD62076756F3EC2690059D6702632BFDFED9694` (23,049 bytes) |
+
+The eight files equal the files the orchestrator's script emitted from the contract's blocks (`check_blocks_bf1116.py`: 18 production blocks, 3 test blocks and 1 new file, each SEARCH once, working-tree line endings, CRLF); the orchestrator compared the sha256 of every file after the Builder applied the blocks (all eight equal, and again at the staged diff and at the commit). The type-check oracle (`tsc_oracle.ps1`, the emitted files over `d120cd426`) exited 0 in 23 s before the build.
+
+### Red first (M1) and the focused sets (M2)
+
+The guarded runs (`vitest_guarded.ps1`, one worker, a 1,024 MB cap, `--reporter=verbose`; each row is the run's summary line, read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`):
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Run M1 on the base (the orchestrator, `base-bf1116-m1`; the oracle's three test files over `d120cd426`) | `d120cd426` plus stage `tests` | 3 | 37 failed, 95 passed (132) |
+| Run M1 (the Builder, `m1-bf1116-red`; the production files at the base, M1's tests) | the branch at M1 | 3 | 37 failed, 95 passed (132) |
+| Run A on the base (the orchestrator, `base-bf1116-runA`) | `d120cd426` | 12 | 228 passed; 214 `not wrapped in act` lines |
+| Run A (the Builder, `m2-bf1116-runA`) | `06f7f049b` | 12 | 265 passed (228 + 37); 216 `not wrapped in act` lines |
+| Run B on the base (`base-bf1116-runB10`, the ten files) | `d120cd426` | 10 | 204 passed; 228 `not wrapped in act` lines |
+| Run B (the Builder, `m2-bf1116-runB`) | `06f7f049b` | 10 | 204 passed; 228 `not wrapped in act` lines |
+
+The 37 red cases are exactly the 37 new instances (N-R1 x4, N-R2, N-A1 x10, N-A2, N-A3 x2, N-P1 x2, B-M1 x4, B-M2, B-P1, B-S1 x3, B-S2, B-R1, B-R2, B-R3, S-F1 x3 and S-F2); each fails after its premise at the assertion the contract's section 4 table names (the element `notification-write-status`, `bridge-ack-all-status`, `bridge-shutdown-status` or `system-shutdown-status` not found, the three `bodyUsed` negatives, B-R2's missing moved control, B-R3's missing busy state); the other 95 cases are green on the base. Run B on the base is the ten files: `BridgeFaults.test.tsx`, the eleventh, alone peaks at 1,441 MB on the base (over the 1,024 MB focused cap), so the contract's Run B drops it and the whole-suite run covers it. At stage `final`, `grep -c -F "catch { /* swallow */ }"` prints 0 over `BridgeNotifications.tsx`, 2 over `BridgeSystem.tsx` and 2 over `FullSystem.tsx` (the thread reads and the thread lock, wave 2; the base's counts are 2, 3 and 3).
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_spec.py` (not in the repository; a row counts as killed only when EVERY case id its cell names fails, the run is complete, its stderr log is found and no framework timeout occurred; the baseline needs exit 0), one guarded run of the killer's test file(s) per row, the file restored and hashed after each run, on a scratch tree holding the candidate's eight files (29 runs, 10:55 to 11:04Z on 2026-12-23; record `bf1116-campaign.json`): the BASE (the three files, unedited code) passed 132 of 132, and each of the 28 rows of section 6 was killed by every case its cell names. The failing cases per row (all within the killer run): R1 1 of 47, R2 1 of 47, R3 2 of 47, R4 1 of 47, R5 1 of 47, R6 3 of 47, R7 1 of 47, R8 2 of 21, R9 1 of 21, R10 4 of 85 (T2 and T3), R11 5 of 132 (the no-answer rows of all three files), R12 4 of 47, R13 18 of 47, R14 2 of 47, R15 2 of 47, R16 2 of 47, R17 1 of 21, R18 5 of 21, R19 1 of 21, R20 4 of 21, R21 1 of 21, R22 4 of 64, R23 1 of 64, R24 2 of 21, R25 2 of 21, R26 2 of 21, R27 2 of 21 (B-R1 and B-R3, each at its last assertion, as the contract says) and R28 1 of 21 (B-R3, at its last assertion). 0 restore failures in the 29 runs. BF-1118 edits `bridgeWrites.ts` and the same three test files, so the contract's rerun rule applies: the 28 rows were run again at BF-1118's final (its R10's `old` aimed at the changed line): 29 runs, every row killed, 0 restore failures (BF-1118's Build notes).
+
+### Type check, the whole UI suite and the browser
+
+- `npx tsc -b` and the whole UI suite on the merged tree (`0d7eaeb0f`; its `ui/` tree is BF-1118's commit's): `npx tsc -b` through `tsc_guarded.ps1` (milestone `bf1116-1118-0d7eaeb0f`, 12:09Z): **exit 0** in 29.9 s (peak 1,390 MB). The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards, no gate running): **573 files, 6,923 tests passed and 1 skipped** (BF-1115's 6,861 plus this change's 37 new cases and BF-1118's 25; BF-1115's run had one skip too). Shard 1 (`hxi-b1116-1118-s1`, 11:43:34 to 11:55:32Z on 2026-12-23): 287 files and 3,594 tests in 716 s, peak tree 1,362 MB, runner exit 0; shard 2 (`hxi-b1116-1118-s2`, 11:55:35 to 12:05:51Z): 286 files and 3,329 tests, 1 skipped, in 614 s, peak 1,474 MB, runner exit 0. `BridgeFaults.test.tsx`, the file that alone peaks at 1,441 MB on the base and is kept out of the focused Run B, ran here. The live archive (`archive.db`, 61,440 bytes, modified 2026-12-19 09:41:45Z) was unchanged after each shard (`LIVE UNCHANGED: True`).
+- **A real browser** (Chromium through Playwright against vite dev servers, every request answered inside the browser, base against candidate; 2026-12-23; records `live-bf1116-base.result.json` and `live-bf1116-candidate.result.json`): at 390 and 1280 px with no text shown, the Bridge's header (47 px), footer (63 px), wrapping and control boxes are the base's; the Mark all read text adds an 18 px row inside the header only while it shows (47 to 65 px, the four header controls on one line, spread 0); the Shutdown text adds 18 px to the footer only while it shows (63 to 81 px); every status fits its element. The base and the candidate agree on the focus: the Accept button holds it before the vessel's acknowledgement and the page body after it (F41's evidence; BF-1116 changes no focus). A held Accept stays pending through the card's move to the Notifications section and shows its text there; a late answer for a notification that left the list and came back shows nothing and leaves the card idle. No page error in any run. A routed stub cannot show a real vessel's answer, and whether a screen reader announces the new status elements was not checked.
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builder), by reading, and a candidate review of the built diff.
+
+- **Round 1** (the whole candidate): `NOT READY`, `Size findings: 1`, ten findings. R1 (P2): M2's swallow count was wrong (BridgeSystem's final is 2, not 1: verified by counting). R2 (P2): a card's local write state was lost when the vessel's acknowledgement moved the card between two sections of the Bridge (`no_action` and a dispatch acknowledge: `system.py:577-581`, `:614-615`): the "no agent responded" warning was lost. R3 (P2): "stays unread" was false for an acknowledged card. R4 (P2): the four write routes (`system.py:384`, `:544`, `:551`, `:558`) declare no `Depends(require_crew_scope)` and the contract filed no follow-up. R5 (P3), R6 (P3), R7 (P4), R8 (P4), R9 (P4, size: an unused export) and R10 (P3, injected-only: a held write left unsettled). The Architect repaired the design (the Bridge holds each card's write by notification id; the Notifications section opens for it; the two wraps are conditional) and the orchestrator measured the Run B finding.
+- **Round 2** (the delta): `NOT READY`, five findings: R1 (P3) a late answer could overwrite a newer write's entry (the store now compares the entry itself, so an answer publishes only to the write that started it); R2 (P3, injected-only) held cases that could skip their release; R3 to R5 (P4) wording, coverage accounting and an impossible baseline check.
+- **Round 3** (the delta): `NOT READY`, `Size findings: 0`, two findings: R1 (P3, injected-only, inherited, not a regression) the existing held-request tests of the three files can skip their release after an assertion failure; R2 (P4) a contract reader's reach introduced by the repair. The Architect's brake call (read-only, Opus 5.6) held the design and chose `continue`: round four is one repaired sentence, the inherited tests go to a follow-up row, and `rescope` was refused.
+- **Round 4** (the one-line delta): `READY`, `Size findings: 0`. Its one P4 corrected the inherited inventory to 9 definitions and 17 instances (T1 3 and 7, T2 2 and 2, T3 4 and 8; the `describe.each` over BridgeSystem and FullSystem doubles T3's four).
+- **The built candidate** (the staged diff, about 16 minutes): `READY`, `Size findings: 0`, three P3 findings that need no repair here (below).
+
+Round four ran before the orchestrator's measurements, which the Architect had put first because the host was closed at the time; the measurements then matched the contract's tables.
+
+### Departures
+
+None in the code: the eight files equal the oracle's stage final, and the Builder (a fresh `claude-sonnet-5.5` agent, in one delegation, with the host window opened by the orchestrator) applied every block once and returned no finding against the contract or the tree. It held the production blocks back until Run M1 had run on the base, as its brief said. One difference the build produced: Run A prints 216 `not wrapped in act` lines against the base's 214, from two existing synchronous cases in `BridgeNotifications.test.tsx` (`renders an Accept button` and `marks read through a separate native control`) that now emit one each, because the new answer reaches the subscribed card after the case has ended; both pass and no wait or `act` was added.
+
+### Findings recorded
+
+- **For #2034** (rows to file after the merge, after duplicate searches): the contract's section 9 rows 1 to 5; the held-request tests of three files that can skip their release (9 definitions, 17 instances: T1 `:224-289`, T2 `:142-175` and `:211-250`, T3 `:222-252` and `:315-354`); a note callback that throws would leave its entry busy in `NotificationWrites.run` (the four notes are total, so no route answer reaches it); the Playwright case `ui/e2e/crew-session-live-refresh.spec.ts:205-211` answers both acknowledgement routes `{ ok: true }` where the routes answer `{ acknowledged: ... }` (`system.py:544-555`), so the case now shows "could not be read" after Mark all read (it does not assert the text); the two new `not wrapped in act` lines of Run A. The base-and-candidate focus reading goes on F41.
