@@ -449,10 +449,14 @@ describe('BF-718 — an ordinary reply is spoken exactly once', () => {
     await act(async () => { await Promise.resolve(); });
 
     const msgs = useStore.getState().agentConversations.get(AGENT_ID)?.messages ?? [];
-    const last = msgs[msgs.length - 1];
 
-    expect(last.role).toBe('system');
-    expect(last.text).toContain('rbac');
+    // BF-1111 (#2034 F268): this case pinned the refusal as a per-agent buffer row, which a chat with an active thread
+    // does not show (its transcript is the thread's). The refusal is shown above the composer, as a crew-scope one is.
+    await waitFor(() => {
+      expect(screen.getByTestId('bf1102-crew-scope-notice').textContent)
+        .toBe('Policy refused this request (rbac). Nothing was sent.');
+    });
+    expect(msgs.some((m) => m.role === 'system')).toBe(false);
     expect(msgs.some((m) => m.role === 'agent' && m.text.includes('no response')))
       .toBe(false);
     // Nor may it be spoken as though the agent said it.

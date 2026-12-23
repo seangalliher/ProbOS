@@ -2,6 +2,7 @@
 // Mouth-active is best-effort — see telemetry.py docstring for semantics.
 // No emoji — all icons are inline <svg> with strokeWidth: 1.5, strokeLinecap: round.
 import { useEffect, useState } from 'react';
+import { crewScopeFetch, crewScopeSocketUrl } from '../../utils/crewScopeFetch';
 
 const AMBER = '#f0b060';
 const DIM = '#666680';
@@ -97,7 +98,7 @@ export function SelfImageTab({ agentId, isActive }: SelfImageTabProps) {
     let lastSnapshot: AvatarTelemetry | null = null;
 
     const fetchOnce = () => {
-      fetch(`/api/agent/${agentId}/avatar-telemetry`)
+      crewScopeFetch(`/api/agent/${agentId}/avatar-telemetry`)
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
         .then((data) => {
           if (!cancelled) {
@@ -134,8 +135,8 @@ export function SelfImageTab({ agentId, isActive }: SelfImageTabProps) {
     const openWebSocket = () => {
       wsOpened = false;
       try {
-        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${wsProto}//${window.location.host}/api/agent/${agentId}/avatar-telemetry-stream`;
+        // BF-1110 (#2034 F265): a socket cannot set Authorization, so the page's token rides as ?token=.
+        const wsUrl = crewScopeSocketUrl(`/api/agent/${agentId}/avatar-telemetry-stream`);
         ws = new WebSocket(wsUrl);
 
         wsTimeoutId = setTimeout(() => {
@@ -309,7 +310,7 @@ function PanelDivergenceHistory({
     let intervalId: ReturnType<typeof setInterval> | null = null;
 
     const fetchOnce = () => {
-      fetch(`/api/agent/${agentId}/avatar-telemetry/divergence-history?limit=${HISTORY_LIMIT}`)
+      crewScopeFetch(`/api/agent/${agentId}/avatar-telemetry/divergence-history?limit=${HISTORY_LIMIT}`)
         .then((r) => {
           if (r.status === 503) {
             if (!cancelled) setDisabled(true);
