@@ -29,13 +29,13 @@ Derived from all four authorities. A tree scan sees only the numbers that reache
 | Series | Highest allocated | Next free | Highest with code | Allocated above the code ceiling |
 |---|---|---|---|---|
 | AD | **AD-1433** | **AD-1434** | AD-1433 | _(none)_ |
-| BF | **BF-1112** | **BF-1113** | BF-1112 | _(none)_ |
+| BF | **BF-1113** | **BF-1114** | BF-1112 | 1113 |
 
 ## Where each layer came from
 
 | Authority | Availability | Captured | Extent |
 |---|---|---|---|
-| `git log` commit subjects | pinned snapshot | 2026-12-23T04:34:19+00:00 at `466835aa8` | 6478 subjects, 1115 numbers |
+| `git log` commit subjects | pinned snapshot | 2026-12-23T06:38:32+00:00 at `51e82a129` | 6484 subjects, 1115 numbers |
 | `DECISIONS.md, decisions-era-1-genesis.md, decisions-era-2-emergence.md, decisions-era-3-product.md, decisions-era-4-evolution.md, decisions-era-5-unification.md` | live, every run | at check time | AD/BF entry headings |
 | `PROGRESS.md, progress-era-1-genesis.md, progress-era-2-emergence.md, progress-era-3-product.md, progress-era-4-evolution.md, progress-era-5-unification.md` | live, every run | at check time | AD/BF status head lines |
 | `gh issue list --state all` | pinned snapshot (network) | 2026-10-12T09:12:39+00:00 | 1410 issues, 971 numbers |
@@ -46,7 +46,7 @@ The two pinned layers are refreshed by running the generator (`--online` for iss
 
 | State | AD | BF | Meaning |
 |---|---|---|---|
-| `allocated-open` | 47 | 23 | assigned, issue open, no shipped code |
+| `allocated-open` | 47 | 24 | assigned, issue open, no shipped code |
 | `deferred` | 0 | 0 | assigned, explicitly postponed |
 | `superseded` | 1 | 0 | replaced by a later number |
 | `retired` | 10 | 0 | abandoned, number **not** reusable |
@@ -54,7 +54,7 @@ The two pinned layers are refreshed by running the generator (`--online` for iss
 
 ## Allocated and open — **do not reuse these numbers**
 
-70 numbers. Every one is assigned. A recursive tree scan reports the ones without code as free.
+71 numbers. Every one is assigned. A recursive tree scan reports the ones without code as free.
 
 | Number | Issue | Why | Title |
 |---|---|---|---|
@@ -105,6 +105,7 @@ The two pinned layers are refreshed by running the generator (`--online` for iss
 | `AD-277` | — | mentioned by an authority, no code and no closure |  |
 | `AD-276` | — | mentioned by an authority, no code and no closure |  |
 | `AD-274` | — | mentioned by an authority, no code and no closure |  |
+| `BF-1113` | — | mentioned by an authority, no code and no closure |  |
 | `BF-1101` | — | mentioned by an authority, no code and no closure |  |
 | `BF-1100` | — | mentioned by an authority, no code and no closure |  |
 | `BF-1092` | — | mentioned by an authority, no code and no closure |  |
@@ -325,8 +326,8 @@ A *collision* below means two issues each **lead** with the identical number. Su
 9 head-shaped lines could not be parsed. A malformed or historical entry is skipped and counted, never fatal — five eras of formatting conventions are represented in these files.
 
 ```
-PROGRESS.md:3180 head-shaped line yielded no AD/BF token
-PROGRESS.md:3186 head-shaped line yielded no AD/BF token
+PROGRESS.md:3184 head-shaped line yielded no AD/BF token
+PROGRESS.md:3190 head-shaped line yielded no AD/BF token
 progress-era-3-product.md:146 head-shaped line yielded no AD/BF token
 progress-era-3-product.md:167 head-shaped line yielded no AD/BF token
 progress-era-3-product.md:190 head-shaped line yielded no AD/BF token
