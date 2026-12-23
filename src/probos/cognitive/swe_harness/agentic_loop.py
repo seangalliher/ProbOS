@@ -45,6 +45,7 @@ from probos.cognitive.swe_harness.result_offload import (
     seal_workspace_results,
 )
 from probos.cognitive.swe_harness.render_masking import RenderMask, SecretMaskerSlot
+from probos.cognitive.swe_harness.turn_diff import TurnDiffSlot
 from probos.crew_execution_usage import (
     TOKEN_SOURCE_ESTIMATED,
     TOKEN_SOURCE_MEASURED,
@@ -1369,6 +1370,9 @@ class AgenticLoop:
     # ``workspace_results`` and for the same reason: assigned after construction, so the constructor keywords the
     # AD-1152 golden pins are unchanged. None (the default) masks nothing.
     secret_masker = SecretMaskerSlot()
+    # AD-1332 S2 (#1535): the per-turn net diff's tracker (turn_diff.py), a data descriptor for the same reason. None
+    # (the default, every caller but the native build) records nothing.
+    turn_diff = TurnDiffSlot()
 
     def __init__(
         self,
@@ -2716,6 +2720,7 @@ class AgenticLoop:
         # AD-1240: the producer outcome that delivery will capture, set by whichever
         # ``from_tool_result`` site the armed loop replaces. Unarmed: always ``None``.
         delivery_source: ToolResult | None = None
+        diff_call: tuple[str, ...] | None = None  # AD-1332 S2 (#1535): a tracked call's keys, until its outcome
         try:
             invocation_context = {**context, "iteration": iteration}
             if read_context is not None:
@@ -2761,6 +2766,11 @@ class AgenticLoop:
                 invocation_context["_tool_result_presentation"] = ToolResultPresentation(
                     render_complete=render_complete,
                 )
+            # AD-1332 S2 (#1535): before a write tool runs, the tracker records the files it names, in a worker thread
+            # because it reads them (it never raises). Only the native build arms a tracker, and only a call of a tool
+            # it tracks goes to the worker: the set test runs here, so every other call costs no thread.
+            tracked = self.turn_diff is not None and self.turn_diff.tracks(use.tool_call.name)
+            diff_call = await asyncio.to_thread(self.turn_diff.note_call, use.tool_call.name, use.tool_call.arguments) if tracked else None
             raw_result = await self._executor.invoke(
                 agent_id=str(context.get("agent_id", "")),
                 tool_id=use.tool_call.name,
@@ -2788,6 +2798,8 @@ class AgenticLoop:
                 agent_rank=context.get("rank", "ensign"),
                 context=invocation_context,
             )
+            if diff_call is not None:  # AD-1332 S2 (#1535): the tracker records whether the call succeeded
+                self.turn_diff.note_outcome(diff_call, raw_result)
             if getattr(self._executor, "protected_effects_enabled", False):
                 operation_id = raw_result.metadata.get("operation_id")
                 attempt_id = raw_result.metadata.get("attempt_id")
@@ -2897,6 +2909,8 @@ class AgenticLoop:
                 else:
                     delivery_source = raw_result
         except Exception as exc:
+            if diff_call is not None:  # AD-1332 S2 (#1535): a call that raised failed for the files it names
+                self.turn_diff.note_raised(diff_call)
             failure = getattr(exc, "failure", None)
             unresolved_handle = getattr(exc, "operation_handle", None)
             if isinstance(unresolved_handle, EffectOperationHandle):
