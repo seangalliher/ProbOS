@@ -811,6 +811,39 @@ describe('the open lesson', () => {
     expect(screen.getByTestId('lesson-round')).toHaveTextContent(/^1$/);
   });
 
+  it.each([
+    ['a 200 that is not a snapshot', { ok: true }],
+    ['a snapshot of another lesson', { ...clone(lf.lessonsStatusOpen.lesson), lesson_id: 'lesson-0099', state: 'awaiting_retry', round: 3 }],
+  ])('F23-L1 after an action answer that is not understood the tab reads the status again and shows its lesson: %s', async (_name, body) => {
+    // F23-L1: the second status read reports lesson-0004 one round on.
+    const user = await openTab({
+      routes: {
+        [STATUS]: [{ body: lf.lessonsStatusOpen }, { body: statusWith({ state: 'awaiting_phrase', round: 2 }) }],
+        'POST /api/lessons/lesson-0004/next-round': { body },
+      },
+    });
+    expect(await screen.findByTestId('lesson-state')).toHaveTextContent(/^awaiting_model$/);
+    await waitFor(() => expect(routes!.callsTo(STATUS)).toHaveLength(1));
+    await user.click(screen.getByRole('button', { name: 'Next round' }));
+    expect((await screen.findByRole('alert')).textContent).toBe("The vessel's answer was not understood.");
+    await waitFor(() => expect(routes!.callsTo(STATUS)).toHaveLength(2));
+    await waitFor(() => expect(screen.getByTestId('lesson-state')).toHaveTextContent(/^awaiting_phrase$/));
+    expect(screen.getByTestId('lesson-round')).toHaveTextContent(/^2$/);
+  });
+
+  it('F23-L2 an action that could not reach the vessel does not read the status again', async () => {
+    // F23-L2: the action's POST fails as a refused connection does; the status route still answers.
+    const user = await openTab({ routes: { [STATUS]: { body: lf.lessonsStatusOpen } } });
+    expect(await screen.findByTestId('lesson-state')).toHaveTextContent(/^awaiting_model$/);
+    await waitFor(() => expect(routes!.callsTo(STATUS)).toHaveLength(1));
+    const original = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn((input: any, init: any) => (String(input).includes('/next-round')
+      ? Promise.reject(new TypeError('Failed to fetch')) : original(input, init))));
+    await user.click(screen.getByRole('button', { name: 'Next round' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not reach the vessel.');
+    expect(routes!.callsTo(STATUS)).toHaveLength(1);
+  });
+
   it('a_lesson_that_is_no_longer_open_makes_the_tab_read_the_vessel_again', async () => {
     const user = await openTab({
       routes: { [STATUS]: { body: lf.lessonsStatusOpen }, 'POST /api/lessons/lesson-0004/end': { status: 409, body: { detail: 'not_allowed_now' } } },

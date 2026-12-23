@@ -10,6 +10,17 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1115 -- an answer the HXI did not understand is named and re-read (`2026-12-22`, #1990 UH-F18, UH-F23, UH-F13)
+- **The rule.**
+  - The speech-mic guard names the cause the hearing block names: not_understood when no read has given a state and the latest answered 200 with a body the HXI did not understand; otherwise unchecked ("the hearing state could not be read"). The states it refuses are unchanged.
+  - The Lessons tab reads the status again after an action answer it did not understand, as after lesson_not_found and not_allowed_now.
+  - When the delete dialog closes because no kept recording is selected, a note says so; it takes the focus only when no element holds it (the active element is the body or null), and a surviving control that holds the focus keeps it.
+- **Why.**
+  - "The vessel did not answer" was false for a 200 not understood and for an HTTP error.
+  - The shown lesson stayed unconfirmed after an answer that was not understood.
+  - After a reload closed the dialog while Cancel held the focus, no element held it.
+- **Rejected.** A focusable heading (the embedded lists have none); a field on unchecked; re-reading after a network failure; aborting the store's read in the test reset.
+
 ### BF-1112 -- a speech-model teardown marks the conversation arm's capture lost (`2026-12-22`, #2034 F245)
 - **The rule.** A speech status with no worker (error or idle) marks the conversation arm's capture lost; the next status with a worker clears the mark and queues one retap, which taps only while the status still has a worker. The arm's end clears the mark. live() reads false while the mark is set, so a press restarts the capture.
 - **Why.** terminateTransformersStt publishes idle and cancels every capture; before this change an idle cleared or skipped the mark, so the arm stayed deaf while live() read true, and the press did nothing.

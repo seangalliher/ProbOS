@@ -123,7 +123,7 @@ describe('speechMicGuard.check', () => {
     expect(speech()?.refusal?.kind).toBe('multichannel');
   });
 
-  it('F1-G1 a first read whose input names no source is not understood, and the guard refuses as unchecked', async () => {
+  it('F1-G1 a first read whose input names no source is not understood, and the guard refuses as not understood (UH-F18)', async () => {
     // F1-G1: no read has answered yet; the track is mono and named DEVICE.
     expect(useHearingStore.getState().status).toBe('unknown');
     const state = clone(fixtures.hearingState);
@@ -131,7 +131,7 @@ describe('speechMicGuard.check', () => {
     routes = installRoutes({ [STATE]: { body: state } });
     await expect(speechMicGuard.check(streamOf(DEVICE, 1))).resolves.toBe(false);
     expect(useHearingStore.getState()).toMatchObject({ status: 'error', notUnderstood: true, input: null });
-    expect(speech()).toEqual({ label: DEVICE, channelCount: 1, armed: false, refusal: { kind: 'unchecked', label: DEVICE } });
+    expect(speech()).toEqual({ label: DEVICE, channelCount: 1, armed: false, refusal: { kind: 'not_understood', label: DEVICE } });
   });
 
   it('an_unnamed_track_is_not_the_hearing_input', async () => {
@@ -150,13 +150,23 @@ describe('speechMicGuard.check', () => {
   it.each([
     ['a network failure', () => { throw new Error('network down'); }],
     ['an HTTP 500', () => ({ status: 500, body: {} })],
-    ['a body that is not understood', () => ({ body: { agents: 'none' } })],
   ])('unchecked_when_get_fails (%s)', async (_name, handler) => {
     routes = installRoutes({ [STATE]: handler });
     await expect(speechMicGuard.check(streamOf('Microphone (Brio)', 1))).resolves.toBe(false);
     expect(speech()).toEqual({
       label: 'Microphone (Brio)', channelCount: 1, armed: false, refusal: { kind: 'unchecked', label: 'Microphone (Brio)' },
     });
+  });
+
+  it("F18-G1 a first read that answers 200 with a body that is not understood refuses as not understood, in the hearing block's words", async () => {
+    // F18-G1: the body the it.each above held until UH-F18; the hearing block says "The vessel's answer was not understood."
+    routes = installRoutes({ [STATE]: { body: { agents: 'none' } } });
+    await expect(speechMicGuard.check(streamOf('Microphone (Brio)', 1))).resolves.toBe(false);
+    expect(useHearingStore.getState()).toMatchObject({ status: 'error', notUnderstood: true });
+    expect(speech()?.refusal).toEqual({ kind: 'not_understood', label: 'Microphone (Brio)' });
+    expect(speechRefusalText(speech()!.refusal!)).toBe(
+      "Speech capture not armed: the speech path opened Microphone (Brio), and the hearing input was not checked: the vessel's answer was not understood. Reload to retry.",
+    );
   });
 
   it('unchecked_on_3s_timeout', async () => {
@@ -331,6 +341,12 @@ describe('speechMicVerdict', () => {
     expect(speechMicVerdict({ label: 'Mic', channelCount: null }, ready)).toBeNull();
   });
 
+  it('F18-V1 a read that was not understood is refused as not understood, before the device rules', () => {
+    // F18-V1: the label is the input device and the track has two channels; either device rule would refuse otherwise.
+    expect(speechMicVerdict({ label: DEVICE, channelCount: 2 }, { status: 'not_understood', inputDevice: DEVICE }))
+      .toEqual({ kind: 'not_understood', label: DEVICE });
+  });
+
   it('compares_the_label_exactly', () => {
     expect(speechMicVerdict({ label: DEVICE.toLowerCase(), channelCount: 1 }, ready)).toBeNull();
     expect(speechMicVerdict({ label: `${DEVICE} `, channelCount: 1 }, ready)).toBeNull();
@@ -365,7 +381,12 @@ describe('speechRefusalText', () => {
     [
       'unchecked',
       { kind: 'unchecked', label: 'Microphone (Brio)' },
-      'Speech capture not armed: the speech path opened Microphone (Brio), and the hearing input could not be checked because the vessel did not answer. Reload to retry.',
+      'Speech capture not armed: the speech path opened Microphone (Brio), and the hearing input was not checked: the hearing state could not be read from the vessel. Reload to retry.',
+    ],
+    [
+      'not_understood',
+      { kind: 'not_understood', label: 'Microphone (Brio)' },
+      "Speech capture not armed: the speech path opened Microphone (Brio), and the hearing input was not checked: the vessel's answer was not understood. Reload to retry.",
     ],
     [
       'hearing_input, an unnamed device',
@@ -380,7 +401,12 @@ describe('speechRefusalText', () => {
     [
       'unchecked, an unnamed device',
       { kind: 'unchecked', label: '' },
-      'Speech capture not armed: the speech path opened an unnamed device, and the hearing input could not be checked because the vessel did not answer. Reload to retry.',
+      'Speech capture not armed: the speech path opened an unnamed device, and the hearing input was not checked: the hearing state could not be read from the vessel. Reload to retry.',
+    ],
+    [
+      'not_understood, an unnamed device',
+      { kind: 'not_understood', label: '' },
+      "Speech capture not armed: the speech path opened an unnamed device, and the hearing input was not checked: the vessel's answer was not understood. Reload to retry.",
     ],
   ] as const)('refusal_texts_exact (%s)', (_name, refusal, text) => {
     expect(speechRefusalText(refusal)).toBe(text);

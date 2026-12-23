@@ -100,9 +100,11 @@ export function LessonLive({ lesson, callsign, listening }: LessonLiveProps) {
       return;
     }
     setMessage(actionFailureText(result));
-    if (result.kind === 'refused' && (result.code === 'lesson_not_found' || result.code === 'not_allowed_now')) {
-      void useLessonsStore.getState().load();
-    }
+    // The status is read again after an answer that was not understood (UH-F23) and after a refusal that says the
+    // lesson moved on.
+    const notUnderstood = result.kind === 'error' && result.status !== null;
+    const movedOn = result.kind === 'refused' && (result.code === 'lesson_not_found' || result.code === 'not_allowed_now');
+    if (notUnderstood || movedOn) void useLessonsStore.getState().load();
   };
   const actionButton = (action: LessonAction, text: string) => (
     <button
