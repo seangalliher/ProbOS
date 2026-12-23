@@ -8,6 +8,7 @@ import { Button } from '../ui/Button';
 import { Field } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
 import { Input } from '../ui/Input';
+import { sendWrite, shutdownNote } from './bridgeWrites';
 
 interface ThreadSummary {
   id: string;
@@ -91,11 +92,14 @@ export function ServiceReadiness({ status }: { status: ServiceStatusResult }): R
  * Bridge's lifecycle (which ignores a handled Escape) stays open; unarmed,
  * Escape is left to the Bridge. Blur disarms. `pending` keeps the control
  * focusable and inert to activation while the request is in flight. The
- * request itself is unchanged. */
+ * request itself is unchanged. BF-1116 (#2034 F37): a confirmed press clears the
+ * earlier note; the text for the vessel's answer (`shutdownNote`) shows under the
+ * control. */
 function ShutdownControl() {
   const [reason, setReason] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
 
   const handleShutdown = async () => {
     if (!confirming) {
@@ -103,13 +107,13 @@ function ShutdownControl() {
       return;
     }
     setSending(true);
-    try {
-      await fetch('/api/system/shutdown', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason }),
-      });
-    } catch { /* swallow */ }
+    setNote(null);
+    const text = shutdownNote(await sendWrite('/api/system/shutdown', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    }));
+    setNote(text);
     setSending(false);
     setConfirming(false);
   };
@@ -122,7 +126,7 @@ function ShutdownControl() {
   };
 
   return (
-    <div role="group" aria-label="Shutdown" style={{ display: 'flex', gap: 6, alignItems: 'flex-end', marginTop: 6 }}>
+    <div role="group" aria-label="Shutdown" style={{ display: 'flex', flexWrap: note ? 'wrap' : undefined, gap: 6, alignItems: 'flex-end', marginTop: 6 }}>
       <Field label="Reason (optional)" style={{ flex: 1 }}>
         {(reasonControl) => (
           <Input {...reasonControl}
@@ -158,6 +162,11 @@ function ShutdownControl() {
       >
         {confirming ? 'CONFIRM' : 'SHUTDOWN'}
       </Button>
+      {note && (
+        <div role="status" data-testid="bridge-shutdown-status" style={{ flexBasis: '100%', fontSize: 10, color: '#bbb', overflowWrap: 'anywhere' }}>
+          {note}
+        </div>
+      )}
     </div>
   );
 }

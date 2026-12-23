@@ -1,6 +1,6 @@
 /* Bridge Notifications — notification card extracted from NotificationDropdown (AD-325) */
 
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
 
 import type { NotificationView } from '../../store/types';
 import { useStore } from '../../store/useStore';
@@ -9,6 +9,7 @@ import { fetchNotificationContext } from '../sidebar/threadApi';
 import { hostAgentId } from '../chats/chatFilters';
 import { DEPT_COLORS } from './BridgeCards';
 import { Button } from '../ui/Button';
+import { acceptNote, markReadNote, NotificationWrites } from './bridgeWrites';
 
 export const TYPE_COLORS: Record<string, string> = {
   info: '#5090d0',
@@ -87,7 +88,7 @@ const CARD_SECONDARY: React.CSSProperties = {
   background: 'transparent', border: '1px solid #666680', borderRadius: 4, cursor: 'pointer',
 };
 
-export function NotificationCard({ notification }: { notification: NotificationView }) {
+export function NotificationCard({ notification, writes }: { notification: NotificationView; writes?: NotificationWrites }) {
   const borderColor = TYPE_COLORS[notification.notification_type] || '#5090d0';
   const isUnread = !notification.acknowledged;
   const acceptLabel = notification.suggested_action?.label;
@@ -97,6 +98,11 @@ export function NotificationCard({ notification }: { notification: NotificationV
   const cardRef = useRef<HTMLDivElement>(null);
   const offerId = PRE_CLEAR_OFFER_RE.exec(notification.action_url ?? '')?.[1] ?? null;
   const [preClear, setPreClear] = useState<PreClearState>({ state: 'idle', text: '' });
+  // BF-1116 (#2034 F39): the Bridge passes the writes of all its cards (`writes`), so a write keeps its state when the
+  // card moves between the Bridge's sections; a card mounted without them keeps its own.
+  const [ownWrites] = useState(() => new NotificationWrites());
+  const cardWrites = writes ?? ownWrites;
+  const write = useSyncExternalStore(cardWrites.subscribe, () => cardWrites.get(notification.id));
 
   useEffect(() => () => { pending.current?.cancel(); }, [notification.id]);
 
@@ -209,17 +215,16 @@ export function NotificationCard({ notification }: { notification: NotificationV
     setMessage('Room context opened.');
   }
 
+  // BF-1116 (#2034 F39): both controls are pending while the notification's entry is busy, so a press then starts
+  // nothing. A write clears the earlier text when it starts; the vessel's answer sets the text, unless the entry is no
+  // longer that write's (`NotificationWrites.run`).
   async function handleAck() {
-    try {
-      await fetch(`/api/notifications/${notification.id}/ack`, { method: 'POST' });
-    } catch { /* swallow */ }
+    await cardWrites.run(notification.id, `/api/notifications/${notification.id}/ack`, { method: 'POST' }, markReadNote);
   }
 
   async function handleAccept(e: MouseEvent) {
     e.stopPropagation();
-    try {
-      await fetch(`/api/notifications/${notification.id}/accept`, { method: 'POST' });
-    } catch { /* swallow */ }
+    await cardWrites.run(notification.id, `/api/notifications/${notification.id}/accept`, { method: 'POST' }, acceptNote);
   }
 
   async function handlePreClear(e: MouseEvent) {
@@ -346,7 +351,7 @@ export function NotificationCard({ notification }: { notification: NotificationV
         </div>
       )}
       {isUnread && (
-        <Button onClick={handleAck} style={CARD_SECONDARY}>
+        <Button onClick={handleAck} pending={write.busy} style={CARD_SECONDARY}>
           Mark read
         </Button>
       )}
@@ -359,6 +364,7 @@ export function NotificationCard({ notification }: { notification: NotificationV
         <Button
           data-testid="notification-accept"
           onClick={handleAccept}
+          pending={write.busy}
           style={{
             marginTop: 6,
             display: 'inline-flex',
@@ -381,6 +387,12 @@ export function NotificationCard({ notification }: { notification: NotificationV
           </svg>
           {acceptLabel}
         </Button>
-      )}    </div>
+      )}
+      {write.text && (
+        <div role="status" data-testid="notification-write-status" style={{ marginTop: 6, fontSize: 11, color: '#bbb', overflowWrap: 'anywhere' }}>
+          {write.text}
+        </div>
+      )}
+    </div>
   );
 }

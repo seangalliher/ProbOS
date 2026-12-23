@@ -5,6 +5,7 @@ import { Lock, Unlock, Pin } from '../icons/Glyphs';
 import DesktopConsole from '../desktop/DesktopConsole';
 import ConnectPhoneCard from './ConnectPhoneCard';
 import { ServiceReadiness } from './BridgeSystem';
+import { sendWrite, shutdownNote } from './bridgeWrites';
 import { useServiceStatus } from '../../hooks/useServiceStatus';
 import type { ServiceStatus } from '../../hooks/useServiceStatus';
 
@@ -215,19 +216,22 @@ function ThreadTable() {
   );
 }
 
+// BF-1116 (#2034 F37): a confirmed press clears the earlier note; the text for the vessel's answer (`shutdownNote`)
+// shows under the control.
 function ShutdownPanel() {
   const [reason, setReason] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
 
   const handleShutdown = async () => {
     if (!confirming) { setConfirming(true); return; }
-    try {
-      await fetch('/api/system/shutdown', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason }),
-      });
-    } catch { /* swallow */ }
+    setNote(null);
+    const text = shutdownNote(await sendWrite('/api/system/shutdown', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    }));
+    setNote(text);
     setConfirming(false);
   };
 
@@ -267,6 +271,11 @@ function ShutdownPanel() {
           {confirming ? 'CONFIRM SHUTDOWN' : 'SHUTDOWN'}
         </button>
       </div>
+      {note && (
+        <div role="status" data-testid="system-shutdown-status" style={{ marginTop: 6, maxWidth: 400, fontSize: 11, color: '#bbb', overflowWrap: 'anywhere' }}>
+          {note}
+        </div>
+      )}
     </div>
   );
 }

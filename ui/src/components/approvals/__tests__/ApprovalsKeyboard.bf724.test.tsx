@@ -230,7 +230,7 @@ describe('#1373 Bridge pointer controls', () => {
       await user.click(screen.getByRole('button', { name: 'Mark all read' }));
       expect((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(
         ([, options]) => options?.method === 'POST',
-      )).toEqual([['/api/notifications/ack-all', { method: 'POST' }]]);
+      )).toEqual([['/api/notifications/ack-all', expect.objectContaining({ method: 'POST' })]]);
       expect(onClose).not.toHaveBeenCalled();
       expect(useStore.getState().notifications?.[0].acknowledged).toBe(false);
       mounted.unmount();

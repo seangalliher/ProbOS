@@ -405,3 +405,102 @@ describe('ServiceReadiness scope population', () => {
     expect(view.container).not.toHaveTextContent('initialization checks');
   });
 });
+
+// BF-1116 (#2034 F37): the System view's Shutdown shows the text for the vessel's answer (src/probos/routers/system.py:384-438).
+describe("BF-1116 the System view's Shutdown shows the vessel's answer", () => {
+  let originalFetch: typeof global.fetch;
+  let shutdownReply: () => Response | Promise<Response>;
+  let shutdownFetch: ReturnType<typeof vi.fn<typeof fetch>>;
+
+  beforeEach(() => {
+    originalFetch = global.fetch;
+    const router = makeRouter();
+    shutdownFetch = vi.fn<typeof fetch>().mockImplementation(() => Promise.resolve(shutdownReply()));
+    global.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => (
+      String(input) === '/api/system/shutdown' ? shutdownFetch(input, init) : router(input)
+    )) as typeof fetch;
+  });
+
+  afterEach(() => {
+    cleanup();
+    global.fetch = originalFetch;
+  });
+
+  /** Arms the control and confirms it: the second press sends the request. */
+  function confirmShutdown(): void {
+    const button = screen.getByRole('button', { name: 'SHUTDOWN' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+  }
+
+  const ROWS: Array<[string, () => Response | Promise<Response>, string]> = [
+    ['acceptance', () => res({ status: 'shutting_down', reason: '' }), 'The vessel accepted the shutdown request.'],
+    ['a refusal (500)', () => res({ detail: 'Internal Server Error' }, false, 500), 'The vessel refused the shutdown request (500).'],
+    ['no answer', () => Promise.reject(new TypeError('Failed to fetch')), 'The shutdown request got no answer from the vessel.'],
+  ];
+
+  it.each(ROWS)('S-F1 Shutdown answered with %s shows its text', async (_label, reply, text) => {
+    shutdownReply = reply;
+    render(<FullSystem />);
+    confirmShutdown();
+    expect(shutdownFetch).toHaveBeenCalledWith('/api/system/shutdown', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ reason: '' }),
+    }));
+    expect((await screen.findByTestId('system-shutdown-status')).textContent).toBe(text);
+  });
+
+  it('S-F2 a second request clears the earlier text while it runs; its answer then shows', async () => {
+    let release: ((response: Response) => void) | undefined;
+    shutdownReply = () => res({ detail: 'Internal Server Error' }, false, 500);
+    render(<FullSystem />);
+    confirmShutdown();
+    expect(shutdownFetch).toHaveBeenCalledTimes(1);
+    expect((await screen.findByTestId('system-shutdown-status')).textContent).toBe('The vessel refused the shutdown request (500).');
+    shutdownReply = () => new Promise<Response>((resolve) => { release = resolve; });
+    try {
+      confirmShutdown();
+      expect(shutdownFetch).toHaveBeenCalledTimes(2);
+      expect(screen.queryByTestId('system-shutdown-status')).toBeNull();
+    } finally {
+      await act(async () => { release?.(res({ status: 'shutting_down', reason: '' })); });
+    }
+    expect((await screen.findByTestId('system-shutdown-status')).textContent).toBe('The vessel accepted the shutdown request.');
+  });
+
+  // BF-1118 (#2034): the write sends the page's `?token=` as its bearer, and each answer of `require_crew_scope`
+  // (src/probos/routers/auth.py:53, :68, :72) shows the crew-scope words.
+  describe("BF-1118 the System view's Shutdown and the page's crew-scope token", () => {
+    afterEach(() => { window.history.replaceState({}, '', '/'); });
+
+    it.each([
+      ['opened with ?token=', '/?token=tok-bf1118', { authorization: 'Bearer tok-bf1118' }],
+      ['opened without a token', '/', {}],
+    ] as const)('S-T1 a page %s sends one same-origin POST with exactly its headers', async (_page, address, authorization) => {
+      window.history.replaceState({}, '', address);
+      shutdownReply = () => res({ status: 'shutting_down', reason: '' });
+      render(<FullSystem />);
+      confirmShutdown();
+      expect(shutdownFetch).toHaveBeenCalledTimes(1);
+      const [input, init] = shutdownFetch.mock.calls[0];
+      expect(String(input)).toBe('/api/system/shutdown');
+      expect({ ...init, headers: Object.fromEntries(new Headers(init?.headers)) }).toEqual({
+        method: 'POST', body: JSON.stringify({ reason: '' }), mode: 'same-origin', redirect: 'error', cache: 'no-store',
+        headers: { 'content-type': 'application/json', ...authorization },
+      });
+      expect(await screen.findByTestId('system-shutdown-status')).toBeInTheDocument();
+    });
+
+    it.each([
+      [401, 'missing_or_malformed_authorization', 'The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.'],
+      [401, 'invalid_token', "The token in this page's address was refused. Nothing was sent."],
+      [403, 'crew_scope_token_unavailable', 'The crew-scope token cannot be read on the vessel. Nothing was sent.'],
+    ] as const)('S-C1 a %i %s answer shows the crew-scope words', async (status, detail, text) => {
+      shutdownReply = () => res({ detail }, false, status);
+      render(<FullSystem />);
+      confirmShutdown();
+      expect(shutdownFetch).toHaveBeenCalledTimes(1);
+      expect((await screen.findByTestId('system-shutdown-status')).textContent).toBe(text);
+    });
+  });
+});
