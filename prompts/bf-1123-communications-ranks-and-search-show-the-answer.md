@@ -153,8 +153,8 @@ export async function readCommunicationsSettings(): Promise<CommunicationsSettin
 }
 
 /** Asks the vessel to set `setting` to `rank` (`routers/system.py:474-488`). `null`: its answer carries both settings, this
- *  one as asked. A string is the text to show. An answer can be lost after the change was made, so no text says "refused",
- *  except the crew-scope words. */
+ *  one as asked. A string is the text to show. An answer can be lost after the change was made, so the HXI's own words
+ *  say "refused" only for a crew-scope refusal; a reason the vessel gives is quoted as it came. */
 export async function sendRankChange(setting: RankSetting, rank: string): Promise<string | null> {
   const answer = await sendWrite(SETTINGS_URL, {
     method: 'PATCH',
@@ -978,7 +978,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 > 2. Each setting has at most one change request running on a page. When it is answered, the rank chosen last is sent, unless the answer was for that rank. Ranks chosen in between are not sent.
 > 3. The loop in `updateCommunicationsSettings` ends when the rank chosen last has been answered. No path leaves `asked` set after the last answer.
 > 4. Neither store action rejects.
-> 5. Each text is true for every answer that shows it. No text of a change says "refused", except the crew-scope words.
+> 5. Each text is true for every answer that shows it. In a change's text the HXI's own words say "refused" only for a crew-scope refusal; a reason the vessel gives is quoted as it came.
 > 6. A mounted station starts a search only when none of its own runs, and the outcome it shows belongs to the last search it started.
 > 7. The three requests are the base's URL, method and body, sent through `sendWrite`.
 > 8. With no text and nothing running, the rendered markup is the base's, apart from generated ids.
@@ -1017,12 +1017,12 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 **The live check (the Captain, optional).**
 - **Prerequisites:** `ui/dist` rebuilt from this merge and the page reloaded with Ctrl+Shift+R (so the page runs this change); the vessel running (so it answers); the Bridge open with Communications expanded (so the station is mounted).
 - **Actions:**
-  1. The station does not show whether its settings read has been answered, so read the vessel's own value first. In a second tab, open `/api/system/communications/settings` at the page's scheme, host and port, and note the value of `recreation_min_rank` (`ensign` is `Ensign (all crew)`; the other labels are the same words). If the tab does not show that value, or "Minimum rank to play:" does not show the noted rank, skip this action.
-     Choose another rank. **Expected:** the select keeps the new rank, no text shows, and the second tab shows that rank when it is reloaded. Collapse Communications and expand it again: the select still shows it.
-     Whatever showed, end on the noted rank, because the setting takes effect at once: choose it and reload the second tab. If the tab shows another rank, reload the page and choose the noted rank again.
-  2. Type `zzqx` in Message History Search and press Enter. **Expected:** `The vessel's search found nothing for "zzqx".` If rows show, a DM holds that text: use another nonsense word.
-  3. Only if the station lists a DM channel: search for a word you know is in a DM thread's title or first message. **Expected:** the matching rows, and no text. If nothing is found, §9 row 3 names the search's limits, so nothing is attributed.
-  4. Optional, during a planned restart: leave Communications expanded, stop the vessel, and choose another rank. **Expected:** the select goes back to the earlier rank, and `"Minimum rank to play: <the rank>" got no answer from the vessel. The change may still have been made.` What the HXI shows after it loses its socket was not read here. If the station is gone, nothing is attributed.
+  1. Type `zzqx` in Message History Search and press Enter. **Expected:** `The vessel's search found nothing for "zzqx".` If rows show, a DM holds that text: use another nonsense word.
+  2. Only if the station lists a DM channel: search for a word you know is in a DM thread's title or first message. **Expected:** the matching rows, and no text. If nothing is found, §9 row 3 names the search's limits, so nothing is attributed.
+  3. Optional, as the last thing before a restart you planned anyway. A rank the vessel accepts here is held in memory only (§9 row 2): it applies until that restart, and you do not put it back by hand.
+     With the vessel running, choose another rank at "Minimum rank to play:". **Expected:** the select keeps it, and no text shows under it.
+     Leave Communications expanded and stop the vessel. When its process has ended, choose another rank there. **Expected:** the select goes back to the earlier rank, and `"Minimum rank to play: <the rank>" got no answer from the vessel. The change may still have been made.` What the HXI shows after it loses its socket was not read here. If the station is gone, nothing is attributed.
+     Start the vessel only after that text shows or after you close the page. Then open `/api/system/communications/settings` in a new tab, at the page's scheme, host and port. **The action is finished when** `recreation_min_rank` there is the rank in the vessel's config file (`communications.recreation_min_rank`; `ensign` when the file does not set it). If the tab shows another rank, or none (a tab sends no bearer token, should the route require one by then), the action is not finished: tell the main lane what the tab shows.
 - **Not visible on demand:** an error answer, and a rank that waits its turn.
 
 **Without the Captain (the orchestrator, Chromium, outside any gate window; the result goes in the Build notes).** Use BF-1116's harness: a dev `ui` server, every request answered inside the browser, `window.__store.setState({ bridgeOpen: true })`, then expand Communications. Stub `/api/system/communications/settings` with `{"dm_min_rank":"lieutenant","recreation_min_rank":"senior"}`.
