@@ -152,6 +152,15 @@ def _no_layer() -> dict[str, object]:
     raise AssertionError("a layer was collected that this run must not collect")
 
 
+def _is_utf8(content: bytes) -> bool:
+    """Whether ``content`` decodes as UTF-8, the case in which the refusal offers ``--online`` (BF-1113)."""
+    try:
+        content.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
 @pytest.mark.parametrize(
     "content",
     [
@@ -172,7 +181,8 @@ def test_a_write_over_a_snapshot_that_is_not_a_json_object_is_refused_and_writes
     monkeypatch.setattr(ledger, "collect_issue_layer", _no_layer)
     assert ledger.main([]) == 1
     err = capsys.readouterr().err
-    assert "REFUSED" in err and "--online" in err
+    # BF-1113 (#2200): --online is offered only for UTF-8 text (the base offered it for undecodable bytes too)
+    assert "REFUSED" in err and ("--online" in err) is _is_utf8(content)
     assert snapshot.read_bytes() == content and not report.exists()
 
 
@@ -204,3 +214,40 @@ def test_a_write_with_no_snapshot_file_is_a_first_run_and_writes_it(
     monkeypatch.setattr(ledger, "collect_issue_layer", _no_layer)
     assert ledger.main([]) == 0
     assert json.loads(snapshot.read_text(encoding="utf-8")) == {"git": {"tokens": {}}} and report.is_file()
+
+
+# --- U2, N7 (BF-1113): the refusal offers --online only where --online rebuilds the snapshot ---------------------
+
+_UNDECODABLE = bytes([0xFF, 0xFE]) + b"{}"
+_NOT_UTF8 = "REFUSED: ad-ledger-snapshot.json is not UTF-8 text; nothing was written. Restore it from git.\n"
+_NOT_A_FILE = (
+    "REFUSED: ad-ledger-snapshot.json exists and cannot be read as a file; nothing was written. "
+    "Restore the file from git.\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("kind", "refusal"),
+    [pytest.param("undecodable", _NOT_UTF8, id="undecodable"), pytest.param("directory", _NOT_A_FILE, id="directory")],
+)
+def test_the_refusal_offers_online_only_where_online_rebuilds_the_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any, kind: str, refusal: str,
+) -> None:
+    ledger = _ledger()
+    snapshot, report = tmp_path / "ad-ledger-snapshot.json", tmp_path / "open-ads-report.md"
+    if kind == "directory":
+        snapshot.mkdir()
+    else:
+        snapshot.write_bytes(_UNDECODABLE)
+    monkeypatch.setattr(ledger, "_SNAPSHOT", snapshot)
+    monkeypatch.setattr(ledger, "_OUTPUT", report)
+    monkeypatch.setattr(ledger, "_REPO_ROOT", tmp_path)  # as in the --online test
+    monkeypatch.setattr(ledger, "collect_git_layer", lambda: {"tokens": {}})
+    monkeypatch.setattr(ledger, "collect_issue_layer", lambda: {"issues": {}})
+    assert snapshot.exists() and not report.exists()  # premise: the path is taken and no report is written yet
+    with pytest.raises(UnicodeDecodeError if kind == "undecodable" else OSError):  # premise: --online cannot rebuild it
+        ledger.main(["--online"])
+    capsys.readouterr()
+    assert ledger.main([]) == 1
+    assert capsys.readouterr().err == refusal
+    assert (snapshot.is_dir() if kind == "directory" else snapshot.read_bytes() == _UNDECODABLE) and not report.exists()
