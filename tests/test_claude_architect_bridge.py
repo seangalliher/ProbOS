@@ -75,7 +75,7 @@ def _agent_json(**overrides) -> str:
         "is_error": False,
         "terminal_reason": "completed",
         "session_id": "sess-1",
-        "modelUsage": {"claude-opus-5-5": {}},
+        "modelUsage": {"claude-opus-5-6": {}},
         "permission_denials": [],
     }
     data.update(overrides)
@@ -291,7 +291,7 @@ def test_build_command_default_pins_agent_model_and_permissions(bridge):
     command = bridge.build_command("claude", read_only=False, resume=None)
     assert command[:2] == ["claude", "-p"]
     assert command[command.index("--agent") + 1] == "claude-architect"
-    assert command[command.index("--model") + 1] == "claude-opus-5-5"
+    assert command[command.index("--model") + 1] == "claude-opus-5-6"
     assert command[command.index("--permission-mode") + 1] == "dontAsk"
     assert command[command.index("--permission-prompts") + 1] == "none"
     assert _allowed(command) == _READ_ONLY_ALLOWED | {
@@ -419,7 +419,7 @@ def test_interpret_completed_run_succeeds(bridge):
     result = bridge.interpret(_agent_json())
     assert result.exit_code == 0
     assert result.text == "Current highest: AD-1325"
-    assert result.session_id == "sess-1" and result.models == ["claude-opus-5-5"]
+    assert result.session_id == "sess-1" and result.models == ["claude-opus-5-6"]
 
 
 def test_interpret_completed_with_denials_returns_4(bridge):
@@ -450,18 +450,18 @@ def test_interpret_empty_answer_fails(bridge):
 
 def test_interpret_answer_without_pinned_model_fails(bridge):
     result = bridge.interpret(_agent_json(modelUsage={"claude-sonnet-5-5": {}}))
-    assert result.exit_code == 1 and "without claude-opus-5-5" in result.text
+    assert result.exit_code == 1 and "without claude-opus-5-6" in result.text
 
 
 def test_interpret_helper_model_alongside_pinned_model_succeeds(bridge):
-    result = bridge.interpret(_agent_json(modelUsage={"claude-opus-5-5": {}, "claude-haiku-5-5": {}}))
+    result = bridge.interpret(_agent_json(modelUsage={"claude-opus-5-6": {}, "claude-haiku-5-5": {}}))
     assert result.exit_code == 0
 
 
 @pytest.mark.parametrize("overrides", [
     {"result": ["a"]},
     {"result": {"a": 1}},
-    {"modelUsage": ["claude-opus-5-5"]},
+    {"modelUsage": ["claude-opus-5-6"]},
     {"permission_denials": "rm x"},
 ])
 def test_interpret_wrong_nested_types_fail_without_raising(bridge, overrides):
@@ -561,7 +561,7 @@ def test_run_architect_timeout_returns_3(bridge, tmp_path):
 
 def test_render_reports_denials_and_exit(bridge):
     result = bridge.ArchitectResult(
-        exit_code=4, text="answer", session_id="s", models=["claude-opus-5-5"],
+        exit_code=4, text="answer", session_id="s", models=["claude-opus-5-6"],
         denials=[{"tool_name": "Bash", "tool_input": {"command": "rm x"}}],
     )
     out = bridge.render(result)
@@ -619,32 +619,32 @@ _SID = "558bcee4-1168-4647-81a5-ee7b7f7d1410"
 
 def test_resumed_context_is_the_last_main_model_call(bridge, tmp_path):
     # The helper-model call comes last, so ignoring the model filter would return 900,000.
-    _transcript(tmp_path, _SID, [("claude-opus-5-5", 40_000), ("claude-opus-5-5", 300_000),
+    _transcript(tmp_path, _SID, [("claude-opus-5-6", 40_000), ("claude-opus-5-6", 300_000),
                                  ("claude-haiku-5-5", 900_000)])
     assert bridge.resumed_context_tokens(_SID, tmp_path) == 300_000
 
 
 def test_resumed_context_skips_unreadable_usage_values(bridge, tmp_path):
-    _transcript(tmp_path, _SID, [("claude-opus-5-5", 50_000)])
+    _transcript(tmp_path, _SID, [("claude-opus-5-6", 50_000)])
     path = tmp_path / "projects" / "D--ProbOS-worktrees-x" / f"{_SID}.jsonl"
-    bad = json.dumps({"message": {"role": "assistant", "model": "claude-opus-5-5",
+    bad = json.dumps({"message": {"role": "assistant", "model": "claude-opus-5-6",
                                   "usage": {"input_tokens": "lots", "cache_read_input_tokens": 1}}})
     path.write_text(path.read_text(encoding="utf-8") + "\n" + bad, encoding="utf-8")
     assert bridge.resumed_context_tokens(_SID, tmp_path) == 50_000
 
 
 def test_resumed_context_takes_the_largest_of_duplicate_transcripts(bridge, tmp_path):
-    _transcript(tmp_path, _SID, [("claude-opus-5-5", 50_000)])
+    _transcript(tmp_path, _SID, [("claude-opus-5-6", 50_000)])
     other = tmp_path / "projects" / "a-earlier-slug"
     other.mkdir(parents=True)
-    (other / f"{_SID}.jsonl").write_text(json.dumps({"message": {"role": "assistant", "model": "claude-opus-5-5",
+    (other / f"{_SID}.jsonl").write_text(json.dumps({"message": {"role": "assistant", "model": "claude-opus-5-6",
         "usage": {"input_tokens": 400_000}}}), encoding="utf-8")
     assert bridge.resumed_context_tokens(_SID, tmp_path) == 400_000
 
 
 @pytest.mark.parametrize("session", ["", "not-a-session", "../../etc/passwd", "*", "558bcee4/../x"])
 def test_resumed_context_rejects_non_session_ids(bridge, tmp_path, session):
-    _transcript(tmp_path, _SID, [("claude-opus-5-5", 300_000)])
+    _transcript(tmp_path, _SID, [("claude-opus-5-6", 300_000)])
     assert bridge.resumed_context_tokens(session, tmp_path) is None
 
 
@@ -707,7 +707,7 @@ def _main_env(bridge, monkeypatch, tmp_path, context: int | None):
 
     def fake_run_architect(task, **kwargs):
         calls.append(kwargs)
-        return bridge.ArchitectResult(exit_code=0, text="ok", session_id=_SID, models=["claude-opus-5-5"],
+        return bridge.ArchitectResult(exit_code=0, text="ok", session_id=_SID, models=["claude-opus-5-6"],
                                       effort=kwargs["effort"], resumed_context=kwargs["resumed_context"])
 
     monkeypatch.setattr(bridge, "run_architect", fake_run_architect)
@@ -738,7 +738,7 @@ def test_main_guard_reads_the_real_transcript_via_claude_config_dir(bridge, monk
     # End to end through main: env -> projects_root -> resumed_context_tokens -> refusal (not stubbed).
     root = _checkout(tmp_path)
     config = tmp_path / "cfg"
-    _transcript(config, _SID, [("claude-opus-5-5", 400_000)])
+    _transcript(config, _SID, [("claude-opus-5-6", 400_000)])
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(bridge, "repo_root", lambda cwd: root)
     monkeypatch.setattr(bridge, "preflight", lambda root, env: "claude")
@@ -749,9 +749,9 @@ def test_main_guard_reads_the_real_transcript_via_claude_config_dir(bridge, monk
 
 
 def test_render_reports_unknown_resume_size(bridge):
-    out = bridge.render(bridge.ArchitectResult(exit_code=0, text="a", models=["claude-opus-5-5"], resumed=True))
+    out = bridge.render(bridge.ArchitectResult(exit_code=0, text="a", models=["claude-opus-5-6"], resumed=True))
     assert "resumed_context_tokens: unknown" in out
-    fresh = bridge.render(bridge.ArchitectResult(exit_code=0, text="a", models=["claude-opus-5-5"]))
+    fresh = bridge.render(bridge.ArchitectResult(exit_code=0, text="a", models=["claude-opus-5-6"]))
     assert "resumed_context_tokens" not in fresh
 
 
@@ -803,7 +803,7 @@ def test_session_cache_state_returns_last_main_model_context_and_time(bridge, tm
     project = tmp_path / "projects" / "slug"
     project.mkdir(parents=True)
     lines = [
-        {"timestamp": "2026-10-12T10:00:00Z", "message": {"role": "assistant", "model": "claude-opus-5-5",
+        {"timestamp": "2026-10-12T10:00:00Z", "message": {"role": "assistant", "model": "claude-opus-5-6",
                                                        "usage": {"input_tokens": 5, "cache_read_input_tokens": 100_000}}},
         {"timestamp": "2026-10-12T11:00:00Z", "message": {"role": "assistant", "model": "claude-haiku-5-5",
                                                        "usage": {"input_tokens": 999_999}}},
@@ -834,14 +834,14 @@ def test_session_effort_absent_key_means_cli_default(bridge, tmp_path):
 
 
 def test_cache_stats_parses_main_model_usage(bridge):
-    raw = _agent_json(modelUsage={"claude-opus-5-5": {"cacheReadInputTokens": 900, "cacheCreationInputTokens": 50,
+    raw = _agent_json(modelUsage={"claude-opus-5-6": {"cacheReadInputTokens": 900, "cacheCreationInputTokens": 50,
                                                       "inputTokens": 7}, "claude-haiku-5-5": {"inputTokens": 1}})
     assert bridge.cache_stats(raw) == {"cache_read": 900, "cache_write": 50, "input": 7}
     assert bridge.cache_stats("not json") == {} and bridge.cache_stats(_agent_json(modelUsage={})) == {}
 
 
 def test_render_shows_cache_line_and_notes(bridge):
-    out = bridge.render(bridge.ArchitectResult(exit_code=0, text="a", models=["claude-opus-5-5"],
+    out = bridge.render(bridge.ArchitectResult(exit_code=0, text="a", models=["claude-opus-5-6"],
                                                cache={"cache_read": 1000, "cache_write": 20, "input": 3},
                                                notes=["effort high differs"]))
     assert "cache: read 1,000 / write 20 / uncached 3 tokens" in out and "note: effort high differs" in out
@@ -860,7 +860,7 @@ def _resume_env(bridge, monkeypatch, tmp_path, *, context, minutes_ago, logged_e
 
     def fake_run_architect(task, **kwargs):
         calls.append(kwargs)
-        return bridge.ArchitectResult(exit_code=0, text="ok", session_id=_SID, models=["claude-opus-5-5"],
+        return bridge.ArchitectResult(exit_code=0, text="ok", session_id=_SID, models=["claude-opus-5-6"],
                                       effort=kwargs["effort"], resumed=True)
 
     monkeypatch.setattr(bridge, "run_architect", fake_run_architect)
@@ -883,7 +883,7 @@ def test_session_cache_state_treats_naive_timestamps_as_utc(bridge, tmp_path):
     project = tmp_path / "projects" / "slug"
     project.mkdir(parents=True)
     (project / f"{_SID}.jsonl").write_text(json.dumps({"timestamp": "2026-10-12T10:00:00", "message": {
-        "role": "assistant", "model": "claude-opus-5-5", "usage": {"input_tokens": 200_000}}}), encoding="utf-8")
+        "role": "assistant", "model": "claude-opus-5-6", "usage": {"input_tokens": 200_000}}}), encoding="utf-8")
     context, at = bridge.session_cache_state(_SID, tmp_path)
     assert at.tzinfo is not None
     # and the guard can compare it without raising
@@ -896,7 +896,7 @@ def test_session_cache_state_age_is_latest_across_transcripts(bridge, tmp_path):
         project = tmp_path / "projects" / slug
         project.mkdir(parents=True)
         (project / f"{_SID}.jsonl").write_text(json.dumps({"timestamp": stamp, "message": {
-            "role": "assistant", "model": "claude-opus-5-5", "usage": {"input_tokens": ctx}}}), encoding="utf-8")
+            "role": "assistant", "model": "claude-opus-5-6", "usage": {"input_tokens": ctx}}}), encoding="utf-8")
     context, at = bridge.session_cache_state(_SID, tmp_path)
     assert context == 100_000 and at == datetime(2026, 10, 12, 11, 50, tzinfo=timezone.utc)
 

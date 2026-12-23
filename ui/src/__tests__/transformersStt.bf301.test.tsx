@@ -101,6 +101,10 @@ function finish(worker: FakeWorker, request: TransformersTranscribeRequest, text
   worker.reply(request, 2, { type: 'complete', outcome: 'success' });
 }
 
+/** UH-F9 (#1990): how long a wait on the actual worker over a MessageChannel may take. A wait returns as soon as its
+ *  check passes; the delivery follows the host's scheduling. */
+const WORKER_PATIENCE_MS = 10_000;
+
 beforeEach(async () => {
   FakeWorker.instances = [];
   hoisted.subscribePcmMock.mockClear();
@@ -601,7 +605,7 @@ async function actualWorkerHarness(): Promise<{
         terminateTransformersStt();
         // BF-1011: a failed init now retires the worker with terminate() only, which the fake cannot deliver to the actual worker module; close it directly.
         channel.port1.postMessage({ type: 'shutdown' });
-        await vi.waitFor(() => expect(closed).toHaveBeenCalled());
+        await vi.waitFor(() => expect(closed).toHaveBeenCalled(), WORKER_PATIENCE_MS);
         await Promise.allSettled([...tasks]);
       } finally {
         channel.port1.close();
@@ -627,7 +631,8 @@ function assertCorrelated(harness: Awaited<ReturnType<typeof actualWorkerHarness
   }
 }
 
-describe('issue1367 actual worker module over MessageChannel', () => {
+// UH-F9 (#1990): a case here waits at most five times (its cleanup included), so its timeout is above five patiences.
+describe('issue1367 actual worker module over MessageChannel', { timeout: 60_000 }, () => {
   it('awaits initialization and preserves transferred identity, source PCM, sibling buffers and final-only delivery', async () => {
     const asr = Object.assign(vi.fn(async (_samples: Float32Array, options: { chunk_callback: (chunk: { text: string }) => void }) => {
       options.chunk_callback({ text: '[BLANK_AUDIO]' });
@@ -663,14 +668,14 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       await vi.waitFor(() => {
         expect(hoisted.pipeline).toHaveBeenCalledTimes(1);
         expect(harness.handled.mock.calls.filter(([type]) => type === 'transcribe')).toHaveLength(2);
-      });
+      }, WORKER_PATIENCE_MS);
       expect(asr).not.toHaveBeenCalled();
       expect(states.mock.calls).toEqual([[true]]);
       expect(harness.detached).toEqual([0, 0]);
       const jobs = harness.requests.filter(request => request.type === 'transcribe');
       expect(jobs.map(job => Array.from(job.samples))).toEqual([[2, 4, 6], [2, 4, 6]]);
       resolveInit(asr);
-      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(2));
+      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(2), WORKER_PATIENCE_MS);
       expect(asr).toHaveBeenCalledTimes(2);
       expect(scoped.mock.calls).toEqual([['final words']]);
       expect(legacy.mock.calls).toEqual([['partial words'], ['final words']]);
@@ -706,7 +711,7 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       tap.onSpeechStart(0);
       tap.onFrame(new Float32Array([1, 2]), 16000);
       tap.onSpeechEnd(1);
-      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(1));
+      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(1), WORKER_PATIENCE_MS);
       expect(hoisted.pipeline).toHaveBeenCalledTimes(1);
       expect(harness.handled).toHaveBeenCalledWith('transcribe');
       expect(asr).toHaveBeenCalledTimes(['init-error', 'missing-pipeline'].includes(mode) ? 0 : 1);
@@ -733,7 +738,7 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       tap.onSpeechStart(0);
       tap.onFrame(new Float32Array([1, 2]), 16000);
       tap.onSpeechEnd(1);
-      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(1));
+      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(1), WORKER_PATIENCE_MS);
       expect(asr).toHaveBeenCalledTimes(1);
       // The marker never reaches a consumer: the worker settles the job with its empty final transcript.
       expect(harness.replies.filter(reply => reply.type === 'transcript').map(reply => reply.text)).toEqual(['']);
@@ -760,19 +765,19 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       tap.onSpeechStart(0);
       tap.onFrame(new Float32Array([8]), 16000);
       tap.onSpeechEnd(1);
-      await vi.waitFor(() => expect(asr).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(asr).toHaveBeenCalledTimes(1), WORKER_PATIENCE_MS);
       const job = harness.requests.find(request => request.type === 'transcribe')!;
       harness.send({ ...job, jobId: `${job.jobId}-rate`, sampleRate: 48000 });
       harness.send({ ...job, jobId: `${job.jobId}-array`, samples: [1] });
       harness.send({ ...job, jobId: `${job.jobId}-empty`, samples: new Float32Array() });
       harness.send({ ...job, jobId: null });
-      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(3));
+      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(3), WORKER_PATIENCE_MS);
       expect(asr).toHaveBeenCalledTimes(1);
       terminateTransformersStt();
-      await vi.waitFor(() => expect(harness.closed).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(harness.closed).toHaveBeenCalledTimes(1), WORKER_PATIENCE_MS);
       chunk({ text: 'late partial' });
       resolveInference({ text: 'late final' });
-      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(4));
+      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(4), WORKER_PATIENCE_MS);
       expect(listener).not.toHaveBeenCalled();
       expect(harness.replies.filter(reply => reply.type === 'transcript')).toHaveLength(0);
       expect(harness.replies.filter(reply => reply.type === 'complete').every(reply => reply.outcome === 'error')).toBe(true);
@@ -789,7 +794,7 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       for (const request of [{ type: 'init' }, { type: 'init', model: '' }, { type: 'init', model: 42 }]) {
         harness.send(request);
       }
-      await vi.waitFor(() => expect(harness.replies).toHaveLength(3));
+      await vi.waitFor(() => expect(harness.replies).toHaveLength(3), WORKER_PATIENCE_MS);
       for (const reply of harness.replies) {
         expect(reply).toEqual({
           type: 'progress',
@@ -808,7 +813,7 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       _setTransformersHealthSource(() => Promise.resolve({ engine: 'transformers', model: 'Xenova/whisper-medium.en' }));
       await _primeTransformersModel();
       armTransformersStt();
-      await vi.waitFor(() => expect(getTransformersSttStatus()).toEqual({ state: 'ready', model: 'Xenova/whisper-medium.en' }));
+      await vi.waitFor(() => expect(getTransformersSttStatus()).toEqual({ state: 'ready', model: 'Xenova/whisper-medium.en' }), WORKER_PATIENCE_MS);
       expect(harness.requests[0]).toEqual({ type: 'init', model: 'Xenova/whisper-medium.en' });
       expect(hoisted.pipeline).toHaveBeenCalledTimes(1);
       expect(hoisted.pipeline).toHaveBeenCalledWith('automatic-speech-recognition', 'Xenova/whisper-medium.en', expect.anything());
@@ -823,7 +828,7 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       tap.onSpeechStart(0);
       tap.onFrame(new Float32Array([1, 2]), 16000);
       tap.onSpeechEnd(1);
-      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(1));
+      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(1), WORKER_PATIENCE_MS);
     };
     const asr = Object.assign(vi.fn(async () => { throw new Error('1291151464'); }), { dispose: vi.fn(async () => {}) });
     hoisted.pipeline.mockReset().mockResolvedValue(asr);
@@ -840,7 +845,7 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       // A rejected input on the same worker is not an inference failure.
       const job = inference.requests.find(request => request.type === 'transcribe')!;
       inference.send({ ...job, jobId: `${job.jobId}-rate`, sampleRate: 48000 });
-      await vi.waitFor(() => expect(inference.replies.filter(reply => reply.type === 'complete')).toHaveLength(2));
+      await vi.waitFor(() => expect(inference.replies.filter(reply => reply.type === 'complete')).toHaveLength(2), WORKER_PATIENCE_MS);
       const rejected = inference.replies.find(reply => reply.type === 'complete' && reply.jobId === `${job.jobId}-rate`)!;
       expect(rejected.outcome).toBe('error');
       expect('reason' in rejected).toBe(false);
@@ -869,7 +874,7 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       tap.onSpeechStart(0);
       tap.onFrame(new Float32Array([1, 2]), 16000);
       tap.onSpeechEnd(1);
-      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(1));
+      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(1), WORKER_PATIENCE_MS);
       expect(asr).toHaveBeenCalledTimes(1);
       const complete = harness.replies.find(reply => reply.type === 'complete')!;
       expect(complete).toMatchObject({ outcome: 'error', reason: 'inference', errorClass: 'out-of-memory' });
