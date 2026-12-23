@@ -5,6 +5,8 @@ import type { AgentTaskView, TaskStepView } from '../../store/types';
 import { StatusDone, StatusInProgress, StatusPending, StatusFailed } from '../icons/Glyphs';
 import { Button } from '../ui/Button';
 import { Disclosure } from '../ui/Disclosure';
+import { approveQueuedBuild, rejectQueuedBuild } from '../../store/buildQueueApprove';
+import { useBuildReview } from './BuildReviewButtons';
 
 export const DEPT_COLORS: Record<string, string> = {
   engineering: '#b0a050',
@@ -97,15 +99,9 @@ export function TaskCard({ task }: { task: AgentTaskView }) {
   const statusColor = STATUS_COLORS[task.status] || '#888';
   const isWorking = task.status === 'working';
 
-  async function handleAction(action: 'approve' | 'reject') {
-    try {
-      await fetch(`/api/build/queue/${action}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ build_id: task.id }),
-      });
-    } catch { /* swallow */ }
-  }
+  // BF-1122 (#2034 F39): the text for the answer to this card's last Approve or Reject.
+  const [note, setNote] = useState<string | null>(null);
+  const { busy, start } = useBuildReview(task.id, setNote);
 
   return (
     <div
@@ -194,7 +190,7 @@ export function TaskCard({ task }: { task: AgentTaskView }) {
           {task.requires_action && (
             <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
               <Button
-                onClick={() => handleAction('approve')}
+                pending={busy} onClick={() => start(approveQueuedBuild)}
                 style={{
                   flex: 1, padding: '4px 0', borderRadius: 4, border: 'none',
                   background: 'rgba(80, 200, 120, 0.2)', color: '#50c878',
@@ -204,7 +200,7 @@ export function TaskCard({ task }: { task: AgentTaskView }) {
                 Approve
               </Button>
               <Button
-                onClick={() => handleAction('reject')}
+                pending={busy} onClick={() => start(rejectQueuedBuild)}
                 style={{
                   flex: 1, padding: '4px 0', borderRadius: 4, border: 'none',
                   background: 'rgba(255, 85, 85, 0.15)', color: '#ff5555',
@@ -213,6 +209,11 @@ export function TaskCard({ task }: { task: AgentTaskView }) {
               >
                 Reject
               </Button>
+            </div>
+          )}
+          {note && (
+            <div role="status" style={{ marginTop: 6, fontSize: 10, color: '#bbb', overflowWrap: 'anywhere' }}>
+              {note}
             </div>
           )}
         </div>
