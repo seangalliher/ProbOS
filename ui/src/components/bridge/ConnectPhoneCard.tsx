@@ -11,14 +11,15 @@
  * No backend change, no new endpoint. AD-708f-1 adds a scannable QR of the same
  * `url` via `qrcode.react` `QRCodeSVG` (ISC), inside the same `enabled` gate.
  * HXI #3: inline stroke-SVG glyphs only (no emoji), amber/blue palette. The
- * clipboard write is guarded (honest-degrade on an insecure context / old
- * browser — no throw).
+ * copy goes through `copyText`: the check mark shows only when the browser
+ * confirmed it, and otherwise the card says so (BF-1121, #2034 F28).
  */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Check } from '../icons/Glyphs';
+import { copyText } from '../ui/clipboard';
 import { useSettingsStore } from '../../store/useSettingsStore';
 
 const ACTIVE_AMBER = '#f0b060';
@@ -53,7 +54,14 @@ export default function ConnectPhoneCard(): ReactElement | null {
   // Mirror the App.tsx:96-97 selector idiom exactly.
   const enabled = useSettingsStore((s) => Boolean((s.snapshot?.config as any)?.discovery?.enabled));
   const hostname = useSettingsStore((s) => String((s.snapshot?.config as any)?.discovery?.hostname ?? 'probos'));
-  const [copied, setCopied] = useState(false);
+  // BF-1121: what came of the latest press. The check mark goes after 1.5 s; the text stays until the next press.
+  const [copy, setCopy] = useState<'copied' | 'not copied' | null>(null);
+  const presses = useRef(0);
+  useEffect(() => {
+    if (copy !== 'copied') return undefined;
+    const timer = window.setTimeout(() => setCopy(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copy]);
 
   // Progressive disclosure (HXI #5): invisible when discovery is off (the
   // default), keeping FullSystem byte-identical. All hooks run above this
@@ -66,13 +74,12 @@ export default function ConnectPhoneCard(): ReactElement | null {
   const url = port ? `http://${hostname}.local:${port}` : `http://${hostname}.local`;
 
   const onCopy = async (): Promise<void> => {
-    try {
-      await navigator.clipboard?.writeText(url);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      /* clipboard unavailable (insecure context / old browser) — log-and-degrade, no throw */
-    }
+    presses.current += 1;
+    const press = presses.current;
+    setCopy(null);
+    // `copyText` logs a refused write. If that log throws, `copyText` rejects, and the copy is not confirmed either.
+    const confirmed = await copyText(url).catch(() => false);
+    if (press === presses.current) setCopy(confirmed ? 'copied' : 'not copied');
   };
 
   return (
@@ -133,9 +140,14 @@ export default function ConnectPhoneCard(): ReactElement | null {
             padding: 0,
           }}
         >
-          {copied ? <Check size={14} style={{ color: ACTIVE_AMBER }} /> : <CopyGlyph />}
+          {copy === 'copied' ? <Check size={14} style={{ color: ACTIVE_AMBER }} /> : <CopyGlyph />}
         </button>
       </div>
+      {copy === 'not copied' && (
+        <div role="status" data-testid="connect-phone-copy-status" style={{ color: '#bbb', fontSize: 11, marginTop: 6, padding: '0 2px', overflowWrap: 'anywhere' }}>
+          The browser did not copy the address. Select it and copy it by hand.
+        </div>
+      )}
       {/* AD-708f-1: scannable QR of the SAME `url` (single source). Dark modules
           on a light tile + a 4-module quiet zone (marginSize) so a phone camera
           scans it off the dark HXI. Inline SVG (QRCodeSVG) — never canvas/raster. */}
