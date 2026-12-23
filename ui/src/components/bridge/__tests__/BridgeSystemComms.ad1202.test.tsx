@@ -153,11 +153,10 @@ describe('AD-1202 1b the System, Communications and Faults stations', () => {
     await waitFor(() => expect(requestsTo(mock, '/api/system/shutdown')).toHaveLength(1));
     const [url, init] = requestsTo(mock, '/api/system/shutdown')[0];
     expect(String(url)).toBe('/api/system/shutdown');
-    expect(init).toEqual({
+    expect(init).toEqual(expect.objectContaining({
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reason: 'Scheduled maintenance' }),
-    });
+    }));
 
     expect(shutdown).toHaveAttribute('aria-busy', 'true');
     expect(shutdown).toHaveAttribute('aria-disabled', 'true');
@@ -520,5 +519,67 @@ describe('BF-1116 the Bridge\'s writes show the vessel\'s answer', () => {
     act(() => { useStore.setState({ notifications: [ACTION] }); });
     expect(screen.getByTestId('notification-accept')).not.toHaveAttribute('aria-busy');
     expect(screen.queryByTestId('notification-write-status')).toBeNull();
+  });
+
+  // BF-1118 (#2034): both writes send the page's `?token=` as their bearer, and each answer of `require_crew_scope`
+  // (src/probos/routers/auth.py:53, :68, :72) shows the crew-scope words.
+  describe.each([
+    ['Mark all read', {
+      path: ACK_ALL,
+      statusId: 'bridge-ack-all-status',
+      init: { method: 'POST' },
+      ownHeaders: {},
+      reply: { acknowledged: 0 },
+      press: async (user: User): Promise<void> => {
+        await user.click(await screen.findByRole('button', { name: 'Mark all read' }));
+      },
+    }],
+    ['Shutdown', {
+      path: SHUTDOWN,
+      statusId: 'bridge-shutdown-status',
+      init: { method: 'POST', body: JSON.stringify({ reason: '' }) },
+      ownHeaders: { 'content-type': 'application/json' },
+      reply: { status: 'shutting_down', reason: '' },
+      press: async (user: User): Promise<void> => {
+        const shutdown = await screen.findByRole('button', { name: 'SHUTDOWN' });
+        await user.click(shutdown);
+        await user.click(shutdown);
+      },
+    }],
+  ] as const)("BF-1118 the Bridge's %s and the page's crew-scope token", (_name, write) => {
+    beforeEach(() => { useStore.setState({ notifications: [UNREAD] }); });
+    afterEach(() => { window.history.replaceState({}, '', '/'); });
+
+    it.each([
+      ['opened with ?token=', '/?token=tok-bf1118', { authorization: 'Bearer tok-bf1118' }],
+      ['opened without a token', '/', {}],
+    ] as const)('B-T1 a page %s sends one same-origin POST with exactly its headers', async (_page, address, authorization) => {
+      window.history.replaceState({}, '', address);
+      const user = userEvent.setup();
+      const mock = transport(url => (url.pathname === write.path ? json(write.reply) : undefined));
+      mount();
+      await write.press(user);
+      await waitFor(() => expect(requestsTo(mock, write.path)).toHaveLength(1));
+      const [input, init] = requestsTo(mock, write.path)[0];
+      expect(String(input)).toBe(write.path);
+      expect({ ...init, headers: Object.fromEntries(new Headers(init?.headers)) }).toEqual({
+        ...write.init, mode: 'same-origin', redirect: 'error', cache: 'no-store',
+        headers: { ...write.ownHeaders, ...authorization },
+      });
+      expect(await screen.findByTestId(write.statusId)).toBeInTheDocument();
+    });
+
+    it.each([
+      [401, 'missing_or_malformed_authorization', 'The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.'],
+      [401, 'invalid_token', "The token in this page's address was refused. Nothing was sent."],
+      [403, 'crew_scope_token_unavailable', 'The crew-scope token cannot be read on the vessel. Nothing was sent.'],
+    ] as const)('B-C1 a %i %s answer shows the crew-scope words', async (status, detail, text) => {
+      const user = userEvent.setup();
+      const mock = transport(url => (url.pathname === write.path ? json({ detail }, status) : undefined));
+      mount();
+      await write.press(user);
+      await waitFor(() => expect(requestsTo(mock, write.path)).toHaveLength(1));
+      expect((await screen.findByTestId(write.statusId)).textContent).toBe(text);
+    });
   });
 });

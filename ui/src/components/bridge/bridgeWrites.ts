@@ -1,23 +1,26 @@
 /* BF-1116 (#2034 F37, F39): a write on the Bridge or the System view shows the vessel's answer. `sendWrite` returns
  * what came back and never rejects; each `...Note` maps that to the text the control shows, or to `null` when the
- * answer needs no text. Each text names only what the answer carried: no answer, a refusal with its HTTP status, a body
- * that could not be read, or one of the route's own outcomes. `NotificationWrites` holds the notification cards' writes by
- * notification id, so a write outlives the card that started it. */
+ * answer needs no text. Each text names only what the answer carried: no answer, a refusal by the vessel's crew-scope
+ * check (`crewScopeRefusal`), any other refusal with its HTTP status, a body that could not be read, or one of the
+ * route's own outcomes. `NotificationWrites` holds the notification cards' writes by notification id, so a write
+ * outlives the card that started it. */
 
-import { readJson } from '../../utils/crewScopeFetch';
+import { crewScopeFetch, crewScopeRefusal, readJson } from '../../utils/crewScopeFetch';
 
-/** One write's answer. `status` is `null` when no answer arrived (the fetch rejected); `body` is the parsed JSON, or `null`. */
+/** One write's answer. `status` is `null` when no answer arrived (`crewScopeFetch` threw or rejected); `body` is the
+ *  parsed JSON, or `null`. */
 interface WriteAnswer {
   ok: boolean;
   status: number | null;
   body: unknown;
 }
 
-/** Sends `init` to `input` once. */
+/** Sends `init` to `input` once, through `crewScopeFetch`: a same-origin request that carries the page's crew-scope
+ *  token as its bearer when the page address has one (BF-1118, #2034). */
 export async function sendWrite(input: string, init: RequestInit): Promise<WriteAnswer> {
   let response: Response;
   try {
-    response = await fetch(input, init);
+    response = await crewScopeFetch(input, init);
   } catch {
     return { ok: false, status: null, body: null };
   }
@@ -32,7 +35,7 @@ function fields(body: unknown): Record<string, unknown> | null {
  *  notification with that id (`routers/system.py:544-548`, `notifications.py:142-149`). */
 export function markReadNote(answer: WriteAnswer): string | null {
   if (answer.status === null) return 'Mark read got no answer from the vessel.';
-  if (!answer.ok) return `The vessel refused Mark read (${answer.status}).`;
+  if (!answer.ok) return crewScopeRefusal(answer.status, answer.body) ?? `The vessel refused Mark read (${answer.status}).`;
   const acknowledged = fields(answer.body)?.acknowledged;
   if (acknowledged === true) return null;
   if (acknowledged === false) return 'This notification is no longer on the vessel; nothing was marked read.';
@@ -51,7 +54,7 @@ const ACCEPT_REASONS: ReadonlyMap<string, string> = new Map([
 
 export function acceptNote(answer: WriteAnswer): string | null {
   if (answer.status === null) return 'Accept got no answer from the vessel.';
-  if (!answer.ok) return `The vessel refused Accept (${answer.status}).`;
+  if (!answer.ok) return crewScopeRefusal(answer.status, answer.body) ?? `The vessel refused Accept (${answer.status}).`;
   const body = fields(answer.body);
   if (body?.dispatched === true) return body.responders === 0 ? 'The action was sent; no agent responded.' : null;
   if (body?.dispatched === false && typeof body.reason === 'string') {
@@ -64,7 +67,7 @@ export function acceptNote(answer: WriteAnswer): string | null {
  *  (`routers/system.py:551-555`, `notifications.py:151-160`). */
 export function markAllReadNote(answer: WriteAnswer): string | null {
   if (answer.status === null) return 'Mark all read got no answer from the vessel.';
-  if (!answer.ok) return `The vessel refused Mark all read (${answer.status}).`;
+  if (!answer.ok) return crewScopeRefusal(answer.status, answer.body) ?? `The vessel refused Mark all read (${answer.status}).`;
   const marked = fields(answer.body)?.acknowledged;
   if (typeof marked === 'number' && marked > 0) return null;
   if (marked === 0) return 'The vessel had no unread notifications to mark.';
@@ -74,7 +77,7 @@ export function markAllReadNote(answer: WriteAnswer): string | null {
 /** Shutdown: `POST /api/system/shutdown` answers 200 once it has scheduled the stop (`routers/system.py:384-438`). */
 export function shutdownNote(answer: WriteAnswer): string {
   if (answer.status === null) return 'The shutdown request got no answer from the vessel.';
-  if (!answer.ok) return `The vessel refused the shutdown request (${answer.status}).`;
+  if (!answer.ok) return crewScopeRefusal(answer.status, answer.body) ?? `The vessel refused the shutdown request (${answer.status}).`;
   return 'The vessel accepted the shutdown request.';
 }
 

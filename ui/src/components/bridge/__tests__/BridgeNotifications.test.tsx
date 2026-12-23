@@ -99,7 +99,7 @@ describe('AD-1053 NotificationCard accept affordance', () => {
 
     // stopPropagation -> only the accept endpoint is hit, not the card's /ack.
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', expect.objectContaining({ method: 'POST' }));
   });
 
   it('renders no Accept button when suggested_action is absent (byte-identical card)', () => {
@@ -294,7 +294,7 @@ describe('issue1373 Crew failure notification context', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mark read' }));
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/ack', { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/ack', expect.objectContaining({ method: 'POST' }));
   });
 
   it('requests governed context for the activated notification without accepting or mutating work', async () => {
@@ -399,7 +399,7 @@ describe('BF-1116 Mark read and Accept show the vessel\'s answer', () => {
     fetchMock.mockImplementation(reply);
     render(<NotificationCard notification={makeNotification()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Mark read' }));
-    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/ack', { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/ack', expect.objectContaining({ method: 'POST' }));
     expect(await writeStatus()).toBe(text);
   });
 
@@ -409,7 +409,7 @@ describe('BF-1116 Mark read and Accept show the vessel\'s answer', () => {
     render(<NotificationCard notification={makeNotification()} />);
     const markRead = screen.getByRole('button', { name: 'Mark read' });
     fireEvent.click(markRead);
-    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/ack', { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/ack', expect.objectContaining({ method: 'POST' }));
     expect(sent).toBeDefined();
     await waitFor(() => {
       expect(sent?.bodyUsed).toBe(true);
@@ -435,7 +435,7 @@ describe('BF-1116 Mark read and Accept show the vessel\'s answer', () => {
     fetchMock.mockImplementation(reply);
     render(<NotificationCard notification={acceptable()} />);
     fireEvent.click(screen.getByTestId('notification-accept'));
-    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', expect.objectContaining({ method: 'POST' }));
     expect(await writeStatus()).toBe(text);
   });
 
@@ -445,7 +445,7 @@ describe('BF-1116 Mark read and Accept show the vessel\'s answer', () => {
     render(<NotificationCard notification={acceptable()} />);
     const accept = screen.getByTestId('notification-accept');
     fireEvent.click(accept);
-    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', expect.objectContaining({ method: 'POST' }));
     expect(sent).toBeDefined();
     await waitFor(() => {
       expect(sent?.bodyUsed).toBe(true);
@@ -462,7 +462,7 @@ describe('BF-1116 Mark read and Accept show the vessel\'s answer', () => {
     render(<NotificationCard notification={makeNotification({ acknowledged: true, suggested_action: { label: 'Do it', intent: 'direct_message' } })} />);
     expect(screen.queryByRole('button', { name: 'Mark read' })).toBeNull();
     fireEvent.click(screen.getByTestId('notification-accept'));
-    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', expect.objectContaining({ method: 'POST' }));
     expect(await writeStatus()).toBe(text);
   });
 
@@ -510,4 +510,43 @@ describe('BF-1116 Mark read and Accept show the vessel\'s answer', () => {
       expect(second.get()).not.toHaveAttribute('aria-busy');
     },
   );
+
+  // BF-1118 (#2034): both writes send the page's `?token=` as their bearer, and each answer of `require_crew_scope`
+  // (src/probos/routers/auth.py:53, :68, :72) shows the crew-scope words.
+  describe.each([['Mark read', 'ack'], ['Accept', 'accept']] as const)("BF-1118 %s and the page's crew-scope token", (name, route) => {
+    const control = CONTROLS[name];
+    const path = `/api/notifications/n1/${route}`;
+
+    afterEach(() => { window.history.replaceState({}, '', '/'); });
+
+    it.each([
+      ['opened with ?token=', '/?token=tok-bf1118', { authorization: 'Bearer tok-bf1118' }],
+      ['opened without a token', '/', {}],
+    ] as const)('N-T1 a page %s sends one same-origin POST with exactly its headers', async (_page, address, headers) => {
+      window.history.replaceState({}, '', address);
+      fetchMock.mockImplementation(async () => answer(control.held));
+      render(<NotificationCard notification={acceptable()} />);
+      fireEvent.click(control.get());
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe(path);
+      const init = fetchMock.mock.calls[0][1] as RequestInit;
+      expect({ ...init, headers: Object.fromEntries(new Headers(init.headers)) }).toEqual({
+        method: 'POST', mode: 'same-origin', redirect: 'error', cache: 'no-store', headers,
+      });
+      expect(await writeStatus()).toBe(control.heldText);
+    });
+
+    it.each([
+      [401, 'missing_or_malformed_authorization', 'The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.'],
+      [401, 'invalid_token', "The token in this page's address was refused. Nothing was sent."],
+      [403, 'crew_scope_token_unavailable', 'The crew-scope token cannot be read on the vessel. Nothing was sent.'],
+    ] as const)('N-C1 a %i %s answer shows the crew-scope words', async (status, detail, text) => {
+      fetchMock.mockImplementation(async () => answer({ detail }, status));
+      render(<NotificationCard notification={acceptable()} />);
+      fireEvent.click(control.get());
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe(path);
+      expect(await writeStatus()).toBe(text);
+    });
+  });
 });

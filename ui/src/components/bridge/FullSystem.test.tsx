@@ -443,11 +443,10 @@ describe("BF-1116 the System view's Shutdown shows the vessel's answer", () => {
     shutdownReply = reply;
     render(<FullSystem />);
     confirmShutdown();
-    expect(shutdownFetch).toHaveBeenCalledWith('/api/system/shutdown', {
+    expect(shutdownFetch).toHaveBeenCalledWith('/api/system/shutdown', expect.objectContaining({
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reason: '' }),
-    });
+    }));
     expect((await screen.findByTestId('system-shutdown-status')).textContent).toBe(text);
   });
 
@@ -467,5 +466,41 @@ describe("BF-1116 the System view's Shutdown shows the vessel's answer", () => {
       await act(async () => { release?.(res({ status: 'shutting_down', reason: '' })); });
     }
     expect((await screen.findByTestId('system-shutdown-status')).textContent).toBe('The vessel accepted the shutdown request.');
+  });
+
+  // BF-1118 (#2034): the write sends the page's `?token=` as its bearer, and each answer of `require_crew_scope`
+  // (src/probos/routers/auth.py:53, :68, :72) shows the crew-scope words.
+  describe("BF-1118 the System view's Shutdown and the page's crew-scope token", () => {
+    afterEach(() => { window.history.replaceState({}, '', '/'); });
+
+    it.each([
+      ['opened with ?token=', '/?token=tok-bf1118', { authorization: 'Bearer tok-bf1118' }],
+      ['opened without a token', '/', {}],
+    ] as const)('S-T1 a page %s sends one same-origin POST with exactly its headers', async (_page, address, authorization) => {
+      window.history.replaceState({}, '', address);
+      shutdownReply = () => res({ status: 'shutting_down', reason: '' });
+      render(<FullSystem />);
+      confirmShutdown();
+      expect(shutdownFetch).toHaveBeenCalledTimes(1);
+      const [input, init] = shutdownFetch.mock.calls[0];
+      expect(String(input)).toBe('/api/system/shutdown');
+      expect({ ...init, headers: Object.fromEntries(new Headers(init?.headers)) }).toEqual({
+        method: 'POST', body: JSON.stringify({ reason: '' }), mode: 'same-origin', redirect: 'error', cache: 'no-store',
+        headers: { 'content-type': 'application/json', ...authorization },
+      });
+      expect(await screen.findByTestId('system-shutdown-status')).toBeInTheDocument();
+    });
+
+    it.each([
+      [401, 'missing_or_malformed_authorization', 'The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.'],
+      [401, 'invalid_token', "The token in this page's address was refused. Nothing was sent."],
+      [403, 'crew_scope_token_unavailable', 'The crew-scope token cannot be read on the vessel. Nothing was sent.'],
+    ] as const)('S-C1 a %i %s answer shows the crew-scope words', async (status, detail, text) => {
+      shutdownReply = () => res({ detail }, false, status);
+      render(<FullSystem />);
+      confirmShutdown();
+      expect(shutdownFetch).toHaveBeenCalledTimes(1);
+      expect((await screen.findByTestId('system-shutdown-status')).textContent).toBe(text);
+    });
   });
 });
