@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2238 -- BF-1117: a peer's text is masked by the ship that receives it (2026-12-23, #2238)
+- **The rule.** Each ship masks what it receives from a peer with its own masker, at the federation bridge, before anything local reads it; the peer's masking is not relied on, because only the receiver knows its own values. A result that cannot be masked whole is withheld as a failure, never passed on as a success, and for such a result the peer's outcome record keeps what the peer reported.
+- **A lookup that answers nothing withholds.** The bridge is built before the masker. A bridge with a masker lookup that gives None, or that raises, withholds the result; only a bridge built without any lookup (a test) passes text on as it came.
+- **Why at the bridge.** A broadcast's results have many readers; the bridge is the one place that knows the data is a peer's.
+- **A mask can lengthen a text.** A bound is checked again by whoever owns it: the bridge for a directed reply's record, the build and design routers for the event stream, on a ship whose bus forwards to peers.
+- **What it does not settle.** Provenance. A peer's turn diff describes the peer's disk, so the gate of #1535 slice 2 stays until a result names the node it came from.
+
 ### BF-1115 -- an answer the HXI did not understand is named and re-read (`2026-12-22`, #1990 UH-F18, UH-F23, UH-F13)
 - **The rule.**
   - The speech-mic guard names the cause the hearing block names: not_understood when no read has given a state and the latest answered 200 with a body the HXI did not understand; otherwise unchecked ("the hearing state could not be read"). The states it refuses are unchanged.
