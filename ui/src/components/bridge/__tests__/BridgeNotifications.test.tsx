@@ -99,7 +99,7 @@ describe('AD-1053 NotificationCard accept affordance', () => {
 
     // stopPropagation -> only the accept endpoint is hit, not the card's /ack.
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', expect.objectContaining({ method: 'POST' }));
   });
 
   it('renders no Accept button when suggested_action is absent (byte-identical card)', () => {
@@ -294,7 +294,7 @@ describe('issue1373 Crew failure notification context', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mark read' }));
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/ack', { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/ack', expect.objectContaining({ method: 'POST' }));
   });
 
   it('requests governed context for the activated notification without accepting or mutating work', async () => {
@@ -375,5 +375,178 @@ describe('issue1373 Crew failure notification context', () => {
       cleanup();
       useStore.setState(originalState, true);
     }
+  });
+});
+
+// BF-1116 (#2034 F39): Mark read and Accept show the text for the vessel's answer. Each answer has its route's shape
+// (src/probos/routers/system.py:544-548 and :558-615), except the rows of an answer that cannot be read; a refusal
+// carries FastAPI's {"detail": ...}.
+describe('BF-1116 Mark read and Accept show the vessel\'s answer', () => {
+  type Reply = () => Response | Promise<Response>;
+  const answer = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
+  const noAnswer: Reply = () => Promise.reject(new TypeError('Failed to fetch'));
+  const acceptable = (): NotificationView => makeNotification({ suggested_action: { label: 'Do it', intent: 'direct_message' } });
+  const writeStatus = async (): Promise<string | null> => (await screen.findByTestId('notification-write-status')).textContent;
+
+  const MARK_READ: Array<[string, Reply, string]> = [
+    ['acknowledged false', () => answer({ acknowledged: false }), 'This notification is no longer on the vessel; nothing was marked read.'],
+    ['a refusal (503)', () => answer({ detail: 'unavailable' }, 503), 'The vessel refused Mark read (503).'],
+    ['no answer', noAnswer, 'Mark read got no answer from the vessel.'],
+    ['a body that is not JSON', () => new Response('<html>', { status: 200 }), "The vessel's answer to Mark read could not be read."],
+  ];
+
+  it.each(MARK_READ)('N-R1 Mark read answered with %s shows its text', async (_label, reply, text) => {
+    fetchMock.mockImplementation(reply);
+    render(<NotificationCard notification={makeNotification()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark read' }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/ack', expect.objectContaining({ method: 'POST' }));
+    expect(await writeStatus()).toBe(text);
+  });
+
+  it('N-R2 Mark read answered acknowledged true: the answer is read and no text shows', async () => {
+    let sent: Response | undefined;
+    fetchMock.mockImplementation(async () => (sent = answer({ acknowledged: true })));
+    render(<NotificationCard notification={makeNotification()} />);
+    const markRead = screen.getByRole('button', { name: 'Mark read' });
+    fireEvent.click(markRead);
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/ack', expect.objectContaining({ method: 'POST' }));
+    expect(sent).toBeDefined();
+    await waitFor(() => {
+      expect(sent?.bodyUsed).toBe(true);
+      expect(markRead).not.toHaveAttribute('aria-busy');
+    });
+    expect(screen.queryByTestId('notification-write-status')).toBeNull();
+  });
+
+  const ACCEPT: Array<[string, Reply, string]> = [
+    ['not_found', () => answer({ dispatched: false, reason: 'not_found' }), 'This notification is no longer on the vessel; nothing was dispatched.'],
+    ['no_action', () => answer({ dispatched: false, reason: 'no_action' }), 'This notification has no action to run; the vessel marked it read.'],
+    ['no_bus', () => answer({ dispatched: false, reason: 'no_bus' }), "The vessel's intent bus is not running; nothing was dispatched."],
+    ['denied', () => answer({ dispatched: false, reason: 'denied' }), "The vessel's authorization check refused the action; nothing was dispatched."],
+    ['dispatch_error', () => answer({ dispatched: false, reason: 'dispatch_error' }), 'The action failed to dispatch; Accept can be tried again.'],
+    ['a reason the HXI does not know', () => answer({ dispatched: false, reason: 'quota' }), 'The vessel did not dispatch the action (quota).'],
+    ['a dispatch no agent answered', () => answer({ dispatched: true, intent: 'direct_message', responders: 0 }), 'The action was sent; no agent responded.'],
+    ['a refusal (503)', () => answer({ detail: 'unavailable' }, 503), 'The vessel refused Accept (503).'],
+    ['no answer', noAnswer, 'Accept got no answer from the vessel.'],
+    ['an object without dispatched', () => answer({}), "The vessel's answer to Accept could not be read."],
+  ];
+
+  it.each(ACCEPT)('N-A1 Accept answered with %s shows its text', async (_label, reply, text) => {
+    fetchMock.mockImplementation(reply);
+    render(<NotificationCard notification={acceptable()} />);
+    fireEvent.click(screen.getByTestId('notification-accept'));
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', expect.objectContaining({ method: 'POST' }));
+    expect(await writeStatus()).toBe(text);
+  });
+
+  it('N-A2 Accept answered with a dispatch two agents answered: the answer is read and no text shows', async () => {
+    let sent: Response | undefined;
+    fetchMock.mockImplementation(async () => (sent = answer({ dispatched: true, intent: 'direct_message', responders: 2 })));
+    render(<NotificationCard notification={acceptable()} />);
+    const accept = screen.getByTestId('notification-accept');
+    fireEvent.click(accept);
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', expect.objectContaining({ method: 'POST' }));
+    expect(sent).toBeDefined();
+    await waitFor(() => {
+      expect(sent?.bodyUsed).toBe(true);
+      expect(accept).not.toHaveAttribute('aria-busy');
+    });
+    expect(screen.queryByTestId('notification-write-status')).toBeNull();
+  });
+
+  it.each([
+    ['denied', "The vessel's authorization check refused the action; nothing was dispatched."],
+    ['dispatch_error', 'The action failed to dispatch; Accept can be tried again.'],
+  ] as const)('N-A3 Accept on an acknowledged card answered with %s shows its text, which does not call the card unread', async (reason, text) => {
+    fetchMock.mockImplementation(() => answer({ dispatched: false, reason }));
+    render(<NotificationCard notification={makeNotification({ acknowledged: true, suggested_action: { label: 'Do it', intent: 'direct_message' } })} />);
+    expect(screen.queryByRole('button', { name: 'Mark read' })).toBeNull();
+    fireEvent.click(screen.getByTestId('notification-accept'));
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', expect.objectContaining({ method: 'POST' }));
+    expect(await writeStatus()).toBe(text);
+  });
+
+  const CONTROLS = {
+    'Mark read': {
+      get: (): HTMLElement => screen.getByRole('button', { name: 'Mark read' }),
+      refused: 'The vessel refused Mark read (503).',
+      held: { acknowledged: false },
+      heldText: 'This notification is no longer on the vessel; nothing was marked read.',
+    },
+    Accept: {
+      get: (): HTMLElement => screen.getByTestId('notification-accept'),
+      refused: 'The vessel refused Accept (503).',
+      held: { dispatched: false, reason: 'denied' },
+      heldText: "The vessel's authorization check refused the action; nothing was dispatched.",
+    },
+  } as const;
+
+  it.each([['Mark read', 'Accept'], ['Accept', 'Mark read']] as const)(
+    'N-P1 after a refused %s, a held %s makes both controls pending, clears the text and ignores presses; its answer then shows',
+    async (firstName, secondName) => {
+      const first = CONTROLS[firstName];
+      const second = CONTROLS[secondName];
+      let release: ((response: Response) => void) | undefined;
+      fetchMock
+        .mockImplementationOnce(() => Promise.resolve(answer({ detail: 'unavailable' }, 503)))
+        .mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve; }));
+      render(<NotificationCard notification={acceptable()} />);
+      fireEvent.click(first.get());
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(await writeStatus()).toBe(first.refused);
+      try {
+        fireEvent.click(second.get());
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(first.get()).toHaveAttribute('aria-busy', 'true');
+        expect(second.get()).toHaveAttribute('aria-busy', 'true');
+        expect(screen.queryByTestId('notification-write-status')).toBeNull();
+        fireEvent.click(first.get());
+        fireEvent.click(second.get());
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      } finally {
+        await act(async () => { release?.(answer(second.held)); });
+      }
+      expect(await writeStatus()).toBe(second.heldText);
+      expect(second.get()).not.toHaveAttribute('aria-busy');
+    },
+  );
+
+  // BF-1118 (#2034): both writes send the page's `?token=` as their bearer, and each answer of `require_crew_scope`
+  // (src/probos/routers/auth.py:53, :68, :72) shows the crew-scope words.
+  describe.each([['Mark read', 'ack'], ['Accept', 'accept']] as const)("BF-1118 %s and the page's crew-scope token", (name, route) => {
+    const control = CONTROLS[name];
+    const path = `/api/notifications/n1/${route}`;
+
+    afterEach(() => { window.history.replaceState({}, '', '/'); });
+
+    it.each([
+      ['opened with ?token=', '/?token=tok-bf1118', { authorization: 'Bearer tok-bf1118' }],
+      ['opened without a token', '/', {}],
+    ] as const)('N-T1 a page %s sends one same-origin POST with exactly its headers', async (_page, address, headers) => {
+      window.history.replaceState({}, '', address);
+      fetchMock.mockImplementation(async () => answer(control.held));
+      render(<NotificationCard notification={acceptable()} />);
+      fireEvent.click(control.get());
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe(path);
+      const init = fetchMock.mock.calls[0][1] as RequestInit;
+      expect({ ...init, headers: Object.fromEntries(new Headers(init.headers)) }).toEqual({
+        method: 'POST', mode: 'same-origin', redirect: 'error', cache: 'no-store', headers,
+      });
+      expect(await writeStatus()).toBe(control.heldText);
+    });
+
+    it.each([
+      [401, 'missing_or_malformed_authorization', 'The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.'],
+      [401, 'invalid_token', "The token in this page's address was refused. Nothing was sent."],
+      [403, 'crew_scope_token_unavailable', 'The crew-scope token cannot be read on the vessel. Nothing was sent.'],
+    ] as const)('N-C1 a %i %s answer shows the crew-scope words', async (status, detail, text) => {
+      fetchMock.mockImplementation(async () => answer({ detail }, status));
+      render(<NotificationCard notification={acceptable()} />);
+      fireEvent.click(control.get());
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe(path);
+      expect(await writeStatus()).toBe(text);
+    });
   });
 });

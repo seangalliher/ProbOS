@@ -1,11 +1,12 @@
 /* Bridge Panel — unified command console (AD-325) */
 
-import { useState, useEffect, useId, useLayoutEffect, useRef } from 'react';
+import { useState, useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { useStore, type PendingApproval } from '../store/useStore';
 import { ChevronDown, ChevronRight, Expand, Close, Pin } from './icons/Glyphs';
 import { TaskCard } from './bridge/BridgeCards';
 import { NotificationCard } from './bridge/BridgeNotifications';
 import { BridgeShutdown } from './bridge/BridgeSystem';
+import { markAllReadNote, NotificationWrites, sendWrite } from './bridge/bridgeWrites';
 import { BridgeFaults } from './bridge/BridgeFaults';
 import { useFaultReports } from '../hooks/useFaultReports';
 import { buildBridgeStations, isPopulated, useOperationsWorkItemCount, type StationId, type StationAction } from './bridge/stations';
@@ -28,7 +29,7 @@ import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 
 /* ── Collapsible Section ── */
 function BridgeSection({
-  title, count, defaultOpen, accentColor, onExpand, stationId, alerting, children,
+  title, count, defaultOpen, accentColor, onExpand, stationId, alerting, revealKey, children,
 }: {
   title: string; count: number | string; defaultOpen: boolean;
   accentColor?: string; onExpand?: () => void;
@@ -37,9 +38,13 @@ function BridgeSection({
    *  motion encodes state, never decoration). Only the approvals feed sets it —
    *  if everything pulses, nothing does. */
   alerting?: boolean;
+  /** BF-1116 (#2034 F39): the section opens whenever this changes to a non-empty value (the ids of its notification
+   *  cards with a running write or a write text), so a card the vessel's acknowledgement moved here shows its write. */
+  revealKey?: string;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  useEffect(() => { if (revealKey) setOpen(true); }, [revealKey]);
   const color = accentColor || '#888';
   const bodyId = useId();
   /* AD-1202 1a: reduced motion drops the pulse and keeps the 2px edge at full
@@ -369,12 +374,28 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
     .sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0))
     .slice(0, 10);
 
-  // Notification ack all
+  // Notification ack all. BF-1116 (#2034 F39): pending while it runs; it clears the earlier text when it starts and sets
+  // the text for the vessel's answer when it ends.
+  const [ackAll, setAckAll] = useState<{ busy: boolean; text: string | null }>({ busy: false, text: null });
   async function handleAckAll() {
-    try {
-      await fetch('/api/notifications/ack-all', { method: 'POST' });
-    } catch { /* swallow */ }
+    setAckAll({ busy: true, text: null });
+    const text = markAllReadNote(await sendWrite('/api/notifications/ack-all', { method: 'POST' }));
+    setAckAll({ busy: false, text });
   }
+
+  // BF-1116 (#2034 F39): the writes of every notification card, by notification id, passed to each card. The vessel's
+  // acknowledgement moves a card from Attention to Notifications, which mounts a new card, so the write lives here. An
+  // entry goes when its notification leaves the list. Notifications opens when its set of cards with a write changes to
+  // a non-empty one.
+  const [notificationWrites] = useState(() => new NotificationWrites());
+  const writes = useSyncExternalStore(notificationWrites.subscribe, notificationWrites.snapshot);
+  useEffect(() => {
+    notificationWrites.retain(new Set((notifications ?? []).map(n => n.id)));
+  }, [notifications, notificationWrites]);
+  const revealNotifs = infoNotifs
+    .filter(n => { const write = writes.get(n.id); return write !== undefined && (write.busy || write.text !== null); })
+    .map(n => n.id)
+    .join(' ');
 
   const allUnread = (notifications ?? []).filter(n => !n.acknowledged).length;
 
@@ -422,6 +443,7 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
       {/* Header */}
       <div ref={headerRef} data-testid="bridge-header" style={{
         display: 'flex',
+        flexWrap: ackAll.text ? 'wrap' : undefined,
         alignItems: 'center',
         justifyContent: 'space-between',
         padding: '12px 12px 10px',
@@ -444,6 +466,7 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
           {allUnread > 0 && (
             <Button
               onClick={handleAckAll}
+              pending={ackAll.busy}
               style={{
                 color: '#888',
                 fontSize: 9, cursor: 'pointer',
@@ -478,6 +501,11 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
             <Close size={14} />
           </IconButton>
         </div>
+        {ackAll.text && (
+          <div role="status" data-testid="bridge-ack-all-status" style={{ flexBasis: '100%', marginTop: 6, fontSize: 10, color: '#bbb', overflowWrap: 'anywhere' }}>
+            {ackAll.text}
+          </div>
+        )}
       </div>
 
       {/* Scrollable content */}
@@ -579,7 +607,7 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
         {attentionCount > 0 && (
           <BridgeSection title="Attention" count={attentionCount} defaultOpen={true} accentColor="#f0b060">
             {attentionTasks.map(t => <TaskCard key={t.id} task={t} />)}
-            {attentionNotifs.map(n => <NotificationCard key={n.id} notification={n} />)}
+            {attentionNotifs.map(n => <NotificationCard key={n.id} notification={n} writes={notificationWrites} />)}
           </BridgeSection>
         )}
 
@@ -597,8 +625,9 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
             count={infoNotifs.length}
             defaultOpen={unreadNotifs > 0}
             accentColor="#5090d0"
+            revealKey={revealNotifs}
           >
-            {infoNotifs.map(n => <NotificationCard key={n.id} notification={n} />)}
+            {infoNotifs.map(n => <NotificationCard key={n.id} notification={n} writes={notificationWrites} />)}
           </BridgeSection>
         )}
 

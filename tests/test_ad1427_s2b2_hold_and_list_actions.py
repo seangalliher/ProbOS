@@ -786,6 +786,39 @@ async def test_a_hold_reaches_the_model_request_through_render_context_and_the_l
     assert [json.loads(body)["messages"][-1]["content"] for body in bodies] == prompts  # each prompt sent as built
 
 
+async def test_a_restored_id_that_is_not_printable_is_skipped_and_the_list_reaches_the_model_request(caplog: Any) -> None:
+    """U1, N6 (BF-1113, #2200): restore, list, request body, with a surrogate id and a line-break id beside a good one."""
+    tool, memory, agents = _tool(_bare("off"))
+    held = await tool.invoke(_hold(other_sources=[f"record:{MANUAL}"]), CTX)
+    good = held.metadata["conflict_id"]
+    surrogate, line_break = "a" + chr(0xD800) + "b", "a" + chr(10) + "b"
+    state = memory.to_dict()
+    record = state["held_conflicts"][0]  # premise: the hold is in the frozen state
+    state["held_conflicts"] = [{**record, "conflict_id": surrogate}, {**record, "conflict_id": line_break}, record]
+    with caplog.at_level(logging.WARNING, logger="probos.cognitive.open_conflicts"):
+        restored = AgentWorkingMemory.from_dict(state)
+    agents.get.return_value = SimpleNamespace(id=BONES, sovereign_id="", working_memory=restored)
+    listed = await tool.invoke({"action": "list"}, READ_CTX)
+    bodies: list[bytes] = []
+
+    def model(request: httpx.Request) -> httpx.Response:  # the model's side of the real HTTPX client
+        bodies.append(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    client = OpenAICompatibleClient()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(model), base_url="http://llm.test/v1/") as http:
+        with pytest.raises(UnicodeEncodeError):  # premise: a surrogate id in a list line would never be sent
+            await client._call_openai(LLMRequest(prompt=f"[{surrogate}]"), "m", http, timeout=1.0)
+        answer = (await client._call_openai(LLMRequest(prompt=listed.output), "m", http, timeout=1.0)).content
+    assert held.error is None and len(good) == 12  # premise: the hold ran and made the store's own id
+    assert [entry.conflict_id for entry in restored.held_conflicts.held()] == [good]  # the control id is restored
+    assert restored.held_conflicts.get(surrogate) is None and restored.held_conflicts.get(line_break) is None
+    assert "2 unreadable, 0 repeated and 0 over-limit" in caplog.text
+    assert listed.error is None and listed.metadata["held"] == 1
+    assert [block["id"] for block in _parsed(listed.output)[0]] == [good]
+    assert answer == "ok" and len(bodies) == 1 and json.loads(bodies[0])["messages"][-1]["content"] == listed.output
+
+
 # --- the surface an LLM agent reads --------------------------------------------------------------------------------
 
 
