@@ -2,8 +2,17 @@
  * The token is the page's `?token=` (as threadApi.ts:101-104); headers are MERGED, never replaced. */
 
 /** The page's `?token=`, or `''` when it has none. */
-export function pageToken(): string {
-  return new URLSearchParams(window.location.search).get('token') ?? '';
+export function pageToken(location: Location = window.location): string {
+  return new URLSearchParams(location.search).get('token') ?? '';
+}
+
+/** BF-1110 (#2034 F265): the same-origin socket URL for `path` (a path with no query). A browser socket cannot set
+ *  `Authorization`, so the page's token, when there is one, rides URL-encoded as `?token=`, which `verify_ws_token`
+ *  reads (`src/probos/routers/auth.py:88-110`). With no token the URL has no query. */
+export function crewScopeSocketUrl(path: string, location: Location = window.location): string {
+  const base = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${path}`;
+  const token = pageToken(location);
+  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
 }
 
 /** `fetch` for a same-origin route behind `require_crew_scope`: no redirect, no cache. `init.headers`

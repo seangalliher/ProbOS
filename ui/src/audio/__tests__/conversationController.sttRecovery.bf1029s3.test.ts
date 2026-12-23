@@ -170,4 +170,47 @@ describe('BF-1029 S3 conversation mode after a speech-worker failure', () => {
     await flushMicrotasks();
     expect(_stt.arm).toHaveBeenCalledTimes(2);
   });
+
+  // C11 to C13 (BF-1112, #2034 F245): a teardown publishes idle and cancels every capture, as a failure does.
+  it('C11 a failure and then a teardown (idle) leave the capture lost: the next worker is tapped once', async () => {
+    armConversation();
+    setTransformersSttStatus(FAILED);
+    setTransformersSttStatus({ state: 'idle' });
+    await flushMicrotasks();
+    expect(_stt.arm).toHaveBeenCalledTimes(1); // premise: nothing is tapped while no worker is resident (C3)
+    setTransformersSttStatus(LOADING);
+    await flushMicrotasks();
+    setTransformersSttStatus(READY);
+    await flushMicrotasks();
+    expect(_stt.arm).toHaveBeenCalledTimes(2);
+  });
+
+  it('C12 a teardown (idle) after a new worker, before its retap runs, leaves the capture lost: the worker after it is tapped once', async () => {
+    armConversation();
+    setTransformersSttStatus(FAILED);
+    setTransformersSttStatus(LOADING);
+    setTransformersSttStatus({ state: 'idle' });
+    await flushMicrotasks();
+    expect(_stt.arm).toHaveBeenCalledTimes(1); // premise: the queued retap found no worker and tapped nothing
+    setTransformersSttStatus(LOADING);
+    await flushMicrotasks();
+    expect(_stt.arm).toHaveBeenCalledTimes(2);
+  });
+
+  it('C13 a teardown (idle) alone marks the capture lost: live() reads false while the mark is set, and the next worker is tapped once', async () => {
+    const captures: Array<{ live(): boolean }> = [];
+    armConversationMode({ agentId: 'ezri', onCapture: (capture) => { captures.push(capture); } });
+    expect(getConversationState()).toBe('listening');
+    expect(captures).toHaveLength(1);
+    setTransformersSttStatus(READY);
+    await flushMicrotasks();
+    // premise: a worker with no lost capture before it is not tapped again (C4), and the capture is live
+    expect({ arms: _stt.arm.mock.calls.length, live: captures[0].live() }).toEqual({ arms: 1, live: true });
+    setTransformersSttStatus({ state: 'idle' });
+    await flushMicrotasks();
+    expect({ arms: _stt.arm.mock.calls.length, live: captures[0].live() }).toEqual({ arms: 1, live: false });
+    setTransformersSttStatus(LOADING);
+    await flushMicrotasks();
+    expect({ arms: _stt.arm.mock.calls.length, live: captures[0].live() }).toEqual({ arms: 2, live: true });
+  });
 });

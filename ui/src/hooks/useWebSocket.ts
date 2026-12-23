@@ -3,13 +3,12 @@
 import { useEffect, useRef } from 'react';
 import { useStore } from '../store/useStore';
 import type { WSEvent } from '../store/types';
+import { crewScopeSocketUrl } from '../utils/crewScopeFetch';
 
 const MAX_BACKOFF = 30_000;
 
 export function buildEventWebSocketUrl(location: Location = window.location): string {
-  const base = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/events`;
-  const token = new URLSearchParams(location.search).get('token');
-  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+  return crewScopeSocketUrl('/ws/events', location);
 }
 
 export function useWebSocket() {
