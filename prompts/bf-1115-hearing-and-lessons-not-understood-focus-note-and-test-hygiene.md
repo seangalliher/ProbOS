@@ -1,9 +1,9 @@
-# BF-1115 -- the hearing guard and the Lessons tab name an answer they did not understand and the tab reads the lesson again, the delete dialog leaves the focus on a note that says why it closed, and two test files wait with patience and release what they hold (#1990 UH-F9, UH-F13, UH-F18, UH-F23, UH-F24)
+# BF-1115 -- the hearing guard and the Lessons tab name an answer they did not understand and the tab reads the lesson again, the delete dialog leaves a note that says why it closed and takes the focus only when it would be lost, and two test files wait with patience and release what they hold (#1990 UH-F9, UH-F13, UH-F18, UH-F23, UH-F24)
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-22
 **Status:** Ready to build after the HXI batch 2 (BF-1110, BF-1111, BF-1112) merges, in its own branch. Blocks are written against `bfcf902d807504dc5bec9855ca7bc2381ce81996`. If a blob differs at the build base, re-anchor mechanically, and ask the Architect if a design point moves.
 **Dependencies:** none.
-**Estimated tests:** §4. 9 new test instances (8 red, 1 green guard), 3 changed (red), and one it.each row moved into a new case, in 5 existing files.
+**Estimated tests:** §4. 10 new test instances (9 red, 1 green guard), 3 changed (red), and one it.each row moved into a new case, in 5 existing files.
 **Save as:** `prompts/bf-1115-hearing-and-lessons-not-understood-focus-note-and-test-hygiene.md`
 
 ## 0. Scope
@@ -38,7 +38,7 @@ Files:
 2. **UH-F13.** While the delete dialog is open, `chosen` can become empty in three ways (`LessonRecordings.tsx:237-240`): a new `groups` prop, a recording added to `player.removedNow`, or `selected` changing.
    - The closing effect then sets `confirming` false (`:257`).
    - The focus effect (`:250`) then finds the Delete button disabled or absent, and `resultsRef.current` null, because `outcomes` was cleared when the dialog opened (`:348`).
-   - Nothing takes the focus. Cancel unmounts, and the focus is left on `<body>`.
+   - Nothing takes the focus. After a new `groups` or a `removedNow` change, Cancel unmounts and the focus is left on `<body>`. After a deselection (the row checkboxes stay usable while the dialog is open, `:164-175`), the focus is on that checkbox and stays there.
    - The lists of earlier crews render with `heading={null}` (`LessonProgress.tsx:154`).
 3. **UH-F18.** When the guard's status is `error`, `speechMicVerdict` returns `unchecked` (`speechMicGuard.ts:33`). Its text says "because the vessel did not answer" (`:61`). The guard's status is `error` when the store's status is `error` (`:88-90`), and that happens for:
    - a network failure;
@@ -56,8 +56,8 @@ Files:
 
 1. **UH-F9.** Each `vi.waitFor` in the file passes `WORKER_PATIENCE_MS` (10 000 ms). The describe `issue1367 actual worker module over MessageChannel` takes `{ timeout: 60_000 }`. A case there makes at most five waits (§5).
 2. **UH-F13.** When `confirming` is true and `chosen` is empty, the closing effect closes the dialog and sets `nothingLeft`.
-   - While `nothingLeft` is true, the list shows the note `Nothing left to delete: the recordings chosen are no longer shown as kept.` (`role="status"`, `tabIndex={-1}`, `data-testid="delete-nothing-left"`).
-   - When the dialog closes, the focus goes to the first of these that exists: the enabled Delete button, the results, the note.
+   - While `nothingLeft` is true, the list shows the note `Delete confirmation closed: no kept recording was selected.` (`role="status"`, `tabIndex={-1}`, `data-testid="delete-nothing-left"`). The text is true for each way `chosen` empties (§5): a reload, `removedNow`, a deselection.
+   - When the dialog closes, the focus goes to the first of these that exists: the enabled Delete button, the results, the note. The note takes it only when the focus is on `<body>` or nowhere (it was in the dialog). A checkbox that cleared the last choice keeps the focus, as on the base.
    - Opening the dialog clears `nothingLeft`.
 3. **UH-F18.** The guard's status takes a fourth value, `not_understood`.
    - `hearingForGuard` returns it when the store's status is `error` and `notUnderstood` is true.
@@ -72,11 +72,13 @@ Files:
 5. **UH-F24.** `deferred()` registers its `reject` in `heldAnswers` and attaches a no-op `.catch`. `releaseHeldAnswers()` rejects every registered answer and empties the list.
    - The file's `afterEach` runs `uninstallRoutes(routes)` in a `try`, and in the `finally` resets the store, then calls `releaseHeldAnswers()`.
    - Lines `:220` and `:231` take `deferred<RouteSpec>().promise`.
+   - F24-S1 resolves its own held answer in a `finally` and awaits its read. Its red-first failure on the base (`releaseHeldAnswers` undefined) therefore leaves no read held. After a release, that resolve changes nothing.
 6. **Visible text.** One new note (UH-F13), one new refusal text, and the reworded `unchecked` text (UH-F18). **Log lines:** none.
 
 **Rejected:**
 - A focusable heading for UH-F13: the `heading={null}` lists have none, and a heading does not say why the dialog closed.
-- A field on `unchecked` for UH-F18: it rewrites six existing assertions.
+- A field on `unchecked` for UH-F18: it changes the shape that every existing `unchecked` comparison pins. Grep `kind: 'unchecked'` in `speechMicGuard.test.ts` prints 7 lines: five whole-refusal comparisons (`:134`, `:158` in a three-row it.each, `:174`, `:215`, `:327`; seven instances) and two text-row fixtures (`:367`, `:382`).
+- Clearing the note on a new selection (UH-F13): the results note has the same lifecycle (cleared when the dialog opens, `LessonRecordings.tsx:348`), and the past-tense text stays true.
 - Deriving the guard text from the store at render time: a later good read would change the text of a refusal recorded earlier.
 - Re-reading after a network failure (UH-F23): no answer arrived.
 - The store reset aborting its read (UH-F24): production code for a test seam, and it misses held POST answers.
@@ -132,8 +134,10 @@ REPLACE:
     else if (wasConfirming.current) {
       const button = deleteButtonRef.current;
       // After a deletion the selection is empty and the button disabled: the results take the focus. When the
-      // dialog closed because nothing chosen was left, the note that says so takes it (UH-F13).
-      (button !== null && !button.disabled ? button : resultsRef.current ?? nothingLeftRef.current)?.focus();
+      // dialog closed because no kept recording was selected, the note that says so takes it, but only if the focus
+      // is on <body> or nowhere (it was in the dialog): a checkbox that cleared the last choice keeps it (UH-F13).
+      const focusLost = document.activeElement === null || document.activeElement === document.body;
+      (button !== null && !button.disabled ? button : resultsRef.current ?? (focusLost ? nothingLeftRef.current : null))?.focus();
     }
     wasConfirming.current = confirming;
   }, [confirming]);
@@ -175,7 +179,7 @@ REPLACE:
       {failure !== null && <div role="alert" style={alertStyle}>{failure}</div>}
       {nothingLeft && (
         <div ref={nothingLeftRef} role="status" tabIndex={-1} data-testid="delete-nothing-left" style={noteStyle}>
-          Nothing left to delete: the recordings chosen are no longer shown as kept.
+          Delete confirmation closed: no kept recording was selected.
         </div>
       )}
       {outcomes !== null && (
@@ -304,7 +308,7 @@ REPLACE:
 | T4 `ui/src/audio/__tests__/speechMicGuard.test.ts` |
 | T5 `ui/src/components/profile/__tests__/ProfileLessonsTab.test.tsx` |
 
-**Stages (the oracle emits them from these lists, not from the id prefix):**
+**Stages.** Stage `tests` is the blocks annotated `(M1)`, and stage `final` is every block. The `tests` list below must name exactly the `(M1)` blocks: the block checker parses it, asserts that it equals the annotated set, and stops on a difference.
 - stage `tests` = T2-E1, T3-E1, T4-E1 to T4-E5, T5-E1;
 - stage `final` = every block (adding T1-E1 to T1-E14, T2-E2 to T2-E5, LR, MG, LL).
 
@@ -317,14 +321,15 @@ REPLACE:
   So a re-read is recorded before the alert renders, and F23-L2's negative assertion follows the alert.
 - **State after a failed assertion:**
   - T1's harness cleans up in each case's `finally` (unchanged).
-  - T2's `afterEach` releases every held answer (T2-E3).
+  - T2: F24-S1 ends its own held read in its `finally`, at both stages. At stage `final` the `afterEach` also releases every held answer (T2-E3); at stage `tests` it only resets, as on the base.
   - No other new case holds an answer.
   - F23-L2's `fetch` stub is removed by the `afterEach`'s `uninstallRoutes`, which calls `vi.unstubAllGlobals()` (`ad1378Routes.ts:169`).
 
 | Case | Base | The first assertion that fails on the base (after the case's premise) |
 |---|---|---|
-| F24-S1 | red | premises: one STATE call; after the reset and `settle()`, not settled. `releaseHeldAnswers()` throws `ReferenceError: releaseHeldAnswers is not defined` |
+| F24-S1 | red | premises: one STATE call; after the reset and `settle()`, not settled. `releaseHeldAnswers()` throws `ReferenceError: releaseHeldAnswers is not defined`; the case's `finally` then resolves the held answer and awaits the read, and the case reports that `ReferenceError` |
 | F13-R1 | red | premises: Cancel has the focus; after the reload the dialog is gone. `document.activeElement` is `<body>`; expected not `<body>` |
+| F13-R2 | red | premises: Cancel has the focus; after the click that clears the only checked box, the dialog is gone, the box is unchecked and has the focus. `getByTestId('delete-nothing-left')` throws: no such element |
 | F1-G1 (changed) | red | premise: the store is `{ status: 'error', notUnderstood: true, input: null }`. The refusal is `{ kind: 'unchecked', label: DEVICE }`; expected `not_understood` |
 | F18-G1 | red | premise: the store has `notUnderstood: true`. The refusal is `{ kind: 'unchecked', label: 'Microphone (Brio)' }`; expected `not_understood` |
 | F18-V1 | red | the verdict is `{ kind: 'hearing_input', label: DEVICE }`; expected `not_understood` |
@@ -334,9 +339,9 @@ REPLACE:
 | F23-L2 | green | a guard: R8's killer |
 
 Totals:
-- 9 new test instances: F24-S1, F13-R1, F18-G1, F18-V1, two text rows, two F23-L1 rows, F23-L2.
+- 10 new test instances: F24-S1, F13-R1, F13-R2, F18-G1, F18-V1, two text rows, two F23-L1 rows, F23-L2.
 - 3 changed: F1-G1 and two text rows.
-- 11 red, 1 green.
+- 12 red, 1 green.
 - `unchecked_when_get_fails`'s "a body that is not understood" row moves into F18-G1.
 
 **Green guards (existing, unchanged):**
@@ -590,15 +595,22 @@ REPLACE:
     deferred<RouteSpec>(); // taken by no request: its release must not be an unhandled rejection
     routes = installRoutes({ [STATE]: () => held.promise });
     let settled = false;
-    void store().load().then(() => { settled = true; });
-    expect(routes.callsTo(STATE)).toHaveLength(1);
-    resetHearingStoreForTests();
-    await settle();
-    expect(settled).toBe(false);
-    releaseHeldAnswers();
-    await vi.waitFor(() => expect(settled).toBe(true));
-    expect(store().status).toBe('unknown');
-    expect(routes.callsTo(STATE)).toHaveLength(1);
+    const loading = store().load().then(() => { settled = true; });
+    try {
+      expect(routes.callsTo(STATE)).toHaveLength(1);
+      resetHearingStoreForTests();
+      await settle();
+      expect(settled).toBe(false);
+      releaseHeldAnswers();
+      await vi.waitFor(() => expect(settled).toBe(true));
+      expect(store().status).toBe('unknown');
+      expect(routes.callsTo(STATE)).toHaveLength(1);
+    } finally {
+      // The case ends its own read whatever failed (on the base, the missing helper). An answer released above is
+      // already rejected, and resolving it changes nothing.
+      held.resolve({ body: fixtures.hearingState });
+      await loading;
+    }
   });
 });
 
@@ -718,11 +730,27 @@ REPLACE:
       expect(screen.queryByRole('alertdialog')).toBeNull();
       expect(document.activeElement).not.toBe(document.body);
       const note = screen.getByTestId('delete-nothing-left');
-      expect(note).toHaveTextContent(/^Nothing left to delete: the recordings chosen are no longer shown as kept\.$/);
+      expect(note).toHaveTextContent(/^Delete confirmation closed: no kept recording was selected\.$/);
       expect(note).toHaveFocus();
       await user.click(screen.getByRole('checkbox', { name: 'Select Ezri, playing a synthesizer voice, round 1, attempt' }));
       await user.click(deleteSelected(1));
       expect(screen.queryByTestId('delete-nothing-left')).toBeNull();
+    });
+
+    it('F13-R2 when the last choice is cleared while the dialog is open, the dialog closes, the checkbox keeps the focus and the note says why', async () => {
+      // F13-R2: the row checkboxes stay usable while the dialog is open; clearing the only choice leaves the row kept.
+      routes = installRoutes({});
+      const user = userEvent.setup();
+      renderList();
+      const box = screen.getByRole('checkbox', { name: "Select The Captain's violin, round 1, phrase" });
+      await user.click(box);
+      await user.click(deleteSelected(1));
+      expect(within(dialog()).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+      await user.click(box);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(box).not.toBeChecked();
+      expect(box).toHaveFocus();
+      expect(screen.getByTestId('delete-nothing-left')).toHaveTextContent(/^Delete confirmation closed: no kept recording was selected\.$/);
     });
 
     it('the_zero_selection_dialog_a_commit_shows_before_it_closes_has_its_Delete_disabled', async () => {
@@ -969,21 +997,23 @@ REPLACE:
 | R2 | mg | `  if (hearing.status === 'not_understood') return { kind: 'not_understood', label: track.label };` | `  if (hearing.status === 'not_understood') return { kind: 'unchecked', label: track.label };` | F18-V1 (also F1-G1, F18-G1) |
 | R3 | mg | `` return `${prefix}, and the hearing input was not checked: the vessel's answer was not understood. Reload to retry.`; `` (6 leading spaces) | `` return `${prefix}, and the hearing input was not checked: the hearing state could not be read from the vessel. Reload to retry.`; `` (6 leading spaces) | `refusal_texts_exact (not_understood)` and `(not_understood, an unnamed device)` |
 | R4 | lr | `      setNothingLeft(true);` | (an empty line) | F13-R1 |
-| R5 | lr | `      (button !== null && !button.disabled ? button : resultsRef.current ?? nothingLeftRef.current)?.focus();` | `      (button !== null && !button.disabled ? button : resultsRef.current)?.focus();` | F13-R1 |
+| R5 | lr | `      (button !== null && !button.disabled ? button : resultsRef.current ?? (focusLost ? nothingLeftRef.current : null))?.focus();` | `      (button !== null && !button.disabled ? button : resultsRef.current)?.focus();` | F13-R1 |
 | R6 | lr | `            onClick={() => { setFailure(null); setOutcomes(null); setNothingLeft(false); setConfirming(true); }}` | `            onClick={() => { setFailure(null); setOutcomes(null); setConfirming(true); }}` | F13-R1 (its last assertion) |
 | R7 | ll | `    const notUnderstood = result.kind === 'error' && result.status !== null;` | `    const notUnderstood = false;` | F23-L1 (both rows) |
 | R8 | ll | `    const notUnderstood = result.kind === 'error' && result.status !== null;` | `    const notUnderstood = result.kind === 'error';` | F23-L2 |
 | R9 | ll | `    const movedOn = result.kind === 'refused' && (result.code === 'lesson_not_found' \|\| result.code === 'not_allowed_now');` | `    const movedOn = false;` | `a_lesson_that_is_no_longer_open_makes_the_tab_read_the_vessel_again` |
 | R10 | hs | `  heldAnswers.push(reject);` | (an empty line) | F24-S1 |
 | R11 | hs | `  promise.catch(() => undefined); // an answer no request took is released without an unhandled rejection` | (an empty line) | the file run: vitest reports an Unhandled Rejection for F24-S1's untaken answer and exits non-zero (no case fails) |
+| R12 | lr | `      const focusLost = document.activeElement === null \|\| document.activeElement === document.body;` | `      const focusLost = true;` | F13-R2 |
 
-- Totals: 11 rows (3 `mg`, 3 `lr`, 3 `ll`, 2 `hs`).
+- Totals: 12 rows (3 `mg`, 4 `lr`, 3 `ll`, 2 `hs`).
 - **No rows** for:
   - UH-F9's patience, which changes no outcome on an idle host;
   - the `afterEach` call of `releaseHeldAnswers()` (its `old` is not unique, and no case can observe it);
   - T2-E4 and T2-E5;
-  - comments.
-  §10 item 6 says how each is verified.
+  - comments;
+  - the reworded `unchecked` sentence (MG-E3): the two changed rows `refusal_texts_exact (unchecked)` and `(unchecked, an unnamed device)` pin it exactly and are red on the base (§4), so a reversion is red there.
+  §10 item 6 says how the others are verified.
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB; never `ConsultedEvidence.test.tsx` or `IntentSurface.bf812.test.tsx`)
 
@@ -1012,7 +1042,7 @@ No `tsc` while a gate runs.
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
 | Oracle | orchestrator, before M1 | §4's stage lists, then §3's | From the saved prompt, on the base: apply stage `tests`, then stage `final` (§4). Each SEARCH must match exactly once on the working-tree (CRLF) form, ignoring leading whitespace. Each §6 `old` must occur once at stage `final`. Type-check the emitted files in a scratch tree (`tsc_oracle.ps1`) before M1. | the base tree; the sha256 of each stage's emitted files |
-| M1 | Builder | T2-E1, T3-E1, T4-E1 to T4-E5, T5-E1 | Apply them on the base; run Run M1. §4's table must hold: 11 red at the named assertions, F23-L2 green, and every existing case green. Any departure is a hard stop. | each new or changed case's result and first failing assertion; the four files' sha256 against stage `tests` |
+| M1 | Builder | T2-E1, T3-E1, T4-E1 to T4-E5, T5-E1 | Apply them on the base; run Run M1. §4's table must hold: 12 red at the named assertions, F23-L2 green, and every existing case green. Any departure is a hard stop. | each new or changed case's result and first failing assertion; the four files' sha256 against stage `tests` |
 | M2 | Builder | T1-E1 to T1-E14, T2-E2 to T2-E5, LR-E1 to LR-E4, MG-E1 to MG-E4, LL-E1 | Run A: all green. `grep -c -F "vi.waitFor(" src/__tests__/transformersStt.bf301.test.tsx` and `grep -c -F "WORKER_PATIENCE_MS);" src/__tests__/transformersStt.bf301.test.tsx` each print 14. `grep -c -F "new Promise" src/store/__tests__/useHearingStore.test.ts` prints 1. | the counts, the run's counts and warning lines; the eight files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 (the runner's dry run first) | the campaign of record |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
@@ -1021,7 +1051,6 @@ No `tsc` while a gate runs.
   - Apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it.
   - No `git stash`; stage by path.
   - A red case that fails at its premise, rather than at the assertion §4 names, is a harness finding: stop and report it.
-  - If F24-S1 is green in M1 because the oracle's stage `tests` held T2-E2, record it as such and continue.
 - **Reruns:**
   - If a mutated file's sha256 changes after the campaign, rerun that file's rows.
   - If T3, T4 or T5 changes, rerun the rows they kill.
@@ -1035,7 +1064,7 @@ No `tsc` while a gate runs.
 - The guard's 3 s bound and `GUARD_LOAD_TIMEOUT_MS`.
 - The lessons store, its fence, and `LessonStart.tsx` (§9).
 - No re-read after an action that could not reach the vessel (F23-L2).
-- The dialog's Cancel, Escape and success focus paths.
+- The dialog's Cancel, Escape and success focus paths, and a deselection's (the focus stays on the checkbox, F13-R2).
 - The closing effect's trigger.
 - `confirmDelete`.
 - The note stays until the dialog next opens.
@@ -1061,7 +1090,8 @@ No `tsc` while a gate runs.
 >    - The two texts name the causes `HearingStatus.tsx:174-177` names.
 > 2. `LessonRecordings.tsx`:
 >    - The closing effect sets `nothingLeft` whenever it closes the dialog.
->    - The focus chain is: enabled button, then results, then note.
+>    - The focus chain is: enabled button, then results, then the note, and the note only when the focus is on `<body>` or nowhere. A checkbox that cleared the last choice keeps the focus (F13-R2).
+>    - The note's text is true for each way §5 lists that empties `chosen`.
 >    - Opening the dialog clears the note.
 >    - Check it against every path in §5 that empties the selection, and against the `heading={null}` instance.
 > 3. `LessonLive.tsx`: `act` reads the status again exactly after an answer with `kind === 'error' && status !== null`, or a refusal `lesson_not_found` or `not_allowed_now`. Check that two reads cannot apply out of order (`useLessonsStore.ts:113-114`, `:143-160`).
@@ -1070,6 +1100,7 @@ No `tsc` while a gate runs.
 >    - The `afterEach` releases them in its `finally`, after the reset.
 >    - `releaseHeldAnswers` has two call sites.
 >    - A release of an untaken answer raises no unhandled rejection.
+>    - F24-S1 ends its own held read in its `finally` at both stages, and resolving an answer already released changes nothing.
 > 5. Each new case asserts its premise first, and its title starts with its case id. Each negative assertion follows the event it is about (F23-L2: §4's harness note).
 > 6. **Changes no case can make red:**
 >    - UH-F9: the two `grep -c` counts of §7 M2 print 14 each, and the describe carries `{ timeout: 60_000 }` above five patiences (§5).
@@ -1090,12 +1121,12 @@ No `tsc` while a gate runs.
    - any departures;
    - the superseded `unchecked` text, quoted in shipped contracts, if any.
 2. **`PROGRESS.md`:** a new top entry dated with the host's local date. The heading's first 120 characters must not contain the word `open`. The heading:
-   `**BF-1115 (<date>), #1990 UH-F9, UH-F13, UH-F18, UH-F23, UH-F24 -- the speech guard names a hearing answer it did not understand, the Lessons tab reads the lesson again after an action answer it did not understand, the delete dialog leaves the focus on a note, and two test files wait with patience and release held answers.**`
+   `**BF-1115 (<date>), #1990 UH-F9, UH-F13, UH-F18, UH-F23, UH-F24 -- the speech guard names a hearing answer it did not understand, the Lessons tab reads the lesson again after an action answer it did not understand, the delete dialog leaves a note that says why it closed, and two test files wait with patience and release held answers.**`
    Bullets:
    - **Cause** (§1);
    - **Change** (§2; the Captain rebuilds `ui/dist`, no restart);
    - **Tests:** "§4's counts; the mutation campaign of record";
-   - "reach: UH-F13 is seen by a keyboard user when a reload removes the chosen recordings while the dialog is open; UH-F18 and UH-F23 need an answer the HXI cannot read; UH-F9 and UH-F24 are test-only; validated in jsdom";
+   - "reach: UH-F13 is seen by a keyboard user when a reload removes the chosen recordings while the dialog is open (a deselection there shows the note and leaves the focus on the checkbox); UH-F18's reworded unchecked text is seen when the speech path opens while no hearing read has given a state (a network failure, an HTTP error, the 3 s bound, a rejected load), and its new not_understood text needs a first hearing read that answers 200 with a body the HXI cannot read; UH-F23 needs a 2xx action answer the HXI cannot read; UH-F9 and UH-F24 are test-only; validated in jsdom";
    - the contract path.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
@@ -1103,7 +1134,7 @@ No `tsc` while a gate runs.
    - **The rule.**
      - The speech-mic guard names the cause the hearing block names: not_understood when no read has given a state and the latest answered 200 with a body the HXI did not understand; otherwise unchecked ("the hearing state could not be read"). The states it refuses are unchanged.
      - The Lessons tab reads the status again after an action answer it did not understand, as after lesson_not_found and not_allowed_now.
-     - When the delete dialog closes because nothing chosen is left, a note says so and takes the focus.
+     - When the delete dialog closes because no kept recording is selected, a note says so; it takes the focus only when the focus left with the dialog.
    - **Why.**
      - "The vessel did not answer" was false for a 200 not understood and for an HTTP error.
      - The shown lesson stayed unconfirmed after an answer that was not understood.
@@ -1120,7 +1151,7 @@ No `tsc` while a gate runs.
 
 ## 12. PR text rules and the live check
 
-**Title:** `HXI hearing and Lessons tab: the speech guard names a hearing answer it did not understand, the tab reads the lesson again after an action answer it did not understand, the delete dialog leaves the focus on a note, and two test files wait with patience and release held answers`. It contains no `AD-` or `BF-`, and none of close, fix or resolve.
+**Title:** `HXI: the speech guard names a hearing answer it did not understand, the Lessons tab re-reads after an action answer it did not understand, the delete dialog's note takes a lost focus, two test files wait longer and release held answers` (235 characters). It contains no `AD-` or `BF-`, and none of close, fix or resolve.
 
 **Body:**
 - UI only. The Captain rebuilds `ui/dist` himself (`cd ui; npm run build`, then Ctrl+Shift+R); no vessel restart.
@@ -1136,7 +1167,7 @@ No `tsc` while a gate runs.
 
 **What a person can observe:**
 - UH-F13: a keyboard user sees it in the Lessons tab.
-- UH-F18: needs a first hearing read that answers 200 with a body the HXI cannot read.
+- UH-F18: the reworded `unchecked` text shows when the speech path opens while no hearing read has given a state (a network failure, an HTTP error, the 3 s bound, a rejected load: ordinary failures). The `not_understood` text needs a first hearing read that answers 200 with a body the HXI cannot read.
 - UH-F23: needs a 2xx lesson action answer the HXI cannot read.
 - UH-F9 and UH-F24: test-only.
 
@@ -1148,8 +1179,8 @@ No `tsc` while a gate runs.
 - **Actions:**
   1. In window A, Tab to that recording's checkbox, press Space, Tab to "Delete selected (1)", and press Enter. The focus is on Cancel.
   2. In window B, select the same recording, delete it and confirm.
-- **Expected:** window A's dialog closes, the note "Nothing left to delete: the recordings chosen are no longer shown as kept." shows with the focus ring on it, and the next Tab continues from the note.
-- **Limit:** this relies on the vessel sending `lesson_recordings_removed` to window A, which was not read on the server here. If window A's dialog does not close, the event did not arrive, and this change is not the cause.
+- **Expected:** window A's dialog closes, the note "Delete confirmation closed: no kept recording was selected." shows with the focus ring on it, and the next Tab continues from the note.
+- **Limit:** this relies on the vessel sending `lesson_recordings_removed` to window A, which was not read on the server here. If window A's dialog does not close, attribute nothing yet. An accepted event only bumps `recordingsEpoch` (`useLessonsStore.ts:210-215`), and a recordings read that fails keeps the list it had (`ProfileLessonsTab.tsx:102-118`). First establish that window A accepted the event, that the recordings read after it succeeded, and that this read changed `groups` (the recording no longer kept) or `removedNow`.
 
 **Without the Captain:** a scratch Playwright spec (not in `ui/e2e`) on a dev `ui` server can show UH-F13.
 1. Stub the lessons routes with `page.route`.
@@ -1201,8 +1232,14 @@ git ls-tree bfcf902d8 <files>
   0bb22975645ce24b35c2b68a90ac7fe0510dd149 ui/src/store/__tests__/useHearingStore.test.ts
   54271f28126f7b2dfc49e842f760df4268c697b4 ui/src/store/useHearingStore.ts
 git diff --stat 1140c4b9 bfcf902d8 -- <the wave's files>   speechMicGuard.ts | 2 +- (BF-1112 4e0a3da03, line 103); no other wave file
-git log bfcf902d8 -3 -- each file: speechMicGuard 4e0a3da03, 092f87de1; LessonRecordings/LessonLive cef8636d1, 2bc42799b; test files bbb3faebc, 080a5a968
-git log origin/main --since="3 days ago" --name-only -- ui/src   no wave file
+git log -1 --format="%h %s" bfcf902d8 -- <each of the eight files>
+  transformersStt.bf301.test.tsx 98ab5da59 (BF-1029 slice 3, M2)
+  useHearingStore.test.ts, LessonRecordings.test.tsx, ProfileLessonsTab.test.tsx bbb3faebc (BF-1098, M1)
+  speechMicGuard.test.ts 080a5a968 (BF-1097, M1)
+  LessonRecordings.tsx cef8636d1 (BF-1098, M2); LessonLive.tsx 2bc42799b (BF-1097, M2); speechMicGuard.ts 4e0a3da03 (BF-1112, M2)
+git rev-parse origin/main   1140c4b9fc46cade96e580ce26426e6f3e4065b0
+git log --oneline bfcf902d8..origin/main   (no output: every origin/main commit is in the frozen tree)
+git log --oneline bfcf902d8..origin/main -- <the eight files>   (no output: no change to a wave file on origin/main outside the frozen tree; rerun at the build base)
 speechMicGuard.ts 1-115 (whole file); HearingStatus.tsx 152-223; hearingLink.ts 1-67 (whole file); hearingApi.ts 148-165
 useHearingStore.ts 86-230, 286-374; useLessonsStore.ts 69-163; lessonsApi.ts 334-401; crewScopeFetch.ts 20-24
 LessonRecordings.tsx 200-375; LessonLive.tsx 1-140; LessonProgress.tsx 125-163; ProfileLessonsTab.tsx 140-189; LessonStart.tsx 18, 77-78
@@ -1224,13 +1261,13 @@ A row's `Grep` ran the Grep tool (ripgrep) on that tree. The glob `!**/__tests__
 
 | # | Claim | Run | Found | Holds |
 |---|---|---|---|---|
-| 1 | The `unchecked` text has one producer and two pins | Grep `could not be checked\|did not answer\|Reload to retry` over the repo, glob `!{**/node_modules/**,**/dist/**,prompts/**}` | `speechMicGuard.ts:5` (header comment), `:61`; `speechMicGuard.test.ts:368`, `:383`. Other UI hits are other texts: `ProfileChatTab.tsx:225`, `ProfileChatTab.bf1029.test.tsx:78`, `e2e/bf1029-speech-model-status.spec.ts:159` (comment), `voiceActivity.deviceFollow.bf1022.test.ts:1273` (comment), `destinations.*.test.ts:181`, `:407`, `useSettingsStore.ts:61` (comment). No hit in `docs/` | yes |
+| 1 | The `unchecked` text has one producer and two pins | Grep `could not be checked\|did not answer\|Reload to retry` over the repo, glob `!{**/node_modules/**,**/dist/**,prompts/**}` | `speechMicGuard.ts:5` (header comment), `:61`; `speechMicGuard.test.ts:368`, `:383`. Other UI hits are other texts: `ProfileChatTab.tsx:225`, `ProfileChatTab.bf1029.test.tsx:78`, `e2e/bf1029-speech-model-status.spec.ts:159` (comment), `voiceActivity.deviceFollow.bf1022.test.ts:1273` (comment), `destinations.*.test.ts:181`, `:407`, `useSettingsStore.ts:61` (comment). In `docs/`: `docs/development/gate-flake-record.json:246`, `:1093`, `:1111`, unrelated texts in a gate-flake record (a long mechanism text at `:246`, and the assertion message "the red team's re-run did not answer in time" at `:1093` and `:1111`) | yes |
 | 2 | Production consumers of the guard's refusal are those of §5 | Grep `refusal\|SpeechRefusal\|speechMicVerdict\|HearingForGuard` in `ui/src`, glob `!**/__tests__/**` | `hearingLink.ts:14`, `:34-40`; `speechMicGuard.ts` (own); `HearingStatus.tsx:214-215`; `useHearingStore.ts:10`, `:38`; `voiceActivity.ts:45`, `:702` (comments). Every other hit is a crew-scope, policy or capability refusal | yes |
 | 3 | No per-file text reader of the eight changed files | Grep `\?raw\|import\.meta\.glob` in `ui`, glob `!{node_modules,dist}/**` | no `?raw` of any of them; the one glob at `singleEntry.guard.ad1308.test.ts:9-11` | yes |
 | 4 | Tests that name the refusal kinds or texts are in T4, plus device-rule refusals elsewhere | Grep `unchecked\|HearingForGuard\|speechMicVerdict\|speechRefusalText\|SpeechRefusal\b` in `ui`, glob `!{node_modules,dist}/**`; Grep `refusal\|kind: '\|speech-mic` in `HearingStatus*.test.tsx`, `ad1378Labels.test.tsx`, `voiceActivity.guard.test.ts` | T4 `:21-22`, `:126`, `:134`, `:154`, `:158`, `:162`, `:174`, `:215`, `:321-327`, `:348`, `:366-367`, `:381-382`, `:386`; `ApprovalWave.test.tsx:105` (unrelated word). HearingStatus tests build `hearing_input` (`:813`) and `multichannel` (`:829`) only; `voiceActivity.guard.test.ts:101` builds `hearing_input` | yes |
 | 5 | T1 has 14 waits with no options, and the UI sets no test timeout | Grep `waitFor\|^\s*(it\|describe)\(\|afterEach\|beforeEach\|finally` in T1; Grep `timeout\|interval\|\}, \{\|\}\)\);` in T1; Grep `testTimeout\|hookTimeout\|waitFor.*timeout\|asyncUtilTimeout` in `ui`, glob `!**/node_modules/**` | waits at `:604`, `:663`, `:673`, `:709`, `:736`, `:763`, `:769`, `:772`, `:775`, `:792`, `:811`, `:826`, `:843`, `:872`; the second search hits `:31`, `:32`, `:111`, `:213`, `:639`, `:789`, `:808`, `:811` (none a wait option); no timeout setting | yes |
 | 6 | T2 holds answers only through `deferred` and two never-settling promises, with no `finally` | Grep `new Promise\|deferred<` (count) and `new Promise` (content) in T2; Grep `finally` in T2 | 35 total: 32 `deferred<RouteSpec>()`, `:38` (inside `deferred`), `:220`, `:231`; `finally` 0 | yes |
-| 7 | The focus takers and selection paths in `LessonRecordings.tsx` are those of §5 | Grep `focus\|useEffect\|useRef\|setSelected\|selected\|dialog\|role=\|tabIndex\|<h\d\|aria-\|setOpen\|confirm\|statusRef\|resultsRef` in the file; Grep `<LessonRecordings\|heading=\|removedNow\|LessonRecordings'` in `ui/src`, glob `!**/__tests__/**` | `.focus(` at `:246`, `:250`; `setSelected` `:261`, `:288`; `setConfirming` `:257`, `:276`, `:295`, `:348`, `:359`; instances `ProfileLessonsTab.tsx:224`, `LessonProgress.tsx:149-155` (`heading={null}` `:154`) | yes |
+| 7 | The focus takers and selection paths in `LessonRecordings.tsx` are those of §5 | Grep `focus\|useEffect\|useRef\|setSelected\|selected\|dialog\|role=\|tabIndex\|<h\d\|aria-\|setOpen\|confirm\|setConfirming\|statusRef\|resultsRef` in the file (52 lines; `confirm` is case-sensitive and does not match `setConfirming`), and Grep `setConfirming\|\.focus\(\|setSelected` in the file (11 lines); Grep `<LessonRecordings\|heading=\|removedNow\|LessonRecordings'` in `ui/src`, glob `!**/__tests__/**` | `.focus(` at `:246`, `:250`; `setSelected` `:224` (declaration), `:261`, `:288`; `setConfirming` `:225` (declaration), `:257`, `:276`, `:295`, `:348`, `:359`; instances `ProfileLessonsTab.tsx:224`, `LessonProgress.tsx:149-155` (`heading={null}` `:154`) | yes |
 | 8 | The lessons components read the status again only where §5 says, and LessonLive is tested in one file | Read `LessonLive.tsx:1-140`; Grep `load\(\)\|kind === 'error'\|kind === 'refused'\|lesson_in_progress` in `LessonStart.tsx`; Grep `LessonLive\|next-round\|skip-retention` in `ui/src`, glob `**/__tests__/**` (count) | `LessonLive.tsx:55`, `:104`; `LessonStart.tsx:77-78`; tests: `ProfileLessonsTab.test.tsx` only (9 hits) | yes |
 | 9 | Other tests that open the delete dialog, or query a status role, in the profile tests | Grep `Delete selected\|alertdialog\|getByRole\('status'\|getAllByRole\('status'\|findByRole\('status'` in `ui/src/components/profile/__tests__` | the dialog: T3 and `AgentProfilePanel.escape.ad1308s2.test.tsx:292-296`; status roles only in unrelated panels (Capability, Health, Service, LiveToolProgress, InlineCapabilityApproval, ProfileChatTab.bf1027) | yes |
-| 10 | The new names are unused | Grep `releaseHeldAnswers\|heldAnswers\|WORKER_PATIENCE_MS\|nothingLeft\|delete-nothing-left\|not_understood\|F13-R1\|F18-G1\|F23-L1\|F24-S1` in `ui/src` | only the substring `_not_understood` inside four existing case titles (`HearingStatus.test.tsx:243`, `ProfileLessonsTab.test.tsx:429`, `:894`, `useHearingStore.test.ts:176`, `:635`, `useLessonsStore.test.ts:91`); no identifier, test id or quoted `'not_understood'` | yes |
+| 10 | The new names are unused | Grep `releaseHeldAnswers\|heldAnswers\|WORKER_PATIENCE_MS\|nothingLeft\|delete-nothing-left\|not_understood\|focusLost\|F13-R1\|F13-R2\|F18-G1\|F18-V1\|F23-L1\|F23-L2\|F24-S1` in `ui/src` | 6 lines: only the substring `_not_understood` inside six existing case titles in four files (`HearingStatus.test.tsx:243`, `ProfileLessonsTab.test.tsx:429`, `:894`, `useHearingStore.test.ts:176`, `:635`, `useLessonsStore.test.ts:91`); no identifier, test id or quoted `'not_understood'` | yes |
