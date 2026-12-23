@@ -12,14 +12,17 @@ import type { SpeechMicGuard, SpeechMicOwner } from './voiceActivity';
 export type SpeechRefusal =
   | { kind: 'hearing_input'; label: string }
   | { kind: 'multichannel'; label: string; channelCount: number }
-  | { kind: 'unchecked'; label: string };
+  | { kind: 'unchecked'; label: string }
+  | { kind: 'not_understood'; label: string };
 
 /** How long the guard waits for the first hearing read before it counts as an error. */
 export const GUARD_LOAD_TIMEOUT_MS = 3000;
 
-/** What the guard needs from the hearing store: `unavailable` means hearing is not enabled. */
+/** What the guard needs from the hearing store: `unavailable` means hearing is not enabled; `error`, that no read has
+ *  given a state; `not_understood`, that no read has given a state and the latest answered 200 with a body the HXI did
+ *  not understand (UH-F18). */
 export interface HearingForGuard {
-  status: 'ready' | 'unavailable' | 'error';
+  status: 'ready' | 'unavailable' | 'error' | 'not_understood';
   inputDevice: string | null;
 }
 
@@ -30,6 +33,7 @@ export function speechMicVerdict(
   hearing: HearingForGuard,
 ): SpeechRefusal | null {
   if (hearing.status === 'unavailable') return null;
+  if (hearing.status === 'not_understood') return { kind: 'not_understood', label: track.label };
   if (hearing.status === 'error') return { kind: 'unchecked', label: track.label };
   if (hearing.inputDevice !== null && track.label === hearing.inputDevice) {
     return { kind: 'hearing_input', label: track.label };
@@ -58,7 +62,9 @@ export function speechRefusalText(refusal: SpeechRefusal): string {
     case 'multichannel':
       return `${prefix}, a ${refusal.channelCount}-channel device. Route your microphone to its own Windows input device, then reload.`;
     case 'unchecked':
-      return `${prefix}, and the hearing input could not be checked because the vessel did not answer. Reload to retry.`;
+      return `${prefix}, and the hearing input was not checked: the hearing state could not be read from the vessel. Reload to retry.`;
+    case 'not_understood':
+      return `${prefix}, and the hearing input was not checked: the vessel's answer was not understood. Reload to retry.`;
   }
 }
 
@@ -85,8 +91,10 @@ async function hearingForGuard(): Promise<HearingForGuard> {
     clearTimeout(timer);
     stopWatching();
   }
-  const { status, input } = useHearingStore.getState();
+  const { status, input, notUnderstood } = useHearingStore.getState();
   if (status === 'unknown') return { status: 'error', inputDevice: null };
+  // UH-F18: the cause the hearing block names for this state (HearingStatus's `problem`).
+  if (status === 'error' && notUnderstood) return { status: 'not_understood', inputDevice: null };
   return { status, inputDevice: hearingInputDevice(input) };
 }
 

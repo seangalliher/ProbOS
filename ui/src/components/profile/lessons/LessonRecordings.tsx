@@ -226,9 +226,11 @@ export function LessonRecordings({
   const [busy, setBusy] = useState(false);
   const [outcomes, setOutcomes] = useState<string[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [nothingLeft, setNothingLeft] = useState(false);
   const deleteButtonRef = useRef<HTMLButtonElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const resultsRef = useRef<HTMLDivElement | null>(null);
+  const nothingLeftRef = useRef<HTMLDivElement | null>(null);
   const wasConfirming = useRef(false);
 
   const shown = useMemo(() => groups.filter((group) => group.recordings.length > 0), [groups]);
@@ -246,15 +248,21 @@ export function LessonRecordings({
     if (confirming) cancelRef.current?.focus();
     else if (wasConfirming.current) {
       const button = deleteButtonRef.current;
-      // After a deletion the selection is empty and the button disabled: the results take the focus.
-      (button !== null && !button.disabled ? button : resultsRef.current)?.focus();
+      // After a deletion the selection is empty and the button disabled: the results take the focus. When the
+      // dialog closed because no kept recording was selected, the note that says so takes it, but only if no element
+      // holds the focus (the active element is <body> or null): a surviving control keeps it (UH-F13).
+      const focusLost = document.activeElement === null || document.activeElement === document.body;
+      (button !== null && !button.disabled ? button : resultsRef.current ?? (focusLost ? nothingLeftRef.current : null))?.focus();
     }
     wasConfirming.current = confirming;
   }, [confirming]);
 
-  // The dialog names what is chosen now: when a reload leaves nothing to delete there is nothing to confirm.
+  // The dialog names what is chosen now: when nothing chosen is left there is nothing to confirm, and the list says so.
   useEffect(() => {
-    if (confirming && chosen.length === 0) setConfirming(false);
+    if (confirming && chosen.length === 0) {
+      setConfirming(false);
+      setNothingLeft(true);
+    }
   }, [confirming, chosen.length]);
 
   const toggle = useCallback((id: string): void => {
@@ -345,7 +353,7 @@ export function LessonRecordings({
             style={!deletable ? disabledButtonStyle : buttonStyle}
             disabled={!deletable}
             aria-describedby={tooMany ? capId : undefined}
-            onClick={() => { setFailure(null); setOutcomes(null); setConfirming(true); }}
+            onClick={() => { setFailure(null); setOutcomes(null); setNothingLeft(false); setConfirming(true); }}
           >
             {`Delete selected (${chosen.length})`}
           </button>
@@ -362,6 +370,11 @@ export function LessonRecordings({
         </div>
       )}
       {failure !== null && <div role="alert" style={alertStyle}>{failure}</div>}
+      {nothingLeft && (
+        <div ref={nothingLeftRef} role="status" tabIndex={-1} data-testid="delete-nothing-left" style={noteStyle}>
+          Delete confirmation closed: no kept recording was selected.
+        </div>
+      )}
       {outcomes !== null && (
         <div ref={resultsRef} role="status" tabIndex={-1} data-testid="delete-results" style={noteStyle}>
           <ul style={{ margin: 0, paddingLeft: 16 }}>
