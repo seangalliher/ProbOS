@@ -1271,3 +1271,108 @@ A row's `Grep` ran the Grep tool (ripgrep) on that tree. The glob `!**/__tests__
 | 8 | The lessons components read the status again only where §5 says, and LessonLive is tested in one file | Read `LessonLive.tsx:1-140`; Grep `load\(\)\|kind === 'error'\|kind === 'refused'\|lesson_in_progress` in `LessonStart.tsx`; Grep `LessonLive\|next-round\|skip-retention` in `ui/src`, glob `**/__tests__/**` (count) | `LessonLive.tsx:55`, `:104`; `LessonStart.tsx:77-78`; tests: `ProfileLessonsTab.test.tsx` only (9 hits) | yes |
 | 9 | Other tests that open the delete dialog, or query a status role, in the profile tests | Grep `Delete selected\|alertdialog\|getByRole\('status'\|getAllByRole\('status'\|findByRole\('status'` in `ui/src/components/profile/__tests__` | the dialog: T3 and `AgentProfilePanel.escape.ad1308s2.test.tsx:292-296`; status roles only in unrelated panels (Capability, Health, Service, LiveToolProgress, InlineCapabilityApproval, ProfileChatTab.bf1027) | yes |
 | 10 | The new names are unused | Grep `releaseHeldAnswers\|heldAnswers\|WORKER_PATIENCE_MS\|nothingLeft\|delete-nothing-left\|not_understood\|focusLost\|F13-R1\|F13-R2\|F18-G1\|F18-V1\|F23-L1\|F23-L2\|F24-S1` in `ui/src` | 6 lines: only the substring `_not_understood` inside six existing case titles in four files (`HearingStatus.test.tsx:243`, `ProfileLessonsTab.test.tsx:429`, `:894`, `useHearingStore.test.ts:176`, `:635`, `useLessonsStore.test.ts:91`); no identifier, test id or quoted `'not_understood'` | yes |
+
+## Build notes
+
+Written at M3 on 2026-12-22 (the local date; the clock times below are UTC, on 2026-12-23) from the tree at `f84bf212a` (the branch `fix/bf-1115-hearing-and-lessons-not-understood-focus-note-and-test-hygiene-20261222`, cut from the HXI batch-2 head `bfcf902d8`, whose tree is the tree of `origin/main` `6aedfc6c8` (the merge of pull request #2239), and merged at M3 with the main lane's pull request branch `chore/architect-opus-5-6`, head `ab045d838`), the Builder's report and the orchestrator's own runs. Counts of cases and rows are section 4's and section 6's (10 new test instances, of which 9 red on the base and 1 green guard (F23-L2), 3 changed cases (all red on the base) and one `it.each` row moved into a new case, in 5 existing files: 12 red in all; 12 mutation rows); the figures below are measurements, each labelled with its command and tree. The contract is the Architect's design and draft of 2026-12-22 (wave 13 of the HXI queue), written against `bfcf902d8`. The build took three review rounds of the contract: round 1 (the whole candidate) returned `NOT READY` with nine findings (two P2, six P3, one P4), none against the rule the change adds; round 2 (the delta of the repair and the whole UH-F13 chain) returned `NOT READY` with three findings, two in the orchestrator's tools (the campaign runner, the block checker's docstring) and one in the contract's prose (how the focus rule was described); round 3 returned `NOT READY` with two P2 findings, **both in the orchestrator's campaign runner and none in the contract**: the runner was repaired and self-tested, the contract did not change after round 2, and no fourth round of the candidate was run. Every round reported `Size findings: 0`.
+
+### What was built
+
+- `5bc59f4e6` BF-1115: the build prompt (the hearing guard and the Lessons tab name an answer they did not understand and the tab reads the lesson again, the delete dialog leaves the focus on a note that says why it closed, and two test files wait with patience and release what they hold)
+- `d57406110` BF-1115: the build prompt after review round 1 (the Architect's 35 pairs on the findings R2 to R9)
+- `1373833a3` BF-1115: the build prompt after review round 2 (the Architect's 10 pairs; the focus rule is stated as the code establishes it: the note takes the focus only when no element holds it) (the candidate of round 3)
+- `4df1a0e4f` BF-1115, M1: the tests first (the cases of UH-F13, UH-F18, UH-F23 and UH-F24 that go red on the base)
+- `1761c31a7` BF-1115, M2: the three production files and the remaining test blocks (the not-understood guard kind, the lesson re-read, the focus note, the patience of the BF-301 waits)
+- `f84bf212a` Merge the main lane's pull request branch (`chore/architect-opus-5-6`, head `ab045d838`, which holds `origin/main` `6aedfc6c8`) into the BF-1115 branch (clean: no file changed on both sides; `git diff --name-only 1761c31a7 f84bf212a -- ui` is empty, so `ui/` is M2's)
+
+The change's own files, `git diff --numstat bfcf902d8 1761c31a7` limited to `ui/`:
+
+```
+20	15	ui/src/__tests__/transformersStt.bf301.test.tsx
+31	5	ui/src/audio/__tests__/speechMicGuard.test.ts
+13	5	ui/src/audio/speechMicGuard.ts
+37	0	ui/src/components/profile/__tests__/LessonRecordings.test.tsx
+33	0	ui/src/components/profile/__tests__/ProfileLessonsTab.test.tsx
+5	3	ui/src/components/profile/lessons/LessonLive.tsx
+18	5	ui/src/components/profile/lessons/LessonRecordings.tsx
+48	8	ui/src/store/__tests__/useHearingStore.test.ts
+```
+
+The code changes are three. `speechMicGuard.ts`: a fourth guard status and refusal kind, `not_understood` (the hearing store's `error` with `notUnderstood` set), with its own refusal text, and the reworded `unchecked` text (MG-E1 to MG-E4). `LessonRecordings.tsx`: a `nothingLeft` note (`role="status"`, `tabIndex={-1}`, `data-testid="delete-nothing-left"`) that the closing effect sets when the dialog closes because no kept recording is selected, and that takes the focus only when no element holds it (the active element is the body or null); a surviving control that holds the focus keeps it (LR-E1 to LR-E4). `LessonLive.tsx`: the tab reads the status again after an action answer with `kind === 'error' && status !== null` (a 2xx the tab did not accept, or an HTTP error), and not after a network failure (LL-E1). The test blocks: T1-E1 to T1-E14 give the 14 `vi.waitFor` calls of the BF-301 file a patience of `WORKER_PATIENCE_MS` (10 s) and its describe a 60 s timeout; T2 (`useHearingStore.test.ts`) registers every held answer with `deferred()`, ends it in an `afterEach` `try`/`finally` (`releaseHeldAnswers()`) and adds F24-S1; T3 adds F13-R1 and F13-R2; T4 changes F1-G1 and the two `unchecked` text rows and adds F18-G1, F18-V1 and two `not_understood` text rows; T5 adds F23-L1 (two rows) and F23-L2 and moves one `it.each` row into the new case.
+
+| File | At the base (`bfcf902d8`) | At `1761c31a7` (the oracle's stage final) |
+|---|---|---|
+| `speechMicGuard.ts` | `A437637AF8C8D97324B00A679E578A263BB4E917065CE980556F852B2AB906B0` (5,734 bytes) | `3C8D8D548A9369AD9125E0AC2CB9ACA952AD5E00D5A404EB59FD5D6015162087` (6,449 bytes) |
+| `LessonRecordings.tsx` | `78D00C081FFCDA5A3FD5ADF05169058002400E69EBDC42B3FD5461CAC3869CAF` (15,820 bytes) | `EBB97A1A81B562ADE037305A9DC3A1014EE8F9718BF0D23BA100096DD6ACB47C` (16,640 bytes) |
+| `LessonLive.tsx` | `2BB2D5C60A087633FB5DB89409E6A58DE82FF38D3B7EB26A602F666840D26A1B` (7,862 bytes) | `3C5CA60A64335F0CE522D152E4CF1C3854782E093191A0DAA652524AB2AE6D57` (8,112 bytes) |
+| `transformersStt.bf301.test.tsx` (T1) | `6AD46B2A9FF61424A8D0F806A0B9F9509FBECB143C2EDC7099355B3C36A8EC23` (40,089 bytes) | `4CD26341376F04CE3789E779A19F3EA787E42FF4945CF2DFE9226097FF04756D` (40,733 bytes) |
+| `useHearingStore.test.ts` (T2) | `9118808B149AAA738CEBC213CB92DDB4B6703FECDFF6B8E7EBB30FD10CB30BCC` (38,560 bytes) | `058C90CE4E15388C5622DE7511FF97C27FC9FD6AB5248EB62451171F235CF223` (40,475 bytes) |
+| `LessonRecordings.test.tsx` (T3) | `38FF58EB6587DA2514FBE9CAF950ABB7860D1EF2A09ED31F32A1E66EF7C374CF` (27,411 bytes) | `9EDBC0BE09E12784C6B4EAC218ABA7FE82AE9072DBD83A03C03515568FA3938D` (29,715 bytes) |
+| `speechMicGuard.test.ts` (T4) | `8531754493731A7591163689DC25D28159DC4F7F669348BE5A2A2158D24B5899` (23,177 bytes) | `BBB9F0223209C6B8FBFA48B980CBCFA4113B918C1E382FDDB2DEADF990984C49` (25,005 bytes) |
+| `ProfileLessonsTab.test.tsx` (T5) | `8F3E34DB8BB3C1698CC3837C1EB43D858AD1A81171E8FAE0EF2C364D0B2DB3FE` (63,896 bytes) | `1A96FA5C8BA0D050BD965A280BB3AE0AF5BE4D88DE124C7C53DF6415863A5743` (66,115 bytes) |
+
+The eight files equal the files the orchestrator's script emitted from the contract's blocks (`check_blocks_bf1115.py`: 9 production blocks, 26 test blocks and 0 new files, each SEARCH once, the stage `tests` holding the eight blocks annotated `(M1)`; working-tree line endings, CRLF); the orchestrator compared the sha256 of every file after the Builder applied the blocks (all eight equal). Across the contract's rounds the emitted files changed once: after round 1's repair the emitted tests changed and `LessonRecordings.tsx` changed again after round 2 (LR-E2's comment: `EBB97A1A...`); every tests-stage file was identical between the oracle of round 1 and round 2, so the red table measured for round 1 stands.
+
+### Red first (M1) and the focused set (M2)
+
+The guarded runs (`vitest_guarded.ps1`, one worker, a 1,024 MB cap, `--reporter=verbose`; each row is the run's summary line, read by the orchestrator from the saved logs in `%TEMP%\hxi-capped`):
+
+| Run | Tree | Files | Tests |
+|---|---|---|---|
+| Run M1 on the base (the orchestrator, `bf1115-base-m1-r1`; the oracle's four test files over `bfcf902d8`) | `bfcf902d8` plus stage `tests` | 4 | 12 failed, 239 passed (251) |
+| Run M1 (the Builder, `m1-bf1115-red`; the production files at the base, M1's tests) | the branch at M1 | 4 | 12 failed, 239 passed (251) |
+| Run A on the base (the orchestrator, `bf1115-baseA`) | `bfcf902d8` | 12 | 440 passed |
+| Run A (the Builder, `m2-bf1115-runA`) | `1761c31a7` | 12 | 449 passed (440 + 9) |
+
+The 12 red cases fail after their premises pass, at the assertions the contract's section 4 table names: F23-L1 (two rows) the status was read once, expected twice; F24-S1 `releaseHeldAnswers is not defined`; F13-R1 the active element is the page body, expected not to be; F13-R2 `Unable to find an element by: [data-testid="delete-nothing-left"]`; F1-G1 the guard's refusal (an object of four keys) does not equal the expected one; F18-G1 the refusal kind is `unchecked`, expected `not_understood`; F18-V1 the verdict is `hearing_input`, expected `not_understood` (the verdict must come before the device rules); and the four `refusal_texts_exact` rows (the two `unchecked` texts reworded, and the two new `not_understood` texts, which the base returns as `undefined`) at their text assertions. The other 239 cases of the four files are green on the base, F23-L2 among them. Run M1's stderr is byte-identical (34,722 bytes) to the saved base run's, and Run A's stderr (3,410 bytes, two `not wrapped in act` lines) is byte-identical to the base Run A's.
+
+`grep -c -F "vi.waitFor(" src/__tests__/transformersStt.bf301.test.tsx` and `grep -c -F "WORKER_PATIENCE_MS);"` on it each print 14, and `grep -c -F "new Promise" src/store/__tests__/useHearingStore.test.ts` prints 1 (the Builder's M2 report; the orchestrator re-ran the three on the committed files).
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_bf1115.py` (not in the repository; a row counts as killed only when EVERY case id its cell names fails, the run is complete, its stderr log is found and no framework timeout occurred; the baseline needs exit 0), one guarded run (one worker) of the killer's test file per row, the file restored and hashed after each run, on the candidate's tree `1761c31a7` (13 runs, 03:27:17 to 03:32:08Z on 2026-12-23):
+
+| Row | File mutated | Killer run | Failed cases |
+|---|---|---|---|
+| BASE (the four M1 files, unedited code) | none | all four files | 0 of 251 |
+| R1 | `speechMicGuard.ts` | `speechMicGuard.test.ts` | 2 of 48: F18-G1, F1-G1 |
+| R2 | `speechMicGuard.ts` | `speechMicGuard.test.ts` | 3 of 48: F1-G1, F18-G1, F18-V1 |
+| R3 | `speechMicGuard.ts` | `speechMicGuard.test.ts` | 3 of 48: F18-G1 and the two `refusal_texts_exact (not_understood...)` rows |
+| R4 | `LessonRecordings.tsx` | `LessonRecordings.test.tsx` | 2 of 33: F13-R1, F13-R2 |
+| R5 | `LessonRecordings.tsx` | `LessonRecordings.test.tsx` | 1 of 33: F13-R1 |
+| R6 | `LessonRecordings.tsx` | `LessonRecordings.test.tsx` | 1 of 33: F13-R1 (its last assertion) |
+| R7 | `LessonLive.tsx` | `ProfileLessonsTab.test.tsx` | 2 of 92: F23-L1 (both rows) |
+| R8 | `LessonLive.tsx` | `ProfileLessonsTab.test.tsx` | 1 of 92: F23-L2 |
+| R9 | `LessonLive.tsx` | `ProfileLessonsTab.test.tsx` | 1 of 92: `a_lesson_that_is_no_longer_open_makes_the_tab_read_the_vessel_again` |
+| R10 | `useHearingStore.test.ts` | `useHearingStore.test.ts` | 1 of 78: F24-S1 |
+| R11 | `useHearingStore.test.ts` | the file run | 0 of 78 failed, **an Unhandled Rejection reported and exit 1** |
+| R12 | `LessonRecordings.tsx` | `LessonRecordings.test.tsx` | 1 of 33: F13-R2 |
+
+0 restore failures in the 13 runs; every run ended as expected and every named killer is among the failed cases of its row (R3 and R4 also fail the extra cases listed). The BASE row passed 251 of 251 in 50.7 s. R11's killer is the whole-file run, because the held answer F24-S1 would have ended without its release makes the run report an unhandled rejection with no case failing (Vitest 4.1.12 fails the run for it by default).
+
+### Type check, the whole UI suite and the browser
+
+- `npx tsc -b` through `tsc_guarded.ps1` on the built tree (milestone `bf1115-m2-1761c31a7`): **exit 0** in 22.1 s (peak 1,408 MB). The oracle's emitted files were type-checked over the base before the build (`tsc_oracle.ps1`, **exit 0** for the round-1 and round-2 emits; the draft was not type-checked before round 1, because the host's gate window belonged to the other lane).
+- The whole UI suite through `run_suite_bf1089.ps1` (one worker, two shards, no gate running) on `1761c31a7`: **573 files, 6,861 tests passed and 1 skipped** (batch 2's 6,852 plus this change's 9 new cases; the batch-2 run's one skip was `agentVRM.test.tsx:165`, a `test.skip` this change does not touch). Shard 1 (`bf1115-m2-1761c31a7`, 03:33:16 to 03:45:16Z on 2026-12-23): 287 files and 3,562 tests in 717.8 s, peak tree 1,363 MB, runner exit 0; shard 2 (03:45:17 to 03:55:20Z): 286 files and 3,299 tests, 1 skipped, in 600.7 s, peak 1,462 MB, runner exit 0. The live archive (`archive.db`, 61,440 bytes, modified 2026-12-19 09:41:45Z) was unchanged after each shard (`LIVE UNCHANGED: True`). After the merge of the main lane's pull request branch (`f84bf212a`; `ui/` byte-identical to M2's): `npx tsc -b` **exit 0** in 28.7 s (peak 1,449 MB) and Run A (12 files) **449 passed**, its stderr 3,410 bytes, the same as the base's and M2's. The whole UI suite was not repeated, because no `ui/` file changed in the merge, so the M2 run stands (CI's `ui-tests` job runs it on the pull request).
+- **A real-browser check of UH-F13** (Chromium through Playwright against vite dev servers, every request answered inside the browser, candidate against base; 2026-12-23 04:13 to 04:14Z; the record is the orchestrator's `live-bf1115-chromium.md`): **S1**, a reload removes the chosen recording while the dialog is open and the focus is on Cancel: on the base the dialog closes with no note and `document.activeElement` is the page body; on the candidate the note `Delete confirmation closed: no kept recording was selected.` shows and holds the focus (`div`, `role="status"`, focus-visible); **S2**, the checkbox holds the focus when the selection is emptied with the dialog open: on both the checkbox keeps the focus, and on the candidate the note shows without taking it. One thing the run adds: the next Tab goes to the same control on both (Chromium continues sequential focus from where the removed element was), so the gain is the visible `role="status"` note and a focus that is on something, not a different tab order. A routed stub cannot show the vessel's `lesson_recordings_removed` event reaching the tab (the run bumped `recordingsEpoch` through the store), and whether a screen reader announces the note was not checked; UH-F9, UH-F18, UH-F23 and UH-F24 have no browser run (UH-F9 and UH-F24 are test-only; UH-F18 and UH-F23 need an answer the HXI cannot read, which a live vessel does not give on demand).
+
+### Supersession
+
+`prompts/ad-1378-hxi-hearing-and-lessons-ui.md` quotes the text and the type this change replaces: the `unchecked` refusal text at `:260` ("... and the hearing input could not be checked because the vessel did not answer. Reload to retry.") and the guard's status type at `:249` (`'ready' | 'unavailable' | 'error'`). It is archival and is not edited; this change supersedes the quoted lines.
+
+### Review
+
+Each round a fresh `Diff Reviewer` on `gpt-6.1-sol` (a different model family from the Builder), by reading; every round reported `Size findings: 0`.
+
+- **Round 1** (the whole candidate, about 38 minutes): `NOT READY`, nine findings. R1 (P2): the campaign runner could accept a capped mutation run as a completed kill (the orchestrator's tool). R2 (P2): the prescribed pull request title was 277 characters, over the 256 the host allows. R3 (P3): F24-S1 left its held read pending at its intended red failure (M1's red run). R4 (P3): deselecting a kept recording produced a false removal explanation, and the note took the focus from the checkbox. R5 (P3): the declared stage rule was not the checker's. R6 (P3): the live check inferred an absent event from an unchanged dialog. R7 (P3): the reach text said UH-F18's reworded text needed an unreadable answer, which it does not. R8 (P3): the recorded census and history contained false results. R9 (P4): the mutation-omission rationale missed the changed `unchecked` text. The Architect repaired it with 35 pairs (8.2 minutes): the note's text and focus rule, F24-S1 ends its own read, a pull request title of 249 characters, the stage rule and the evidence rows; the orchestrator repaired its runner and checker.
+- **Round 2** (the delta and the whole UH-F13 chain, about 19 minutes): `NOT READY`, three findings. R1 (P2): the runner accepted a nonzero exit of the unedited baseline (the orchestrator's tool). R2 (P3): the contract described the focus rule by history ("it was in the dialog") where the guard `focusLost = activeElement === null || activeElement === document.body` establishes only that no element holds the focus. R3 (P4): the block checker's docstring. The Architect repaired the prose with 10 pairs (2.0 minutes); the orchestrator repaired both tools.
+- **Round 3** (the delta, about 19 minutes): `NOT READY`, two P2 findings, both in the orchestrator's campaign runner: R11's unhandled-error evidence is in stderr, and a framework timeout was not classified as invalid. The runner was repaired and self-tested against a fake wrapper (a good baseline; a killed row; a timeout row; a row without its stderr log; the R11 evidence in stderr; a red baseline stops the loop) and ran the campaign above. The contract did not change, so the round-three brake (for a further round of the candidate) was not needed and no fourth round was run. Totals: review about 76 minutes over three rounds, Architect 30.1 minutes (19.7 for the draft, 8.2 and 2.0); the Builder (a fresh `claude-sonnet-5.5` agent, about 8 minutes, about 80 tool calls, no refused run and no wait).
+
+### Departures
+
+None in the code: the three production files and the five test files at `1761c31a7` equal the oracle's stage final (sha256 compared), the Builder applied every block once without a departure, and it reported no finding against the contract or the tree. The contract's text changed after the draft: 35 pairs after round 1 and 10 after round 2.
+
+### Findings recorded
+
+- **To be filed on #1990 after the merge, after a duplicate search** (section 9): a not-understood Start answer does not read the status again (`LessonStart.tsx:77-78` reads only after `lesson_in_progress`): UH-F23's shape on the Start route; proposal: read the status again after a 2xx Start answer that was not understood, and test it.
+- **Stated limits** (sections 9 and 12): UH-F18's `not_understood` text needs a first hearing read that answers 200 with a body the HXI cannot read, and UH-F23 needs a 2xx action answer the HXI cannot read, so neither shows on a healthy vessel; UH-F13 relies on the vessel sending `lesson_recordings_removed` to the open window, which was not read on the server here (the browser run bumped the store's epoch instead).
