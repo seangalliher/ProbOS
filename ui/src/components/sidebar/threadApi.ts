@@ -19,12 +19,13 @@
  * All wrappers honest-degrade on network failure: they return ``null``
  * (or empty array) so the sidebar can keep rendering its current state
  * instead of throwing — Tier-2 log-and-degrade per the engineering
- * principles stack.
+ * principles stack. ``createThread`` answers a ``CreateThreadFailure``
+ * instead, so that its caller can say what went wrong (BF-1119).
  */
 import type { AD791aChatThreadView } from '../../store/useStore';
 import { callLiveChannel } from '../../store/callLiveChannel';
 import { callLiveMark, fenceCallLive, recordCallLive } from '../../store/callLiveFence';
-import { jsonPost } from '../../utils/crewScopeFetch';
+import { jsonPost, readJson } from '../../utils/crewScopeFetch';
 import type {
   CrewSessionDetailProjection,
   CrewSessionState,
@@ -519,22 +520,31 @@ export interface CreateThreadBody {
   model?: string | null;
 }
 
-export async function createThread(body: CreateThreadBody): Promise<AD791aChatThreadView | null> {
+/** BF-1119 (#2034): why `createThread` has no thread to give. `status` is the answer's HTTP status, or `null` when no
+ *  answer came. */
+export interface CreateThreadFailure {
+  failure: 'refused' | 'no_answer' | 'unreadable';
+  status: number | null;
+}
+
+export async function createThread(body: CreateThreadBody): Promise<AD791aChatThreadView | CreateThreadFailure> {
   const mark = callLiveMark();
+  let res: Response;
   try {
-    const res = await fetch('/api/threads', {
+    res = await fetch('/api/threads', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    if (!res.ok) return null;
-    // POST /api/threads returns thread.to_dict() DIRECTLY (verified
-    // at routers/threads.py:117) — not wrapped under {thread: ...}.
-    const data = (await res.json()) as AD791aChatThreadView;
-    return data && typeof data.id === 'string' ? fenceCallLive(data, mark) : null;
   } catch {
-    return null;
+    return { failure: 'no_answer', status: null };
   }
+  if (!res.ok) return { failure: 'refused', status: res.status };
+  // POST /api/threads returns thread.to_dict() directly, not wrapped under {thread: ...}.
+  const data = (await readJson(res)) as AD791aChatThreadView | null;
+  return data && typeof data.id === 'string'
+    ? fenceCallLive(data, mark)
+    : { failure: 'unreadable', status: res.status };
 }
 
 export interface PatchThreadBody {
