@@ -420,6 +420,43 @@ describe('Delete', () => {
       expect(routes.callsTo(DELETE)).toHaveLength(0);
     });
 
+    it('F13-R1 when nothing chosen is left, the closed dialog leaves the focus on a note that says so, until it opens again', async () => {
+      // F13-R1: the only selected row stops being kept while the dialog is open; the other row stays kept.
+      routes = installRoutes({});
+      const user = userEvent.setup();
+      const { rerender, onChanged } = renderList();
+      await user.click(screen.getByRole('checkbox', { name: "Select The Captain's violin, round 1, phrase" }));
+      await user.click(deleteSelected(1));
+      expect(within(dialog()).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+      const next = groups();
+      next[0].recordings[0].status = 'removed';
+      rerender(<Harness list={next} onChanged={onChanged} />);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(document.activeElement).not.toBe(document.body);
+      const note = screen.getByTestId('delete-nothing-left');
+      expect(note).toHaveTextContent(/^Delete confirmation closed: no kept recording was selected\.$/);
+      expect(note).toHaveFocus();
+      await user.click(screen.getByRole('checkbox', { name: 'Select Ezri, playing a synthesizer voice, round 1, attempt' }));
+      await user.click(deleteSelected(1));
+      expect(screen.queryByTestId('delete-nothing-left')).toBeNull();
+    });
+
+    it('F13-R2 when the last choice is cleared while the dialog is open, the dialog closes, the checkbox keeps the focus and the note says why', async () => {
+      // F13-R2: the row checkboxes stay usable while the dialog is open; clearing the only choice leaves the row kept.
+      routes = installRoutes({});
+      const user = userEvent.setup();
+      renderList();
+      const box = screen.getByRole('checkbox', { name: "Select The Captain's violin, round 1, phrase" });
+      await user.click(box);
+      await user.click(deleteSelected(1));
+      expect(within(dialog()).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+      await user.click(box);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(box).not.toBeChecked();
+      expect(box).toHaveFocus();
+      expect(screen.getByTestId('delete-nothing-left')).toHaveTextContent(/^Delete confirmation closed: no kept recording was selected\.$/);
+    });
+
     it('the_zero_selection_dialog_a_commit_shows_before_it_closes_has_its_Delete_disabled', async () => {
       routes = installRoutes({ [DELETE]: { body: { results: {} } } });
       const user = userEvent.setup();

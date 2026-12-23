@@ -236,6 +236,30 @@ describe('useHearingStore reads', () => {
     await loading;
     expect(store().status).toBe('error');
   });
+
+  it('F24-S1 releaseHeldAnswers ends a read the reset left held, and the read it ends changes nothing', async () => {
+    // F24-S1: a read is held when the case would end; the reset alone does not end it (its epoch only fences state).
+    const held = deferred<RouteSpec>();
+    deferred<RouteSpec>(); // taken by no request: its release must not be an unhandled rejection
+    routes = installRoutes({ [STATE]: () => held.promise });
+    let settled = false;
+    const loading = store().load().then(() => { settled = true; });
+    try {
+      expect(routes.callsTo(STATE)).toHaveLength(1);
+      resetHearingStoreForTests();
+      await settle();
+      expect(settled).toBe(false);
+      releaseHeldAnswers();
+      await vi.waitFor(() => expect(settled).toBe(true));
+      expect(store().status).toBe('unknown');
+      expect(routes.callsTo(STATE)).toHaveLength(1);
+    } finally {
+      // The case ends its own read whatever failed (on the base, the missing helper). An answer released above is
+      // already rejected, and resolving it changes nothing.
+      held.resolve({ body: fixtures.hearingState });
+      await loading;
+    }
+  });
 });
 
 describe('useHearingStore events', () => {
