@@ -1,0 +1,1219 @@
+# BF-1120 -- The Work tab's create forms keep what was typed, per agent, when the tab goes or a create fails, and say why it failed (#2034 F84 in part, and its siblings)
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-23
+**Status:** Ready to build on `origin/main` `d120cd426`. If a blob differs from §15 at the build base, re-anchor mechanically, and ask the Architect if a design point moves.
+**Dependencies:** none. It changes `useStore.ts`, so it runs before or after wave 3, never in parallel. It shares no file with BF-1116, BF-1118 or BF-1119.
+**Estimated tests:** §4. 17 new test instances (15 red, 2 green) in 2 existing test files. No existing case changes; two test setups gain a line each, and one mock gains a return value.
+**Save as:** `prompts/bf-1120-work-tab-create-forms-keep-what-was-typed.md`
+
+## 0. Scope
+
+**In scope (UI only):** the Work tab's two create forms, Create Task and From Template.
+
+Files:
+- production:
+  - `ui/src/store/workTabForms.ts` (new)
+  - `ui/src/store/useStore.ts`
+  - `ui/src/components/profile/ProfileWorkTab.tsx`
+- tests:
+  - `ui/src/components/profile/ProfileWorkTab.create.test.tsx`
+  - `ui/src/components/profile/__tests__/AgentProfilePanel.escapeTabs.ad1308s2.test.tsx`
+
+**Not in scope.** Changing any of these is a hard stop:
+- every file under `src/`, `tests/`, `config/`, `scripts/`, `desktop/`, `ui/e2e/`, and any built `ui/dist`;
+- `AgentProfilePanel.tsx`, `WorkBoard.tsx` (§9 row 1), `utils/crewScopeFetch.ts` (imported only);
+- in `useStore.ts`, anything but the seven blocks of §3.2: `chatDrafts`, `composerDrafts` and `closeAgentProfile` stay as they are;
+- the Work tab's Reassign, Cancel and Retry (§9 row 3);
+- every test file not named above, and shipped contracts under `prompts/`.
+
+## 1. Problem (anchors in `d120cd426`)
+
+1. **The forms' state lives in the tab** (`ProfileWorkTab.tsx:58-65`). The tab unmounts, and the typed text is lost, when:
+   - the room closes (`closeAgentProfile`) or is minimized (`minimizeAgentProfile`);
+   - another tab is chosen;
+   - a group room replaces this one (its tabs collapse to Chat).
+2. **Another agent's room inherits the text.** `AgentProfilePanel.tsx:885` renders `<ProfileWorkTab agentId={agentId} />` with no `key`, and the panel keeps its selected tab (`:121`). When agent B's 1:1 replaces agent A's while the Work tab is selected, the task typed for A stays on screen in B's room, and Create assigns it to B (`:114`).
+3. **A failed create loses the text.** `handleCreate` (`:108-124`) and `handleTemplateCreate` (`:126-132`) clear and close their form after the store action. That action logs a failure to the console and returns normally (`useStore.ts:3022-3033`, `:3055-3066`).
+4. **The routes** answer 200 `{work_item}`, or a non-2xx with a string `detail`, such as 503 `Workforce engine not enabled` (`src/probos/routers/workforce.py:195-196`, `:222-223`) or 404 for an unknown template (`:209`).
+
+## 2. Solution (where another section restates a rule, this section governs)
+
+1. **Both forms are one entry per agent id in the store** (`workTabForms`). The Work tab shows its own agent's entry, so the text outlives the tab and the room, and another agent's tab does not show it. A page reload loses it, as it loses the composer's drafts.
+2. **`createWorkItem` and `createFromTemplate` return an outcome:** `{ ok: true }` for a 2xx, else `{ ok: false, status, detail }`. `status` is `null` when no answer came. `detail` is the refusal's text or code when the body carries one, else `null`.
+3. **The answer of a create goes to the entry of the agent it was sent for,** whether or not the tab is still mounted:
+   - success: that form is emptied and closed;
+   - failure: that form keeps what was typed and gains a note.
+4. **The note's text** (`role="alert"`, `data-testid="work-task-note"` and `"work-template-note"`), where `<what>` is `task` or `work item`:
+
+   | Outcome | Text |
+   |---|---|
+   | no answer | `Creating the <what> got no answer from the vessel. The <what> may still have been created. What you typed is kept.` |
+   | a refusal | `The vessel refused to create the <what> (<status>). What you typed is kept.`, with `: <detail>` after the status when there is one |
+
+   The note shows below its form, also while the form is closed.
+5. **A note goes** when its form's next create starts, when the Create Task form is closed by Cancel or Escape, or when the template is left by Back or Escape.
+6. **While a create runs,** its form is locked: the fields cannot be edited, Create reads `Creating…` with `aria-busy`, and a press sends nothing. Cancel and Escape still hide the Create Task form. Back and Escape do not leave the template.
+7. **When the tab goes,** each form with nothing typed closes, as it did when its state lived in the tab. "Typed" means: for a task, a title, instructions, a priority other than P3, or Dispatch switched off; for a template, any variable filled in. A template form whose create is running is kept too.
+
+**Rejected:**
+- A question before leaving a form with text: each trigger of §1 item 1 would need it, and a click on empty canvas would open a dialog.
+- `key={agentId}` on the tab: it ends the carry-over and still loses the text.
+- `composerDrafts` for the forms: its shape is text, attachments and uploads.
+- Emptying the entry when the room closes: that is the loss being repaired.
+- Keeping an empty form open for the next visit: it would change the tab at idle.
+- The shared `Button` for Create: its 24 px minimum would make Create taller than the plain Cancel beside it at idle.
+
+*Decided by the Architect within the delegated envelope:* a store slice, UI wording and pending states. No control is weakened.
+
+## 3. The change
+
+### 3.1 `ui/src/store/workTabForms.ts`
+
+**WF (new file `ui/src/store/workTabForms.ts`):**
+```ts
+/* BF-1120 (#2034 F84): what the Work tab's two create forms hold for one agent, and the request both send. The store keeps
+ * one entry per agent (`useStore`'s `workTabForms`): the tab unmounts when its room closes, and stays mounted with another
+ * agent's id when that agent's room replaces this one. */
+import { errorCode, readJson } from '../utils/crewScopeFetch';
+import type { WorkItemTemplateView } from './types';
+
+export interface WorkTabForms {
+  taskOpen: boolean;
+  title: string;
+  priority: number;
+  instructions: string;
+  dispatchNow: boolean;
+  /** A create of this form is running. */
+  taskSending: boolean;
+  /** Why this form's last create failed. */
+  taskNote: string | null;
+  templateOpen: boolean;
+  template: WorkItemTemplateView | null;
+  templateVars: Record<string, string>;
+  templateSending: boolean;
+  templateNote: string | null;
+}
+
+export const EMPTY_TASK_FORM: Pick<WorkTabForms,
+  'taskOpen' | 'title' | 'priority' | 'instructions' | 'dispatchNow' | 'taskSending' | 'taskNote'> = {
+  taskOpen: false, title: '', priority: 3, instructions: '', dispatchNow: true, taskSending: false, taskNote: null,
+};
+
+export const EMPTY_TEMPLATE_FORM: Pick<WorkTabForms,
+  'templateOpen' | 'template' | 'templateVars' | 'templateSending' | 'templateNote'> = {
+  templateOpen: false, template: null, templateVars: {}, templateSending: false, templateNote: null,
+};
+
+export const EMPTY_WORK_TAB_FORMS: WorkTabForms = { ...EMPTY_TASK_FORM, ...EMPTY_TEMPLATE_FORM };
+
+/** What an agent's entry keeps when its Work tab goes: a form with nothing typed closes. `null` when neither form stays. */
+export function withoutUntouchedForms(forms: WorkTabForms): WorkTabForms | null {
+  const keepsTask = forms.title !== '' || forms.instructions !== ''
+    || forms.priority !== EMPTY_TASK_FORM.priority || !forms.dispatchNow;
+  const keepsTemplate = forms.templateSending || Object.values(forms.templateVars).some((value) => value !== '');
+  if (!keepsTask && !keepsTemplate) return null;
+  return {
+    ...forms,
+    ...(keepsTask ? {} : EMPTY_TASK_FORM),
+    ...(keepsTemplate ? {} : EMPTY_TEMPLATE_FORM),
+  };
+}
+
+/** `status` is `null` when no answer came; `detail` is the refusal's text or code, when its body carries one. */
+export interface WorkItemCreateFailure {
+  ok: false;
+  status: number | null;
+  detail: string | null;
+}
+
+export type WorkItemCreateOutcome = { ok: true } | WorkItemCreateFailure;
+
+/** POSTs one create request. Never rejects. */
+export async function sendWorkItemCreate(url: string, body: unknown): Promise<WorkItemCreateOutcome> {
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (response.ok) return { ok: true };
+    const refused: WorkItemCreateFailure = { ok: false, status: response.status, detail: errorCode(await readJson(response)) };
+    console.error(`Failed to create a work item (POST ${url}):`, refused);
+    return refused;
+  } catch (e) {
+    console.error(`Failed to create a work item (POST ${url}):`, e);
+    return { ok: false, status: null, detail: null };
+  }
+}
+
+/** The Captain's words for a create that failed. */
+export function workItemCreateNote(what: 'task' | 'work item', outcome: WorkItemCreateFailure): string {
+  if (outcome.status === null) return `Creating the ${what} got no answer from the vessel. The ${what} may still have been created. What you typed is kept.`;
+  const detail = outcome.detail ? `: ${outcome.detail}` : '';
+  return `The vessel refused to create the ${what} (${outcome.status}${detail}). What you typed is kept.`;
+}
+```
+
+### 3.2 `ui/src/store/useStore.ts`
+
+**US-E1**
+SEARCH:
+```ts
+import { applyLessonEvent } from './useLessonsStore';
+```
+REPLACE:
+```ts
+import { applyLessonEvent } from './useLessonsStore';
+import { EMPTY_WORK_TAB_FORMS, sendWorkItemCreate, type WorkItemCreateOutcome, type WorkTabForms } from './workTabForms';
+```
+
+**US-E2**
+SEARCH:
+```ts
+  updateComposerDraft: (owner: string, update: (draft: ComposerDraft) => ComposerDraft) => void;
+```
+REPLACE:
+```ts
+  updateComposerDraft: (owner: string, update: (draft: ComposerDraft) => ComposerDraft) => void;
+  // BF-1120: the Work tab's create forms, by agent id. An update that returns null drops the agent's entry.
+  workTabForms: ReadonlyMap<string, WorkTabForms>;
+  updateWorkTabForms: (agentId: string, update: (forms: WorkTabForms) => WorkTabForms | null) => void;
+```
+
+**US-E3**
+SEARCH:
+```ts
+  createWorkItem: (item: { title: string; priority?: number; work_type?: string; assigned_to?: string; description?: string; metadata?: Record<string, unknown>; value_band?: string; stakes?: string }) => Promise<void>;
+```
+REPLACE:
+```ts
+  createWorkItem: (item: { title: string; priority?: number; work_type?: string; assigned_to?: string; description?: string; metadata?: Record<string, unknown>; value_band?: string; stakes?: string }) => Promise<WorkItemCreateOutcome>;
+```
+
+**US-E4**
+SEARCH:
+```ts
+  createFromTemplate: (templateId: string, variables?: Record<string, string>, overrides?: Record<string, any>) => Promise<void>;
+```
+REPLACE:
+```ts
+  createFromTemplate: (templateId: string, variables?: Record<string, string>, overrides?: Record<string, any>) => Promise<WorkItemCreateOutcome>;
+```
+
+**US-E5**
+SEARCH:
+```ts
+      drafts.set(owner, update(current));
+      return { composerDrafts: drafts };
+    });
+  },
+```
+REPLACE:
+```ts
+      drafts.set(owner, update(current));
+      return { composerDrafts: drafts };
+    });
+  },
+  workTabForms: new Map(),
+  updateWorkTabForms: (agentId, update) => set((state) => {
+    const next = new Map(state.workTabForms);
+    const kept = update(next.get(agentId) ?? EMPTY_WORK_TAB_FORMS);
+    if (kept) next.set(agentId, kept); else next.delete(agentId);
+    return { workTabForms: next };
+  }),
+```
+
+**US-E6**
+SEARCH:
+```ts
+  createWorkItem: async (item: { title: string; priority?: number; work_type?: string; assigned_to?: string; description?: string; metadata?: Record<string, unknown>; value_band?: string; stakes?: string }) => {
+    try {
+      const resp = await fetch('/api/work-items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(item),
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+    } catch (e) {
+      console.error('Failed to create work item:', e);
+    }
+  },
+```
+REPLACE:
+```ts
+  createWorkItem: (item) => sendWorkItemCreate('/api/work-items', item),
+```
+
+**US-E7**
+SEARCH:
+```ts
+  createFromTemplate: async (templateId: string, variables?: Record<string, string>, overrides?: Record<string, any>) => {
+    try {
+      const resp = await fetch(`/api/work-items/from-template/${templateId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ variables: variables || {}, overrides: overrides || {} }),
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+    } catch (e) {
+      console.error('Failed to create from template:', e);
+    }
+  },
+```
+REPLACE:
+```ts
+  createFromTemplate: (templateId, variables, overrides) => sendWorkItemCreate(
+    `/api/work-items/from-template/${templateId}`, { variables: variables || {}, overrides: overrides || {} },
+  ),
+```
+
+### 3.3 `ui/src/components/profile/ProfileWorkTab.tsx`
+
+**PW-E1**
+SEARCH:
+```tsx
+import type { WorkItemView, BookingView, BookableResourceView, WorkItemTemplateView } from '../../store/types';
+```
+REPLACE:
+```tsx
+import type { WorkItemView, BookingView, BookableResourceView } from '../../store/types';
+```
+
+**PW-E2**
+SEARCH:
+```tsx
+} from '../../store/workItemReconciliation';
+```
+REPLACE:
+```tsx
+} from '../../store/workItemReconciliation';
+import {
+  EMPTY_TASK_FORM, EMPTY_TEMPLATE_FORM, EMPTY_WORK_TAB_FORMS, withoutUntouchedForms, workItemCreateNote, type WorkTabForms,
+} from '../../store/workTabForms';
+```
+
+**PW-E3**
+SEARCH:
+```tsx
+  const [showCreate, setShowCreate] = useState(false);
+  const [createTitle, setCreateTitle] = useState('');
+  const [createPriority, setCreatePriority] = useState(3);
+  const [createInstructions, setCreateInstructions] = useState('');
+  const [dispatchNow, setDispatchNow] = useState(true);
+  const [showTemplatePicker, setShowTemplatePicker] = useState(false);
+  const [selectedTemplate, setSelectedTemplate] = useState<WorkItemTemplateView | null>(null);
+  const [templateVars, setTemplateVars] = useState<Record<string, string>>({});
+```
+REPLACE:
+```tsx
+  // BF-1120: both create forms are this agent's entry in the store. A patch goes to the agent the tab showed when the
+  // handler was made, so a late answer reaches the form it was sent from.
+  const {
+    taskOpen, title, priority, instructions, dispatchNow, taskSending, taskNote,
+    templateOpen, template, templateVars, templateSending, templateNote,
+  } = useStore(s => s.workTabForms.get(agentId)) ?? EMPTY_WORK_TAB_FORMS;
+  const updateWorkTabForms = useStore(s => s.updateWorkTabForms);
+  const patchForms = useCallback((patch: Partial<WorkTabForms>) => {
+    updateWorkTabForms(agentId, forms => ({ ...forms, ...patch }));
+  }, [agentId, updateWorkTabForms]);
+  const closeTaskForm = () => patchForms({ taskOpen: false, taskNote: null });
+  const leaveTemplate = () => {
+    if (!templateSending) patchForms({ template: null, templateVars: {}, templateNote: null });
+  };
+  // A form with nothing typed closes when the tab goes or shows another agent.
+  useEffect(() => () => updateWorkTabForms(agentId, withoutUntouchedForms), [agentId, updateWorkTabForms]);
+```
+
+**PW-E4**
+SEARCH:
+```tsx
+  useFocusReturnOnClose(showCreate, () => createRef.current);
+```
+REPLACE:
+```tsx
+  useFocusReturnOnClose(taskOpen, () => createRef.current);
+```
+
+**PW-E5**
+SEARCH:
+```tsx
+  useFocusReturnOnClose(showTemplatePicker, () => templateRef.current ?? titleRef.current);
+```
+REPLACE:
+```tsx
+  useFocusReturnOnClose(templateOpen, () => templateRef.current ?? titleRef.current);
+```
+
+**PW-E6**
+SEARCH:
+```tsx
+  const handleCreate = useCallback(async () => {
+    if (!createTitle.trim()) return;
+    await createWorkItem({
+      title: createTitle.trim(),
+      priority: createPriority,
+      work_type: 'task',
+      assigned_to: agentUuid,
+      description: createInstructions.trim() || undefined,
+      // AD-834: dispatch flag activates WorkItemRouter -> assigned agent.
+      metadata: dispatchNow ? { dispatchable: true } : undefined,
+    });
+    setCreateTitle('');
+    setCreatePriority(3);
+    setCreateInstructions('');
+    setDispatchNow(true);
+    setShowCreate(false);
+  }, [createTitle, createPriority, createInstructions, dispatchNow, agentUuid, createWorkItem]);
+
+  const handleTemplateCreate = useCallback(async () => {
+    if (!selectedTemplate) return;
+    await createFromTemplate(selectedTemplate.template_id, templateVars, { assigned_to: agentUuid });
+    setSelectedTemplate(null);
+    setTemplateVars({});
+    setShowTemplatePicker(false);
+  }, [selectedTemplate, templateVars, agentUuid, createFromTemplate]);
+```
+REPLACE:
+```tsx
+  const handleCreate = useCallback(async () => {
+    if (!title.trim() || taskSending) return;
+    patchForms({ taskSending: true, taskNote: null });
+    const outcome = await createWorkItem({
+      title: title.trim(),
+      priority,
+      work_type: 'task',
+      assigned_to: agentUuid,
+      description: instructions.trim() || undefined,
+      // AD-834: dispatch flag activates WorkItemRouter -> assigned agent.
+      metadata: dispatchNow ? { dispatchable: true } : undefined,
+    });
+    patchForms(outcome.ok ? EMPTY_TASK_FORM : { taskSending: false, taskNote: workItemCreateNote('task', outcome) });
+  }, [title, priority, instructions, dispatchNow, taskSending, agentUuid, createWorkItem, patchForms]);
+
+  const handleTemplateCreate = useCallback(async () => {
+    if (!template || templateSending) return;
+    patchForms({ templateSending: true, templateNote: null });
+    const outcome = await createFromTemplate(template.template_id, templateVars, { assigned_to: agentUuid });
+    patchForms(outcome.ok ? EMPTY_TEMPLATE_FORM : { templateSending: false, templateNote: workItemCreateNote('work item', outcome) });
+  }, [template, templateVars, templateSending, agentUuid, createFromTemplate, patchForms]);
+```
+
+**PW-E7**
+SEARCH:
+```tsx
+  const actionBtnStyle: React.CSSProperties = {
+```
+REPLACE:
+```tsx
+  const createNoteStyle: React.CSSProperties = { color: '#f08b8b', fontSize: 10, marginBottom: 6, overflowWrap: 'anywhere' };
+
+  const actionBtnStyle: React.CSSProperties = {
+```
+
+**PW-E8**
+SEARCH:
+```tsx
+        {!showCreate ? (
+          <>
+            <button ref={createRef} onClick={() => setShowCreate(true)} style={{
+```
+REPLACE:
+```tsx
+        {!taskOpen ? (
+          <>
+            <button ref={createRef} onClick={() => patchForms({ taskOpen: true })} style={{
+```
+
+**PW-E9**
+SEARCH:
+```tsx
+            <button ref={templateRef} onClick={() => setShowTemplatePicker(!showTemplatePicker)} style={{
+```
+REPLACE:
+```tsx
+            <button ref={templateRef} onClick={() => patchForms({ templateOpen: !templateOpen })} style={{
+```
+
+**PW-E10**
+SEARCH:
+```tsx
+            onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); setShowCreate(false); } }}
+```
+REPLACE:
+```tsx
+            onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closeTaskForm(); } }}
+```
+
+**PW-E11**
+SEARCH:
+```tsx
+              value={createTitle} onChange={e => setCreateTitle(e.target.value)}
+```
+REPLACE:
+```tsx
+              value={title} readOnly={taskSending} onChange={e => patchForms({ title: e.target.value })}
+```
+
+**PW-E12**
+SEARCH:
+```tsx
+              value={createInstructions} onChange={e => setCreateInstructions(e.target.value)}
+```
+REPLACE:
+```tsx
+              value={instructions} readOnly={taskSending} onChange={e => patchForms({ instructions: e.target.value })}
+```
+
+**PW-E13**
+SEARCH:
+```tsx
+              <select value={createPriority} onChange={e => setCreatePriority(Number(e.target.value))}
+```
+REPLACE:
+```tsx
+              <select value={priority} disabled={taskSending} onChange={e => patchForms({ priority: Number(e.target.value) })}
+```
+
+**PW-E14**
+SEARCH:
+```tsx
+                <input type="checkbox" checked={dispatchNow} onChange={e => setDispatchNow(e.target.checked)}
+```
+REPLACE:
+```tsx
+                <input type="checkbox" checked={dispatchNow} disabled={taskSending} onChange={e => patchForms({ dispatchNow: e.target.checked })}
+```
+
+**PW-E15**
+SEARCH:
+```tsx
+              <button onClick={handleCreate} style={{ ...actionBtnStyle, color: '#50b0a0', borderColor: 'rgba(80,176,160,0.3)' }}>Create</button>
+              <button onClick={() => setShowCreate(false)} style={actionBtnStyle}>Cancel</button>
+            </div>
+          </div>
+        )}
+      </div>
+```
+REPLACE:
+```tsx
+              <button onClick={handleCreate}
+                aria-disabled={taskSending || undefined} aria-busy={taskSending || undefined}
+                style={{ ...actionBtnStyle, color: '#50b0a0', borderColor: 'rgba(80,176,160,0.3)' }}>{taskSending ? 'Creating…' : 'Create'}</button>
+              <button onClick={closeTaskForm} style={actionBtnStyle}>Cancel</button>
+            </div>
+          </div>
+        )}
+      </div>
+      {taskNote && (
+        <div role="alert" data-testid="work-task-note" style={createNoteStyle}>{taskNote}</div>
+      )}
+```
+
+**PW-E16**
+SEARCH:
+```tsx
+      {showTemplatePicker && (
+```
+REPLACE:
+```tsx
+      {templateOpen && (
+```
+
+**PW-E17**
+SEARCH:
+```tsx
+              if (selectedTemplate) setSelectedTemplate(null); else setShowTemplatePicker(false);
+```
+REPLACE:
+```tsx
+              if (template) leaveTemplate(); else patchForms({ templateOpen: false });
+```
+
+**PW-E18**
+SEARCH:
+```tsx
+          {!selectedTemplate ? (
+```
+REPLACE:
+```tsx
+          {!template ? (
+```
+
+**PW-E19**
+SEARCH:
+```tsx
+                <button key={t.template_id} onClick={() => { setSelectedTemplate(t); setTemplateVars({}); }}
+```
+REPLACE:
+```tsx
+                <button key={t.template_id} onClick={() => patchForms({ template: t, templateVars: {} })}
+```
+
+**PW-E20**
+SEARCH:
+```tsx
+              <button onClick={() => setShowTemplatePicker(false)} style={actionBtnStyle}>Cancel</button>
+```
+REPLACE:
+```tsx
+              <button onClick={() => patchForms({ templateOpen: false })} style={actionBtnStyle}>Cancel</button>
+```
+
+**PW-E21**
+SEARCH:
+```tsx
+              <div style={{ fontSize: 10, color: '#9070c0', fontWeight: 600, marginBottom: 4 }}>{selectedTemplate.name}</div>
+              {selectedTemplate.variables.map(v => (
+                <input key={v} placeholder={v} value={templateVars[v] || ''} onChange={e => setTemplateVars(prev => ({ ...prev, [v]: e.target.value }))}
+```
+REPLACE:
+```tsx
+              <div style={{ fontSize: 10, color: '#9070c0', fontWeight: 600, marginBottom: 4 }}>{template.name}</div>
+              {template.variables.map(v => (
+                <input key={v} placeholder={v} value={templateVars[v] || ''} onChange={e => patchForms({ templateVars: { ...templateVars, [v]: e.target.value } })}
+                  readOnly={templateSending}
+```
+
+**PW-E22**
+SEARCH:
+```tsx
+                <button onClick={handleTemplateCreate} style={{ ...actionBtnStyle, color: '#9070c0', borderColor: 'rgba(144,112,192,0.3)' }}>Create</button>
+                <button onClick={() => setSelectedTemplate(null)} style={actionBtnStyle}>Back</button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+```
+REPLACE:
+```tsx
+                <button onClick={handleTemplateCreate}
+                  aria-disabled={templateSending || undefined} aria-busy={templateSending || undefined}
+                  style={{ ...actionBtnStyle, color: '#9070c0', borderColor: 'rgba(144,112,192,0.3)' }}>{templateSending ? 'Creating…' : 'Create'}</button>
+                <button onClick={leaveTemplate} style={actionBtnStyle}>Back</button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {templateNote && (
+        <div role="alert" data-testid="work-template-note" style={createNoteStyle}>{templateNote}</div>
+      )}
+```
+
+## 4. Tests
+
+**Test files (keys).** A block whose id begins with one of these keys is a test block:
+
+| Test file |
+|---|
+| T1 `ui/src/components/profile/ProfileWorkTab.create.test.tsx` |
+| T2 `ui/src/components/profile/__tests__/AgentProfilePanel.escapeTabs.ad1308s2.test.tsx` |
+
+**Stages.** Stage `tests` is the blocks annotated `(M1)`, and stage `final` is every block.
+- stage `tests` = T1-E1, T1-E2, T1-E3, T1-E4, T2-E1, T2-E2;
+- stage `final` = every block (adding WF, US-E1 to US-E7, PW-E1 to PW-E22).
+
+**Harness notes.**
+- T1's new cases use the store's own `createWorkItem` and `createFromTemplate` with a stubbed `fetch`, so each crosses from the HTTP answer to the form. T2's use the real `AgentProfilePanel`.
+- "Leaving" in T1 is `cleanup()`, which unmounts the tab. "Coming back" is a new `render`.
+- A refusal has the routes' shape (§1 item 4). The refusal with no reason is a plain-text 500, the shape of an unhandled server error.
+- W-P1, W-L1, W-T1 and W-T2 hold a request. The press that starts it is inside the `try`, and the `finally` releases it.
+- T1-E2 and T2-E1 empty the slice before each case, so text typed in one case does not reach the next. On the base the key is unused.
+
+| Case | Base | The first assertion that fails on the base (after the case's premise) |
+|---|---|---|
+| W-C1 (3 rows) | red | premise: one POST with the typed values. `findByTestId('work-task-note')` rejects |
+| W-C2 | **green** | none: a success empties and closes the form on the base too |
+| W-P1 | red | premise: one POST. `expect(create).toHaveAttribute('aria-busy', 'true')` fails |
+| W-L1 | red | premise: one POST. After coming back, `findByTestId('work-task-note')` rejects |
+| W-L2 (4 rows) | red | premise: the field holds the change. After coming back, the row's query for its field finds no element (the form is closed) |
+| W-L3 | **green** | none: an untouched form closes with the tab on the base too |
+| W-T1 | red | premise: one POST with the variable. `expect(topic()).toHaveAttribute('readonly')` fails |
+| W-T2 | red | premise: one POST. `expect(create).toHaveAttribute('aria-busy', 'true')` fails |
+| W-R1 (3 rows) | red | premise: the form left with its tab. After coming back, `getByPlaceholderText('Task title...')` finds no element |
+| W-R2 | red | premise: Bravo's room is shown. `expect(titleInput()).toBeNull()` fails: Bravo's room shows the task typed for Alpha |
+
+Totals: 17 new instances (T1 13, T2 4), 15 red, 2 green. W-C2 and W-L3 are green on purpose: they hold what must not change, and §6 R1, R10 and R17 need them.
+
+**Green guards (existing, unchanged):** T1's three AD-834 cases; T2's 6.4-11, 6.4-12 and 6.4-14; `innerLayers.focusReturn.ad1308s3a.test.tsx` (focus on closing each form); `ProfileWorkTab.test.ts` and `WorkBoard.test.ts`, which pin both requests.
+
+### 4.1 `ui/src/components/profile/ProfileWorkTab.create.test.tsx`
+
+**T1-E1 (M1)**
+SEARCH:
+```tsx
+import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { ProfileWorkTab } from './ProfileWorkTab';
+import { useStore } from '../../store/useStore';
+
+const createWorkItem = vi.fn<(item: Record<string, unknown>) => Promise<void>>(
+  async () => {},
+);
+```
+REPLACE:
+```tsx
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { ProfileWorkTab } from './ProfileWorkTab';
+import type { WorkItemTemplateView } from '../../store/types';
+import { useStore } from '../../store/useStore';
+
+const createWorkItem = vi.fn<(item: Record<string, unknown>) => Promise<{ ok: true }>>(
+  async () => ({ ok: true }),
+);
+```
+
+**T1-E2 (M1)**
+SEARCH:
+```tsx
+    workTemplates: [],
+    createWorkItem,
+```
+REPLACE:
+```tsx
+    workTemplates: [],
+    workTabForms: new Map(),
+    createWorkItem,
+```
+
+**T1-E3 (M1)**
+SEARCH:
+```tsx
+function openCreateForm() {
+```
+REPLACE:
+```tsx
+function template(id: string, name: string, variables: string[]): WorkItemTemplateView {
+  return {
+    template_id: id, name, description: '', work_type: 'task', title_pattern: name, category: 'ops',
+    estimated_tokens: 0, default_priority: 3, tags: [], default_steps: [], variables, ttl_seconds: 0,
+  };
+}
+
+function openCreateForm() {
+```
+
+**T1-E4 (M1)**
+SEARCH:
+```tsx
+    const payload = createWorkItem.mock.calls[0][0];
+    expect(payload.metadata).toBeUndefined();
+  });
+});
+```
+REPLACE:
+```tsx
+    const payload = createWorkItem.mock.calls[0][0];
+    expect(payload.metadata).toBeUndefined();
+  });
+});
+
+describe('ProfileWorkTab create forms keep what was typed (BF-1120, #2034 F84)', () => {
+  const TITLE = 'Summarize the report';
+  const INSTRUCTIONS = 'Read q3.pdf';
+  const posts = vi.fn<(url: string, body: unknown) => Promise<Response>>();
+
+  const title = () => screen.getByPlaceholderText('Task title...');
+  const instructions = () => screen.getByPlaceholderText(/Describe what the agent should do/);
+  const topic = () => screen.getByPlaceholderText('topic');
+  const mountTab = () => render(<ProfileWorkTab agentId="agent-1" />);
+
+  beforeEach(() => {
+    posts.mockReset();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // The store's own create actions: these cases answer the request itself.
+    useStore.setState({
+      createWorkItem: useStore.getInitialState().createWorkItem,
+      workTemplates: [template('tpl-weekly', 'Weekly report', ['topic']), template('tpl-health', 'Crew health check', [])],
+    });
+    global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => (init?.method === 'POST'
+      ? posts(String(url), JSON.parse(String(init.body)))
+      : Response.json({ work_items: [], count: 0 }))) as unknown as typeof fetch;
+  });
+
+  function typeTask(): void {
+    openCreateForm();
+    fireEvent.change(title(), { target: { value: TITLE } });
+    fireEvent.change(instructions(), { target: { value: INSTRUCTIONS } });
+    fireEvent.change(screen.getByDisplayValue('P3'), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+  }
+
+  function expectTypedTask(): void {
+    expect(title()).toHaveValue(TITLE);
+    expect(instructions()).toHaveValue(INSTRUCTIONS);
+    expect(screen.getByDisplayValue('P1')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+  }
+
+  /** The next POST stays unanswered until the returned function is called. */
+  function holdNextPost(): (answer: Response) => void {
+    let release!: (answer: Response) => void;
+    posts.mockReturnValueOnce(new Promise<Response>((resolve) => { release = resolve; }));
+    return release;
+  }
+
+  it.each([
+    ['a refusal with a reason', () => Response.json({ detail: 'Workforce engine not enabled' }, { status: 503 }),
+      'The vessel refused to create the task (503: Workforce engine not enabled). What you typed is kept.'],
+    ['a refusal with no reason', () => new Response('Internal Server Error', { status: 500 }),
+      'The vessel refused to create the task (500). What you typed is kept.'],
+    ['no answer', () => { throw new TypeError('Failed to fetch'); },
+      'Creating the task got no answer from the vessel. The task may still have been created. What you typed is kept.'],
+  ] as Array<[string, () => Response, string]>)('W-C1 a failed create says why and keeps the typed task: %s', async (_name, answer, text) => {
+    posts.mockImplementation(async () => answer());
+    typeTask();
+    fireEvent.click(screen.getByText('Create'));
+    expect(posts.mock.calls).toEqual([['/api/work-items', {
+      title: TITLE, priority: 1, work_type: 'task', assigned_to: 'agent-1', description: INSTRUCTIONS,
+    }]]);
+
+    expect((await screen.findByTestId('work-task-note')).textContent).toBe(text);
+    expectTypedTask();
+
+    // Cancel puts the note away and keeps the text.
+    fireEvent.click(screen.getByText('Cancel'));
+    expect(screen.queryByTestId('work-task-note')).toBeNull();
+    fireEvent.click(screen.getByText('+ Create Task'));
+    expectTypedTask();
+  });
+
+  it('W-C2 a create that succeeds empties and closes the form', async () => {
+    posts.mockImplementation(async () => Response.json({ work_item: {} }));
+    typeTask();
+    fireEvent.click(screen.getByText('Create'));
+    expect(posts).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByPlaceholderText('Task title...')).toBeNull());
+
+    fireEvent.click(screen.getByText('+ Create Task'));
+    expect(title()).toHaveValue('');
+    expect(instructions()).toHaveValue('');
+    expect(screen.getByDisplayValue('P3')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).toBeChecked();
+  });
+
+  it('W-P1 while a create runs, the form is locked and a second press sends nothing', async () => {
+    const release = holdNextPost();
+    typeTask();
+    const create = screen.getByText('Create');
+    try {
+      fireEvent.click(create);
+      expect(posts).toHaveBeenCalledTimes(1);
+      expect(create).toHaveAttribute('aria-busy', 'true');
+      expect(title()).toHaveAttribute('readonly');
+      expect(instructions()).toHaveAttribute('readonly');
+      expect(screen.getByDisplayValue('P1')).toBeDisabled();
+      expect(screen.getByRole('checkbox')).toBeDisabled();
+
+      fireEvent.click(create);
+      expect(posts).toHaveBeenCalledTimes(1);
+    } finally {
+      release(Response.json({ work_item: {} }));
+    }
+    await waitFor(() => expect(screen.queryByPlaceholderText('Task title...')).toBeNull());
+  });
+
+  it('W-L1 a create that fails after the tab has gone is shown on the next visit, with the typed task', async () => {
+    const release = holdNextPost();
+    typeTask();
+    try {
+      fireEvent.click(screen.getByText('Create'));
+      expect(posts).toHaveBeenCalledTimes(1);
+      cleanup();
+    } finally {
+      release(Response.json({ detail: 'Workforce engine not enabled' }, { status: 503 }));
+    }
+    mountTab();
+    expect((await screen.findByTestId('work-task-note')).textContent)
+      .toBe('The vessel refused to create the task (503: Workforce engine not enabled). What you typed is kept.');
+    expectTypedTask();
+  });
+
+  it.each([
+    ['the title', () => { fireEvent.change(title(), { target: { value: TITLE } }); },
+      () => { expect(title()).toHaveValue(TITLE); }],
+    ['the instructions', () => { fireEvent.change(instructions(), { target: { value: INSTRUCTIONS } }); },
+      () => { expect(instructions()).toHaveValue(INSTRUCTIONS); }],
+    ['the priority', () => { fireEvent.change(screen.getByDisplayValue('P3'), { target: { value: '1' } }); },
+      () => { expect(screen.getByDisplayValue('P1')).toBeInTheDocument(); }],
+    ['the dispatch flag', () => { fireEvent.click(screen.getByRole('checkbox')); },
+      () => { expect(screen.getByRole('checkbox')).not.toBeChecked(); }],
+  ] as Array<[string, () => void, () => void]>)('W-L2 a form with one change is still there on the next visit: %s', (_name, change, check) => {
+    openCreateForm();
+    change();
+    check();
+    cleanup();
+    mountTab();
+    check();
+  });
+
+  it('W-L3 a form with nothing typed closes when the tab goes', () => {
+    openCreateForm();
+    expect(title()).toBeInTheDocument();
+    cleanup();
+    mountTab();
+    expect(screen.getByText('+ Create Task')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Task title...')).toBeNull();
+  });
+
+  it('W-T1 a failed create from a template says why and keeps the typed variable, also after the tab has gone', async () => {
+    const release = holdNextPost();
+    mountTab();
+    fireEvent.click(screen.getByText('From Template'));
+    fireEvent.click(screen.getByText('Weekly report'));
+    fireEvent.change(topic(), { target: { value: 'Q3' } });
+    try {
+      fireEvent.click(screen.getByText('Create'));
+      expect(posts.mock.calls).toEqual([['/api/work-items/from-template/tpl-weekly', {
+        variables: { topic: 'Q3' }, overrides: { assigned_to: 'agent-1' },
+      }]]);
+      expect(topic()).toHaveAttribute('readonly');
+    } finally {
+      release(Response.json({ detail: "Template 'tpl-weekly' not found" }, { status: 404 }));
+    }
+    const text = "The vessel refused to create the work item (404: Template 'tpl-weekly' not found). What you typed is kept.";
+    expect((await screen.findByTestId('work-template-note')).textContent).toBe(text);
+    expect(topic()).toHaveValue('Q3');
+
+    cleanup();
+    mountTab();
+    expect(topic()).toHaveValue('Q3');
+    expect(screen.getByTestId('work-template-note').textContent).toBe(text);
+
+    fireEvent.click(screen.getByText('Back'));
+    expect(screen.queryByTestId('work-template-note')).toBeNull();
+    expect(screen.queryByPlaceholderText('topic')).toBeNull();
+  });
+
+  it('W-T2 a running create from a template with no variables is still running on the next visit, and sends once', async () => {
+    const release = holdNextPost();
+    mountTab();
+    fireEvent.click(screen.getByText('From Template'));
+    fireEvent.click(screen.getByText('Crew health check'));
+    const create = screen.getByText('Create');
+    try {
+      fireEvent.click(create);
+      expect(posts).toHaveBeenCalledTimes(1);
+      expect(create).toHaveAttribute('aria-busy', 'true');
+
+      cleanup();
+      mountTab();
+      fireEvent.click(screen.getByText('Creating…'));
+      expect(posts).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByText('Back'));
+      expect(screen.getByText('Creating…')).toBeInTheDocument();
+    } finally {
+      release(Response.json({ work_item: {} }));
+    }
+    await waitFor(() => expect(screen.queryByText('Back')).toBeNull());
+    expect(screen.queryByText('Crew health check')).toBeNull();
+  });
+});
+```
+
+### 4.2 `ui/src/components/profile/__tests__/AgentProfilePanel.escapeTabs.ad1308s2.test.tsx`
+
+**T2-E1 (M1)**
+SEARCH:
+```tsx
+    composerDrafts: new Map(),
+```
+REPLACE:
+```tsx
+    composerDrafts: new Map(),
+    workTabForms: new Map(),
+```
+
+**T2-E2 (M1)**
+SEARCH:
+```tsx
+    expect(screen.queryByLabelText('Captain revision note')).toBeNull();
+    expect(roomIsOpen()).toBe(true);
+  });
+});
+```
+REPLACE:
+```tsx
+    expect(screen.queryByLabelText('Captain revision note')).toBeNull();
+    expect(roomIsOpen()).toBe(true);
+  });
+});
+
+describe('the crew room keeps a typed task for its own agent (BF-1120, #2034 F84)', () => {
+  const titleInput = () => screen.queryByPlaceholderText('Task title...');
+
+  async function typeTaskForAlpha(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    render(<AgentProfilePanel />);
+    openRoom();
+    await user.click(screen.getByRole('button', { name: 'Work' }));
+    await user.click(screen.getByRole('button', { name: '+ Create Task' }));
+    await user.type(screen.getByPlaceholderText('Task title...'), 'Draft the report');
+  }
+
+  it.each([
+    ['Close', 'Close profile'],
+    ['Minimize', 'Minimize profile'],
+    ['another tab', 'Profile'],
+  ])('W-R1 a typed task is still there after leaving the tab: %s', async (_name, control) => {
+    const user = userEvent.setup();
+    await typeTaskForAlpha(user);
+    await user.click(screen.getByRole('button', { name: control }));
+    expect(titleInput()).toBeNull();
+
+    openRoom();
+    await user.click(screen.getByRole('button', { name: 'Work' }));
+    expect(screen.getByPlaceholderText('Task title...')).toHaveValue('Draft the report');
+  });
+
+  it("W-R2 another agent's room does not show the task typed for this one, which is there on return", async () => {
+    const user = userEvent.setup();
+    useStore.setState({ agents: new Map([[ALPHA, agent(ALPHA, 'Alpha')], ['bravo', agent('bravo', 'Bravo')]]) });
+    await typeTaskForAlpha(user);
+
+    act(() => { navigate({ kind: 'crew', agentId: 'bravo' }); });
+    expect(screen.getByRole('region', { name: 'Bravo' })).toBeInTheDocument();
+    expect(titleInput()).toBeNull();
+    // Bravo's room is on its Work tab, so the form could have been here.
+    expect(screen.getByRole('button', { name: '+ Create Task' })).toBeInTheDocument();
+
+    openRoom();
+    expect(room()).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Task title...')).toHaveValue('Draft the report');
+  });
+});
+```
+
+## 5. Enumeration (for the reviewer)
+
+- **Callers of `createWorkItem` and `createFromTemplate`** (Absence A1): `ProfileWorkTab.tsx:110`, `:128` and `WorkBoard.tsx:478`, `:499`. The Work Board ignores the outcome, so its behaviour is the base's (§9 row 1).
+- **Mounts of `ProfileWorkTab`:** `AgentProfilePanel.tsx:885` only.
+- **Tests that mount it for real:** T1, T2, `innerLayers.focusReturn.ad1308s3a.test.tsx`, `ad1192OwnedWorkSurfaces.test.tsx`, `WorkStateReconciliation.issue1375.test.tsx`. No test that replaces the whole store mounts it (Absence A3).
+- **Text readers:** none of `ProfileWorkTab.tsx` or `useStore.ts` by `?raw`; the one glob is `singleEntry.guard.ad1308.test.ts:9` (Absence A2).
+
+## 6. Mutation table (orchestrator campaign, guarded runner, one worker)
+
+**Rules:** each `old` is one line and occurs once in its file at stage `final`. In this table, `\|` stands for `|`. The baseline passes first, and the file is restored after every row. Each row runs only its killer's test file. Record the base tree and each mutated file's sha256: this is the campaign of record.
+
+**Files:** `wf` = `workTabForms.ts`; `us` = `useStore.ts`; `pw` = `ProfileWorkTab.tsx`. The W-R case is in T2, the others in T1.
+
+| Row | File | `old` | `new` | Killed by |
+|---|---|---|---|---|
+| R1 | wf | `    if (response.ok) return { ok: true };` | (an empty line) | W-C2 |
+| R2 | wf | `` if (outcome.status === null) return `Creating the ${what} got no answer from the vessel. The ${what} may still have been created. What you typed is kept.`; `` (2 leading spaces) | (an empty line) | W-C1 (no answer) |
+| R3 | wf | `` const detail = outcome.detail ? `: ${outcome.detail}` : ''; `` (2 leading spaces) | `  const detail = '';` | W-C1 (a refusal with a reason) |
+| R4 | wf | `  const keepsTask = forms.title !== '' \|\| forms.instructions !== ''` | `  const keepsTask = forms.instructions !== ''` | W-L2 (the title) |
+| R5 | wf | `  const keepsTask = forms.title !== '' \|\| forms.instructions !== ''` | `  const keepsTask = forms.title !== ''` | W-L2 (the instructions) |
+| R6 | wf | `    \|\| forms.priority !== EMPTY_TASK_FORM.priority \|\| !forms.dispatchNow;` | `    \|\| !forms.dispatchNow;` | W-L2 (the priority) |
+| R7 | wf | `    \|\| forms.priority !== EMPTY_TASK_FORM.priority \|\| !forms.dispatchNow;` | `    \|\| forms.priority !== EMPTY_TASK_FORM.priority;` | W-L2 (the dispatch flag) |
+| R8 | wf | `  const keepsTemplate = forms.templateSending \|\| Object.values(forms.templateVars).some((value) => value !== '');` | `  const keepsTemplate = Object.values(forms.templateVars).some((value) => value !== '');` | W-T2 |
+| R9 | wf | `  const keepsTemplate = forms.templateSending \|\| Object.values(forms.templateVars).some((value) => value !== '');` | `  const keepsTemplate = forms.templateSending;` | W-T1 |
+| R10 | us | `    if (kept) next.set(agentId, kept); else next.delete(agentId);` | `    if (kept) next.set(agentId, kept);` | W-L3 |
+| R11 | pw | `  } = useStore(s => s.workTabForms.get(agentId)) ?? EMPTY_WORK_TAB_FORMS;` | `  } = useStore(s => s.workTabForms.values().next().value) ?? EMPTY_WORK_TAB_FORMS;` | W-R2 |
+| R12 | pw | `    if (!title.trim() \|\| taskSending) return;` | `    if (!title.trim()) return;` | W-P1 |
+| R13 | pw | `                aria-disabled={taskSending \|\| undefined} aria-busy={taskSending \|\| undefined}` | (an empty line) | W-P1 |
+| R14 | pw | `              value={title} readOnly={taskSending} onChange={e => patchForms({ title: e.target.value })}` | `              value={title} onChange={e => patchForms({ title: e.target.value })}` | W-P1 |
+| R15 | pw | `              value={instructions} readOnly={taskSending} onChange={e => patchForms({ instructions: e.target.value })}` | `              value={instructions} onChange={e => patchForms({ instructions: e.target.value })}` | W-P1 |
+| R16 | pw | `    patchForms(outcome.ok ? EMPTY_TASK_FORM : { taskSending: false, taskNote: workItemCreateNote('task', outcome) });` | `    patchForms(EMPTY_TASK_FORM);` | W-C1, W-L1 |
+| R17 | pw | `    patchForms(outcome.ok ? EMPTY_TASK_FORM : { taskSending: false, taskNote: workItemCreateNote('task', outcome) });` | `    patchForms(outcome.ok ? { taskSending: false } : { taskSending: false, taskNote: workItemCreateNote('task', outcome) });` | W-C2, W-P1 |
+| R18 | pw | `      {taskNote && (` | `      {false && (` | W-C1 |
+| R19 | pw | `  const closeTaskForm = () => patchForms({ taskOpen: false, taskNote: null });` | `  const closeTaskForm = () => patchForms({ taskOpen: false });` | W-C1 (after Cancel) |
+| R20 | pw | `  useEffect(() => () => updateWorkTabForms(agentId, withoutUntouchedForms), [agentId, updateWorkTabForms]);` | (an empty line) | W-L3 |
+| R21 | pw | `              <select value={priority} disabled={taskSending} onChange={e => patchForms({ priority: Number(e.target.value) })}` | `              <select value={priority} onChange={e => patchForms({ priority: Number(e.target.value) })}` | W-P1 |
+| R22 | pw | `                <input type="checkbox" checked={dispatchNow} disabled={taskSending} onChange={e => patchForms({ dispatchNow: e.target.checked })}` | `                <input type="checkbox" checked={dispatchNow} onChange={e => patchForms({ dispatchNow: e.target.checked })}` | W-P1 |
+| R23 | pw | `    if (!template \|\| templateSending) return;` | `    if (!template) return;` | W-T2 |
+| R24 | pw | `    if (!templateSending) patchForms({ template: null, templateVars: {}, templateNote: null });` | `    patchForms({ template: null, templateVars: {}, templateNote: null });` | W-T2 |
+| R25 | pw | `                  readOnly={templateSending}` | (an empty line) | W-T1 |
+| R26 | pw | `                  aria-disabled={templateSending \|\| undefined} aria-busy={templateSending \|\| undefined}` | (an empty line) | W-T2 |
+| R27 | pw | `    patchForms(outcome.ok ? EMPTY_TEMPLATE_FORM : { templateSending: false, templateNote: workItemCreateNote('work item', outcome) });` | `    patchForms({ templateSending: false });` | W-T1, W-T2 |
+| R28 | pw | `      {templateNote && (` | `      {false && (` | W-T1 |
+
+**No rows** for: imports, comments and styles; the two console lines (diagnostics); the clearing of an earlier note when a create starts (`taskNote: null` and `templateNote: null` in the first patch of each handler), which no case reads after a second press; the focus hooks' arguments (`innerLayers.focusReturn.ad1308s3a.test.tsx` holds them).
+
+## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB; never `ConsultedEvidence.test.tsx`, `IntentSurface.bf812.test.tsx` or `BridgeFaults.test.tsx`)
+
+**Run M1 (2 files):**
+- `src/components/profile/ProfileWorkTab.create.test.tsx`
+- `src/components/profile/__tests__/AgentProfilePanel.escapeTabs.ad1308s2.test.tsx`
+
+**Run A (10 files):**
+- the two Run M1 files
+- `src/components/profile/__tests__/innerLayers.focusReturn.ad1308s3a.test.tsx`
+- `src/__tests__/ad1192OwnedWorkSurfaces.test.tsx`
+- `src/__tests__/WorkStateReconciliation.issue1375.test.tsx`
+- `src/__tests__/ProfileWorkTab.test.ts`
+- `src/__tests__/WorkBoard.test.ts`
+- `src/__tests__/WorkBoard.ad1321.test.tsx`
+- `src/__tests__/useStore.test.ts`
+- `src/navigation/__tests__/singleEntry.guard.ad1308.test.ts`
+
+The peak memory of Run A is not measured. If it hits the cap, split it in two and report it.
+
+| M | Who | Blocks | Commands | Records |
+|---|---|---|---|---|
+| Oracle | orchestrator, before M1 | §4's stage lists, then §3's | Apply stage `tests`, then stage `final`. Each SEARCH matches exactly once, ignoring leading whitespace. Each §6 `old` occurs once at stage `final`. Type-check the emitted files in a scratch tree. | the base tree; each stage's sha256 |
+| M1 | Builder | T1-E1 to T1-E4, T2-E1, T2-E2 | Run M1 on the base. §4's table must hold: 15 red at the named assertions, 2 green, and every existing case green. Any departure is a hard stop. | each case's result and first failing assertion |
+| M2 | Builder | WF, US-E1 to US-E7, PW-E1 to PW-E22 | Run A: all green. | the run's counts; the five files' sha256 against stage `final` |
+| Campaign | orchestrator | none | §6 | the campaign of record |
+| M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
+
+- Apply each block byte for byte. If a SEARCH does not occur exactly once, stop and report it.
+- No `git stash`; stage by path. No `tsc` while a gate runs.
+- If a mutated file, T1 or T2 changes after the campaign, rerun the rows it affects.
+
+## 8. What does not change
+
+- Both requests' URL, method, headers and body, and the servers' routes.
+- `chatDrafts`, `composerDrafts` and their readers.
+- The Work Board: it awaits the same actions and ignores their outcome.
+- Cancel and Escape hide the Create Task form and keep its text, as on the base. To discard a draft, the Captain empties the fields.
+- Pressing Create with no title still does nothing.
+- **At idle:** a tab whose forms were not touched renders the base's markup, and an open form with nothing typed closes when the tab goes. The store gains one empty map. §12 measures the markup.
+- **What is new when something was typed:** the form is shown again on the next visit to that agent's Work tab, if it was shown when the tab went, and its title field then takes focus as it does when the form is opened. After a Cancel it stays hidden, with its text.
+- A failure that arrives while the tab is gone is shown on the next visit to that agent's Work tab, not elsewhere.
+- A create the vessel never answers keeps its form locked until the browser gives up.
+
+## 9. Follow-ups
+
+**Settled here:** the Work tab's two forms of #2034 F84, and their failed creates.
+
+**F84 stays unticked.** Other in-room forms still hold typed text in component state. Amend its row with: the voice revision note (`ProfileInfoTab.tsx:100`), the avatar revision note (`CrewAvatarPopout.tsx:131`), Start Work's goal and criteria (`WorkspaceFilesRail.tsx:207-208`), the step-repair text (`TodosList.tsx:137`, `:405`) and the room title (`GroupChatHeader.tsx:38`). How each behaves on every trigger was not traced.
+
+**New rows to file on #2034** (after a duplicate search):
+1. The Work Board's quick create and template create empty and close their form after a failure, with no word (`WorkBoard.tsx:476-489`, `:497-503`). After this change the outcome is there to read.
+2. **For the main lane, after an HXI step:** `POST /api/work-items` and `POST /api/work-items/from-template/{template_id}` (`workforce.py:216`, `:188`) declare no `Depends(require_crew_scope)`. A dispatchable work item starts an agent's work. Same class and order as F277.
+3. The Work tab's Reassign, Cancel and Retry only log a failure (`moveWorkItem` and `assignWorkItem`, `useStore.ts:2976`, `:2989`).
+4. Create with instructions but no title does nothing and says nothing (`ProfileWorkTab.tsx:109`).
+
+## 10. Review brief (paste to the Diff Reviewer)
+
+> **Change.** BF-1120 (#2034 F84 in part), UI only. Contract: `prompts/bf-1120-work-tab-create-forms-keep-what-was-typed.md`, section 2.
+>
+> **Verify these properties:**
+> 1. The tab reads and writes only its own `agentId`'s entry, and an answer is applied to the agent whose form sent the request, also after the tab unmounted or changed agent.
+> 2. `sendWorkItemCreate` never rejects, and `status` is `null` exactly when the fetch rejected. Both requests are the base's.
+> 3. A success empties and closes only its own form. A failure keeps every typed value of its form and sets its note. "What you typed is kept" is true whenever a note shows.
+> 4. While a create runs, its fields cannot change and no second request starts, from a press or from Enter in a template variable.
+> 5. When the tab goes, a form with nothing typed closes, and a form with any of §2 item 7's values stays.
+> 6. The Work Board's behaviour is unchanged.
+> 7. In `useStore.ts` only the seven blocks of §3.2 change.
+> 8. Each new case asserts its premise first, and every held request is released in a `finally`.
+> 9. No file outside §0's list changes, apart from §11's tracking files.
+>
+> **Consumers:** §5. **Live probes:** none.
+
+## 11. Tracking (M3, the orchestrator, after merging `origin/main`)
+
+**Before step 3:** `grep -c -F "### BF-1120 -- " DECISIONS.md` prints 0.
+
+1. **This prompt:** append `## Build notes` (M1's results, the run counts, the campaign of record, §12's idle check, any departures).
+2. **`PROGRESS.md`:** a new top entry with the host's local date. Heading: `**BF-1120 (<date>), #2034 F84 in part -- the Work tab's create forms keep what was typed, per agent, and say why a create failed.**` Bullets: cause (§1, the carry-over to another agent included), change (§2; the Captain rebuilds `ui/dist`, no restart), tests, reach (validated in jsdom; live reach not measured), the contract path. The word `open` must not be in the heading's first 120 characters.
+3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
+
+   ### BF-1120 -- the Work tab's create forms belong to their agent (`<date>`, #2034 F84)
+   - **The rule.** What is typed in the Work tab's create forms is kept in the store by agent id until a create succeeds or the Captain empties it. A failed create keeps the text and says why: a refusal with its HTTP status and reason, or no answer. A form with nothing typed closes when the tab goes.
+   - **Why.** The text lived in the tab, so leaving the tab lost it, another agent's room inherited it and would have assigned the task to that agent, and a failed create cleared it with no word.
+   - **Rejected.** A question before leaving; a `key` on the tab (it still loses the text); emptying the entry when the room closes.
+4. **`docs/development/roadmap.md`** and **`docs/research/reference-projects.md`:** no row.
+5. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, without `--online`; then `--check` exits 0.
+6. **One documents commit,** staged by path, before the merge.
+7. **#2034, after the merge:** amend F84 (§9), file §9's rows after a duplicate search, and comment with the pull request and the merge commit.
+
+## 12. PR text rules and the live check
+
+**Title (alone):** `HXI: the Work tab's create forms keep what was typed, per crew member, when the Captain leaves the tab or a create fails, and say why it failed`
+**Title (one pull request with BF-1119):** the shared title in that contract's section 12.
+
+**Body, scan and nightly check:** as in BF-1119's section 12. UI only; the Captain rebuilds `ui/dist` himself; no vessel restart. The last line is `Refs #2034`. No closing line, and none of close, fix or resolve in the title.
+
+**The live check (the Captain, optional).**
+- **Prerequisites:** `ui/dist` rebuilt; the page reloaded with Ctrl+Shift+R; the vessel running; two crew members, A and B.
+- **Actions:**
+  1. Open A's room, choose Work, press + Create Task and type a title. Do not press Create.
+  2. Open B's room from the crew list, without closing A's. **Expected:** B's Work tab does not show the title.
+  3. Close the room, open A's room again and choose Work. **Expected:** the form is there with the title.
+  4. Empty the title and press Cancel.
+- **Optional, during a planned restart:** type a title in A's Work tab, stop the vessel with the page open, and press Create. **Expected:** "Creating the task got no answer from the vessel. The task may still have been created. What you typed is kept." What the HXI shows after it loses its socket was not read here. If the room is gone, nothing is attributed.
+- **Not visible on demand:** a refusal, and "Creating…".
+
+**Without the Captain:** a scratch Playwright spec (not in `ui/e2e`) on a dev `ui` server. Put two crew agents in the store through `import('/src/store/useStore.ts')`, and set `activeProfileAgent` to open and replace the room.
+1. Type a title for A, switch to B, and assert the title is not shown. Switch back and assert it is.
+2. Stub `POST /api/work-items` to answer 503 `{"detail":"Workforce engine not enabled"}`. Press Create, and assert the note and the title.
+
+**Idle check (the orchestrator, Chromium, outside any gate window):** on the base and on the candidate, the Work tab's `outerHTML` is equal with both forms closed, with an untouched Create Task form open, and with the template list open. A departure goes to the Architect before the merge.
+
+Before the merge: `scripts/nightly_status.py --check-merge`.
+
+## 13. Acceptance criteria
+
+1. M1 and M2 match §4 and §7. `npx tsc -b` and the whole UI suite pass after the merge.
+2. The campaign of record shows every §6 row killed by its named case.
+3. `git diff --name-only origin/main...HEAD` lists §0's files, this prompt and §11's tracking files (and BF-1119's, if they share the branch).
+4. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1120 -- " DECISIONS.md` prints 1.
+5. The broad gate is green with a receipt, and the §12 scan prints nothing.
+6. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 14. Prior Art and Blind Spots
+
+- [React, Preserving and Resetting State](https://react.dev/learn/preserving-and-resetting-state.md): React keeps a component's state while it is rendered at the same position in the tree, and discards it when it is removed. Both halves are §1's defects: the tab removed (the text is lost), and the tab kept with another agent (the text is carried over). **Absorbed:** the text moves out of the component, to a store entry per agent.
+- Internal: `composerDrafts` (`useStore.ts:819-821`), the same pattern for the composer. `confirmWorkItemValueContext`, a store action that returns its outcome. BF-1116: the texts of a refusal and of no answer. AD-1308 S2a: Escape hides the form and keeps its text.
+- `docs/research/reference-projects.md`: not examined (UI plumbing; date used 2026-12-23).
+- Blind spots settled: the carry-over to another agent; an answer that arrives after the tab is gone; editing a form while its create runs (locked, because a success empties the form); a template with no variables whose create is running when the tab goes.
+
+## 15. Verified Against Codebase (2026-12-23 at `d120cd426`; `ui/` and `src/` read at `refs/review/bf1118-c1`, whose diff against `d120cd426` for those paths is empty)
+
+```
+git ls-tree refs/review/bf1118-c1 <files>
+  a1806616b20bb29bd32906332dfc925dfa5e9145 ui/src/components/profile/ProfileWorkTab.tsx
+  c37ff93e5a21bbba07aa4a656e11cdbc63e061d2 ui/src/store/useStore.ts
+  b4db911aac8d451c012354c9674d7d00c5861943 ui/src/components/profile/ProfileWorkTab.create.test.tsx
+  3ef2104d595e043d174c3065b34f7b7a39c46f7c ui/src/components/profile/__tests__/AgentProfilePanel.escapeTabs.ad1308s2.test.tsx
+  a059017751a407bac67787aca39ff0a4bdfce5c5 ui/src/utils/crewScopeFetch.ts
+git diff --stat d120cd426 refs/review/bf1118-c1 -- ui src     (nothing printed)
+git log refs/review/bf1118-c1 -5 -- ProfileWorkTab.tsx        newest a9704b764 2026-12-05
+git log refs/review/bf1118-c1 -5 -- useStore.ts               newest 4ddcf39fe 2026-12-14
+ProfileWorkTab.tsx, crewScopeFetch.ts, overlay.ts, both test files: whole files
+useStore.ts 575-594, 812-825, 1940-1964, 2030-2074, 2318-2347, 2925-3099
+AgentProfilePanel.tsx 95-345, 372-481 (`if (!agentId || !agent) return null;`), 765-789, 805-894
+src/probos/routers/workforce.py 188-232
+WorkBoard.tsx 468-507; innerLayers.focusReturn.ad1308s3a.test.tsx 100-264, 530-561
+grep -n -E "<select|<input|fetch\(|>Create<" WorkspaceFolder.tsx     :38 (a fetch) only, so T1's select and checkbox queries are unique
+grep -c -F "composerDrafts: new Map()," <T2>                          1
+grep -c -F "drafts.set(owner, update(current));" useStore.ts          1
+```
+
+### Absence Verified (2026-12-23)
+
+```
+A1 CLAIM: the two create actions have four production call sites, two in the Work tab and two in the Work Board
+   RUN:   Grep "createWorkItem|createFromTemplate|ProfileWorkTab|work-items/from-template"
+          in ui/src, ui/e2e, tests, desktop, scripts, src (ts, tsx, py, js, mjs)
+   FOUND: calls in ProfileWorkTab.tsx:110, :128 and WorkBoard.tsx:478, :499; the definitions and types in useStore.ts;
+          the mount AgentProfilePanel.tsx:885; the rest are tests and the server's route
+   HOLDS: yes
+A2 CLAIM: no test reads ProfileWorkTab.tsx or useStore.ts as text by ?raw
+   RUN:   Grep "import\.meta\.glob|(NewChatModal|ProfileWorkTab|useStore|threadApi|AddParticipantPopover)(\.tsx?)?\?raw" in ui
+          (not node_modules, dist)
+   FOUND: ProfileChatTab.threadTranscript.test.tsx:31, :32; singleEntry.guard.ad1308.test.ts:9; callLive.bf1027.test.ts:14
+   HOLDS: yes
+A3 CLAIM: no test that replaces the whole store mounts the Work tab
+   RUN:   Grep "vi\.mock\('.*useStore'" in ui/src
+   FOUND: ProfileInfoTab (langFilter, wakePhrase, kokoroCatalogue, volumeSlider), ViewSwitcher.bf604,
+          WardRoomThreadList.multiAgent, WorkBoard (ad1321, bf332, bf604), ProfileHealth.ad1312s4
+   RUN:   A1's Grep: none of those files names ProfileWorkTab
+   HOLDS: yes
+A4 CLAIM: no test pins the two replaced console messages
+   RUN:   Grep "Failed to create (work item|from template)" in ui/src      FOUND: useStore.ts:3031, :3064 only
+   HOLDS: yes
+A5 CLAIM: the new names do not exist yet
+   RUN:   Grep "workTabForms|updateWorkTabForms|new-chat-status|work-task-note|work-template-note|CreateThreadFailure" in ui/src
+   FOUND: no matches
+   HOLDS: yes
+A6 CLAIM: the two create routes have no crew-scope check
+   RUN:   Grep "require_crew_scope" in src/probos/routers/workforce.py
+   FOUND: :12 (the import), :442, :558, :601, :629, :695, :743 (the owned-steps routes)
+   HOLDS: yes
+A7 CLAIM: BF-1120 is free
+   RUN:   the commands of BF-1119's Absence A4, and gh search issues "BF-1120"
+   FOUND: nothing at or above BF-1119; no title contains BF-1120
+   HOLDS: yes (run again before the commit)
+```
