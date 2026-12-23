@@ -17,6 +17,17 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **A mask can lengthen a text.** A bound is checked again by whoever owns it: the bridge for a directed reply's record, the build and design routers for the event stream, on a ship whose bus forwards to peers.
 - **What it does not settle.** Provenance. A peer's turn diff describes the peer's disk, so the gate of #1535 slice 2 stays until a result names the node it came from.
 
+### BF-1118 -- the Bridge's writes send the page's crew-scope token (`2026-12-23`, #2034)
+- **The rule.** sendWrite (bridgeWrites.ts) sends through crewScopeFetch: Authorization: Bearer <t> when the page address has ?token=<t>, and no Authorization header otherwise. Mark read, Accept, Mark all read and both Shutdown controls send through it. For a non-OK HTTP answer, each control's note shows crewScopeRefusal's text when the answer is one of require_crew_scope's three, and otherwise names the refusal with its HTTP status. What a control shows for no answer or for an OK answer is BF-1116's, unchanged.
+- **Why.** The four routes behind these controls (system/shutdown, notifications ack, ack-all and accept) declare no crew scope. The HXI must send the token before the main lane gates them, or all five controls would be refused on a vessel with a token.
+- **Not covered.** The routes (main lane); the Ward Room thread lock on the Bridge and the System view (no token sent).
+- **Rejected.** The token sent from each site; a wrapper per site; a refusal text per control; ?token= on the request URL.
+
+### BF-1116 -- a write on the Bridge shows the vessel's answer (`2026-12-23`, #2034 F37, F39)
+- **The rule.** A write on the Bridge or the System view shows a text for each answer that needs one: no answer, a refusal with its HTTP status, a body it could not read, or the route's own outcome (for Accept, each `reason`). It shows no text for an answer whose effect the vessel's events show. A write clears its earlier text when it starts. On a notification card, Mark read and Accept are both pending while either runs; the Bridge holds each card's write by notification id, so the write and its text survive the card's move between sections.
+- **Why.** Accept and Mark read answer HTTP 200 with the failure in the body, and the HXI discarded every answer: a refused Accept, a failed shutdown and a successful one looked the same.
+- **Rejected.** A `resp.ok` check alone; marking a card read before the vessel's event; a toast; success lines for the notification writes; write state local to the card (the move between sections loses it).
+
 ### BF-1115 -- an answer the HXI did not understand is named and re-read (`2026-12-22`, #1990 UH-F18, UH-F23, UH-F13)
 - **The rule.**
   - The speech-mic guard names the cause the hearing block names: not_understood when no read has given a state and the latest answered 200 with a body the HXI did not understand; otherwise unchecked ("the hearing state could not be read"). The states it refuses are unchanged.

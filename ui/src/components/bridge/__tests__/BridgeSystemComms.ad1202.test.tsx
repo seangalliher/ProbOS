@@ -153,11 +153,10 @@ describe('AD-1202 1b the System, Communications and Faults stations', () => {
     await waitFor(() => expect(requestsTo(mock, '/api/system/shutdown')).toHaveLength(1));
     const [url, init] = requestsTo(mock, '/api/system/shutdown')[0];
     expect(String(url)).toBe('/api/system/shutdown');
-    expect(init).toEqual({
+    expect(init).toEqual(expect.objectContaining({
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reason: 'Scheduled maintenance' }),
-    });
+    }));
 
     expect(shutdown).toHaveAttribute('aria-busy', 'true');
     expect(shutdown).toHaveAttribute('aria-disabled', 'true');
@@ -327,5 +326,260 @@ describe('AD-1202 1b the System, Communications and Faults stations', () => {
       expect(field, name).toHaveAttribute('data-hxi-focus');
       expect(field.style.minHeight, name).toBe('24px');
     }
+  });
+});
+
+// BF-1116 (#2034 F37, F39): Mark all read, the Bridge's Shutdown and a card's Accept across its move between sections show
+// the text for the vessel's answer. Each answer has its route's shape (src/probos/routers/system.py:551-555, :384-438 and
+// :558-615), except the row of an answer that cannot be read; a refusal carries FastAPI's {"detail": ...}.
+describe('BF-1116 the Bridge\'s writes show the vessel\'s answer', () => {
+  const ACK_ALL = '/api/notifications/ack-all';
+  const SHUTDOWN = '/api/system/shutdown';
+  const noAnswer = (): Promise<Response> => Promise.reject(new TypeError('Failed to fetch'));
+  const UNREAD = {
+    id: 'unread-1', agent_id: 'engineering-3', agent_type: 'builder', department: 'engineering',
+    notification_type: 'info' as const, title: 'Unread notice', detail: '', action_url: '', created_at: 1, acknowledged: false,
+  };
+
+  const ACK_ALL_ROWS: Array<[string, () => Response | Promise<Response>, string]> = [
+    ['a count of zero', () => json({ acknowledged: 0 }), 'The vessel had no unread notifications to mark.'],
+    ['a refusal (503)', () => json({ detail: 'unavailable' }, 503), 'The vessel refused Mark all read (503).'],
+    ['no answer', noAnswer, 'Mark all read got no answer from the vessel.'],
+    ['a list, not a count', () => json([]), "The vessel's answer to Mark all read could not be read."],
+  ];
+
+  it.each(ACK_ALL_ROWS)('B-M1 Mark all read answered with %s shows its text', async (_label, reply, text) => {
+    const user = userEvent.setup();
+    useStore.setState({ notifications: [UNREAD] });
+    const mock = transport(url => (url.pathname === ACK_ALL ? reply() : undefined));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Mark all read' }));
+    expect(requestsTo(mock, ACK_ALL)).toHaveLength(1);
+    expect((await screen.findByTestId('bridge-ack-all-status')).textContent).toBe(text);
+  });
+
+  it('B-M2 Mark all read answered with a count above zero: the answer is read and no text shows', async () => {
+    const user = userEvent.setup();
+    let sent: Response | undefined;
+    useStore.setState({ notifications: [UNREAD] });
+    const mock = transport(url => (url.pathname === ACK_ALL ? (sent = json({ acknowledged: 1 })) : undefined));
+    mount();
+    const markAll = await screen.findByRole('button', { name: 'Mark all read' });
+    await user.click(markAll);
+    expect(requestsTo(mock, ACK_ALL)).toHaveLength(1);
+    expect(sent).toBeDefined();
+    await waitFor(() => {
+      expect(sent?.bodyUsed).toBe(true);
+      expect(markAll).not.toHaveAttribute('aria-busy');
+    });
+    expect(screen.queryByTestId('bridge-ack-all-status')).toBeNull();
+  });
+
+  it('B-P1 after a refused Mark all read, a held one is pending, clears the text and ignores a press; its answer then shows', async () => {
+    const user = userEvent.setup();
+    const held = hold(ACK_ALL, { acknowledged: 0 });
+    let calls = 0;
+    useStore.setState({ notifications: [UNREAD] });
+    const mock = transport(url => {
+      if (url.pathname !== ACK_ALL) return undefined;
+      calls += 1;
+      return calls === 1 ? json({ detail: 'unavailable' }, 503) : held.taken(url);
+    });
+    mount();
+    const markAll = await screen.findByRole('button', { name: 'Mark all read' });
+    await user.click(markAll);
+    expect(requestsTo(mock, ACK_ALL)).toHaveLength(1);
+    expect((await screen.findByTestId('bridge-ack-all-status')).textContent).toBe('The vessel refused Mark all read (503).');
+    try {
+      await user.click(markAll);
+      expect(requestsTo(mock, ACK_ALL)).toHaveLength(2);
+      expect(markAll).toHaveAttribute('aria-busy', 'true');
+      expect(screen.queryByTestId('bridge-ack-all-status')).toBeNull();
+      await user.click(markAll);
+      expect(requestsTo(mock, ACK_ALL)).toHaveLength(2);
+    } finally {
+      await act(async () => { held.release(); });
+    }
+    expect((await screen.findByTestId('bridge-ack-all-status')).textContent).toBe('The vessel had no unread notifications to mark.');
+  });
+
+  const SHUTDOWN_ROWS: Array<[string, () => Response | Promise<Response>, string]> = [
+    ['acceptance', () => json({ status: 'shutting_down', reason: '' }), 'The vessel accepted the shutdown request.'],
+    ['a refusal (500)', () => json({ detail: 'Internal Server Error' }, 500), 'The vessel refused the shutdown request (500).'],
+    ['no answer', noAnswer, 'The shutdown request got no answer from the vessel.'],
+  ];
+
+  it.each(SHUTDOWN_ROWS)("B-S1 the Bridge's Shutdown answered with %s shows its text", async (_label, reply, text) => {
+    const user = userEvent.setup();
+    const mock = transport(url => (url.pathname === SHUTDOWN ? reply() : undefined));
+    mount();
+    const shutdown = await screen.findByRole('button', { name: 'SHUTDOWN' });
+    await user.click(shutdown);
+    await user.click(shutdown);
+    await waitFor(() => expect(requestsTo(mock, SHUTDOWN)).toHaveLength(1));
+    expect((await screen.findByTestId('bridge-shutdown-status')).textContent).toBe(text);
+  });
+
+  it('B-S2 a second shutdown request clears the earlier text while it runs; its answer then shows', async () => {
+    const user = userEvent.setup();
+    let release: ((response: Response) => void) | undefined;
+    let calls = 0;
+    const mock = transport(url => {
+      if (url.pathname !== SHUTDOWN) return undefined;
+      calls += 1;
+      return calls === 1 ? json({ detail: 'Internal Server Error' }, 500) : new Promise<Response>(resolve => { release = resolve; });
+    });
+    mount();
+    const shutdown = await screen.findByRole('button', { name: 'SHUTDOWN' });
+    await user.click(shutdown);
+    await user.click(shutdown);
+    await waitFor(() => expect(requestsTo(mock, SHUTDOWN)).toHaveLength(1));
+    expect((await screen.findByTestId('bridge-shutdown-status')).textContent).toBe('The vessel refused the shutdown request (500).');
+    try {
+      await user.click(shutdown);
+      await user.click(shutdown);
+      await waitFor(() => expect(requestsTo(mock, SHUTDOWN)).toHaveLength(2));
+      expect(shutdown).toHaveAttribute('aria-busy', 'true');
+      expect(screen.queryByTestId('bridge-shutdown-status')).toBeNull();
+    } finally {
+      await act(async () => { release?.(json({ status: 'shutting_down', reason: '' })); });
+    }
+    expect((await screen.findByTestId('bridge-shutdown-status')).textContent).toBe('The vessel accepted the shutdown request.');
+  });
+
+  // A card's Accept across the vessel's acknowledgement, which moves the card from Attention to Notifications.
+  const ACTION = {
+    id: 'action-1', agent_id: 'engineering-3', agent_type: 'builder', department: 'engineering',
+    notification_type: 'action_required' as const, title: 'Action notice', detail: '', action_url: '', created_at: 1,
+    acknowledged: false, suggested_action: { label: 'Do it', intent: 'direct_message' },
+  };
+  const ACCEPT = '/api/notifications/action-1/accept';
+  const NO_RESPONDER = { dispatched: true, intent: 'direct_message', responders: 0 };
+  /** The vessel's acknowledgement: the card leaves Attention for Notifications, which mounts a new card. */
+  function acknowledge(): void {
+    act(() => { useStore.setState({ notifications: [{ ...ACTION, acknowledged: true }] }); });
+  }
+
+  it('B-R1 an Accept answered before the vessel acknowledges keeps its text on the moved card, whose Notifications section opens; the text goes with the notification', async () => {
+    const user = userEvent.setup();
+    useStore.setState({ notifications: [ACTION] });
+    const mock = transport(url => (url.pathname === ACCEPT ? json(NO_RESPONDER) : undefined));
+    mount();
+    await user.click(await screen.findByTestId('notification-accept'));
+    expect(requestsTo(mock, ACCEPT)).toHaveLength(1);
+    expect((await screen.findByTestId('notification-write-status')).textContent).toBe('The action was sent; no agent responded.');
+    acknowledge();
+    expect(screen.queryByRole('button', { name: /^Attention \(/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Notifications \(/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('notification-write-status').textContent).toBe('The action was sent; no agent responded.');
+    act(() => { useStore.setState({ notifications: [] }); });
+    act(() => { useStore.setState({ notifications: [ACTION] }); });
+    expect(screen.getByTestId('notification-accept')).toBeInTheDocument();
+    expect(screen.queryByTestId('notification-write-status')).toBeNull();
+  });
+
+  it('B-R2 an Accept the vessel acknowledges before it answers keeps the moved card pending; its text then shows on the moved card', async () => {
+    const user = userEvent.setup();
+    const held = hold(ACCEPT, NO_RESPONDER);
+    useStore.setState({ notifications: [ACTION] });
+    const mock = transport(held.taken);
+    mount();
+    try {
+      await user.click(await screen.findByTestId('notification-accept'));
+      expect(requestsTo(mock, ACCEPT)).toHaveLength(1);
+      acknowledge();
+      expect(screen.queryByRole('button', { name: /^Attention \(/ })).toBeNull();
+      expect(await screen.findByTestId('notification-accept')).toHaveAttribute('aria-busy', 'true');
+    } finally {
+      await act(async () => { held.release(); });
+    }
+    expect((await screen.findByTestId('notification-write-status')).textContent).toBe('The action was sent; no agent responded.');
+    expect(screen.getByTestId('notification-accept')).not.toHaveAttribute('aria-busy');
+  });
+
+  it('B-R3 an Accept whose notification leaves the list before it answers leaves no write behind: the notification comes back with no text and not pending', async () => {
+    const user = userEvent.setup();
+    const sent = json(NO_RESPONDER);
+    let release: ((response: Response) => void) | undefined;
+    useStore.setState({ notifications: [ACTION] });
+    const mock = transport(url => (url.pathname === ACCEPT ? new Promise<Response>(resolve => { release = resolve; }) : undefined));
+    mount();
+    const accept = await screen.findByTestId('notification-accept');
+    try {
+      await user.click(accept);
+      expect(requestsTo(mock, ACCEPT)).toHaveLength(1);
+      expect(accept).toHaveAttribute('aria-busy', 'true');
+      act(() => { useStore.setState({ notifications: [] }); });
+      expect(screen.queryByTestId('notification-accept')).toBeNull();
+    } finally {
+      await act(async () => { release?.(sent); });
+    }
+    // No card shows the write now, so the case waits for its answer to be read.
+    await waitFor(() => expect(sent.bodyUsed).toBe(true));
+    act(() => { useStore.setState({ notifications: [ACTION] }); });
+    expect(screen.getByTestId('notification-accept')).not.toHaveAttribute('aria-busy');
+    expect(screen.queryByTestId('notification-write-status')).toBeNull();
+  });
+
+  // BF-1118 (#2034): both writes send the page's `?token=` as their bearer, and each answer of `require_crew_scope`
+  // (src/probos/routers/auth.py:53, :68, :72) shows the crew-scope words.
+  describe.each([
+    ['Mark all read', {
+      path: ACK_ALL,
+      statusId: 'bridge-ack-all-status',
+      init: { method: 'POST' },
+      ownHeaders: {},
+      reply: { acknowledged: 0 },
+      press: async (user: User): Promise<void> => {
+        await user.click(await screen.findByRole('button', { name: 'Mark all read' }));
+      },
+    }],
+    ['Shutdown', {
+      path: SHUTDOWN,
+      statusId: 'bridge-shutdown-status',
+      init: { method: 'POST', body: JSON.stringify({ reason: '' }) },
+      ownHeaders: { 'content-type': 'application/json' },
+      reply: { status: 'shutting_down', reason: '' },
+      press: async (user: User): Promise<void> => {
+        const shutdown = await screen.findByRole('button', { name: 'SHUTDOWN' });
+        await user.click(shutdown);
+        await user.click(shutdown);
+      },
+    }],
+  ] as const)("BF-1118 the Bridge's %s and the page's crew-scope token", (_name, write) => {
+    beforeEach(() => { useStore.setState({ notifications: [UNREAD] }); });
+    afterEach(() => { window.history.replaceState({}, '', '/'); });
+
+    it.each([
+      ['opened with ?token=', '/?token=tok-bf1118', { authorization: 'Bearer tok-bf1118' }],
+      ['opened without a token', '/', {}],
+    ] as const)('B-T1 a page %s sends one same-origin POST with exactly its headers', async (_page, address, authorization) => {
+      window.history.replaceState({}, '', address);
+      const user = userEvent.setup();
+      const mock = transport(url => (url.pathname === write.path ? json(write.reply) : undefined));
+      mount();
+      await write.press(user);
+      await waitFor(() => expect(requestsTo(mock, write.path)).toHaveLength(1));
+      const [input, init] = requestsTo(mock, write.path)[0];
+      expect(String(input)).toBe(write.path);
+      expect({ ...init, headers: Object.fromEntries(new Headers(init?.headers)) }).toEqual({
+        ...write.init, mode: 'same-origin', redirect: 'error', cache: 'no-store',
+        headers: { ...write.ownHeaders, ...authorization },
+      });
+      expect(await screen.findByTestId(write.statusId)).toBeInTheDocument();
+    });
+
+    it.each([
+      [401, 'missing_or_malformed_authorization', 'The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.'],
+      [401, 'invalid_token', "The token in this page's address was refused. Nothing was sent."],
+      [403, 'crew_scope_token_unavailable', 'The crew-scope token cannot be read on the vessel. Nothing was sent.'],
+    ] as const)('B-C1 a %i %s answer shows the crew-scope words', async (status, detail, text) => {
+      const user = userEvent.setup();
+      const mock = transport(url => (url.pathname === write.path ? json({ detail }, status) : undefined));
+      mount();
+      await write.press(user);
+      await waitFor(() => expect(requestsTo(mock, write.path)).toHaveLength(1));
+      expect((await screen.findByTestId(write.statusId)).textContent).toBe(text);
+    });
   });
 });
