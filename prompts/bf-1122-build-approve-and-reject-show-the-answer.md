@@ -3,7 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-23
 **Status:** Ready for review. Builds on BF-1121's stage `final`, in the same branch. If a blob differs from §15 at the build base, re-anchor mechanically, and ask the Architect if a design point moves.
 **Dependencies:** BF-1121 (`unconfirmedNote`). No file is shared with BF-1119 or BF-1120; `useStore.ts` does not change.
-**Estimated tests:** §4. 31 new test instances (31 red, 0 green) in 1 new and 1 existing test file. One existing assertion changes and is red on the base. One existing case in a third file is loosened and stays green.
+**Estimated tests:** §4. 34 new test instances (34 red, 0 green) in 1 new and 1 existing test file. Two existing cases of that existing file change an assertion and are red on the base. One existing case in a third file is loosened and stays green.
 **Save as:** `prompts/bf-1122-build-approve-and-reject-show-the-answer.md`
 
 ## 0. Scope
@@ -35,7 +35,7 @@ Files:
 2. **Reject answers 200 for a build it did not reject:** `{status: 'error', message}` when the dispatcher is not running or the build is not in review (`src/probos/routers/build.py:264-270`). A check of the HTTP status alone would miss it.
 3. **An error answer to Reject does not say whether the build was rejected.** The dispatcher removes the worktree and marks the build failed (`build_dispatcher.py:428-433`), and the route then emits the queue's snapshot (`build.py:268`). A failure there is a 500 after the rejection.
 4. **Approve shows the vessel's message** (BF-937), but an error answer reads `no answer from the vessel`, which is not true of a 500 or a 401 (`buildQueueApprove.ts:20-31`).
-5. **A second press while a Reject runs** sends a second request. The build is then no longer in review, so the second answer says so although the first one worked.
+5. **A second press while a Reject runs** sends a second request, from the same control, from the Kanban after the Captain left it and returned, or from the panel's row. If the first request has already changed the build's status, the second is answered `not in reviewing status` although the first worked. If it has not, both pass the check and both run the worktree's removal, because the status changes only after it (`build_dispatcher.py:425-430`). The one that deletes the worktree's entry second then raises a `KeyError` (`worktree_manager.py:126`), which the route does not catch. That second outcome was read, not run.
 6. **Neither route has a crew-scope check, and no site sends the page's token.** The HXI sites send it first; the main lane gates the routes after.
 7. **The task card is not reachable today:** nothing on the vessel produces a task with `requires_action` (#2034 F300).
 
@@ -52,21 +52,23 @@ Files:
    | another error with a reason | `The vessel did not confirm Approve (<status>: <reason>).` | the same with `Reject` |
    | another error with no reason | `The vessel did not confirm Approve (<status>). Nothing was merged.` | `The vessel did not confirm Reject (<status>). The build may still have been rejected.` |
 
-2. **One write at a time for a pair of controls.** While an Approve or a Reject runs, both are pending and a press sends nothing. A press clears the card's earlier text.
-3. **Where the text shows:** under the Kanban card (BF-937's line), under the task card's two controls, and for the Build Queue panel in the chat, as Approve's answer already does.
+2. **One write at a time for a build, on one page.** `useRunningBuilds`, a small store in `BuildReviewButtons.tsx`, holds the builds with a request running, by build id. While one runs, each Approve and Reject of that build on the page is pending, including one mounted later, and a press sends nothing. The entry is cleared when the request ends.
+   - It is module-wide on purpose. The Kanban's task takes its id from the queue's item (`useStore.ts:1109-1110`), and each enqueued build draws a new id (`build_queue.py:77`). It holds no text, so the surfaces share only the pending state.
+   - A press clears the earlier text of the card it was pressed on. Controls of another build are not affected.
+3. **Where the text shows:** under the Kanban card (BF-937's line), under the task card's two controls, and for the Build Queue panel in the chat, as `Build "<title>": <text>`. The title says which build was answered when several are in review. BF-937 put Approve's text in the chat without it.
 4. **Both requests** go through `sendWrite`, so they carry the page's crew-scope token when the page address has one. Their URL, method, body and `Content-Type` are the base's.
 5. **At idle (no text, nothing running)** the rendered markup of the three surfaces is the base's. §12 measures it.
 6. **When the control goes away** before the answer:
    - **the panel:** the text still goes to the chat;
-   - **the Kanban card and the task card:** the text is not shown. A Kanban card that changed column because the vessel rejected the build shows the build's error, `rejected by Captain`.
+   - **the Kanban card and the task card:** the text is not shown. A Kanban card that changed column because the vessel rejected the build shows the build's error, `rejected by Captain`. A control mounted while the request runs is pending until it ends, and then shows no text.
 
 **Rejected:**
 - An `ok` check alone: §1 item 2.
 - No text after a Reject that worked: the vessel's event moves the card, but a page whose socket is down would then say nothing.
 - The shared `Button` on the Kanban card and in the panel: its 24 px minimum makes both taller at idle.
-- A pending state shared by the surfaces: it needs a store entry per build for a case where the Captain presses the same build's Reject in two places at once.
+- A pending state held by each mounted control: `App.tsx:128` unmounts the Kanban when the Captain leaves it, so a return, or the panel's row, would send a second request while the first runs (§1 item 5).
 - Leaving the task card out: it would drop answers again on the day it gets a producer.
-- The panel's text prefixed with the build's title: Approve's is not, and `useStore.ts` already names the build when it reaches review.
+- The panel's text without the build's title: with two builds in review, `Build rejected` does not say which. The build's id is not added: the panel's row shows the title and the AD number (`IntentSurface.tsx:2068-2073`), not the id. Two builds with the same title read alike in the chat.
 
 *Decided by the Architect within the delegated envelope:* UI wording, pending states and a shared control. No control is weakened.
 
@@ -166,22 +168,31 @@ export async function rejectQueuedBuild(buildId: string): Promise<string> {
 
 **BR (new file `ui/src/components/bridge/BuildReviewButtons.tsx`):**
 ```tsx
-/* BF-1122 (#2034 F39): Approve and Reject of a build in review. `useBuildReview` sends one write at a time and reports the
- * text for its answer; `BuildReviewButtons` is the pair of controls the Kanban card and the Build Queue panel share. The
- * task card uses the hook with its own controls. */
+/* BF-1122 (#2034 F39): Approve and Reject of a build in review. `useBuildReview` sends one write at a time for a build and
+ * reports the text for its answer; `BuildReviewButtons` is the pair of controls the Kanban card and the Build Queue panel
+ * share. The task card uses the hook with its own controls. */
 
-import { useState, type CSSProperties } from 'react';
+import type { CSSProperties, ReactElement } from 'react';
+import { create } from 'zustand';
 import { approveQueuedBuild, rejectQueuedBuild } from '../../store/buildQueueApprove';
 
-/** `start` sends `write` for `buildId` unless one is running. `report` gets `null` when it starts, then the text. */
-export function useBuildReview(buildId: string, report: (text: string | null) => void) {
-  const [busy, setBusy] = useState(false);
+/** The builds with an Approve or a Reject running, by build id. It is kept outside the controls: a control of the same
+ *  build elsewhere on the page, or one mounted later, is pending too until the request ends. */
+const useRunningBuilds = create<Record<string, boolean>>(() => ({}));
+
+/** `start` sends `write` for `buildId` unless one is running for that build. `report` gets `null` when it starts, then the
+ *  text. */
+export function useBuildReview(buildId: string, report: (text: string | null) => void): {
+  busy: boolean;
+  start: (write: (buildId: string) => Promise<string>) => Promise<void>;
+} {
+  const busy = useRunningBuilds((builds) => builds[buildId] === true);
   const start = async (write: (buildId: string) => Promise<string>): Promise<void> => {
-    if (busy) return;
-    setBusy(true);
+    if (useRunningBuilds.getState()[buildId]) return;
+    useRunningBuilds.setState({ [buildId]: true });
     report(null);
     const text = await write(buildId);
-    setBusy(false);
+    useRunningBuilds.setState({ [buildId]: false });
     report(text);
   };
   return { busy, start };
@@ -202,7 +213,10 @@ function buttonStyle(rgb: string, color: string, busy: boolean): CSSProperties {
 
 const PENDING = { 'aria-busy': true, 'aria-disabled': true } as const;
 
-export function BuildReviewButtons({ buildId, report }: { buildId: string; report: (text: string | null) => void }) {
+export function BuildReviewButtons({ buildId, report }: {
+  buildId: string;
+  report: (text: string | null) => void;
+}): ReactElement {
   const { busy, start } = useBuildReview(buildId, report);
   const pending = busy ? PENDING : undefined;
   return (
@@ -425,7 +439,10 @@ SEARCH:
 REPLACE:
 ```tsx
                         <div style={{ display: 'flex', gap: 4 }}>
-                          <BuildReviewButtons buildId={item.id} report={(text) => { if (text) addChatMessage('system', text); }} />
+                          <BuildReviewButtons
+                            buildId={item.id}
+                            report={(text) => { if (text) addChatMessage('system', `Build "${item.title}": ${text}`); }}
+                          />
                         </div>
 ```
 
@@ -440,13 +457,14 @@ REPLACE:
 | TP `ui/src/components/bridge/__tests__/BuildReview.bf1122.test.tsx` (new) |
 
 **Stages.** The base is BF-1121's stage `final`. Stage `tests` is the blocks annotated `(M1)`, and stage `final` is every block.
-- stage `tests` = TP, T1-E1, T1-E2, T2-E1, T2-E2, T2-E3;
+- stage `tests` = TP, T1-E1, T1-E2, T1-E3, T2-E1, T2-E2, T2-E3;
 - stage `final` = every block (adding BQ-E1 to BQ-E3, BR, FK-E1 to FK-E3, BC-E1 to BC-E5, IS-E1, IS-E2).
 
 **Harness notes.**
 - **TP** mounts `FullKanban` and `TaskCard`, not `IntentSurface`. T1 already mounts `IntentSurface`, so the panel's cases are there.
 - An answer of the routes is 200 with `status` and `message`. A crew-scope refusal is `{"detail": "<code>"}`. An unhandled error is a plain-text 500.
-- Q-P1 and I-P1 hold a request. The press that starts it is inside the `try`, and the `finally` releases every request held.
+- Q-P1, Q-S1, I-P1 and I-R2 hold requests. The presses that start them are inside the `try`, and the `finally` releases every request held.
+- **Isolation:** `useRunningBuilds` outlives a mount, and most cases of a file press the same build. So a case that presses a control waits for the answer before it ends: for its text, for a settled control, or through T1's `flush`.
 - On both of TP's surfaces the text is the only element with `role="status"`.
 
 | Case | Base | The first assertion that fails on the base (after the case's premise) |
@@ -455,14 +473,18 @@ REPLACE:
 | Q-A2 (the task card's Approve) | red | premise: one request. `findByRole('status')` rejects |
 | Q-T1 (2 actions, 2 pages, 2 surfaces: 8) | red | premise: one request. The comparison of the `init` fails: the base's has no `mode`, `redirect` or `cache`, and no `authorization` on the page with `?token=` |
 | Q-P1 (2 surfaces) | red | premise: one request, answered 500. `findByRole('status')` rejects |
-| I-R1 (3 rows) | red | premise: one request to the reject route. `findByText(<text>)` rejects |
+| Q-S1 (2 surfaces) | red | premise: one request from the Kanban card. After that card went away, a press of each control of the surface mounted next: `toHaveBeenCalledTimes(1)` fails, because the base has then sent 3 |
+| I-R1 (3 rows) | red | premise: one request to the reject route. `findByText` for the line with the build's title rejects |
+| I-R2 | red | premise: two requests, one for each build. `findByText` for the second build's line rejects |
 | I-P1 | red | premise: one request after the first press. After the second, `toHaveLength(1)` fails: the base sends 2 |
+| T1's `adds the answer the vessel gave to the chat` (changed) | red | `findByText` for the line with the build's title rejects: the base's line has no title |
 | T1's `never rejects` (changed) | red | the base answers a 500 with `Approve request failed: no answer from the vessel. Nothing was merged.` |
 
-Totals: 31 new instances (TP 27, T1 4), 31 red, 0 green; and 1 changed case, red.
+Totals: 34 new instances (TP 29, T1 5), 34 red, 0 green; and 2 changed cases, red.
 
 **Changed existing cases:**
-- T1's `never rejects: a network failure and an unreadable body read as no answer`: its second half gave an error answer and expected "no answer", which is §1 item 4. It now expects the status.
+- T1's `never rejects: a network failure and an unreadable body read as no answer`: its second half gave an error answer and expected "no answer", which is §1 item 4. It now expects the status, and its title becomes `never rejects: a network failure reads as no answer, and an error answer with an unreadable body names its status`.
+- T1's `adds the answer the vessel gave to the chat`: it now expects the build's title before the vessel's message.
 - T2's task-card case: the two routes answer in their own shape, its `init` is compared by method and body, and each press waits for the control to settle. Green before and after. Q-T1 compares the whole `init`.
 
 **Green guards (existing, unchanged):** T1's other cases, which hold BF-937's message, its no-message line and both requests; T2's other cases, which hold the task card's look and its shared controls; `convertedAreas.guard.test.ts` (no raw control in `BridgeCards.tsx`).
@@ -472,10 +494,12 @@ Totals: 31 new instances (TP 27, T1 4), 31 red, 0 green; and 1 changed case, red
 **TP (new file `ui/src/components/bridge/__tests__/BuildReview.bf1122.test.tsx`):**
 ```tsx
 /** BF-1122 (#2034 F39): Approve and Reject of a build in review show the vessel's answer on the Kanban card and on the
- * Bridge's task card. The answers have the shape of src/probos/routers/build.py:231-270. The Build Queue panel's cases are
- * in src/__tests__/BuildQueueApprove.bf937.test.tsx, which mounts IntentSurface. */
+ * Bridge's task card. The answers with a `message` have the shape of src/probos/routers/build.py:231-270. The others do not
+ * come from those handlers: `{}` is malformed, the plain-text 500 is an unhandled error, and a `detail` is a crew-scope
+ * refusal. The Build Queue panel's cases are in src/__tests__/BuildQueueApprove.bf937.test.tsx, which mounts
+ * IntentSurface. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { TaskCard } from '../BridgeCards';
 import { FullKanban } from '../FullKanban';
@@ -512,11 +536,13 @@ function showTaskCard(): void {
   fireEvent.click(screen.getByRole('button', { name: /Candidate build/ }));
 }
 
+function showKanban(): void {
+  useStore.setState({ missionControlTasks: [KANBAN_TASK] });
+  render(<FullKanban />);
+}
+
 const SURFACES: Array<[string, () => void]> = [
-  ['Kanban card', () => {
-    useStore.setState({ missionControlTasks: [KANBAN_TASK] });
-    render(<FullKanban />);
-  }],
+  ['Kanban card', showKanban],
   ['task card', showTaskCard],
 ];
 
@@ -600,6 +626,28 @@ describe.each(SURFACES)('BF-1122 the %s', (_surface, show) => {
   });
 });
 
+describe('BF-1122 one write at a time for a build', () => {
+  it.each(SURFACES)('Q-S1 the Kanban card goes away while its Reject runs: the %s mounted next is pending and sends nothing', async (_surface, show) => {
+    const releases: Array<(response: Response) => void> = [];
+    const mock = vesselAnswers(() => new Promise<Response>((resolve) => { releases.push(resolve); }));
+    showKanban();
+    try {
+      fireEvent.click(control('Reject'));
+      expect(mock).toHaveBeenCalledTimes(1);
+      cleanup();
+      show();
+      fireEvent.click(control('Reject'));
+      fireEvent.click(control('Approve'));
+      expect(mock).toHaveBeenCalledTimes(1);
+      expect(control('Reject')).toHaveAttribute('aria-busy', 'true');
+      expect(control('Approve')).toHaveAttribute('aria-busy', 'true');
+    } finally {
+      await act(async () => { releases.forEach((release) => { release(json({ status: 'ok', message: 'Build rejected' })); }); });
+    }
+    await waitFor(() => expect(control('Reject')).not.toHaveAttribute('aria-busy'));
+  });
+});
+
 describe('BF-1122 the task card\'s Approve', () => {
   it('Q-A2 shows the vessel\'s message, as the Kanban card does (BF-937)', async () => {
     const mock = vesselAnswers(() => json(unavailable));
@@ -616,11 +664,19 @@ describe('BF-1122 the task card\'s Approve', () => {
 **T1-E1 (M1)**
 SEARCH:
 ```tsx
+  built('never rejects: a network failure and an unreadable body read as no answer', async () => {
+    const { approveQueuedBuild } = await import(/* @vite-ignore */ HELPER);
+    noAnswer();
+    await expect(approveQueuedBuild('x')).resolves.toMatch(/no answer from the vessel/);
     globalThis.fetch = vi.fn().mockResolvedValue({ ok: false, json: () => Promise.reject(new SyntaxError('not json')) }) as unknown as typeof fetch;
     await expect(approveQueuedBuild('x')).resolves.toMatch(/no answer from the vessel/);
 ```
 REPLACE:
 ```tsx
+  built('never rejects: a network failure reads as no answer, and an error answer with an unreadable body names its status', async () => {
+    const { approveQueuedBuild } = await import(/* @vite-ignore */ HELPER);
+    noAnswer();
+    await expect(approveQueuedBuild('x')).resolves.toMatch(/no answer from the vessel/);
     // BF-1122 (#2034 F39): an error answer is an answer, so the line names its status.
     globalThis.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500, json: () => Promise.reject(new SyntaxError('not json')) }) as unknown as typeof fetch;
     await expect(approveQueuedBuild('x')).resolves.toBe('The vessel did not confirm Approve (500). Nothing was merged.');
@@ -633,9 +689,11 @@ const GENERATION = 'b'.repeat(32);
 ```
 REPLACE:
 ```tsx
-// BF-1122 (#2034 F39): the panel's Reject adds the text for the vessel's answer to the chat, as its Approve does.
+// BF-1122 (#2034 F39): the panel's Reject adds the build's title and the text for the vessel's answer to the chat, as its
+// Approve does.
 describe("BF-1122: the Build Queue panel's Reject", () => {
   const REJECT = '/api/build/queue/reject';
+  const rejected = (): Response => new Response(JSON.stringify({ status: 'ok', message: 'Build rejected' }));
 
   beforeEach(() => {
     useStore.setState({
@@ -646,7 +704,8 @@ describe("BF-1122: the Build Queue panel's Reject", () => {
     useStore.setState({ buildQueue: null, chatHistory: [] });
   });
 
-  /** Opens the panel. The reject route gets `answer`'s response; everything else answers `{}`. */
+  /** Opens the panel and returns its first two Reject controls. The reject route gets `answer`'s response; everything else
+   *  answers `{}`. */
   async function openPanel(answer: () => Response | Promise<Response>) {
     const mock = vi.fn<typeof fetch>().mockImplementation(async (input) => (
       String(input) === REJECT ? answer() : new Response('{}')
@@ -654,21 +713,38 @@ describe("BF-1122: the Build Queue panel's Reject", () => {
     globalThis.fetch = mock;
     render(<IntentSurface />);
     openShell();
-    const reject = await screen.findByText('Reject');
-    return { reject, rejects: () => mock.mock.calls.filter(([input]) => String(input) === REJECT) };
+    const [reject, second] = await screen.findAllByText('Reject');
+    return { reject, second, rejects: () => mock.mock.calls.filter(([input]) => String(input) === REJECT) };
   }
 
   const ROWS: Array<[string, () => Response | Promise<Response>, string]> = [
-    ['a Reject that worked', () => new Response(JSON.stringify({ status: 'ok', message: 'Build rejected' })), 'Build rejected'],
+    ['a Reject that worked', rejected, 'Build rejected'],
     ['a Reject of a build that is not in review', () => new Response(JSON.stringify({ status: 'error', message: 'Build x not in reviewing status' })), 'Build x not in reviewing status'],
     ['a Reject with no answer', () => Promise.reject(new TypeError('Failed to fetch')), 'Reject got no answer from the vessel. The build may still have been rejected.'],
   ];
 
-  it.each(ROWS)('I-R1 adds the text for %s to the chat', async (_label, answer, text) => {
+  it.each(ROWS)("I-R1 adds the build's title and the text for %s to the chat", async (_label, answer, text) => {
     const { reject, rejects } = await openPanel(answer);
     fireEvent.click(reject);
     expect(rejects()).toHaveLength(1);
-    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(await screen.findByText(`Build "Candidate build": ${text}`)).toBeInTheDocument();
+  });
+
+  it('I-R2 with two builds in review each answer names its build, whichever is answered first', async () => {
+    useStore.setState({ buildQueue: [queueItem('reviewing'), { ...queueItem('reviewing'), id: 'build-2', title: 'Second build' }] });
+    const releases: Array<(response: Response) => void> = [];
+    const { reject, second, rejects } = await openPanel(() => new Promise<Response>((resolve) => { releases.push(resolve); }));
+    try {
+      fireEvent.click(reject);
+      fireEvent.click(second);
+      expect(rejects()).toHaveLength(2);
+      await act(async () => { releases[1](rejected()); });
+      expect(await screen.findByText('Build "Second build": Build rejected')).toBeInTheDocument();
+      expect(screen.queryByText('Build "Candidate build": Build rejected')).toBeNull();
+    } finally {
+      await act(async () => { releases.forEach((release) => { release(rejected()); }); });
+    }
+    expect(await screen.findByText('Build "Candidate build": Build rejected')).toBeInTheDocument();
   });
 
   it('I-P1 a second press while a Reject runs sends nothing', async () => {
@@ -681,15 +757,24 @@ describe("BF-1122: the Build Queue panel's Reject", () => {
       expect(rejects()).toHaveLength(1);
       expect(reject).toHaveAttribute('aria-busy', 'true');
     } finally {
-      await act(async () => {
-        releases.forEach((release) => { release(new Response(JSON.stringify({ status: 'ok', message: 'Build rejected' }))); });
-      });
+      await act(async () => { releases.forEach((release) => { release(rejected()); }); });
     }
-    expect(await screen.findByText('Build rejected')).toBeInTheDocument();
+    expect(await screen.findByText('Build "Candidate build": Build rejected')).toBeInTheDocument();
   });
 });
 
 const GENERATION = 'b'.repeat(32);
+```
+
+**T1-E3 (M1)**
+SEARCH:
+```tsx
+    expect(await screen.findByText(unavailable.message)).toBeInTheDocument();
+```
+REPLACE:
+```tsx
+    // BF-1122 (#2034 F39): the chat line names the build.
+    expect(await screen.findByText(`Build "Candidate build": ${unavailable.message}`)).toBeInTheDocument();
 ```
 
 ### 4.3 `ui/src/components/bridge/__tests__/BridgeEnvironmentFeed.ad1202.test.tsx`
@@ -754,17 +839,18 @@ REPLACE:
 | R3 | bq | `  if (!answer.ok) return unconfirmedNote(answer, 'Reject', 'The build may still have been rejected.');` | (an empty line) | Q-A1 (Reject, 500) |
 | R4 | bq | `  return vesselMessage(answer.body) ?? "The vessel's answer to Reject could not be read.";` | `  return "The vessel's answer to Reject could not be read.";` | Q-A1 (a Reject that worked) |
 | R5 | bq | `  return vesselMessage(answer.body) ?? "The vessel's answer to Reject could not be read.";` | `  return vesselMessage(answer.body) ?? '';` | Q-A1 (no message) |
-| R6 | br | `    if (busy) return;` | (an empty line) | Q-P1 (Kanban card) |
+| R6 | br | `    if (useRunningBuilds.getState()[buildId]) return;` | (an empty line) | Q-P1 (Kanban card), Q-S1 (Kanban card) |
 | R7 | br | `    report(null);` | (an empty line) | Q-P1 |
-| R8 | br | `    setBusy(false);` | (an empty line) | Q-P1 |
+| R8 | br | `    useRunningBuilds.setState({ [buildId]: false });` | (an empty line) | Q-P1 |
 | R9 | br | `  const pending = busy ? PENDING : undefined;` | `  const pending = undefined;` | Q-P1 (Kanban card) |
 | R10 | fk | `          <BuildReviewButtons buildId={task.id} report={setNote} />` | `          <BuildReviewButtons buildId={task.id} report={() => undefined} />` | Q-A1 (Kanban card) |
 | R11 | bc | `                pending={busy} onClick={() => start(approveQueuedBuild)}` | `                onClick={() => start(approveQueuedBuild)}` | Q-P1 (task card) |
 | R12 | bc | `                pending={busy} onClick={() => start(rejectQueuedBuild)}` | `                onClick={() => start(rejectQueuedBuild)}` | Q-P1 (task card) |
 | R13 | bc | `          {note && (` | `          {false && (` | Q-A1 (task card) |
-| R14 | is | `                          <BuildReviewButtons buildId={item.id} report={(text) => { if (text) addChatMessage('system', text); }} />` | `                          <BuildReviewButtons buildId={item.id} report={() => undefined} />` | I-R1 |
+| R14 | is | `` report={(text) => { if (text) addChatMessage('system', `Build "${item.title}": ${text}`); }} `` (28 leading spaces) | `                            report={() => undefined}` | I-R1 |
+| R15 | is | `` report={(text) => { if (text) addChatMessage('system', `Build "${item.title}": ${text}`); }} `` (28 leading spaces) | `                            report={(text) => { if (text) addChatMessage('system', text); }}` | I-R1, I-R2 |
 
-**No rows** for imports, comments and styles. R14 runs T1, which mounts `IntentSurface`: run it alone.
+**No rows** for imports, comments and styles. R14 and R15 run T1, which mounts `IntentSurface`: run it alone.
 
 ## 7. Milestones (rules as in BF-1121 §7)
 
@@ -789,7 +875,7 @@ T1 mounts `IntentSurface` and its peak memory is not measured. It is not on the 
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
 | Oracle | orchestrator, before M1 | §4's stage lists, then §3's | On a tree that holds BF-1121's stage `final`: apply stage `tests`, then stage `final`. Each SEARCH matches exactly once, ignoring leading whitespace. Each §6 `old` occurs once at stage `final`. Type-check the emitted files in a scratch tree. | the base tree; each stage's sha256 |
-| M1 | Builder | TP, T1-E1, T1-E2, T2-E1 to T2-E3 | Runs M1a and M1b. §4's table must hold: 31 new and 1 changed red at the named assertions, every other case green. Any departure is a hard stop. | each case's result and first failing assertion |
+| M1 | Builder | TP, T1-E1 to T1-E3, T2-E1 to T2-E3 | Runs M1a and M1b. §4's table must hold: 34 new and 2 changed red at the named assertions, every other case green. Any departure is a hard stop. | each case's result and first failing assertion |
 | M2 | Builder | BQ-E1 to BQ-E3, BR, FK-E1 to FK-E3, BC-E1 to BC-E5, IS-E1, IS-E2 | Runs A and B: all green. | the runs' counts; the eight files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 | the campaign of record |
 | M3 | orchestrator, after merging `origin/main`, with BF-1121's | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11; §12 | the whole-suite count; the tracking |
@@ -801,11 +887,12 @@ T1 mounts `IntentSurface` and its peak memory is not measured. It is not on the 
 ## 8. What does not change
 
 - Both requests' URL, method, body and `Content-Type`, and the routes.
-- Approve's message, and BF-937's line for an OK answer with no message. The route always sends one.
+- The vessel's message for Approve, and BF-937's line for an OK answer with no message. In the panel's chat both now follow the build's title. The route sends a message in each of its returns (`routers/build.py:246`, `:249`, `:255`).
 - Where the controls show: a Kanban card under REVIEW, a panel row whose status is `reviewing`, a task card with `requires_action`.
 - The size and look of every control at idle.
 - The task card is still not reachable (F300).
-- The surfaces do not share a pending state. If two show the same build, the second Reject is answered `not in reviewing status`.
+- The pending state is one page's. A second tab or device can still send a second request while the first runs; §1 item 5 says what it can be answered.
+- A request is not cancelled and has no time limit here. While it does not end, its build's controls stay pending; a page reload clears that state.
 
 ## 9. Follow-ups
 
@@ -815,6 +902,8 @@ T1 mounts `IntentSurface` and its peak memory is not measured. It is not on the 
 1. A page reload forgets the build queue. The HXI fills it only from `build_queue_update` and `build_queue_item` events, no UI code reads `GET /api/build/queue`, and the vessel's state snapshot carries no queue. A build in review then shows nowhere until the next queue event.
 2. Three other writes of the main chat do not read their answer: self-mod approve (`IntentSurface.tsx:949`), design approve (`:1001`) and build resolve (`:1633`). Each route answers 200 with `status: 'error'` and a text (`chat.py:1450-1451`, `design.py:49`, `build.py:145-146`), and the Captain sees nothing.
 3. **For the main lane:** no route of `src/probos/routers/build.py` declares `Depends(require_crew_scope)`. After this change the HXI sends the token for `/api/build/queue/approve` and `/api/build/queue/reject`, so those two can be gated. The HXI's calls to `/api/build/approve` and `/api/build/resolve` still send none. Same class and order as F301.
+4. **For the main lane:** two Rejects of one build that overlap on the vessel both pass the status check (`build_dispatcher.py:425-427`) and both run `WorktreeManager.remove`, because the status changes only after it (`:428-430`). The second `del self._worktrees[build_id]` (`worktree_manager.py:126`) then raises a `KeyError` that the route does not catch (`routers/build.py:266`). Read, not run. Two pages can still send both.
+5. An HTTP-OK answer to Approve with no readable message still reads `Approve request failed: no answer from the vessel. Nothing was merged.` although an answer arrived (`buildQueueApprove.ts`, `queueApproveMessage`; pinned by `BuildQueueApprove.bf937.test.tsx:250-258`). Each return of the route's handler carries a message today.
 
 **Amend F300:** the task card's Approve and Reject now show their answers, so only the producer question is left.
 
@@ -825,12 +914,12 @@ T1 mounts `IntentSurface` and its peak memory is not measured. It is not on the 
 > **Verify these properties:**
 > 1. Every answer to Approve and to Reject gives one text on each surface, and each text is true for every answer that shows it. An OK answer with `status: 'error'` shows the vessel's message.
 > 2. `approveQueuedBuild` and `rejectQueuedBuild` never reject.
-> 3. A pair of controls has at most one request running, from either control, and both settle after the answer.
+> 3. On one page a build has at most one Approve or Reject running, whichever of its controls sends it, including a control mounted while it runs. The controls settle when the request ends, and another build's controls are not affected.
 > 4. Both requests are the base's URL, method, body and `Content-Type`, sent through `sendWrite`.
-> 5. In the Build Queue panel an answer that arrives after its row is gone still goes to the chat.
+> 5. In the Build Queue panel each text goes to the chat with the title of the build it answers, also when it arrives after the row is gone.
 > 6. With no text and nothing running, the rendered markup is the base's on the three surfaces.
 > 7. In `IntentSurface.tsx` only the import and the panel's two buttons change. `useStore.ts` does not change.
-> 8. The changed assertion in `BuildQueueApprove.bf937.test.tsx` pinned the defect of §1 item 4.
+> 8. Of the two changed assertions in `BuildQueueApprove.bf937.test.tsx`, the helper's pinned the defect of §1 item 4, and the chat's pinned a line that does not name its build.
 > 9. Each new case asserts its premise first, and every held request is released in a `finally`.
 > 10. No file outside §0's list changes, apart from §11's tracking files and BF-1121's.
 >
@@ -845,9 +934,9 @@ T1 mounts `IntentSurface` and its peak memory is not measured. It is not on the 
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1122 -- a build's Approve and Reject show the vessel's answer (`<date>`, #2034 F39)
-   - **The rule.** Approve and Reject of a build in review show the vessel's message on every surface. An error answer names its status and is not called "no answer". While one of the two runs, both are pending. The Build Queue panel puts the text in the chat; the cards show it under their controls.
-   - **Why.** Reject dropped every answer, and its route answers 200 when it did not reject. A second press while the first ran was answered as an error although the first had worked.
-   - **Rejected.** A check of the HTTP status alone; no text after a Reject that worked.
+   - **The rule.** An HTTP-OK answer to Approve or Reject of a build in review shows the vessel's message. A crew-scope refusal shows the crew-scope words; another HTTP error names its status. While one of the two runs for a build, that build's Approve and Reject are pending on the whole page. The Build Queue panel puts the text in the chat with the build's title; a card shows it under its controls while it is mounted.
+   - **Why.** Reject dropped every answer, and its route answers 200 when it did not reject. A second press while the first ran could be answered as an error although the first had worked.
+   - **Rejected.** A check of the HTTP status alone; no text after a Reject that worked; a pending state held by each mounted control.
 4. **The ledger pair, `roadmap.md` and `reference-projects.md`:** as in BF-1121 §11 steps 4 and 5.
 5. **#2034, after the merge:** amend F39 and F300 (§9); file §9's rows after a duplicate search; comment with the pull request and the merge commit; tell the main lane that the two queue routes can be gated.
 
@@ -866,7 +955,7 @@ T1 mounts `IntentSurface` and its peak memory is not measured. It is not on the 
 - **Task card:** set `bridgeOpen: true` and `agentTasks: [<a task with requires_action true and status 'review'>]`, then expand the card.
 1. **Idle, base against candidate, at 390 px and 1280 px:** the two controls' `outerHTML` and boxes are equal on each surface.
 2. Stub `/api/build/queue/reject` to answer 500 as plain text. Press Reject on each surface and assert the text. On the two cards it wraps under the controls.
-3. Stub it to answer `{"status":"ok","message":"Build rejected"}` after 2 s. Press Reject twice. Assert one request, and `aria-busy` on both controls before the answer.
+3. Stub it to answer `{"status":"ok","message":"Build rejected"}` after 2 s. Press Reject twice. Assert one request, and `aria-busy` on both controls before the answer. On the Kanban, repeat it with one press, then set `mainViewer` to `system` and back to `kanban` before the answer: both controls are pending, a press sends nothing, and they settle after the answer.
 A departure goes to the Architect before the merge.
 
 Before the merge: `scripts/nightly_status.py --check-merge`.
@@ -885,7 +974,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 - Internal: BF-937 (the vessel's words for Approve), BF-1116 (both controls of a card pending while either runs), BF-1118 (the token), BF-1121 (`unconfirmedNote`). **Absorbed.**
 - External: no search. This is ProbOS-specific plumbing over helpers that exist. `docs/research/reference-projects.md` was not examined for the same reason.
 - Blind spots settled: a 200 that is not a rejection; an error after the rejection; the false error of a second press; an answer that arrives after the row is gone.
-- Considered, deferred: a pending state shared by the surfaces that show the same build.
+- Considered, deferred: a guard on the vessel against two overlapping Rejects of one build (§9).
 
 ## 15. Verified Against Codebase (2026-12-23 at `7d7d546a6162224d3206eee0e34bcca8cb970cc7`)
 
@@ -904,36 +993,44 @@ src/probos/worktree_manager.py 107-128; src/probos/runtime.py 2236-2254; src/pro
 Newest change: FullKanban.tsx, buildQueueApprove.ts a3803ad9a; BridgeCards.tsx 6720bf7b3; IntentSurface.tsx 7dde26a81
 ```
 
-### Absence Verified (2026-12-23; the trees and the tool are those of BF-1121 §15)
+### Absence Verified (2026-12-23)
+
+The orchestrator ran the `git grep` commands of A1 to A5 at `refs/review/w17-main` = `7d7d546a6162224d3206eee0e34bcca8cb970cc7`. A6 is about live numbering, not about that tree.
 
 ```
 A1 CLAIM: four production files name the two queue routes
-   RUN:   Grep "build/queue|wardroom/threads/" in ui (not node_modules)
-   FOUND: IntentSurface.tsx:2126, BridgeCards.tsx:102, FullKanban.tsx:91, buildQueueApprove.ts:5; the rest are tests
-          (BuildQueueApprove.bf937, BridgeEnvironmentFeed.ad1202) or Ward Room routes
+   RUN:   git grep -n -F /api/build/queue refs/review/w17-main -- ui
+   FOUND: outside tests, IntentSurface.tsx:2126, BridgeCards.tsx:102, FullKanban.tsx:91, buildQueueApprove.ts:5
    HOLDS: yes
 A2 CLAIM: no route of build.py has a crew-scope check
-   RUN:   Grep "require_crew_scope" in src/probos/routers/{build,wardroom,design,chat}.py
-   FOUND: no matches
+   RUN:   git grep -n -F require_crew_scope refs/review/w17-main -- src/probos/routers/build.py
+          src/probos/routers/wardroom.py src/probos/routers/design.py src/probos/routers/chat.py   (one command)
+   FOUND: 0 hits
    HOLDS: yes
 A3 CLAIM: nothing on the vessel produces a task with requires_action
-   RUN:   Grep "requires_action|action_type" in src
-   FOUND: action_type in conn.py, initiative.py and tools/browser/actions.py; requires_action nowhere
-   RUN:   Grep "EventType\.(BUILD_QUEUE_ITEM|BUILD_QUEUE_UPDATE|TASK_CREATED|TASK_UPDATED)" in src
-   FOUND: build.py:334 and runtime.py:2241 (the two queue events) only
+   RUN:   git grep -n -E "requires_action|action_type" refs/review/w17-main -- src
+   FOUND: action_type in conn.py, initiative.py and tools/browser/actions.py; requires_action: 0 hits
+   RUN:   git grep -n -E "EventType\.(BUILD_QUEUE_ITEM|BUILD_QUEUE_UPDATE|TASK_CREATED|TASK_UPDATED)" refs/review/w17-main -- src
+   FOUND: routers/build.py:334 (BUILD_QUEUE_UPDATE) and runtime.py:2241 (BUILD_QUEUE_ITEM) only
    HOLDS: yes
 A4 CLAIM: no UI code reads GET /api/build/queue, and the state snapshot carries no build queue
-   RUN:   A1's Grep; Grep "build_queue" in src/probos/{runtime,ws_event_stream,api}.py
-   FOUND: A1's hits are writes; runtime.py:98, :588, :1455, :2238, :3414 (imports and the attribute)
+   RUN:   A1's command; git grep -n -F build_queue refs/review/w17-main -- src/probos/runtime.py
+          src/probos/ws_event_stream.py src/probos/api.py   (one command)
+   FOUND: A1's hits outside tests are writes; runtime.py:98, :588, :1455, :2238, :3414 (the import, the attribute and its
+          uses); ws_event_stream.py and api.py: 0 hits
    HOLDS: yes
 A5 CLAIM: no Playwright spec presses a build's Approve or Reject
-   RUN:   A1's Grep covers ui/e2e: no spec names either route.
-          Grep "Approve|Reject|build-queue|/api/build|missionControlTasks|buildQueue" in ui/e2e/*.ts, first 40 lines printed
-   FOUND: ad1202-bridge-stations.spec.ts:271-289 and :539 (names in lists); the other printed lines are capability approvals.
-          The output was cut at 40 lines, so later files were not read.
-   HOLDS: for the routes, yes; for a press by name, only as far as printed (the orchestrator runs it without the limit)
+   RUN:   git grep -n -E "/api/build|build-queue|missionControlTasks|buildQueue" refs/review/w17-main -- ui/e2e
+   FOUND: 0 hits
+   RUN:   the Grep tool, "build_queue|agentTasks|requires_action|task_created|task_updated" in ui/e2e at commit
+          d120cd4263ed393a33e3b90845ad87a316c73ec9 (git diff --stat from it to refs/review/w17-main over ui/e2e prints nothing)
+   FOUND: ad1202-bridge-stations.spec.ts only (:185, :295, :475-478): the one spec that shows a build's controls, on the task card
+   RUN:   git show refs/review/w17-main:ui/e2e/ad1202-bridge-stations.spec.ts, its clicks, key presses and focus calls
+   FOUND: in the two tests that place a task (:293 and :471) it clicks the launcher, disclosures and the card's header (:199,
+          :206, :215, :311) and presses no key
+   HOLDS: yes
 A6 CLAIM: BF-1122 is free
    RUN:   the commands of BF-1121's A5
    FOUND: nothing above BF-1120 but BF-1121, allocated here
-   HOLDS: yes (run again before the commit)
+   HOLDS: on 2026-12-23. PENDING: run again before the commit
 ```
