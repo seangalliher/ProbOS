@@ -21,6 +21,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **What it does not settle.** A correction at a new path has no link to what it corrects; an authorized link is slice 2. Telling the agent, and refusing a call, are later slices; the last is the Captain's.
 - **Reversal.** Revert the change; nothing is persisted.
 
+### #2238 -- BF-1117: a peer's text is masked by the ship that receives it (2026-12-23, #2238)
+- **The rule.** Each ship masks what it receives from a peer with its own masker, at the federation bridge, before anything local reads it; the peer's masking is not relied on, because only the receiver knows its own values. A result that cannot be masked whole is withheld as a failure, never passed on as a success, and for such a result the peer's outcome record keeps what the peer reported.
+- **A lookup that answers nothing withholds.** The bridge is built before the masker. A bridge with a masker lookup that gives None, or that raises, withholds the result; only a bridge built without any lookup (a test) passes text on as it came.
+- **Why at the bridge.** A broadcast's results have many readers; the bridge is the one place that knows the data is a peer's.
+- **A mask can lengthen a text.** A bound is checked again by whoever owns it: the bridge for a directed reply's record, the build and design routers for the event stream, on a ship whose bus forwards to peers.
+- **What it does not settle.** Provenance. A peer's turn diff describes the peer's disk, so the gate of #1535 slice 2 stays until a result names the node it came from.
+
 ### BF-1118 -- the Bridge's writes send the page's crew-scope token (`2026-12-23`, #2034)
 - **The rule.** sendWrite (bridgeWrites.ts) sends through crewScopeFetch: Authorization: Bearer <t> when the page address has ?token=<t>, and no Authorization header otherwise. Mark read, Accept, Mark all read and both Shutdown controls send through it. For a non-OK HTTP answer, each control's note shows crewScopeRefusal's text when the answer is one of require_crew_scope's three, and otherwise names the refusal with its HTTP status. What a control shows for no answer or for an OK answer is BF-1116's, unchanged.
 - **Why.** The four routes behind these controls (system/shutdown, notifications ack, ack-all and accept) declare no crew scope. The HXI must send the token before the main lane gates them, or all five controls would be refused on a vessel with a token.
