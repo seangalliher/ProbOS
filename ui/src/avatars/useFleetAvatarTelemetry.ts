@@ -4,6 +4,8 @@
 // functional; this hook does NOT replace them yet (AD-722b-4a forward marker).
 import { useEffect, useLayoutEffect, useRef } from "react";
 
+import { crewScopeSocketUrl } from "../utils/crewScopeFetch";
+
 const RECONNECT_DELAYS_MS = [250, 500, 1000] as const;
 
 export interface FleetTelemetryFrame {
@@ -99,8 +101,8 @@ export function useFleetAvatarTelemetry({
 }
 
 function deriveFleetUrl(): string {
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   // AD-722b-4 (revised pass-2 2026-05-14): full path resolves under the
-  // ``agents`` router prefix ``/api/agent`` (src/probos/routers/agents.py:30).
-  return `${proto}//${window.location.host}/api/agent/avatar-telemetry/stream`;
+  // ``agents`` router prefix ``/api/agent`` (src/probos/routers/agents.py:69).
+  // BF-1110 (#2034 F265): the page's crew-scope token, when there is one, rides as ``?token=``.
+  return crewScopeSocketUrl("/api/agent/avatar-telemetry/stream");
 }

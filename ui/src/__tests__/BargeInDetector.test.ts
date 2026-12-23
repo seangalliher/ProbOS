@@ -393,4 +393,50 @@ describe('BF-1091 (#2034 F252) bargeInDetector -- the two other callback failure
     expect(onEpisode).toHaveBeenCalledTimes(2);
     expect(warn).toHaveBeenCalledTimes(2);
   });
+
+  // D7 to D9 (BF-1112, #2034 F257): each failure report meets a console whose warn throws.
+  it('D7 an onEpisode that throws, reported to a console that throws, does not make the disarm throw', () => {
+    _resetBargeInDetectorForTests();
+    const warn = vi.spyOn(console, 'warn').mockImplementation((): void => { throw new Error('console refused'); });
+    const onEpisode = vi.fn((): void => { throw new Error('observer'); });
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode });
+    let thrown: unknown = null;
+    try { disarm(); } catch (err) { thrown = err; }
+    expect(onEpisode.mock.results.map((result) => result.type)).toEqual(['throw']); // premise: the observer threw
+    expect(warn.mock.results.map((result) => result.type)).toEqual(['throw']); // premise: its report reached the console, which threw
+    expect(thrown).toBeNull();
+  });
+
+  it('D8 an onBargeIn that throws, reported to a console that throws, does not make the frame handler throw, and the episode records the fire', () => {
+    _resetBargeInDetectorForTests();
+    const warn = vi.spyOn(console, 'warn').mockImplementation((): void => { throw new Error('console refused'); });
+    const onBargeIn = vi.fn((): void => { throw new Error('stop failed'); });
+    const onEpisode = vi.fn();
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn, onEpisode });
+    try {
+      let thrown: unknown = null;
+      try { fire(); } catch (err) { thrown = err; }
+      expect(onBargeIn.mock.results.map((result) => result.type)).toEqual(['throw']); // premise: the detector fired and the callback threw
+      expect(warn.mock.results.map((result) => result.type)).toEqual(['throw']); // premise: its report reached the console, which threw
+      expect(thrown).toBeNull();
+    } finally {
+      disarm(); // released even when an assertion above fails
+    }
+    expect(onEpisode.mock.calls).toEqual([[expect.objectContaining({ fired: true })]]);
+  });
+
+  it('D9 an unsubscribe that throws, reported to a console that throws, does not make the disarm throw, and the disarm still reports the episode once', () => {
+    _resetBargeInDetectorForTests();
+    const warn = vi.spyOn(console, 'warn').mockImplementation((): void => { throw new Error('console refused'); });
+    const onEpisode = vi.fn();
+    const disarm = attachBargeInDetector({ ...OPTS, onBargeIn: vi.fn(), onEpisode });
+    captured.unsub.mockImplementation(() => { throw new Error('unsubscribe failed'); });
+    let thrown: unknown = null;
+    try { disarm(); } catch (err) { thrown = err; }
+    expect(captured.unsub.mock.results.map((result) => result.type)).toEqual(['throw']); // premise: the unsubscribe threw
+    expect(warn.mock.results.map((result) => result.type)).toEqual(['throw']); // premise: its report reached the console, which threw
+    expect({ thrown, episodes: onEpisode.mock.calls.length }).toEqual({ thrown: null, episodes: 1 });
+    disarm();
+    expect(captured.unsub).toHaveBeenCalledTimes(1); // the first disarm let go of the tap's handle
+  });
 });

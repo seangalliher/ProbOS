@@ -444,6 +444,12 @@ async function requestProgressThread(
   }
 }
 
+/** BF-1111 (#2034 F268): the per-agent buffer rows a turn posts as its `history`: the last 20 rows that are not
+ *  `system`. A `system` row is a note, not a turn (AD-809's `/personality` answer is one). */
+function historyTurns(messages: readonly AgentProfileMessage[] | undefined): AgentProfileMessage[] {
+  return (messages ?? []).filter((message) => message.role !== 'system').slice(-20);
+}
+
 export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef, composerInputRef }: Props) {
   const conversation = useStore((s) => s.agentConversations.get(agentId));
   const activeThreadId = useStore((state) =>
@@ -476,6 +482,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const [heldUtterance, setHeldUtterance] = useState<string | null>(null); // BF-1088 (#2183): call speech held until the reply ends
   // BF-1102 (#2034 F9): a refusal by the chat route's crew-scope check, kept with the agent of the refused turn and
   // shown above the composer, as the Ward Room's refusal strip is, so it shows with or without an active thread.
+  // BF-1111 (#2034 F268): so is a policy refusal (BF-812) of a turn sendText posts.
   const [crewScopeNotice, setCrewScopeNotice] = useState<{ agentId: string; text: string } | null>(null);
   // BF-1102: the number of the latest attempt from this view (a send, or a transcript of the 1:1 arm).
   const crewScopeAttemptRef = useRef(0);
@@ -2003,8 +2010,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
 
     // AD-430b: Capture conversation history BEFORE adding current message
     const conv = useStore.getState().agentConversations.get(requestAgentId);
-    const history = (conv?.messages || [])
-        .slice(-20)  // Last 20 messages (10 exchanges)
+    const history = historyTurns(conv?.messages) // BF-1111 (#2034 F268): the turns only
         .map(m => ({
             role: m.role === 'user' ? 'user' : 'agent',
             text: m.text,
@@ -2309,8 +2315,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       const res = await jsonPost(`/api/agent/${requestAgentId}/chat`, requestBody); // BF-1102: the page's crew-scope token
       const data = await res.json();
       // BF-1102 (#2034 F9): a refusal by the route's crew-scope check is the vessel's answer, not the agent's: the
-      // notice above the composer, never the agent-authored '(no response)' below.
-      const sendRefusal = crewScopeRefusal(res.status, data);
+      // notice above the composer, never the agent-authored '(no response)' below. BF-1111 (#2034 F268): so is a
+      // policy refusal (BF-812), in a chat with or without an active thread.
+      const policyDenial = policyDenialOf(data);
+      const sendRefusal = crewScopeRefusal(res.status, data) ?? (policyDenial ? denialNotice(policyDenial) : null);
       if (sendRefusal !== null) {
         if (crewScopeAttemptRef.current !== crewScopeAttempt) return; // BF-1102: a newer send or open-mic turn owns the notice
         setCrewScopeNotice({ agentId: requestAgentId, text: sendRefusal });
@@ -2386,17 +2394,6 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       if (data?.system === true) {
         const _sysReply = data.response || '(personality command)';
         useStore.getState().addAgentMessage(requestAgentId, 'system', _sysReply);
-        return;
-      }
-      // BF-812: an AD-698 refusal has no `response`, so it fell through to the
-      // agent-authored '(no response)' below -- telling the Captain the agent
-      // had nothing to say. A refusal is not an outage; render it as system
-      // policy state and never mirror it into the transcript as an agent turn.
-      const refusal = policyDenialOf(data);
-      if (refusal) {
-        useStore.getState().addAgentMessage(
-          requestAgentId, 'system', denialNotice(refusal),
-        );
         return;
       }
       const reply = data.response || '(no response)';
@@ -2595,8 +2592,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       bargeInEnabled, // BF-1025 S2b-2: cognitive.conversation_barge_in_enabled (chat)
       historyProvider: () => {
         const conv = useStore.getState().agentConversations.get(armAgentId);
-        const msgs = conv?.messages ?? [];
-        return msgs.slice(-20).map((m) => ({
+        return historyTurns(conv?.messages).map((m) => ({ // BF-1111 (#2034 F268): the turns only
           role: m.role === 'user' ? 'user' : 'agent',
           content: m.text,
         }));
@@ -3065,7 +3061,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           Open mic off. Press the mic to turn it back on.
         </div>
       )}
-      {/* BF-1102 (#2034 F9): the route's crew-scope check refused the last turn from this view; shown while this view shows that turn's agent. */}
+      {/* A refusal of the last turn from this view, by the route's crew-scope check (BF-1102, #2034 F9) or, for a turn sendText posts, by policy (BF-1111, #2034 F268); shown while this view shows that turn's agent. */}
       {crewScopeNotice !== null && crewScopeNotice.agentId === agentId && (
         <div data-testid="bf1102-crew-scope-notice" role="status" style={{ padding: '6px 12px', color: '#f0b060', fontSize: 11 }}>
           {crewScopeNotice.text}

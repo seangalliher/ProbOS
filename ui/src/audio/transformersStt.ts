@@ -814,9 +814,10 @@ function _wireWorker(session: WorkerSession): void {
 
 /**
  * BF-1029 slice 2 (#1964): load the configured model with no capture, so the first arm after it only listens.
- * Starts a worker when none is resident and re-reads the configured model, as an arm does: a model the vessel
- * names since the last read replaces an idle worker now, not at the next arm. A failed model is not retried
- * here; an explicit arm retries it, as the failure text says. Registered with ./speechModelPreload, which
+ * Starts a worker when none is resident and re-reads the configured model, as an arm does: a session with no
+ * model yet loads the model the read names, and one whose model differs from the read's is replaced when no job
+ * is pending on it, now rather than at the next arm (BF-1112, #2034 F244). A failed model is not retried here;
+ * an explicit arm retries it, as the failure text says. Registered with ./speechModelPreload, which
  * ProfileChatTab calls when a call opens.
  */
 function _preloadModel(): void {
@@ -835,8 +836,9 @@ registerSpeechModelPreloader(_preloadModel);
  * BF-320: the Worker + whisper pipeline is created ONCE per page
  * lifetime and reused across arm/disarm cycles. Subsequent arm calls
  * only re-subscribe the PCM tap; the model stays resident. BF-1011:
- * a new arm also re-reads the configured model; an idle resident worker
- * is retired and replaced when it changed, and a failed one is replaced.
+ * a new arm also re-reads the configured model; a resident worker whose
+ * model differs from the read's is retired and replaced when no job is
+ * pending on it (BF-1112, #2034 F244), and a failed one is replaced.
  */
 export function armTransformersStt(scope?: TransformersCaptureScope): () => void {
   if (scope !== undefined && typeof scope !== 'symbol') throw new TypeError('Capture scope must be a symbol.');

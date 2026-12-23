@@ -1371,6 +1371,21 @@ class ApplyPatchTool:
     def __init__(self, runtime: "ProbOSRuntime") -> None:
         self._runtime = runtime
 
+    def effect_targets(self, params: dict[str, Any]) -> tuple[Path, ...]:
+        """AD-1332 S2 (#1535): the absolute files the ``patch`` names (each header's path, a move's destination among
+        them), made absolute against the checkout as the engine makes them. Nothing is checked or read here: the
+        per-turn net diff reads them before the call under read_file's policy, and the engine still judges every
+        path when the call runs."""
+        patch = params.get("patch") if isinstance(params, dict) else None
+        if not isinstance(patch, str):
+            return ()
+        root = _PROJECT_ROOT.parent
+        return tuple(
+            Path(os.path.abspath(path if Path(path).is_absolute() else root / path))
+            for path in patch_engine.patch_paths(patch)
+            if path and "\x00" not in path
+        )
+
     def _write_rule_refusal(self, path_text: str) -> str | None:
         """The reason the first of ``WriteFileTool``'s three write rules refuses the absolute ``path_text``, or None.
 

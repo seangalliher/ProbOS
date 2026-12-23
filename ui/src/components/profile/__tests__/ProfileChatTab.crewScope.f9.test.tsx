@@ -93,6 +93,9 @@ const TOKEN = 'tok-f9';
 const REQUIRED = 'The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.';
 const UNAVAILABLE = 'The crew-scope token cannot be read on the vessel. Nothing was sent.';
 const REFUSED = "The token in this page's address was refused. Nothing was sent.";
+/** BF-1111: `denialNotice` for the reason `rbac` (`chat/policyDenial.ts`), and an AD-809 `/personality` answer. */
+const POLICY = 'Policy refused this request (rbac). Nothing was sent.';
+const PERSONALITY = 'Personality set to `formal` for this thread.';
 
 type JsonValue = Record<string, unknown>;
 
@@ -185,6 +188,7 @@ function resetStore(): void {
     typingAgent: null,
     voiceEnabled: false,
     chatDrafts: {},
+    composerDrafts: new Map(), // BF-1111: the composer's draft, which an open-mic transcript writes (H2)
   });
 }
 
@@ -253,6 +257,18 @@ function sendTyped(text: string): void {
   const input = screen.getByPlaceholderText('Message...');
   fireEvent.change(input, { target: { value: text } });
   fireEvent.keyDown(input, { key: 'Enter' });
+}
+
+/** BF-1111: mounts the 1:1 chat on the warm thread `dm` with no open mic (P1, H3). */
+async function mountWarm(): Promise<void> {
+  seed(mkThread('dm', ['captain', AGENT_ID], false));
+  localStorage.removeItem(MIC_KEY);
+  await act(async () => {
+    render(<ProfileChatTab agentId={AGENT_ID} threadId="dm" />);
+    await flush();
+  });
+  expect(useStore.getState().threadIdByAgent.get(AGENT_ID)).toBe('dm');
+  expect(notice()).toBeNull();
 }
 
 /** Mounts the 1:1 chat with the open mic armed: in a live call (`meetingActive`) the chat send posts each turn;
@@ -541,5 +557,107 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
     } finally {
       for (const release of held.splice(0)) release();
     }
+  });
+});
+
+describe('BF-1111 a policy refusal is shown above the composer, and no system row is posted back as a turn', () => {
+  // P1: a typed send in the warm thread `dm`, refused by policy (the vessel's 403, api.py's intent_denied body)
+  it('P1 a policy refusal in a warm thread is shown above the composer and adds no system or agent row', async () => {
+    chatAnswer = { status: 403, body: { error: 'intent_denied', reason: 'rbac' } };
+    await mountWarm();
+
+    sendTyped('typed');
+    await act(async () => { await flush(); });
+
+    expect(chatPosts().map((post) => post.body.thread_id)).toEqual(['dm']);
+    await waitFor(() => expect(notice()?.textContent).toBe(POLICY));
+    expect(conversation()).toEqual([{ role: 'user', text: 'typed' }]);
+    expect(threadRows().some((message) => message.role !== 'user')).toBe(false);
+  });
+
+  // P2: a typed send in a 1:1 chat with no thread (a cold chat), refused by policy; the 403 body names no thread
+  it('P2 a policy refusal in a cold chat is shown above the composer, not in the transcript, until the next send', async () => {
+    chatAnswer = { status: 403, body: { error: 'intent_denied', reason: 'rbac' } };
+    seedCold(false);
+    render(<ProfileChatTab agentId={AGENT_ID} />);
+    await act(async () => { await flush(); });
+    expect(useStore.getState().threadIdByAgent.has(AGENT_ID)).toBe(false);
+
+    sendTyped('typed');
+    await act(async () => { await flush(); });
+
+    expect(chatPosts().map((post) => 'thread_id' in post.body)).toEqual([false]);
+    await waitFor(() => expect(notice()?.textContent).toBe(POLICY));
+    expect(screen.getAllByText(POLICY)).toHaveLength(1);
+    expect(conversation()).toEqual([{ role: 'user', text: 'typed' }]);
+
+    chatAnswer = { status: 200, body: { response: 'Answer.' } };
+    sendTyped('again');
+    await act(async () => { await flush(); });
+
+    expect(chatPosts()).toHaveLength(2);
+    expect(notice()).toBeNull();
+  });
+
+  // H1: a cold chat whose buffer holds 20 turns, then a system row (AD-809's /personality answer is one)
+  it('H1 a typed send posts as history the last 20 turns of the buffer and no system row', async () => {
+    seedCold(false);
+    const turns: Array<{ role: 'user' | 'agent'; text: string }> = Array.from({ length: 20 }, (_, index) => ({
+      role: index % 2 === 0 ? 'user' : 'agent',
+      text: `turn ${index}`,
+    }));
+    for (const turn of turns) useStore.getState().addAgentMessage(AGENT_ID, turn.role, turn.text);
+    useStore.getState().addAgentMessage(AGENT_ID, 'system', PERSONALITY);
+    render(<ProfileChatTab agentId={AGENT_ID} />);
+    await act(async () => { await flush(); });
+
+    sendTyped('next');
+    await act(async () => { await flush(); });
+
+    const posts = chatPosts();
+    expect(posts.map((post) => post.body.message)).toEqual(['next']);
+    expect(posts[0].body.history).toEqual(turns);
+  });
+
+  // H2: the 1:1 open mic outside a call, in the warm thread `dm`; the conversation controller posts the arm's history.
+  // The rows' text key is not asserted (§9 FU5).
+  it('H2 an open-mic turn posts as history the buffer turns and no system row', async () => {
+    await openMic(false);
+    await act(async () => {
+      useStore.getState().addAgentMessage(AGENT_ID, 'user', 'before');
+      useStore.getState().addAgentMessage(AGENT_ID, 'system', PERSONALITY);
+      useStore.getState().addAgentMessage(AGENT_ID, 'agent', 'reply');
+      await flush();
+    });
+
+    await captainSays('hello');
+
+    const posts = chatPosts();
+    expect(posts.map((post) => post.body.message)).toEqual(['hello']);
+    const history = posts[0].body.history as Array<Record<string, string>>;
+    expect(history.map((row) => row.role)).toEqual(['user', 'agent']);
+    expect(JSON.stringify(history)).not.toContain(PERSONALITY);
+  });
+
+  // H3: AD-809's /personality answer in the warm thread `dm`, then the Captain's next message
+  it('H3 the next send after a /personality answer does not post that answer as the agent\'s turn', async () => {
+    chatAnswer = { status: 200, body: { system: true, response: PERSONALITY, thread_id: 'dm', applied: 'formal' } };
+    await mountWarm();
+
+    sendTyped('/personality formal');
+    await act(async () => { await flush(); });
+    expect(conversation()).toEqual([
+      { role: 'user', text: '/personality formal' },
+      { role: 'system', text: PERSONALITY },
+    ]);
+    expect(notice()).toBeNull();
+
+    chatAnswer = { status: 200, body: { response: 'Answer.' } };
+    sendTyped('next');
+    await act(async () => { await flush(); });
+
+    const posts = chatPosts();
+    expect(posts.map((post) => post.body.message)).toEqual(['/personality formal', 'next']);
+    expect(posts[1].body.history).toEqual([{ role: 'user', text: '/personality formal' }]);
   });
 });
