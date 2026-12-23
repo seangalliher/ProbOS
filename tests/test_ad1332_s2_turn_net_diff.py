@@ -2532,7 +2532,8 @@ async def test_a_bus_that_forwards_to_peers_gets_no_turn_diff(tmp_path: Path, lo
     handler hands back a peer's native-build result; its turn diff was made under the peer's masker and holds a value
     only the origin has registered. With the local builder failing the router selects the peer's result, with it
     succeeding the local one; either way the build_generated event carries no turn diff and is otherwise the event
-    the router builds for that result (the trade-off: a federation-wired runtime gets no turn diff until #2238)."""
+    the router builds for that result (the trade-off: a federation-wired runtime gets no turn diff until a result
+    names its node; BF-1117, #2238, masks a peer's result on receipt and leaves this gate as it is)."""
     # The key is left out by decision s2brake9 (#1535), for a local build as well: a result carries no provenance
     # the router can read (IntentResult has no origin field; #2238). Not a pinned defect.
     from probos.mesh.intent import IntentBus

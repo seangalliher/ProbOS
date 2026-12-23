@@ -138,6 +138,7 @@ async def organize_fleet(
     identity_key_binding: Any | None = None,
     data_dir: "Path | None" = None,
     identity_registry: Any | None = None,
+    secret_masker_fn: Callable[[], Any] | None = None,
 ) -> FleetOrganizationResult:
     """Register pool groups, start scaler, set up federation."""
     logger.info("Startup [fleet_organization]: starting")
@@ -342,6 +343,7 @@ async def organize_fleet(
                     attachment_resolver=attachment_resolver_fn,
                     relay_topics=relay_topics,
                     identity_exchange=identity_exchange,  # AD-1198 None unless peer admission is armed: the bridge answers as before
+                    secret_masker_fn=secret_masker_fn,  # BF-1117 (#2238): a peer's result is masked on receipt
                 )
                 await bridge.start()
                 # PATCH(AD-517): Wire federation function into intent bus

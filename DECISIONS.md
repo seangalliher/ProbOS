@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2238 -- BF-1117: a peer's text is masked by the ship that receives it (2026-12-23, #2238)
+- **The rule.** Each ship masks what it receives from a peer with its own masker, at the federation bridge, before anything local reads it; the peer's masking is not relied on, because only the receiver knows its own values. A result that cannot be masked whole is withheld as a failure, never passed on as a success, and for such a result the peer's outcome record keeps what the peer reported.
+- **A lookup that answers nothing withholds.** The bridge is built before the masker. A bridge with a masker lookup that gives None, or that raises, withholds the result; only a bridge built without any lookup (a test) passes text on as it came.
+- **Why at the bridge.** A broadcast's results have many readers; the bridge is the one place that knows the data is a peer's.
+- **A mask can lengthen a text.** A bound is checked again by whoever owns it: the bridge for a directed reply's record, the build and design routers for the event stream, on a ship whose bus forwards to peers.
+- **What it does not settle.** Provenance. A peer's turn diff describes the peer's disk, so the gate of #1535 slice 2 stays until a result names the node it came from.
+
 ### BF-1120 -- the Work tab's create forms belong to their agent (`2026-12-23`, #2034 F84)
 - **The rule.** What is typed in the Work tab's create forms is kept in the page's store by agent id. It outlives the tab and the room, not a page reload. It goes when its create succeeds, when the Captain empties it, or, for a template, when he leaves the template by Back or Escape. A failed create keeps the text and shows the HTTP status, with the reason when the answer carries one, or that no answer came. With no reason or no answer, the note adds that the item may still have been created. When the tab goes, a form with nothing typed closes, except a template whose create is running.
 - **Why.** The text lived in the tab, so leaving the tab lost it, another agent's room inherited it and would have assigned the task to that agent, and a failed create cleared it with no word.
