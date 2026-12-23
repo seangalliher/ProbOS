@@ -35,7 +35,12 @@ A write (no ``--check``) refuses, exits 1 and writes nothing when the snapshot
 path exists and is not a JSON object (it cannot be read, does not decode or
 parse, as with merge conflict markers left in it, or holds another type), unless
 ``--online`` is given (BF-1101, #2200): the write keeps only the layers it
-collects, and without ``--online`` it collects no issue layer.
+collects, and without ``--online`` it collects no issue layer. Each refusal
+offers restoring the file from git; only the refusal for UTF-8 text that is not
+a JSON object also offers ``--online``. Over bytes that do not decode
+``--online`` raises, and over a directory its write raises; for a file whose
+read raises ``OSError``, whether it rebuilds depends on whether the path can be
+written, so it is not offered (BF-1113, #2200).
 
 Why the git layer is pinned rather than recomputed in ``--check``
 ----------------------------------------------------------------
@@ -782,15 +787,31 @@ def _load_snapshot() -> dict[str, object]:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _snapshot_unreadable() -> bool:
-    """BF-1101 (#2200): whether the snapshot path exists and is not a JSON object (it cannot be read, does not decode
-    or parse, or holds another type). A missing snapshot is a first run, not an unreadable one."""
+def _snapshot_refusal() -> str | None:
+    """BF-1101 (#2200): why a write (no ``--check``, no ``--online``) over the snapshot is refused, or None when the
+    path holds a JSON object or nothing (a missing snapshot is a first run). BF-1113 (#2200): only the UTF-8 text
+    case offers ``--online``. Over other bytes ``--online`` raises (``_load_snapshot`` lets ``UnicodeDecodeError``
+    out); over a directory its write raises; for a file whose read raises ``OSError``, whether it rebuilds depends on
+    whether the path can be written, so it is not offered. Each text offers restoring from git."""
     if not _SNAPSHOT.exists():
-        return False
+        return None
+    name = _SNAPSHOT.name
     try:
-        return not isinstance(json.loads(_SNAPSHOT.read_text(encoding="utf-8")), dict)
-    except (OSError, ValueError):
-        return True
+        text = _SNAPSHOT.read_text(encoding="utf-8")
+    except OSError:
+        return f"{name} exists and cannot be read as a file; nothing was written. Restore the file from git."
+    except UnicodeDecodeError:
+        return f"{name} is not UTF-8 text; nothing was written. Restore it from git."
+    try:
+        loaded = json.loads(text)
+    except ValueError:
+        loaded = None
+    if isinstance(loaded, dict):
+        return None
+    return (
+        f"{name} exists and is not a readable JSON object (merge conflict markers?); nothing was written. "
+        "Restore it from git, or rebuild both pinned layers with `python scripts/gen_ad_ledger.py --online`."
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -811,14 +832,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("--check and --online are mutually exclusive: --check is offline "
               "by design.", file=sys.stderr)
         return 2
-    if not args.check and not args.online and _snapshot_unreadable():
+    refusal = None if args.check or args.online else _snapshot_refusal()
+    if refusal is not None:
         # BF-1101 (#2200): writing over it would drop the pinned issue layer
-        print(
-            f"REFUSED: {_SNAPSHOT.name} exists and is not a readable JSON object "
-            "(merge conflict markers?); nothing was written. Restore it from git, "
-            "or rebuild both pinned layers with `python scripts/gen_ad_ledger.py --online`.",
-            file=sys.stderr,
-        )
+        print(f"REFUSED: {refusal}", file=sys.stderr)
         return 1
 
     local, skipped, sources = parse_local_authorities()
