@@ -1819,8 +1819,15 @@ _FROZEN_METHOD_HASHES = {
     # producing duplicate remote side effects. The genuine known zero is an
     # empty peer list, which returns before the response loop.
     # Previous hash: 595c3fd2fc311b91f8ba3049909d0c383985dbdb15f9d9f19b35f806bf1a7eac
+    # BF-1117 (#2238): rewritten deliberately, not as a side effect. Each reply
+    # record is masked with this runtime's masker before the IntentResult is
+    # built from it, or withheld as a failure; for a withheld result the peer's
+    # outcome record keeps what the peer reported. A bridge built without a
+    # masker lookup behaves as at the previous hash. Nothing on the wire
+    # changes.
+    # Previous hash: 3e5af121362258e5a29ca9cd0c9faf2c703898a15ceecff33670492c4afd2cab
     ("src/probos/federation/bridge.py", "FederationBridge", "forward_intent"):
-        "3e5af121362258e5a29ca9cd0c9faf2c703898a15ceecff33670492c4afd2cab",
+        "f5bc8763e913aee0b0e27d327bbcec4125cea680fd00c4448d184908931c12a5",
     # BF-799 (#1263): rewritten deliberately, not as a side effect. The only
     # change to this method is putting the carried AD-1248 disclosure back onto
     # `metadata` after reconstruction, so a tool failure on a remote node is
@@ -1828,8 +1835,14 @@ _FROZEN_METHOD_HASHES = {
     # still never interprets the payload -- `ToolFailures.from_wire` at the
     # local consumer validates it and degrades to empty on anything malformed.
     # Previous hash: 8189296e1b8902126031f0f9e35050c48eebce5f2e03ea142ecc968285595cb4
+    # BF-1117 (#2238): rewritten deliberately, not as a side effect. The reply
+    # and its DM metadata are masked with this runtime's masker before the
+    # IntentResult is built, and a record the mask changed is checked again, or
+    # the call answers with the constant withheld text. Nothing on the wire
+    # changes.
+    # Previous hash: 3d5920d7631f6d306d27315c7191133d362662a329158fb6eb76d1a5dc0b6de7
     ("src/probos/federation/bridge.py", "FederationBridge", "forward_direct_message"):
-        "3d5920d7631f6d306d27315c7191133d362662a329158fb6eb76d1a5dc0b6de7",
+        "ac5c93aaea89df4dd526d56c416fd3a18f0e43a6f9c04c60e509d94bdf2a0575",
     # AD-1276 (BF-789, #1253): rewritten deliberately, not as a side effect.
     # The local fan-out now opts into `raise_on_denial=True` so an AD-698
     # policy refusal is distinguishable from "no agent answered" -- both were

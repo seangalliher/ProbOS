@@ -3033,6 +3033,7 @@ class ProbOSRuntime:
         self.codebase_index = fleet.codebase_index
 
         # Phase 3: Fleet Organization (AD-517)
+        from probos.security.secret_masking import secret_masker_of
         from probos.startup.fleet_organization import organize_fleet
         from probos.startup.federation_telemetry import (
             build_federation_avatar_relay_topics,
@@ -3066,6 +3067,7 @@ class ProbOSRuntime:
             identity_key_binding=self.identity_key_binding,  # AD-1197
             data_dir=self._data_dir,  # AD-1197
             identity_registry=self.identity_registry,  # AD-1198 slice 2a: chains and transfers are exchanged only while admission is armed
+            secret_masker_fn=lambda: secret_masker_of(self),  # BF-1117 (#2238): None until finalize builds the masker
         )
         self.pool_scaler = org.pool_scaler
         self.federation_bridge = org.federation_bridge

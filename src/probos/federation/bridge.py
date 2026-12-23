@@ -27,6 +27,13 @@ from probos.federation.relay import (
 )
 from probos.federation.router import FederationRouter
 from probos.mesh.pre_intent_auth import IntentAuthorizationDenied
+from probos.security.secret_masking import (
+    MASKING_FAILED_TEXT,
+    SecretMasker,
+    mask_route_result,
+    residue_after_masking,
+)
+from probos.tools.protocol import ToolResult
 from probos.types import FederationMessage, IntentMessage, IntentResult, NodeSelfModel
 
 if TYPE_CHECKING:
@@ -1018,6 +1025,7 @@ class FederationBridge:
         attachment_resolver: AttachmentResolver | None = None,
         relay_topics: tuple[FederationRelayTopic, ...] = (),
         identity_exchange: IdentityExchange | None = None,
+        secret_masker_fn: Callable[[], SecretMasker | None] | None = None,
     ) -> None:
         self._node_id = node_id
         self._transport = transport
@@ -1032,6 +1040,8 @@ class FederationBridge:
         # AD-1198 slice 2a: armed peer admission answers both identity requests through the exchange, bound to the
         # sender; None keeps them as above.
         self._identity_exchange = identity_exchange
+        # BF-1117 (#2238): the runtime's masker, looked up at each receipt because startup builds it after the bridge.
+        self._secret_masker_fn = secret_masker_fn
         # AD-479b/c: optional trust + Hebbian handles for per-result outcome wiring.
         self._trust_network = trust_network
         self._hebbian_map = hebbian_map
@@ -1248,13 +1258,19 @@ class FederationBridge:
             # Deserialize results from response payload
             remote_results = response.payload.get("results", [])
             for rr in remote_results:
+                received = self._masked_on_receipt(rr, peer_id)
+                reported: bool | None = None
+                if received is None:
+                    # BF-1117 (#2238): withheld here, which is not the peer's failure: its record keeps what it reported.
+                    reported = bool(rr.get("success", False))
+                    received = {"success": False, "error": MASKING_FAILED_TEXT}
                 ir = IntentResult(
-                    intent_id=rr.get("intent_id", intent.id),
-                    agent_id=rr.get("agent_id", f"{peer_id}:remote"),
-                    success=rr.get("success", False),
-                    result=rr.get("result"),
-                    error=rr.get("error"),
-                    confidence=rr.get("confidence", 0.0),
+                    intent_id=received.get("intent_id", intent.id),
+                    agent_id=received.get("agent_id", f"{peer_id}:remote"),
+                    success=received.get("success", False),
+                    result=received.get("result"),
+                    error=received.get("error"),
+                    confidence=received.get("confidence", 0.0),
                 )
                 # Validate if validation function is set
                 if self._validate_fn:
@@ -1269,7 +1285,7 @@ class FederationBridge:
                 # AD-479b: record per-result trust outcome on the ZeroMQ peer record.
                 self._record_zmq_peer_outcome(
                     peer_node_id=peer_id,
-                    success=bool(ir.success),
+                    success=bool(ir.success) if reported is None else reported,
                     intent_type=intent.intent,
                 )
 
@@ -1280,6 +1296,51 @@ class FederationBridge:
             peers_admitted=peers_admitted,
             peers_unknown=peers_unknown,
         )
+
+    def _masked_on_receipt(self, received: Any, peer_node_id: str) -> Any | None:
+        """BF-1117 (#2238): a peer's reply record as this runtime may pass it on, or None when it is withheld.
+
+        The peer masked its text with its own masker, which does not know a value only this runtime registered, so
+        every string of the record is masked again here, before anything local reads it. ``mask_result`` never
+        rewrites a key and stops at its depth and node bounds: a record whose complete JSON text still holds a known
+        value is withheld, and so is one whose pass fails. A bridge built without a lookup has no runtime and passes
+        the record on as it came; a lookup that raises, or answers None (startup has not built the masker yet),
+        withholds.
+        """
+        if self._secret_masker_fn is None:
+            return received
+        try:
+            masker = self._secret_masker_fn()
+        except Exception as exc:  # the type name only: the exception's text may hold a value
+            reason = f"the masker lookup failed ({type(exc).__name__})"
+        else:
+            if masker is None:
+                reason = "startup has not built the secret masker yet"
+            else:
+                masked = mask_route_result(masker, ToolResult(output=received), route="federation_result")
+                if masked.error is None:
+                    left = residue_after_masking(masker, masked.output)
+                    if not left.failed and not left.names:
+                        return masked.output
+                reason = "masking failed or left a known value"
+        logger.warning("BF-1117: a federated result from %s is withheld: %s", peer_node_id, reason)
+        return None
+
+    def _masked_directed_record(self, checked: dict[str, Any], peer_node_id: str) -> dict[str, Any] | None:
+        """BF-1117 (#2238): ``checked``, a directed reply that passed its checks, masked; None when it is withheld.
+
+        A placeholder can stand in an id, and can be longer than the value it replaces, so a record the mask changed is
+        held to the record's own checks again. No id's format allows a placeholder, so an id that passes is unchanged.
+        """
+        masked = self._masked_on_receipt(checked, peer_node_id)
+        if masked is None or masked is checked:
+            return masked
+        detached, _ = _detach_serialized_directed_result(masked, malformed_error=MASKING_FAILED_TEXT)
+        if detached is None:
+            logger.warning(
+                "BF-1117: a federated result from %s is withheld: the mask changed an id or passed a bound", peer_node_id,
+            )
+        return detached
 
     def _directed_error(
         self,
@@ -1449,6 +1510,10 @@ class FederationBridge:
             return self._directed_error(
                 intent, "federation_result_target_mismatch"
             )
+        # BF-1117 (#2238): the reply and its DM metadata, masked together; what the mask changed is checked again.
+        detached_result = self._masked_directed_record(detached_result, target_node_id)
+        if detached_result is None:
+            return self._directed_error(intent, MASKING_FAILED_TEXT)
         remote_result = IntentResult(
             intent_id=dict.__getitem__(detached_result, "intent_id"),
             agent_id=dict.__getitem__(detached_result, "agent_id"),
