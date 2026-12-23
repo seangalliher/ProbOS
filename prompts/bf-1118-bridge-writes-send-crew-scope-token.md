@@ -641,6 +641,7 @@ M3's whole UI suite runs every other file. No `tsc` while a gate runs.
 - A redirect makes the request reject (`redirect: 'error'`), so the control shows its no-answer text. None of the four handlers redirects (Absence A4); a proxy in front of the vessel could.
 - A token the browser cannot put in a header makes `crewScopeFetch` throw before the request, and the control shows its no-answer text.
 - The page's own `?token=` in the address is #2034 F267.
+- **Where the crew-scope words can show.** A vessel whose crew-scope check refuses a page's requests also refuses that page's event socket (`auth.py:88-108`), the page's only source of notifications (Absence A7). A page opened then has no notification card and no Mark all read, so only the two Shutdown controls can show the words. Mark read, Accept and Mark all read can show them on a page that received its notifications earlier and stayed open, for example across a restart that set or changed the token.
 
 ## 10. Review brief (paste to the Diff Reviewer)
 
@@ -649,7 +650,7 @@ M3's whole UI suite runs every other file. No `tsc` while a gate runs.
 > **Verify these properties:**
 > 1. `sendWrite` makes one request, through `crewScopeFetch`, never rejects, and returns `status: null` exactly when `crewScopeFetch` threw or rejected.
 > 2. Each request carries `Authorization: Bearer <t>` exactly when the page address has a non-empty `?token=<t>`. URL, method, body and `Content-Type` are BF-1116's (N-T1, B-T1, S-T1).
-> 3. Each of the four notes returns `crewScopeRefusal`'s text when it is not `null`, and otherwise BF-1116's text with the status. Check the three answers against `src/probos/routers/auth.py:52-72`.
+> 3. For an answer that is not OK, each of the four notes returns `crewScopeRefusal`'s text when it is not `null`, and otherwise BF-1116's text with the status. For no answer and for an OK answer, each note returns what it returned under BF-1116. Check the three answers against `src/probos/routers/auth.py:52-72`.
 > 4. Each shown text is true for the answer that shows it: the check is a dependency, so it answers before the route's handler.
 > 5. No call site, component, style or server file changes.
 > 6. The ten loosened assertions are green before and after, and each of the five sites has one case that compares its whole `init`.
@@ -669,12 +670,12 @@ M3's whole UI suite runs every other file. No `tsc` while a gate runs.
    - **Cause** (§1);
    - **Change** (§2; the Captain rebuilds `ui/dist`, no restart);
    - **Tests:** §4's counts and the mutation campaign of record;
-   - **reach:** the request header, on a page opened with `?token=`; the refusal texts once the main lane gates the routes, on a vessel whose crew-scope check refuses; validated in jsdom and in Chromium with stubs;
+   - **reach:** the request header, on a page opened with `?token=`; the refusal texts once the main lane gates the routes, on a vessel whose crew-scope check refuses (at Mark read, Accept and Mark all read, only on a page that received its notifications before the check began to refuse it); validated in jsdom and in Chromium with stubs;
    - the contract path.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1118 -- the Bridge's writes send the page's crew-scope token (`<date>`, #2034)
-   - **The rule.** sendWrite (bridgeWrites.ts) sends through crewScopeFetch: Authorization: Bearer <t> when the page address has ?token=<t>, and no Authorization header otherwise. Mark read, Accept, Mark all read and both Shutdown controls send through it. Each control's note shows crewScopeRefusal's text when the answer is one of require_crew_scope's three, and otherwise names the refusal with its HTTP status.
+   - **The rule.** sendWrite (bridgeWrites.ts) sends through crewScopeFetch: Authorization: Bearer <t> when the page address has ?token=<t>, and no Authorization header otherwise. Mark read, Accept, Mark all read and both Shutdown controls send through it. For a non-OK HTTP answer, each control's note shows crewScopeRefusal's text when the answer is one of require_crew_scope's three, and otherwise names the refusal with its HTTP status. What a control shows for no answer or for an OK answer is BF-1116's, unchanged.
    - **Why.** The four routes behind these controls (system/shutdown, notifications ack, ack-all and accept) declare no crew scope. The HXI must send the token before the main lane gates them, or all five controls would be refused on a vessel with a token.
    - **Not covered.** The routes (main lane); the Ward Room thread lock on the Bridge and the System view (no token sent).
    - **Rejected.** The token sent from each site; a wrapper per site; a refusal text per control; ?token= on the request URL.
@@ -685,7 +686,7 @@ M3's whole UI suite runs every other file. No `tsc` while a gate runs.
    - BF-1116 §9 row 5, on #2034: if it is not filed yet, file it with step (1) recorded as done by this change; if it is, amend it: `HXI step done: BF-1118, #<pr> (merged <date>); the four routes' Depends(require_crew_scope) remains (main lane).`
    - Post this for the main lane, filled in:
 
-     > HXI lane. BF-1118 is merged (PR #<n>, merge commit <sha>). **What the UI sends:** `POST /api/system/shutdown` (the Bridge's and the System view's Shutdown), `POST /api/notifications/{id}/ack`, `POST /api/notifications/ack-all` and `POST /api/notifications/{id}/accept` send `Authorization: Bearer <t>` when the HXI page address carries `?token=<t>`, and no Authorization header otherwise. The requests are same-origin, with `redirect: 'error'` and `cache: 'no-store'`, and no `?token=` on the request URL. **What it expects:** `require_crew_scope`'s answers, 401 `{"detail":"missing_or_malformed_authorization"}`, 401 `{"detail":"invalid_token"}` and 403 `{"detail":"crew_scope_token_unavailable"}` (`auth.py:53`, `:68`, `:72`), matched on status and code together. Each control then shows the crew-scope words. Any other answer that is not OK shows "The vessel refused <the write> (<status>).". **Order:** each of the four routes can gain `Depends(require_crew_scope)` now, alone or together, each with a refusal test. The Captain needs a `ui/dist` rebuilt from this merge before he restarts a vessel that has a token on that change; an older `ui/dist` sends no header. **Consumers to check:** the backend tests that post to these routes (`tests/test_ad1053_actionable_notifications.py`, `tests/test_api_system.py`, `tests/test_bf1047_shutdown_freeze.py`). The desktop shell opens the HXI without `?token=` (`desktop/src/main/runtimeConfig.ts:44-46`), so on a vessel with a token its five controls will be refused and will show the crew-scope words: name it in your PR. **With no crew-scope token resolved:** a pass-through (`auth.py:54-56`), except under BF-908's lock, which is checked first (`auth.py:52-53`) and answers 403.
+     > HXI lane. BF-1118 is merged (PR #<n>, merge commit <sha>). **What the UI sends:** `POST /api/system/shutdown` (the Bridge's and the System view's Shutdown), `POST /api/notifications/{id}/ack`, `POST /api/notifications/ack-all` and `POST /api/notifications/{id}/accept` send `Authorization: Bearer <t>` when the HXI page address carries `?token=<t>`, and no Authorization header otherwise. The requests are same-origin, with `redirect: 'error'` and `cache: 'no-store'`, and no `?token=` on the request URL. **What it expects:** `require_crew_scope`'s answers, 401 `{"detail":"missing_or_malformed_authorization"}`, 401 `{"detail":"invalid_token"}` and 403 `{"detail":"crew_scope_token_unavailable"}` (`auth.py:53`, `:68`, `:72`), matched on status and code together. Each control then shows the crew-scope words. Any other answer that is not OK shows "The vessel refused <the write> (<status>).". **Order:** each of the four routes can gain `Depends(require_crew_scope)` now, alone or together, each with a refusal test. The Captain needs a `ui/dist` rebuilt from this merge before he restarts a vessel that has a token on that change; an older `ui/dist` sends no header. **Consumers to check:** the backend tests that post to these routes (`tests/test_ad1053_actionable_notifications.py`, `tests/test_api_system.py`, `tests/test_bf1047_shutdown_freeze.py`). The desktop shell opens the HXI without `?token=` (`desktop/src/main/runtimeConfig.ts:44-46`), so a vessel with a token also refuses its event socket (`auth.py:95-108`), the page's only source of notifications. A desktop page opened on that vessel has no notification card and no Mark all read; its two Shutdown controls will be refused and will show the crew-scope words. Name it in your PR. To see the words live on Mark read, Accept or Mark all read, use a page that has its cards and stays open across the restart that sets the token. **With no crew-scope token resolved:** a pass-through (`auth.py:54-56`), except under BF-908's lock, which is checked first (`auth.py:52-53`) and answers 403.
 
 ## 12. PR text rules and the live check
 
@@ -710,17 +711,18 @@ Neither contains `AD-` or `BF-`, or any of close, fix and resolve.
 
 **What a person can observe:**
 - After a rebuild of `ui/dist`: the `Authorization` header of a write from a page opened with `?token=`, in the browser's developer tools. While the four routes stay ungated, each control does what it did under BF-1116.
-- Not observable while the routes are ungated: the crew-scope words on these controls. They need the main lane's change, a vessel restarted on it, and a crew-scope check that refuses. The main lane's pull request carries that check.
+- Not observable while the routes are ungated: the crew-scope words on these controls. They need the main lane's change, a vessel restarted on it, and a crew-scope check that refuses; section 9 says which controls can show them then. The main lane's pull request carries that check.
 
 **The live check (the Captain, optional).** It uses Mark read only, because a Shutdown stops the vessel.
 - **Prerequisites:**
   - `ui/dist` rebuilt from this merge and the page reloaded with Ctrl+Shift+R;
   - Chrome or Edge with the developer tools (F12) open on the Network tab, filtered by `ack`;
   - two unread notification cards on the Bridge;
+  - for step 2, a vessel that shows those cards on a page opened without `?token=`. A vessel with a crew-scope token does not: it refuses that page's event socket (`auth.py:95-108`), the page's only source of notifications. On such a vessel do step 1 alone, with its token; N-T1 and run N below cover the page without a token;
   - the running vessel started from a commit in which `POST /api/notifications/{id}/ack` is not gated.
 - **Actions:**
   1. Open the HXI with `?token=<the vessel's crew-scope token>` added to its address (if the vessel has none, use `tok-bf1118`). On the Bridge, press Mark read on one card. **Expected:** the `ack` request has the request header `Authorization: Bearer <what you typed>`, and the card is marked read.
-  2. Open the HXI without `?token=` and press Mark read on the other card. **Expected:** the `ack` request has no `Authorization` header, and the card is marked read.
+  2. Skip this step on a vessel with a crew-scope token. Open the HXI without `?token=` and press Mark read on the other card. **Expected:** the `ack` request has no `Authorization` header, and the card is marked read.
 
 | Result | Decision |
 |---|---|
@@ -767,7 +769,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 - **Blind spots settled:**
   - a 401 or 403 with another code keeps the control's own text (`crewScopeFetch.refusal.f9.test.ts` U2);
   - an exact comparison of the `init` reads the headers into a plain object, so an extra header fails the case;
-  - the desktop shell's page has no token (§11 step 7);
+  - the desktop shell's page has no token, and a vessel that has one sends a page without it no notifications (§9, §11 step 7);
   - a redirect and a token the browser cannot send (§9).
 
 ## 15. Verified Against Codebase (2026-12-23; base: BF-1116's stage `final` over `origin/main` `d120cd4263ed393a33e3b90845ad87a316c73ec9`)
@@ -840,4 +842,14 @@ A6 CLAIM: BF-1118 is free
    RUN:   Grep "BF-1[1-9][0-9][0-9]" in docs/development/roadmap.md   FOUND: no matches
    RUN:   git branch --list -a "*bf-11*"   FOUND: up to fix/bf-1116-...
    HOLDS: yes (BF-1117 is the main lane's, #2238)
+A7 CLAIM: a page's only source of notifications is its event socket
+   RUN:   Grep "\bnotifications\b" in ui/src, excluding *.test.*
+          (speech-hxi-f109, whose ui/src differs from this commit's in 8 speech, hearing and lesson files only)
+   FOUND: three writes of the store's list: useStore.ts:1799 (null), :3480 (state_snapshot) and :4213 (notification,
+          notification_ack, notification_snapshot), the last two inside handleEvent; no GET of /api/notifications
+   RUN:   Grep "handleEvent\b" in ui/src, excluding *.test.*
+   FOUND: one production call, useWebSocket.ts:42; one test helper, ad1378Routes.ts:180
+   READ:  useWebSocket.ts:10-11, :28 (the socket's address carries the page's token), :48-52 (a close keeps the list);
+          api.py:420-423 and auth.py:88-108 (the socket is refused before it is served)
+   HOLDS: yes
 ```
