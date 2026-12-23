@@ -3,7 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-23
 **Status:** Ready to build on `origin/main` `d120cd426`. If a blob differs from §15 at the build base, re-anchor mechanically, and ask the Architect if a design point moves.
 **Dependencies:** none. It changes `useStore.ts`, so it runs before or after wave 3, never in parallel. It shares no file with BF-1116, BF-1118 or BF-1119.
-**Estimated tests:** §4. 17 new test instances (15 red, 2 green) in 2 existing test files. No existing case changes; two test setups gain a line each, and one mock gains a return value.
+**Estimated tests:** §4. 18 new test instances (16 red, 2 green) in 2 existing test files. No existing case changes; two test setups gain a line each, and one mock gains a return value.
 **Save as:** `prompts/bf-1120-work-tab-create-forms-keep-what-was-typed.md`
 
 ## 0. Scope
@@ -34,12 +34,13 @@ Files:
    - a group room replaces this one (its tabs collapse to Chat).
 2. **Another agent's room inherits the text.** `AgentProfilePanel.tsx:885` renders `<ProfileWorkTab agentId={agentId} />` with no `key`, and the panel keeps its selected tab (`:121`). When agent B's 1:1 replaces agent A's while the Work tab is selected, the task typed for A stays on screen in B's room, and Create assigns it to B (`:114`).
 3. **A failed create loses the text.** `handleCreate` (`:108-124`) and `handleTemplateCreate` (`:126-132`) clear and close their form after the store action. That action logs a failure to the console and returns normally (`useStore.ts:3022-3033`, `:3055-3066`).
-4. **The routes** answer 200 `{work_item}`, or a non-2xx with a string `detail`, such as 503 `Workforce engine not enabled` (`src/probos/routers/workforce.py:195-196`, `:222-223`) or 404 for an unknown template (`:209`).
+4. **The routes** answer 200 `{work_item}`, or an error. Their own errors carry a string `detail`, such as 503 `Workforce engine not enabled` (`src/probos/routers/workforce.py:195-196`, `:222-223`) or 404 for an unknown template (`:209`). The `ValueError` that `create_work_item` re-raises (`:231`) becomes an unhandled 500 with a plain-text body.
+5. **An error answer does not say whether the item exists.** The store commits the row, then refreshes its snapshot (`src/probos/workforce.py:7722`, `:7785`). That refresh reads stored rows and can raise. Such a late error can carry a `detail` too: a stored value provenance that does not decode raises `value_context_provenance_invalid`, which both routes answer as 422.
 
 ## 2. Solution (where another section restates a rule, this section governs)
 
 1. **Both forms are one entry per agent id in the store** (`workTabForms`). The Work tab shows its own agent's entry, so the text outlives the tab and the room, and another agent's tab does not show it. A page reload loses it, as it loses the composer's drafts.
-2. **`createWorkItem` and `createFromTemplate` return an outcome:** `{ ok: true }` for a 2xx, else `{ ok: false, status, detail }`. `status` is `null` when no answer came. `detail` is the refusal's text or code when the body carries one, else `null`.
+2. **`createWorkItem` and `createFromTemplate` return an outcome:** `{ ok: true }` for a 2xx, else `{ ok: false, status, detail }`. `status` is `null` when no `Response` was obtained: the fetch rejected, or the request could not be prepared. `detail` is the error answer's text or code when its body carries one, else `null`. A console that throws while the failure is logged does not change the outcome.
 3. **The answer of a create goes to the entry of the agent it was sent for,** whether or not the tab is still mounted:
    - success: that form is emptied and closed;
    - failure: that form keeps what was typed and gains a note.
@@ -48,7 +49,8 @@ Files:
    | Outcome | Text |
    |---|---|
    | no answer | `Creating the <what> got no answer from the vessel. The <what> may still have been created. What you typed is kept.` |
-   | a refusal | `The vessel refused to create the <what> (<status>). What you typed is kept.`, with `: <detail>` after the status when there is one |
+   | an error with a reason | `The vessel did not confirm that the <what> was created (<status>: <detail>). What you typed is kept.` |
+   | an error with no reason | `The vessel did not confirm that the <what> was created (<status>). The <what> may still have been created. What you typed is kept.` |
 
    The note shows below its form, also while the form is closed.
 5. **A note goes** when its form's next create starts, when the Create Task form is closed by Cancel or Escape, or when the template is left by Back or Escape.
@@ -56,6 +58,7 @@ Files:
 7. **When the tab goes,** each form with nothing typed closes, as it did when its state lived in the tab. "Typed" means: for a task, a title, instructions, a priority other than P3, or Dispatch switched off; for a template, any variable filled in. A template form whose create is running is kept too.
 
 **Rejected:**
+- "Refused" in the note: an error answer does not say whether the item exists (§1 item 5).
 - A question before leaving a form with text: each trigger of §1 item 1 would need it, and a click on empty canvas would open a dialog.
 - `key={agentId}` on the tab: it ends the carry-over and still loses the text.
 - `composerDrafts` for the forms: its shape is text, attachments and uploads.
@@ -106,7 +109,8 @@ export const EMPTY_TEMPLATE_FORM: Pick<WorkTabForms,
 
 export const EMPTY_WORK_TAB_FORMS: WorkTabForms = { ...EMPTY_TASK_FORM, ...EMPTY_TEMPLATE_FORM };
 
-/** What an agent's entry keeps when its Work tab goes: a form with nothing typed closes. `null` when neither form stays. */
+/** What an agent's entry keeps when its Work tab goes: a form with nothing typed closes, except a template whose create is
+ *  running. `null` when neither form stays. */
 export function withoutUntouchedForms(forms: WorkTabForms): WorkTabForms | null {
   const keepsTask = forms.title !== '' || forms.instructions !== ''
     || forms.priority !== EMPTY_TASK_FORM.priority || !forms.dispatchNow;
@@ -119,8 +123,8 @@ export function withoutUntouchedForms(forms: WorkTabForms): WorkTabForms | null 
   };
 }
 
-/** `status` is `null` when no answer came; `detail` is the refusal's text or code, when its body carries one. */
-export interface WorkItemCreateFailure {
+/** `status` is `null` when no `Response` was obtained; `detail` is the error answer's text or code, when its body carries one. */
+interface WorkItemCreateFailure {
   ok: false;
   status: number | null;
   detail: string | null;
@@ -128,7 +132,14 @@ export interface WorkItemCreateFailure {
 
 export type WorkItemCreateOutcome = { ok: true } | WorkItemCreateFailure;
 
-/** POSTs one create request. Never rejects. */
+/** Logs why a create failed. A console that throws must not leave the form locked. */
+function logCreateFailure(url: string, cause: unknown): void {
+  try {
+    console.error(`Failed to create a work item (POST ${url}):`, cause);
+  } catch { /* the caller still returns its outcome */ }
+}
+
+/** POSTs one create request. A request or a log that throws gives an outcome, not a rejection. */
 export async function sendWorkItemCreate(url: string, body: unknown): Promise<WorkItemCreateOutcome> {
   try {
     const response = await fetch(url, {
@@ -137,20 +148,21 @@ export async function sendWorkItemCreate(url: string, body: unknown): Promise<Wo
       body: JSON.stringify(body),
     });
     if (response.ok) return { ok: true };
-    const refused: WorkItemCreateFailure = { ok: false, status: response.status, detail: errorCode(await readJson(response)) };
-    console.error(`Failed to create a work item (POST ${url}):`, refused);
-    return refused;
+    const failure: WorkItemCreateFailure = { ok: false, status: response.status, detail: errorCode(await readJson(response)) };
+    logCreateFailure(url, failure);
+    return failure;
   } catch (e) {
-    console.error(`Failed to create a work item (POST ${url}):`, e);
+    logCreateFailure(url, e);
     return { ok: false, status: null, detail: null };
   }
 }
 
-/** The Captain's words for a create that failed. */
+/** The Captain's words for a create that failed. They do not say "refused": the store can fail after it committed the item. */
 export function workItemCreateNote(what: 'task' | 'work item', outcome: WorkItemCreateFailure): string {
   if (outcome.status === null) return `Creating the ${what} got no answer from the vessel. The ${what} may still have been created. What you typed is kept.`;
   const detail = outcome.detail ? `: ${outcome.detail}` : '';
-  return `The vessel refused to create the ${what} (${outcome.status}${detail}). What you typed is kept.`;
+  const uncertain = outcome.detail ? '' : ` The ${what} may still have been created.`;
+  return `The vessel did not confirm that the ${what} was created (${outcome.status}${detail}).${uncertain} What you typed is kept.`;
 }
 ```
 
@@ -320,7 +332,7 @@ REPLACE:
   const leaveTemplate = () => {
     if (!templateSending) patchForms({ template: null, templateVars: {}, templateNote: null });
   };
-  // A form with nothing typed closes when the tab goes or shows another agent.
+  // A form with nothing typed closes when the tab goes or shows another agent, except a template whose create is running.
   useEffect(() => () => updateWorkTabForms(agentId, withoutUntouchedForms), [agentId, updateWorkTabForms]);
 ```
 
@@ -615,9 +627,9 @@ REPLACE:
 - stage `final` = every block (adding WF, US-E1 to US-E7, PW-E1 to PW-E22).
 
 **Harness notes.**
-- T1's new cases use the store's own `createWorkItem` and `createFromTemplate` with a stubbed `fetch`, so each crosses from the HTTP answer to the form. T2's use the real `AgentProfilePanel`.
+- T1's new cases use the store's own `createWorkItem` and `createFromTemplate` with a stubbed `fetch`. W-C1, W-C2, W-P1, W-L1, W-T1 and W-T2 submit a create from the form and read the form after the answer. W-C3 calls the store action and reads its outcome. W-L2 and W-L3 submit nothing: they are lifecycle cases. T2's use the real `AgentProfilePanel`.
 - "Leaving" in T1 is `cleanup()`, which unmounts the tab. "Coming back" is a new `render`.
-- A refusal has the routes' shape (§1 item 4). The refusal with no reason is a plain-text 500, the shape of an unhandled server error.
+- An error with a reason has the shape of the routes' own errors (§1 item 4). The error with no reason is a plain-text 500, the shape of an unhandled server error.
 - W-P1, W-L1, W-T1 and W-T2 hold a request. The press that starts it is inside the `try`, and the `finally` releases it.
 - T1-E2 and T2-E1 empty the slice before each case, so text typed in one case does not reach the next. On the base the key is unused.
 
@@ -625,16 +637,17 @@ REPLACE:
 |---|---|---|
 | W-C1 (3 rows) | red | premise: one POST with the typed values. `findByTestId('work-task-note')` rejects |
 | W-C2 | **green** | none: a success empties and closes the form on the base too |
+| W-C3 | red | premise: one POST. The base action's promise rejects, so `resolves` fails |
 | W-P1 | red | premise: one POST. `expect(create).toHaveAttribute('aria-busy', 'true')` fails |
 | W-L1 | red | premise: one POST. After coming back, `findByTestId('work-task-note')` rejects |
 | W-L2 (4 rows) | red | premise: the field holds the change. After coming back, the row's query for its field finds no element (the form is closed) |
 | W-L3 | **green** | none: an untouched form closes with the tab on the base too |
 | W-T1 | red | premise: one POST with the variable. `expect(topic()).toHaveAttribute('readonly')` fails |
 | W-T2 | red | premise: one POST. `expect(create).toHaveAttribute('aria-busy', 'true')` fails |
-| W-R1 (3 rows) | red | premise: the form left with its tab. After coming back, `getByPlaceholderText('Task title...')` finds no element |
-| W-R2 | red | premise: Bravo's room is shown. `expect(titleInput()).toBeNull()` fails: Bravo's room shows the task typed for Alpha |
+| W-R1 (3 rows) | red | premise: the title holds the typed text, and the form left with its tab. After coming back, `getByPlaceholderText('Task title...')` finds no element |
+| W-R2 | red | premise: the title holds the typed text, and Bravo's room is shown. `expect(titleInput()).toBeNull()` fails: Bravo's room shows the task typed for Alpha |
 
-Totals: 17 new instances (T1 13, T2 4), 15 red, 2 green. W-C2 and W-L3 are green on purpose: they hold what must not change, and §6 R1, R10 and R17 need them.
+Totals: 18 new instances (T1 14, T2 4), 16 red, 2 green. W-C2 and W-L3 are green on purpose: they hold what must not change, and §6 R1, R10 and R17 need them.
 
 **Green guards (existing, unchanged):** T1's three AD-834 cases; T2's 6.4-11, 6.4-12 and 6.4-14; `innerLayers.focusReturn.ad1308s3a.test.tsx` (focus on closing each form); `ProfileWorkTab.test.ts` and `WorkBoard.test.ts`, which pin both requests.
 
@@ -754,10 +767,10 @@ describe('ProfileWorkTab create forms keep what was typed (BF-1120, #2034 F84)',
   }
 
   it.each([
-    ['a refusal with a reason', () => Response.json({ detail: 'Workforce engine not enabled' }, { status: 503 }),
-      'The vessel refused to create the task (503: Workforce engine not enabled). What you typed is kept.'],
-    ['a refusal with no reason', () => new Response('Internal Server Error', { status: 500 }),
-      'The vessel refused to create the task (500). What you typed is kept.'],
+    ['an error with a reason', () => Response.json({ detail: 'Workforce engine not enabled' }, { status: 503 }),
+      'The vessel did not confirm that the task was created (503: Workforce engine not enabled). What you typed is kept.'],
+    ['an error with no reason', () => new Response('Internal Server Error', { status: 500 }),
+      'The vessel did not confirm that the task was created (500). The task may still have been created. What you typed is kept.'],
     ['no answer', () => { throw new TypeError('Failed to fetch'); },
       'Creating the task got no answer from the vessel. The task may still have been created. What you typed is kept.'],
   ] as Array<[string, () => Response, string]>)('W-C1 a failed create says why and keeps the typed task: %s', async (_name, answer, text) => {
@@ -790,6 +803,15 @@ describe('ProfileWorkTab create forms keep what was typed (BF-1120, #2034 F84)',
     expect(instructions()).toHaveValue('');
     expect(screen.getByDisplayValue('P3')).toBeInTheDocument();
     expect(screen.getByRole('checkbox')).toBeChecked();
+  });
+
+  it('W-C3 a console that throws does not change the outcome of a failed create', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => { throw new Error('console'); });
+    posts.mockImplementation(async () => Response.json({ detail: 'Workforce engine not enabled' }, { status: 503 }));
+    const outcome = useStore.getState().createWorkItem({ title: TITLE });
+    expect(posts).toHaveBeenCalledTimes(1);
+    await expect(outcome).resolves.toEqual({ ok: false, status: 503, detail: 'Workforce engine not enabled' });
+    expect(log).toHaveBeenCalled();
   });
 
   it('W-P1 while a create runs, the form is locked and a second press sends nothing', async () => {
@@ -825,7 +847,7 @@ describe('ProfileWorkTab create forms keep what was typed (BF-1120, #2034 F84)',
     }
     mountTab();
     expect((await screen.findByTestId('work-task-note')).textContent)
-      .toBe('The vessel refused to create the task (503: Workforce engine not enabled). What you typed is kept.');
+      .toBe('The vessel did not confirm that the task was created (503: Workforce engine not enabled). What you typed is kept.');
     expectTypedTask();
   });
 
@@ -871,7 +893,7 @@ describe('ProfileWorkTab create forms keep what was typed (BF-1120, #2034 F84)',
     } finally {
       release(Response.json({ detail: "Template 'tpl-weekly' not found" }, { status: 404 }));
     }
-    const text = "The vessel refused to create the work item (404: Template 'tpl-weekly' not found). What you typed is kept.";
+    const text = "The vessel did not confirm that the work item was created (404: Template 'tpl-weekly' not found). What you typed is kept.";
     expect((await screen.findByTestId('work-template-note')).textContent).toBe(text);
     expect(topic()).toHaveValue('Q3');
 
@@ -948,6 +970,7 @@ describe('the crew room keeps a typed task for its own agent (BF-1120, #2034 F84
     await user.click(screen.getByRole('button', { name: 'Work' }));
     await user.click(screen.getByRole('button', { name: '+ Create Task' }));
     await user.type(screen.getByPlaceholderText('Task title...'), 'Draft the report');
+    expect(screen.getByPlaceholderText('Task title...')).toHaveValue('Draft the report');
   }
 
   it.each([
@@ -987,8 +1010,8 @@ describe('the crew room keeps a typed task for its own agent (BF-1120, #2034 F84
 
 - **Callers of `createWorkItem` and `createFromTemplate`** (Absence A1): `ProfileWorkTab.tsx:110`, `:128` and `WorkBoard.tsx:478`, `:499`. The Work Board ignores the outcome, so its behaviour is the base's (§9 row 1).
 - **Mounts of `ProfileWorkTab`:** `AgentProfilePanel.tsx:885` only.
-- **Tests that mount it for real:** T1, T2, `innerLayers.focusReturn.ad1308s3a.test.tsx`, `ad1192OwnedWorkSurfaces.test.tsx`, `WorkStateReconciliation.issue1375.test.tsx`. No test that replaces the whole store mounts it (Absence A3).
-- **Text readers:** none of `ProfileWorkTab.tsx` or `useStore.ts` by `?raw`; the one glob is `singleEntry.guard.ad1308.test.ts:9` (Absence A2).
+- **Tests that mount it for real:** T1, T2, `AgentProfilePanel.avatarPlacement.test.tsx` (it chooses Work, then Chat, so the new cleanup runs), `innerLayers.focusReturn.ad1308s3a.test.tsx`, `ad1192OwnedWorkSurfaces.test.tsx`, `WorkStateReconciliation.issue1375.test.tsx`. No test that replaces the whole store mounts it (Absence A3).
+- **Text readers:** no direct `?raw` import of `ProfileWorkTab.tsx` or `useStore.ts`. The one glob that reads them as text, and the new module with them, is `singleEntry.guard.ad1308.test.ts:9-12`, which is in Run A (Absence A2).
 
 ## 6. Mutation table (orchestrator campaign, guarded runner, one worker)
 
@@ -1000,7 +1023,7 @@ describe('the crew room keeps a typed task for its own agent (BF-1120, #2034 F84
 |---|---|---|---|---|
 | R1 | wf | `    if (response.ok) return { ok: true };` | (an empty line) | W-C2 |
 | R2 | wf | `` if (outcome.status === null) return `Creating the ${what} got no answer from the vessel. The ${what} may still have been created. What you typed is kept.`; `` (2 leading spaces) | (an empty line) | W-C1 (no answer) |
-| R3 | wf | `` const detail = outcome.detail ? `: ${outcome.detail}` : ''; `` (2 leading spaces) | `  const detail = '';` | W-C1 (a refusal with a reason) |
+| R3 | wf | `` const detail = outcome.detail ? `: ${outcome.detail}` : ''; `` (2 leading spaces) | `  const detail = '';` | W-C1 (an error with a reason) |
 | R4 | wf | `  const keepsTask = forms.title !== '' \|\| forms.instructions !== ''` | `  const keepsTask = forms.instructions !== ''` | W-L2 (the title) |
 | R5 | wf | `  const keepsTask = forms.title !== '' \|\| forms.instructions !== ''` | `  const keepsTask = forms.title !== ''` | W-L2 (the instructions) |
 | R6 | wf | `    \|\| forms.priority !== EMPTY_TASK_FORM.priority \|\| !forms.dispatchNow;` | `    \|\| !forms.dispatchNow;` | W-L2 (the priority) |
@@ -1026,8 +1049,10 @@ describe('the crew room keeps a typed task for its own agent (BF-1120, #2034 F84
 | R26 | pw | `                  aria-disabled={templateSending \|\| undefined} aria-busy={templateSending \|\| undefined}` | (an empty line) | W-T2 |
 | R27 | pw | `    patchForms(outcome.ok ? EMPTY_TEMPLATE_FORM : { templateSending: false, templateNote: workItemCreateNote('work item', outcome) });` | `    patchForms({ templateSending: false });` | W-T1, W-T2 |
 | R28 | pw | `      {templateNote && (` | `      {false && (` | W-T1 |
+| R29 | wf | `  } catch { /* the caller still returns its outcome */ }` | `  } finally { /* the caller still returns its outcome */ }` | W-C3 |
+| R30 | wf | `` const uncertain = outcome.detail ? '' : ` The ${what} may still have been created.`; `` (2 leading spaces) | `  const uncertain = '';` | W-C1 (an error with no reason) |
 
-**No rows** for: imports, comments and styles; the two console lines (diagnostics); the clearing of an earlier note when a create starts (`taskNote: null` and `templateNote: null` in the first patch of each handler), which no case reads after a second press; the focus hooks' arguments (`innerLayers.focusReturn.ad1308s3a.test.tsx` holds them).
+**No rows** for: imports, comments and styles; the console line (a diagnostic); the clearing of an earlier note when a create starts (`taskNote: null` and `templateNote: null` in the first patch of each handler), which no case reads after a second press; the focus hooks' arguments (`innerLayers.focusReturn.ad1308s3a.test.tsx` holds them).
 
 ## 7. Milestones (each Builder delegation about 150 tool calls or fewer; tests first; run from `ui/`; guarded runner only: one worker, at most 12 files a run, 1,024 MB; never `ConsultedEvidence.test.tsx`, `IntentSurface.bf812.test.tsx` or `BridgeFaults.test.tsx`)
 
@@ -1035,9 +1060,10 @@ describe('the crew room keeps a typed task for its own agent (BF-1120, #2034 F84
 - `src/components/profile/ProfileWorkTab.create.test.tsx`
 - `src/components/profile/__tests__/AgentProfilePanel.escapeTabs.ad1308s2.test.tsx`
 
-**Run A (10 files):**
+**Run A (11 files):**
 - the two Run M1 files
 - `src/components/profile/__tests__/innerLayers.focusReturn.ad1308s3a.test.tsx`
+- `src/__tests__/AgentProfilePanel.avatarPlacement.test.tsx`
 - `src/__tests__/ad1192OwnedWorkSurfaces.test.tsx`
 - `src/__tests__/WorkStateReconciliation.issue1375.test.tsx`
 - `src/__tests__/ProfileWorkTab.test.ts`
@@ -1051,7 +1077,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 | M | Who | Blocks | Commands | Records |
 |---|---|---|---|---|
 | Oracle | orchestrator, before M1 | §4's stage lists, then §3's | Apply stage `tests`, then stage `final`. Each SEARCH matches exactly once, ignoring leading whitespace. Each §6 `old` occurs once at stage `final`. Type-check the emitted files in a scratch tree. | the base tree; each stage's sha256 |
-| M1 | Builder | T1-E1 to T1-E4, T2-E1, T2-E2 | Run M1 on the base. §4's table must hold: 15 red at the named assertions, 2 green, and every existing case green. Any departure is a hard stop. | each case's result and first failing assertion |
+| M1 | Builder | T1-E1 to T1-E4, T2-E1, T2-E2 | Run M1 on the base. §4's table must hold: 16 red at the named assertions, 2 green, and every existing case green. Any departure is a hard stop. | each case's result and first failing assertion |
 | M2 | Builder | WF, US-E1 to US-E7, PW-E1 to PW-E22 | Run A: all green. | the run's counts; the five files' sha256 against stage `final` |
 | Campaign | orchestrator | none | §6 | the campaign of record |
 | M3 | orchestrator, after merging `origin/main` | Build notes, trackers | `npx tsc -b`; the whole UI suite; §11 | the whole-suite count; the tracking |
@@ -1068,7 +1094,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 - Cancel and Escape hide the Create Task form and keep its text, as on the base. To discard a draft, the Captain empties the fields.
 - Pressing Create with no title still does nothing.
 - **At idle:** a tab whose forms were not touched renders the base's markup, and an open form with nothing typed closes when the tab goes. The store gains one empty map. §12 measures the markup.
-- **What is new when something was typed:** the form is shown again on the next visit to that agent's Work tab, if it was shown when the tab went, and its title field then takes focus as it does when the form is opened. After a Cancel it stays hidden, with its text.
+- **What is new when something was typed:** the form is shown again, with its text, on the next visit to that agent's Work tab, if it was shown when the tab went. After a Cancel it stays hidden, with its text. Where focus goes on that visit is not promised, and no case asserts it: the title field keeps the base's `autoFocus`, and a room that opens focuses its composer or its heading (`AgentProfilePanel.tsx:377-387`).
 - A failure that arrives while the tab is gone is shown on the next visit to that agent's Work tab, not elsewhere.
 - A create the vessel never answers keeps its form locked until the browser gives up.
 
@@ -1083,6 +1109,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 2. **For the main lane, after an HXI step:** `POST /api/work-items` and `POST /api/work-items/from-template/{template_id}` (`workforce.py:216`, `:188`) declare no `Depends(require_crew_scope)`. A dispatchable work item starts an agent's work. Same class and order as F277.
 3. The Work tab's Reassign, Cancel and Retry only log a failure (`moveWorkItem` and `assignWorkItem`, `useStore.ts:2976`, `:2989`).
 4. Create with instructions but no title does nothing and says nothing (`ProfileWorkTab.tsx:109`).
+5. **For the main lane:** a create whose row is committed answers an error when the snapshot refresh after it raises (`src/probos/workforce.py:7785`). A retry can then make a second item.
 
 ## 10. Review brief (paste to the Diff Reviewer)
 
@@ -1090,10 +1117,10 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 >
 > **Verify these properties:**
 > 1. The tab reads and writes only its own `agentId`'s entry, and an answer is applied to the agent whose form sent the request, also after the tab unmounted or changed agent.
-> 2. `sendWorkItemCreate` never rejects, and `status` is `null` exactly when the fetch rejected. Both requests are the base's.
+> 2. `sendWorkItemCreate` returns an outcome also when `console.error` throws. `status` is `null` when no `Response` was obtained (the fetch rejected, or the request could not be prepared). Both requests are the base's.
 > 3. A success empties and closes only its own form. A failure keeps every typed value of its form and sets its note. "What you typed is kept" is true whenever a note shows.
 > 4. While a create runs, its fields cannot change and no second request starts, from a press or from Enter in a template variable.
-> 5. When the tab goes, a form with nothing typed closes, and a form with any of §2 item 7's values stays.
+> 5. When the tab goes, a form with nothing typed closes, except a template form whose create is running. A form with any of §2 item 7's values stays.
 > 6. The Work Board's behaviour is unchanged.
 > 7. In `useStore.ts` only the seven blocks of §3.2 change.
 > 8. Each new case asserts its premise first, and every held request is released in a `finally`.
@@ -1110,7 +1137,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1120 -- the Work tab's create forms belong to their agent (`<date>`, #2034 F84)
-   - **The rule.** What is typed in the Work tab's create forms is kept in the store by agent id until a create succeeds or the Captain empties it. A failed create keeps the text and says why: a refusal with its HTTP status and reason, or no answer. A form with nothing typed closes when the tab goes.
+   - **The rule.** What is typed in the Work tab's create forms is kept in the page's store by agent id. It outlives the tab and the room, not a page reload. It goes when its create succeeds, when the Captain empties it, or, for a template, when he leaves the template by Back or Escape. A failed create keeps the text and shows the HTTP status, with the reason when the answer carries one, or that no answer came. With no reason or no answer, the note adds that the item may still have been created. When the tab goes, a form with nothing typed closes, except a template whose create is running.
    - **Why.** The text lived in the tab, so leaving the tab lost it, another agent's room inherited it and would have assigned the task to that agent, and a failed create cleared it with no word.
    - **Rejected.** A question before leaving; a `key` on the tab (it still loses the text); emptying the entry when the room closes.
 4. **`docs/development/roadmap.md`** and **`docs/research/reference-projects.md`:** no row.
@@ -1133,7 +1160,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
   3. Close the room, open A's room again and choose Work. **Expected:** the form is there with the title.
   4. Empty the title and press Cancel.
 - **Optional, during a planned restart:** type a title in A's Work tab, stop the vessel with the page open, and press Create. **Expected:** "Creating the task got no answer from the vessel. The task may still have been created. What you typed is kept." What the HXI shows after it loses its socket was not read here. If the room is gone, nothing is attributed.
-- **Not visible on demand:** a refusal, and "Creating…".
+- **Not visible on demand:** an error answer, and "Creating…".
 
 **Without the Captain:** a scratch Playwright spec (not in `ui/e2e`) on a dev `ui` server. Put two crew agents in the store through `import('/src/store/useStore.ts')`, and set `activeProfileAgent` to open and replace the room.
 1. Type a title for A, switch to B, and assert the title is not shown. Switch back and assert it is.
@@ -1174,7 +1201,9 @@ git log refs/review/bf1118-c1 -5 -- useStore.ts               newest 4ddcf39fe 2
 ProfileWorkTab.tsx, crewScopeFetch.ts, overlay.ts, both test files: whole files
 useStore.ts 575-594, 812-825, 1940-1964, 2030-2074, 2318-2347, 2925-3099
 AgentProfilePanel.tsx 95-345, 372-481 (`if (!agentId || !agent) return null;`), 765-789, 805-894
-src/probos/routers/workforce.py 188-232
+src/probos/routers/workforce.py 1-240
+src/probos/workforce.py 600-639, 7665-7789, 10905-10964, 12060-12189
+src/probos/api.py 218-292 (its two exception handlers do not take a ValueError)
 WorkBoard.tsx 468-507; innerLayers.focusReturn.ad1308s3a.test.tsx 100-264, 530-561
 grep -n -E "<select|<input|fetch\(|>Create<" WorkspaceFolder.tsx     :38 (a fetch) only, so T1's select and checkbox queries are unique
 grep -c -F "composerDrafts: new Map()," <T2>                          1
@@ -1190,7 +1219,7 @@ A1 CLAIM: the two create actions have four production call sites, two in the Wor
    FOUND: calls in ProfileWorkTab.tsx:110, :128 and WorkBoard.tsx:478, :499; the definitions and types in useStore.ts;
           the mount AgentProfilePanel.tsx:885; the rest are tests and the server's route
    HOLDS: yes
-A2 CLAIM: no test reads ProfileWorkTab.tsx or useStore.ts as text by ?raw
+A2 CLAIM: no test imports ProfileWorkTab.tsx or useStore.ts by a direct ?raw; one import.meta.glob reads both as text
    RUN:   Grep "import\.meta\.glob|(NewChatModal|ProfileWorkTab|useStore|threadApi|AddParticipantPopover)(\.tsx?)?\?raw" in ui
           (not node_modules, dist)
    FOUND: ProfileChatTab.threadTranscript.test.tsx:31, :32; singleEntry.guard.ad1308.test.ts:9; callLive.bf1027.test.ts:14
