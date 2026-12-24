@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1963 -- BF-1028 slice 1: a model's answer is not sight until it can be a description (2026-12-23, #1963)
+- **The rule.** A vision model's text is judged by its form before anything stores or shares it, in each form in which it is kept: the whole reply for the episode, the first 400 characters for the observation. No letter of any script, or four in five characters the same, means nothing was seen. The rule says nothing about whether a description is true.
+- **Length is no criterion.** The issue proposed to refuse answers far below a floor. "A mug." is a complete answer, so the rule has no floor.
+- **A frame without a description is no baseline.** The supervisor takes its baseline when it admits a frame, before the model answers. After a discard it forgets that baseline and keeps the interval, so a person who sits still is seen again as soon as the model recovers, at the cost of one call per interval while it does not. A forced frame was never the baseline and changes nothing.
+- **Reported, not repaired.** The ship counts and names the failure. Reloading the model, or raising an alert, is a separate choice that stays on the issue.
+- **Rejected.** Cleaning junk already stored: that deletes memory, which is the Captain's to decide. A repeated-phrase test: no such answer was seen, and it can refuse real text.
+
 ### #1355 -- AD-1302 slice 1: whether a borrowed claim is current is checked by the ship at the point of use (2026-12-23, #1355)
 - **The rule.** A claim an agent was shown is identified by its record's path and store revision, for the reader it was retrieved for, and the ship compares it with the disk when the agent calls a tool. The model is not asked to check: in published trials agents looked at provenance in about one episode in five.
 - **What "shown" means.** A request that a model endpoint accepted carried the record's whole rendered entry. Rendering alone is not enough: a prompt budget or a tool-result bound can drop the entry afterwards. An entry that arrives in part counts as not shown, so the figure can be low and is not inflated by text the model never had.
