@@ -12,17 +12,17 @@ baseline_id: ad-1185-config-profiles-v1
 tracking_issue: 1121
 smoke_test_node_id: tests/test_ad1185_config_profiles.py::test_supported_profile_boots_and_reads_a_file
 census:
-  measured_at_commit: AD-1428 S4 (issue 2076) adds qualification.hidden_profile_probe_enabled, default-False and
-    not armed by config/system.yaml, to the counts of AD-1374 S1 (issue 1929) and AD-1428 S1 (issue 2076); every
-    other count is unchanged (that entry measured 458, 238, 220, 86 and 152)
+  measured_at_commit: AD-1302 S1 (issue 1355) adds records.claim_currency_shadow_enabled, default-False and not
+    armed by config/system.yaml, to the counts of AD-1428 S4 (issue 2076); every other count is unchanged (that
+    entry measured 459, 239, 220, 86 and 153)
   instrument: scripts/check_config_profiles.py default_false_flags() -- walks the nested Pydantic
     model tree from SystemConfig, each model type visited once per path, cycle-guarded. Armed
     counts compare against config/system.yaml loaded through load_config.
-  boolean_fields_reachable: 459
-  default_false: 239
+  boolean_fields_reachable: 460
+  default_false: 240
   default_true: 220
   default_false_armed_by_system_yaml: 86
-  default_false_never_armed: 153
+  default_false_never_armed: 154
   unattributable_deltas:
   - measure: default-OFF boolean count
     this_manifest: 202
@@ -807,6 +807,19 @@ flags:
     -- OFF, nothing is built, no file is created, and the fan-out returns, persists and credits what it does armed.
     Arming it starts the baseline period of issue 2076, a measurement no agent sees, so no profile arms it;
     supported cannot (research-treatment). The Captain decides when the baseline starts.
+  external_dependency: null
+  requires: []
+  conflicts_with: []
+- path: records.claim_currency_shadow_enabled
+  kind: research-treatment
+  profiles: []
+  evidence_to_promote: tests/test_ad1302_s1_claim_currency.py::test_a_correction_after_the_read_is_counted_at_the_tool_sink
+    -- armed, an agent that was shown a Ship's Records entry through the Oracle, and calls a tool after its author
+    corrected it, is counted once as stale at the tool sink, and the tool's answer equals the control run's;
+    tests/test_ad1302_s1_claim_currency.py::test_off_by_default_builds_nothing_and_the_tool_answers_the_same
+    -- OFF, no monitor is built, no ledger is held and the same call gives the same answer. Arming it starts a
+    measurement no agent sees, for issue 1355, and adds up to 16 small file reads to a tool call, so no profile arms
+    it; supported cannot (research-treatment). The Captain decides when the measurement starts.
   external_dependency: null
   requires: []
   conflicts_with: []

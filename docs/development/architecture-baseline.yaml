@@ -993,6 +993,7 @@ violations:
 - category: srp-size
   key: probos.tools.registry::ToolRegistry
   triggers:
+  - lines
   - methods
   disposition: debt
   owner: AD-1270h

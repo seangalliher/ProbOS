@@ -687,7 +687,7 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
       title: yeo.callsign ?? 'New thread',
       participants: [yeo.id],
     });
-    if (!thread) return;
+    if ('failure' in thread) return;
     setChatThread(thread);
     setActiveThread(thread.id);
     setThreadForAgent(yeo.id, thread.id);

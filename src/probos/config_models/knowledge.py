@@ -355,6 +355,11 @@ class RecordsConfig(BaseModel):
     # AD-1138: index records into SemanticKnowledgeLayer and serve Oracle
     # Tier 2 from it. Default-OFF — when False, Tier 2 uses the keyword path.
     semantic_index_enabled: bool = False
+    claim_currency_shadow_enabled: bool = Field(default=False, description=(
+        "AD-1302 S1: at each tool call, compare the revisions of the Ship's Records entries the Oracle showed the "
+        "agent during its current intent with the store's current ones, and count and log the ones that have changed. "
+        "Nothing is refused and no agent sees it. Off (the default) builds nothing and records nothing."
+    ))
     # BF-957: probos doctor's records_git check reads these; the store's behaviour does not depend on them.
     # BF-1009: the records-history watch reads them too, through probos.knowledge.records_git_reading.
     git_lock_stale_minutes: float = Field(

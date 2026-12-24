@@ -2,11 +2,14 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useStore } from '../../store/useStore';
-import type { WorkItemView, BookingView, BookableResourceView, WorkItemTemplateView } from '../../store/types';
+import type { WorkItemView, BookingView, BookableResourceView } from '../../store/types';
 import {
   ASSIGNEE_DONE_LIMIT, assigneeScopeKey, isScaffoldWorkItem, useWorkItemInterest, useWorkItemScopes,
   workItemCacheState,
 } from '../../store/workItemReconciliation';
+import {
+  EMPTY_TASK_FORM, EMPTY_TEMPLATE_FORM, EMPTY_WORK_TAB_FORMS, withoutUntouchedForms, workItemCreateNote, type WorkTabForms,
+} from '../../store/workTabForms';
 import { ChevronDown, ChevronRight } from '../icons/Glyphs';
 import { WorkspaceFolder } from './WorkspaceFolder';
 import { OwnedStepsPanel } from '../workspace/TodosList';
@@ -55,14 +58,22 @@ export function ProfileWorkTab({ agentId }: Props) {
   const createFromTemplate = useStore(s => s.createFromTemplate);
   const fetchWorkTemplates = useStore(s => s.fetchWorkTemplates);
 
-  const [showCreate, setShowCreate] = useState(false);
-  const [createTitle, setCreateTitle] = useState('');
-  const [createPriority, setCreatePriority] = useState(3);
-  const [createInstructions, setCreateInstructions] = useState('');
-  const [dispatchNow, setDispatchNow] = useState(true);
-  const [showTemplatePicker, setShowTemplatePicker] = useState(false);
-  const [selectedTemplate, setSelectedTemplate] = useState<WorkItemTemplateView | null>(null);
-  const [templateVars, setTemplateVars] = useState<Record<string, string>>({});
+  // BF-1120: both create forms are this agent's entry in the store. A patch goes to the agent the tab showed when the
+  // handler was made, so a late answer reaches the form it was sent from.
+  const {
+    taskOpen, title, priority, instructions, dispatchNow, taskSending, taskNote,
+    templateOpen, template, templateVars, templateSending, templateNote,
+  } = useStore(s => s.workTabForms.get(agentId)) ?? EMPTY_WORK_TAB_FORMS;
+  const updateWorkTabForms = useStore(s => s.updateWorkTabForms);
+  const patchForms = useCallback((patch: Partial<WorkTabForms>) => {
+    updateWorkTabForms(agentId, forms => ({ ...forms, ...patch }));
+  }, [agentId, updateWorkTabForms]);
+  const closeTaskForm = () => patchForms({ taskOpen: false, taskNote: null });
+  const leaveTemplate = () => {
+    if (!templateSending) patchForms({ template: null, templateVars: {}, templateNote: null });
+  };
+  // A form with nothing typed closes when the tab goes or shows another agent, except a template whose create is running.
+  useEffect(() => () => updateWorkTabForms(agentId, withoutUntouchedForms), [agentId, updateWorkTabForms]);
   const [sectionsOpen, setSectionsOpen] = useState<Record<string, boolean>>({
     active: true, blocked: true, completed: false, duty: true,
   });
@@ -76,9 +87,9 @@ export function ProfileWorkTab({ agentId }: Props) {
   const createRef = useRef<HTMLButtonElement>(null);
   const templateRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
-  useFocusReturnOnClose(showCreate, () => createRef.current);
+  useFocusReturnOnClose(taskOpen, () => createRef.current);
   // The opener is unmounted while the create form is open: fall back to the form's title field.
-  useFocusReturnOnClose(showTemplatePicker, () => templateRef.current ?? titleRef.current);
+  useFocusReturnOnClose(templateOpen, () => templateRef.current ?? titleRef.current);
 
   // Find UUID for this agent (bookable resources use UUID as resource_id)
   const agentResource = (bookableResources ?? []).find(r =>
@@ -106,30 +117,26 @@ export function ProfileWorkTab({ agentId }: Props) {
   const toggle = (section: string) => setSectionsOpen(s => ({ ...s, [section]: !s[section] }));
 
   const handleCreate = useCallback(async () => {
-    if (!createTitle.trim()) return;
-    await createWorkItem({
-      title: createTitle.trim(),
-      priority: createPriority,
+    if (!title.trim() || taskSending) return;
+    patchForms({ taskSending: true, taskNote: null });
+    const outcome = await createWorkItem({
+      title: title.trim(),
+      priority,
       work_type: 'task',
       assigned_to: agentUuid,
-      description: createInstructions.trim() || undefined,
+      description: instructions.trim() || undefined,
       // AD-834: dispatch flag activates WorkItemRouter -> assigned agent.
       metadata: dispatchNow ? { dispatchable: true } : undefined,
     });
-    setCreateTitle('');
-    setCreatePriority(3);
-    setCreateInstructions('');
-    setDispatchNow(true);
-    setShowCreate(false);
-  }, [createTitle, createPriority, createInstructions, dispatchNow, agentUuid, createWorkItem]);
+    patchForms(outcome.ok ? EMPTY_TASK_FORM : { taskSending: false, taskNote: workItemCreateNote('task', outcome) });
+  }, [title, priority, instructions, dispatchNow, taskSending, agentUuid, createWorkItem, patchForms]);
 
   const handleTemplateCreate = useCallback(async () => {
-    if (!selectedTemplate) return;
-    await createFromTemplate(selectedTemplate.template_id, templateVars, { assigned_to: agentUuid });
-    setSelectedTemplate(null);
-    setTemplateVars({});
-    setShowTemplatePicker(false);
-  }, [selectedTemplate, templateVars, agentUuid, createFromTemplate]);
+    if (!template || templateSending) return;
+    patchForms({ templateSending: true, templateNote: null });
+    const outcome = await createFromTemplate(template.template_id, templateVars, { assigned_to: agentUuid });
+    patchForms(outcome.ok ? EMPTY_TEMPLATE_FORM : { templateSending: false, templateNote: workItemCreateNote('work item', outcome) });
+  }, [template, templateVars, templateSending, agentUuid, createFromTemplate, patchForms]);
 
   useEffect(() => {
     if (!workTemplates) fetchWorkTemplates();
@@ -283,6 +290,8 @@ export function ProfileWorkTab({ agentId }: Props) {
     );
   };
 
+  const createNoteStyle: React.CSSProperties = { color: '#f08b8b', fontSize: 10, marginBottom: 6, overflowWrap: 'anywhere' };
+
   const actionBtnStyle: React.CSSProperties = {
     padding: '2px 6px', fontSize: 9, borderRadius: 3, cursor: 'pointer',
     background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)',
@@ -299,13 +308,13 @@ export function ProfileWorkTab({ agentId }: Props) {
       )}
       {/* Create button */}
       <div style={{ marginBottom: 6, display: 'flex', gap: 4 }}>
-        {!showCreate ? (
+        {!taskOpen ? (
           <>
-            <button ref={createRef} onClick={() => setShowCreate(true)} style={{
+            <button ref={createRef} onClick={() => patchForms({ taskOpen: true })} style={{
               padding: '3px 8px', fontSize: 10, borderRadius: 4, cursor: 'pointer',
               background: 'rgba(80,176,160,0.15)', border: '1px solid rgba(80,176,160,0.3)', color: '#50b0a0',
             }}>+ Create Task</button>
-            <button ref={templateRef} onClick={() => setShowTemplatePicker(!showTemplatePicker)} style={{
+            <button ref={templateRef} onClick={() => patchForms({ templateOpen: !templateOpen })} style={{
               padding: '3px 8px', fontSize: 10, borderRadius: 4, cursor: 'pointer',
               background: 'rgba(144,112,192,0.15)', border: '1px solid rgba(144,112,192,0.3)', color: '#9070c0',
             }}>From Template</button>
@@ -313,11 +322,11 @@ export function ProfileWorkTab({ agentId }: Props) {
         ) : (
           // AD-1308 S2a (S2-D6): an inner layer of the crew room; Escape closes the form, not the room.
           <div
-            onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); setShowCreate(false); } }}
+            onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closeTaskForm(); } }}
             style={{ ...cardStyle, background: 'rgba(80,176,160,0.05)', border: '1px solid rgba(80,176,160,0.2)' }}>
             <input
               ref={titleRef}
-              value={createTitle} onChange={e => setCreateTitle(e.target.value)}
+              value={title} readOnly={taskSending} onChange={e => patchForms({ title: e.target.value })}
               placeholder="Task title..."
               autoFocus
               style={{
@@ -327,7 +336,7 @@ export function ProfileWorkTab({ agentId }: Props) {
               }}
             />
             <textarea
-              value={createInstructions} onChange={e => setCreateInstructions(e.target.value)}
+              value={instructions} readOnly={taskSending} onChange={e => patchForms({ instructions: e.target.value })}
               placeholder="Describe what the agent should do (natural language)..."
               rows={3}
               style={{
@@ -338,59 +347,70 @@ export function ProfileWorkTab({ agentId }: Props) {
               }}
             />
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-              <select value={createPriority} onChange={e => setCreatePriority(Number(e.target.value))}
+              <select value={priority} disabled={taskSending} onChange={e => patchForms({ priority: Number(e.target.value) })}
                 style={{ fontSize: 10, padding: '2px 4px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', color: '#aaa', borderRadius: 3 }}>
                 {[1,2,3,4,5].map(p => <option key={p} value={p}>P{p}</option>)}
               </select>
               <label style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 10, color: '#8888a0', cursor: 'pointer' }}>
-                <input type="checkbox" checked={dispatchNow} onChange={e => setDispatchNow(e.target.checked)}
+                <input type="checkbox" checked={dispatchNow} disabled={taskSending} onChange={e => patchForms({ dispatchNow: e.target.checked })}
                   style={{ cursor: 'pointer' }} />
                 Dispatch to agent now
               </label>
-              <button onClick={handleCreate} style={{ ...actionBtnStyle, color: '#50b0a0', borderColor: 'rgba(80,176,160,0.3)' }}>Create</button>
-              <button onClick={() => setShowCreate(false)} style={actionBtnStyle}>Cancel</button>
+              <button onClick={handleCreate}
+                aria-disabled={taskSending || undefined} aria-busy={taskSending || undefined}
+                style={{ ...actionBtnStyle, color: '#50b0a0', borderColor: 'rgba(80,176,160,0.3)' }}>{taskSending ? 'Creating…' : 'Create'}</button>
+              <button onClick={closeTaskForm} style={actionBtnStyle}>Cancel</button>
             </div>
           </div>
         )}
       </div>
+      {taskNote && (
+        <div role="alert" data-testid="work-task-note" style={createNoteStyle}>{taskNote}</div>
+      )}
 
       {/* Template picker */}
-      {showTemplatePicker && (
+      {templateOpen && (
         // AD-1308 S2a (S2-D6): an inner layer of the crew room; Escape goes back or closes the picker, not the room.
         <div
           onKeyDown={(e) => {
             if (e.key === 'Escape' && !e.defaultPrevented) {
               e.preventDefault();
-              if (selectedTemplate) setSelectedTemplate(null); else setShowTemplatePicker(false);
+              if (template) leaveTemplate(); else patchForms({ templateOpen: false });
             }
           }}
           style={{ ...cardStyle, background: 'rgba(144,112,192,0.05)', border: '1px solid rgba(144,112,192,0.2)', marginBottom: 6 }}>
-          {!selectedTemplate ? (
+          {!template ? (
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', fontSize: 10 }}>
               {(workTemplates ?? []).map(t => (
-                <button key={t.template_id} onClick={() => { setSelectedTemplate(t); setTemplateVars({}); }}
+                <button key={t.template_id} onClick={() => patchForms({ template: t, templateVars: {} })}
                   style={{ ...actionBtnStyle, color: '#c8d0e0' }}>
                   {t.name}
                 </button>
               ))}
-              <button onClick={() => setShowTemplatePicker(false)} style={actionBtnStyle}>Cancel</button>
+              <button onClick={() => patchForms({ templateOpen: false })} style={actionBtnStyle}>Cancel</button>
             </div>
           ) : (
             <div>
-              <div style={{ fontSize: 10, color: '#9070c0', fontWeight: 600, marginBottom: 4 }}>{selectedTemplate.name}</div>
-              {selectedTemplate.variables.map(v => (
-                <input key={v} placeholder={v} value={templateVars[v] || ''} onChange={e => setTemplateVars(prev => ({ ...prev, [v]: e.target.value }))}
+              <div style={{ fontSize: 10, color: '#9070c0', fontWeight: 600, marginBottom: 4 }}>{template.name}</div>
+              {template.variables.map(v => (
+                <input key={v} placeholder={v} value={templateVars[v] || ''} onChange={e => patchForms({ templateVars: { ...templateVars, [v]: e.target.value } })}
+                  readOnly={templateSending}
                   onKeyDown={e => e.key === 'Enter' && handleTemplateCreate()}
                   style={{ display: 'block', width: '100%', padding: '3px 6px', fontSize: 11, borderRadius: 3, background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', color: '#c8d0e0', outline: 'none', marginBottom: 3, boxSizing: 'border-box' }}
                 />
               ))}
               <div style={{ display: 'flex', gap: 4 }}>
-                <button onClick={handleTemplateCreate} style={{ ...actionBtnStyle, color: '#9070c0', borderColor: 'rgba(144,112,192,0.3)' }}>Create</button>
-                <button onClick={() => setSelectedTemplate(null)} style={actionBtnStyle}>Back</button>
+                <button onClick={handleTemplateCreate}
+                  aria-disabled={templateSending || undefined} aria-busy={templateSending || undefined}
+                  style={{ ...actionBtnStyle, color: '#9070c0', borderColor: 'rgba(144,112,192,0.3)' }}>{templateSending ? 'Creating…' : 'Create'}</button>
+                <button onClick={leaveTemplate} style={actionBtnStyle}>Back</button>
               </div>
             </div>
           )}
         </div>
+      )}
+      {templateNote && (
+        <div role="alert" data-testid="work-template-note" style={createNoteStyle}>{templateNote}</div>
       )}
 
       {/* Active Work */}

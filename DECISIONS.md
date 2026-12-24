@@ -17,12 +17,33 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **A design that was not shown cannot be approved.** The proposal is stored only after its event is known to fit.
 - **What it does not settle.** How to show a result that large. That is a product question for the Captain, not part of this item.
 
+### #1355 -- AD-1302 slice 1: whether a borrowed claim is current is checked by the ship at the point of use (2026-12-23, #1355)
+- **The rule.** A claim an agent was shown is identified by its record's path and store revision, for the reader it was retrieved for, and the ship compares it with the disk when the agent calls a tool. The model is not asked to check: in published trials agents looked at provenance in about one episode in five.
+- **What "shown" means.** A request that a model endpoint accepted carried the record's whole rendered entry. Rendering alone is not enough: a prompt budget or a tool-result bound can drop the entry afterwards. An entry that arrives in part counts as not shown, so the figure can be low and is not inflated by text the model never had.
+- **The check has a budget.** It runs on the event loop at each tool call, so what one check may read and parse is bounded for any frontmatter, and what is left out is counted as unchecked.
+- **Shadow, and off by default.** It counts and logs. As the other measurements of this kind, it is a classified research treatment, and the Captain decides when it runs. Off, nothing is built and nothing is recorded.
+- **Not the claim id, not a digest.** A finding's id changes with every correction, and a digest taken at the read would hash the disk, not what the agent was shown. The path and revision are the identity provenance already uses.
+- **A withheld record gives no revision.** If the record was reclassified past the reader, the count says withheld and nothing more.
+- **Logs carry no words an author chose.** A record is named by a digest of its path, an exception by its type.
+- **What it does not settle.** A correction at a new path has no link to what it corrects; an authorized link is slice 2. Telling the agent, and refusing a call, are later slices; the last is the Captain's.
+- **Reversal.** Revert the change; nothing is persisted.
+
 ### #2238 -- BF-1117: a peer's text is masked by the ship that receives it (2026-12-23, #2238)
 - **The rule.** Each ship masks what it receives from a peer with its own masker, at the federation bridge, before anything local reads it; the peer's masking is not relied on, because only the receiver knows its own values. A result that cannot be masked whole is withheld as a failure, never passed on as a success, and for such a result the peer's outcome record keeps what the peer reported.
 - **A lookup that answers nothing withholds.** The bridge is built before the masker. A bridge with a masker lookup that gives None, or that raises, withholds the result; only a bridge built without any lookup (a test) passes text on as it came.
 - **Why at the bridge.** A broadcast's results have many readers; the bridge is the one place that knows the data is a peer's.
 - **A mask can lengthen a text.** A bound is checked again by whoever owns it: the bridge for a directed reply's record, the build and design routers for the event stream, on a ship whose bus forwards to peers.
 - **What it does not settle.** Provenance. A peer's turn diff describes the peer's disk, so the gate of #1535 slice 2 stays until a result names the node it came from.
+
+### BF-1120 -- the Work tab's create forms belong to their agent (`2026-12-23`, #2034 F84)
+- **The rule.** What is typed in the Work tab's create forms is kept in the page's store by agent id. It outlives the tab and the room, not a page reload. It goes when its create succeeds, when the Captain empties it, or, for a template, when he leaves the template by Back or Escape. A failed create keeps the text and shows the HTTP status, with the reason when the answer carries one, or that no answer came. With no reason or no answer, the note adds that the item may still have been created. When the tab goes, a form with nothing typed closes, except a template whose create is running.
+- **Why.** The text lived in the tab, so leaving the tab lost it, another agent's room inherited it and would have assigned the task to that agent, and a failed create cleared it with no word.
+- **Rejected.** A question before leaving; a `key` on the tab (it still loses the text); emptying the entry when the room closes.
+
+### BF-1119 -- New Chat sends one create request at a time and says why it has no new thread to show (`2026-12-23`, #2034 F105)
+- **The rule.** While a group creation runs in a mounted New Chat, that modal's Start sends nothing more and its selection is locked. If the modal is still mounted when a failure arrives, it keeps its selection and shows which failure it was: a refusal with its HTTP status, no answer, or an answer that could not be read. Only a refusal says the vessel turned it down; the other two say the group may exist.
+- **Why.** Start had no in-flight guard, so a second press made a second group, and every failure was one silent `null`.
+- **Rejected.** A guard alone; native `disabled` while pending; a picker left usable while the request runs.
 
 ### BF-1118 -- the Bridge's writes send the page's crew-scope token (`2026-12-23`, #2034)
 - **The rule.** sendWrite (bridgeWrites.ts) sends through crewScopeFetch: Authorization: Bearer <t> when the page address has ?token=<t>, and no Authorization header otherwise. Mark read, Accept, Mark all read and both Shutdown controls send through it. For a non-OK HTTP answer, each control's note shows crewScopeRefusal's text when the answer is one of require_crew_scope's three, and otherwise names the refusal with its HTTP status. What a control shows for no answer or for an OK answer is BF-1116's, unchanged.

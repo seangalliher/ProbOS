@@ -25,6 +25,7 @@ from probos.attachments.store import AttachmentStore
 from probos.admission import AdmissionService
 from probos.admission.seam import check_at
 from probos.admission.taxonomy import SEAM_MODEL_CALL
+from probos.knowledge.claim_currency import mark_shown  # AD-1302 S1
 
 logger = logging.getLogger(__name__)
 
@@ -2384,6 +2385,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         resp.raise_for_status()
         data = resp.json()
 
+        mark_shown(messages)  # AD-1302 S1: the history this endpoint took
         logger.debug("LLM response (openai): model=%s; parsing completion", model)
 
         message = data["choices"][0]["message"]
@@ -2495,6 +2497,7 @@ class OpenAICompatibleClient(BaseLLMClient):
         resp.raise_for_status()
         data = resp.json()
 
+        mark_shown(messages)  # AD-1302 S1: the history Ollama took
         logger.debug("LLM response (ollama): model=%s; parsing completion", model)
 
         message = data.get("message", {})

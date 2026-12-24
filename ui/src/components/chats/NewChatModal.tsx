@@ -16,7 +16,8 @@
  *                 modal is still mounted: a Cancel during the creation leaves the new
  *                 thread hydrated and presents, collapses and closes nothing. The modal
  *                 announces the created thread through `announceThreadCreated`
- *                 (createdThreads.ts), in both paths.
+ *                 (createdThreads.ts), in both paths. BF-1119: one creation at a time; if the
+ *                 modal is still mounted when one fails, it keeps its selection and says why.
  *
  * Per HXI Design Principle #3: inline SVG glyphs only, amber `#f0b060`, no emoji.
  */
@@ -25,9 +26,17 @@ import { useStore } from '../../store/useStore';
 import { useDestinationPresenter } from '../../navigation/presenterContext';
 import { AddParticipantPopover } from '../profile/AddParticipantPopover';
 import { Close } from '../icons/Glyphs';
-import { createThread } from '../sidebar/threadApi';
+import { createThread, type CreateThreadFailure } from '../sidebar/threadApi';
+import { Button } from '../ui/Button';
 import { COLOR_ACTIVE, COLOR_INACTIVE } from './chatFilters';
 import { announceThreadCreated } from './createdThreads';
+
+/** BF-1119: the Captain's words for a creation that gave no thread. Only a refusal says the vessel turned it down. */
+function createGroupNote({ failure, status }: CreateThreadFailure): string {
+  if (failure === 'refused') return `The vessel refused to create the group (${status}).`;
+  if (failure === 'no_answer') return 'Creating the group got no answer from the vessel. The group may still have been created.';
+  return "The vessel's answer about the new group could not be read. The group may have been created.";
+}
 
 export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => void; seedParticipantId?: string }): ReactElement {
   const agents = useStore((s) => s.agents);
@@ -47,6 +56,9 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
   // AD-937: when seeded (the host of a 1:1 being converted to a group), the
   // host is the locked first participant — pre-populated and non-removable.
   const [selected, setSelected] = useState<string[]>(seedParticipantId ? [seedParticipantId] : []);
+  // BF-1119: a group creation is running, and why the last one gave no group ('' when there is nothing to say).
+  const [creating, setCreating] = useState(false);
+  const [note, setNote] = useState('');
 
   function removeSelected(id: string): void {
     if (id === seedParticipantId) return; // AD-937: the seeded host is locked.
@@ -67,8 +79,14 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
     // 2+ agents -> create a group, open the host (first selected crew).
     const callsigns = selected.map((id) => agents.get(id)?.callsign ?? id);
     const title = callsigns.join(', ') || 'New group chat';
+    setNote('');
+    setCreating(true);
     const thread = await createThread({ title, participants: selected });
-    if (!thread) return; // Tier-2 honest-degrade: keep the modal open, no throw
+    setCreating(false);
+    if ('failure' in thread) {
+      setNote(createGroupNote(thread));
+      return;
+    }
     // AD-938: hydrate the new group first so GroupChatHeader / MeetingView and
     // the thread-keyed transcript resolve the moment the host opens.
     setChatThread(thread);
@@ -125,7 +143,7 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
       {/* Selected chips (click to remove -> drops back into the popover list).
           AD-937: the seeded host chip is locked (no remove control). */}
       {selected.length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10, flexShrink: 0, maxHeight: '30%', overflowY: 'auto' }}>
+        <div inert={creating} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10, flexShrink: 0, maxHeight: '30%', overflowY: 'auto' }}>
           {selected.map((id) => {
             const label = agents.get(id)?.callsign ?? id;
             const chipStyle = {
@@ -170,7 +188,7 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
       )}
 
       {/* Picker — AD-917 popover reused as a multi-select selection surface. */}
-      <div style={{ position: 'relative', flex: 1, minHeight: 240 }}>
+      <div inert={creating} style={{ position: 'relative', flex: 1, minHeight: 240 }}>
         <AddParticipantPopover
           existingParticipantIds={selected}
           onAdd={(id) => setSelected((prev) => [...prev, id])}
@@ -180,12 +198,17 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
 
       {/* Actions */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, flexShrink: 0, position: 'sticky', bottom: 0, background: '#08080e' }}>
-        <div style={{ flex: 1 }} />
-        <button
+        <div role="status" data-testid="new-chat-status" style={{ flex: 1, minWidth: 0, fontSize: 11, color: COLOR_ACTIVE, overflowWrap: 'anywhere' }}>
+          {note}
+        </div>
+        <Button
           data-testid="new-chat-start"
           onClick={() => void onStart()}
           disabled={selected.length < 1}
+          pending={creating}
           style={{
+            flexShrink: 0,
+            lineHeight: 'normal',
             cursor: selected.length < 1 ? 'default' : 'pointer',
             fontFamily: "'JetBrains Mono', monospace",
             fontSize: 11,
@@ -199,8 +222,8 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
             opacity: selected.length < 1 ? 0.5 : 1,
           }}
         >
-          Start chat
-        </button>
+          {creating ? 'Creating…' : 'Start chat'}
+        </Button>
       </div>
     </div>
   );
