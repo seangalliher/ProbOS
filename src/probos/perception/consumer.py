@@ -21,6 +21,7 @@ import asyncio
 import logging
 import math
 import time
+from collections import Counter
 from collections.abc import Collection
 from contextlib import asynccontextmanager
 from threading import Lock
@@ -103,6 +104,20 @@ def shared_observation_admits(observation: VisionObservation, agent_id: str, pro
     return source_binding_admits(
         profile_store, agent_id, (_FORCE_DESCRIBE_SOURCE,) if sources is None else sources,
     )
+
+
+def is_usable_description(text: str) -> bool:
+    """BF-1028 (#1963): can ``text``, a vision model's reply, be a description at all?
+
+    No, when it holds no letter of any script (nothing, digits, punctuation, emoji), or when it has four or more
+    characters and at least four in five are the same one. White space does not count. A short answer ("A mug.") and
+    a sentence with a long run in it are usable. Only the form is judged, not whether the text is true. Pure.
+    """
+    marks = [char for char in text if not char.isspace()]
+    if not any(char.isalpha() for char in marks):
+        return False
+    [(_, most)] = Counter(marks).most_common(1)
+    return len(marks) < 4 or 5 * most < 4 * len(marks)
 
 
 class _ForceDescribeProgress:
@@ -281,6 +296,8 @@ class VisionConsumer:
         # operator preview can show WHY frames are being dropped. Each entry:
         # (timestamp, reason, sha_prefix, novelty_score). Capped at 32.
         self._recent_decisions: _deque[tuple[float, str, str, float]] = _deque(maxlen=32)
+        # BF-1028 (#1963): descriptions discarded since start (``is_usable_description``).
+        self._unusable_descriptions: int = 0
         # Set of agent_ids that should receive observations. For v1 this
         # is "every crew agent with vision_capable=True". The consumer
         # writes to each such agent's WorkingMemory on every flagged frame.
@@ -378,7 +395,8 @@ class VisionConsumer:
     def recent_decisions(self, limit: int = 16) -> list[dict[str, Any]]:
         """BF-306: return the most recent supervisor / consumer decisions for
         the operator preview panel. Newest first. Each entry: timestamp +
-        reason ('first_frame'|'novel'|'low_novelty'|'throttled'|'forced'|'busy')
+        reason ('first_frame'|'novel'|'low_novelty'|'throttled'|'forced'|'busy'
+        |'unusable_description', which follows the frame's own admission entry)
         + sha prefix + novelty score in [0, 1].
         """
         items = list(self._recent_decisions)
@@ -508,6 +526,7 @@ class VisionConsumer:
             "cap_reached_session": total_session >= cap_session,
             "cap_reached_day": total_today >= cap_day,
             "next_allowed_in_seconds": round(next_allowed_in, 2),
+            "unusable_descriptions": self._unusable_descriptions,  # BF-1028: frames that gave no sight, since start
         }
 
     def _record_latest_frame(
@@ -776,8 +795,19 @@ class VisionConsumer:
             if session_id:
                 self._budget_current_session_id = session_id
             description = await self._describe(sha)
-        if not description:
-            logger.info("AD-733a: vision LLM returned empty for sha=%s", sha[:8])
+        shown = description[:400]  # what an observation holds; the episode holds the whole reply, so both are judged
+        if not (is_usable_description(description) and is_usable_description(shown)):
+            # BF-1028 (#1963): a model that fails can answer "!!!!!!!!", or nothing. That is not sight: it reaches no
+            # observation, episode or DM. The operator sees the count and the decision; the text is not logged.
+            self._unusable_descriptions += 1
+            self._recent_decisions.append((time.time(), "unusable_description", sha[:8], novelty_score))
+            logger.warning(
+                "BF-1028: the vision model gave no usable description for sha=%s (%s characters, number %d since "
+                "start); nothing was stored and a later frame is described instead",
+                sha[:8], len(description), self._unusable_descriptions,
+            )
+            if not is_forced:
+                self._supervisor.forget_baseline()  # an unchanged scene is still undescribed
             return None
 
         # 4) Write to every registered observer's WorkingMemory.
@@ -797,7 +827,7 @@ class VisionConsumer:
         obs = VisionObservation(
             timestamp=time.time(),
             attachment_ref=sha,
-            description=description[:400],
+            description=shown,
             novelty_score=novelty_score,
             subject_identity=subject_identity,
             session_id=session_id,
@@ -1353,6 +1383,7 @@ class VisionConsumer:
 __all__ = [
     "VisionConsumer",
     "get_or_create_working_memory",
+    "is_usable_description",
     "parse_bound_agent_ids",
     "reset_working_memories_for_tests",
     "shared_observation_admits",
