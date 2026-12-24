@@ -459,13 +459,20 @@ def _disk_full(*_args: Any, **_kwargs: Any) -> Path:
 
 
 @until_built("#1806")
-@pytest.mark.parametrize("given", ["probos/security/file_access.py", ".env", "CODEOWNERS"], ids=["package", "dotenv", "document"])
+@pytest.mark.parametrize(("given", "rule"), [
+    ("probos/security/file_access.py", "Captain document write refused (BF-943"),
+    (".env", "Captain document write refused (BF-943"),
+    ("CODEOWNERS", "Captain document write refused (BF-943"),
+    ("config/standing_orders/federation.md", "Constitution write refused (AD-1344)"),  # BF-1127 (#2251)
+    ("credential_vault.json", "Protected write refused (BF-911)"),  # BF-1127 (#2251)
+], ids=["package", "dotenv", "document", "constitution", "vault"])
 @pytest.mark.parametrize("tool_id", ["write_file", "edit_file"])
 async def test_r14_a_refusal_carries_the_tools_mark_and_is_no_tool_defect(
-    vessel: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, tool_id: str, given: str,
+    vessel: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, tool_id: str, given: str, rule: str,
 ) -> None:
     """R14 (kills W6, W7): write_file and edit_file answer the documents rule's refusal of a package path, the writer-root
-    ``.env`` and a document as ``<tool id> refused: <the rule's text>``. Passed to both detectors as the tools return
+    ``.env`` and a document as ``<tool id> refused: <the rule's text>``, and since BF-1127 the Constitution rule's
+    refusal (AD-1344) and the protected-file rule's (BF-911) too. Passed to both detectors as the tools return
     them, two identical refusals in one run give neither a defect; two identical genuine failures of the same tool
     beside them still do (the premise and the control)."""
     tool = WriteFileTool(SimpleNamespace()) if tool_id == "write_file" else EditFileTool(SimpleNamespace())
@@ -475,7 +482,7 @@ async def test_r14_a_refusal_carries_the_tools_mark_and_is_no_tool_defect(
     assert _tree(vessel.root) == before
     error = refused[0].error or ""
     assert refused[1].error == error, "premise: two identical results"
-    assert error.startswith(f"{tool_id} refused: Captain document write refused (BF-943"), error
+    assert error.startswith(f"{tool_id} refused: {rule}"), error
     assert is_caller_input_error(tool_id, error)
     monkeypatch.setattr(swe_tools, "_resolve_path", _disk_full)
     failed = [await tool.invoke({"path": str(vessel.work / "ok.py"), **edit}) for _ in range(2)]

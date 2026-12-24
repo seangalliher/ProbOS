@@ -16,6 +16,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **Time is given in UTC.** An instant without an offset is refused, because reading local time as UTC would move a stasis by hours without a sign.
 - **Rejected.** An HTTP route on the running vessel: the running clock holds its rows in memory. A copy of the ledger made by the command: the insert is one transaction, and the operator's steps take the copy.
 
+### #2251 -- BF-1127 slice 2: both readers answer the read policy in one way (2026-12-24, #2251)
+- **The rule.** When the read policy refuses the path of a `read_file` or `codebase_read_source` call, the answer begins with the tool's id and ` refused: ` and ends with the next action. Only the policy's own decision about the path is marked. A denial that the verified reader raises later, such as a file that changed while it was read, is still a failure, because it reports the state of the host and not a decision about the request.
+- **A policy that cannot decide refuses.** A path that cannot be followed, or a floor that cannot be read, is refused by design, so that answer is marked too, as slice 1 decided for the write rules.
+- **Rejected.** Marking in the tool's outer handler: it would also mark the verified reader's denials. One helper for both readers: it would move `read_file`'s return for no change in behaviour.
+
+### #2251 -- BF-1127: every write rule's refusal carries the tool's mark (2026-12-23, #2251)
+- **The rule.** When one of the three write rules (the Constitution, the Captain's documents, protected config and credential files) refuses a call of `write_file`, `edit_file` or `apply_patch`, the answer begins with the tool's id and ` refused: `. The mark is what keeps a policy's answer out of the fault records; the rules' own texts carry none, because writers without a tool id use them too.
+- **"Cannot verify" is a refusal, not a failure.** A rule that cannot examine a path refuses the write by design, so that answer is marked as well. The existing WARNING line names the rule that refused and its reason code, the same as for an ordinary refusal; it does not show why the check failed. That cause (the step that failed and the exception's name) is in the text the tool returns.
+- **Rejected.** Teaching the detectors the rules' texts: a reworded rule would silently bring the false fault back. One shared helper for all returns: it would change the census of refusals for no change in behaviour.
+
 ### #1963 -- BF-1028 slice 1: a model's answer is not sight until it can be a description (2026-12-23, #1963)
 - **The rule.** A vision model's text is judged by its form before anything stores or shares it, in each form in which it is kept: the whole reply for the episode, the first 400 characters for the observation. No letter of any script, or four in five characters the same, means nothing was seen. The rule says nothing about whether a description is true.
 - **Length is no criterion.** The issue proposed to refuse answers far below a floor. "A mug." is a complete answer, so the rule has no floor.
