@@ -180,24 +180,34 @@ async def _run(runtime: Any, console: Console, harness: Any, store: Any, target:
 
     passed_count = 0
     skipped_count = 0
+    unmeasured_count = 0
     baseline_count = 0
     agent_ids = set()
     for r in results:
         agent_label = r.agent_id[:12] if r.agent_id != "__crew__" else "[bold]CREW[/bold]"
         # AD-1428 S4 (#2076): a skip row measured nothing, so it is shown and counted as a skip, not as a pass.
         skipped = r.details.get("skipped") is True
+        # BF-1129 (#2254): the judge or the test failed, so the row is no verdict. A held gauge (BF-923) is
+        # inconclusive without an error and is shown with its score.
+        unmeasured = not skipped and r.inconclusive and r.error is not None
         score_style = "dim" if skipped else "green" if r.passed else "red"
         has_baseline = baseline_exists.get(f"{r.agent_id}:{r.test_name}", False)
+        if unmeasured:
+            pass_cell = "[dim]n/m[/dim]"
+        else:
+            pass_cell = "[dim]skip[/dim]" if skipped else "[green]Y[/green]" if r.passed else "[red]N[/red]"
         table.add_row(
             agent_label,
             r.test_name,
             str(r.tier),
-            f"[{score_style}]{r.score:.3f}[/{score_style}]",
-            "[dim]skip[/dim]" if skipped else "[green]Y[/green]" if r.passed else "[red]N[/red]",
+            "[dim]-[/dim]" if unmeasured else f"[{score_style}]{r.score:.3f}[/{score_style}]",
+            pass_cell,
             "[green]Y[/green]" if has_baseline else "-",
         )
         if skipped:
             skipped_count += 1
+        elif unmeasured:
+            unmeasured_count += 1
         elif r.passed:
             passed_count += 1
         if has_baseline:
@@ -205,9 +215,11 @@ async def _run(runtime: Any, console: Console, harness: Any, store: Any, target:
         agent_ids.add(r.agent_id)
 
     console.print(table)
+    unmeasured_note = f", {unmeasured_count} not measured (n/m)" if unmeasured_count else ""
     console.print(
         f"  [dim]{len(agent_ids)} agents, {len(results)} tests, "
-        f"{passed_count} passed, {skipped_count} skipped, {baseline_count} baselines established[/dim]"
+        f"{passed_count} passed, {skipped_count} skipped, {baseline_count} baselines established"
+        f"{unmeasured_note}[/dim]"
     )
 
 
@@ -224,6 +236,7 @@ async def _agent_summary(runtime: Any, console: Console, store: Any, identifier:
     console.print(Panel(
         f"Agent: [cyan]{callsign}[/cyan] ({agent.id[:12]})\n"
         f"Tests run: {summary['tests_run']}  |  "
+        f"Not measured: {summary.get('tests_unmeasured', 0)}  |  "
         f"Passed: {summary['tests_passed']}  |  "
         f"Pass rate: {summary['pass_rate']:.1%}  |  "
         f"Baseline: {'[green]set[/green]' if summary['baseline_set'] else '[dim]not set[/dim]'}",
@@ -239,6 +252,9 @@ async def _agent_summary(runtime: Any, console: Console, store: Any, identifier:
         table.add_column("Timestamp", style="dim")
 
         for test_name, info in sorted(latest.items()):
+            if info.get("unmeasured", False):  # BF-1129 (#2254): the judge or the test failed
+                table.add_row(test_name, "[dim]-[/dim]", "[dim]n/m[/dim]", _fmt_ts(info["timestamp"]))
+                continue
             score_style = "green" if info["passed"] else "red"
             table.add_row(
                 test_name,

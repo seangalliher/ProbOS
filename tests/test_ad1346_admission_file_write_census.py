@@ -180,7 +180,8 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
         # (_set_aside deletes a reservation whose rename failed), fdopen -1 (save opens its temporary file by name).
         # AD-1332 S1 (#1535) (swe_harness/apply_patch.py): unlink +1 (remove_file), replace +1 and open +1 (write_atomic's
         # "xb" temporary file).
-        "unlink": 74,
+        # BF-1018 S2 (#1927) (__main__.py): unlink +1 (the record-stasis command removes its pidfile).
+        "unlink": 75,
         "rmtree": 16,
         "copy2": 2,
         "copyfile": 1,

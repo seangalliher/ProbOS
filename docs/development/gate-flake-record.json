@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "last_reviewed": "2026-12-23",
+  "last_reviewed": "2026-12-24",
   "schema_notes": [
     "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
     "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
@@ -651,6 +651,37 @@
             "started_at": "2026-12-16T14:00:18.781923+00:00",
             "head": "6e55ff9fc2166ce22636b9b40603189726cec268",
             "workers": 8
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1378_s0_host_client.py::test_a_worker_that_closes_its_output_but_keeps_running_is_killed",
+      "status": "fixed",
+      "class": "C",
+      "marked": false,
+      "repaired_by": [
+        "BF-1106"
+      ],
+      "issue": 2231,
+      "mechanism": "Not load: the interpreter differed. Run bf-1037-s6 (4 workers, tree 98ecdcb7) used a scratch venv made by uv sync, whose python.exe is CPython's venv launcher; it holds the worker's stdout pipe open until the process tree ends, so the client saw no end of output inside the test's 30 s wait. Run bf-1037-s6b of the same tree and head passed at 4 workers after that venv's python.exe and pythonw.exe were replaced by uv's launcher files (both manifests name the same interpreter path; see #2228 comment 7945664380). BF-1106 (#2231, PR #2236) runs this test's worker on the base interpreter, documents the call's deadline as the client's bound behind such a launcher, and adds a separate process_timing test for that case.",
+      "evidence": [
+        {
+          "tree": "98ecdcb711431589e5560a327745e6d4c94649a3",
+          "failed": {
+            "manifest": "20261222T073230.305988Z-bf-1037-s6-a283a88c0239-p33316-9024a22e.json",
+            "label": "bf-1037-s6",
+            "started_at": "2026-12-22T07:32:30.339543+00:00",
+            "head": "a283a88c0239f5f0eee5980a75b4e2c55b855729",
+            "workers": 4,
+            "message": "TimeoutError"
+          },
+          "passed": {
+            "manifest": "20261222T095028.260372Z-bf-1037-s6b-a283a88c0239-p54256-497d24ad.json",
+            "label": "bf-1037-s6b",
+            "started_at": "2026-12-22T09:50:28.290469+00:00",
+            "head": "a283a88c0239f5f0eee5980a75b4e2c55b855729",
+            "workers": 4
           }
         }
       ]
@@ -1836,6 +1867,37 @@
             "label": "ad-1337-1560",
             "started_at": "2026-11-23T22:05:21.772678+00:00",
             "head": "108a7fffb98ac20bd30c314cf16f0f54250c2bc1",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_trust_dampening.py::TestDampeningIntegration::test_full_cascade_scenario",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "2478eecb"
+      ],
+      "issue": 1523,
+      "mechanism": "The test expected the third record_outcome to fall inside a real 10 ms cascade cooldown (cascade_cooldown_seconds=0.01). At 3 workers on tree fca4db05 (run bf1127) the clock had passed the cooldown by that call, so the breaker reset and alpha was 3.0 instead of 2.5; the node passed in run bf1127b of the same tree and head at 3 workers. Python 3.12's time.monotonic() on Windows advances in steps of about 15.6 ms (GetTickCount64; measured 15 to 16 ms on the gate host), so one step between the two calls is enough; load makes it likelier but is not required. trust.py behaved as designed. Repaired by driving the test from a fake clock: no real time is left in it, so it is not marked process_timing.",
+      "evidence": [
+        {
+          "tree": "fca4db05ad58262f22356157cd7e760a8a694371",
+          "failed": {
+            "manifest": "20261224T093028.626851Z-bf1127-166c75ef03a4-p80972-c6dc3d42.json",
+            "label": "bf1127",
+            "started_at": "2026-12-24T09:30:28.659486+00:00",
+            "head": "166c75ef03a4c86d57c6bd34de5f7a9392235f98",
+            "workers": 3,
+            "message": "assert 3.0 == 2.5 ± 2.5e-06\n  \n  comparison failed\n  Obtained: 3.0\n  Expected: 2.5 ± 2.5e-06"
+          },
+          "passed": {
+            "manifest": "20261224T104323.452439Z-bf1127b-166c75ef03a4-p31320-9b187e25.json",
+            "label": "bf1127b",
+            "started_at": "2026-12-24T10:43:23.481652+00:00",
+            "head": "166c75ef03a4c86d57c6bd34de5f7a9392235f98",
             "workers": 3
           }
         }

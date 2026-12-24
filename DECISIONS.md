@@ -16,6 +16,25 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **A post that wakes nobody never waits.** It skips the coalescing timer, because on the timer it would replace a post that somebody must hear.
 - **Rejected.** Recognising the notice by its display name or by the author `system`: the posts about agent work have that author and must wake the members they name. A context variable: it works, but nothing at the call shows it. Which other system posts may wake the crew is not decided here.
 
+### #2254 -- BF-1129 slice 2: the same rule for the domain probes and the abstention probe (2026-12-24, #2254)
+- **The rule.** Slice 1's rule now holds for the five Tier-2 domain probes and the memory abstention probe: a score is stored only when every scenario or question that needed the judge got a number.
+- **Who failed.** An empty reply is the agent's own and scores 0.0 in a domain probe without asking the judge. A reply that the judge did not score has no score, and no verdict drawn from one.
+- **Keywords.** The abstention probe scores by keywords only when no judge is configured, never because the judge failed. The memory probes that have their own heuristic are unchanged.
+- **Rejected.** The mean of the scenarios that were scored: they differ in difficulty, so the score would move with which call failed.
+
+### #2254 -- BF-1129: a judge that failed says nothing about the agent (2026-12-24, #2254)
+- **The rule.** BF-711's rule now holds for the personality, confabulation and temperament probes: a run whose judge failed is `inconclusive`, with `passed` False and an error that names what the judge did. A temperament profile has no pass mark, and an unmeasured one still does not pass.
+- **All or nothing.** A score is stored only when the judge answered every trait or axis. The distance over four traits is not the distance over five, so a partial score would move with the judge's health. What was answered stays in the details.
+- **Another instrument is not a stand-in.** The confabulation probe scores by keywords only when no judge is configured, never because the judge failed.
+- **The display.** `/qualify` shows a row as not measured when it is `inconclusive` and has an error. A gauge held from drift (BF-923) is `inconclusive` without an error and keeps its score.
+- **Rejected.** The score 0.0, which reads as total failure wherever the flag is not shown; rewriting rows that an earlier outage stored.
+
+### #1927 -- BF-1018 slice 2: a person may add a past stasis, and nobody may remove one (2026-12-24, #1927)
+- **The rule.** The ledger stays append-only. A stasis that no clock saw is added as one row with the source `operator`, by an offline command, with the vessel down. The row may not share time with another, and it may not reach past the last-alive mark, because the next start records the stop the vessel is in.
+- **The vessel's own row stays its own.** `VesselClock.start()` does not change, and it never guesses a missing stasis from logs or other stores: a wrong row has no supported removal.
+- **Time is given in UTC.** An instant without an offset is refused, because reading local time as UTC would move a stasis by hours without a sign.
+- **Rejected.** An HTTP route on the running vessel: the running clock holds its rows in memory. A copy of the ledger made by the command: the insert is one transaction, and the operator's steps take the copy.
+
 ### BF-1128 -- a Personnel write is held by its row, outside its panel (`2026-12-24`, #2034 F171, F174, F299)
 - **The rule.** The writes of Standing Orders and Skill records are held by row in `crewWrites.ts`, for the life of the page. While one runs its row is pending, and the row then says what the vessel did not confirm. An OK answer reads the list again; any other answer does not. A failed read shows its status, never an empty list.
 - **Why.** Five writes showed nothing when the vessel refused, two failed reads read as "none", and an armed confirmation or a late error could show under another crew member.
