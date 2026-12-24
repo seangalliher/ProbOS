@@ -1065,6 +1065,24 @@ async def propose_vision_capability(
     )
 
 
+def _apply_vision_to_observers(runtime: Any, agent_id: str, enabled: bool) -> None:
+    """BF-1026 (#1960): a grant or a revoke reaches the running vision consumer, not only the next start.
+
+    The setting is held per agent type, so every registered agent of that type starts or stops receiving described
+    frames, as at startup (``startup/finalize.py``). Without a consumer (perception off) there is nothing to update.
+    """
+    consumer = getattr(runtime, "vision_consumer", None)
+    if consumer is None:
+        return
+    agent_type = runtime.registry.get(agent_id).agent_type
+    for member in runtime.registry.all():
+        if member.agent_type == agent_type:
+            if enabled:
+                consumer.register_observer(member.id)
+            else:
+                consumer.unregister_observer(member.id)
+
+
 @router.post("/{agent_id}/vision-capability/approve")
 async def approve_vision_capability(
     agent_id: str,
@@ -1102,6 +1120,7 @@ async def approve_vision_capability(
                 status_code=404,
                 detail=f"Agent {agent_id} not found in registry",
             )
+        _apply_vision_to_observers(runtime, agent_id, True)  # BF-1026 (#1960): the running consumer too
 
     try:
         runtime.emit_event(
@@ -1173,6 +1192,7 @@ async def set_vision_capability(
             status_code=404,
             detail=f"Agent {agent_id} not found in registry",
         )
+    _apply_vision_to_observers(runtime, agent_id, req.enabled)  # BF-1026 (#1960): the running consumer too
     # 2) persist the override (survives restart; re-applied at boot).
     _vov.set_override(agent_type, req.enabled)
 

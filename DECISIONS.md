@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1960 -- BF-1026 slice 1: a change of ambient vision holds at the next frame, for the whole type (2026-12-24, #1960)
+- **The rule.** A route that changes a member's ambient vision also changes the running consumer's list, for every registered agent of that type. The list after a change is the list a restart would build. A revoke may not wait for a restart.
+- **Why the type.** The crew directory, the override file and startup all hold the setting per agent type; the consumer was the one place that did not follow.
+- **Notices follow delivery.** A member is asked to speak about a frame only when that frame was delivered to it.
+- **Rejected.** A question to the crew directory on every delivery: existing tests register members by hand, and the consumer would depend on the directory. A listener on the audit event: its emission may fail with a log line, and a privacy control may not hang on that.
+
 ### #2165 -- BF-1131: the author of a post says when it wakes nobody (2026-12-24, #2165)
 - **The rule.** A Ward Room post wakes the crew unless its author passes `wakes_crew=False`. The mark travels in the post's event, and only an event that has it is ignored by the router. Today one post has it: the notice that a named member is stopped by the Captain.
 - **Why in the event.** The event is sent before `create_post` returns, so the router cannot know the id of its own post in time, and the event may pass through JetStream or outlive a restart. BF-1072 left this mark out because it widens a shared shape; it is added here as the whole of a slice, and the event of every other post is unchanged.
