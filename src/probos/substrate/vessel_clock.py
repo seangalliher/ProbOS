@@ -18,6 +18,11 @@ persisted (a heartbeat, or the final mark of a clean ``stop()``) and the
 previous session record's shutdown time, to the boot time. The heartbeat
 bounds what a crash leaves unknown to one period. Nothing here deletes a row.
 
+A stasis that no clock saw (an older build started first, or the clock could not
+start) is added later by ``record_past_stasis``, the work of ``probos
+record-stasis``: one row with the source ``operator``, with the vessel down. The
+next ``start()`` loads it like any other row.
+
 Layer: Substrate. The module imports only the standard library and, lazily,
 the default connection factory, so every layer may depend on it. Consumers get
 the one instance by constructor injection; the runtime holds it as
@@ -32,6 +37,7 @@ import logging
 import math
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
@@ -44,6 +50,12 @@ VESSEL_CLOCK_DB = "vessel_clock.db"
 
 DEFAULT_HEARTBEAT_SECONDS = 60.0
 """How often a running vessel persists its last-alive mark: the most a crash can leave unknown."""
+
+OPERATOR_SOURCE = "operator"
+"""The source of a row that ``record_past_stasis`` added."""
+
+EARLIEST_STASIS_WALL = 1_000_000_000.0
+"""2001-09-09, long before any vessel: a smaller start is no wall time (``20261201`` read as seconds is in 1970)."""
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS stasis_interval (
@@ -80,6 +92,7 @@ class StasisInterval:
 
     ``source`` names the mark that bounded the start: ``"heartbeat"`` (the clock's own
     last-alive mark) or ``"session_record"`` (the shutdown time in ``session_last.json``).
+    ``"operator"`` marks a row a person added later (``record_past_stasis``).
 
     BF-1041: ``stop`` says how the run before the stasis ended: ``"clean"`` (its clock's
     ``stop()`` saved the final mark), ``"unclean"`` (that run started the clock and never
@@ -100,6 +113,37 @@ class StasisInterval:
     @property
     def seconds(self) -> float:
         return self.end_wall - self.start_wall
+
+
+class PastStasisRefused(ValueError):
+    """``record_past_stasis`` refused the interval; its text says why. Nothing was written."""
+
+
+@dataclass(frozen=True)
+class PastStasisResult:
+    """What ``record_past_stasis`` did. ``rows`` is the ledger after it, oldest first.
+
+    ``added`` is False for a dry run and when the ledger already held the same interval
+    (``already_recorded``).
+    """
+
+    interval: StasisInterval
+    added: bool
+    already_recorded: bool
+    rows: tuple[StasisInterval, ...]
+
+
+def utc_text(wall_ts: float) -> str:
+    """A wall timestamp as UTC text to the second, such as ``2026-12-01T07:17:40Z``."""
+    return datetime.fromtimestamp(wall_ts, UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+async def _read_intervals(db: Any) -> list[StasisInterval]:
+    """Every row of the ledger, oldest first."""
+    cursor = await db.execute(
+        "SELECT start_wall, end_wall, source FROM stasis_interval ORDER BY start_wall, id",
+    )
+    return [StasisInterval(float(r[0]), float(r[1]), str(r[2])) for r in await cursor.fetchall()]
 
 
 class VesselClock:
@@ -273,11 +317,7 @@ class VesselClock:
         BF-1041: the flag is True when the previous run's ``stop()`` saved its final mark, False
         when that run started the clock and never did, and None when no run has written it.
         """
-        cursor = await self._db.execute(
-            "SELECT start_wall, end_wall, source FROM stasis_interval ORDER BY start_wall, id",
-        )
-        rows = await cursor.fetchall()
-        self._intervals = [StasisInterval(float(r[0]), float(r[1]), str(r[2])) for r in rows]
+        self._intervals = await _read_intervals(self._db)
         self._index()
         cursor = await self._db.execute("SELECT last_alive_wall FROM vessel_alive WHERE id = 1")
         row = await cursor.fetchone()
@@ -343,3 +383,83 @@ def active_age(clock: VesselClock | None, since_wall: float, now_wall: float) ->
     if clock is None:
         return now_wall - since_wall
     return clock.to_active(now_wall) - clock.to_active(since_wall)
+
+
+async def record_past_stasis(
+    db_path: str,
+    start_wall: float,
+    end_wall: float,
+    *,
+    dry_run: bool = False,
+    connection_factory: "ConnectionFactory | None" = None,
+    wall_fn: Callable[[], float] = time.time,
+) -> PastStasisResult:
+    """BF-1018 (#1927): add one stasis that no clock recorded to the ledger at ``db_path``.
+
+    For the operator's command, with the vessel down: a running clock holds its rows in
+    memory and would not see the new one. The caller makes sure that no vessel runs on the
+    data directory and that the ledger exists.
+
+    Refused with ``PastStasisRefused``, and nothing written: a value that is not finite, a
+    start that is no wall time, a start at or after the end, an end in the future, time shared
+    with a recorded stasis, a ledger no vessel has run on, and an end after the last-alive
+    mark, because the next ``start()`` records the stop the vessel is in. An interval the
+    ledger already holds is not added again. The check and the insert are one transaction,
+    and nothing is read after the commit. A database failure propagates.
+
+    With no ``connection_factory``, a dry run goes through BF-906's read-only connection, which
+    never creates the file. A supplied factory is asked for its ordinary connection, because the
+    protocol has no other; a dry run then still sends no write.
+    """
+    now, start, end = _finite(wall_fn()), _finite(start_wall), _finite(end_wall)
+    if now is None or start is None or end is None:
+        raise PastStasisRefused("the start, the end and the wall clock must be finite numbers")
+    if start < EARLIEST_STASIS_WALL:
+        raise PastStasisRefused(
+            "the start is no wall time of a vessel; give an instant such as 2026-12-01T07:17:40Z"
+        )
+    if not start < end:
+        raise PastStasisRefused("a stasis must start before its end")
+    if end > now:
+        raise PastStasisRefused("the stasis ends in the future")
+    interval = StasisInterval(start, end, OPERATOR_SOURCE)
+    db: Any
+    if connection_factory is None:
+        from probos.storage.sqlite_factory import default_factory
+
+        db = await default_factory.connect(db_path, read_only=dry_run)
+    else:
+        db = await connection_factory.connect(db_path)
+    try:
+        if not dry_run:
+            await db.execute("BEGIN IMMEDIATE")  # no other writer between the check and the insert
+        rows = await _read_intervals(db)
+        already = any(iv.start_wall == start and iv.end_wall == end for iv in rows)
+        if not already:
+            cursor = await db.execute("SELECT last_alive_wall FROM vessel_alive WHERE id = 1")
+            mark = await cursor.fetchone()
+            last_alive = _finite(mark[0]) if mark else None
+            if last_alive is None:
+                raise PastStasisRefused("the ledger holds no last-alive mark, so no vessel has run on it")
+            for iv in rows:
+                if iv.start_wall < end and start < iv.end_wall:
+                    raise PastStasisRefused(
+                        f"the stasis overlaps the recorded one from {utc_text(iv.start_wall)} to "
+                        f"{utc_text(iv.end_wall)} ({iv.source})"
+                    )
+            if end > last_alive:
+                raise PastStasisRefused(
+                    f"the stasis ends after the last-alive mark {utc_text(last_alive)}; the next start "
+                    "records the stop the vessel is in"
+                )
+        if not dry_run and not already:
+            await db.execute(
+                "INSERT INTO stasis_interval (start_wall, end_wall, source, recorded_at) VALUES (?, ?, ?, ?)",
+                (start, end, OPERATOR_SOURCE, now),
+            )
+            await db.commit()  # the one row, whole or not at all
+            # No read here: if it failed, a committed row would be reported as a failure.
+            rows = sorted([*rows, interval], key=lambda iv: iv.start_wall)
+        return PastStasisResult(interval, not dry_run and not already, already, tuple(rows))
+    finally:
+        await db.close()  # without a commit SQLite rolls the transaction back

@@ -2587,6 +2587,107 @@ def _cmd_rebuild_episodic(args: argparse.Namespace) -> int:
     return _asyncio.run(_run())
 
 
+def _stasis_instant(text: str) -> float:
+    """BF-1018 (#1927): one ``--start`` or ``--end`` as wall seconds: a number, or ISO 8601 with a UTC offset."""
+    from datetime import datetime
+
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    try:
+        instant = datetime.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is neither wall seconds nor an ISO 8601 instant such as 2026-12-01T07:17:40Z"
+        ) from None
+    if instant.tzinfo is None:
+        raise argparse.ArgumentTypeError(f"{text!r} names no UTC offset; end a UTC time with Z")
+    return instant.timestamp()
+
+
+def _cmd_record_stasis(args: argparse.Namespace) -> int:
+    """Handle ``probos record-stasis`` (BF-1018, #1927): add one past stasis to the vessel clock's ledger.
+
+    For a stasis no clock saw, such as one that an older build started after. The rules and the row are
+    ``record_past_stasis``'s. The vessel must be down: a writing run holds the AD-816 pidfile from before the
+    read until after the commit, as ``probos reset`` does; a dry run only asks who holds it. The command never
+    creates a ledger: it looks before it takes the pidfile, which would create a missing directory, and again once
+    it holds the pidfile, because a reset may have ended in between. A dry run reads only.
+
+    Exit codes: 0 added, already recorded or dry run; 1 refused, or the ledger cannot be used; 2 a vessel runs on
+    the data directory, or its files cannot be locked; 3 no ledger.
+    """
+    import sqlite3 as _sqlite3
+
+    from probos.pidfile_guard import (
+        AnotherInstanceRunning,
+        PidfileLockUnavailable,
+        acquire_pidfile,
+        assert_no_other_instance,
+    )
+    from probos.substrate.vessel_clock import VESSEL_CLOCK_DB, PastStasisRefused, record_past_stasis, utc_text
+
+    console = Console(soft_wrap=True)
+
+    def _say(text: str) -> None:
+        console.print(text, markup=False, emoji=False, highlight=False)
+
+    data_dir = (getattr(args, "data_dir", None) or _default_data_dir()).resolve()
+    stasis_ledger = data_dir / VESSEL_CLOCK_DB
+
+    def _no_ledger() -> int:
+        _say(f"record-stasis: no vessel clock ledger at {stasis_ledger}; nothing was changed.")
+        return 3
+
+    if not stasis_ledger.is_file():  # before the pidfile is touched
+        return _no_ledger()
+    dry_run = bool(getattr(args, "dry_run", False))
+    stasis_pidfile: Path | None = None
+    try:
+        if dry_run:
+            assert_no_other_instance(data_dir)  # a dry run leaves no file
+        else:
+            stasis_pidfile = acquire_pidfile(data_dir)
+            if not stasis_ledger.is_file():  # a reset ended before the pidfile was ours
+                return _no_ledger()
+        result = asyncio.run(record_past_stasis(str(stasis_ledger), args.start, args.end, dry_run=dry_run))
+    except (AnotherInstanceRunning, PidfileLockUnavailable) as exc:
+        _say(f"record-stasis: {exc}")
+        _say("record-stasis works with the vessel down. Nothing was changed.")
+        return 2
+    except PastStasisRefused as exc:
+        _say(f"record-stasis refused: {exc}. Nothing was changed.")
+        return 1
+    except _sqlite3.Error as exc:
+        if not stasis_ledger.is_file():  # a dry run found it gone, and created none
+            return _no_ledger()
+        _say(f"record-stasis: the ledger {stasis_ledger} cannot be used: {exc}. Nothing was changed.")
+        return 1
+    finally:
+        if stasis_pidfile is not None:
+            try:
+                stasis_pidfile.unlink(missing_ok=True)
+            except OSError as exc:  # it names a finished process, which the next start removes
+                _say(f"record-stasis: the pidfile {stasis_pidfile} was not removed: {exc}")
+
+    def _row(start: float, end: float, source: str) -> str:
+        return f"{utc_text(start)} to {utc_text(end)}  {(end - start) / 3600.0:.2f} h  {source}"
+
+    added = _row(result.interval.start_wall, result.interval.end_wall, result.interval.source)
+    if result.already_recorded:
+        _say("Already recorded; nothing was added.")
+    elif result.added:
+        _say(f"Added: {added}")
+    else:
+        _say(f"Would add: {added}")
+        _say("Dry run; nothing was changed.")
+    _say(f"The ledger holds {len(result.rows)} row(s):")
+    for iv in result.rows:
+        _say(f"  {_row(iv.start_wall, iv.end_wall, iv.source)}")
+    return 0
+
+
 def _cmd_migrate(args: argparse.Namespace) -> int:
     """Handle ``probos migrate <openclaw|hermes> ...`` (AD-808)."""
     from probos.migration import (
@@ -4694,6 +4795,27 @@ def main() -> None:
         help="Only replay rows created at or after this ISO date (e.g. 2026-05-01)",
     )
 
+    # --- probos record-stasis (BF-1018, #1927) ---
+    record_stasis_parser = subparsers.add_parser(
+        "record-stasis",
+        help="Add one past stasis the vessel clock never saw to its ledger, with the vessel down (BF-1018)",
+    )
+    record_stasis_parser.add_argument(
+        "--start", type=_stasis_instant, required=True, metavar="INSTANT",
+        help="When the vessel stopped: ISO 8601 with a UTC offset (2026-12-01T07:17:40Z), or wall seconds",
+    )
+    record_stasis_parser.add_argument(
+        "--end", type=_stasis_instant, required=True, metavar="INSTANT",
+        help="When the vessel started again, in the same form",
+    )
+    record_stasis_parser.add_argument(
+        "--dry-run", action="store_true", help="Check the stasis and show the row; write nothing",
+    )
+    record_stasis_parser.add_argument(
+        "--data-dir", type=Path, default=argparse.SUPPRESS,  # BF-916: a --data-dir before the command is kept
+        help="Data directory (default: platform path)",
+    )
+
     # --- probos qa run-contracts (AD-713 / better-agents) ---
     qa_parser = subparsers.add_parser("qa", help="Quality / behavior contract commands")
     qa_sub = qa_parser.add_subparsers(dest="qa_cmd", required=True)
@@ -4844,6 +4966,10 @@ def main() -> None:
     if args.command == "rebuild-episodic":
         import sys
         sys.exit(_cmd_rebuild_episodic(args))
+
+    if args.command == "record-stasis":  # BF-1018 (#1927)
+        import sys
+        sys.exit(_cmd_record_stasis(args))
 
     if args.command == "qa":
         import sys
