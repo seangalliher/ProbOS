@@ -416,29 +416,37 @@ class QualificationStore:
     async def get_agent_summary(self, agent_id: str) -> dict:
         """Aggregate summary across all tests for an agent.
 
-        Pass flags and scores as stored (#2200, G4, accepted): ``tests_passed`` and ``pass_rate`` count every row whose
-        ``passed`` is set, a skip that passed included, and ``latest_results`` shows a skipped or inconclusive row's
-        score and pass flag without saying it measured nothing. Its one production caller is ``/qualify``'s agent view
-        (``commands_qualification._agent_summary``).
+        Pass flags and scores as stored (#2200, G4, accepted): ``tests_passed`` and ``pass_rate`` count every measured
+        row whose ``passed`` is set, a skip that passed included, and ``latest_results`` shows a skipped row's score
+        and pass flag without saying it measured nothing. BF-1129 (#2254): a run that failed to measure
+        (``inconclusive`` with an ``error``: the judge or the test failed) is counted in ``tests_unmeasured``, left out
+        of ``tests_passed`` and ``pass_rate`` whatever its ``passed``, and marked ``unmeasured`` in ``latest_results``.
+        An inconclusive row without an error (BF-923's held gauges) counts as a measured one. Its one production caller
+        is ``/qualify``'s agent view (``commands_qualification._agent_summary``).
         """
         if self._db is None:
             return {
                 "agent_id": agent_id,
                 "tests_run": 0,
                 "tests_passed": 0,
+                "tests_unmeasured": 0,
                 "pass_rate": 0.0,
                 "baseline_set": False,
                 "latest_results": {},
             }
         # Total count and pass count
         cursor = await self._db.execute(
-            "SELECT COUNT(*), SUM(passed) FROM qualification_results "
-            "WHERE agent_id = ?",
+            # BF-1129 (#2254): both counts read one ``unmeasured``, so the pass rate stays at or below 100%.
+            "SELECT COUNT(*), SUM(CASE WHEN unmeasured THEN 0 ELSE passed END), SUM(unmeasured) FROM "
+            "(SELECT passed, (inconclusive = 1 AND error IS NOT NULL) AS unmeasured FROM qualification_results "
+            "WHERE agent_id = ?)",
             (agent_id,),
         )
         row = await cursor.fetchone()
         tests_run = row[0] or 0
         tests_passed = int(row[1] or 0)
+        tests_unmeasured = int(row[2] or 0)
+        measured = tests_run - tests_unmeasured
 
         # Baseline exists?
         cursor = await self._db.execute(
@@ -460,7 +468,7 @@ class QualificationStore:
         latest_results: dict[str, dict] = {}
         for tn in test_names:
             cursor = await self._db.execute(
-                "SELECT score, passed, timestamp FROM qualification_results "
+                "SELECT score, passed, timestamp, inconclusive, error FROM qualification_results "
                 "WHERE agent_id = ? AND test_name = ? "
                 "ORDER BY timestamp DESC LIMIT 1",
                 (agent_id, tn),
@@ -471,13 +479,15 @@ class QualificationStore:
                     "score": lr[0],
                     "passed": bool(lr[1]),
                     "timestamp": lr[2],
+                    "unmeasured": bool(lr[3]) and lr[4] is not None,
                 }
 
         return {
             "agent_id": agent_id,
             "tests_run": tests_run,
             "tests_passed": tests_passed,
-            "pass_rate": tests_passed / tests_run if tests_run > 0 else 0.0,
+            "tests_unmeasured": tests_unmeasured,
+            "pass_rate": tests_passed / measured if measured > 0 else 0.0,
             "baseline_set": baseline_set,
             "latest_results": latest_results,
         }
