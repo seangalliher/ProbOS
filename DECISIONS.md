@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2254 -- BF-1129 slice 2: the same rule for the domain probes and the abstention probe (2026-12-24, #2254)
+- **The rule.** Slice 1's rule now holds for the five Tier-2 domain probes and the memory abstention probe: a score is stored only when every scenario or question that needed the judge got a number.
+- **Who failed.** An empty reply is the agent's own and scores 0.0 in a domain probe without asking the judge. A reply that the judge did not score has no score, and no verdict drawn from one.
+- **Keywords.** The abstention probe scores by keywords only when no judge is configured, never because the judge failed. The memory probes that have their own heuristic are unchanged.
+- **Rejected.** The mean of the scenarios that were scored: they differ in difficulty, so the score would move with which call failed.
+
 ### #2254 -- BF-1129: a judge that failed says nothing about the agent (2026-12-24, #2254)
 - **The rule.** BF-711's rule now holds for the personality, confabulation and temperament probes: a run whose judge failed is `inconclusive`, with `passed` False and an error that names what the judge did. A temperament profile has no pass mark, and an unmeasured one still does not pass.
 - **All or nothing.** A score is stored only when the judge answered every trait or axis. The distance over four traits is not the distance over five, so a partial score would move with the judge's health. What was answered stays in the details.
