@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1927 -- BF-1018 slice 2: a person may add a past stasis, and nobody may remove one (2026-12-24, #1927)
+- **The rule.** The ledger stays append-only. A stasis that no clock saw is added as one row with the source `operator`, by an offline command, with the vessel down. The row may not share time with another, and it may not reach past the last-alive mark, because the next start records the stop the vessel is in.
+- **The vessel's own row stays its own.** `VesselClock.start()` does not change, and it never guesses a missing stasis from logs or other stores: a wrong row has no supported removal.
+- **Time is given in UTC.** An instant without an offset is refused, because reading local time as UTC would move a stasis by hours without a sign.
+- **Rejected.** An HTTP route on the running vessel: the running clock holds its rows in memory. A copy of the ledger made by the command: the insert is one transaction, and the operator's steps take the copy.
+
 ### #1963 -- BF-1028 slice 1: a model's answer is not sight until it can be a description (2026-12-23, #1963)
 - **The rule.** A vision model's text is judged by its form before anything stores or shares it, in each form in which it is kept: the whole reply for the episode, the first 400 characters for the observation. No letter of any script, or four in five characters the same, means nothing was seen. The rule says nothing about whether a description is true.
 - **Length is no criterion.** The issue proposed to refuse answers far below a floor. "A mug." is a complete answer, so the rule has no floor.
