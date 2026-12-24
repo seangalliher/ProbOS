@@ -1604,7 +1604,8 @@ def test_committed_baseline_records_the_measured_surface(
     # AD-1428 S1 (#2076) adds GroupChatConfig's deliberation_metrics_enabled and deliberation_metrics_retention_days (1921 -> 1923).
     # AD-1428 S4 (#2076) adds QualificationConfig.hidden_profile_probe_enabled (1923 -> 1924).
     # AD-1428 S3 (#2076) adds GroupChatConfig.independent_convergence (1924 -> 1925).
-    assert counts["field_definitions"] == 1925  # AD-1428 S3 (#2076): 1924 -> 1925; AD-1206 intentionally adds github_repository.
+    # AD-1302 S1 (#1355) adds RecordsConfig.claim_currency_shadow_enabled (1925 -> 1926).
+    assert counts["field_definitions"] == 1926  # AD-1302 S1 (#1355): 1925 -> 1926; AD-1206 intentionally adds github_repository.
     assert counts["aliased_fields"] == 1
     # AD-1270 (#1324) slice 4c removes the BootCampPhaseConfig model (names 310 -> 309, models 230 -> 229).
     # AD-1346 M3c (#1604) adds AdmissionConfig (309 -> 310, 229 -> 230).

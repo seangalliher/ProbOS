@@ -16,6 +16,24 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **The coordinate click keeps both of its locks.** `compute_use_click` is not in the vocabulary the tool admits, and behind that it is tier 3, so each click spends one approval. Reading the reply gives the handler a coordinate; it gives no one a new right to click.
 - **Rejected.** A `text` property on `LLMResponse`: it would switch on every other reader of `.text` at once, unreviewed. Guessing a yes from other shapes, such as `"ok": "true"`: the click relies on that yes.
 
+### #2244 -- BF-1124: a result the event stream cannot carry is a visible failure on every ship (2026-12-23, #2244)
+- **The rule.** The build and design routers measure a result's event as the HXI event stream measures one, before they send it, on every ship. One that does not fit is replaced by a failure with constant text. BF-1117's version of this rule covered only a ship whose bus forwards to peers.
+- **The measure errs on one side only.** An event's timestamp and stream position are set after the router measured it, so the measure reserves the longest of both. A result it admits is never dropped for its size. The price is a band of under 40 bytes at the 256 KiB bound, in which a result is announced as a failure although the stream would have carried it. A measure on the present clock and position was rejected: an event published in between could turn an admitted result into a silent loss.
+- **Why announce and not trim.** A trimmed file or model output would have the Captain review something other than the build. The stream's bounds protect every client and stay as they are.
+- **A design that was not shown cannot be approved.** The proposal is stored only after its event is known to fit.
+- **What it does not settle.** How to show a result that large. That is a product question for the Captain, not part of this item.
+
+### #1355 -- AD-1302 slice 1: whether a borrowed claim is current is checked by the ship at the point of use (2026-12-23, #1355)
+- **The rule.** A claim an agent was shown is identified by its record's path and store revision, for the reader it was retrieved for, and the ship compares it with the disk when the agent calls a tool. The model is not asked to check: in published trials agents looked at provenance in about one episode in five.
+- **What "shown" means.** A request that a model endpoint accepted carried the record's whole rendered entry. Rendering alone is not enough: a prompt budget or a tool-result bound can drop the entry afterwards. An entry that arrives in part counts as not shown, so the figure can be low and is not inflated by text the model never had.
+- **The check has a budget.** It runs on the event loop at each tool call, so what one check may read and parse is bounded for any frontmatter, and what is left out is counted as unchecked.
+- **Shadow, and off by default.** It counts and logs. As the other measurements of this kind, it is a classified research treatment, and the Captain decides when it runs. Off, nothing is built and nothing is recorded.
+- **Not the claim id, not a digest.** A finding's id changes with every correction, and a digest taken at the read would hash the disk, not what the agent was shown. The path and revision are the identity provenance already uses.
+- **A withheld record gives no revision.** If the record was reclassified past the reader, the count says withheld and nothing more.
+- **Logs carry no words an author chose.** A record is named by a digest of its path, an exception by its type.
+- **What it does not settle.** A correction at a new path has no link to what it corrects; an authorized link is slice 2. Telling the agent, and refusing a call, are later slices; the last is the Captain's.
+- **Reversal.** Revert the change; nothing is persisted.
+
 ### #2238 -- BF-1117: a peer's text is masked by the ship that receives it (2026-12-23, #2238)
 - **The rule.** Each ship masks what it receives from a peer with its own masker, at the federation bridge, before anything local reads it; the peer's masking is not relied on, because only the receiver knows its own values. A result that cannot be masked whole is withheld as a failure, never passed on as a success, and for such a result the peer's outcome record keeps what the peer reported.
 - **A lookup that answers nothing withholds.** The bridge is built before the masker. A bridge with a masker lookup that gives None, or that raises, withholds the result; only a bridge built without any lookup (a test) passes text on as it came.

@@ -470,7 +470,7 @@ tests, existing owners, non-goals and duplicate-search/allocation evidence live 
 |----|---------|-------|----------|
 | AD-1300 | Goal validity, revision and supersession for durable missions | [#1353](https://github.com/seangalliher/ProbOS/issues/1353) | Before broader unattended consequential work |
 | AD-1301 | External-effect reconciliation and authorized compensation | [#1354](https://github.com/seangalliher/ProbOS/issues/1354) | Goal-aware integration after AD-1300 |
-| AD-1302 | Dependency-aware reassessment of derived knowledge | [#1355](https://github.com/seangalliher/ProbOS/issues/1355) | Local contract first; AD-1303 owns the federation crossing |
+| AD-1302 | Dependency-aware reassessment of derived knowledge | [#1355](https://github.com/seangalliher/ProbOS/issues/1355) | Local contract first; AD-1303 owns the federation crossing; slice 1 (claims in an agent's context, counted in shadow, off by default) is built |
 | AD-1303 | Sovereign Core Fabric pilot: human claim, cross-mesh reuse, challenge and correction | [#1356](https://github.com/seangalliher/ProbOS/issues/1356) | After authenticated exchange, human claims and local reassessment |
 | AD-1304 | Independent-peer conformance and sovereign exit | [#1357](https://github.com/seangalliher/ProbOS/issues/1357) | After AD-1303 contract/exchange slices; required for pilot closeout |
 
