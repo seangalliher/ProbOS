@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2165 -- BF-1131: the author of a post says when it wakes nobody (2026-12-24, #2165)
+- **The rule.** A Ward Room post wakes the crew unless its author passes `wakes_crew=False`. The mark travels in the post's event, and only an event that has it is ignored by the router. Today one post has it: the notice that a named member is stopped by the Captain.
+- **Why in the event.** The event is sent before `create_post` returns, so the router cannot know the id of its own post in time, and the event may pass through JetStream or outlive a restart. BF-1072 left this mark out because it widens a shared shape; it is added here as the whole of a slice, and the event of every other post is unchanged.
+- **A post that wakes nobody never waits.** It skips the coalescing timer, because on the timer it would replace a post that somebody must hear.
+- **Rejected.** Recognising the notice by its display name or by the author `system`: the posts about agent work have that author and must wake the members they name. A context variable: it works, but nothing at the call shows it. Which other system posts may wake the crew is not decided here.
+
 ### #2254 -- BF-1129 slice 2: the same rule for the domain probes and the abstention probe (2026-12-24, #2254)
 - **The rule.** Slice 1's rule now holds for the five Tier-2 domain probes and the memory abstention probe: a score is stored only when every scenario or question that needed the judge got a number.
 - **Who failed.** An empty reply is the agent's own and scores 0.0 in a domain probe without asking the judge. A reply that the judge did not score has no score, and no verdict drawn from one.

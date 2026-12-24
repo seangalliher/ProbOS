@@ -163,12 +163,14 @@ class MessageStore:
     async def create_post(
         self, thread_id: str, author_id: str, body: str,
         parent_id: str | None = None, author_callsign: str = "",
-        *, grounding: str = "",
+        *, grounding: str = "", wakes_crew: bool = True,
     ) -> WardRoomPost:
         """Reply to thread or nested reply to post, and return the post once its commit completed.
 
         #2089 A2: the steps after the commit (``_after_post_commit``) log and degrade an ``Exception``, so a return
         means the post is stored and an ``Exception`` means the commit did not complete. A cancellation propagates.
+        BF-1131 (#2165 M1): ``wakes_crew=False`` marks the post's event, and the router then notifies nobody of it.
+        The mark is in the event because the event is sent before this returns, so the caller cannot name the post.
         """
         if not self._db:
             raise ValueError("Ward Room not initialized")
@@ -263,13 +265,13 @@ class MessageStore:
         )
         await self._db.commit()
         try:
-            await self._after_post_commit(post, thread_channel_id, peer_matches)
+            await self._after_post_commit(post, thread_channel_id, peer_matches, wakes_crew=wakes_crew)
         except Exception:  # #2089 A2: log and degrade; the post is stored, and a raise would report it not posted
             logger.warning("Ward Room post %s is stored; a step after its commit failed", post.id, exc_info=True)
         return post
 
     async def _after_post_commit(
-        self, post: WardRoomPost, thread_channel_id: str, peer_matches: list[dict[str, Any]],
+        self, post: WardRoomPost, thread_channel_id: str, peer_matches: list[dict[str, Any]], *, wakes_crew: bool = True,
     ) -> None:
         """The steps of ``create_post`` after its commit, in order: the post-created event, the mention resolution,
         the peer-repetition event, the cascade and echo checks, the two episodes and the Hebbian links. A step that
@@ -288,6 +290,7 @@ class MessageStore:
             "author_callsign": author_callsign,
             "mentions": list(mentions),  # a copy: the event's list is not the one the links below read
             "cycle_id": current_cycle_id(),  # AD-1393 S1b (#1973): the id bound where the post is made; "" outside one
+            **({} if wakes_crew else {"wakes_crew": False}),  # BF-1131: only on a post that wakes nobody
         })
 
         # BF-925 (#1655): each @mention is resolved once, here, before the awaits below, and the AD-453 block

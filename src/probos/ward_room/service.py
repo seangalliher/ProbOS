@@ -491,12 +491,13 @@ class WardRoomService(EventEmitterMixin):
     async def create_post(
         self, thread_id: str, author_id: str, body: str,
         parent_id: str | None = None, author_callsign: str = "",
+        *, wakes_crew: bool = True,  # BF-1131: MessageStore.create_post says what it does
     ) -> WardRoomPost:
         await self._require_visitor_write(author_id, "create_post", _CHANNEL_TYPE_OF_THREAD, thread_id)  # BF-903
         check_at(self._admission, effect=EFFECT_STORE_WRITE, presented_id=author_id)  # AD-1346 M3e4b (D231): the post's store-write check, in shadow, after BF-903's guard; it blocks nothing
         return await self._messages.create_post(
             thread_id, author_id, body, parent_id, author_callsign,
-            grounding=self._lookup_grounding.grounding_text(author_id),
+            grounding=self._lookup_grounding.grounding_text(author_id), wakes_crew=wakes_crew,
         )
 
     async def get_post(self, post_id: str) -> dict[str, Any] | None:

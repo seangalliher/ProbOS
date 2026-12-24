@@ -332,6 +332,7 @@ class WardRoomRouter:
                 author_id="system",
                 body=f"[System] {stopped.notice(callsign)}",
                 author_callsign="System",
+                wakes_crew=False,  # BF-1131 (#2165 M1): it informs the thread; it is not a turn for the crew to answer
             )
         except Exception:
             logger.warning(
@@ -375,8 +376,9 @@ class WardRoomRouter:
         if self._stopping:
             return
 
-        # Thread creation and non-post events: route immediately
-        if event_type != "ward_room_post_created" or self._coalesce_ms <= 0:
+        # Thread creation and non-post events: route immediately. BF-1131: so is a post that wakes nobody. route_event
+        # ignores it, and on the timer below it would take the place of a post of this thread that waits to be routed.
+        if event_type != "ward_room_post_created" or self._coalesce_ms <= 0 or data.get("wakes_crew") is False:
             await self.route_event(event_type, data)
             return
 
@@ -457,6 +459,11 @@ class WardRoomRouter:
 
         # Only route new threads and new posts (not endorsements, mod actions)
         if event_type not in ("ward_room_thread_created", "ward_room_post_created"):
+            return
+
+        # BF-1131 (#2165 M1): a post marked as waking nobody notifies no agent and spends no agent round. Only the stop
+        # notice is marked; any other post by "system" is routed as before.
+        if data.get("wakes_crew") is False:
             return
 
         author_id = data.get("author_id", "")
