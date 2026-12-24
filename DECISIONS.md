@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2246 -- BF-1125: a visual check that got no answer says so (2026-12-23, #2246)
+- **The rule.** The browser tool reads a model's reply only through `probos.types.llm_response_text`. An errored or empty reply is a skipped check with a reason (`vision_unavailable`), never a verdict and never an announced observation. A reply without a boolean `ok` is no verdict and is reported in the model's own words: its `observation` when it gave one, else the first 200 characters of the reply (code-fence lines left out when other text remains). Only a verdict may come without words.
+- **The budget belongs to the tier.** `verify` uses `llm_max_tokens_vision` when it is set. A number written at the call would override the operator's setting, which exists because a reasoning model can spend a small budget before it answers.
+- **The coordinate click keeps both of its locks.** `compute_use_click` is not in the vocabulary the tool admits, and behind that it is tier 3, so each click spends one approval. Reading the reply gives the handler a coordinate; it gives no one a new right to click.
+- **Rejected.** A `text` property on `LLMResponse`: it would switch on every other reader of `.text` at once, unreviewed. Guessing a yes from other shapes, such as `"ok": "true"`: the click relies on that yes.
+
 ### #2244 -- BF-1124: a result the event stream cannot carry is a visible failure on every ship (2026-12-23, #2244)
 - **The rule.** The build and design routers measure a result's event as the HXI event stream measures one, before they send it, on every ship. One that does not fit is replaced by a failure with constant text. BF-1117's version of this rule covered only a ship whose bus forwards to peers.
 - **The measure errs on one side only.** An event's timestamp and stream position are set after the router measured it, so the measure reserves the longest of both. A result it admits is never dropped for its size. The price is a band of under 40 bytes at the 256 KiB bound, in which a result is announced as a failure although the stream would have carried it. A measure on the present clock and position was rejected: an event published in between could turn an admitted result into a silent loss.

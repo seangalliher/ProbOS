@@ -27,6 +27,7 @@ from probos.tools.browser.actions import (
 )
 from probos.tools.browser.session import BrowserSession
 from probos.tools.browser.tool import BrowserTool
+from probos.types import LLMResponse
 
 
 # -- Fakes ----------------------------------------------------------------
@@ -99,13 +100,6 @@ class _FakeAttachmentStore:
         return len(self.blobs.get(content_hash, b""))
 
 
-class _FakeLLMResponse:
-    def __init__(self, text: str) -> None:
-        self.text = text
-        self.tier = "vision"
-        self.latency_ms = 10.0
-
-
 class _FakeLLMClient:
     def __init__(self, response_text: str = '{"ok": true, "observation": "Banner visible"}',
                  raise_exc: bool = False) -> None:
@@ -113,11 +107,13 @@ class _FakeLLMClient:
         self._raise_exc = raise_exc
         self.calls: list[Any] = []
 
-    async def complete(self, request: Any, *, priority: Any = None) -> _FakeLLMResponse:
+    async def complete(self, request: Any, *, priority: Any = None) -> LLMResponse:
         self.calls.append(request)
         if self._raise_exc:
             raise RuntimeError("vision tier offline")
-        return _FakeLLMResponse(self._response_text)
+        # BF-1125 (#2246): a real reply. The stand-in object carried ``.text``, which no client's reply has, and that
+        # hid a handler that read nothing else.
+        return LLMResponse(content=self._response_text, tier=request.tier)
 
 
 class _FakeRuntime:

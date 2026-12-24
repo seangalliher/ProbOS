@@ -186,6 +186,7 @@ async def action_compute_use_click(
     prompt_text = _PROMPT_TEMPLATE.format(intent=intent)
     try:
         from probos.cognitive.llm_client import LLMRequest
+        from probos.types import llm_response_text
 
         attach_cfg = getattr(cfg, "attachments", None)
         text_max = int(getattr(attach_cfg, "text_extraction_max_bytes", 32768))
@@ -210,7 +211,7 @@ async def action_compute_use_click(
             messages=messages,
         )
         response = await runtime.llm_client.complete(request)
-        raw_response = getattr(response, "text", "") or ""
+        raw_response = llm_response_text(response)  # BF-1125 (#2246): the text is in ``content``
     except Exception:
         logger.warning("AD-706c-2: compute_use LLM call failed", exc_info=True)
         # Increment counters even on failure — quota is per attempt, not per success
