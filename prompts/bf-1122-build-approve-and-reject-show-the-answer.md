@@ -934,7 +934,7 @@ T1 mounts `IntentSurface` and its peak memory is not measured. It is not on the 
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
    ### BF-1122 -- a build's Approve and Reject show the vessel's answer (`<date>`, #2034 F39)
-   - **The rule.** An HTTP-OK answer to Approve or Reject of a build in review shows the vessel's message. A crew-scope refusal shows the crew-scope words; another HTTP error names its status. While one of the two runs for a build, that build's Approve and Reject are pending on the whole page. The Build Queue panel puts the text in the chat with the build's title; a card shows it under its controls while it is mounted.
+   - **The rule.** An HTTP-OK answer to Approve or Reject of a build in review shows the vessel's message when it carries one (without one, Approve keeps its fixed line and Reject says that the answer could not be read). A crew-scope refusal shows the crew-scope words; another HTTP error names its status. While one of the two runs for a build, that build's Approve and Reject are pending on the whole page. The Build Queue panel puts the text in the chat with the build's title; a card shows it under its controls while it is mounted.
    - **Why.** Reject dropped every answer, and its route answers 200 when it did not reject. A second press while the first ran could be answered as an error although the first had worked.
    - **Rejected.** A check of the HTTP status alone; no text after a Reject that worked; a pending state held by each mounted control.
 4. **The ledger pair, `roadmap.md` and `reference-projects.md`:** as in BF-1121 §11 steps 4 and 5.
