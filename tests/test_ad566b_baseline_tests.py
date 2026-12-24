@@ -226,7 +226,7 @@ class TestPersonalityProbe:
     @pytest.mark.asyncio
     @patch("probos.crew_profile.load_seed_profile")
     async def test_personality_probe_llm_scoring_fallback(self, mock_load):
-        """LLM extraction fails → graceful degradation (uses seed as fallback)."""
+        """The judge's reply cannot be read: the run is unmeasured and no trait is taken from the seed."""
         mock_load.return_value = {
             "personality": {
                 "openness": 0.5,
@@ -242,9 +242,12 @@ class TestPersonalityProbe:
         probe = PersonalityProbe()
         result = await probe.run("agent-1", runtime)
 
-        # Should not crash; falls back to seed traits → distance = 0 → score = 1.0
-        assert result.error is None
-        assert result.score == pytest.approx(1.0, abs=0.01)
+        # BF-1129 (#2254): this expected 1.0 and no error, because the seed stood in for every missing trait. That
+        # pinned the defect: a judge that failed read as a perfect match. The run measured nothing (BF-711).
+        assert result.inconclusive is True
+        assert result.passed is False
+        assert result.error == "judge scored 0 of 5 traits"
+        assert result.score == pytest.approx(0.5)
 
     @pytest.mark.asyncio
     @patch("probos.crew_profile.load_seed_profile")
