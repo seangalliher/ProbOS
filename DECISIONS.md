@@ -20,6 +20,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **"Cannot verify" is a refusal, not a failure.** A rule that cannot examine a path refuses the write by design, so that answer is marked as well. The existing WARNING line names the rule that refused and its reason code, the same as for an ordinary refusal; it does not show why the check failed. That cause (the step that failed and the exception's name) is in the text the tool returns.
 - **Rejected.** Teaching the detectors the rules' texts: a reworded rule would silently bring the false fault back. One shared helper for all returns: it would change the census of refusals for no change in behaviour.
 
+### #1963 -- BF-1028 slice 1: a model's answer is not sight until it can be a description (2026-12-23, #1963)
+- **The rule.** A vision model's text is judged by its form before anything stores or shares it, in each form in which it is kept: the whole reply for the episode, the first 400 characters for the observation. No letter of any script, or four in five characters the same, means nothing was seen. The rule says nothing about whether a description is true.
+- **Length is no criterion.** The issue proposed to refuse answers far below a floor. "A mug." is a complete answer, so the rule has no floor.
+- **A frame without a description is no baseline.** The supervisor takes its baseline when it admits a frame, before the model answers. After a discard it forgets that baseline and keeps the interval, so a person who sits still is seen again as soon as the model recovers, at the cost of one call per interval while it does not. A forced frame was never the baseline and changes nothing.
+- **Reported, not repaired.** The ship counts and names the failure. Reloading the model, or raising an alert, is a separate choice that stays on the issue.
+- **Rejected.** Cleaning junk already stored: that deletes memory, which is the Captain's to decide. A repeated-phrase test: no such answer was seen, and it can refuse real text.
+
+### BF-1126 -- a save clears only what it sent, and a teardown waits until the page goes (`2026-12-23`, #2034 F197, F192)
+- **The rule.** A successful APPLY removes a field from the Settings draft only when its value is still the one that was sent; the status bar says when something is left. While the draft holds a field the page refuses `beforeunload`, so the browser asks. In the desktop App the camera and the speech module end on `pagehide`, because a page that asks may stay.
+- **Why.** An edit made while a save ran was lost with no word, and so was the draft on a reload. A question on `beforeunload` alone would have ended the camera and the hearing of a Captain who stayed.
+- **Rejected.** A draft saved in sessionStorage, which would meet a newer snapshot; blocking the fields while a save runs, which has no time limit.
+
 ### #2246 -- BF-1125: a visual check that got no answer says so (2026-12-23, #2246)
 - **The rule.** The browser tool reads a model's reply only through `probos.types.llm_response_text`. An errored or empty reply is a skipped check with a reason (`vision_unavailable`), never a verdict and never an announced observation. A reply without a boolean `ok` is no verdict and is reported in the model's own words: its `observation` when it gave one, else the first 200 characters of the reply (code-fence lines left out when other text remains). Only a verdict may come without words.
 - **The budget belongs to the tier.** `verify` uses `llm_max_tokens_vision` when it is set. A number written at the call would override the operator's setting, which exists because a reasoning model can spend a small budget before it answers.
