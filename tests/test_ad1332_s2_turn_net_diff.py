@@ -1104,7 +1104,8 @@ async def test_the_build_generated_event_with_the_net_diff_passes_the_real_strea
 ) -> None:
     """T37 (round 2, R2-1): a native build whose own fields (one file block of 3-byte characters, twice: file_changes
     and llm_output) leave little of the frame. The event with the fitted turn diff passes the real stream's ingress and
-    its final frame at the largest timestamp and stream position; with no room, the event carries no key."""
+    its final frame at the largest timestamp and stream position; with no room no key is added, and the router announces
+    the build as a failure (BF-1124, #2244)."""
     checkout = _checkout(tmp_path, monkeypatch)
     runtime = _runtime(tmp_path, checkout)
     content = (chr(0x754C) * 39 + "\n") * lines
@@ -1122,18 +1123,26 @@ async def test_the_build_generated_event_with_the_net_diff_passes_the_real_strea
         intent_bus=SimpleNamespace(broadcast=broadcast, forwards_to_peers=False),
     )
     await build_router._run_build(BuildRequest(title="t", description="d"), "build-1", rt)
-    [payload] = [payload for event, payload in events if event == EventType.BUILD_GENERATED]
-    control = {key: value for key, value in payload.items() if key != "turn_diff"}
     hub = WSEventStreamHub(SimpleNamespace())
 
     def ingress(data: dict[str, Any]) -> None:
         hub._prepare_ingress({"type": "build_generated", "timestamp": time.time(), "data": data})
 
     if lines == 1_110:
-        assert "turn_diff" not in payload
+        # BF-1124 (#2244): this case pinned a build_generated event that the stream then dropped, so the Captain never
+        # saw a result. The router now measures on every ship and sends a failure with constant text instead.
+        reason = build_router.RESULT_DOES_NOT_FIT
+        assert EventType.BUILD_GENERATED not in [event for event, _ in events]
+        assert events[-1] == (
+            EventType.BUILD_FAILURE, {"build_id": "build-1", "message": f"Build failed: {reason}", "error": reason},
+        )
+        own = {key: result[key] for key in ("file_changes", "llm_output")}
         with pytest.raises(WireValueError, match="wire_json_too_large"):
-            ingress(control)  # premise: the stream drops this event without the key as well
+            ingress(own)  # premise: the stream refuses the build's own fields without the key as well
+        assert build_router._with_turn_diff(result, rt, own) is own  # no room: no key is added
         return
+    [payload] = [payload for event, payload in events if event == EventType.BUILD_GENERATED]
+    control = {key: value for key, value in payload.items() if key != "turn_diff"}
     ingress(control)  # premise: the event without the key passes
     with pytest.raises(WireValueError, match="wire_json_too_large"):
         ingress({**control, "turn_diff": result["turn_diff"]})  # premise: unfitted, the key would drop the event
@@ -1188,8 +1197,8 @@ def test_fit_handback_keeps_the_largest_form_that_fits(tmp_path: Path, case: str
 @pytest.mark.parametrize("case", ["hand-back-refused", "event-refused"])
 async def test_a_turn_diff_the_stream_would_refuse_is_left_out(case: str) -> None:
     """T39 (round 2, R2-1): the key never makes the stream drop the event. A hand-back the stream's own measure refuses
-    (a tuple is no JSON built-in) is left out; an event the stream refuses without the key gets no key, and is
-    emitted as before S2."""
+    (a tuple is no JSON built-in) is left out; an event the stream refuses without the key gets no key, and the router
+    announces a failure in its place (BF-1124, #2244)."""
     events: list[tuple[Any, dict[str, Any]]] = []
     net = {"files": ("not", "a", "list")} if case == "hand-back-refused" else {"files": [], "text": "T"}
 
@@ -1205,12 +1214,21 @@ async def test_a_turn_diff_the_stream_would_refuse_is_left_out(case: str) -> Non
         intent_bus=SimpleNamespace(broadcast=broadcast, forwards_to_peers=False),
     )
     await build_router._run_build(BuildRequest(title="t", description="d"), "build-1", rt)
+    if case == "event-refused":
+        # BF-1124 (#2244): this case pinned the refused event being sent to a stream that then dropped it. The router
+        # now measures on every ship and sends a failure with constant text instead.
+        reason = build_router.RESULT_DOES_NOT_FIT
+        assert EventType.BUILD_GENERATED not in [event for event, _ in events]
+        assert events[-1] == (
+            EventType.BUILD_FAILURE, {"build_id": "build-1", "message": f"Build failed: {reason}", "error": reason},
+        )
+        own = {"file_changes": [("a", "tuple")]}
+        assert build_router._stream_frame_bytes(own) is None  # premise: the stream refuses it without the key
+        assert build_router._with_turn_diff({"turn_diff": net}, rt, own) is own  # no key is added
+        return
     [payload] = [payload for event, payload in events if event == EventType.BUILD_GENERATED]
     assert "turn_diff" not in payload
-    if case == "hand-back-refused":
-        assert build_router._stream_frame_bytes(payload) is not None  # premise: the event itself passes
-    else:
-        assert build_router._stream_frame_bytes(payload) is None  # premise: the stream refuses it without the key
+    assert build_router._stream_frame_bytes(payload) is not None  # premise: the event itself passes
 
 
 def test_two_shortened_paths_with_equal_contents_stay_apart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
