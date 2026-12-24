@@ -41,7 +41,7 @@ _TOOL_NAME = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b")
 
 # Each sentence and the tools whose refusal ends with it.
 _REFUSED_BY = {
-    _READ_NEXT: ("read_file",),
+    _READ_NEXT: ("read_file", "codebase_read_source"),  # BF-1127 (#2251): the second reader's refusal ends with it too
     _LIST_NEXT: ("list_files",),
     _WRITE_NEXT: ("write_file", "edit_file", "apply_patch"),  # AD-1332 S1 (#1535): its refusals end with it too
     _STANDING_ORDERS_NEXT: ("standing_orders_lookup",),
@@ -51,7 +51,8 @@ _REFUSED_BY = {
 # class, on 9f43697f. AD-1361 changes texts, never the number of returns.
 _ERROR_RETURNS = {
     "ReadFileTool": 5, "ListFilesTool": 5, "CodebaseQueryTool": 3, "CodebaseFindCallersTool": 3,
-    "CodebaseFindTestsTool": 3, "CodebaseGetImportsTool": 3, "CodebaseReadSourceTool": 4,
+    "CodebaseFindTestsTool": 3, "CodebaseGetImportsTool": 3,
+    "CodebaseReadSourceTool": 5,  # BF-1127 (#2251): 4 before; the read policy's refusal has its own return, with the read sentence
     "StandingOrdersLookupTool": 5, "SystemSelfModelTool": 1, "WriteFileTool": 6, "EditFileTool": 7,
     "RunCommandTool": 4,
     # AD-1332 S1 (#1535): an undeclared parameter, a non-text patch and the five engine outcomes are input errors

@@ -920,7 +920,9 @@ class CodebaseReadSourceTool:
             except Exception as exc:
                 if read is not None and type(read.directive) is RecoverRead:
                     raise WorkspaceResultError("source_changed") from exc
-                raise
+                if not isinstance(exc, FileAccessDenied):
+                    raise  # BF-1127 (#2251): as in read_file, only the policy's refusal is marked; any other error is a failure
+                return ToolResult(error=f"codebase_read_source refused: {exc}. {_READ_REFUSAL_NEXT}")  # BF-1127 (#2251): marked, so the two fault detectors skip it; AD-1361: the next action
             if read is not None:
                 read.scope.validate(str(target), read.directive)
             private_candidate = is_workspace_result_path(target) or is_workspace_result_path(Path(str(path)))
