@@ -119,6 +119,10 @@ interface OrderTier {
   text: string;
 }
 
+interface OrdersPayload {
+  tiers: OrderTier[];
+}
+
 interface ToolCert {
   grant_id: string;
   tool_id: string;
@@ -227,6 +231,14 @@ export function isCertificationsPayload(payload: unknown): payload is Certificat
   );
 }
 
+function isOrderTier(member: unknown): boolean {
+  return isObject(member) && isString(member.tier) && typeof member.present === 'boolean' && isString(member.text);
+}
+
+function isOrdersPayload(payload: unknown): payload is OrdersPayload {
+  return isObject(payload) && Array.isArray(payload.tiers) && payload.tiers.every(isOrderTier);
+}
+
 // A count the ship did not send is not 0.
 function reportedCount(value: unknown): string {
   const count = reportedNumber(value);
@@ -297,7 +309,11 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
   const [certAttempt, setCertAttempt] = useState(0);
   const recordStatusRef = useRef<HTMLDivElement>(null);
   const qualificationsRef = useRef<HTMLDivElement>(null);
-  const [tiers, setTiers] = useState<OrderTier[]>([]);
+  const [ordersState, setOrdersState] = useState<ResourceState<OrdersPayload>>(
+    () => loadingResource(idleResource<OrdersPayload>(agentId), agentId),
+  );
+  const [ordersAttempt, setOrdersAttempt] = useState(0);
+  const ordersRef = useRef<HTMLDivElement>(null);
   // AD-982a: local vision-capability state. The seed is written only when this
   // crew member's record read settles (an aborted read never writes) and every settle overwrites it: from the
   // record, else the roster summary, else null. Invariant: the vision row renders only when the identity-checked record
@@ -342,24 +358,21 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
     return () => controller.abort();
   }, [agentId, certAttempt]);
 
-  // F171: the standing-orders read keeps its behaviour (an unreadable answer reads as no tiers); it is aborted with
-  // the others when the crew member changes.
+  // BF-1128 (#2034 F171): a failed standing-orders read shows its status, never "No standing orders.". An empty list is ready:
+  // StandingOrders has the words for it.
   useEffect(() => {
     if (!agentId) return;
     const controller = new AbortController();
-    setTiers([]);
-    (async () => {
-      try {
-        const resp = await fetch(`/api/crew/${agentId}/standing-orders`, { signal: controller.signal });
-        if (!resp.ok) return;
-        const orders = await resp.json();
-        if (!controller.signal.aborted && Array.isArray(orders?.tiers)) setTiers(orders.tiers);
-      } catch {
-        // no tiers
-      }
-    })();
+    setOrdersState(loadingResource(idleResource<OrdersPayload>(agentId), agentId));
+    void requestResource(
+      `/api/crew/${agentId}/standing-orders`, idleResource<OrdersPayload>(agentId),
+      isOrdersPayload, () => false, controller.signal,
+    ).then((next) => {
+      if (next === null || controller.signal.aborted) return;
+      setOrdersState(next);
+    });
     return () => controller.abort();
-  }, [agentId]);
+  }, [agentId, ordersAttempt]);
 
   // A state for another crew member is never shown under this one while its own read is pending.
   const record = recordState.identity === agentId
@@ -368,6 +381,9 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
   const certs = certState.identity === agentId
     ? certState
     : loadingResource(idleResource<CertificationsPayload>(agentId), agentId);
+  const orders = ordersState.identity === agentId
+    ? ordersState
+    : loadingResource(idleResource<OrdersPayload>(agentId), agentId);
   const recordSettled = record.status !== 'idle' && record.status !== 'loading';
   const visionCapable = recordSettled && vision !== null && vision.agentId === agentId ? vision.value : null;
   const read = record.status === 'ready' ? record.data : null;
@@ -684,9 +700,18 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
       )}
 
       {/* Standing Orders — read-only four tiers (AD-893) + governed Directives panel (AD-900/901) */}
-      <div data-testid="sr-section-orders">
+      <div
+        ref={ordersRef}
+        tabIndex={ordersAttempt > 0 || orders.retryable ? -1 : undefined}
+        data-testid="sr-section-orders"
+      >
         <div style={sectionHeader('Standing Orders')}>Standing Orders</div>
-        <StandingOrders agentId={agentId} tiers={tiers} />
+        <ResourceStatus
+          label="Standing orders"
+          state={orders}
+          onRetry={() => { ordersRef.current?.focus(); setOrdersAttempt((n) => n + 1); }}
+        />
+        <StandingOrders agentId={agentId} tiers={orders.data?.tiers ?? null} />
       </div>
 
       {/* Experience */}

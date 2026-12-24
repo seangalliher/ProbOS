@@ -23,6 +23,7 @@ import { ResourceStatus } from '../ui/ResourceStatus';
 import { Select } from '../ui/Select';
 import { idleResource, loadingResource, requestResource } from '../../utils/resourceState';
 import type { ResourceState } from '../../utils/resourceState';
+import { skillWrites, useCrewWrites } from './crewWrites';
 
 interface SkillRecord {
   skill_id: string;
@@ -120,9 +121,9 @@ export default function SkillManagement({ agentId }: Props) {
   const regionRef = useRef<HTMLElement>(null);
   const live = useRef<{ controller: AbortController; agentId: string } | null>(null);
   const [pick, setPick] = useState('');
-  const [confirmDownId, setConfirmDownId] = useState<string | null>(null);
-  const [confirmSuspendId, setConfirmSuspendId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // BF-1128: a confirmation is keyed as its write is, by crew member and skill, so it never shows armed under another member.
+  const [confirmDownKey, setConfirmDownKey] = useState<string | null>(null);
+  const [confirmSuspendKey, setConfirmSuspendKey] = useState<string | null>(null);
 
   const readSkills = useCallback(async (signal: AbortSignal): Promise<void> => {
     const next = await requestResource(
@@ -166,72 +167,69 @@ export default function SkillManagement({ agentId }: Props) {
     setAttempt((n) => n + 1);
   };
 
-  const acquire = useCallback(async () => {
+  // BF-1128 (#2034 F299): each write is pending on its row while it runs, and the row then says what the vessel did not confirm.
+  useCrewWrites(skillWrites, refresh);
+  const rowKey = (skillId: string): string => `skill/${agentId}/${skillId}`;
+  const acquireKey = `acquire/${agentId}`;
+  const acquiring = skillWrites.get(acquireKey);
+
+  const acquire = (): void => {
     if (!pick) return;
-    setError(null);
-    try {
-      const resp = await fetch(`/api/crew/${agentId}/skills`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ skill_id: pick, proficiency: 1 }),
-      });
-      if (!resp.ok) {
-        let detail = 'Skill could not be acquired.';
-        try {
-          const body = await resp.json();
-          if (body?.detail) detail = body.detail;
-        } catch {
-          /* keep default */
-        }
-        setError(detail);
-        return;
-      }
-      setPick('');
-      await refresh();
-    } catch {
-      setError('Acquisition failed.');
-    }
-  }, [agentId, pick, refresh]);
+    void skillWrites.send({
+      key: acquireKey,
+      url: `/api/crew/${agentId}/skills`,
+      method: 'POST',
+      json: { skill_id: pick, proficiency: 1 },
+      name: 'Acquire',
+      what: 'skill',
+      done: 'acquired',
+      says: (body) => body.skill_id === pick,
+      whenDone: () => setPick((current) => (current === pick ? '' : current)),
+    });
+  };
 
-  const reLevel = useCallback(async (skillId: string, level: number) => {
+  const reLevel = async (skillId: string, level: number, name: string): Promise<void> => {
     if (level < 1 || level > 7) return;
-    try {
-      const resp = await fetch(`/api/crew/${agentId}/skills/${skillId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ proficiency: level }),
-      });
-      if (resp.ok) await refresh();
-    } catch {
-      /* honest-degrade */
-    } finally {
-      setConfirmDownId(null);
-    }
-  }, [agentId, refresh]);
+    const key = rowKey(skillId);
+    await skillWrites.send({
+      key,
+      url: `/api/crew/${agentId}/skills/${skillId}`,
+      method: 'PATCH',
+      json: { proficiency: level },
+      name,
+      what: 'skill',
+      done: `set to ${PROFICIENCY_LABELS[level]}`,
+      says: (body) => body.proficiency === level,
+    });
+    setConfirmDownKey((current) => (current === key ? null : current));
+  };
 
-  const suspend = useCallback(async (skillId: string) => {
-    try {
-      const resp = await fetch(`/api/crew/${agentId}/skills/${skillId}`, { method: 'DELETE' });
-      if (resp.ok) await refresh();
-    } catch {
-      /* honest-degrade */
-    } finally {
-      setConfirmSuspendId(null);
-    }
-  }, [agentId, refresh]);
+  const suspend = async (skillId: string): Promise<void> => {
+    const key = rowKey(skillId);
+    await skillWrites.send({
+      key,
+      url: `/api/crew/${agentId}/skills/${skillId}`,
+      method: 'DELETE',
+      name: 'Suspend',
+      what: 'skill',
+      done: 'suspended',
+      says: (body) => body.suspended === true,
+    });
+    setConfirmSuspendKey((current) => (current === key ? null : current));
+  };
 
-  const reinstate = useCallback(async (skillId: string) => {
-    try {
-      const resp = await fetch(`/api/crew/${agentId}/skills/${skillId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ suspended: false }),
-      });
-      if (resp.ok) await refresh();
-    } catch {
-      /* honest-degrade */
-    }
-  }, [agentId, refresh]);
+  const reinstate = (skillId: string): void => {
+    void skillWrites.send({
+      key: rowKey(skillId),
+      url: `/api/crew/${agentId}/skills/${skillId}`,
+      method: 'PATCH',
+      json: { suspended: false },
+      name: 'Reinstate',
+      what: 'skill',
+      done: 'reinstated',
+      says: (body) => body.suspended === false,
+    });
+  };
 
   // A state for another crew member is never shown under this one while its own read is pending.
   const skillsView = skillsState.identity === agentId
@@ -254,6 +252,8 @@ export default function SkillManagement({ agentId }: Props) {
         skills.map(s => {
           const level = s.proficiency || 1;
           const label = PROFICIENCY_LABELS[level] || (s.proficiency_label || '').toUpperCase();
+          const key = rowKey(s.skill_id);
+          const write = skillWrites.get(key);
           return (
             <div
               key={s.skill_id}
@@ -280,17 +280,19 @@ export default function SkillManagement({ agentId }: Props) {
                 <Button
                   type="button"
                   data-testid={`skill-up-${s.skill_id}`}
-                  onClick={() => reLevel(s.skill_id, level + 1)}
+                  pending={write.busy}
+                  onClick={() => { void reLevel(s.skill_id, level + 1, 'Level up'); }}
                   disabled={level >= 7}
                   style={{ ...chipStyle('#50b0a0'), opacity: level >= 7 ? 0.4 : 1 }}
                 >
                   Level up
                 </Button>
-                {confirmDownId === s.skill_id ? (
+                {confirmDownKey === key ? (
                   <Button
                     type="button"
                     data-testid={`skill-down-confirm-${s.skill_id}`}
-                    onClick={() => reLevel(s.skill_id, level - 1)}
+                    pending={write.busy}
+                    onClick={() => { void reLevel(s.skill_id, level - 1, 'Level down'); }}
                     style={chipStyle('#d0a030')}
                   >
                     Confirm down-level
@@ -299,7 +301,8 @@ export default function SkillManagement({ agentId }: Props) {
                   <Button
                     type="button"
                     data-testid={`skill-down-${s.skill_id}`}
-                    onClick={() => setConfirmDownId(s.skill_id)}
+                    pending={write.busy}
+                    onClick={() => setConfirmDownKey(key)}
                     disabled={level <= 1}
                     style={{ ...chipStyle('#8888a0'), opacity: level <= 1 ? 0.4 : 1 }}
                   >
@@ -310,16 +313,18 @@ export default function SkillManagement({ agentId }: Props) {
                   <Button
                     type="button"
                     data-testid={`skill-reinstate-${s.skill_id}`}
+                    pending={write.busy}
                     onClick={() => reinstate(s.skill_id)}
                     style={chipStyle('#f0b060')}
                   >
                     Reinstate
                   </Button>
-                ) : confirmSuspendId === s.skill_id ? (
+                ) : confirmSuspendKey === key ? (
                   <Button
                     type="button"
                     data-testid={`skill-suspend-confirm-${s.skill_id}`}
-                    onClick={() => suspend(s.skill_id)}
+                    pending={write.busy}
+                    onClick={() => { void suspend(s.skill_id); }}
                     style={chipStyle('#d05050')}
                   >
                     Confirm suspend
@@ -328,13 +333,23 @@ export default function SkillManagement({ agentId }: Props) {
                   <Button
                     type="button"
                     data-testid={`skill-suspend-${s.skill_id}`}
-                    onClick={() => setConfirmSuspendId(s.skill_id)}
+                    pending={write.busy}
+                    onClick={() => setConfirmSuspendKey(key)}
                     style={chipStyle('#8888a0')}
                   >
                     Suspend
                   </Button>
                 )}
               </div>
+              {write.text && (
+                <div
+                  role="status"
+                  data-testid={`skill-note-${s.skill_id}`}
+                  style={{ fontSize: 10, color: '#d05050', marginTop: 4, overflowWrap: 'anywhere' }}
+                >
+                  {write.text}
+                </div>
+              )}
             </div>
           );
         })
@@ -373,8 +388,9 @@ export default function SkillManagement({ agentId }: Props) {
         <Button
           type="button"
           data-testid="skill-acquire-submit"
+          pending={acquiring.busy}
           onClick={acquire}
-          disabled={!pick}
+          disabled={!pick && !acquiring.busy}
           style={{
             ...chipStyle('#f0b060'),
             opacity: pick ? 1 : 0.4,
@@ -384,9 +400,13 @@ export default function SkillManagement({ agentId }: Props) {
           Acquire
         </Button>
       </div>
-      {error && (
-        <div data-testid="skill-acquire-error" style={{ fontSize: 10, color: '#d05050', marginTop: 4 }}>
-          {error}
+      {acquiring.text && (
+        <div
+          role="status"
+          data-testid="skill-acquire-error"
+          style={{ fontSize: 10, color: '#d05050', marginTop: 4, overflowWrap: 'anywhere' }}
+        >
+          {acquiring.text}
         </div>
       )}
       </section>
