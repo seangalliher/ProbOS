@@ -23,6 +23,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **The display.** `/qualify` shows a row as not measured when it is `inconclusive` and has an error. A gauge held from drift (BF-923) is `inconclusive` without an error and keeps its score.
 - **Rejected.** The score 0.0, which reads as total failure wherever the flag is not shown; rewriting rows that an earlier outage stored.
 
+### #1927 -- BF-1018 slice 2: a person may add a past stasis, and nobody may remove one (2026-12-24, #1927)
+- **The rule.** The ledger stays append-only. A stasis that no clock saw is added as one row with the source `operator`, by an offline command, with the vessel down. The row may not share time with another, and it may not reach past the last-alive mark, because the next start records the stop the vessel is in.
+- **The vessel's own row stays its own.** `VesselClock.start()` does not change, and it never guesses a missing stasis from logs or other stores: a wrong row has no supported removal.
+- **Time is given in UTC.** An instant without an offset is refused, because reading local time as UTC would move a stasis by hours without a sign.
+- **Rejected.** An HTTP route on the running vessel: the running clock holds its rows in memory. A copy of the ledger made by the command: the insert is one transaction, and the operator's steps take the copy.
+
 ### #2251 -- BF-1127 slice 2: both readers answer the read policy in one way (2026-12-24, #2251)
 - **The rule.** When the read policy refuses the path of a `read_file` or `codebase_read_source` call, the answer begins with the tool's id and ` refused: ` and ends with the next action. Only the policy's own decision about the path is marked. A denial that the verified reader raises later, such as a file that changed while it was read, is still a failure, because it reports the state of the host and not a decision about the request.
 - **A policy that cannot decide refuses.** A path that cannot be followed, or a floor that cannot be read, is refused by design, so that answer is marked too, as slice 1 decided for the write rules.
