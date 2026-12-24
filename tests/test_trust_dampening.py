@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from probos.config import TrustDampeningConfig
+from probos.consensus import trust as trust_module
 from probos.consensus.trust import TrustNetwork, TrustEvent, _DampeningState, _CascadeState
 from probos.events import EventType
 
@@ -503,14 +505,18 @@ class TestDampeningIntegration:
         events = tn.get_events_for_agent("a3")
         assert events[1].dampening_factor == pytest.approx(0.375)
 
-    def test_full_cascade_scenario(self):
+    def test_full_cascade_scenario(self, monkeypatch):
         """Full cascade scenario: rapid negatives → dampening → cascade → recovery."""
+        # The trust module reads a stand-in clock that only this test advances: a real 10 ms cooldown can end between
+        # two calls, because Python before 3.13 steps time.monotonic() by about 15.6 ms on Windows.
+        clock = [1000.0]
+        monkeypatch.setattr(trust_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         tn = _make_network(
             cascade_agent_threshold=2,
             cascade_department_threshold=1,
             cascade_delta_threshold=0.01,
             cascade_global_dampening=0.5,
-            cascade_cooldown_seconds=0.01,
+            cascade_cooldown_seconds=60.0,
         )
 
         # Phase 1: Rapid negatives trigger cascade
@@ -518,13 +524,14 @@ class TestDampeningIntegration:
         tn.record_outcome("a2", success=False, weight=5.0)
         assert tn._cascade.tripped
 
-        # Phase 2: During cascade, updates are dampened
+        # Phase 2: During cascade (59 of its 60 seconds), updates are dampened
+        clock[0] += 59.0
         tn.record_outcome("a3", success=True, weight=1.0)
         r3 = tn.get_or_create("a3")
         assert r3.alpha == pytest.approx(2.5)  # 2.0 + 1.0*0.5
 
-        # Phase 3: After cooldown, recovery
-        time.sleep(0.02)
+        # Phase 3: At the end of the cooldown, recovery
+        clock[0] += 1.0
         tn.record_outcome("a4", success=True, weight=1.0)
         r4 = tn.get_or_create("a4")
         assert not tn._cascade.tripped
