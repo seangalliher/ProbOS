@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2254 -- BF-1129: a judge that failed says nothing about the agent (2026-12-24, #2254)
+- **The rule.** BF-711's rule now holds for the personality, confabulation and temperament probes: a run whose judge failed is `inconclusive`, with `passed` False and an error that names what the judge did. A temperament profile has no pass mark, and an unmeasured one still does not pass.
+- **All or nothing.** A score is stored only when the judge answered every trait or axis. The distance over four traits is not the distance over five, so a partial score would move with the judge's health. What was answered stays in the details.
+- **Another instrument is not a stand-in.** The confabulation probe scores by keywords only when no judge is configured, never because the judge failed.
+- **The display.** `/qualify` shows a row as not measured when it is `inconclusive` and has an error. A gauge held from drift (BF-923) is `inconclusive` without an error and keeps its score.
+- **Rejected.** The score 0.0, which reads as total failure wherever the flag is not shown; rewriting rows that an earlier outage stored.
+
 ### #2251 -- BF-1127 slice 2: both readers answer the read policy in one way (2026-12-24, #2251)
 - **The rule.** When the read policy refuses the path of a `read_file` or `codebase_read_source` call, the answer begins with the tool's id and ` refused: ` and ends with the next action. Only the policy's own decision about the path is marked. A denial that the verified reader raises later, such as a file that changed while it was read, is still a failure, because it reports the state of the host and not a decision about the request.
 - **A policy that cannot decide refuses.** A path that cannot be followed, or a floor that cannot be read, is refused by design, so that answer is marked too, as slice 1 decided for the write rules.
