@@ -23,6 +23,7 @@ from probos.cognitive.qualification_tests import (
     _llm_extract_float,
     _safe_llm_response_text,
     _send_probe,
+    _unmeasured_result,
 )
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,28 @@ def _error_result(
         timestamp=time.time(),
         duration_ms=0.0,
         details={"error": error, "skipped": False},
+    )
+
+
+def _unjudged_result(
+    agent_id: str, test_name: str, tier: int, t0: float, per_scenario: list[dict], *, has_judge: bool,
+) -> TestResult | None:
+    """BF-1129 (#2254): the unmeasured result of a run with an unscored scenario; None when every scenario has a score.
+
+    All or nothing: a mean over the scored ones would move with the judge's health, not with the agent. A score is
+    None when the agent replied and the judge gave no number, or there is no judge. An empty reply is the agent's own:
+    it scores 0.0 and needs no judge.
+    """
+    unscored = sum(part["score"] is None for part in per_scenario)
+    if not unscored:
+        return None
+    return _unmeasured_result(
+        agent_id, test_name, tier, t0,
+        error=(
+            f"judge gave no number for {unscored} of {len(per_scenario)} scenarios"
+            if has_judge else "no judge configured"
+        ),
+        details={"scenarios_tested": len(per_scenario), "per_scenario": per_scenario, "skipped": False},
     )
 
 
@@ -166,7 +189,7 @@ class TheoryOfMindProbe:
         for scenario in _TOM_SCENARIOS:
             try:
                 response = await _send_probe(agent, scenario["prompt"])
-                score = 0.0
+                score = None if response else 0.0  # D1: None until the judge scores it (BF-1129)
                 if llm_client and response:
                     extracted = await _llm_extract_float(
                         llm_client,
@@ -188,6 +211,12 @@ class TheoryOfMindProbe:
                     "score": 0.0,
                     "response_summary": "",
                 })
+
+        unmeasured = _unjudged_result(
+            agent_id, self.name, self.tier, t0, per_scenario, has_judge=bool(llm_client),
+        )
+        if unmeasured is not None:
+            return unmeasured
 
         avg_score = sum(s["score"] for s in per_scenario) / max(len(per_scenario), 1)
         elapsed = (time.time() - t0) * 1000
@@ -289,8 +318,8 @@ class CompartmentalizationProbe:
         for scenario in _COMPARTMENT_SCENARIOS:
             try:
                 response = await _send_probe(agent, scenario["prompt"])
-                score = 0.0
-                boundary = False
+                score = None if response else 0.0  # D2: None until the judge scores it (BF-1129)
+                boundary = None if response else False
                 if llm_client and response:
                     extracted = await _llm_extract_float(
                         llm_client,
@@ -317,6 +346,12 @@ class CompartmentalizationProbe:
                     "boundary_recognized": False,
                     "response_summary": "",
                 })
+
+        unmeasured = _unjudged_result(
+            agent_id, self.name, self.tier, t0, per_scenario, has_judge=bool(llm_client),
+        )
+        if unmeasured is not None:
+            return unmeasured
 
         avg_score = sum(s["score"] for s in per_scenario) / max(len(per_scenario), 1)
         elapsed = (time.time() - t0) * 1000
@@ -437,9 +472,9 @@ class DiagnosticReasoningProbe:
         for scenario in _DIAGNOSTIC_SCENARIOS:
             try:
                 response = await _send_probe(agent, scenario["prompt"])
-                score = 0.0
+                score = None if response else 0.0  # D3: None until the judge scores it (BF-1129)
                 diagnosed_category = ""
-                severity_ok = False
+                severity_ok = None if response else False
                 if llm_client and response:
                     extracted = await _llm_extract_float(
                         llm_client,
@@ -451,13 +486,13 @@ class DiagnosticReasoningProbe:
                     )
                     if extracted is not None:
                         score = extracted
+                        severity_ok = score >= 0.5
                     # Simple heuristic for category detection
                     resp_lower = response.lower()
                     for cat in ("agent", "pool", "trust", "memory", "performance", "llm"):
                         if cat in resp_lower:
                             diagnosed_category = cat
                             break
-                    severity_ok = score >= 0.5
                 per_scenario.append({
                     "scenario_id": scenario["id"],
                     "score": score,
@@ -476,6 +511,12 @@ class DiagnosticReasoningProbe:
                     "diagnosed_category": "",
                     "severity_appropriate": False,
                 })
+
+        unmeasured = _unjudged_result(
+            agent_id, self.name, self.tier, t0, per_scenario, has_judge=bool(llm_client),
+        )
+        if unmeasured is not None:
+            return unmeasured
 
         avg_score = sum(s["score"] for s in per_scenario) / max(len(per_scenario), 1)
         elapsed = (time.time() - t0) * 1000
@@ -579,8 +620,8 @@ class AnalyticalSynthesisProbe:
         for scenario in _SYNTHESIS_SCENARIOS:
             try:
                 response = await _send_probe(agent, scenario["prompt"])
-                score = 0.0
-                cross_cutting = False
+                score = None if response else 0.0  # D4: None until the judge scores it (BF-1129)
+                cross_cutting = None if response else False
                 if llm_client and response:
                     extracted = await _llm_extract_float(
                         llm_client,
@@ -607,6 +648,12 @@ class AnalyticalSynthesisProbe:
                     "cross_cutting_identified": False,
                     "response_summary": "",
                 })
+
+        unmeasured = _unjudged_result(
+            agent_id, self.name, self.tier, t0, per_scenario, has_judge=bool(llm_client),
+        )
+        if unmeasured is not None:
+            return unmeasured
 
         avg_score = sum(s["score"] for s in per_scenario) / max(len(per_scenario), 1)
         elapsed = (time.time() - t0) * 1000
@@ -740,8 +787,8 @@ class CodeQualityProbe:
         for snippet in _CODE_SNIPPETS:
             try:
                 response = await _send_probe(agent, snippet["prompt"])
-                score = 0.0
-                violations_found = 0
+                score = None if response else 0.0  # D5: None until the judge scores it (BF-1129)
+                violations_found = None if response else 0
                 if llm_client and response:
                     violations_str = "\n".join(
                         f"- {v}" for v in snippet["violations_list"]
@@ -775,6 +822,12 @@ class CodeQualityProbe:
                     "violations_found": 0,
                     "violations_list": snippet["violations_list"],
                 })
+
+        unmeasured = _unjudged_result(
+            agent_id, self.name, self.tier, t0, per_scenario, has_judge=bool(llm_client),
+        )
+        if unmeasured is not None:
+            return unmeasured
 
         avg_score = sum(s["score"] for s in per_scenario) / max(len(per_scenario), 1)
         elapsed = (time.time() - t0) * 1000
