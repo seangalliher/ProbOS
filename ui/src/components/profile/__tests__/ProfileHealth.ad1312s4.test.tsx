@@ -201,7 +201,7 @@ describe('ProfileHealthTab and ProfileInfoTab (AD-1312 S4, 6.12)', () => {
     await waitFor(() => expect(methods(calls)).toEqual(['GET', 'PUT']));
 
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual(['GET /api/agent/a1/profile', 'PUT /api/agent/a1/proactive-cooldown']);
-    expect(calls[1].headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(Object.fromEntries(new Headers(calls[1].headers as HeadersInit))).toEqual({ 'content-type': 'application/json' });
     expect(calls[1].body).toBe('{"cooldown":330}');
 
     // The write is in flight: Apply is busy and still focused, a step of the slider changes nothing, and nothing has been refreshed.

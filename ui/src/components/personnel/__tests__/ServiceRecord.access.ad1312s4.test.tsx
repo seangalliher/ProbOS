@@ -158,7 +158,7 @@ describe('Service Record access (AD-1312 S4, 6.5)', () => {
     await waitFor(() => expect(screen.getByTestId('sr-vision-state').textContent).toBe('Granted'));
     const sent = calls.slice(before);
     expect(sent.map((call) => `${call.method} ${call.url}`)).toEqual([`GET ${recordUrl}`, `POST ${setUrl}`, `GET ${recordUrl}`]);
-    expect(sent[1].headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(Object.fromEntries(new Headers(sent[1].headers as HeadersInit))).toEqual({ 'content-type': 'application/json' });
     expect(sent[1].body).toBe('{"enabled":true,"reason":"Captain granted ambient vision"}');
     expect(screen.getByTestId('sr-vision-draft-outcome').textContent).toBe('Applied. The ship now reports: Granted.');
     expect(screen.queryByTestId('sr-vision-draft')).toBeNull();

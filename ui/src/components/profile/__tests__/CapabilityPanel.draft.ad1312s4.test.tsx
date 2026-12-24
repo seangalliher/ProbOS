@@ -196,7 +196,7 @@ describe('CapabilityPanel drafts (AD-1312 S4, 6.4)', () => {
     expect(calls.map((call) => call.method)).toEqual(['GET', 'GET', 'POST']);
     const post = posts(calls)[0];
     expect(post.url).toBe('/api/agent/kirk/capabilities/set');
-    expect(post.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(Object.fromEntries(new Headers(post.headers as HeadersInit))).toEqual({ 'content-type': 'application/json' });
     expect(post.body).toBe('{"kind":"tool","id":"web_search","enabled":true,"reason":"Captain enabled capability"}');
 
     // The write is in flight: no row has changed, and Apply is busy and still focused.
