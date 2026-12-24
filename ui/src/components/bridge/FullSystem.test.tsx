@@ -406,6 +406,100 @@ describe('ServiceReadiness scope population', () => {
   });
 });
 
+// BF-1121 (#2034 F39): a thread's row changes only when the vessel's answer says that the thread is as asked; any other
+// answer, or none, shows under the row. An OK answer is the thread (src/probos/routers/wardroom.py:317-328).
+describe("BF-1121 the System view's thread lock shows the vessel's answer", () => {
+  const LOCK = '/api/wardroom/threads/thread-1';
+  const thread = (locked: boolean) => ({
+    id: 'thread-1', title: 'Hull integrity review', author_id: 'laforge', author_callsign: 'LaForge', locked, pinned: false,
+    reply_count: 3, channel_name: 'engineering', thread_mode: 'discuss', created_at: 0,
+  });
+  let originalFetch: typeof global.fetch;
+
+  beforeEach(() => { originalFetch = global.fetch; });
+  afterEach(() => {
+    cleanup();
+    global.fetch = originalFetch;
+    window.history.replaceState({}, '', '/');
+  });
+
+  /** Mounts the System view with the thread listed as `locked`; `reply` answers the lock's request. */
+  async function openThread(locked: boolean, reply: () => Response | Promise<Response>) {
+    const router = makeRouter();
+    const lockFetch = vi.fn<typeof fetch>().mockImplementation(async () => reply());
+    global.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === LOCK) return lockFetch(input, init);
+      if (url.includes('/api/wardroom/activity')) return Promise.resolve(res({ threads: [thread(locked)] }));
+      return router(input);
+    }) as typeof fetch;
+    render(<FullSystem />);
+    const control = await screen.findByRole('button', { name: locked ? 'Unlock thread' : 'Lock thread' });
+    return { lockFetch, control };
+  }
+
+  const ROWS: Array<[string, boolean, () => Response | Promise<Response>, string]> = [
+    ['Lock answered with no reason (500)', false, () => new Response('Internal Server Error', { status: 500 }), 'The vessel did not confirm Lock (500). The thread may still have been locked.'],
+    ['Unlock with no answer', true, () => Promise.reject(new TypeError('Failed to fetch')), 'Unlock got no answer from the vessel. The thread may still have been unlocked.'],
+  ];
+
+  it.each(ROWS)('L-S1 %s: the row stays as it was and shows the text', async (_label, locked, reply, text) => {
+    const { lockFetch, control } = await openThread(locked, reply);
+    fireEvent.click(control);
+    expect(lockFetch).toHaveBeenCalledTimes(1);
+    expect((await screen.findByTestId('system-lock-status')).textContent).toBe(text);
+    expect(control).toHaveAttribute('title', locked ? 'Unlock thread' : 'Lock thread');
+  });
+
+  it('L-S2 while a Lock runs its control is busy and ignores a press, and the earlier text is gone; the row changes with the answer', async () => {
+    const releases: Array<(response: Response) => void> = [];
+    let calls = 0;
+    const { lockFetch, control } = await openThread(false, () => {
+      calls += 1;
+      return calls === 1
+        ? new Response('Internal Server Error', { status: 500 })
+        : new Promise<Response>((resolve) => { releases.push(resolve); });
+    });
+    fireEvent.click(control);
+    expect(lockFetch).toHaveBeenCalledTimes(1);
+    expect((await screen.findByTestId('system-lock-status')).textContent).toBe('The vessel did not confirm Lock (500). The thread may still have been locked.');
+    try {
+      fireEvent.click(control);
+      expect(lockFetch).toHaveBeenCalledTimes(2);
+      expect(control).toHaveAttribute('aria-busy', 'true');
+      expect(control).toHaveAttribute('aria-disabled', 'true');
+      expect(control).not.toHaveAttribute('disabled');
+      expect(control).toHaveAttribute('title', 'Lock thread');
+      expect(screen.queryByTestId('system-lock-status')).toBeNull();
+      fireEvent.click(control);
+      expect(lockFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => { releases.forEach((release) => { release(res(thread(true))); }); });
+    }
+    await waitFor(() => {
+      expect(control).toHaveAttribute('title', 'Unlock thread');
+      expect(control).not.toHaveAttribute('aria-busy');
+    });
+    expect(screen.queryByTestId('system-lock-status')).toBeNull();
+  });
+
+  it.each([
+    ['opened with ?token=', '/?token=tok-bf1121', { authorization: 'Bearer tok-bf1121' }],
+    ['opened without a token', '/', {}],
+  ] as const)('L-S3 a page %s sends one same-origin PATCH with exactly its headers', async (_page, address, authorization) => {
+    window.history.replaceState({}, '', address);
+    const { lockFetch, control } = await openThread(false, () => res(thread(true)));
+    fireEvent.click(control);
+    expect(lockFetch).toHaveBeenCalledTimes(1);
+    const init = lockFetch.mock.calls[0][1];
+    expect({ ...init, headers: Object.fromEntries(new Headers(init?.headers)) }).toEqual({
+      method: 'PATCH', body: JSON.stringify({ locked: true }), mode: 'same-origin', redirect: 'error', cache: 'no-store',
+      headers: { 'content-type': 'application/json', ...authorization },
+    });
+    await waitFor(() => expect(control).toHaveAttribute('title', 'Unlock thread'));
+  });
+});
+
 // BF-1116 (#2034 F37): the System view's Shutdown shows the text for the vessel's answer (src/probos/routers/system.py:384-438).
 describe("BF-1116 the System view's Shutdown shows the vessel's answer", () => {
   let originalFetch: typeof global.fetch;

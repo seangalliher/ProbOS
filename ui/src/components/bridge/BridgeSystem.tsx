@@ -9,6 +9,7 @@ import { Field } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
 import { Input } from '../ui/Input';
 import { sendWrite, shutdownNote } from './bridgeWrites';
+import { useThreadLocks } from './useThreadLocks';
 
 interface ThreadSummary {
   id: string;
@@ -194,18 +195,10 @@ function ThreadManagement() {
 
   useEffect(() => { fetchThreads(); }, [fetchThreads]);
 
-  const toggleLock = async (threadId: string, currently: boolean) => {
-    try {
-      await fetch(`/api/wardroom/threads/${threadId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ locked: !currently }),
-      });
-      setThreads(prev => prev.map(t =>
-        t.id === threadId ? { ...t, locked: !currently } : t
-      ));
-    } catch { /* swallow */ }
-  };
+  // BF-1121 (#2034 F39): the row changes when the vessel's answer says so; any other answer shows under the row.
+  const { lockOf, toggleLock } = useThreadLocks((threadId, locked) => {
+    setThreads(prev => prev.map(t => (t.id === threadId ? { ...t, locked } : t)));
+  });
 
   if (loading) return <div style={{ fontSize: 9, color: '#555' }}>Loading...</div>;
   if (threads.length === 0) return <div style={{ fontSize: 9, color: '#555', fontStyle: 'italic' }}>No threads</div>;
@@ -214,7 +207,7 @@ function ThreadManagement() {
     <div>
       {threads.map(t => (
         <div key={t.id} style={{
-          display: 'flex', alignItems: 'center', gap: 6,
+          display: 'flex', flexWrap: lockOf(t.id).text ? 'wrap' : undefined, alignItems: 'center', gap: 6,
           padding: '3px 0', borderBottom: '1px solid rgba(255,255,255,0.04)',
         }}>
           <span style={{ fontSize: 9, color: '#888', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -224,6 +217,7 @@ function ThreadManagement() {
           </span>
           <IconButton
             label={`${t.locked ? 'Unlock' : 'Lock'} thread ${t.title}`}
+            pending={lockOf(t.id).busy}
             onClick={() => toggleLock(t.id, t.locked)}
             title={t.locked ? 'Unlock thread' : 'Lock thread'}
             style={{
@@ -233,6 +227,11 @@ function ThreadManagement() {
           >
             {t.locked ? <Lock size={11} /> : <Unlock size={11} />}
           </IconButton>
+          {lockOf(t.id).text && (
+            <div role="status" data-testid="bridge-lock-status" style={{ flexBasis: '100%', fontSize: 10, color: '#bbb', overflowWrap: 'anywhere' }}>
+              {lockOf(t.id).text}
+            </div>
+          )}
         </div>
       ))}
     </div>
