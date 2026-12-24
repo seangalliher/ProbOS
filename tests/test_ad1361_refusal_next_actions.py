@@ -41,7 +41,7 @@ _TOOL_NAME = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b")
 
 # Each sentence and the tools whose refusal ends with it.
 _REFUSED_BY = {
-    _READ_NEXT: ("read_file",),
+    _READ_NEXT: ("read_file", "codebase_read_source"),  # BF-1127 (#2251): the second reader's refusal ends with it too
     _LIST_NEXT: ("list_files",),
     _WRITE_NEXT: ("write_file", "edit_file", "apply_patch"),  # AD-1332 S1 (#1535): its refusals end with it too
     _STANDING_ORDERS_NEXT: ("standing_orders_lookup",),
@@ -51,7 +51,8 @@ _REFUSED_BY = {
 # class, on 9f43697f. AD-1361 changes texts, never the number of returns.
 _ERROR_RETURNS = {
     "ReadFileTool": 5, "ListFilesTool": 5, "CodebaseQueryTool": 3, "CodebaseFindCallersTool": 3,
-    "CodebaseFindTestsTool": 3, "CodebaseGetImportsTool": 3, "CodebaseReadSourceTool": 4,
+    "CodebaseFindTestsTool": 3, "CodebaseGetImportsTool": 3,
+    "CodebaseReadSourceTool": 5,  # BF-1127 (#2251): 4 before; the read policy's refusal has its own return, with the read sentence
     "StandingOrdersLookupTool": 5, "SystemSelfModelTool": 1, "WriteFileTool": 6, "EditFileTool": 7,
     "RunCommandTool": 4,
     # AD-1332 S1 (#1535): an undeclared parameter, a non-text patch and the five engine outcomes are input errors
@@ -85,9 +86,9 @@ async def test_read_and_list_refusals_name_the_next_action(tmp_path: Path, tool_
 async def test_write_refusals_name_the_next_action(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, rule: str,
 ) -> None:
-    """Each write rule as the tool returns it: the rule's text (marked for the Captain-document rule, as BF-975 left
-    it), then the next action. The target is a temporary file, so nothing outside ``tmp_path`` could be written even
-    if a refusal were lost."""
+    """Each write rule as the tool returns it: the tool's policy mark (BF-975 for the Captain-document rule, BF-1127 for
+    the other two), the rule's text, then the next action. The target is a temporary file, so nothing outside
+    ``tmp_path`` could be written even if a refusal were lost."""
     for name in _RULES:
         monkeypatch.setattr(swe_tools, name, (lambda *_a, **_k: _RULE) if name == rule else (lambda *_a, **_k: None))
     target = tmp_path / "target.txt"
@@ -98,7 +99,7 @@ async def test_write_refusals_name_the_next_action(
         else {"path": str(target), "old_text": "old", "new_text": "new"}
     )
     result = await tool.invoke(params)
-    base = f"{tool_id} refused: {_RULE}" if rule == "captain_document_write_refusal" else _RULE
+    base = f"{tool_id} refused: {_RULE}"  # BF-1127 (#2251): every rule's; this line expected two of the three unmarked
     assert (result.error or "").startswith(base)  # premise: that rule refused
     assert result.error == f"{base}. {_WRITE_NEXT}"
     assert target.read_text(encoding="utf-8") == "old"
