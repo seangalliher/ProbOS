@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "last_reviewed": "2026-12-22",
+  "last_reviewed": "2026-12-23",
   "schema_notes": [
     "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
     "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
@@ -976,6 +976,64 @@
             "started_at": "2026-11-09T00:15:53.475137+00:00",
             "head": "95d6f4805fb11a55526db44a47168ab52f64118f",
             "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf679_oracle_records_reader_identity.py::TestPathParity::test_hand_made_notes_are_admitted_alike_after_a_backfill[engineering-captain]",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 1523,
+      "mechanism": "Cause unknown. The note missing from the semantic set is the last file the test writes and the first of the hand-made notes the backfill reads. A transient read refusal that `list_entries` skips at DEBUG would produce this; a ChromaDB miss is not excluded. The red run's captured log holds no \"failed to backfill\" warning, which rules out an upsert that raised.",
+      "evidence": [
+        {
+          "tree": "6484f9670e5fadde4a87a123da4bc12612772b48",
+          "failed": {
+            "manifest": "20261223T184658.855493Z-bf1117-849c1228dde2-p14156-e3fe5398.json",
+            "label": "bf1117",
+            "started_at": "2026-12-23T18:46:58.887045+00:00",
+            "head": "849c1228dde2ff4f682c09f8ac75239fea83dd20",
+            "workers": 4,
+            "message": "AssertionError: assert {'reports/ali...pelt.md', ...} == {'reports/ali...null.md', ...}\n  \n  Extra items in the left set:\n  \u001b[0m\u001b[33m'\u001b[39;49;00m\u001b[33mreports/hand-department-no-author.md\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m\u001b[90m\u001b[39;49;00m\n  Use -v to get more diff"
+          },
+          "passed": {
+            "manifest": "20261223T200025.651841Z-bf1117b-849c1228dde2-p45164-0f3ce20f.json",
+            "label": "bf1117b",
+            "started_at": "2026-12-23T20:00:25.687904+00:00",
+            "head": "849c1228dde2ff4f682c09f8ac75239fea83dd20",
+            "workers": 4
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf679_oracle_records_reader_identity.py::TestPathParity::test_hand_made_notes_are_admitted_alike_after_a_backfill[engineering-erin]",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 1523,
+      "mechanism": "Cause unknown. The note missing from the semantic set is the last file the test writes and the first of the hand-made notes the backfill reads. A transient read refusal that `list_entries` skips at DEBUG would produce this; a ChromaDB miss is not excluded. The red run's captured log holds no \"failed to backfill\" warning, which rules out an upsert that raised.",
+      "evidence": [
+        {
+          "tree": "6484f9670e5fadde4a87a123da4bc12612772b48",
+          "failed": {
+            "manifest": "20261223T184658.855493Z-bf1117-849c1228dde2-p14156-e3fe5398.json",
+            "label": "bf1117",
+            "started_at": "2026-12-23T18:46:58.887045+00:00",
+            "head": "849c1228dde2ff4f682c09f8ac75239fea83dd20",
+            "workers": 4,
+            "message": "AssertionError: assert {'reports/bob...no-author.md'} == {'reports/bob...arol-ship.md'}\n  \n  Extra items in the left set:\n  \u001b[0m\u001b[33m'\u001b[39;49;00m\u001b[33mreports/hand-department-no-author.md\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m\u001b[90m\u001b[39;49;00m\n  Use -v to get more diff"
+          },
+          "passed": {
+            "manifest": "20261223T200025.651841Z-bf1117b-849c1228dde2-p45164-0f3ce20f.json",
+            "label": "bf1117b",
+            "started_at": "2026-12-23T20:00:25.687904+00:00",
+            "head": "849c1228dde2ff4f682c09f8ac75239fea83dd20",
+            "workers": 4
           }
         }
       ]

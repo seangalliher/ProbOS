@@ -6,6 +6,7 @@ import DesktopConsole from '../desktop/DesktopConsole';
 import ConnectPhoneCard from './ConnectPhoneCard';
 import { ServiceReadiness } from './BridgeSystem';
 import { sendWrite, shutdownNote } from './bridgeWrites';
+import { useThreadLocks } from './useThreadLocks';
 import { useServiceStatus } from '../../hooks/useServiceStatus';
 import type { ServiceStatus } from '../../hooks/useServiceStatus';
 
@@ -101,18 +102,10 @@ function ThreadTable() {
 
   useEffect(() => { fetchThreads(); }, [fetchThreads]);
 
-  const toggleLock = async (threadId: string, currently: boolean) => {
-    try {
-      await fetch(`/api/wardroom/threads/${threadId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ locked: !currently }),
-      });
-      setThreads(prev => prev.map(t =>
-        t.id === threadId ? { ...t, locked: !currently } : t
-      ));
-    } catch { /* swallow */ }
-  };
+  // BF-1121 (#2034 F39): the row changes when the vessel's answer says so; any other answer shows under the row.
+  const { lockOf, toggleLock } = useThreadLocks((threadId, locked) => {
+    setThreads(prev => prev.map(t => (t.id === threadId ? { ...t, locked } : t)));
+  });
 
   const modeColor = (mode: string) => {
     switch (mode) {
@@ -199,16 +192,25 @@ function ThreadTable() {
             }}>
               <button
                 onClick={() => toggleLock(t.id, t.locked)}
+                aria-busy={lockOf(t.id).busy || undefined}
+                aria-disabled={lockOf(t.id).busy || undefined}
                 title={t.locked ? 'Unlock thread' : 'Lock thread'}
                 style={{
                   background: 'none', border: 'none',
                   color: t.locked ? '#f0b060' : '#444',
-                  cursor: 'pointer', fontSize: 10, padding: 0,
+                  cursor: lockOf(t.id).busy ? 'wait' : 'pointer', fontSize: 10, padding: 0,
                 }}
               >
                 {t.locked ? <Unlock size={10} /> : <Lock size={10} />}
               </button>
             </div>
+            {lockOf(t.id).text && (
+              <div key={`${t.id}-lock-status`} role="status" data-testid="system-lock-status" style={{
+                gridColumn: '1 / -1', padding: '4px 6px 6px', color: '#bbb', overflowWrap: 'anywhere',
+              }}>
+                {lockOf(t.id).text}
+              </div>
+            )}
           </>
         ))}
       </div>

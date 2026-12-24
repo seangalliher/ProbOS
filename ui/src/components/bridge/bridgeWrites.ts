@@ -3,9 +3,10 @@
  * answer needs no text. Each text names only what the answer carried: no answer, a refusal by the vessel's crew-scope
  * check (`crewScopeRefusal`), any other refusal with its HTTP status, a body that could not be read, or one of the
  * route's own outcomes. `NotificationWrites` holds the notification cards' writes by notification id, so a write
- * outlives the card that started it. */
+ * outlives the card that started it. BF-1121 (#2034 F39): for a route that can fail after its effect, an HTTP error that
+ * is not a crew-scope refusal reads "did not confirm" (`unconfirmedNote`), not "refused". */
 
-import { crewScopeFetch, crewScopeRefusal, readJson } from '../../utils/crewScopeFetch';
+import { crewScopeFetch, crewScopeRefusal, errorCode, readJson } from '../../utils/crewScopeFetch';
 
 /** One write's answer. `status` is `null` when no answer arrived (`crewScopeFetch` threw or rejected); `body` is the
  *  parsed JSON, or `null`. */
@@ -81,6 +82,27 @@ export function shutdownNote(answer: WriteAnswer): string {
   return 'The vessel accepted the shutdown request.';
 }
 
+/** The text for an answer that is missing or not OK, for a route that can fail after its effect. `uncertain` is the
+ *  sentence about that effect; it is left out when the answer names a reason. */
+export function unconfirmedNote(answer: WriteAnswer, name: string, uncertain: string): string {
+  if (answer.status === null) return `${name} got no answer from the vessel. ${uncertain}`;
+  const refusal = crewScopeRefusal(answer.status, answer.body);
+  if (refusal) return refusal;
+  const reason = errorCode(answer.body);
+  return reason
+    ? `The vessel did not confirm ${name} (${answer.status}: ${reason}).`
+    : `The vessel did not confirm ${name} (${answer.status}). ${uncertain}`;
+}
+
+/** Lock and Unlock: `PATCH /api/wardroom/threads/{id}` answers the thread (`routers/wardroom.py:317-328`). It commits the
+ *  change before it reads the thread back (`ward_room/threads.py:761-785`). `null`: the answer says the thread is as asked. */
+export function threadLockNote(answer: WriteAnswer, locked: boolean): string | null {
+  const name = locked ? 'Lock' : 'Unlock';
+  const state = locked ? 'locked' : 'unlocked';
+  if (!answer.ok) return unconfirmedNote(answer, name, `The thread may still have been ${state}.`);
+  return fields(answer.body)?.locked === locked ? null : `The vessel's answer does not say that the thread was ${state}.`;
+}
+
 /** One notification's write: `busy` while its request runs, then the text for the vessel's answer (`null`: none). */
 interface NotificationWrite {
   busy: boolean;
@@ -91,8 +113,8 @@ const IDLE: NotificationWrite = { busy: false, text: null };
 
 /** The writes of notification cards, by notification id. The Bridge holds one for all its cards: the vessel's
  *  acknowledgement moves a card from Attention to Notifications, which mounts a new card, and the write keeps its
- *  pending state and its text across that move. A card mounted without one holds its own. Read with
- *  `useSyncExternalStore`. */
+ *  pending state and its text across that move. A card mounted without one holds its own. `useThreadLocks` holds one for
+ *  its rows, by thread id (BF-1121). Read with `useSyncExternalStore`. */
 export class NotificationWrites {
   private entries: ReadonlyMap<string, NotificationWrite> = new Map();
   private readonly listeners = new Set<() => void>();

@@ -135,7 +135,7 @@ async def _run_design(
                 "message": f"Design failed: {error_msg}",
                 "error": error_msg,
             }
-            if not event_reaches_stream(rt, EventType.DESIGN_FAILURE, failure):
+            if not event_reaches_stream(EventType.DESIGN_FAILURE, failure):
                 failure.update(message=f"Design failed: {RESULT_DOES_NOT_FIT}", error=RESULT_DOES_NOT_FIT)
             rt.emit_event(EventType.DESIGN_FAILURE, failure)
             return
@@ -174,7 +174,7 @@ async def _run_design(
             "llm_output": llm_output,
             "message": f"Architect proposes: {proposal.get('title', req.feature)} — review and approve to forward to Builder.",
         }
-        if not event_reaches_stream(rt, EventType.DESIGN_GENERATED, generated):
+        if not event_reaches_stream(EventType.DESIGN_GENERATED, generated):
             rt.emit_event(EventType.DESIGN_FAILURE, {
                 "design_id": design_id,
                 "message": f"Design failed: {RESULT_DOES_NOT_FIT}",

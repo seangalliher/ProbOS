@@ -17,6 +17,34 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **Reported, not repaired.** The ship counts and names the failure. Reloading the model, or raising an alert, is a separate choice that stays on the issue.
 - **Rejected.** Cleaning junk already stored: that deletes memory, which is the Captain's to decide. A repeated-phrase test: no such answer was seen, and it can refuse real text.
 
+### #2246 -- BF-1125: a visual check that got no answer says so (2026-12-23, #2246)
+- **The rule.** The browser tool reads a model's reply only through `probos.types.llm_response_text`. An errored or empty reply is a skipped check with a reason (`vision_unavailable`), never a verdict and never an announced observation. A reply without a boolean `ok` is no verdict and is reported in the model's own words: its `observation` when it gave one, else the first 200 characters of the reply (code-fence lines left out when other text remains). Only a verdict may come without words.
+- **The budget belongs to the tier.** `verify` uses `llm_max_tokens_vision` when it is set. A number written at the call would override the operator's setting, which exists because a reasoning model can spend a small budget before it answers.
+- **The coordinate click keeps both of its locks.** `compute_use_click` is not in the vocabulary the tool admits, and behind that it is tier 3, so each click spends one approval. Reading the reply gives the handler a coordinate; it gives no one a new right to click.
+- **Rejected.** A `text` property on `LLMResponse`: it would switch on every other reader of `.text` at once, unreviewed. Guessing a yes from other shapes, such as `"ok": "true"`: the click relies on that yes.
+
+### #2244 -- BF-1124: a result the event stream cannot carry is a visible failure on every ship (2026-12-23, #2244)
+- **The rule.** The build and design routers measure a result's event as the HXI event stream measures one, before they send it, on every ship. One that does not fit is replaced by a failure with constant text. BF-1117's version of this rule covered only a ship whose bus forwards to peers.
+- **The measure errs on one side only.** An event's timestamp and stream position are set after the router measured it, so the measure reserves the longest of both. A result it admits is never dropped for its size. The price is a band of under 40 bytes at the 256 KiB bound, in which a result is announced as a failure although the stream would have carried it. A measure on the present clock and position was rejected: an event published in between could turn an admitted result into a silent loss.
+- **Why announce and not trim.** A trimmed file or model output would have the Captain review something other than the build. The stream's bounds protect every client and stay as they are.
+- **A design that was not shown cannot be approved.** The proposal is stored only after its event is known to fit.
+- **What it does not settle.** How to show a result that large. That is a product question for the Captain, not part of this item.
+
+### BF-1123 -- a minimum rank is the vessel's answer, and another rank chosen meanwhile waits its turn (`2026-12-23`, #2034 F39, F43)
+- **The rule.** While a change of a minimum rank runs, its select shows the rank chosen last. When the answer is in, the rank chosen last is sent, unless the answer was for that rank; ranks chosen in between are not sent. A confirmed change sets its own setting only. If the store's settings were set while a settings read ran, that read is made again. The Communications station shows a text when a setting's last change was not confirmed, when the last settings read failed, and when a search failed while the station that started it was still open. A station starts a search only when none of its own runs.
+- **Why.** A failed change put the old rank back with no word, an older answer could undo a newer change on screen, and a failed search looked like one that found nothing.
+- **Rejected.** Ignoring a rank chosen while a change runs; setting both ranks from one change's answer; native disabled, which drops focus.
+
+### BF-1122 -- a build's Approve and Reject show the vessel's answer (`2026-12-23`, #2034 F39)
+- **The rule.** An HTTP-OK answer to Approve or Reject of a build in review shows the vessel's message when it carries one (without one, Approve keeps its fixed line and Reject says that the answer could not be read). A crew-scope refusal shows the crew-scope words; another HTTP error names its status. While one of the two runs for a build, that build's Approve and Reject are pending on the whole page. The Build Queue panel puts the text in the chat with the build's title; a card shows it under its controls while it is mounted.
+- **Why.** Reject dropped every answer, and its route answers 200 when it did not reject. A second press while the first ran could be answered as an error although the first had worked.
+- **Rejected.** A check of the HTTP status alone; no text after a Reject that worked; a pending state held by each mounted control.
+
+### BF-1121 -- a thread's lock is the vessel's answer (`2026-12-23`, #2034 F39, F28)
+- **The rule.** On the Bridge and on the System view, a thread's row changes only when the vessel's answer says that the thread is as asked. Any other answer, or none, leaves the row and shows a text under it while the surface is mounted. An HTTP error that is not a crew-scope refusal reads "did not confirm", not "refused", because this route can fail after its effect. The device card shows its check mark only when the browser confirmed the latest copy.
+- **Why.** Both locks flipped whatever came back, so an error showed a lock the vessel might not hold. On an http address the device card reported a copy that did not happen.
+- **Rejected.** A flip on the press that is reverted on failure; an ok check that then flips locally.
+
 ### #1355 -- AD-1302 slice 1: whether a borrowed claim is current is checked by the ship at the point of use (2026-12-23, #1355)
 - **The rule.** A claim an agent was shown is identified by its record's path and store revision, for the reader it was retrieved for, and the ship compares it with the disk when the agent calls a tool. The model is not asked to check: in published trials agents looked at provenance in about one episode in five.
 - **What "shown" means.** A request that a model endpoint accepted carried the record's whole rendered entry. Rendering alone is not enough: a prompt budget or a tool-result bound can drop the entry afterwards. An entry that arrives in part counts as not shown, so the figure can be low and is not inflated by text the model never had.

@@ -38,7 +38,7 @@ import { deriveBridgeState } from './glass/ContextRibbon';
 import { Diamond, Check, XMark, StatusPending, DiamondOpen, Bullseye, ChevronDown, ChevronRight, Warning, Sparkle } from './icons/Glyphs';
 import { AgentAvatarBadge } from './AgentAvatarBadge';
 import { denialNotice, policyDenialOf } from '../chat/policyDenial';
-import { approveQueuedBuild } from '../store/buildQueueApprove';
+import { BuildReviewButtons } from './bridge/BuildReviewButtons';
 import { BuildReviewLists } from './chat/BuildReviewLists';
 
 /** BF-1095 (#2034 F249): the holder the main chat's hands-free capture yields to, or null. The rule is the wake-word
@@ -2093,46 +2093,10 @@ export function IntentSurface() {
                       {/* Approve / Reject buttons for reviewing items */}
                       {item.status === 'reviewing' && (
                         <div style={{ display: 'flex', gap: 4 }}>
-                          <button
-                            style={{
-                              padding: '2px 8px',
-                              borderRadius: 4,
-                              border: '1px solid rgba(80, 200, 120, 0.3)',
-                              background: 'rgba(80, 200, 120, 0.15)',
-                              color: '#50c878',
-                              fontSize: 10,
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                            }}
-                            onClick={async () => {
-                              addChatMessage('system', await approveQueuedBuild(item.id));
-                            }}
-                          >
-                            Approve
-                          </button>
-                          <button
-                            style={{
-                              padding: '2px 8px',
-                              borderRadius: 4,
-                              border: '1px solid rgba(255, 85, 85, 0.3)',
-                              background: 'rgba(255, 85, 85, 0.15)',
-                              color: '#ff5555',
-                              fontSize: 10,
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                            }}
-                            onClick={async () => {
-                              try {
-                                await fetch('/api/build/queue/reject', {
-                                  method: 'POST',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ build_id: item.id }),
-                                });
-                              } catch { /* ignore */ }
-                            }}
-                          >
-                            Reject
-                          </button>
+                          <BuildReviewButtons
+                            buildId={item.id}
+                            report={(text) => { if (text) addChatMessage('system', `Build "${item.title}": ${text}`); }}
+                          />
                         </div>
                       )}
                     </div>

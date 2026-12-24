@@ -1146,7 +1146,7 @@ def _parse_verify_response(raw: str) -> dict[str, Any]:
     # Strip code fences if the model wrapped JSON in ``` blocks.
     if text.startswith("```"):
         lines = [ln for ln in text.splitlines() if not ln.startswith("```")]
-        text = "\n".join(lines).strip()
+        text = "\n".join(lines).strip() or text  # a reply written on the fence line itself keeps its words
     try:
         payload = _json.loads(text)
     except (ValueError, TypeError):
@@ -1159,6 +1159,10 @@ def _parse_verify_response(raw: str) -> dict[str, Any]:
     observation = payload.get("observation", "")
     if not isinstance(observation, str):
         observation = ""
+    if ok is None and not observation.strip():
+        # BF-1125 (#2246): no yes or no, and no observation under the name asked for. The reply itself says what the
+        # model saw; without it the caller would get neither a verdict nor a reason.
+        observation = text
     return {"ok": ok, "observation": observation[:200]}
 
 
@@ -1173,7 +1177,7 @@ async def action_verify(
 
     Returns ``{ok: bool | None, observation: str, screenshot_ref: str | None,
     skipped_reason: str | None}``. Tier-2 honest-degrade: vision tier
-    unavailable / unhealthy / call-error returns ``ok=None`` with a
+    unavailable / unhealthy / call-error / no answer returns ``ok=None`` with a
     ``skipped_reason``. NEVER raises — the browser action sequence is
     load-bearing; verification is observational.
     """
@@ -1273,6 +1277,7 @@ async def action_verify(
     try:
         from probos.cognitive.vision_dispatch import build_multimodal_messages
         from probos.cognitive.llm_client import LLMRequest
+        from probos.types import llm_response_text
 
         attach_cfg = getattr(cfg, "attachments", None)
         text_max = int(getattr(attach_cfg, "text_extraction_max_bytes", 32768))
@@ -1289,14 +1294,17 @@ async def action_verify(
             text_extraction_max_bytes=text_max,
             pdf_extraction_enabled=pdf_on,
         )
+        # BF-1125 (#2246): the tier's own token budget when one is set (compute_use reads its tier's in the same way).
+        # A reasoning model spends tokens before its answer, and an explicit 300 here would override the setting.
+        max_tokens = int(getattr(cog_cfg, "llm_max_tokens_vision", None) or 300)
         request = LLMRequest(
             prompt=prompt_text,
             tier="vision",
-            max_tokens=300,
+            max_tokens=max_tokens,
             messages=messages,
         )
         response = await runtime.llm_client.complete(request)
-        raw_response = getattr(response, "text", "") or ""
+        raw_response = llm_response_text(response)
     except Exception:
         logger.warning(
             "AD-706c-1: vision LLM call failed; honest-degrade",
@@ -1305,6 +1313,20 @@ async def action_verify(
         return {
             "ok": None,
             "observation": "vision tier call failed",
+            "screenshot_ref": screenshot_ref,
+            "skipped_reason": "vision_unavailable",
+        }
+
+    if not raw_response:
+        # BF-1125 (#2246): the client answers a failed call with ``error`` set and does not raise, so an outage arrives
+        # here. Without a reason it would look like a check that ran.
+        logger.warning(
+            "BF-1125: the vision tier gave no answer for browser session %s; the page was not verified",
+            session.session_id,
+        )
+        return {
+            "ok": None,
+            "observation": "the vision tier gave no answer",
             "screenshot_ref": screenshot_ref,
             "skipped_reason": "vision_unavailable",
         }
