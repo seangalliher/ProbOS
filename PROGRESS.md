@@ -1,5 +1,10 @@
 # ProbOS Progress
 
+**#1960 (2026-12-24), BF-1026 slice 1 -- a grant or a revoke of ambient vision takes effect at the next frame.**
+- **Cause.** The vision consumer took its list of members once, at startup. Both routes that change the setting changed the crew directory only, so a granted member saw nothing until a restart, and a revoked member kept getting frames in working memory and on episodes.
+- **Change.** Both routes now tell the running consumer, for every agent of the type, as startup does. A proactive notice goes only to a member who got the frame. No UI change, no new setting. Tests: `tests/test_bf1026_ambient_vision_live.py`. Contract `prompts/bf-1026-s1-a-grant-or-revoke-of-ambient-vision-takes-effect-live.md`.
+- **Not in this slice.** The other causes that #1960 lists: a stale camera binding, the shared frame in a 1:1, and the wait on a forced describe. The approve route still does not save its grant for the next start. The live check of #1960 is still to pass.
+
 **#2254 (2026-12-24), BF-1129 slice 2 -- six more probes no longer store a failed judge as a score.**
 - **Cause.** The five Tier-2 domain probes stored 0.0 for a scenario whose judge failed, and the memory abstention probe stored 0.5 for a question. Neither row said that nothing was measured, so the harness could take it as the agent's baseline and the drift detector counted it as a loss of competence.
 - **Change.** Such a run is stored as slice 1 stores it: `inconclusive`, `passed` False, the score 0.5 and an error that says how many scenarios or questions got no number. One missing answer is enough. The parts that were scored stay in the details; the others hold no score and no verdict. A domain probe with no judge configured is unmeasured too; the abstention probe still scores by keywords then. Restart; no UI change, no new setting. Tests: `tests/test_bf1129_s2_failed_judge_in_tier_2_probes.py`. Contract `prompts/bf-1129-s2-tier-2-and-abstention-probes-do-not-store-a-failed-judge-as-a-score.md`.

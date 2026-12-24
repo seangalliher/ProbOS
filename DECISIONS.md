@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1960 -- BF-1026 slice 1: a change of ambient vision holds at the next frame, for the whole type (2026-12-24, #1960)
+- **The rule.** A route that changes a member's ambient vision also changes the running consumer's list, for every registered agent of that type. The list after a change is the list a restart would build. A revoke may not wait for a restart.
+- **Why the type.** The crew directory, the override file and startup all hold the setting per agent type; the consumer was the one place that did not follow.
+- **Notices follow delivery.** A member is asked to speak about a frame only when that frame was delivered to it.
+- **Rejected.** A question to the crew directory on every delivery: existing tests register members by hand, and the consumer would depend on the directory. A listener on the audit event: its emission may fail with a log line, and a privacy control may not hang on that.
+
 ### #2254 -- BF-1129 slice 2: the same rule for the domain probes and the abstention probe (2026-12-24, #2254)
 - **The rule.** Slice 1's rule now holds for the five Tier-2 domain probes and the memory abstention probe: a score is stored only when every scenario or question that needed the judge got a number.
 - **Who failed.** An empty reply is the agent's own and scores 0.0 in a domain probe without asking the judge. A reply that the judge did not score has no score, and no verdict drawn from one.
