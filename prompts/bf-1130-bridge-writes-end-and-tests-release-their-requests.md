@@ -1,7 +1,7 @@
 # BF-1130 -- a write ends even when its own answer handling throws, and the Bridge's older tests release their held requests (#2034 F293, F294, F295, F296, F320)
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-24
-**Status:** Ready for review, revision 2 (revision 1: the four findings of the fresh review of 2026-12-24; revision 2: the delta review's one finding, the wording for a reporter that throws again). Written against `refs/review/w7-base` `df294e854b9aba5f531eea822df0cd5ddccf9481`. If a blob differs from §15 at the build base, re-anchor mechanically, and ask the Architect if a design point moves.
+**Status:** Ready to build, revision 3 (revision 1: the four findings of the fresh review of 2026-12-24; revision 2: the delta review's one finding, the wording for a reporter that throws again; revision 3: the spec's seventh test already fails on the base, so its expected result changes in §6.3, §9, §12 and §13; no block of §3 or §4 changes). Written against `refs/review/w7-base` `df294e854b9aba5f531eea822df0cd5ddccf9481`. If a blob differs from §15 at the build base, re-anchor mechanically, and ask the Architect if a design point moves.
 **Dependencies:** BF-1128 (pull request #2256), for `ui/src/components/personnel/crewWrites.ts`.
 **Estimated tests:** 5 new test instances (4 red, 1 green guard) in 1 new test file; 11 existing case definitions edited; 1 Playwright spec edited.
 **Save as:** `prompts/bf-1130-bridge-writes-end-and-tests-release-their-requests.md`
@@ -783,7 +783,7 @@ for (const [path, inner] of [...completions]) completions.set(path, (value) => {
 
 ### 6.3 The spec's red runs
 
-Run in the lab tree at stage `final`, one line changed at a time. The spec has seven tests. The seventh, `live CrewSession room refreshes and repairs through the sole stream`, answers neither route and passes in both rows:
+Run in the lab tree at stage `final`, one line changed at a time. The spec has seven tests. The seventh, `live CrewSession room refreshes and repairs through the sole stream`, answers neither route and has the known failure of §9 in both rows. So each run ends with `7 failed`, and a row is red as expected only when the six navigation tests fail at the named element and the seventh has exactly its known failure:
 
 | Row | `old` | `new` | Expected |
 |---|---|---|---|
@@ -840,6 +840,8 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 
 **One conditional row.** Five other Bridge test files hold a request with no `finally` around it: `BridgeNotifications.issue1414.test.tsx:79`, `BridgeFaults.test.tsx:133`, `:256` and `:279`, `BridgeFaults.resolution.bf1010.test.tsx:256`, `:365`, `:396` and `:472`, `BridgeEnvironmentFeed.ad1202.test.tsx:144`, and `ShipsLockerPanel.truth.ad1312s1b.test.tsx:187`, `:284`, `:335` and `:410`. If a base probe of §6.2 makes another case of its file fail, file one row for them on #2034 with that evidence. If none does, name them in F293's tick and file nothing.
 
+**The known failure of the spec's seventh test (pre-existing, one row on #2034, not repaired here).** `live CrewSession room refreshes and repairs through the sole stream` fails on the base `c68be017f` at `crew-session-live-refresh.spec.ts:541:55`: `toBeLessThanOrEqual`, Expected `<= 102`, Received `519`. At stage `final` the same line is 551, because PW-E1 to PW-E4 add ten lines above it. The assertion is stale: it expects the Files rail beside the task panel, but since `e3c67dc55` (2026-09-15, #1369) the rail covers a room narrower than 660 px, and this test opens the default 420 px room. The repair needs a choice (a wide room, or an assertion of the overlay), and the test's later steps have not been seen to run on this base.
+
 **Considered, left as it is:** F313 (the thread rows' missing key in `FullSystem.tsx`), a different defect in a file that this change does not touch.
 
 ## 10. Review brief (paste to the Diff Reviewer)
@@ -858,13 +860,15 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 > 9. Importing `bridgeWrites.ts` from `BuildReviewButtons.tsx` makes no import cycle.
 > 10. No file outside §0's list changes, apart from §11's tracking files.
 >
+> **Known, not a finding of this change:** the spec's seventh test fails on the base with a stale layout assertion (§9).
+>
 > **Consumers:** §5. **Live probes:** none.
 
 ## 11. Tracking (M3, the orchestrator, after merging `origin/main`)
 
 **Before step 3:** `grep -c -F "### BF-1130 -- " DECISIONS.md` prints 0.
 
-1. **This prompt:** append `## Build notes` (M1's results, the run counts and warning lines, the campaign of record, the markers of §6.2, the spec's runs, any departures).
+1. **This prompt:** append `## Build notes` (M1's results, the run counts and warning lines, the campaign of record, the markers of §6.2, the spec's runs with the seventh test's line and values in each, any departures).
 2. **`PROGRESS.md`:** a new top entry with the host's local date. Heading: `**BF-1130 (<date>), #2034 F293 to F296 and F320 -- a write ends even when its own answer handling throws, and the Bridge's older tests release their held requests.**` Bullets: cause (§1), change (§2), tests, reach (injected only; no screen changes for a route's answer), the contract path. The word `open` must not be in the heading's first 120 characters.
 3. **`DECISIONS.md`:** directly under `## Era V`, above the current first entry, in ASCII:
 
@@ -880,7 +884,7 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 
 **Title:** `HXI: a write ends even when its own answer handling throws, and the Bridge's older tests release their held requests when they fail`
 
-**Body:** UI only; two production files, three test files, one new test file and one Playwright spec. No vessel restart, and no need to rebuild `ui/dist` for this change alone. The review rounds and `Size findings: <n>`; the gate label, kind and worker count; the follow-ups. The last line is `Refs #2034`. No closing line. The title carries no `AD-` or `BF-` and none of close, fix or resolve.
+**Body:** UI only; two production files, three test files, one new test file and one Playwright spec. No vessel restart, and no need to rebuild `ui/dist` for this change alone. The spec's result: six tests pass, and the seventh fails at the same assertion as on the base, before and after this change, with its row on #2034. Do not write that the spec passes. The review rounds and `Size findings: <n>`; the gate label, kind and worker count; the follow-ups. The last line is `Refs #2034`. No closing line. The title carries no `AD-` or `BF-` and none of close, fix or resolve.
 
 **Commit messages** end their prose with `Refs #2034`, before the standard trailers.
 
@@ -890,11 +894,13 @@ The peak memory of Run A is not measured. If it hits the cap, split it in two an
 
 **Without the Captain (the orchestrator, Chromium, in the lab tree; the result goes in the Build notes).**
 1. Before each run, check that nothing listens on port 5173: `playwright.config.ts` reuses a running server, which could be another tree's.
-2. Make the lab equal to the base with `tools\sync_lab_s4.ps1`. Run `playwright_beside.ps1 -Config playwright.config.ts -Label bf1130-base -MaxMinutes 12 -Extra "crew-session-live-refresh.spec.ts --workers=1"`. Record all seven results: no recent run of this spec was found, so its state on the base is not known. If a test fails on the base, stop and report it to the Architect.
-3. Make the lab equal to stage `final` and run the same command with the label `bf1130-final`. **Expected:** `7 passed`, with no failed, flaky or skipped test: the six navigation tests (two widths by three activations) and the live room test.
-4. Run X1 and X2 of §6.3, then restore the lab.
+2. Make the lab equal to the base with `tools\sync_lab_s4.ps1`. Run `playwright_beside.ps1 -Config playwright.config.ts -Label bf1130-base -MaxMinutes 12 -Extra "crew-session-live-refresh.spec.ts --workers=1"`. **Done on 2026-12-24, 15:56Z to 16:00Z, on `c68be017f`:** `6 passed`, `1 failed`. The six navigation tests passed (31 s to 46 s each), and the seventh has the known failure of §9. The Architect classified it; no second base run is needed unless the build base's `ui/src` or `ui/e2e` changes.
+3. Make the lab equal to stage `final` and run the same command with the label `bf1130-final`. **Expected:** `6 passed` and `1 failed`, with no flaky or skipped test. The six navigation tests (two widths by three activations) pass. The live room test fails with the known failure and nothing else: `crew-session-live-refresh.spec.ts:551:55`, `toBeLessThanOrEqual`, Expected `<= 102`, Received `519`. Record its line and values.
+   - **A new failure:** the seventh test fails at another line, with other values, with another error or by a timeout. Stop and report it to the Architect.
+   - **The seventh test passes:** stop as well. This change does not touch the layout, so first check that the lab equals stage `final`.
+4. Run X1 and X2 of §6.3, then restore the lab. Expected in each: `7 failed`, read test by test as §6.3 says.
 
-**Time limits.** Each of the six navigation tests has 90 s. The live room test has the config's 30 s. With one worker the tests can take at most 570 s, and the dev server may take up to 120 s to start, so `-MaxMinutes 12` replaces the script's default of 10. Exit 90 means that the script stopped the run: it is not a result of the spec.
+**Time limits.** Each of the six navigation tests has 90 s. The live room test has the config's 30 s. With one worker the tests can take at most 570 s, and the dev server may take up to 120 s to start, so `-MaxMinutes 12` replaces the script's default of 10. Exit 90 means that the script stopped the run: it is not a result of the spec. Exit 1 is expected in every run, because of the known failure of §9, so read the result of each test and not the exit code.
 
 Before the merge: `scripts/nightly_status.py --check-merge`.
 
@@ -903,7 +909,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 1. M1 and M2 match §4 and §7. `npx tsc -b` and the whole UI suite pass after the merge.
 2. The campaign of record shows every §6.1 row killed by its named cases.
 3. §6.2 prints 0 markers on the base and 18 on the candidate, with 17 failed instances on each.
-4. All seven tests of the spec pass at stage `final`. Under X1 and X2 the six navigation tests fail at the named elements, and the seventh passes.
+4. At stage `final` the six navigation tests of the spec pass, and the seventh fails at the same assertion and with the same values as on the base (§9). Under X1 and X2 the six navigation tests fail at the named elements, and the seventh has the same known failure. The seventh test's row is on #2034.
 5. `git diff --name-only origin/main...HEAD` lists §0's files, this prompt and §11's tracking files.
 6. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1130 -- " DECISIONS.md` prints 1.
 7. The broad gate is green with a receipt, and the §12 scan prints nothing.
@@ -915,6 +921,7 @@ Before the merge: `scripts/nightly_status.py --check-merge`.
 - **External:** not searched. This is test hygiene and one guard on patterns the repository already has.
 - **Blind spots settled:** the same gap in `useBuildReview` (F320); a third caller of `run`, the thread lock; a `finally` with no text, which would read as success; a request held in the "stale snapshot" case that no assertion showed was sent (T3-E2 adds it).
 - **Settled in revision 1:** a count of two requests does not show which two were sent (T1-E4 asserts the URLs); a last `report` that throws gets no fallback text (§2, rule 1).
+- **Found by the base run (revision 3):** the spec's seventh test was already failing, with an assertion that a layout change of 2026-09-15 made stale (§9). A spec that no routine run includes can stay red unnoticed.
 - **Considered, deferred:** §9.
 
 ## 15. Verified Against Codebase (2026-12-24 at `refs/review/w7-base` = `df294e854b9aba5f531eea822df0cd5ddccf9481`)
@@ -944,6 +951,12 @@ BridgeSystemComms.ad1202.test.tsx: 146, 210 the holds   157, 234 the probe lines
 BridgeNotifications.test.tsx: 231, 260, 278 the probe lines   240, 261, 286 the releases   77 the default fetch double
 requestResource calls fetch synchronously (resourceState.ts:109), so a press of Refresh has sent its request when the click returns
 Newest changes: bridgeWrites.ts and BuildReviewButtons.tsx 3568cfc14 (2026-12-23); the spec 62e29e89b (2026-09-11)
+Revision 3, at refs/review/w8-base = c68be017f (the spec's blob is unchanged, c97d738de):
+  WorkspaceFilesRail.tsx: 878 compact when hostWidth < Math.max(660, 300 + 280)   948 position absolute, inset 0, width 100%
+  presentationState.ts: 33 the default room, w 420, h 580   useStore.ts: 1828 profilePanelPos x 100, y 100
+  AgentProfilePanel.tsx: 481 border-box   485 a 1 px border, so the room's content box runs from x 101 to x 519
+  the spec: 178 the navigation tests seed a wide room   520 the seventh test seeds only the open rail   541 the stale assertion
+  62e29e89b:WorkspaceFilesRail.tsx: 706 a 300 px column at every width   e3c67dc55 (2026-09-15, #1369) covers any narrow room
 ```
 
 ### Absence Verified (2026-12-24)
