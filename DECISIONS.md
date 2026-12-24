@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2246 -- BF-1125: a visual check that got no answer says so (2026-12-23, #2246)
+- **The rule.** The browser tool reads a model's reply only through `probos.types.llm_response_text`. An errored or empty reply is a skipped check with a reason (`vision_unavailable`), never a verdict and never an announced observation. A reply without a boolean `ok` is no verdict and is reported in the model's own words: its `observation` when it gave one, else the first 200 characters of the reply (code-fence lines left out when other text remains). Only a verdict may come without words.
+- **The budget belongs to the tier.** `verify` uses `llm_max_tokens_vision` when it is set. A number written at the call would override the operator's setting, which exists because a reasoning model can spend a small budget before it answers.
+- **The coordinate click keeps both of its locks.** `compute_use_click` is not in the vocabulary the tool admits, and behind that it is tier 3, so each click spends one approval. Reading the reply gives the handler a coordinate; it gives no one a new right to click.
+- **Rejected.** A `text` property on `LLMResponse`: it would switch on every other reader of `.text` at once, unreviewed. Guessing a yes from other shapes, such as `"ok": "true"`: the click relies on that yes.
+
 ### #2238 -- BF-1117: a peer's text is masked by the ship that receives it (2026-12-23, #2238)
 - **The rule.** Each ship masks what it receives from a peer with its own masker, at the federation bridge, before anything local reads it; the peer's masking is not relied on, because only the receiver knows its own values. A result that cannot be masked whole is withheld as a failure, never passed on as a success, and for such a result the peer's outcome record keeps what the peer reported.
 - **A lookup that answers nothing withholds.** The bridge is built before the masker. A bridge with a masker lookup that gives None, or that raises, withholds the result; only a bridge built without any lookup (a test) passes text on as it came.
