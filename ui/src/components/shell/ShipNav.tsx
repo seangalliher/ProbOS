@@ -38,6 +38,8 @@ const readHeight = (): number => (Number.isFinite(window.innerHeight) ? Math.max
 
 export const ShipNav = memo(function ShipNav(): React.JSX.Element {
   const settingsOpen = useSettingsStore((s) => s.open);
+  // BF-1126 (#2034 F192): a closed Settings keeps its draft, and a reload then asks. This says what is unsaved.
+  const settingsUnsaved = useSettingsStore((s) => !s.open && s.draftCount > 0);
   const current = useStore((s) => SHIP_DESTINATIONS.filter((d) => d.isCurrent(s, { open: settingsOpen })).map((d) => d.id).join(' ')).split(' ');
   // The stage fallback must run whether or not the tabs are rendered (they are folded into the list below SHIP_NAV_WIDE_MIN).
   useStageFallback();
@@ -135,7 +137,7 @@ export const ShipNav = memo(function ShipNav(): React.JSX.Element {
             <path d="M11 5.2a2 2 0 0 1 0 3.6" /><path d="M11.5 9.4c1.8 0 3 1.4 3 3.2" />
           </svg>
         )}
-        {destination.label}
+        {settingsUnsaved && destination.id === 'settings' ? `${destination.label} · unsaved` : destination.label}
       </Button>
     );
   };

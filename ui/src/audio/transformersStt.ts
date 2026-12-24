@@ -889,7 +889,7 @@ export function disarmTransformersStt(): void {
 /**
  * Fence the current worker and cancel every capture domain immediately.
  * Request graceful shutdown, then terminate that exact worker after 250 ms.
- * Wired to beforeunload; a newly armed replacement is independent.
+ * Wired to pagehide; a newly armed replacement is independent.
  */
 export function terminateTransformersStt(): void {
   const session = _session;
@@ -952,9 +952,10 @@ export function onTransformersProgress(listener: ProgressListener): () => void {
 
 // BF-320: tear down the resident worker on page unload so the model
 // doesn't keep its WebGPU/wasm allocations alive past the page lifetime.
+// BF-1126: on pagehide, because a page that asks on beforeunload may stay.
 // Guarded for SSR / non-browser test environments without a real window.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('beforeunload', () => {
+  window.addEventListener('pagehide', () => {
     try { terminateTransformersStt(); } catch { /* Tier-2 */ }
   });
 }

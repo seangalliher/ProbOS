@@ -45,6 +45,15 @@ export default function SettingsPanel() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
   useEffect(() => { if (!open) setConfirming(false); }, [open]);
+  // BF-1126 (#2034 F192): the draft is in memory only, so a reload or a closed tab loses it. While it holds a field, shown or
+  // closed, the browser asks first. The page may stay: what must end only when it goes listens to pagehide.
+  const dirty = draftCount > 0;
+  useEffect(() => {
+    if (!dirty) return;
+    const ask = (event: BeforeUnloadEvent): void => { event.preventDefault(); };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [dirty]);
   // AD-1312 S3 (S3-D8, erratum): a close request ends with its reason. An emptied draft (DISCARD, a saved APPLY) clears it
   // during render, so a later edit never brings back the strip or moves focus. The `confirming &&` guard keeps this from looping.
   if (confirming && draftCount === 0) setConfirming(false);

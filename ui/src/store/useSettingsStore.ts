@@ -64,6 +64,8 @@ export interface SettingsState {
   configRead: ResourceState<ConfigSnapshot>;
   /** AD-1312 S3 (S3-D10): the section an openSettings call asked for, until it is applied. */
   pendingSectionId: string | null;
+  /** BF-1126: true while an APPLY runs. One save at a time (BF-999): a press meanwhile sends nothing. */
+  applying: boolean;
 
   loadSnapshot: () => Promise<void>;
   openSettings: (sectionId?: string) => Promise<void>;
@@ -96,8 +98,21 @@ function _setNestedPath(target: Record<string, any>, path: string, value: any): 
 // fetches a fresh token first when the last one was spent or is older than this margin.
 const CSRF_REFRESH_AFTER_MS = 240000;
 
-// BF-999: one save at a time; a press while a save is in flight sends nothing.
-let applying = false;
+const UNSAVED_NOTE = 'What you edited after pressing APPLY is not saved yet. Press APPLY again to save it.';
+
+/** BF-1126 (#2034 F197): what a successful save leaves. A field stays in the draft when its value is not the one that was sent. */
+function afterSave(
+  draft: SettingsState['draft'], sent: SettingsState['draft'], message: string,
+): Pick<SettingsState, 'draft' | 'draftCount' | 'applyErrors' | 'applyMessage'> {
+  const left = Object.fromEntries(Object.entries(draft).filter(([id, value]) => !Object.is(value, sent[id])));
+  const draftCount = Object.keys(left).length;
+  return {
+    draft: left,
+    draftCount,
+    applyErrors: [],
+    applyMessage: draftCount === 0 ? message : `${message} ${UNSAVED_NOTE}`,
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -237,6 +252,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   restartPending: false,
   configRead: idleResource<ConfigSnapshot>(CONFIG_IDENTITY),
   pendingSectionId: null,
+  applying: false,
 
   /**
    * BF-304: fetch /api/config without opening the Settings dialog.
@@ -277,12 +293,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ draft: {}, draftCount: 0, applyStatus: 'idle', applyErrors: [], applyMessage: '' }),
 
   applyDraft: async () => {
-    if (applying || !get().snapshot) return;
-    applying = true;
+    if (get().applying || !get().snapshot) return;
+    set({ applying: true });
     try {
-      // Reshape the flat dot-keyed draft into a nested patch dict.
+      // Reshape the flat dot-keyed draft into a nested patch dict. BF-1126: an edit made from here on is not in it.
+      const sent = get().draft;
       const patch: Record<string, any> = {};
-      for (const [path, value] of Object.entries(get().draft)) {
+      for (const [path, value] of Object.entries(sent)) {
         _setNestedPath(patch, path, value);
       }
       // BF-999: the router answers 403 before it reads the body, so a refused save had no
@@ -327,30 +344,21 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           if (typeof fresh === 'string') {
             set({
               applyStatus: status,
-              applyMessage: `${applied} Could not reload the values (${fresh}).`,
-              applyErrors: [],
-              draft: {},
-              draftCount: 0,
+              ...afterSave(get().draft, sent, `${applied} Could not reload the values (${fresh}).`),
             });
           } else {
             set({
               snapshot: fresh,
               csrfFetchedAt: Date.now(),
               applyStatus: status,
-              applyMessage: applied,
-              applyErrors: [],
-              draft: {},
-              draftCount: 0,
+              ...afterSave(get().draft, sent, applied),
             });
           }
         } else if (resp.status === 200) {
           set({
             restartPending: true,
             applyStatus: 'restart_required',
-            applyMessage: 'Restart required to take effect.',
-            applyErrors: [],
-            draft: {},
-            draftCount: 0,
+            ...afterSave(get().draft, sent, 'Restart required to take effect.'),
           });
         } else if (resp.status === 422) {
           set({
@@ -379,7 +387,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     } catch (err) {
       set({ applyStatus: 'rejected', applyMessage: `APPLY error: ${String(err)}` });
     } finally {
-      applying = false;
+      set({ applying: false });
     }
   },
 
