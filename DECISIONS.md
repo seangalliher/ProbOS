@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2244 -- BF-1124: a result the event stream cannot carry is a visible failure on every ship (2026-12-23, #2244)
+- **The rule.** The build and design routers measure a result's event as the HXI event stream measures one, before they send it, on every ship. One that does not fit is replaced by a failure with constant text. BF-1117's version of this rule covered only a ship whose bus forwards to peers.
+- **The measure errs on one side only.** An event's timestamp and stream position are set after the router measured it, so the measure reserves the longest of both. A result it admits is never dropped for its size. The price is a band of under 40 bytes at the 256 KiB bound, in which a result is announced as a failure although the stream would have carried it. A measure on the present clock and position was rejected: an event published in between could turn an admitted result into a silent loss.
+- **Why announce and not trim.** A trimmed file or model output would have the Captain review something other than the build. The stream's bounds protect every client and stay as they are.
+- **A design that was not shown cannot be approved.** The proposal is stored only after its event is known to fit.
+- **What it does not settle.** How to show a result that large. That is a product question for the Captain, not part of this item.
+
 ### #2238 -- BF-1117: a peer's text is masked by the ship that receives it (2026-12-23, #2238)
 - **The rule.** Each ship masks what it receives from a peer with its own masker, at the federation bridge, before anything local reads it; the peer's masking is not relied on, because only the receiver knows its own values. A result that cannot be masked whole is withheld as a failure, never passed on as a success, and for such a result the peer's outcome record keeps what the peer reported.
 - **A lookup that answers nothing withholds.** The bridge is built before the masker. A bridge with a masker lookup that gives None, or that raises, withholds the result; only a bridge built without any lookup (a test) passes text on as it came.
