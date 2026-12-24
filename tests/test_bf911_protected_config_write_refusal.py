@@ -682,9 +682,10 @@ async def test_a_config_path_attribute_that_raises_is_refused_not_reported_missi
             outcomes.append((await EditFileTool(vessel).invoke(edit, context)).error)
         except Exception as exc:  # r1's route under the dispatch context: NoEffectFailure("file_not_found")
             outcomes.append(f"raised {type(exc).__name__}")
-    # AD-1361 (#1743 item 2): edit_file returns the rule's refusal followed by the next action.
+    # AD-1361 (#1743 item 2): edit_file returns the rule's refusal followed by the next action. BF-1127 (#2251): it begins
+    # with the tool's policy mark, a "cannot verify" refusal like this one too; this text was expected without the mark.
     answered = (
-        f"{refusal}. Do not repeat this call: leave this file as it is, go on with the rest of your task, "
+        f"edit_file refused: {refusal}. Do not repeat this call: leave this file as it is, go on with the rest of your task, "
         "and say in your reply what change you wanted."
     )
     assert outcomes == [answered, answered], outcomes

@@ -920,7 +920,9 @@ class CodebaseReadSourceTool:
             except Exception as exc:
                 if read is not None and type(read.directive) is RecoverRead:
                     raise WorkspaceResultError("source_changed") from exc
-                raise
+                if not isinstance(exc, FileAccessDenied):
+                    raise  # BF-1127 (#2251): as in read_file, only the policy's refusal is marked; any other error is a failure
+                return ToolResult(error=f"codebase_read_source refused: {exc}. {_READ_REFUSAL_NEXT}")  # BF-1127 (#2251): marked, so the two fault detectors skip it; AD-1361: the next action
             if read is not None:
                 read.scope.validate(str(target), read.directive)
             private_candidate = is_workspace_result_path(target) or is_workspace_result_path(Path(str(path)))
@@ -1169,7 +1171,7 @@ class WriteFileTool:
             refused = constitution_write_refusal(path_text, _PROJECT_ROOT)  # AD-1344: write_file
             if refused is not None:
                 logger.warning("AD-1344 WriteFileTool refused operation=write_file reason_code=constitution_refused")
-                return ToolResult(error=f"{refused}. {_WRITE_REFUSAL_NEXT}")  # AD-1361 (AD-1344 rule): write_file names the next action
+                return ToolResult(error=f"write_file refused: {refused}. {_WRITE_REFUSAL_NEXT}")  # BF-1127 (#2251, AD-1344 rule): marked, so the two fault detectors skip it; AD-1361: the next action
             refused = captain_document_write_refusal(path_text, _PROJECT_ROOT)  # BF-943: write_file
             if refused is not None:
                 logger.warning("BF-943 WriteFileTool refused operation=write_file reason_code=captain_document_refused")
@@ -1177,7 +1179,7 @@ class WriteFileTool:
             refused = protected_write_refusal(path_text, root=_PROJECT_ROOT, runtime=self._runtime)  # BF-911: write_file
             if refused is not None:
                 logger.warning("BF-911 WriteFileTool refused operation=write_file reason_code=protected_write_refused")
-                return ToolResult(error=f"{refused}. {_WRITE_REFUSAL_NEXT}")  # AD-1361 (BF-911 rule): write_file names the next action
+                return ToolResult(error=f"write_file refused: {refused}. {_WRITE_REFUSAL_NEXT}")  # BF-1127 (#2251, BF-911 rule): marked, so the two fault detectors skip it; AD-1361: the next action
             target = _resolve_path(path_text)  # AD-1344: write_file, the text the rule judged
             strict_target = (context or {}).get("_strict_native_target")
             strict_root = (context or {}).get("_strict_native_root")
@@ -1266,7 +1268,7 @@ class EditFileTool:
             refused = constitution_write_refusal(path_text, _PROJECT_ROOT)  # AD-1344: edit_file
             if refused is not None:
                 logger.warning("AD-1344 EditFileTool refused operation=edit_file reason_code=constitution_refused")
-                return ToolResult(error=f"{refused}. {_WRITE_REFUSAL_NEXT}")  # AD-1361 (AD-1344 rule): edit_file names the next action
+                return ToolResult(error=f"edit_file refused: {refused}. {_WRITE_REFUSAL_NEXT}")  # BF-1127 (#2251, AD-1344 rule): marked, so the two fault detectors skip it; AD-1361: the next action
             refused = captain_document_write_refusal(path_text, _PROJECT_ROOT)  # BF-943: edit_file
             if refused is not None:
                 logger.warning("BF-943 EditFileTool refused operation=edit_file reason_code=captain_document_refused")
@@ -1274,7 +1276,7 @@ class EditFileTool:
             refused = protected_write_refusal(path_text, root=_PROJECT_ROOT, runtime=self._runtime)  # BF-911: edit_file
             if refused is not None:
                 logger.warning("BF-911 EditFileTool refused operation=edit_file reason_code=protected_write_refused")
-                return ToolResult(error=f"{refused}. {_WRITE_REFUSAL_NEXT}")  # AD-1361 (BF-911 rule): edit_file names the next action
+                return ToolResult(error=f"edit_file refused: {refused}. {_WRITE_REFUSAL_NEXT}")  # BF-1127 (#2251, BF-911 rule): marked, so the two fault detectors skip it; AD-1361: the next action
             target = _resolve_path(path_text)  # AD-1344: edit_file, the text the rule judged
             strict_target = (context or {}).get("_strict_native_target")
             strict_root = (context or {}).get("_strict_native_root")

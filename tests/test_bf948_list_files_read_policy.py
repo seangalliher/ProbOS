@@ -25,7 +25,7 @@ from probos.capability_request import requests_for_work_item
 from probos.cognitive.agentic_dispatch import classify_tool_fault_error
 from probos.cognitive.swe_harness import tools as swe_tools
 from probos.cognitive.swe_harness.tool_call import ToolCallRequest, ToolCallResult
-from probos.cognitive.swe_harness.tools import ListFilesTool, ReadFileTool
+from probos.cognitive.swe_harness.tools import CodebaseReadSourceTool, ListFilesTool, ReadFileTool
 from probos.fault_detection import collect_tool_fault_batch
 from probos.fault_report import detect_tool_defect
 from probos.security.file_access import (
@@ -315,9 +315,9 @@ async def test_repeated_refusals_in_an_agent_work_run_file_no_fault(
             await store.stop()
 
 
-def _pairs(*results: Any) -> SimpleNamespace:
-    """The loop's pairs for ``read_file`` results, through the adapter it uses."""
-    calls = [ToolCallRequest(name="read_file", arguments={}, id=f"r{n}") for n in range(len(results))]
+def _pairs(tool_id: str, *results: Any) -> SimpleNamespace:
+    """The loop's pairs for *tool_id*'s results, through the adapter it uses."""
+    calls = [ToolCallRequest(name=tool_id, arguments={}, id=f"r{n}") for n in range(len(results))]
     pairs = [ToolCallResult.from_tool_result(f"r{n}", result, 0.0) for n, result in enumerate(results)]
     assert all(  # premise: the adapter carries each error verbatim as an error
         pair.is_error is True and pair.output == result.error for pair, result in zip(pairs, results, strict=True)
@@ -325,17 +325,26 @@ def _pairs(*results: Any) -> SimpleNamespace:
     return SimpleNamespace(tool_calls=calls, tool_results=pairs)
 
 
+@pytest.mark.parametrize(
+    ("tool", "argument"), [(ReadFileTool, "path"), (CodebaseReadSourceTool, "file_path")],
+    ids=["read_file", "codebase_read_source"],
+)
 async def test_read_file_answers_refused_only_for_the_policys_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: Any, argument: str,
 ) -> None:
-    """A resolver failure that is not the policy's refusal reaches ``read_file``'s existing handlers, a missing file as
-    ``File not found:`` and any other failure as ``read_file failed:``; neither carries the refusal mark, so both still
+    """Both readers (BF-1127, #2251: ``codebase_read_source`` answered the policy's refusal as ``failed:``). A failure of
+    the path check that is not the policy's refusal reaches the reader's existing handlers, a missing file as
+    ``File not found:`` and any other failure as ``<tool id> failed:``; neither carries the refusal mark, so both still
     count: two of the second are the run's defect, and two real refusals beside them are neither fault nor success
-    evidence."""
+    evidence. Two real refusals alone give neither detector anything."""
     scene = _scene(tmp_path)
-    reader = ReadFileTool(_runtime(scene, read_roots=[scene.allowed]))
-    refused = await reader.invoke({"path": str(scene.outside / SECRET_NAME)})
-    assert refused.error == _READ_OUTSIDE  # premise (AD-1361: with the next action)
+    reader = tool(_runtime(scene, read_roots=[scene.allowed]))
+    refused = await reader.invoke({argument: str(scene.outside / SECRET_NAME)})
+    assert refused.error == _READ_OUTSIDE.replace("read_file", reader.tool_id, 1)  # AD-1361: with the next action
+    twice = _pairs(reader.tool_id, refused, refused)
+    assert detect_tool_defect(twice) is None
+    alone = collect_tool_fault_batch(twice, classify_error=classify_tool_fault_error)
+    assert alone.tools == () and alone.same_run is None
 
     def _broken(*_args: Any, **_kwargs: Any) -> Path:
         raise RuntimeError("policy layer broke")
@@ -345,15 +354,15 @@ async def test_read_file_answers_refused_only_for_the_policys_refusal(
 
     ok = str(scene.allowed / "ok.txt")
     monkeypatch.setattr(swe_tools, "resolve_for_runtime", _gone)
-    gone = await reader.invoke({"path": ok})
-    assert gone.error == f"File not found: {ok}" and not is_caller_input_error("read_file", gone.error)
+    gone = await reader.invoke({argument: ok})
+    assert gone.error == f"File not found: {ok}" and not is_caller_input_error(reader.tool_id, gone.error)
     monkeypatch.setattr(swe_tools, "resolve_for_runtime", _broken)
-    broken = await reader.invoke({"path": ok})
-    assert broken.error == "read_file failed: policy layer broke"
-    outcome = _pairs(refused, refused, broken, broken)
+    broken = await reader.invoke({argument: ok})
+    assert broken.error == f"{reader.tool_id} failed: policy layer broke"
+    outcome = _pairs(reader.tool_id, refused, refused, broken, broken)
     defect = detect_tool_defect(outcome)
     assert defect is not None
-    assert (defect.tool_id, defect.error_text, defect.count) == ("read_file", broken.error, 2)
+    assert (defect.tool_id, defect.error_text, defect.count) == (reader.tool_id, broken.error, 2)
     [evidence] = collect_tool_fault_batch(outcome, classify_error=classify_tool_fault_error).tools
     assert evidence.defect is not None and evidence.defect.error_text == broken.error
     assert evidence.mixed is False and evidence.succeeded is False
