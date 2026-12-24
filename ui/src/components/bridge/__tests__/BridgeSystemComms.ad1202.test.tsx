@@ -34,6 +34,8 @@ function resetBridge(): void {
     decidedApprovals: new Set<string>(), pendingApprovals: [], approvalsCenterOpen: false,
     agentTasks: [], notifications: [], missionControlTasks: [], wardRoomDmChannels: [], wardRoomUnread: {},
     communicationsSettings: initial.communicationsSettings,
+    communicationsReadNote: initial.communicationsReadNote,
+    communicationsRankChanges: initial.communicationsRankChanges,
   });
 }
 
@@ -175,7 +177,7 @@ describe('AD-1202 1b the System, Communications and Faults stations', () => {
 
   it('Refresh service status and the thread lock are icon buttons with centred glyphs', async () => {
     const user = userEvent.setup();
-    const mock = transport();
+    const mock = transport(url => (url.pathname === `/api/wardroom/threads/${THREAD.id}` ? json({ ...THREAD, locked: true }) : undefined));
     mount();
 
     await openStation(user, /^Engineering \(/);
@@ -200,11 +202,7 @@ describe('AD-1202 1b the System, Communications and Faults stations', () => {
     expect(unlock).toHaveAttribute('title', 'Unlock thread');
     const [url, init] = requestsTo(mock, `/api/wardroom/threads/${THREAD.id}`)[0];
     expect(String(url)).toBe(`/api/wardroom/threads/${THREAD.id}`);
-    expect(init).toEqual({
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ locked: true }),
-    });
+    expect(init).toEqual(expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ locked: true }) }));
   });
 
   it('Communications: both rank selects and the search box are named by their visible labels; Search is pending while a search runs and keeps focus', async () => {
@@ -326,6 +324,95 @@ describe('AD-1202 1b the System, Communications and Faults stations', () => {
       expect(field, name).toHaveAttribute('data-hxi-focus');
       expect(field.style.minHeight, name).toBe('24px');
     }
+  });
+});
+
+// BF-1121 (#2034 F39): a thread's row changes only when the vessel's answer says that the thread is as asked; any other
+// answer, or none, shows under the row. An OK answer is the thread (src/probos/routers/wardroom.py:317-328).
+describe("BF-1121 the Bridge's thread lock shows the vessel's answer", () => {
+  const LOCK = `/api/wardroom/threads/${THREAD.id}`;
+
+  afterEach(() => { window.history.replaceState({}, '', '/'); });
+
+  /** Opens Communications with the thread listed as `locked`; `reply` answers the lock's request. */
+  async function openThread(user: User, locked: boolean, reply: Reply) {
+    const mock = transport((url, init) => {
+      if (url.pathname === '/api/wardroom/activity') return json({ threads: [{ ...THREAD, locked }] });
+      return url.pathname === LOCK ? reply(url, init) : undefined;
+    });
+    mount();
+    await openStation(user, /^Communications \(/);
+    const control = await screen.findByRole('button', { name: `${locked ? 'Unlock' : 'Lock'} thread ${THREAD.title}` });
+    return { mock, control };
+  }
+
+  const ROWS: Array<[string, boolean, () => Response | Promise<Response>, string]> = [
+    ['Lock answered with a reason (404)', false, () => json({ detail: 'Thread not found' }, 404), 'The vessel did not confirm Lock (404: Thread not found).'],
+    ['Lock answered with no reason (500)', false, () => new Response('Internal Server Error', { status: 500 }), 'The vessel did not confirm Lock (500). The thread may still have been locked.'],
+    ['Lock with no answer', false, () => Promise.reject(new TypeError('Failed to fetch')), 'Lock got no answer from the vessel. The thread may still have been locked.'],
+    ['Lock refused by the crew-scope check (401)', false, () => json({ detail: 'missing_or_malformed_authorization' }, 401), 'The vessel requires its crew-scope token: open the HXI with it. Nothing was sent.'],
+    ['Lock answered with a thread that is not locked', false, () => json({ ...THREAD, locked: false }), "The vessel's answer does not say that the thread was locked."],
+    ['Unlock answered OK with a body that is not a thread', true, () => new Response('ok'), "The vessel's answer does not say that the thread was unlocked."],
+    ['Unlock with no answer', true, () => Promise.reject(new TypeError('Failed to fetch')), 'Unlock got no answer from the vessel. The thread may still have been unlocked.'],
+  ];
+
+  it.each(ROWS)('L-B1 %s: the row stays as it was and shows the text', async (_label, locked, reply, text) => {
+    const user = userEvent.setup();
+    const { mock, control } = await openThread(user, locked, reply);
+    await user.click(control);
+    expect(requestsTo(mock, LOCK)).toHaveLength(1);
+    expect((await screen.findByTestId('bridge-lock-status')).textContent).toBe(text);
+    expect(control).toHaveAccessibleName(`${locked ? 'Unlock' : 'Lock'} thread ${THREAD.title}`);
+    expect(control).not.toHaveAttribute('aria-busy');
+  });
+
+  it('L-B2 while a Lock runs its control is pending, keeps focus and ignores a press, and the earlier text is gone; the row changes with the answer', async () => {
+    const user = userEvent.setup();
+    const held = hold(LOCK, { ...THREAD, locked: true });
+    let calls = 0;
+    const { mock, control } = await openThread(user, false, url => {
+      calls += 1;
+      return calls === 1 ? new Response('Internal Server Error', { status: 500 }) : held.taken(url);
+    });
+    await user.click(control);
+    expect(requestsTo(mock, LOCK)).toHaveLength(1);
+    expect((await screen.findByTestId('bridge-lock-status')).textContent).toBe('The vessel did not confirm Lock (500). The thread may still have been locked.');
+    try {
+      await user.click(control);
+      expect(requestsTo(mock, LOCK)).toHaveLength(2);
+      expect(control).toHaveAttribute('aria-busy', 'true');
+      expect(control).not.toHaveAttribute('disabled');
+      expect(control).toHaveFocus();
+      expect(control).toHaveAccessibleName(`Lock thread ${THREAD.title}`);
+      expect(screen.queryByTestId('bridge-lock-status')).toBeNull();
+      await user.click(control);
+      expect(requestsTo(mock, LOCK)).toHaveLength(2);
+    } finally {
+      await act(async () => { held.release(); });
+    }
+    await waitFor(() => {
+      expect(control).toHaveAccessibleName(`Unlock thread ${THREAD.title}`);
+      expect(control).not.toHaveAttribute('aria-busy');
+    });
+    expect(screen.queryByTestId('bridge-lock-status')).toBeNull();
+  });
+
+  it.each([
+    ['opened with ?token=', '/?token=tok-bf1121', { authorization: 'Bearer tok-bf1121' }],
+    ['opened without a token', '/', {}],
+  ] as const)('L-B3 a page %s sends one same-origin PATCH with exactly its headers', async (_page, address, authorization) => {
+    window.history.replaceState({}, '', address);
+    const user = userEvent.setup();
+    const { mock, control } = await openThread(user, false, () => json({ ...THREAD, locked: true }));
+    await user.click(control);
+    expect(requestsTo(mock, LOCK)).toHaveLength(1);
+    const [input, init] = requestsTo(mock, LOCK)[0];
+    expect(String(input)).toBe(LOCK);
+    expect({ ...init, headers: Object.fromEntries(new Headers(init?.headers)) }).toEqual({
+      method: 'PATCH', body: JSON.stringify({ locked: true }), mode: 'same-origin', redirect: 'error', cache: 'no-store',
+      headers: { 'content-type': 'application/json', ...authorization },
+    });
+    await waitFor(() => expect(control).toHaveAccessibleName(`Unlock thread ${THREAD.title}`));
   });
 });
 

@@ -5,35 +5,77 @@ import { FIELD_SELECT_STYLE } from '../ui/Field';
 import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { useField } from '../ui/useField';
+import {
+  RANK_OPTIONS, RANK_SETTING_LABELS, failedReadNote, type RankSetting, type VesselAnswer,
+} from '../../store/communicationsSettings';
+import { sendWrite } from './bridgeWrites';
+
+const NOTE_STYLE: React.CSSProperties = { margin: '6px 0', fontSize: 10, color: '#bbb', overflowWrap: 'anywhere' };
+
+/** One minimum-rank setting (BF-1123, #2034 F39). While a change runs the select shows the rank chosen last; a change the
+ *  vessel did not confirm says so under the row. */
+function RankRow({ setting }: { setting: RankSetting }): React.JSX.Element {
+  const rank = useStore(s => s.communicationsSettings[setting]);
+  const { asked, note } = useStore(s => s.communicationsRankChanges[setting]);
+  const changeRank = useStore(s => s.updateCommunicationsSettings);
+  const field = useField({ hasDescription: false, hasError: false });
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span id={field.labelId} style={{ fontSize: 11, color: '#c0bab0' }}>{RANK_SETTING_LABELS[setting]}</span>
+        <Select {...field.controlProps}
+          value={asked ?? rank}
+          aria-busy={asked !== null || undefined}
+          onChange={e => changeRank(setting, e.target.value)}
+          style={{ ...FIELD_SELECT_STYLE, cursor: asked !== null ? 'progress' : undefined }}
+        >
+          {RANK_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </Select>
+      </div>
+      {note && <div role="status" data-testid={`comms-${setting}-status`} style={NOTE_STYLE}>{note}</div>}
+    </>
+  );
+}
+
+/** What the last search gave: the vessel's rows, or why there are none to show. */
+interface SearchOutcome {
+  results: any[];
+  note: string | null;
+}
+
+const NO_SEARCH: SearchOutcome = { results: [], note: null };
+
+/** BF-1123 (#2034 F43): the outcome of a search for `query` (`routers/wardroom.py:218-241` answers `{ results, count }`). */
+function searchOutcome(answer: VesselAnswer, query: string): SearchOutcome {
+  if (!answer.ok) return { results: [], note: failedReadNote(answer, `the search for "${query}"`) };
+  const results = (answer.body as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results)) return { results: [], note: `The vessel's answer to the search for "${query}" could not be read.` };
+  return { results, note: results.length === 0 ? `The vessel's search found nothing for "${query}".` : null };
+}
 
 /** AD-485: Communications admin panel in Bridge System area */
 export function BridgeCommunications() {
-  const settings = useStore(s => s.communicationsSettings);
+  const readNote = useStore(s => s.communicationsReadNote);
   const refreshSettings = useStore(s => s.refreshCommunicationsSettings);
-  const updateSettings = useStore(s => s.updateCommunicationsSettings);
   const dmChannels = useStore(s => s.wardRoomDmChannels);
   const refreshDms = useStore(s => s.refreshWardRoomDmChannels);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [found, setFound] = useState<SearchOutcome>(NO_SEARCH);
   const [searching, setSearching] = useState(false);
 
-  const dmRank = useField({ hasDescription: false, hasError: false });
-  const playRank = useField({ hasDescription: false, hasError: false });
   const search = useField({ hasDescription: false, hasError: false });
 
   useEffect(() => { refreshSettings(); refreshDms(); }, [refreshSettings, refreshDms]);
 
   const handleSearch = async () => {
-    if (!searchQuery.trim()) return;
+    if (searching || !searchQuery.trim()) return;
+    // `encodeURIComponent` throws on an unpaired surrogate, so U+FFFD takes its place.
+    const query = searchQuery.replace(/\p{Surrogate}/gu, '\ufffd');
+    const url = `/api/wardroom/dms/archive?q=${encodeURIComponent(query)}`;
     setSearching(true);
-    try {
-      const resp = await fetch(`/api/wardroom/dms/archive?q=${encodeURIComponent(searchQuery)}`);
-      if (resp.ok) {
-        const data = await resp.json();
-        setSearchResults(data.results || []);
-      }
-    } catch { /* swallow */ }
+    setFound(NO_SEARCH);
+    setFound(searchOutcome(await sendWrite(url, {}), query));
     setSearching(false);
   };
 
@@ -53,40 +95,18 @@ export function BridgeCommunications() {
 
   return (
     <div style={{ padding: '8px 0' }}>
+      {readNote && <div role="status" data-testid="comms-settings-status" style={NOTE_STYLE}>{readNote}</div>}
+
       {/* DM Settings */}
       <div style={sectionStyle}>
         <span style={labelStyle}>DM Settings</span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span id={dmRank.labelId} style={{ fontSize: 11, color: '#c0bab0' }}>Minimum rank to DM:</span>
-          <Select {...dmRank.controlProps}
-            value={settings.dm_min_rank}
-            onChange={e => updateSettings({ dm_min_rank: e.target.value })}
-            style={{ ...FIELD_SELECT_STYLE }}
-          >
-            <option value="ensign">Ensign (all crew)</option>
-            <option value="lieutenant">Lieutenant</option>
-            <option value="commander">Commander</option>
-            <option value="senior">Senior</option>
-          </Select>
-        </div>
+        <RankRow setting="dm_min_rank" />
       </div>
 
       {/* AD-526a: Recreation Settings */}
       <div style={sectionStyle}>
         <span style={labelStyle}>Recreation Settings</span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span id={playRank.labelId} style={{ fontSize: 11, color: '#c0bab0' }}>Minimum rank to play:</span>
-          <Select {...playRank.controlProps}
-            value={settings.recreation_min_rank}
-            onChange={e => updateSettings({ recreation_min_rank: e.target.value })}
-            style={{ ...FIELD_SELECT_STYLE }}
-          >
-            <option value="ensign">Ensign (all crew)</option>
-            <option value="lieutenant">Lieutenant</option>
-            <option value="commander">Commander</option>
-            <option value="senior">Senior</option>
-          </Select>
-        </div>
+        <RankRow setting="recreation_min_rank" />
       </div>
 
       {/* Message History Search */}
@@ -118,9 +138,10 @@ export function BridgeCommunications() {
             {searching ? '...' : 'Search'}
           </Button>
         </div>
-        {searchResults.length > 0 && (
+        {found.note && <div role="status" data-testid="comms-search-status" style={NOTE_STYLE}>{found.note}</div>}
+        {found.results.length > 0 && (
           <div style={{ marginTop: 8, maxHeight: 200, overflowY: 'auto' }}>
-            {searchResults.map((r, i) => (
+            {found.results.map((r, i) => (
               <div key={i} style={{
                 padding: '6px 8px', borderBottom: '1px solid rgba(255,255,255,0.04)',
                 fontSize: 11,

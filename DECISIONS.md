@@ -23,6 +23,21 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **A design that was not shown cannot be approved.** The proposal is stored only after its event is known to fit.
 - **What it does not settle.** How to show a result that large. That is a product question for the Captain, not part of this item.
 
+### BF-1123 -- a minimum rank is the vessel's answer, and another rank chosen meanwhile waits its turn (`2026-12-23`, #2034 F39, F43)
+- **The rule.** While a change of a minimum rank runs, its select shows the rank chosen last. When the answer is in, the rank chosen last is sent, unless the answer was for that rank; ranks chosen in between are not sent. A confirmed change sets its own setting only. If the store's settings were set while a settings read ran, that read is made again. The Communications station shows a text when a setting's last change was not confirmed, when the last settings read failed, and when a search failed while the station that started it was still open. A station starts a search only when none of its own runs.
+- **Why.** A failed change put the old rank back with no word, an older answer could undo a newer change on screen, and a failed search looked like one that found nothing.
+- **Rejected.** Ignoring a rank chosen while a change runs; setting both ranks from one change's answer; native disabled, which drops focus.
+
+### BF-1122 -- a build's Approve and Reject show the vessel's answer (`2026-12-23`, #2034 F39)
+- **The rule.** An HTTP-OK answer to Approve or Reject of a build in review shows the vessel's message when it carries one (without one, Approve keeps its fixed line and Reject says that the answer could not be read). A crew-scope refusal shows the crew-scope words; another HTTP error names its status. While one of the two runs for a build, that build's Approve and Reject are pending on the whole page. The Build Queue panel puts the text in the chat with the build's title; a card shows it under its controls while it is mounted.
+- **Why.** Reject dropped every answer, and its route answers 200 when it did not reject. A second press while the first ran could be answered as an error although the first had worked.
+- **Rejected.** A check of the HTTP status alone; no text after a Reject that worked; a pending state held by each mounted control.
+
+### BF-1121 -- a thread's lock is the vessel's answer (`2026-12-23`, #2034 F39, F28)
+- **The rule.** On the Bridge and on the System view, a thread's row changes only when the vessel's answer says that the thread is as asked. Any other answer, or none, leaves the row and shows a text under it while the surface is mounted. An HTTP error that is not a crew-scope refusal reads "did not confirm", not "refused", because this route can fail after its effect. The device card shows its check mark only when the browser confirmed the latest copy.
+- **Why.** Both locks flipped whatever came back, so an error showed a lock the vessel might not hold. On an http address the device card reported a copy that did not happen.
+- **Rejected.** A flip on the press that is reverted on failure; an ok check that then flips locally.
+
 ### #1355 -- AD-1302 slice 1: whether a borrowed claim is current is checked by the ship at the point of use (2026-12-23, #1355)
 - **The rule.** A claim an agent was shown is identified by its record's path and store revision, for the reader it was retrieved for, and the ship compares it with the disk when the agent calls a tool. The model is not asked to check: in published trials agents looked at provenance in about one episode in five.
 - **What "shown" means.** A request that a model endpoint accepted carried the record's whole rendered entry. Rendering alone is not enough: a prompt budget or a tool-result bound can drop the entry afterwards. An entry that arrives in part counts as not shown, so the figure can be low and is not inflated by text the model never had.
