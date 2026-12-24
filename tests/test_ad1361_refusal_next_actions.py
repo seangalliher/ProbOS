@@ -85,9 +85,9 @@ async def test_read_and_list_refusals_name_the_next_action(tmp_path: Path, tool_
 async def test_write_refusals_name_the_next_action(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str, rule: str,
 ) -> None:
-    """Each write rule as the tool returns it: the rule's text (marked for the Captain-document rule, as BF-975 left
-    it), then the next action. The target is a temporary file, so nothing outside ``tmp_path`` could be written even
-    if a refusal were lost."""
+    """Each write rule as the tool returns it: the tool's policy mark (BF-975 for the Captain-document rule, BF-1127 for
+    the other two), the rule's text, then the next action. The target is a temporary file, so nothing outside
+    ``tmp_path`` could be written even if a refusal were lost."""
     for name in _RULES:
         monkeypatch.setattr(swe_tools, name, (lambda *_a, **_k: _RULE) if name == rule else (lambda *_a, **_k: None))
     target = tmp_path / "target.txt"
@@ -98,7 +98,7 @@ async def test_write_refusals_name_the_next_action(
         else {"path": str(target), "old_text": "old", "new_text": "new"}
     )
     result = await tool.invoke(params)
-    base = f"{tool_id} refused: {_RULE}" if rule == "captain_document_write_refusal" else _RULE
+    base = f"{tool_id} refused: {_RULE}"  # BF-1127 (#2251): every rule's; this line expected two of the three unmarked
     assert (result.error or "").startswith(base)  # premise: that rule refused
     assert result.error == f"{base}. {_WRITE_NEXT}"
     assert target.read_text(encoding="utf-8") == "old"
