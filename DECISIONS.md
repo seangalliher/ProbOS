@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1132 -- a Personnel view reads through one hook, and its writes carry the token (`2026-12-24`, #2034 F329, F330, X8)
+- **The rule.** The Role picker, the Skill Library and Tool Certifications read their catalogs and rosters through `usePanelRead`. There, a failed read shows its status, never an empty list, and a new read ends the one before. The read after a confirmed skill write keeps the list shown until its answer. The certifications list keeps its own read: selecting a crew member or pressing Retry clears the list, any good answer for the crew member shown brings it back, also an older read's while a newer one runs, and a failure shows only while no list is held. Role apply and Skill retire are held by row in `crewWrites.ts`. The access drafts keep their own reads around a write, which leave the list shown when they fail, and gain the token and its words.
+- **Why.** Nine writes sent no crew-scope token, so their routes could not be gated. A failed certifications read made a draft state that there were no records.
+- **Rejected.** Moving the drafts to `sendWrite`, which drops the reason they show; ending a certifications read when the crew member changes, which S4 pins against.
+
 ### #1960 -- BF-1026 slice 1: a change of ambient vision holds at the next frame, for the whole type (2026-12-24, #1960)
 - **The rule.** A route that changes a member's ambient vision also changes the running consumer's list, for every registered agent of that type. The list after a change is the list a restart would build. A revoke may not wait for a restart.
 - **Why the type.** The crew directory, the override file and startup all hold the setting per agent type; the consumer was the one place that did not follow.
