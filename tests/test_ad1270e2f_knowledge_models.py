@@ -237,6 +237,8 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {   'ArchiveConfig': {'enabled': 
                          'notebook_quality_warn_threshold': 0.5,
                          'notebook_staleness_alert_rate': 0.7,
                          'semantic_index_enabled': False,
+                         # AD-1302 S1 (#1355) added this field after the move.
+                         'claim_currency_shadow_enabled': False,
                          # BF-957 appended three fields after the move; the move changed none.
                          'git_lock_stale_minutes': 10.0,
                          'git_uncommitted_warn_paths': 50,

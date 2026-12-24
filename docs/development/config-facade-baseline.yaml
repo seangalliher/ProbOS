@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1923
-  field_definitions: 1925
+  canonical_dump_leaves: 1924
+  field_definitions: 1926
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: 527bc242106184c68e84d918cf473d28cdd65a65cf6a2b36b204941167825d69
+canonical_dump_sha256: 95924cb6cfa25cdcf332441d16f744d98ad4711790de88bef5ed0668d4a566f6
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -3092,7 +3092,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: f1431e587b7de985666dafeb1203844a1e067573c7f26cb0d004de5e43522d26
+    schema_sha256: 8d3be917ceb152b151e5ec780f9ed2a7186ee2672987cc55a5b694968b959a86
     fields:
     - {default: 'True', name: enabled}
     - {default: '''''', name: repo_path}
@@ -3122,6 +3122,7 @@ models:
     - {default: '0.5', name: notebook_quality_warn_threshold}
     - {default: '0.7', name: notebook_staleness_alert_rate}
     - {default: 'False', name: semantic_index_enabled}
+    - {default: 'False', name: claim_currency_shadow_enabled}
     - {default: '10.0', name: git_lock_stale_minutes}
     - {default: '50', name: git_uncommitted_warn_paths}
     - {default: '24.0', name: git_last_commit_warn_hours}
@@ -3494,7 +3495,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 37e86291eee822acb2620c06608133bf283f1c116b11d9b49f99df536e88fe8a
+    schema_sha256: e0c1f21ac986376643853d048862abaad3665bf63a53d592646218e01ccaff29
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

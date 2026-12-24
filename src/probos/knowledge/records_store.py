@@ -10,7 +10,8 @@ import re
 import subprocess
 import threading
 from collections import Counter
-from datetime import datetime, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -223,6 +224,80 @@ def record_is_readable(
             "department", "",
         )
     return False
+
+
+#: AD-1302 S1: the states of ``RecordsStore.current_revision``.
+REVISION_PRESENT = "present"
+REVISION_MISSING = "missing"
+REVISION_WITHHELD = "withheld"
+REVISION_UNREADABLE = "unreadable"
+REVISION_OVER_BUDGET = "over_budget"
+_MAX_RECORD_REVISION = 2**31 - 1  # the bound probos.knowledge.provo applies
+
+
+@dataclass(frozen=True, slots=True)
+class RecordRevision:
+    """AD-1302 S1: a record's current revision for one reader. Only ``present`` carries a revision and a time."""
+
+    state: str
+    revision: int | None = None
+    updated: str = ""
+
+
+@dataclass(slots=True)
+class RevisionBudget:
+    """AD-1302 S1: what a run of ``current_revision`` calls may still read and parse on its caller's thread.
+
+    ``file_chars`` bounds the text read, ``block_chars`` the frontmatter, and ``events`` its YAML events, which the time of
+    a parse follows. What was spent stays spent, so the whole run is bounded and not only each record.
+    """
+
+    file_chars: int = 250_000
+    block_chars: int = 16_000
+    events: int = 600
+
+    @property
+    def spent(self) -> bool:
+        """Whether nothing more may be read."""
+        return min(self.file_chars, self.block_chars, self.events) <= 0
+
+    def admits(self, raw: str) -> bool:
+        """Charge ``raw`` and say whether its frontmatter may be loaded.
+
+        The event stream is read lazily and stops at the budget. A merge key (``<<``) is refused: what it expands to is
+        not bounded by its events.
+        """
+        block, _ = split_frontmatter(raw)
+        self.file_chars -= len(raw)
+        self.block_chars -= len(block or "")
+        if min(self.file_chars, self.block_chars) < 0:
+            return False
+        try:
+            for event in yaml.parse(block or "", Loader=yaml.SafeLoader):
+                self.events -= 1
+                if self.events < 0 or getattr(event, "value", None) == "<<":
+                    return False
+        except yaml.YAMLError:
+            return True  # the load meets the same refusal and reads it as such
+        return True
+
+
+def parse_record_revision(frontmatter: dict[str, Any]) -> int | None:
+    """AD-1302 S1: the store's revision rule: absent means 1; a bool, a non-int or an out-of-range value is unknown."""
+    value = frontmatter.get("revision", 1)
+    if type(value) is not int or not 1 <= value <= _MAX_RECORD_REVISION:
+        return None
+    return value
+
+
+def record_updated_text(value: Any) -> str:
+    """AD-1302 S1: ``updated`` as text. A timestamp YAML loaded gives what the semantic index's sidecar holds for it
+    (``json.dumps(..., default=str)``), so the two readings of one record compare equal. "" for anything else."""
+    if type(value) is str:
+        return value
+    if isinstance(value, date):
+        return str(value)  # as the index sidecar writes it
+    return ""
 
 
 def _jaccard_similarity(text_a: str, text_b: str) -> float:
@@ -1584,6 +1659,50 @@ class RecordsStore:
         if not file_path.exists():
             return None
         return hashlib.sha256(file_path.read_bytes()).hexdigest()
+
+    def current_revision(
+        self, path: str, *, reader_id: str, reader_department: str = "", scope: str = "ship",
+        budget: RevisionBudget | None = None,
+    ) -> RecordRevision:
+        """AD-1302 S1: the revision on disk of the record at ``path``, for this reader.
+
+        Synchronous: it does only the local file read ``read_entry`` does, so the tool sink awaits nothing. It reads the
+        file, never the semantic index, whose sidecar can lag. It applies :func:`record_is_readable`, so a record
+        reclassified past this reader is ``withheld`` with no revision. It never raises: a path outside the store, a
+        file that cannot be read and a frontmatter that does not load are ``unreadable``. ``budget`` is shared by the
+        calls of one check (None: one record's own); a record it does not admit is ``over_budget``. A read that fails
+        once the file is open spends all the file text the budget had left.
+        """
+        if type(path) is not str or not path:
+            return RecordRevision(REVISION_UNREADABLE)
+        if path.startswith("_archived/"):
+            return RecordRevision(REVISION_MISSING)
+        budget = RevisionBudget() if budget is None else budget
+        if budget.spent:
+            return RecordRevision(REVISION_OVER_BUDGET)
+        try:
+            file_path = self._safe_path(path)
+            if not file_path.is_file():
+                return RecordRevision(REVISION_MISSING)
+            with file_path.open(encoding="utf-8") as handle:
+                allowed, budget.file_chars = budget.file_chars, 0  # a read that fails does not say how much it read
+                raw = handle.read(allowed + 1)
+            budget.file_chars = allowed
+            if not budget.admits(raw):
+                return RecordRevision(REVISION_OVER_BUDGET)
+            frontmatter, _ = self._parse_document(raw)
+        except Exception:  # AD-1302 S1: an answer, never raised to the sink
+            return RecordRevision(REVISION_UNREADABLE)
+        if type(frontmatter) is not dict or not frontmatter:
+            return RecordRevision(REVISION_UNREADABLE)
+        may_read = record_is_readable(
+            frontmatter, scope=scope, reader_id=reader_id, reader_department=reader_department,
+        )
+        if not may_read:
+            return RecordRevision(REVISION_WITHHELD)
+        return RecordRevision(
+            REVISION_PRESENT, parse_record_revision(frontmatter), record_updated_text(frontmatter.get("updated")),
+        )
 
     async def list_entries(
         self,

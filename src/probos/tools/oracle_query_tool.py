@@ -45,6 +45,7 @@ import logging
 import time
 from typing import Any
 
+from probos.knowledge.claim_currency import VIA_ORACLE_QUERY_TOOL, offer_claims  # AD-1302 S1
 from probos.knowledge.records_store import CONTENT_CHARS_KEY, snippet_cut_text
 from probos.tools.protocol import ToolResult, ToolType
 from probos.tools.read_record_tool import record_path_accepted  # BF-1015 S2 round 1
@@ -204,8 +205,13 @@ def _entry_text(envelope: Any, *, record_reader: bool = False) -> str:
     return "\n".join([envelope.tag.format_inline(), *lines, envelope.content])
 
 
-def _render(envelopes: list[Any], *, record_reader: bool = False) -> tuple[str, int]:
+def _render(
+    envelopes: list[Any], *, record_reader: bool = False, entries_out: list[str] | None = None,
+) -> tuple[str, int]:
     """Render the framed, provenance-tagged payload. Returns (text, rendered).
+
+    AD-1302 S1: when ``entries_out`` is a list, each rendered entry's exact text is appended to it, in order. The
+    payload is the same either way.
 
     The header and disposition are emitted unconditionally — DD-2 requires the
     framing to be present even when the commons returned nothing, because the
@@ -220,7 +226,8 @@ def _render(envelopes: list[Any], *, record_reader: bool = False) -> tuple[str, 
     out = head
     rendered = 0
     for envelope in selected:
-        candidate = f"{out}\n{_cap_entry(_entry_text(envelope, record_reader=record_reader))}\n"
+        entry = _cap_entry(_entry_text(envelope, record_reader=record_reader))
+        candidate = f"{out}\n{entry}\n"
         # The first entry is always admitted: a header with no entries and no
         # explanation reads as unexplained silence, which is the confabulation
         # shape this framing exists to prevent. ``_cap_entry`` bounds it, and
@@ -229,6 +236,8 @@ def _render(envelopes: list[Any], *, record_reader: bool = False) -> tuple[str, 
             break
         out = candidate
         rendered += 1
+        if entries_out is not None:
+            entries_out.append(entry)
 
     omitted = len(envelopes) - rendered
     if omitted > 0:
@@ -336,7 +345,13 @@ class OracleQueryTool:
         envelopes = await self._commons_envelopes(query, tiers, actor)
         # BF-1015 S2: only the executor sets this key, and only to whether the run offers read_record.
         record_reader = type(context) is dict and context.get(RECORD_READER_OFFERED_KEY) is True
-        text, rendered = _render(envelopes, record_reader=record_reader)
+        entries: list[str] = []
+        text, rendered = _render(envelopes, record_reader=record_reader, entries_out=entries)
+        # AD-1302 S1: each rendered entry with its own text. A generator, so nothing is computed without a claim ledger.
+        offer_claims(
+            ((e.tag.source_tier, e.tag.metadata, e.records_reader, entry) for e, entry in zip(envelopes, entries)),
+            via=VIA_ORACLE_QUERY_TOOL,
+        )
         return ToolResult(
             output=self._bounded(text),
             duration_ms=(time.monotonic() - started) * 1000.0,
