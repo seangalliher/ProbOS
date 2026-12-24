@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1927 -- BF-1018 slice 2: a person may add a past stasis, and nobody may remove one (2026-12-24, #1927)
+- **The rule.** The ledger stays append-only. A stasis that no clock saw is added as one row with the source `operator`, by an offline command, with the vessel down. The row may not share time with another, and it may not reach past the last-alive mark, because the next start records the stop the vessel is in.
+- **The vessel's own row stays its own.** `VesselClock.start()` does not change, and it never guesses a missing stasis from logs or other stores: a wrong row has no supported removal.
+- **Time is given in UTC.** An instant without an offset is refused, because reading local time as UTC would move a stasis by hours without a sign.
+- **Rejected.** An HTTP route on the running vessel: the running clock holds its rows in memory. A copy of the ledger made by the command: the insert is one transaction, and the operator's steps take the copy.
+
 ### BF-1128 -- a Personnel write is held by its row, outside its panel (`2026-12-24`, #2034 F171, F174, F299)
 - **The rule.** The writes of Standing Orders and Skill records are held by row in `crewWrites.ts`, for the life of the page. While one runs its row is pending, and the row then says what the vessel did not confirm. An OK answer reads the list again; any other answer does not. A failed read shows its status, never an empty list.
 - **Why.** Five writes showed nothing when the vessel refused, two failed reads read as "none", and an armed confirmation or a late error could show under another crew member.
