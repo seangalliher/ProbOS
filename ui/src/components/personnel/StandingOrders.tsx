@@ -14,14 +14,21 @@
  * Read/write surface over the existing governed path — no new consensus gate;
  * the authorization + approval model lives in the AD-900 endpoints.
  *
+ * BF-1128 (#2034 F171, F174, F299): `tiers` is null while the Service Record shows its read's status instead. The directives
+ * read shows its own status. A write is pending on its row while it runs, and the row then says what the vessel did not confirm.
+ *
  * HXI compliance: stroke-only chrome, amber accents, no emoji.
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { ResourceStatus } from '../ui/ResourceStatus';
 import { Textarea } from '../ui/Textarea';
+import { idleResource, loadingResource, requestResource } from '../../utils/resourceState';
+import type { ResourceState } from '../../utils/resourceState';
+import { directiveWrites, useCrewWrites } from './crewWrites';
 
 interface OrderTier {
   tier: string;
@@ -40,9 +47,30 @@ interface Directive {
   target_department?: string | null;
 }
 
+interface DirectivesPayload {
+  directives: Directive[];
+}
+
 interface Props {
   agentId: string;
-  tiers: OrderTier[];
+  tiers: OrderTier[] | null;
+}
+
+// The page shows a string or a number; an object would throw while it renders.
+function isShown(value: unknown): boolean {
+  return typeof value === 'string' || typeof value === 'number';
+}
+
+function isDirective(member: unknown): member is Directive {
+  if (typeof member !== 'object' || member === null) return false;
+  const { id, status, content, priority } = member as Record<string, unknown>;
+  return typeof id === 'string' && typeof status === 'string' && isShown(content)
+    && (priority === undefined || priority === null || isShown(priority));
+}
+
+function isDirectivesPayload(payload: unknown): payload is DirectivesPayload {
+  const directives = typeof payload === 'object' && payload !== null ? (payload as { directives?: unknown }).directives : undefined;
+  return Array.isArray(directives) && directives.every(isDirective);
 }
 
 const TIER_LABELS: Record<string, string> = {
@@ -65,89 +93,101 @@ const chipStyle = (color: string): React.CSSProperties => ({
 });
 
 export default function StandingOrders({ agentId, tiers }: Props) {
-  const [directives, setDirectives] = useState<Directive[]>([]);
+  const [directivesState, setDirectivesState] = useState<ResourceState<DirectivesPayload>>(
+    () => loadingResource(idleResource<DirectivesPayload>(agentId), agentId),
+  );
+  const [attempt, setAttempt] = useState(0);
+  const directivesRef = useRef<HTMLDivElement>(null);
+  const reading = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState('');
   const [priority, setPriority] = useState(5);
-  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [confirmRevokeKey, setConfirmRevokeKey] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
+  // One read at a time, the newest: a new one ends the one before, and so does a change of crew member.
+  const readDirectives = useCallback(async (): Promise<void> => {
     if (!agentId) return;
-    try {
-      const resp = await fetch(`/api/crew/${agentId}/directives`);
-      if (!resp.ok) {
-        setDirectives([]);
-        return;
-      }
-      const data = await resp.json();
-      setDirectives(Array.isArray(data?.directives) ? data.directives : []);
-    } catch {
-      setDirectives([]);
-    }
+    reading.current?.abort();
+    const controller = new AbortController();
+    reading.current = controller;
+    const next = await requestResource(
+      `/api/crew/${agentId}/directives`, idleResource<DirectivesPayload>(agentId), isDirectivesPayload, () => false,
+      controller.signal,
+    );
+    if (next === null || controller.signal.aborted) return;
+    setDirectivesState(next);
   }, [agentId]);
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      await refresh();
-      if (cancelled) return;
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [refresh]);
+    setDirectivesState(loadingResource(idleResource<DirectivesPayload>(agentId), agentId));
+    void readDirectives();
+    return () => reading.current?.abort();
+  }, [agentId, attempt, readDirectives]);
 
-  const issueOrder = useCallback(async () => {
+  useCrewWrites(directiveWrites, readDirectives);
+
+  // Retry unmounts its own button, so focus moves to the section first.
+  const retry = (): void => {
+    directivesRef.current?.focus();
+    setAttempt((n) => n + 1);
+  };
+
+  // A state for another crew member is never shown under this one while its own read is pending.
+  const view = directivesState.identity === agentId
+    ? directivesState
+    : loadingResource(idleResource<DirectivesPayload>(agentId), agentId);
+  const directives = view.data?.directives ?? null;
+  const issueKey = `issue/${agentId}`;
+  const issuing = directiveWrites.get(issueKey);
+
+  const issueOrder = (): void => {
     if (!draft.trim()) return;
-    setError(null);
-    try {
-      const resp = await fetch(`/api/crew/${agentId}/directives`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: draft.trim(), priority }),
-      });
-      if (!resp.ok) {
-        let detail = 'Order rejected.';
-        try {
-          const body = await resp.json();
-          if (body?.detail) detail = body.detail;
-        } catch {
-          /* keep default */
-        }
-        setError(detail);
-        return;
-      }
-      setDraft('');
-      await refresh();
-    } catch {
-      setError('Order failed to dispatch.');
-    }
-  }, [agentId, draft, priority, refresh]);
+    void directiveWrites.send({
+      key: issueKey,
+      url: `/api/crew/${agentId}/directives`,
+      method: 'POST',
+      json: { content: draft.trim(), priority },
+      name: 'Issue Order',
+      what: 'order',
+      done: 'issued',
+      says: (body) => typeof body.id === 'string',
+      // What was typed after the press stays.
+      whenDone: () => setDraft((current) => (current === draft ? '' : current)),
+    });
+  };
 
-  const approve = useCallback(async (id: string) => {
-    try {
-      const resp = await fetch(`/api/crew/directives/${id}/approve`, { method: 'POST' });
-      if (resp.ok) await refresh();
-    } catch {
-      /* honest-degrade: leave the queue as-is */
-    }
-  }, [refresh]);
+  const approve = (id: string): void => {
+    void directiveWrites.send({
+      key: id,
+      url: `/api/crew/directives/${id}/approve`,
+      method: 'POST',
+      name: 'Approve',
+      what: 'directive',
+      done: 'approved',
+      says: (body) => body.approved === true,
+    });
+  };
 
-  const revoke = useCallback(async (id: string) => {
-    try {
-      const resp = await fetch(`/api/crew/directives/${id}`, { method: 'DELETE' });
-      if (resp.ok) await refresh();
-    } catch {
-      /* honest-degrade */
-    } finally {
-      setConfirmRevokeId(null);
-    }
-  }, [refresh]);
+  // A broadcast directive is listed under every crew member: its write is the same one, its confirmation is not.
+  const confirmKey = (id: string): string => `${agentId}/${id}`;
+
+  const revoke = async (id: string): Promise<void> => {
+    const key = confirmKey(id);
+    await directiveWrites.send({
+      key: id,
+      url: `/api/crew/directives/${id}`,
+      method: 'DELETE',
+      name: 'Revoke',
+      what: 'directive',
+      done: 'revoked',
+      says: (body) => body.revoked === true,
+    });
+    setConfirmRevokeKey((current) => (current === key ? null : current));
+  };
 
   return (
     <div data-testid="standing-orders">
       {/* Part 1 — read-only four-tier composed orders (AD-893). */}
-      {tiers.length === 0 ? (
+      {tiers === null ? null : tiers.length === 0 ? (
         <div style={{ fontSize: 11, color: '#666680' }}>No standing orders.</div>
       ) : (
         tiers.map(t => (
@@ -166,17 +206,24 @@ export default function StandingOrders({ agentId, tiers }: Props) {
       )}
 
       {/* Part 2 — governed Directives panel (AD-900). */}
-      <div data-testid="so-directives" style={{ marginTop: 16 }}>
+      <div
+        ref={directivesRef}
+        tabIndex={attempt > 0 || view.retryable ? -1 : undefined}
+        data-testid="so-directives"
+        style={{ marginTop: 16 }}
+      >
         <div style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '4px 0 8px' }}>
           CAPTAIN'S DIRECTIVES
         </div>
 
-        {directives.length === 0 ? (
+        <ResourceStatus label="Directives" state={view} onRetry={retry} />
+        {directives === null ? null : directives.length === 0 ? (
           <div style={{ fontSize: 11, color: '#666680' }}>No active directives.</div>
         ) : (
           directives.map(d => {
             const pending = d.status === 'pending_approval';
             const accent = pending ? '#d0a030' : '#50b0a0';
+            const write = directiveWrites.get(d.id);
             return (
               <div
                 key={d.id}
@@ -204,17 +251,19 @@ export default function StandingOrders({ agentId, tiers }: Props) {
                     <Button
                       type="button"
                       data-testid={`so-approve-${d.id}`}
+                      pending={write.busy}
                       onClick={() => approve(d.id)}
                       style={chipStyle('#50b0a0')}
                     >
                       Approve
                     </Button>
                   )}
-                  {confirmRevokeId === d.id ? (
+                  {confirmRevokeKey === confirmKey(d.id) ? (
                     <Button
                       type="button"
                       data-testid={`so-revoke-confirm-${d.id}`}
-                      onClick={() => revoke(d.id)}
+                      pending={write.busy}
+                      onClick={() => { void revoke(d.id); }}
                       style={chipStyle('#d05050')}
                     >
                       Confirm revoke
@@ -223,13 +272,23 @@ export default function StandingOrders({ agentId, tiers }: Props) {
                     <Button
                       type="button"
                       data-testid={`so-revoke-${d.id}`}
-                      onClick={() => setConfirmRevokeId(d.id)}
+                      pending={write.busy}
+                      onClick={() => setConfirmRevokeKey(confirmKey(d.id))}
                       style={chipStyle('#8888a0')}
                     >
                       Revoke
                     </Button>
                   )}
                 </div>
+                {write.text && (
+                  <div
+                    role="status"
+                    data-testid={`so-note-${d.id}`}
+                    style={{ fontSize: 10, color: '#d05050', marginTop: 4, overflowWrap: 'anywhere' }}
+                  >
+                    {write.text}
+                  </div>
+                )}
               </div>
             );
           })
@@ -281,8 +340,9 @@ export default function StandingOrders({ agentId, tiers }: Props) {
             <Button
               type="button"
               data-testid="so-issue-submit"
+              pending={issuing.busy}
               onClick={issueOrder}
-              disabled={!draft.trim()}
+              disabled={!draft.trim() && !issuing.busy}
               style={{
                 ...chipStyle('#f0b060'),
                 opacity: draft.trim() ? 1 : 0.4,
@@ -293,9 +353,13 @@ export default function StandingOrders({ agentId, tiers }: Props) {
               Issue Order
             </Button>
           </div>
-          {error && (
-            <div data-testid="so-issue-error" style={{ fontSize: 10, color: '#d05050', marginTop: 4 }}>
-              {error}
+          {issuing.text && (
+            <div
+              role="status"
+              data-testid="so-issue-error"
+              style={{ fontSize: 10, color: '#d05050', marginTop: 4, overflowWrap: 'anywhere' }}
+            >
+              {issuing.text}
             </div>
           )}
         </div>
