@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1128 -- a Personnel write is held by its row, outside its panel (`2026-12-24`, #2034 F171, F174, F299)
+- **The rule.** The writes of Standing Orders and Skill records are held by row in `crewWrites.ts`, for the life of the page. While one runs its row is pending, and the row then says what the vessel did not confirm. An OK answer reads the list again; any other answer does not. A failed read shows its status, never an empty list.
+- **Why.** Five writes showed nothing when the vessel refused, two failed reads read as "none", and an armed confirmation or a late error could show under another crew member.
+- **Rejected.** State inside the panel, which a change of tab would lose; reading the list again after a refusal, which could remove the row that carries the words.
+
 ### #2251 -- BF-1127 slice 2: both readers answer the read policy in one way (2026-12-24, #2251)
 - **The rule.** When the read policy refuses the path of a `read_file` or `codebase_read_source` call, the answer begins with the tool's id and ` refused: ` and ends with the next action. Only the policy's own decision about the path is marked. A denial that the verified reader raises later, such as a file that changed while it was read, is still a failure, because it reports the state of the host and not a decision about the request.
 - **A policy that cannot decide refuses.** A path that cannot be followed, or a floor that cannot be read, is refused by design, so that answer is marked too, as slice 1 decided for the write rules.
