@@ -3,7 +3,7 @@
  * Owns the MediaStream + capture interval. Honors:
  *   - getUserMedia consent (browser-native).
  *   - visibilitychange → hidden: pause loop, keep stream alive.
- *   - beforeunload: stop unconditionally.
+ *   - page unload: stop unconditionally (App on pagehide, CompactApp on beforeunload).
  *   - 503 from server: stop + surface error.
  *   - 429 from server: honour Retry-After, else back off 1 s, 2 s, 4 s ... up to 30 s;
  *     ticks inside the pause return without capturing (BF-933).

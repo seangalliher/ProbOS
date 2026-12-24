@@ -22,6 +22,7 @@ export function SettingsTopBar({ closeRef, focusSinkRef, onRequestClose }: Setti
   const draftCount = useSettingsStore(s => s.draftCount);
   const discardDraft = useSettingsStore(s => s.discardDraft);
   const applyDraft = useSettingsStore(s => s.applyDraft);
+  const applying = useSettingsStore(s => s.applying);
   const openYaml = useSettingsStore(s => s.openYaml);
   const applyStatus = useSettingsStore(s => s.applyStatus);
   const cameraActive = useCameraStore(s => s.active);
@@ -104,7 +105,8 @@ export function SettingsTopBar({ closeRef, focusSinkRef, onRequestClose }: Setti
       <Button
         ref={applyRef}
         onClick={() => { void apply(); }}
-        disabled={!dirty}
+        disabled={!dirty && !applying}
+        pending={applying}
         data-testid="settings-topbar-apply"
         style={{
           background: dirty ? 'rgba(240,176,96,0.15)' : 'transparent',
@@ -179,6 +181,8 @@ export function SettingsStatusBar() {
   const draftCount = useSettingsStore(s => s.draftCount);
   const applyStatus = useSettingsStore(s => s.applyStatus);
   const applyMessage = useSettingsStore(s => s.applyMessage);
+  const applying = useSettingsStore(s => s.applying);
+  const message = applying ? 'APPLY in progress…' : applyMessage;
 
   if (!snapshot) return null;
   const inSync = draftCount === 0 && applyStatus !== 'rejected';
@@ -203,9 +207,9 @@ export function SettingsStatusBar() {
       <span style={{ color: inSync ? '#7fa070' : STROKE_ENGINEERING }}>
         {inSync ? 'in sync' : `unsynced (${draftCount} drafts)`}
       </span>
-      {applyMessage && (
+      {message && (
         <span data-testid="settings-status-message" style={{ color: STROKE_ENGINEERING }}>
-          {applyMessage}
+          {message}
         </span>
       )}
     </div>
