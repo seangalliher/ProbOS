@@ -113,6 +113,8 @@ function resetBridge(): void {
     agentTasks: [], notifications: [], notificationNavigation: null,
     missionControlTasks: [], wardRoomDmChannels: [], wardRoomUnread: {},
     communicationsSettings: initial.communicationsSettings,
+    communicationsReadNote: initial.communicationsReadNote,
+    communicationsRankChanges: initial.communicationsRankChanges,
     soundEnabled: false, voiceEnabled: false, wakeWordEnabled: false, showLegend: false,
   });
 }

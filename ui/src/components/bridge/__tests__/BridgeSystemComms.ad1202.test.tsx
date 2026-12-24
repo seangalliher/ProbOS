@@ -34,6 +34,8 @@ function resetBridge(): void {
     decidedApprovals: new Set<string>(), pendingApprovals: [], approvalsCenterOpen: false,
     agentTasks: [], notifications: [], missionControlTasks: [], wardRoomDmChannels: [], wardRoomUnread: {},
     communicationsSettings: initial.communicationsSettings,
+    communicationsReadNote: initial.communicationsReadNote,
+    communicationsRankChanges: initial.communicationsRankChanges,
   });
 }
 
