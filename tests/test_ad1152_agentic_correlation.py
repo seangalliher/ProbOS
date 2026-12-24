@@ -435,6 +435,9 @@ async def _off_observation(
     # AD-1428 S3 (#2076) adds the independent convergence mode to the group chat section after this capture. It is off
     # by default, and this observation runs no group chat fan-out.
     assert config["group_chat"].pop("independent_convergence") == "off"
+    # AD-1302 S1 (#1355) adds the claim currency switch to the Records section after this capture. It is off by default,
+    # and it is read in ProbOSRuntime.start, which this observation never calls.
+    assert config["records"].pop("claim_currency_shadow_enabled") is False
     # Deleted fields and changed defaults (BF-983, #1676). Each one moved the digest, which was refreshed by measurement
     # (_DEFAULT_CONFIG_RULE); the line names what the pinned digest no longer contains, or now contains.
     # BF-924 (#1654) removed the Counselor's four unread fields.

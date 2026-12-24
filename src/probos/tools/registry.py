@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from probos.admission.seam import check_at, shadow_at
 from probos.agent_stop import SEAM_TOOL, STOP_REASON_CODE, tool_refusal
 from probos.events import EventType
+from probos.knowledge.claim_currency import currency_at  # AD-1302 S1
 from probos.tools.protocol import (
     Tool,
     ToolAccessGrant,
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
         EffectPermit,
         GovernedEffectBrokerProtocol,
     )
+    from probos.knowledge.claim_currency import ClaimCurrencyMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +109,7 @@ class ToolRegistry:
     # AD-1343: the Captain's stop (set_stop_gate); None routes exactly as before.
     _stop_gate: "AgentStopService | None" = None
     _admission: "AdmissionService | None" = None  # AD-1346 M3c (set_admission): None shadows nothing
+    _claim_currency: "ClaimCurrencyMonitor | None" = None  # AD-1302 S1 (set_claim_currency): None checks nothing
 
     def __init__(self) -> None:
         self._tools: dict[str, ToolRegistration] = {}
@@ -143,6 +146,10 @@ class ToolRegistry:
     def set_admission(self, service: "AdmissionService | None") -> None:
         """AD-1346 M3c: late-bind the shadow admission decision check_and_invoke reports to; it blocks nothing."""
         self._admission = service
+
+    def set_claim_currency(self, monitor: "ClaimCurrencyMonitor | None") -> None:
+        """AD-1302 S1: late-bind the claim currency monitor check_and_invoke reports to, in shadow; it blocks nothing."""
+        self._claim_currency = monitor
 
     def arm_effect_broker(
         self, broker: "GovernedEffectBrokerProtocol"
@@ -416,6 +423,7 @@ class ToolRegistry:
         # call that was never a permission question.
         if self._tools.get(tool_id) is None:
             return ToolResult(error=f"Tool '{tool_id}' not found")
+        currency_at(self._claim_currency, effect=SEAM_TOOL, tool_id=tool_id, agent_id=agent_id)  # AD-1302 S1: shadow; it blocks nothing
 
         # Permission check
         held = self.resolve_permission(
