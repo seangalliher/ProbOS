@@ -150,26 +150,28 @@ describe('AD-1202 1b the System, Communications and Faults stations', () => {
     await user.type(await screen.findByRole('textbox', { name: 'Reason (optional)' }), 'Scheduled maintenance');
     const shutdown = screen.getByRole('button', { name: 'SHUTDOWN' });
     await user.click(shutdown);
-    await user.click(shutdown);
+    try {
+      await user.click(shutdown);
 
-    await waitFor(() => expect(requestsTo(mock, '/api/system/shutdown')).toHaveLength(1));
-    const [url, init] = requestsTo(mock, '/api/system/shutdown')[0];
-    expect(String(url)).toBe('/api/system/shutdown');
-    expect(init).toEqual(expect.objectContaining({
-      method: 'POST',
-      body: JSON.stringify({ reason: 'Scheduled maintenance' }),
-    }));
+      await waitFor(() => expect(requestsTo(mock, '/api/system/shutdown')).toHaveLength(1));
+      const [url, init] = requestsTo(mock, '/api/system/shutdown')[0];
+      expect(String(url)).toBe('/api/system/shutdown');
+      expect(init).toEqual(expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Scheduled maintenance' }),
+      }));
 
-    expect(shutdown).toHaveAttribute('aria-busy', 'true');
-    expect(shutdown).toHaveAttribute('aria-disabled', 'true');
-    expect(shutdown).not.toHaveAttribute('disabled');
-    expect(shutdown).toHaveFocus();
-    await user.click(shutdown);
-    await user.keyboard('{Enter}');
-    await user.keyboard(' ');
-    expect(requestsTo(mock, '/api/system/shutdown')).toHaveLength(1);
-
-    await act(async () => { request.release(); });
+      expect(shutdown).toHaveAttribute('aria-busy', 'true');
+      expect(shutdown).toHaveAttribute('aria-disabled', 'true');
+      expect(shutdown).not.toHaveAttribute('disabled');
+      expect(shutdown).toHaveFocus();
+      await user.click(shutdown);
+      await user.keyboard('{Enter}');
+      await user.keyboard(' ');
+      expect(requestsTo(mock, '/api/system/shutdown')).toHaveLength(1);
+    } finally {
+      await act(async () => { request.release(); });
+    }
     await waitFor(() => expect(shutdown).not.toHaveAttribute('aria-busy'));
     expect(shutdown).toHaveTextContent('SHUTDOWN');
     expect(requestsTo(mock, '/api/system/shutdown')).toHaveLength(1);
@@ -229,18 +231,20 @@ describe('AD-1202 1b the System, Communications and Faults stations', () => {
 
     await user.type(box, 'warp core');
     const search = screen.getByRole('button', { name: 'Search' });
-    await user.click(search);
-    await waitFor(() => expect(requestsTo(mock, '/api/wardroom/dms/archive')).toHaveLength(1));
-    expect(String(requestsTo(mock, '/api/wardroom/dms/archive')[0][0])).toBe('/api/wardroom/dms/archive?q=warp%20core');
-    expect(search).toHaveAttribute('aria-busy', 'true');
-    expect(search).toHaveAttribute('aria-disabled', 'true');
-    expect(search).not.toHaveAttribute('disabled');
-    expect(search).toHaveFocus();
+    try {
+      await user.click(search);
+      await waitFor(() => expect(requestsTo(mock, '/api/wardroom/dms/archive')).toHaveLength(1));
+      expect(String(requestsTo(mock, '/api/wardroom/dms/archive')[0][0])).toBe('/api/wardroom/dms/archive?q=warp%20core');
+      expect(search).toHaveAttribute('aria-busy', 'true');
+      expect(search).toHaveAttribute('aria-disabled', 'true');
+      expect(search).not.toHaveAttribute('disabled');
+      expect(search).toHaveFocus();
 
-    await user.click(search);
-    expect(requestsTo(mock, '/api/wardroom/dms/archive')).toHaveLength(1);
-
-    await act(async () => { request.release(); });
+      await user.click(search);
+      expect(requestsTo(mock, '/api/wardroom/dms/archive')).toHaveLength(1);
+    } finally {
+      await act(async () => { request.release(); });
+    }
     await waitFor(() => expect(search).not.toHaveAttribute('aria-busy'));
     expect(search).toHaveTextContent('Search');
     expect(search).toHaveFocus();

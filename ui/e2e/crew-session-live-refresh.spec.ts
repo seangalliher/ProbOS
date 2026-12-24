@@ -204,11 +204,11 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 900, height: 100
         }
         if (request.method() === 'POST' && path === `/api/notifications/${context.notification_id}/ack`) {
           sockets[0].send(frame('notification_ack', { notifications: [acknowledged], unread_count: 0 }, GENERATION_A, ++sequence));
-          return route.fulfill({ json: { ok: true } });
+          return route.fulfill({ json: { acknowledged: true } });
         }
         if (request.method() === 'POST' && path === '/api/notifications/ack-all') {
           sockets[0].send(frame('notification_ack', { notifications: retained, unread_count: 0 }, GENERATION_A, ++sequence));
-          return route.fulfill({ json: { ok: true } });
+          return route.fulfill({ json: { acknowledged: syntheticHistory.length } });
         }
         return route.abort();
       });
@@ -408,8 +408,11 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 900, height: 100
       await expect(page.getByText('draft.txt', { exact: true })).toBeVisible();
       await page.getByTitle('Close', { exact: true }).click();
       await bridge.click();
+      const markReadAnswer = page.waitForResponse(response =>
+        new URL(response.url()).pathname === `/api/notifications/${context.notification_id}/ack`);
       await page.getByRole('button', { name: 'Mark read', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Mark read', exact: true })).toHaveCount(0);
+      expect(await (await markReadAnswer).finished()).toBeNull();
       await expect(bridge).toHaveText('BRIDGE');
       await expect(openContext).toBeEnabled();
       await activate(openContext);
@@ -417,6 +420,8 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 900, height: 100
       await expect(band).toHaveAttribute('data-state', 'failed');
       await expect(composer).toHaveValue('Unsent destination-room text');
       expect(contextRequests).toHaveLength(3);
+      // BF-1130: the card's later read has ended, so a text for the acknowledgement's answer would show by now.
+      await expect(page.getByTestId('notification-write-status')).toHaveCount(0);
       await closeBridge();
       await page.getByTitle('Close', { exact: true }).click();
 
@@ -437,8 +442,11 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 900, height: 100
         const markAllBounds = await page.getByRole('button', { name: 'Mark all read', exact: true }).boundingBox();
         expect(markAllBounds).not.toBeNull();
         expect(markAllBounds!.y + markAllBounds!.height).toBeLessThanOrEqual(profileTop);
+        const markAllAnswer = page.waitForResponse(response =>
+          new URL(response.url()).pathname === '/api/notifications/ack-all');
         await page.getByRole('button', { name: 'Mark all read', exact: true }).click();
         await expect.poll(() => mutations.filter(path => path === 'POST /api/notifications/ack-all').length).toBe(1);
+        expect(await (await markAllAnswer).finished()).toBeNull();
         await expect(openContext).toHaveCount(0);
         await expect(bridge).toHaveText('BRIDGE');
         await expect(band).toHaveAttribute('data-state', 'failed');
@@ -449,6 +457,8 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 900, height: 100
         await closeBridge();
         await page.getByTitle('Close', { exact: true }).click();
         await bridge.click();
+        // BF-1130: the header keeps the text of the last Mark all read, so one for that answer would show here.
+        await expect(page.getByTestId('bridge-ack-all-status')).toHaveCount(0);
         sockets[0].send(failureFrame);
         await expect(openContext).toHaveCount(0);
         await sockets[0].close({ code: 1012, reason: 'notification reconnect test' });
