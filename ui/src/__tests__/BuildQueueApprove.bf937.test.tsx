@@ -143,7 +143,8 @@ describe('BF-937: the Build Queue panel', () => {
     answerWith(unavailable);
     openTheShell();
     fireEvent.click(await screen.findByText('Approve'));
-    expect(await screen.findByText(unavailable.message)).toBeInTheDocument();
+    // BF-1122 (#2034 F39): the chat line names the build.
+    expect(await screen.findByText(`Build "Candidate build": ${unavailable.message}`)).toBeInTheDocument();
   });
 
   built('says so in the chat when the vessel gives no answer', async () => {
@@ -151,6 +152,80 @@ describe('BF-937: the Build Queue panel', () => {
     openTheShell();
     fireEvent.click(await screen.findByText('Approve'));
     expect(await screen.findByText(/no answer from the vessel/i)).toBeInTheDocument();
+  });
+});
+
+// BF-1122 (#2034 F39): the panel's Reject adds the build's title and the text for the vessel's answer to the chat, as its
+// Approve does.
+describe("BF-1122: the Build Queue panel's Reject", () => {
+  const REJECT = '/api/build/queue/reject';
+  const rejected = (): Response => new Response(JSON.stringify({ status: 'ok', message: 'Build rejected' }));
+
+  beforeEach(() => {
+    useStore.setState({
+      chatHistory: [], activeDag: [], pendingRequests: 0, agents: new Map(), buildQueue: [queueItem('reviewing')],
+    });
+  });
+  afterEach(() => {
+    useStore.setState({ buildQueue: null, chatHistory: [] });
+  });
+
+  /** Opens the panel and returns its first two Reject controls. The reject route gets `answer`'s response; everything else
+   *  answers `{}`. */
+  async function openPanel(answer: () => Response | Promise<Response>) {
+    const mock = vi.fn<typeof fetch>().mockImplementation(async (input) => (
+      String(input) === REJECT ? answer() : new Response('{}')
+    ));
+    globalThis.fetch = mock;
+    render(<IntentSurface />);
+    openShell();
+    const [reject, second] = await screen.findAllByText('Reject');
+    return { reject, second, rejects: () => mock.mock.calls.filter(([input]) => String(input) === REJECT) };
+  }
+
+  const ROWS: Array<[string, () => Response | Promise<Response>, string]> = [
+    ['a Reject that worked', rejected, 'Build rejected'],
+    ['a Reject of a build that is not in review', () => new Response(JSON.stringify({ status: 'error', message: 'Build x not in reviewing status' })), 'Build x not in reviewing status'],
+    ['a Reject with no answer', () => Promise.reject(new TypeError('Failed to fetch')), 'Reject got no answer from the vessel. The build may still have been rejected.'],
+  ];
+
+  it.each(ROWS)("I-R1 adds the build's title and the text for %s to the chat", async (_label, answer, text) => {
+    const { reject, rejects } = await openPanel(answer);
+    fireEvent.click(reject);
+    expect(rejects()).toHaveLength(1);
+    expect(await screen.findByText(`Build "Candidate build": ${text}`)).toBeInTheDocument();
+  });
+
+  it('I-R2 with two builds in review each answer names its build, whichever is answered first', async () => {
+    useStore.setState({ buildQueue: [queueItem('reviewing'), { ...queueItem('reviewing'), id: 'build-2', title: 'Second build' }] });
+    const releases: Array<(response: Response) => void> = [];
+    const { reject, second, rejects } = await openPanel(() => new Promise<Response>((resolve) => { releases.push(resolve); }));
+    try {
+      fireEvent.click(reject);
+      fireEvent.click(second);
+      expect(rejects()).toHaveLength(2);
+      await act(async () => { releases[1](rejected()); });
+      expect(await screen.findByText('Build "Second build": Build rejected')).toBeInTheDocument();
+      expect(screen.queryByText('Build "Candidate build": Build rejected')).toBeNull();
+    } finally {
+      await act(async () => { releases.forEach((release) => { release(rejected()); }); });
+    }
+    expect(await screen.findByText('Build "Candidate build": Build rejected')).toBeInTheDocument();
+  });
+
+  it('I-P1 a second press while a Reject runs sends nothing', async () => {
+    const releases: Array<(response: Response) => void> = [];
+    const { reject, rejects } = await openPanel(() => new Promise<Response>((resolve) => { releases.push(resolve); }));
+    try {
+      fireEvent.click(reject);
+      expect(rejects()).toHaveLength(1);
+      fireEvent.click(reject);
+      expect(rejects()).toHaveLength(1);
+      expect(reject).toHaveAttribute('aria-busy', 'true');
+    } finally {
+      await act(async () => { releases.forEach((release) => { release(rejected()); }); });
+    }
+    expect(await screen.findByText('Build "Candidate build": Build rejected')).toBeInTheDocument();
   });
 });
 
@@ -202,11 +277,12 @@ describe('BF-937: the helper', () => {
     }
   });
 
-  built('never rejects: a network failure and an unreadable body read as no answer', async () => {
+  built('never rejects: a network failure reads as no answer, and an error answer with an unreadable body names its status', async () => {
     const { approveQueuedBuild } = await import(/* @vite-ignore */ HELPER);
     noAnswer();
     await expect(approveQueuedBuild('x')).resolves.toMatch(/no answer from the vessel/);
-    globalThis.fetch = vi.fn().mockResolvedValue({ ok: false, json: () => Promise.reject(new SyntaxError('not json')) }) as unknown as typeof fetch;
-    await expect(approveQueuedBuild('x')).resolves.toMatch(/no answer from the vessel/);
+    // BF-1122 (#2034 F39): an error answer is an answer, so the line names its status.
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500, json: () => Promise.reject(new SyntaxError('not json')) }) as unknown as typeof fetch;
+    await expect(approveQueuedBuild('x')).resolves.toBe('The vessel did not confirm Approve (500). Nothing was merged.');
   });
 });

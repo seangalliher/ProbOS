@@ -42,6 +42,10 @@ import type {
 import { useSettingsStore } from './useSettingsStore';
 import { applyHearingEvent } from './useHearingStore';
 import { applyLessonEvent } from './useLessonsStore';
+import {
+  NO_RANK_CHANGES, readCommunicationsSettings, sendRankChange,
+  type CommunicationsSettings, type RankChange, type RankSetting,
+} from './communicationsSettings';
 import { EMPTY_WORK_TAB_FORMS, sendWorkItemCreate, type WorkItemCreateOutcome, type WorkTabForms } from './workTabForms';
 
 // AD-562: Knowledge Browser types
@@ -1027,9 +1031,12 @@ export interface HXIState {
   capabilityApprovalEpoch: number;
   capabilityDecidingIds: Set<string>;
   // Communications settings (AD-485)
-  communicationsSettings: { dm_min_rank: string; recreation_min_rank: string };
-  refreshCommunicationsSettings: () => void;
-  updateCommunicationsSettings: (settings: Partial<{ dm_min_rank: string; recreation_min_rank: string }>) => void;
+  communicationsSettings: CommunicationsSettings;
+  // BF-1123: why the last read of these settings failed, and each setting's running change and last failure.
+  communicationsReadNote: string | null;
+  communicationsRankChanges: Record<RankSetting, RankChange>;
+  refreshCommunicationsSettings: () => Promise<void>;
+  updateCommunicationsSettings: (setting: RankSetting, rank: string) => Promise<void>;
   setShowIntro: (v: boolean) => void;
   setShowLegend: (v: boolean) => void;
   setShowHistory: (v: boolean) => void;
@@ -1899,6 +1906,8 @@ export const useStore = create<HXIState>((set, get) => ({
   personnelDisplayMode: loadPersonnelLayout().mode,
   personnelWindowRect: loadPersonnelLayout().rect,
   communicationsSettings: { dm_min_rank: 'ensign', recreation_min_rank: 'ensign' },
+  communicationsReadNote: null,
+  communicationsRankChanges: NO_RANK_CHANGES,
   // Crew Manifest (AD-513)
   crewManifestOpen: false,
   crewManifest: null,
@@ -2929,26 +2938,32 @@ export const useStore = create<HXIState>((set, get) => ({
     }));
   },
   refreshCommunicationsSettings: async () => {
-    try {
-      const resp = await fetch('/api/system/communications/settings');
-      if (resp.ok) {
-        const data = await resp.json();
-        set({ communicationsSettings: data });
-      }
-    } catch { /* swallow */ }
+    const before = get().communicationsSettings;
+    const read = await readCommunicationsSettings();
+    // BF-1123: the settings were set while this read ran, so its answer may be older than they are.
+    if (get().communicationsSettings !== before) return get().refreshCommunicationsSettings();
+    set(typeof read === 'string'
+      ? { communicationsReadNote: read }
+      : { communicationsSettings: read, communicationsReadNote: null });
   },
-  updateCommunicationsSettings: async (settings) => {
-    try {
-      const resp = await fetch('/api/system/communications/settings', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(settings),
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        set({ communicationsSettings: data });
-      }
-    } catch { /* swallow */ }
+  // BF-1123 (#2034 F39): one request at a time for each setting. When it is answered, the rank chosen last is sent, unless
+  // the answer was for that rank.
+  updateCommunicationsSettings: async (setting, rank) => {
+    const put = (change: RankChange) =>
+      set({ communicationsRankChanges: { ...get().communicationsRankChanges, [setting]: change } });
+    const running = get().communicationsRankChanges[setting].asked !== null;
+    put({ asked: rank, note: null });
+    if (running) return; // the running change's loop reads the rank chosen last
+    let note: string | null = null;
+    let next: string | null = rank;
+    while (next !== null) {
+      const sent: string = next;
+      note = await sendRankChange(setting, sent);
+      if (note === null) set({ communicationsSettings: { ...get().communicationsSettings, [setting]: sent } });
+      const { asked } = get().communicationsRankChanges[setting];
+      next = asked === sent ? null : asked;
+    }
+    put({ asked: null, note });
   },
   refreshScheduledTasks: async () => {
     try {

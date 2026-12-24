@@ -113,6 +113,8 @@ function resetBridge(): void {
     agentTasks: [], notifications: [], notificationNavigation: null,
     missionControlTasks: [], wardRoomDmChannels: [], wardRoomUnread: {},
     communicationsSettings: initial.communicationsSettings,
+    communicationsReadNote: initial.communicationsReadNote,
+    communicationsRankChanges: initial.communicationsRankChanges,
     soundEnabled: false, voiceEnabled: false, wakeWordEnabled: false, showLegend: false,
   });
 }
@@ -328,7 +330,8 @@ describe('AD-1202 1b the Environment station, the task cards and the notificatio
   it("task card: the header is a disclosure (Enter expands; aria-controls names the rendered body); Approve and Reject post today's request and leave the card expanded", async () => {
     const user = userEvent.setup();
     useStore.setState({ agentTasks: [makeTask()] });
-    const mock = transport();
+    const mock = transport(url => (url.pathname.startsWith('/api/build/queue/')
+      ? json({ status: 'error', message: 'Build dispatcher not running' }) : undefined));
     mount();
 
     const header = await screen.findByRole('button', { name: /Rebuild the sensor array/ });
@@ -356,13 +359,11 @@ describe('AD-1202 1b the Environment station, the task cards and the notificatio
       await user.click(control);
       const [url, init] = requestsTo(mock, `/api/build/queue/${action}`)[0];
       expect(String(url), action).toBe(`/api/build/queue/${action}`);
-      expect(init, action).toEqual({
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ build_id: 'build-7' }),
-      });
+      expect(init, action).toEqual(expect.objectContaining({ method: 'POST', body: JSON.stringify({ build_id: 'build-7' }) }));
       expect(header, action).toHaveAttribute('aria-expanded', 'true');
       expect(document.getElementById(header.getAttribute('aria-controls')!), action).toBe(body);
+      // BF-1122: both controls are pending while either write runs, so the next press waits for this one's answer.
+      await waitFor(() => expect(control, action).not.toHaveAttribute('aria-busy'));
     }
     expect(requestsTo(mock, '/api/build/queue/approve')).toHaveLength(1);
     expect(requestsTo(mock, '/api/build/queue/reject')).toHaveLength(1);

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useStore } from '../../store/useStore';
-import { approveQueuedBuild } from '../../store/buildQueueApprove';
+import { BuildReviewButtons } from './BuildReviewButtons';
 import type { MissionControlTask } from '../../store/types';
 
 const DEPT_COLORS: Record<string, string> = {
@@ -32,8 +32,8 @@ function elapsedTime(task: MissionControlTask): string {
 
 function KanbanCard({ task }: { task: MissionControlTask }) {
   const deptColor = DEPT_COLORS[task.department] || '#888';
-  // BF-937 (#1678): what the vessel answered to the last Approve click on this card.
-  const [note, setNote] = useState('');
+  // BF-937 (#1678), BF-1122 (#2034 F39): the text for the answer to this card's last Approve or Reject.
+  const [note, setNote] = useState<string | null>(null);
 
   return (
     <div style={{
@@ -66,38 +66,7 @@ function KanbanCard({ task }: { task: MissionControlTask }) {
       </div>
       {task.status === 'review' && (
         <div style={{ marginTop: 6, display: 'flex', gap: 6, marginLeft: 12 }}>
-          <button
-            style={{
-              padding: '2px 8px', borderRadius: 4,
-              border: '1px solid rgba(80, 200, 120, 0.3)',
-              background: 'rgba(80, 200, 120, 0.15)',
-              color: '#50c878', fontSize: 10, fontWeight: 600, cursor: 'pointer',
-            }}
-            onClick={async () => {
-              setNote(await approveQueuedBuild(task.id));
-            }}
-          >
-            Approve
-          </button>
-          <button
-            style={{
-              padding: '2px 8px', borderRadius: 4,
-              border: '1px solid rgba(255, 85, 85, 0.3)',
-              background: 'rgba(255, 85, 85, 0.15)',
-              color: '#ff5555', fontSize: 10, fontWeight: 600, cursor: 'pointer',
-            }}
-            onClick={async () => {
-              try {
-                await fetch('/api/build/queue/reject', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ build_id: task.id }),
-                });
-              } catch { /* ignore */ }
-            }}
-          >
-            Reject
-          </button>
+          <BuildReviewButtons buildId={task.id} report={setNote} />
         </div>
       )}
       {note && (
