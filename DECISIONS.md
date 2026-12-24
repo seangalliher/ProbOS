@@ -17,6 +17,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **Reported, not repaired.** The ship counts and names the failure. Reloading the model, or raising an alert, is a separate choice that stays on the issue.
 - **Rejected.** Cleaning junk already stored: that deletes memory, which is the Captain's to decide. A repeated-phrase test: no such answer was seen, and it can refuse real text.
 
+### BF-1126 -- a save clears only what it sent, and a teardown waits until the page goes (`2026-12-23`, #2034 F197, F192)
+- **The rule.** A successful APPLY removes a field from the Settings draft only when its value is still the one that was sent; the status bar says when something is left. While the draft holds a field the page refuses `beforeunload`, so the browser asks. In the desktop App the camera and the speech module end on `pagehide`, because a page that asks may stay.
+- **Why.** An edit made while a save ran was lost with no word, and so was the draft on a reload. A question on `beforeunload` alone would have ended the camera and the hearing of a Captain who stayed.
+- **Rejected.** A draft saved in sessionStorage, which would meet a newer snapshot; blocking the fields while a save runs, which has no time limit.
+
 ### #2246 -- BF-1125: a visual check that got no answer says so (2026-12-23, #2246)
 - **The rule.** The browser tool reads a model's reply only through `probos.types.llm_response_text`. An errored or empty reply is a skipped check with a reason (`vision_unavailable`), never a verdict and never an announced observation. A reply without a boolean `ok` is no verdict and is reported in the model's own words: its `observation` when it gave one, else the first 200 characters of the reply (code-fence lines left out when other text remains). Only a verdict may come without words.
 - **The budget belongs to the tier.** `verify` uses `llm_max_tokens_vision` when it is set. A number written at the call would override the operator's setting, which exists because a reasoning model can spend a small budget before it answers.

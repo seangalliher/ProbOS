@@ -67,11 +67,12 @@ export default function App() {
   }, []);
 
   /* AD-733: release the camera stream on page unload — never leave the
-   * MediaStream alive across navigation. */
+   * MediaStream alive across navigation. BF-1126: on pagehide, because a page
+   * that asks on beforeunload (an unsaved Settings draft) may stay. */
   useEffect(() => {
     const onUnload = () => { void stopCameraStream(); };
-    window.addEventListener('beforeunload', onUnload);
-    return () => window.removeEventListener('beforeunload', onUnload);
+    window.addEventListener('pagehide', onUnload);
+    return () => window.removeEventListener('pagehide', onUnload);
   }, []);
 
   /* BF-304: fetch /api/config on app mount so the snapshot is
