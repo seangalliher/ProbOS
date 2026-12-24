@@ -22,6 +22,7 @@ from probos.tools.browser import compute_use as compute_use_module
 from probos.tools.browser.actions import _HANDLERS, classify_action
 from probos.tools.browser.compute_use import action_compute_use_click
 from probos.tools.browser.session import BrowserSession
+from probos.types import LLMResponse
 
 
 # -- Fakes ----------------------------------------------------------------
@@ -69,13 +70,6 @@ class _FakeAttachmentStore:
         return len(self.blobs.get(content_hash, b""))
 
 
-class _FakeLLMResponse:
-    def __init__(self, text: str) -> None:
-        self.text = text
-        self.tier = "compute_use"
-        self.latency_ms = 12.0
-
-
 class _FakeLLMClient:
     def __init__(
         self,
@@ -91,16 +85,18 @@ class _FakeLLMClient:
         self._raise_compute_use = raise_compute_use
         self.calls: list[Any] = []
 
-    async def complete(self, request: Any, *, priority: Any = None) -> _FakeLLMResponse:
+    async def complete(self, request: Any, *, priority: Any = None) -> LLMResponse:
+        # BF-1125 (#2246): real replies. The stand-in object carried ``.text``, which no client's reply has, and that
+        # hid a handler that read nothing else.
         self.calls.append(request)
         if request.tier == "compute_use":
             if self._raise_compute_use:
                 raise RuntimeError("compute_use offline")
             if not self._compute_use_responses:
-                return _FakeLLMResponse('{"x": 0, "y": 0, "confidence": 0.0}')
-            return _FakeLLMResponse(self._compute_use_responses.pop(0))
+                return LLMResponse(content='{"x": 0, "y": 0, "confidence": 0.0}', tier=request.tier)
+            return LLMResponse(content=self._compute_use_responses.pop(0), tier=request.tier)
         # vision-tier verify call
-        return _FakeLLMResponse(self._vision_response)
+        return LLMResponse(content=self._vision_response, tier=request.tier)
 
 
 class _FakeRuntime:
