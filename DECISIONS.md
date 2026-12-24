@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2165 -- BF-1131: the author of a post says when it wakes nobody (2026-12-24, #2165)
+- **The rule.** A Ward Room post wakes the crew unless its author passes `wakes_crew=False`. The mark travels in the post's event, and only an event that has it is ignored by the router. Today one post has it: the notice that a named member is stopped by the Captain.
+- **Why in the event.** The event is sent before `create_post` returns, so the router cannot know the id of its own post in time, and the event may pass through JetStream or outlive a restart. BF-1072 left this mark out because it widens a shared shape; it is added here as the whole of a slice, and the event of every other post is unchanged.
+- **A post that wakes nobody never waits.** It skips the coalescing timer, because on the timer it would replace a post that somebody must hear.
+- **Rejected.** Recognising the notice by its display name or by the author `system`: the posts about agent work have that author and must wake the members they name. A context variable: it works, but nothing at the call shows it. Which other system posts may wake the crew is not decided here.
+
 ### BF-1128 -- a Personnel write is held by its row, outside its panel (`2026-12-24`, #2034 F171, F174, F299)
 - **The rule.** The writes of Standing Orders and Skill records are held by row in `crewWrites.ts`, for the life of the page. While one runs its row is pending, and the row then says what the vessel did not confirm. An OK answer reads the list again; any other answer does not. A failed read shows its status, never an empty list.
 - **Why.** Five writes showed nothing when the vessel refused, two failed reads read as "none", and an armed confirmation or a late error could show under another crew member.
