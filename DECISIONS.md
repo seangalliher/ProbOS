@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2251 -- BF-1127: every write rule's refusal carries the tool's mark (2026-12-23, #2251)
+- **The rule.** When one of the three write rules (the Constitution, the Captain's documents, protected config and credential files) refuses a call of `write_file`, `edit_file` or `apply_patch`, the answer begins with the tool's id and ` refused: `. The mark is what keeps a policy's answer out of the fault records; the rules' own texts carry none, because writers without a tool id use them too.
+- **"Cannot verify" is a refusal, not a failure.** A rule that cannot examine a path refuses the write by design, so that answer is marked as well. The existing WARNING line names the rule that refused and its reason code, the same as for an ordinary refusal; it does not show why the check failed. That cause (the step that failed and the exception's name) is in the text the tool returns.
+- **Rejected.** Teaching the detectors the rules' texts: a reworded rule would silently bring the false fault back. One shared helper for all returns: it would change the census of refusals for no change in behaviour.
+
 ### #2246 -- BF-1125: a visual check that got no answer says so (2026-12-23, #2246)
 - **The rule.** The browser tool reads a model's reply only through `probos.types.llm_response_text`. An errored or empty reply is a skipped check with a reason (`vision_unavailable`), never a verdict and never an announced observation. A reply without a boolean `ok` is no verdict and is reported in the model's own words: its `observation` when it gave one, else the first 200 characters of the reply (code-fence lines left out when other text remains). Only a verdict may come without words.
 - **The budget belongs to the tier.** `verify` uses `llm_max_tokens_vision` when it is set. A number written at the call would override the operator's setting, which exists because a reasoning model can spend a small budget before it answers.
