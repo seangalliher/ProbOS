@@ -106,6 +106,21 @@ describe('BF-320: worker survives across arm/disarm cycles', () => {
     }
   });
 
+  it('T-1 a page asked to go keeps the capture and the worker, and pagehide ends both (BF-1126)', () => {
+    const fake = makeFakeWorker();
+    _setTransformersWorkerOverride(() => fake as unknown as Worker);
+    armTransformersStt();
+    expect(_isArmed()).toBe(true);
+
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(_isArmed()).toBe(true);
+    expect(fake.postMessage).not.toHaveBeenCalledWith({ type: 'shutdown' });
+
+    window.dispatchEvent(new Event('pagehide'));
+    expect(_isArmed()).toBe(false);
+    expect(fake.postMessage).toHaveBeenCalledWith({ type: 'shutdown' });
+  });
+
   it('re-arm after terminate creates a fresh worker', () => {
     const factory = vi.fn(() => makeFakeWorker() as unknown as Worker);
     _setTransformersWorkerOverride(factory);
