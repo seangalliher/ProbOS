@@ -1,5 +1,10 @@
 # ProbOS Progress
 
+**#1960 (2026-12-24), BF-1026 slice 1 -- a grant or a revoke of ambient vision takes effect at the next frame.**
+- **Cause.** The vision consumer took its list of members once, at startup. Both routes that change the setting changed the crew directory only, so a granted member saw nothing until a restart, and a revoked member kept getting frames in working memory and on episodes.
+- **Change.** Both routes now tell the running consumer, for every agent of the type, as startup does. A proactive notice goes only to a member who got the frame. No UI change, no new setting. Tests: `tests/test_bf1026_ambient_vision_live.py`. Contract `prompts/bf-1026-s1-a-grant-or-revoke-of-ambient-vision-takes-effect-live.md`.
+- **Not in this slice.** The other causes that #1960 lists: a stale camera binding, the shared frame in a 1:1, and the wait on a forced describe. The approve route still does not save its grant for the next start. The live check of #1960 is still to pass.
+
 **#2165 (2026-12-24), BF-1131 -- a notice that a member is stopped no longer wakes the crew.**
 - **Cause.** When a thread names a member whom the Captain has stopped, the Ward Room router posts one line that says so. The router then routed its own line as a crew post: members subscribed to the channel were notified a second time, and the thread lost one of its agent rounds before anyone had replied.
 - **Change.** `create_post` takes `wakes_crew`, True by default. The stop notice passes False, its event carries that, and the router ignores the event. A notice also no longer takes the place of a post that waits in the 200 ms coalescing window. The notice itself is posted as before, once per thread and stop. Restart; no UI change, no new setting. Tests: `tests/test_bf1131_stop_notice_wakes_nobody.py`. Contract `prompts/bf-1131-a-stop-notice-does-not-wake-the-crew-it-was-posted-for.md`.

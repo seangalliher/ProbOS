@@ -392,6 +392,9 @@ class VisionConsumer:
     def register_observer(self, agent_id: str) -> None:
         self._observer_agent_ids.add(agent_id)
 
+    def unregister_observer(self, agent_id: str) -> None:  # BF-1026 (#1960): an id that is not registered is accepted
+        self._observer_agent_ids.discard(agent_id)
+
     def recent_decisions(self, limit: int = 16) -> list[dict[str, Any]]:
         """BF-306: return the most recent supervisor / consumer decisions for
         the operator preview panel. Newest first. Each entry: timestamp +
@@ -885,7 +888,7 @@ class VisionConsumer:
             first_for_session = session_id not in self._sessions_with_observations
             if first_for_session:
                 self._sessions_with_observations.add(session_id)
-            for agent_id in list(self._observer_agent_ids):
+            for agent_id in fan_out_targets:  # BF-1026 (#1960): only the members this frame was delivered to
                 try:
                     await self._observer.maybe_emit(
                         session_id=session_id,
