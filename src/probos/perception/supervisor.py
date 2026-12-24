@@ -30,6 +30,8 @@ class SupervisorDecision:
 
 @runtime_checkable
 class SupervisorStrategy(Protocol):
+    # BF-1028: a strategy that compares frames with a baseline also has ``forget_baseline()``
+    # (``VisionSupervisor.forget_baseline``). It is optional: one without a baseline needs only ``evaluate``.
     """Pluggable Protocol — AD-742d will add motion / CLIP / classifier variants."""
     def evaluate(self, frame_bytes: bytes, *, now: float) -> SupervisorDecision: ...
 
@@ -66,6 +68,10 @@ class PerceptualHashStrategy:
     def set_baseline_max_age_seconds(self, value: float) -> None:
         """BF-309: live update of the baseline-refresh window."""
         self._baseline_max_age = float(value)
+
+    def forget_baseline(self) -> None:
+        """BF-1028: compare the next frame with nothing; the minimum interval keeps running."""
+        self._last_hash = None
 
     def evaluate(self, frame_bytes: bytes, *, now: float) -> SupervisorDecision:
         # Tier-2: if hash computation fails (corrupt JPEG, PIL not available),
@@ -169,6 +175,10 @@ class MotionStrategy:
     def set_baseline_max_age_seconds(self, value: float) -> None:
         self._baseline_max_age = float(value)
 
+    def forget_baseline(self) -> None:
+        """BF-1028: compare the next frame with nothing; the minimum interval keeps running."""
+        self._last_pixels = None
+
     def _extract(self, frame_bytes: bytes) -> bytes | None:
         img = _load_pil_image(frame_bytes)
         if img is None:
@@ -236,6 +246,10 @@ class SceneChangeStrategy:
 
     def set_baseline_max_age_seconds(self, value: float) -> None:
         self._baseline_max_age = float(value)
+
+    def forget_baseline(self) -> None:
+        """BF-1028: compare the next frame with nothing; the minimum interval keeps running."""
+        self._last_hist = None
 
     def _hist(self, frame_bytes: bytes) -> tuple[int, ...] | None:
         img = _load_pil_image(frame_bytes)
@@ -386,6 +400,16 @@ class VisionSupervisor:
 
     def admit(self, frame_bytes: bytes) -> SupervisorDecision:
         return self._strategy.evaluate(frame_bytes, now=time.monotonic())
+
+    def forget_baseline(self) -> None:
+        """BF-1028 (#1963): the last admitted frame got no usable description, so it is no baseline.
+
+        Without this an unchanged scene would count as already described until the baseline ages out. The minimum
+        interval between model calls still holds. A strategy that keeps no baseline has nothing to forget.
+        """
+        forget = getattr(self._strategy, "forget_baseline", None)
+        if callable(forget):
+            forget()
 
 
 __all__ = [
