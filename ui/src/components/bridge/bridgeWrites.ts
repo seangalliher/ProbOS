@@ -103,6 +103,9 @@ export function threadLockNote(answer: WriteAnswer, locked: boolean): string | n
   return fields(answer.body)?.locked === locked ? null : `The vessel's answer does not say that the thread was ${state}.`;
 }
 
+/** BF-1130 (#2034 F294, F320): the text for a write whose answer the HXI failed to handle. */
+export const ANSWER_NOT_SHOWN = "The HXI could not show the vessel's answer.";
+
 /** One notification's write: `busy` while its request runs, then the text for the vessel's answer (`null`: none). */
 interface NotificationWrite {
   busy: boolean;
@@ -133,12 +136,16 @@ export class NotificationWrites {
 
   /** Sends `init` to `input` for notification `id`: busy with no text while it runs, then the text `note` gives. The
    *  answer is dropped when the entry is no longer the one this call put: `retain` dropped it, or a later call replaced
-   *  it. */
+   *  it. When `note` throws, the write ends with `ANSWER_NOT_SHOWN` and the error goes to the caller. */
   async run(id: string, input: string, init: RequestInit, note: (answer: WriteAnswer) => string | null): Promise<void> {
     const started: NotificationWrite = { busy: true, text: null };
     this.put(id, started);
-    const text = note(await sendWrite(input, init));
-    if (this.entries.get(id) === started) this.put(id, { busy: false, text });
+    let text: string | null = ANSWER_NOT_SHOWN;
+    try {
+      text = note(await sendWrite(input, init));
+    } finally {
+      if (this.entries.get(id) === started) this.put(id, { busy: false, text });
+    }
   }
 
   /** Drops the write of every notification not in `ids`. */

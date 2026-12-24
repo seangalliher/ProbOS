@@ -86,7 +86,8 @@ afterEach(() => {
 });
 
 describe('AD-1053 NotificationCard accept affordance', () => {
-  it('renders an Accept button and POSTs to the accept endpoint on click', () => {
+  it('renders an Accept button and POSTs to the accept endpoint on click', async () => {
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ dispatched: true, intent: 'direct_message', responders: 1 }), { status: 200 }));
     const n = makeNotification({
       suggested_action: { label: 'Do it', intent: 'direct_message' },
     });
@@ -100,6 +101,7 @@ describe('AD-1053 NotificationCard accept affordance', () => {
     // stopPropagation -> only the accept endpoint is hit, not the card's /ack.
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/accept', expect.objectContaining({ method: 'POST' }));
+    await waitFor(() => expect(btn).not.toHaveAttribute('aria-busy'));
   });
 
   it('renders no Accept button when suggested_action is absent (byte-identical card)', () => {
@@ -227,17 +229,20 @@ describe('issue1373 Crew failure notification context', () => {
     let resolveContext: ((response: Response) => void) | undefined;
     fetchMock.mockImplementation(() => new Promise<Response>(resolve => { resolveContext = resolve; }));
     const view = render(<NotificationCard notification={makeNotification({ id: context.notification_id })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open room context: t' }));
-    expect(resolveContext).toBeTypeOf('function');
-    expect(screen.getByRole('status')).toHaveTextContent('Opening room context');
-    act(() => {
-      if (change === 'sequence') useStore.setState({ liveSequence: 3 });
-      if (change === 'generation') useStore.setState({ liveGeneration: 'c'.repeat(32) });
-      if (change === 'navigation' || change === 'away-and-back') useStore.getState().openAgentProfile('elsewhere');
-      if (change === 'away-and-back') useStore.getState().openGroupChatThread('original-host', 'original-room');
-    });
-    if (change === 'unmount') view.unmount();
-    await act(async () => { resolveContext!(new Response(JSON.stringify(context), { status: 200 })); });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Open room context: t' }));
+      expect(resolveContext).toBeTypeOf('function');
+      expect(screen.getByRole('status')).toHaveTextContent('Opening room context');
+      act(() => {
+        if (change === 'sequence') useStore.setState({ liveSequence: 3 });
+        if (change === 'generation') useStore.setState({ liveGeneration: 'c'.repeat(32) });
+        if (change === 'navigation' || change === 'away-and-back') useStore.getState().openAgentProfile('elsewhere');
+        if (change === 'away-and-back') useStore.getState().openGroupChatThread('original-host', 'original-room');
+      });
+      if (change === 'unmount') view.unmount();
+    } finally {
+      await act(async () => { resolveContext?.(new Response(JSON.stringify(context), { status: 200 })); });
+    }
     expect(useStore.getState().activeProfileThreadId).toBe(change === 'sequence' ? 'room' : change === 'navigation' ? null : 'original-room');
     expect(useStore.getState().chatThreads.has('room')).toBe(change === 'sequence');
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -255,13 +260,21 @@ describe('issue1373 Crew failure notification context', () => {
       <NotificationCard notification={makeNotification({ id: first.notification_id, title: 'First' })} />
       <NotificationCard notification={makeNotification({ id: second.notification_id, title: 'Second' })} />
     </>);
-    fireEvent.click(screen.getByRole('button', { name: 'Open room context: First' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open room context: Second' }));
-    expect(completions.size).toBe(2);
-    await act(async () => {
-      completions.get(`/api/notifications/${second.notification_id}/context`)!(new Response(JSON.stringify(second)));
-      completions.get(`/api/notifications/${first.notification_id}/context`)!(new Response(JSON.stringify(first)));
-    });
+    const firstUrl = `/api/notifications/${first.notification_id}/context`;
+    const secondUrl = `/api/notifications/${second.notification_id}/context`;
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Open room context: First' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Open room context: Second' }));
+      expect(completions.size).toBe(2);
+      expect([...completions.keys()]).toEqual([firstUrl, secondUrl]);
+    } finally {
+      // Every held request is answered, the newer one first.
+      await act(async () => {
+        [...completions].reverse().forEach(([path, complete]) => {
+          complete(new Response(JSON.stringify(path === secondUrl ? second : first)));
+        });
+      });
+    }
     expect(useStore.getState().activeProfileThreadId).toBe('second-room');
     expect(useStore.getState().chatThreads.has('room')).toBe(false);
   });
@@ -274,27 +287,33 @@ describe('issue1373 Crew failure notification context', () => {
     const view = render(<div data-testid="bridge-source" style={{ pointerEvents: 'auto' }}>
       <NotificationCard notification={makeNotification({ id: context.notification_id })} />
     </div>);
-    fireEvent.click(screen.getByRole('button', { name: 'Open room context: t' }));
-    expect(finish).toBeTypeOf('function');
-    view.rerender(<div data-testid="bridge-source" style={{ pointerEvents: 'none' }}>
-      <NotificationCard notification={makeNotification({ id: context.notification_id })} />
-    </div>);
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('cancelled'));
-    view.rerender(<div data-testid="bridge-source" style={{ pointerEvents: 'auto' }}>
-      <NotificationCard notification={makeNotification({ id: context.notification_id })} />
-    </div>);
-    await act(async () => { finish!(new Response(JSON.stringify(context))); });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Open room context: t' }));
+      expect(finish).toBeTypeOf('function');
+      view.rerender(<div data-testid="bridge-source" style={{ pointerEvents: 'none' }}>
+        <NotificationCard notification={makeNotification({ id: context.notification_id })} />
+      </div>);
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('cancelled'));
+      view.rerender(<div data-testid="bridge-source" style={{ pointerEvents: 'auto' }}>
+        <NotificationCard notification={makeNotification({ id: context.notification_id })} />
+      </div>);
+    } finally {
+      await act(async () => { finish?.(new Response(JSON.stringify(context))); });
+    }
     expect(useStore.getState().activeProfileThreadId).toBe('original-room');
     expect(useStore.getState().chatThreads.size).toBe(0);
   });
 
-  it('marks read through a separate native control without opening or accepting', () => {
+  it('marks read through a separate native control without opening or accepting', async () => {
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ acknowledged: true }), { status: 200 }));
     render(<NotificationCard notification={makeNotification()} />);
+    const markRead = screen.getByRole('button', { name: 'Mark read' });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Mark read' }));
+    fireEvent.click(markRead);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith('/api/notifications/n1/ack', expect.objectContaining({ method: 'POST' }));
+    await waitFor(() => expect(markRead).not.toHaveAttribute('aria-busy'));
   });
 
   it('requests governed context for the activated notification without accepting or mutating work', async () => {

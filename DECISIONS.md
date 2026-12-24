@@ -16,6 +16,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **A post that wakes nobody never waits.** It skips the coalescing timer, because on the timer it would replace a post that somebody must hear.
 - **Rejected.** Recognising the notice by its display name or by the author `system`: the posts about agent work have that author and must wake the members they name. A context variable: it works, but nothing at the call shows it. Which other system posts may wake the crew is not decided here.
 
+### BF-1130 -- a write settles in a finally, with a text (`2026-12-24`, #2034 F293, F294, F295, F296, F320)
+- **The rule.** `NotificationWrites.run` and `useBuildReview` take a caller's callbacks, so they settle in a `finally`, and the error goes to the caller. If `note` throws, the row says that the HXI could not show the answer. If a build's writer or its first report throws, the reporter is given that text. If its last report throws, the build is already no longer pending and nothing more is reported.
+- **Why.** A `note`, a writer or a first report that threw would leave the controls pending; for a build, on the whole page until a reload.
+- **Rejected.** A `catch`, which hides a programming error; settling with no text, which looks like success; a release helper with an `afterEach` for the older tests, which would be a second mechanism beside the release each case needs.
+
 ### #2254 -- BF-1129 slice 2: the same rule for the domain probes and the abstention probe (2026-12-24, #2254)
 - **The rule.** Slice 1's rule now holds for the five Tier-2 domain probes and the memory abstention probe: a score is stored only when every scenario or question that needed the judge got a number.
 - **Who failed.** An empty reply is the agent's own and scores 0.0 in a domain probe without asking the judge. A reply that the judge did not score has no score, and no verdict drawn from one.
