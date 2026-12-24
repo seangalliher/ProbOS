@@ -382,7 +382,8 @@ def _with_turn_diff(result_data: dict[str, Any], rt: Any, payload: dict[str, Any
     """AD-1332 S2 (#1535), round 2 (R2-1): ``payload`` with the native build's ``turn_diff`` fitted into what the
     event stream's frame (``MAX_FRAME_BYTES``) leaves after this event's own fields, so the key never makes the stream
     drop the event (one violation drops the whole event, ``ws_event_stream.py:416-445``). ``payload`` unchanged when
-    the result has no turn diff, when the stream refuses the event without the key (it drops it as before S2), or when
+    the result has no turn diff, when the stream refuses the event without the key (the router then sends a failure
+    with constant text instead, ``event_reaches_stream``), or when
     no fitted form passes the stream's own measure. v9 (R9-1, #2238): ``payload`` unchanged too when the runtime's
     intent bus forwards to peers (``forwards_to_peers`` not False): the selected result may then be a peer's, whose
     turn diff describes files on the peer's disk. The bridge masks a peer's result on receipt (BF-1117), but no result
@@ -418,15 +419,18 @@ def _with_turn_diff(result_data: dict[str, Any], rt: Any, payload: dict[str, Any
     return candidate
 
 
-def event_reaches_stream(rt: Any, event: EventType, data: dict[str, Any]) -> bool:
-    """BF-1117 (#2238): False when ``rt``'s intent bus forwards to peers and the HXI event stream would drop ``event``.
+def event_reaches_stream(event: EventType, data: dict[str, Any]) -> bool:
+    """BF-1117 (#2238): whether every frame the HXI event stream can publish for ``event`` holding ``data`` is within
+    its bounds. When it is not, the caller sends a failure with constant text instead.
 
-    A peer's result is masked on receipt, and a placeholder can be longer than the value it replaces, so a text that
-    fitted when the peer sent it can pass a bound of the stream, which then drops the whole event. The caller sends a
-    failure with constant text instead. On a bus that does not forward nothing is measured and the answer is True.
+    One string or one frame past a bound of the stream drops the whole event with a log line only, and the Captain
+    waits for a result that never comes. BF-1124 (#2244): every ship measures, not only one whose bus forwards to
+    peers. A visiting build's block holds a whole file, and a peer's text can grow when it is masked on receipt.
+
+    The event's timestamp and its stream position are set after this answer, so the measure takes the longest of both
+    (``_stream_frame_bytes``). An event answered True is never dropped for its size. The price: an event within 40
+    bytes of the frame bound can be answered False although the stream would have carried it.
     """
-    if rt.intent_bus.forwards_to_peers is False:
-        return True
     from probos.ws_event_stream import MAX_FRAME_BYTES
 
     size = _stream_frame_bytes(data, event)
@@ -506,7 +510,7 @@ async def _run_build(
                 "message": f"Build failed: {error_msg}",
                 "error": error_msg,
             }
-            if not event_reaches_stream(rt, EventType.BUILD_FAILURE, failure):
+            if not event_reaches_stream(EventType.BUILD_FAILURE, failure):
                 failure.update(message=f"Build failed: {RESULT_DOES_NOT_FIT}", error=RESULT_DOES_NOT_FIT)
             rt.emit_event(EventType.BUILD_FAILURE, failure)
             return
@@ -546,7 +550,7 @@ async def _run_build(
             "builder_source": builder_source,
             "message": f"Generated {change_count} file(s) for '{req.title}' \u2014 review and approve to apply.",
         })
-        if not event_reaches_stream(rt, EventType.BUILD_GENERATED, generated):
+        if not event_reaches_stream(EventType.BUILD_GENERATED, generated):
             rt.emit_event(EventType.BUILD_FAILURE, {
                 "build_id": build_id,
                 "message": f"Build failed: {RESULT_DOES_NOT_FIT}",
