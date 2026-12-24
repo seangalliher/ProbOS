@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2244 -- BF-1124: a result the event stream cannot carry is a visible failure on every ship (2026-12-23, #2244)
+- **The rule.** The build and design routers measure a result's event as the HXI event stream measures one, before they send it, on every ship. One that does not fit is replaced by a failure with constant text. BF-1117's version of this rule covered only a ship whose bus forwards to peers.
+- **The measure errs on one side only.** An event's timestamp and stream position are set after the router measured it, so the measure reserves the longest of both. A result it admits is never dropped for its size. The price is a band of under 40 bytes at the 256 KiB bound, in which a result is announced as a failure although the stream would have carried it. A measure on the present clock and position was rejected: an event published in between could turn an admitted result into a silent loss.
+- **Why announce and not trim.** A trimmed file or model output would have the Captain review something other than the build. The stream's bounds protect every client and stay as they are.
+- **A design that was not shown cannot be approved.** The proposal is stored only after its event is known to fit.
+- **What it does not settle.** How to show a result that large. That is a product question for the Captain, not part of this item.
+
 ### BF-1123 -- a minimum rank is the vessel's answer, and another rank chosen meanwhile waits its turn (`2026-12-23`, #2034 F39, F43)
 - **The rule.** While a change of a minimum rank runs, its select shows the rank chosen last. When the answer is in, the rank chosen last is sent, unless the answer was for that rank; ranks chosen in between are not sent. A confirmed change sets its own setting only. If the store's settings were set while a settings read ran, that read is made again. The Communications station shows a text when a setting's last change was not confirmed, when the last settings read failed, and when a search failed while the station that started it was still open. A station starts a search only when none of its own runs.
 - **Why.** A failed change put the old rank back with no word, an older answer could undo a newer change on screen, and a failed search looked like one that found nothing.
