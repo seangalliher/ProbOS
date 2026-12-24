@@ -220,12 +220,15 @@ describe.each([['BridgeSystem', BridgeSystem], ['FullSystem', FullSystem]] as co
   });
 
   it('keeps the healthy cadence after a delayed successful degraded observation', async () => {
-    let resolveRead!: (response: Response) => void;
+    let resolveRead: ((response: Response) => void) | undefined;
     serviceFetch.mockImplementationOnce(() => new Promise<Response>(resolve => { resolveRead = resolve; }));
-    render(<View />);
-    await advance(4_000);
-    expect(serviceFetch).toHaveBeenCalledTimes(1);
-    await act(async () => { resolveRead(res(servicePayload('unavailable'))); });
+    try {
+      render(<View />);
+      await advance(4_000);
+      expect(serviceFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => { resolveRead?.(res(servicePayload('unavailable'))); });
+    }
     expect(region()).toHaveTextContent('Integration checks degraded.');
     await advance(9_999);
     expect(serviceFetch).toHaveBeenCalledTimes(1);
@@ -241,12 +244,16 @@ describe.each([['BridgeSystem', BridgeSystem], ['FullSystem', FullSystem]] as co
     await advance(10_000);
     expect(region()).toHaveTextContent('Stale snapshot.');
     expect(region()).toHaveTextContent('Last known: 12/12 initialized components');
-    let resolveRefresh!: (response: Response) => void;
+    let resolveRefresh: ((response: Response) => void) | undefined;
     serviceFetch.mockImplementation(() => new Promise<Response>(resolve => { resolveRefresh = resolve; }));
-    fireEvent.click(within(region()).getByRole('button', { name: 'Refresh service status' }));
-    expect(region()).toHaveTextContent('Stale snapshot. Refreshing.');
-    expect(within(region()).getByRole('button', { name: 'Refresh service status' })).toBeDisabled();
-    await act(async () => { resolveRefresh(res(servicePayload())); });
+    try {
+      fireEvent.click(within(region()).getByRole('button', { name: 'Refresh service status' }));
+      expect(resolveRefresh).toBeTypeOf('function');
+      expect(region()).toHaveTextContent('Stale snapshot. Refreshing.');
+      expect(within(region()).getByRole('button', { name: 'Refresh service status' })).toBeDisabled();
+    } finally {
+      await act(async () => { resolveRefresh?.(res(servicePayload())); });
+    }
     await advance();
     expect(region()).not.toHaveTextContent('Stale snapshot.');
     expect(region()).not.toHaveTextContent('Refreshing.');
@@ -313,39 +320,45 @@ describe.each([['BridgeSystem', BridgeSystem], ['FullSystem', FullSystem]] as co
   });
 
   it('bounds hung reads, prevents overlap, and ignores late completion', async () => {
-    let resolveOld!: (response: Response) => void;
+    let resolveOld: ((response: Response) => void) | undefined;
     let oldSignal: AbortSignal | undefined;
     serviceFetch.mockImplementationOnce((_input, init) => {
       oldSignal = init?.signal ?? undefined;
       return new Promise<Response>(resolve => { resolveOld = resolve; });
     });
-    render(<View />);
-    await advance(10_000);
-    expect(serviceFetch).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(region()).getByRole('button', { name: 'Refresh service status' }));
-    expect(serviceFetch).toHaveBeenCalledTimes(1);
-    await advance(RESOURCE_TIMEOUT_MS - 10_000);
-    expect(oldSignal?.aborted).toBe(true);
-    expect(region()).toHaveTextContent('Unavailable.');
-    await advance(10_000);
-    expect(serviceFetch).toHaveBeenCalledTimes(2);
-    expect(region()).toHaveTextContent('12/12 initialized components');
-    await act(async () => { resolveOld(res({ services: [] })); });
+    try {
+      render(<View />);
+      await advance(10_000);
+      expect(serviceFetch).toHaveBeenCalledTimes(1);
+      fireEvent.click(within(region()).getByRole('button', { name: 'Refresh service status' }));
+      expect(serviceFetch).toHaveBeenCalledTimes(1);
+      await advance(RESOURCE_TIMEOUT_MS - 10_000);
+      expect(oldSignal?.aborted).toBe(true);
+      expect(region()).toHaveTextContent('Unavailable.');
+      await advance(10_000);
+      expect(serviceFetch).toHaveBeenCalledTimes(2);
+      expect(region()).toHaveTextContent('12/12 initialized components');
+    } finally {
+      await act(async () => { resolveOld?.(res({ services: [] })); });
+    }
     expect(region()).toHaveTextContent('12/12 initialized components');
   });
 
   it('aborts on unmount, ignores late publication, and reloads on reentry', async () => {
-    let resolveOld!: (response: Response) => void;
+    let resolveOld: ((response: Response) => void) | undefined;
     let oldSignal: AbortSignal | undefined;
     serviceFetch.mockImplementationOnce((_input, init) => {
       oldSignal = init?.signal ?? undefined;
       return new Promise<Response>(resolve => { resolveOld = resolve; });
     });
-    const first = render(<View />);
-    expect(serviceFetch).toHaveBeenCalledTimes(1);
-    first.unmount();
-    expect(oldSignal?.aborted).toBe(true);
-    await act(async () => { resolveOld(res({ services: [] })); });
+    try {
+      const first = render(<View />);
+      expect(serviceFetch).toHaveBeenCalledTimes(1);
+      first.unmount();
+      expect(oldSignal?.aborted).toBe(true);
+    } finally {
+      await act(async () => { resolveOld?.(res({ services: [] })); });
+    }
     await advance(120_000);
     expect(serviceFetch).toHaveBeenCalledTimes(1);
     render(<View />);

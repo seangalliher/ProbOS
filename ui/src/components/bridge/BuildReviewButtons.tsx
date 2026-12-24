@@ -5,13 +5,16 @@
 import type { CSSProperties, ReactElement } from 'react';
 import { create } from 'zustand';
 import { approveQueuedBuild, rejectQueuedBuild } from '../../store/buildQueueApprove';
+import { ANSWER_NOT_SHOWN } from './bridgeWrites';
 
 /** The builds with an Approve or a Reject running, by build id. It is kept outside the controls: a control of the same
  *  build elsewhere on the page, or one mounted later, is pending too until the request ends. */
 const useRunningBuilds = create<Record<string, boolean>>(() => ({}));
 
 /** `start` sends `write` for `buildId` unless one is running for that build. `report` gets `null` when it starts, then the
- *  text. */
+ *  text. When `write` or that first `report` throws, the build is no longer running, `report` gets `ANSWER_NOT_SHOWN`,
+ *  and the error goes to the caller. When the last `report` throws, the build is no longer running, nothing more is
+ *  reported, and that error goes to the caller (BF-1130). */
 export function useBuildReview(buildId: string, report: (text: string | null) => void): {
   busy: boolean;
   start: (write: (buildId: string) => Promise<string>) => Promise<void>;
@@ -20,10 +23,14 @@ export function useBuildReview(buildId: string, report: (text: string | null) =>
   const start = async (write: (buildId: string) => Promise<string>): Promise<void> => {
     if (useRunningBuilds.getState()[buildId]) return;
     useRunningBuilds.setState({ [buildId]: true });
-    report(null);
-    const text = await write(buildId);
-    useRunningBuilds.setState({ [buildId]: false });
-    report(text);
+    let text = ANSWER_NOT_SHOWN;
+    try {
+      report(null);
+      text = await write(buildId);
+    } finally {
+      useRunningBuilds.setState({ [buildId]: false });
+      report(text);
+    }
   };
   return { busy, start };
 }
