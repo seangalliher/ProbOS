@@ -69,12 +69,17 @@ async function mountAvatar(metaVersion: '0' | '1', status?: CallStatusKind, load
   const lookAt = new LookAt();
   const scene = new THREE.Group();
   scene.add(mesh);
+  const arm = new THREE.Object3D(); // AD-1364: a bone a clip can move
+  arm.name = 'Normalized_arm';
+  scene.add(arm);
   const weights = new Map<string, number>();
   const vrm = {
     scene, lookAt, meta: { metaVersion },
     expressionManager: { expressions: [], setValue: (name: string, weight: number) => { weights.set(name, weight); } },
     update: () => { lookAt.update(weights); },
-    humanoid: { getNormalizedBoneNode: (name: string) => (name === 'head' ? head : null) },
+    humanoid: {
+      getNormalizedBoneNode: (name: string) => (name === 'head' ? head : name === 'leftUpperArm' ? arm : null),
+    },
   };
   const element = (callStatus?: CallStatusKind, bodyState?: 'talking') => (
     <CrewVRM
@@ -86,7 +91,7 @@ async function mountAvatar(metaVersion: '0' | '1', status?: CallStatusKind, load
   expect(doubles.loads, 'premise: the model was asked for').toHaveLength(1);
   await act(async () => { doubles.loads[0]!({ scene, userData: { vrm } }); });
   return {
-    ...view, head, lookAt, mesh, weights,
+    ...view, head, arm, lookAt, mesh, weights,
     setStatus: (next?: CallStatusKind, body?: 'talking') => view.rerender(element(next, body)),
   };
 }
@@ -225,26 +230,28 @@ describe('AD-1434 the call-status cues', () => {
     expect(avatar.weights.get('lookUp'), 'and the signal has them back').toBe(0.3);
   });
 
-  it('V7 a clip that starts releases the cue, and the cue comes back when it ends', async () => {
+  // AD-1364 S1b changed this case. It pinned that a clip releases the cue, because a clip was meant to own the head. A
+  // clip now moves the body only, so the cue stays.
+  it('V7 a body clip keeps the head and eye cue', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ clips: [{ name: 'talking', url: '/clip.glb' }] })));
     const avatar = await mountAvatar('1', 'thinking');
     await vi.waitFor(() => {
       expect(doubles.loads, 'premise: the clip was asked for').toHaveLength(2);
     }, { timeout: 4000 });
-    await act(async () => { doubles.loads[1]!({ animations: [new THREE.AnimationClip('talking', 1, [])] }); });
-    step(20);
-    expect(avatar.lookAt.yaw).toBeCloseTo(45, 1);
+    const source = new THREE.Group();
+    const bone = new THREE.Object3D();
+    bone.name = 'upperarm_l';
+    source.add(bone);
+    const held = new THREE.QuaternionKeyframeTrack('upperarm_l.quaternion', [0, 1], [0, 0, 0, 1, 0, 0, 0, 1]);
+    await act(async () => {
+      doubles.loads[1]!({ scene: source, animations: [new THREE.AnimationClip('talking', 1, [held])] });
+    });
+    const resting = avatar.arm.quaternion.clone();
     avatar.setStatus('thinking', 'talking');
-    const held = avatar.head.rotation.y;
-    step(30, () => { expect(avatar.head.rotation.y, 'premise: the clip has the head').toBe(held); });
-    expect(avatar.lookAt.yaw).toBeCloseTo(0, 1);
-    expect(avatar.lookAt.pitch).toBeCloseTo(0, 1);
-    const writes = avatar.lookAt.writes;
-    step(5);
-    expect(avatar.lookAt.writes, 'nothing is written while the clip plays on').toBe(writes);
-    avatar.setStatus('thinking');
     step(20);
+    expect(avatar.arm.quaternion.angleTo(resting), 'premise: the clip has the arm').toBeGreaterThan(1);
     expect(avatar.lookAt.yaw).toBeCloseTo(45, 1);
+    expect(avatar.lookAt.pitch).toBeCloseTo(-35, 1);
     expect(cueYaw(avatar.head)).toBeCloseTo(0.1, 3);
   });
 });
