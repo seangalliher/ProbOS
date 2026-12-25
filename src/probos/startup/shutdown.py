@@ -119,6 +119,43 @@ async def _stop_working_memory_cognition(runtime: Any) -> None:
     )
 
 
+async def _freeze_working_memory(runtime: Any, *, rollback: bool, early: bool) -> None:
+    """AD-573: write every crew member's working memory to its store. Raises no ``Exception``.
+
+    BF-1047 slice 2a (#2106): ``shutdown()`` calls this twice. The early write runs after the
+    session record, the crew orchestrator's stop, the long-run settle (at most 2 s) and the
+    ``stopping`` event row, and before the Ward Room post, the grace waits and Phase 1. A stop that
+    is cut short after it keeps this session; one that ends before it is not covered. The later
+    write, after the crew's turns have ended, replaces every row. Only the later line says "Froze":
+    the count of those lines is the count of stops that got that far. A rollback writes nothing: a
+    boot that never completed has no session state to keep (BF-882).
+    """
+    if rollback or not getattr(runtime, "working_memory_store", None):
+        return
+    if early:
+        done = "AD-573: Saved working memory of %d agents at the start of the stop"
+        failed = "AD-573: Working memory save at the start of the stop failed: %s"
+    else:
+        done = "AD-573: Froze working memory for %d agents"
+        failed = "AD-573: Working memory freeze failed: %s"
+    try:
+        states: dict[str, dict[str, Any]] = {}
+        for agent in runtime.registry.all():
+            # BF-127: Only persist working memory for sovereign crew agents
+            if not is_crew_agent(agent, getattr(runtime, "ontology", None)):
+                continue
+            wm = getattr(agent, "working_memory", None)
+            if wm:
+                states[agent.id] = wm.to_dict()
+        if states:
+            # No timeout: the store rolls back on an Exception, not on a cancellation, so a write
+            # that is cancelled half way would leave its transaction in the way of the next one.
+            await runtime.working_memory_store.save_all(states)
+            logger.info(done, len(states))
+    except Exception as exc:  # a cancellation is no Exception: it ends the stop
+        logger.warning(failed, exc)
+
+
 def _close_voice_synthesis(runtime: Any) -> None:
     """BF-918: stop the resident Piper processes and the voice executor.
 
@@ -1151,6 +1188,11 @@ async def shutdown(
     except (asyncio.CancelledError, Exception):
         pass  # event log may be unavailable during shutdown
 
+    # BF-1047 slice 2a (#2106): save working memory here, before the Ward Room post, the grace waits
+    # and Phase 1. A stop that ends in the steps above is not covered. Live stops ended in Phase 1
+    # and in Phase 2, before the freeze near the end was reached.
+    await _freeze_working_memory(runtime, rollback=rollback, early=True)
+
     # AD-435 + AD-502: Announce shutdown to Ward Room (stasis protocol). Not in a
     # rollback (BF-882): a boot that never completed has no session to put into stasis.
     if not rollback and runtime.ward_room and runtime.ward_room.is_started:
@@ -2159,26 +2201,10 @@ async def shutdown(
         runtime._federation_transport = None
     runtime.federation_peer_requests = None  # AD-1198 nothing is signed or admitted over a stopped seam
 
-    # AD-573: Freeze all agent working memory before pools stop (not in a rollback: a boot
-    # that never completed has no session state to freeze, BF-882)
-    if not rollback and hasattr(runtime, 'working_memory_store') and runtime.working_memory_store:
-        # BF-127 / BF-882: is_crew_agent is the module-level import. A function-local
-        # re-import here made the name local to all of shutdown(), so the session record
-        # above raised UnboundLocalError (logged at debug) whenever the registry had agents.
-        try:
-            states: dict = {}
-            for agent in runtime.registry.all():
-                # BF-127: Only persist working memory for sovereign crew agents
-                if not is_crew_agent(agent, getattr(runtime, 'ontology', None)):
-                    continue
-                wm = getattr(agent, 'working_memory', None)
-                if wm:
-                    states[agent.id] = wm.to_dict()
-            if states:
-                await runtime.working_memory_store.save_all(states)
-                logger.info("AD-573: Froze working memory for %d agents", len(states))
-        except Exception as e:
-            logger.warning("AD-573: Working memory freeze failed: %s", e)
+    # AD-573: Freeze all agent working memory before pools stop. BF-1047 slice 2a (#2106): this is
+    # the second write of the stop. It replaces what the early one saved, so a stop that gets here
+    # keeps what the last turns added.
+    await _freeze_working_memory(runtime, rollback=rollback, early=False)
 
     # BF-1018: stop the vessel clock: the heartbeat ends and a final last-alive mark is written.
     # BF-1041: the same commit marks this run's stop clean, so the step follows the working-memory

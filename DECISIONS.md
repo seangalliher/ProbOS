@@ -10,6 +10,19 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2106 -- BF-1047 slice 2a: working memory is written at the start of a stop and again near its end (2026-12-24, #2106)
+- **The rule.** A stop writes the crew's working memory directly after the `stopping` event row, before the Ward Room post, the grace waits and Phase 1, and once more after the turns have ended. The second write replaces the first. The session record, the crew orchestrator's stop and the long-run settle (at most 2 s) come before that row, so a stop that ends in them is not covered. The first write stays behind the started guard: ahead of it, a stop during a boot could replace the last session's rows with memory that was not restored yet. Work added to `shutdown()` that can wait does not go between the `stopping` event row and the first write.
+- **Why both.** The first alone would lose the last turns of every stop; the last alone lost whole sessions. Live stops ended in two different phases, so there was no single later place that would have saved them all.
+- **No timeout around the write.** The store rolls back on an error, not on a cancellation. A write cancelled half way would leave its transaction in the way of the second one.
+- **Two log lines, one count.** The early line says `Saved`; only the later one says `Froze`, so the count of `Froze` lines still equals the count of stops that got that far.
+- **Rejected.** A larger bound, which a long dream or Windows still cuts; refusing an old snapshot at boot, which throws away the only copy; a periodic save, which would also cover a crash but is a new loop and another question.
+
+### #1960 -- BF-1026 slice 1: a change of ambient vision holds at the next frame, for the whole type (2026-12-24, #1960)
+- **The rule.** A route that changes a member's ambient vision also changes the running consumer's list, for every registered agent of that type. The list after a change is the list a restart would build. A revoke may not wait for a restart.
+- **Why the type.** The crew directory, the override file and startup all hold the setting per agent type; the consumer was the one place that did not follow.
+- **Notices follow delivery.** A member is asked to speak about a frame only when that frame was delivered to it.
+- **Rejected.** A question to the crew directory on every delivery: existing tests register members by hand, and the consumer would depend on the directory. A listener on the audit event: its emission may fail with a log line, and a privacy control may not hang on that.
+
 ### #2165 -- BF-1131: the author of a post says when it wakes nobody (2026-12-24, #2165)
 - **The rule.** A Ward Room post wakes the crew unless its author passes `wakes_crew=False`. The mark travels in the post's event, and only an event that has it is ignored by the router. Today one post has it: the notice that a named member is stopped by the Captain.
 - **Why in the event.** The event is sent before `create_post` returns, so the router cannot know the id of its own post in time, and the event may pass through JetStream or outlive a restart. BF-1072 left this mark out because it widens a shared shape; it is added here as the whole of a slice, and the event of every other post is unchanged.
