@@ -372,6 +372,11 @@ async function postRoute<T>(url: string, body: unknown, accept: (body: unknown) 
 /** BF-1098 (#1990 UH-F20): an action's answer is understood only when it is a snapshot of the lesson acted on. */
 const acceptSnapshotOf = (lessonId: string) => (body: unknown): LessonSnapshot | null =>
   (isLessonSnapshot(body) && body.lesson_id === lessonId ? body : null);
+/** BF-1134 (#1990 UH-F22): a start answer is understood only when its snapshot names the agent the lesson was started for. */
+const acceptStartFor = (agentId: string) => (body: unknown): StartAnswer | null => {
+  const answer = readStartAnswer(body);
+  return answer !== null && answer.snapshot.agent_id === agentId ? answer : null;
+};
 const q = (value: string): string => encodeURIComponent(value);
 
 export function fetchLessonStatus(signal?: AbortSignal): Promise<ReadResult<LessonStatus>> {
@@ -379,7 +384,8 @@ export function fetchLessonStatus(signal?: AbortSignal): Promise<ReadResult<Less
 }
 
 /** POST /api/lessons/{agent_id}/start. The body is exactly the three keys the route takes
- *  (`extra="forbid"`); the label is checked first and nothing is posted when it is refused. */
+ *  (`extra="forbid"`); the label is checked first and nothing is posted when it is refused. An answer whose snapshot
+ *  names another agent is not understood. */
 export function startLesson(
   agentId: string,
   body: { thread_id: string; phrase_label: string; retention_check: boolean },
@@ -389,7 +395,7 @@ export function startLesson(
   return postRoute(
     `/api/lessons/${q(agentId)}/start`,
     { thread_id: body.thread_id, phrase_label: label, retention_check: body.retention_check },
-    readStartAnswer,
+    acceptStartFor(agentId),
   );
 }
 

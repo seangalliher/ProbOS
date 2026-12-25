@@ -74,9 +74,11 @@ export function LessonStart({ agentId, callsign, threadId, muted, openWith, rece
       return;
     }
     setMessage(startFailureText(result, callsign));
-    if (result.kind === 'refused' && result.status === 409 && result.code === 'lesson_in_progress') {
-      void useLessonsStore.getState().load();
-    }
+    // Read the status again when the vessel answered but the answer was not understood (BF-1134, #1990 UH-F25): a lesson
+    // may have started. And when it says that a lesson is open already.
+    const notUnderstood = result.kind === 'error' && result.status !== null;
+    const alreadyOpen = result.kind === 'refused' && result.status === 409 && result.code === 'lesson_in_progress';
+    if (notUnderstood || alreadyOpen) void useLessonsStore.getState().load();
   };
 
   return (
