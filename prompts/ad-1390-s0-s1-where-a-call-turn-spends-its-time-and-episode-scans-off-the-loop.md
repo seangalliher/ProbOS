@@ -2,12 +2,13 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-24
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-24, v2 after review round 1, v3 after review round 2, v4 after review round 3
-**Status:** Draft v4, for review round 4. First pull request of #1966: S0 and S1. S2 to S7 stay with the issue.
-**Base:** main `a3c1122f561870f57226f127021a30ad37739bf7`. Every SEARCH block is meant to match exactly once on that main and also after the vision batch's blocks (they touch `perception/consumer.py`, `routers/agents.py`, two new test files and the trackers; this contract touches none of those code files). Blocks anchor on text; line numbers are a reading aid.
+**Revised by:** claude-architect (Claude Code, Opus 5.6), 2026-12-25, v5 after the red broad gate
+**Status:** Draft v5, for review round 5 (a delta after a failed gate). First pull request of #1966: S0 and S1. S2 to S7 stay with the issue.
+**Base:** main `a3c1122f561870f57226f127021a30ad37739bf7`. Every SEARCH block is meant to match exactly once on that main and also after the vision batch's blocks (they touch `perception/consumer.py`, `routers/agents.py`, two new test files and the trackers; this contract touches none of those code files). Blocks anchor on text; line numbers are a reading aid. Q-45 to Q-47 (v5) apply to the committed branch, head `d85c458591032b960166e760ce7810cfc4cc4ed9`, which holds main `3c85daf087c580a5c0369ea09e4a692641309e69`.
 **Number:** AD-1390 is the number of #1966. This is a parent-backed slice of that issue. No new number is allocated and no new issue is made.
-**Kind:** two slices, four commits (C0 contract, C1 S0 and its tests, C2 S1 and its tests, C3 trackers).
+**Kind:** two slices, five commits (C0 contract, C1 S0 and its tests, C2 S1 and its tests, C3 trackers, and from v5 C4, the repair of three existing pins with this contract).
 **Dependencies:** none in code. The gate and merge come after the vision batch.
-**Size:** seven product files (v1 measured 276 added and 104 removed lines; v2 adds about 30 and removes 2 more; v3 adds 4 and removes 1), two new test files (28 functions, 36 nodes), two trackers.
+**Size:** seven product files (v1 measured 276 added and 104 removed lines; v2 adds about 30 and removes 2 more; v3 adds 4 and removes 1), two new test files (28 functions, 36 nodes), one existing test file edited (v5: 3 expectations in 2 functions, 3 nodes; 6 added and 3 removed lines), two trackers. v5 changes no product file.
 **Text:** all new text is ASCII. No added prose line of the product, the tests, the trackers, the commits or the PR may hold the stems `fix`, `clos` or `resolv`, or a status word of `_STATUS_PATTERNS` in `scripts/gen_ad_ledger.py`. Commit subjects carry no `AD-` or `BF-` token.
 
 **The Captain's standing rules (2026-12-22):**
@@ -71,6 +72,38 @@ Round 3 (`gpt-6.1-sol`, tree `564c29c9`) said NOT READY on one P3 in a test. Eve
 | P3: T28 needs a clock reading of 10 s or more, the default micro-dream interval | Repaired: the test passes an interval of 0 | Q-41 |
 | P3, found at the round-three brake: T9 compares two prompts that hold a memory's age, which changes once an hour | Repaired: the age is pinned for both turns | Q-31 |
 
+## 1d. What the red broad gate changed (v5)
+
+Gate `ad1390-s01` (2026-12-25 02:49Z to 03:41Z, full, head `d85c4585`): **3 failed, 64,034 passed**. All three nodes are in `tests/test_episodic_chromadb.py`, the pins of issue 1370 on the order of calls to the episode collection:
+- `test_issue1370_real_availability_empty_start_and_stop[False]` and `[True]` (lines 69 and 75);
+- `test_issue1370_real_count_is_unbounded_membership_not_recall` (line 107).
+
+**Cause.** They expect `count()` before the read of the rows. D9 dropped that call on purpose.
+
+**Decision** (request `s01gate`, recorded on #1966, comment 8055340810). `Design: holds`: in each red node every result assertion before the call-order line passed (0 for the empty start; 1, 2, 0 and 254 for the full store); only the order that D9 removed differs. **Continue, one delta round.** The three pins are edited to the order D9 produces. `count()` stays on the test's double, so a call that comes back shows up. No file under `src/` changes.
+
+| Rank | Option | Verdict |
+|---|---|---|
+| 1 | Edit the three pins to the one read | **Chosen.** |
+| 2 | Bring the `count()` guard back | Rejected. It opens reviewed product code again and adds a store call to a scan, only to satisfy a pin. In the base's full form a write could now land between `count()` and `get()`, and the total could disagree with its own rows. |
+| 3 | Loosen the pins to "a read happened" | Rejected. It loses "one read" and "nothing after the stop". |
+
+**What the edited pins still guard:**
+
+| Guard | How |
+|---|---|
+| Zero on an empty start is a real read, not a default | Exactly one `get` after the start |
+| Nothing is read before the start or after the stop | Line 75: the list is unchanged after `stop()` |
+| Unbounded membership | The double's `get` accepts only `include`, so `limit`, `where` or `ids` raises `TypeError`; 254 of 259 rows are counted |
+| Not recall | The double has no `query`, and `include` must be `["metadatas"]` |
+| One read per count | The lists are compared for equality |
+
+Lost: the pin that an empty store does no `get`. No result depends on it.
+
+**Correction.** The file was in F1 (group 71) all along. The gate was started without group 71 having been run, so criterion 4 was not met. The rule is now written out in section 7 and in criterion 4. Two statements of v4 were also wrong: that no existing test needs a change, and the claim in section 15 that no test calls one of the four scans on a memory with a mocked collection.
+
+**Changed in v5:** the header; sections 1d (new), 2 (D9), 3, 5, 7, 8 and 10 to 16; Q-45, Q-46 and Q-47 (new). Q-1 to Q-44, Q-K1, Q-K2 and the mutation table are as in v4.
+
 ## 2. Decisions
 
 | # | Question | Chosen, and why |
@@ -83,7 +116,7 @@ Round 3 (`gpt-6.1-sol`, tree `564c29c9`) said NOT READY on one P3 in a test. Eve
 | D6 | Where does "tool setup" end? | At the first call of the run-start hook that `_maybe_run_conversational_agentic` already passes to the tool loop. `agentic_loop.py` and `agentic_dispatch.py`, which many tests pin, stay untouched. The hook fires when the vessel records durable tool events (the live vessel does); when it does not, tool setup is counted in `model`. |
 | D7 | What runs in S1's thread? | The collection read, the shard filter, the sort, the cap and the tallies: pure functions on a local reference. Building episodes, repairing a hash and the exclusion filters stay on the loop. |
 | D8 | How are scans ordered? | One `asyncio.Lock`, held around the `to_thread` call. See the ranking below. |
-| D9 | `count()` before each read | Dropped from the four scans. The row count of the same read is the same number, and it cannot disagree with the rows. Empty store: `[]`, `0` and `{"total": 0}`, as before. |
+| D9 | `count()` before each read | Dropped from the four scans. The row count of the same read is the same number, and it cannot disagree with the rows. Empty store: `[]`, `0` and `{"total": 0}`, as before. (v5) Three existing nodes of `tests/test_episodic_chromadb.py` pinned the dropped call and are repointed by Q-45 to Q-47: `test_issue1370_real_availability_empty_start_and_stop[False]` and `[True]`, and `test_issue1370_real_count_is_unbounded_membership_not_recall` (section 1d). |
 | D10 | `stop()` during a scan | `stop()` drops `_collection` first (its first statement today), then waits for the lock before it shuts the client. A scan that is running ends normally and returns its rows. A scan that waits for the lock finds no collection and returns the empty result. So `stop()` waits for at most one scan, and nothing uses the store after it is shut. |
 | D11 | A hash repair in `recent_for_agent` | The repair writes the row's whole metadata back. On the base nothing could run between the read and that write; now something can, and the write would put an older value over a newer one. So a mismatch re-reads that one row on the loop and repairs from it. A row with a good hash costs what it did. |
 | D12 | Two overlapping micro-dreams | `micro_dream` reads twice and moves its cursor after. On the base the two reads never gave up the loop. Now a second dream could replay the same new episodes. One guarded slice drops what the other dream replayed meanwhile (section 4). |
@@ -155,12 +188,15 @@ Round 3 (`gpt-6.1-sol`, tree `564c29c9`) said NOT READY on one P3 in a test. Eve
 2. **C1 (S0):** Q-1 to Q-31 and Q-42. Run `tests/test_ad1390_call_turn_stages.py` with only Q-31 applied first (red-before: **14 failed, 4 passed**), then with Q-1 to Q-30 and Q-42. Subject: `Log where a Captain DM turn spends its time (#1966)`
 3. **C2 (S1):** Q-32 to Q-41, Q-43 and Q-44. Run `tests/test_ad1390_episode_scans_off_loop.py` with only Q-41 applied on the C1 tree first (red-before: **13 failed, 5 passed**), then with Q-32 to Q-40, Q-43 and Q-44. Subject: `Read whole episode collections off the event loop (#1966)`
 4. **C3:** Q-K1, Q-K2, then `PY scripts/gen_ad_ledger.py`. Subject: `Trackers: faster call turns, stage timing and scans off the loop (#1966)`
+5. **C4 (v5):** Q-45, Q-46 and Q-47, and this contract. One more commit on the committed branch (head `d85c4585`); C0 to C3 are not rewritten. Paths, exactly two: `tests/test_episodic_chromadb.py` and `prompts/ad-1390-s0-s1-where-a-call-turn-spends-its-time-and-episode-scans-off-the-loop.md`. No file under `src/`, no tracker, no ledger file. Subject: `Expect one read and no count in the pins of the episode count (#1966)`
+
+**Order for C4:** apply the three blocks; run the windows for C4 (section 7); the delta review on the staged tree; commit; merge main; every group of F0 and F1; the gate.
 
 Each commit body ends with `Refs #1966.` and the Co-authored-by trailer. `git diff --check` before each commit. Stop on any unexpected file with more than 200 deletions. Stage files by name, never `git add -A`.
 
-**The Builder may not:** change any file not named above, change an existing test, touch `ui/`, `agentic_loop.py` or `agentic_dispatch.py`, touch GitHub, run the broad gate, or push.
+**The Builder may not:** change any file not named above, change an existing test beyond the three expectations of Q-45 to Q-47, touch `ui/`, `agentic_loop.py` or `agentic_dispatch.py`, touch GitHub, run the broad gate, or push.
 
-**Hard stops:** a SEARCH block that does not match exactly once; a red-before result other than the two above; a mutant whose red count differs from its cell; a focused test that is red after C1 or C2; an existing test that would need a change; "Access is denied (os error 5)".
+**Hard stops:** a SEARCH block that does not match exactly once; a red-before result other than the two above; a mutant whose red count differs from its cell; a focused test that is red after C1, C2 or C4 (on the C2 and C3 trees the three nodes of section 1d are red, as expected); an existing test, other than those three nodes, that would need a change; "Access is denied (os error 5)".
 
 ## 4. Captain boundary and consumers
 
@@ -206,7 +242,7 @@ No Captain condition is met: no setting, default, prompt text, permission, store
 
 ## 5. Tests
 
-Two new files; no existing test is edited. S1's file uses the real `EpisodicMemory` over a real `PersistentClient` in `tmp_path`. A thin wrapper of the collection notes the thread of each whole-collection read and can hold a read on a `threading.Event`. No assertion compares a measured time with a threshold.
+Two new files. No existing test is edited except the three D9 pins in `tests/test_episodic_chromadb.py` (v5, Q-45 to Q-47; the end of this section). S1's file uses the real `EpisodicMemory` over a real `PersistentClient` in `tmp_path`. A thin wrapper of the collection notes the thread of each whole-collection read and can hold a read on a `threading.Event`. No assertion compares a measured time with a threshold.
 
 `tests/test_ad1390_call_turn_stages.py` (C1), 14 functions, 18 nodes: on the base **14 failed, 4 passed**.
 
@@ -251,6 +287,18 @@ How the red counts follow from the code: T2, T3, T8 import names the base lacks;
 **Red for T26 to T28 on the two trees (v3).** On the C1 tree the held read raises on the loop's thread. `check_graduation` catches it and counts 0 episodes, so T26 gets `[False, False]` and T27 gets False. The monitor catches it too, and the same tick starts its full dream before the test has forced one, so T28 ends at its premise. These reds show the scan on the loop, not the repaired defects. On v2's candidate (the scans moved, Q-43 and Q-44 absent) the same three are red for the defects themselves: two graduation events, a graduation after the timeout, two full dreams; the other 15 nodes pass. M37 and M39 reproduce that.
 
 **What T15 and T17 can and cannot show.** They check that something does not happen (a second read, a stop that has finished) for twenty turns of 10 ms. The product cannot fail them by chance. On a very loaded host a mutant (M20, M22) could stay green in that time; its row would then differ from its cell, which is a hard stop and not a silent pass. T20's M28 no longer depends on time.
+
+**The existing file edited in v5:** `tests/test_episodic_chromadb.py`, 21 functions, 22 nodes. No test is added, removed or renamed. The results expected from it (section 1d has the guard table):
+
+| Test file | `episodic.py` | Result | Status |
+|---|---|---|---|
+| as on main | main's | 22 passed | run by the orchestrator |
+| as on main | the candidate's | 3 failed, 19 passed | run by the orchestrator |
+| with Q-45 to Q-47 | the candidate's | **22 passed** | to run |
+| with Q-45 to Q-47 (control 1) | main's | **3 failed, 19 passed** | to run in the review |
+| with Q-45 and Q-47, without Q-46 (control 2) | the candidate's | **2 failed, 20 passed**, both at the last assertion of the first function | to run in the review |
+
+Control 2 is there because lines 69 and 75 are in one test function: where line 69 is red, line 75 is never reached. So neither the gate nor control 1 says anything about Q-46.
 
 ## 6. Mutation table
 
@@ -355,6 +403,10 @@ Why the v2 cells read as they do: T23 counts the readings of an undisturbed turn
 Why the v3 cells read as they do: M20 leaves T26 green, because two reads at once still end in one graduation. M21 to M29 leave T26 to T28 green: these tests call neither `recent_for_agent` nor `recent`, T26 and T27 hold only their own agent's episodes, and T28's store is empty. S0's cells do not change.
 
 ## 7. Focused commands
+
+**Before any gate (v5): every group of F0 and every group of F1 has run and is green on the tree that goes to the gate.** The order advice below says which groups come first, not which ones may be left out. The gate of 2026-12-25 found group 71 red because group 71 had not been run.
+
+**Windows for C4, before the review (v5):** `PY -m pytest tests/test_episodic_chromadb.py -q -n 0` (22 passed), the two AD-1390 files (36 passed), group 71 of F1, and F2. The mutation campaigns are not repeated: no product file and no AD-1390 test file changes.
 
 **F0, on the staged C1 tree** (`PY -m pytest <files> -q -n 0`), three groups:
 - `tests/test_ad1390_call_turn_stages.py tests/test_bf932_reply_path_timing.py tests/test_bf932_d2_loop_stall_sampler.py tests/test_bf930_voice_path_timing.py tests/test_ad1357_context_manifest.py`
@@ -487,10 +539,13 @@ Then `PY scripts/check_architecture_principles.py`.
 | `test_ad1270_boot_camp_lifecycle.py:235` (v3) | Reads `boot_camp.py` as an AST and allows no `time.time()` or `time.monotonic()` in the coordinator; Q-43 adds no call. |
 | `test_ad1270_boot_camp_tracker_retired.py:44` (v3) | Asserts that `crew_development/boot_camp.py`, another path, does not exist. |
 | Boot-camp tests with a fast count, and tests of the monitor loop (v3) | With no second call and no forced dream both new tests read False, and the code runs as before. No test holds the text of either condition (section 15). |
+| `test_episodic_chromadb.py:69`, `:75`, `:107` (v5) | **These did move.** They pin the calls to the collection, `count()` included, and D9 dropped that call. Repointed by Q-45 to Q-47; the results they check are unchanged (section 1d). |
+| `test_ad1259_one_source_of_truth.py:291`, `:369-370` (v5) | Its double records `count` too, but the test asserts only that both forms of `get` occur and that an anchor recall adds no call. |
+| `test_ad1340_s1_eviction.py:484`, `:491` (v5) | Pin the calls of the eviction, whose `count()` D9 does not touch. |
 
 A design choice for pins: no docstring was changed and no statement was added before a pinned one, except that `_run_cognitive_lifecycle` gets one assignment and one `if` before the recall call, and `LoopStallSampler.run` gets two statements before its `try`. In `_run_cycle_bound_lifecycle` the call of the lifecycle moves into a `with`; the `try` is still the statement after `bind_cycle`. The greps found no test that pins a statement index in any of the three.
 
-**Gate:** one canonical broad gate, run by the orchestrator after C3, with `--receipt`, after `--preflight-only`.
+**Gate:** one canonical broad gate, run by the orchestrator after C4 and the merge of main, with `--receipt`, after `--preflight-only`. The red receipt of `ad1390-s01` is no evidence for the new tree.
 
 ## 8. Review brief
 
@@ -509,6 +564,12 @@ Properties to verify:
 11. (v3) A boot-camp member ends the camp once, by graduation or by timeout, whatever runs during the count, and a check of a member that has graduated returns True.
 12. (v3) The monitor's idle dream does not start while a forced dream runs.
 13. (v3) No row of the census in section 4 is wrong about what its caller reads before and does after the scan.
+
+Round 5 is a delta (v5). Properties to verify, besides that nothing above is affected:
+
+14. The change against `d85c4585` is exactly two files, this contract and `tests/test_episodic_chromadb.py`, and in the test file only three expectations and their comments.
+15. The guard table of section 1d is right, and the double still records `count()`.
+16. The two controls of section 5 give the listed results: 3 failed and 19 passed; 2 failed and 20 passed. With all three blocks the candidate gives 22 passed.
 
 **The consumer that must accept this change:** for S0, whoever greps `AD-1390: dm stages` next to `BF-932: dm turn` by intent id. For S1, `_recall_relevant_memories`, `micro_dream`, `BootCampCoordinator.check_graduation` and `DreamScheduler._monitor_loop`.
 
@@ -2356,6 +2417,52 @@ async def test_an_idle_dream_does_not_start_beside_a_forced_one(tmp_path: Path) 
             await scheduler.stop()
 ```
 
+### Q-45: `tests/test_episodic_chromadb.py` (base `:69`; new in v5, C4)
+
+SEARCH:
+```python
+        assert result["measurement"]["status"] == "available"
+        assert collection.calls == [("count", None)]
+    finally:
+```
+REPLACE:
+```python
+        assert result["measurement"]["status"] == "available"
+        # AD-1390 repoint (D9, #1966): the number comes from the rows of one read; count() is no longer called first.
+        assert collection.calls == [("get", ["metadatas"])]
+    finally:
+```
+
+### Q-46: `tests/test_episodic_chromadb.py` (base `:75`; new in v5, C4)
+
+SEARCH:
+```python
+    assert memory.is_available is False
+    assert (await service.get_memory_state("subject"))["episode_count"] == "unknown"
+    assert collection.calls == [("count", None)]
+```
+REPLACE:
+```python
+    assert memory.is_available is False
+    assert (await service.get_memory_state("subject"))["episode_count"] == "unknown"
+    # AD-1390 repoint (D9, #1966): the number comes from the rows of one read; count() is no longer called first.
+    assert collection.calls == [("get", ["metadatas"])]
+```
+
+### Q-47: `tests/test_episodic_chromadb.py` (base `:107`; new in v5, C4)
+
+SEARCH:
+```python
+        assert result["measurement"]["population"] == "stored_agent_membership"
+        assert collection.calls == [("count", None), ("get", ["metadatas"])] * 4
+```
+REPLACE:
+```python
+        assert result["measurement"]["population"] == "stored_agent_membership"
+        # AD-1390 repoint (D9, #1966): the number comes from the rows of one read; count() is no longer called first.
+        assert collection.calls == [("get", ["metadatas"])] * 4
+```
+
 ### Q-K1: `PROGRESS.md`
 
 SEARCH:
@@ -2396,7 +2503,7 @@ Civilization (Phases 31-36)
 
 ## 10. PR paragraph
 
-> **Where a call turn spends its time, and episode scans off the event loop (Refs #1966, AD-1390 S0 and S1).** S0 writes one log line per Captain DM with the time of each stage (recall by step and Oracle tier, prompt assembly, tool setup, model) and the event loop's lateness during it; the observation and the prompts are unchanged, a turn inside another keeps its stages to itself, and a failed reading costs only the line. S1 moves the four whole-collection reads of episodic memory (`count_for_agent`, `recent_for_agent`, `recent`, `get_stats`) into a worker thread, one at a time. On a copy of the live store the worst gap in the loop's heartbeat during a scan went from 517 ms to 49 ms. A stop waits for the running scan, a hash repair starts from the current row, and overlapping micro-dreams replay an episode once. Two callers that relied on a read that never yielded now test their state again: the boot camp graduates a member once, and the idle dream does not start beside a forced one. No setting, stored format or UI changes. S2 to S7 of the issue remain.
+> **Where a call turn spends its time, and episode scans off the event loop (Refs #1966, AD-1390 S0 and S1).** S0 writes one log line per Captain DM with the time of each stage (recall by step and Oracle tier, prompt assembly, tool setup, model) and the event loop's lateness during it; the observation and the prompts are unchanged, a turn inside another keeps its stages to itself, and a failed reading costs only the line. S1 moves the four whole-collection reads of episodic memory (`count_for_agent`, `recent_for_agent`, `recent`, `get_stats`) into a worker thread, one at a time. On a copy of the live store the worst gap in the loop's heartbeat during a scan went from 517 ms to 49 ms. A stop waits for the running scan, a hash repair starts from the current row, and overlapping micro-dreams replay an episode once. Two callers that relied on a read that never yielded now test their state again: the boot camp graduates a member once, and the idle dream does not start beside a forced one. Three existing expectations in `tests/test_episodic_chromadb.py` pinned a `count()` before each read; they now expect the one read, and the numbers they check are the same. No setting, stored format or UI changes. S2 to S7 of the issue remain.
 
 ## 11. What this does not change
 
@@ -2407,6 +2514,7 @@ Civilization (Phases 31-36)
 - The BF-932 lines, the stall WARNING and their limits, and the sampler's setting.
 - `agentic_loop.py`, `agentic_dispatch.py`, the perception code, the HXI routes and `ui/`.
 - `MockEpisodicMemory`.
+- Existing tests, except the three expectations of Q-45 to Q-47 (v5). The double in that file, `_Issue1370Collection`, keeps its `count()`.
 - The boot camp's criteria, its config and its events' payloads; `force_dream` itself (#1820); the BF-932 clock stamps (#1670, section 12).
 
 ## 12. Tracking
@@ -2416,7 +2524,8 @@ Civilization (Phases 31-36)
 | `PROGRESS.md` | Q-K1 |
 | `DECISIONS.md` | Q-K2 |
 | `docs/development/roadmap.md` | none (no BF) |
-| AD ledger | regenerated in C3 by `PY scripts/gen_ad_ledger.py` |
+| Trackers in v5 | no change in C4: neither Q-K1 nor Q-K2 says anything about edits to existing tests |
+| AD ledger | regenerated in C3 by `PY scripts/gen_ad_ledger.py`; C4 changes none of its inputs; regenerate it if the merge of main brings new tracker entries |
 | #1966 | stays with S2 to S7; the orchestrator ticks S0 and S1 after the merge |
 | #1820 | the `force_dream` follow-up of D17, already recorded there (comment 8048481679) |
 | #1670 (v3) | one comment by the orchestrator, no new issue: BF-932's own `time.perf_counter()` stamps in `_run_cognitive_lifecycle` (`cognitive_agent.py:7943`, `:7945`, `:7963` on this contract's tree) are outside D13's containment, so a clock that raises there fails the turn, as on the base. Injected failures only. Smallest repair: take each stamp through a helper that returns None on `Exception`, never on a cancellation, and write no BF-932 line when a stamp is missing. #1670 is BF-932 itself and still open. |
@@ -2426,17 +2535,18 @@ Civilization (Phases 31-36)
 1. Red-before: C1's file 14 failed and 4 passed on the base; C2's file 13 failed and 5 passed on the C1 tree.
 2. After C1 and C2 both files pass: 36 nodes.
 3. Every mutant's red count equals its cell; the five controls are green.
-4. F0, F1 and F2 are green and no existing test was edited.
+4. F0, F1 and F2 are green, and no existing test was edited except the three D9 pins (Q-45 to Q-47). Every group of F0 and F1 runs before a gate, none left out. (v5) The gate of 2026-12-25 found group 71 red because it had not been run; this criterion was not met then.
 5. `PY scripts/check_architecture_principles.py` reports nothing new.
-6. The broad gate is green on the final tree, with a receipt.
+6. The broad gate is green on the final tree (C4 and main merged), with a receipt.
 7. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 8. After the restart: a call turn writes one `AD-1390: dm stages` line whose intent id equals its `BF-932: dm turn` line, and no `BF-932: event loop blocked` WARNING names `episodic.py` at one of the four methods.
+9. (v5) `tests/test_episodic_chromadb.py`: 22 passed on the candidate; the two controls of section 5 as listed.
 
-**Counts for the build script:** 46 blocks (Q-1 to Q-44, Q-K1, Q-K2): 44 SEARCH/REPLACE and 2 new files. Paths per commit: C0 1, C1 5, C2 4 (v3 adds `src/probos/boot_camp.py`), C3 2 (plus generated ledger files when they change). New test functions 28 (14 and 14), nodes 36 (18 and 18). Existing tests edited 0. Mutants 39 (25 in S0, 14 in S1), controls 5 (2 and 3). Red-before 14 of 18, then 13 of 18. F0 groups 3; F1 groups 96, files 480.
+**Counts for the build script:** 49 blocks (Q-1 to Q-47, Q-K1, Q-K2): 47 SEARCH/REPLACE, one hunk each, and 2 new files. Paths per commit: C0 1, C1 5, C2 4 (v3 adds `src/probos/boot_camp.py`), C3 2 (plus generated ledger files when they change), C4 2 (v5: the test file and this contract). New test functions 28 (14 and 14), nodes 36 (18 and 18). Existing tests edited 1 file, 3 nodes (2 functions, 3 expectations). Mutants 39 (25 in S0, 14 in S1), controls 5 (2 and 3). Red-before 14 of 18, then 13 of 18. F0 groups 3; F1 groups 96, files 480.
 
 **Tests by slice:** `tests/test_ad1390_call_turn_stages.py` (S0) holds T1 to T11 and T23 to T25; `tests/test_ad1390_episode_scans_off_loop.py` (S1) holds T12 to T22 and T26 to T28.
 
-**Block order note:** Q-42 stands between Q-30 and Q-31 and belongs to C1. Q-43 and Q-44 stand between Q-40 and Q-41 and belong to C2; Q-40 and Q-44 are both in `dreaming.py`. Q-30 and Q-42 are in `cognitive_agent.py`, so that file's blocks are Q-7 to Q-20, Q-30 and Q-42. No two blocks overlap; any order gives the same file.
+**Block order note:** Q-42 stands between Q-30 and Q-31 and belongs to C1. Q-43 and Q-44 stand between Q-40 and Q-41 and belong to C2; Q-40 and Q-44 are both in `dreaming.py`. Q-45 to Q-47 stand between Q-41 and Q-K1, are all in `tests/test_episodic_chromadb.py`, and belong to C4. Q-30 and Q-42 are in `cognitive_agent.py`, so that file's blocks are Q-7 to Q-20, Q-30 and Q-42. No two blocks overlap; any order gives the same file.
 
 ## 14. Verified Against Codebase (2026-12-24)
 
@@ -2486,6 +2596,19 @@ Civilization (Phases 31-36)
 
 **Executed for v3:** read-only commands only: Grep, Glob and Read over this worktree, the staged candidate, the round 2 report and its boot-camp probe; `git status`; `gh issue view 1820`, `gh issue view 1670`, `gh issue list`. No pytest, no import, no script. The round 2 results quoted here (two graduations against one, 1.2 microseconds, 13 reads) are the reviewer's, the first re-run by the orchestrator; v3's counts come from reading. T28's defect was found by reading and has not been reproduced by a probe.
 
+**v5 (2026-12-25):**
+
+| Claim | Evidence |
+|---|---|
+| The three pins and the double | `tests/test_episodic_chromadb.py:69`, `:75`, `:107`; `_Issue1370Collection` at `:18-29`, with `count()` at `:22` |
+| The file is the same on the contract's base, main `3c85daf0`, the gated head `d85c4585` and main `138cdf16` | `git ls-tree` on the last three: blob `24ab4d7e` each; `git diff --stat` from `a3c1122f` to `3c85daf0` on it is empty |
+| Each SEARCH of Q-45 to Q-47 matches once | Read of lines 1 to 111 and Grep: the `"status"` line only at `:68`, the `"population"` line only at `:106`, the one-item `count` list only at `:69` and `:75`, and `:75` alone follows the `"unknown"` line |
+| The candidate's one read per count | `_shard_size` and `_store_stats` in `episodic.py` at `d85c4585`, `:1426-1437`; run by `_scan`, `:2135-2148` |
+| No other candidate touches the file | The late-greeting branch changes `routers/agents.py`, `threads/__init__.py` and one new test (`git diff --stat`); the block list of AD-1436's contract v2a does not name it; `138cdf16` adds nothing under `src/` or `tests/` to `3c85daf0` |
+| 22 nodes | 21 test functions, one of them with two parameters |
+
+**Executed for v5:** read-only commands only: Grep and Read over this worktree, the gated tree and main's copy; `git diff`, `git log`, `git show`, `git ls-tree`, `git status`, `gh issue view 1966`. No pytest, no import, no script. The gate's counts and the two results marked "run by the orchestrator" in section 5 are the orchestrator's; the results marked "to run" come from reading.
+
 ## 15. Absence Verified (2026-12-24)
 
 ```
@@ -2514,10 +2637,14 @@ RUN:   grep -rn "ad1390|AD-1390|TurnStages|begin_stages|loop_late_ms|_scan_lock|
 FOUND: cycle_cause.py:18 and test_ad1393_s1a_cycle_causes.py:98 (the reserved word `call`); unrelated test names in five files
 HOLDS: yes
 
-CLAIM: no test calls one of the four scans on a memory whose collection is a mock without real rows
-RUN:   grep for `_collection = ` in tests (79 hits), then for the four calls in the files with a mocked collection
-FOUND: calls only in files that use a real client or a wrapper of one; the mocked ones use other methods
-HOLDS: yes, for the direct calls that grep can see
+CLAIM: apart from the three nodes of section 1d, no test pins the `count()` that D9 dropped (v5; v4 claimed here that no
+       test calls one of the four scans on a memory with a mocked collection, which was wrong)
+RUN:   Grep `setattr\([^,]+,\s*"_collection"` over tests, which v4's grep for `_collection = ` could not see; Grep
+       `\("count", None\)|calls == \[\("(count|get)"` over tests; a read of the hits
+FOUND: two doubles set by monkeypatch: test_episodic_chromadb.py:96 (repointed) and test_ad1259_one_source_of_truth.py:303
+       (asserts no order and no `count`); a third is handed over by a stub client, test_episodic_chromadb.py:43-54
+       (repointed); test_ad1340_s1_eviction.py:484, :491 pin the eviction; test_ad1187_agent_work_pull.py is another store
+HOLDS: yes, as far as text search shows; the full gate of 2026-12-25 found the same three nodes and no other
 
 CLAIM: no test pins a statement index or a fixed-size text window of a changed function
 RUN:   grep for `[a:b+N]` slices in tests (18 files) and for `getsource(` of the changed names (9 hits)
@@ -2559,4 +2686,5 @@ HOLDS: yes
 - The issue asks for speed; S1 alone makes a turn wait no less for its own scan. The gain for the caller comes when other work's scans no longer stop the turn, the voice frames and the heartbeat. S0's line will show how much of recall was lateness, and so what S2 is worth.
 - (v2) A context variable is inherited by whatever runs in the context, so it needs a scope at the same place as its owner. AD-1360 had solved this for the cycle id at the same call; v1 did not follow it.
 - Moving the read off the loop widens windows that were zero. Five were found and handled: the hash repair, the micro-dream cursor, `stop()`, and in v3 the boot camp's graduation and the dream monitor's flag. v1 and v2 asked whether a caller kept its *result* in a local; the right question is what the caller had *read before* the scan. A caller added later must not assume the old behaviour; `DECISIONS.md` says so.
+- (v5) D9 dropped a store call, and v1 to v4 looked for tests that check the scans' results, not for tests that record the calls. A double can also be put in place by `monkeypatch.setattr` or by a stub client, which a search for an assignment does not see.
 - The default thread pool is shared. A burst of other `to_thread` work could make a scan wait for a thread. On the base it would have waited for the loop.
