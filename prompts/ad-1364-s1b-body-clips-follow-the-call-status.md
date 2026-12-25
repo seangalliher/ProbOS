@@ -4,11 +4,12 @@
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-25 (revision 1, call `w23-1874-s1b-rev1`, after round 1 of the contract review: one fade that starts from the weights in view, B8, a tight B2, R1's root and finger, mutation rows 5, 11, 12 and 20 to 23, the served-UI condition, the base and its line numbers)
 **Text repairs after round 2 of the contract review** (the orchestrator, 2026-12-25, as the reviewer prescribed; no block's code changed except the comment of `retargetToVRM`): T1 on the base fails at its call and does not fail to load, so Run A on the base reads 17 failed and 6 passed; the rigid-rest precondition asks for a positive scale that is equal on all axes, and a `matrix` is checked, not refused; the Captain's console check no longer claims to give every cause of a still body.
 **Text correction after the built-candidate review** (`claude-architect`, 2026-12-25; no block, test or mutation row changed): the breathing code runs under a clip, but it has never been visible on the mesh; rule 3, B4's row and section 9 now say so.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-25 (revision 2, after the Chromium check on the real pack: the clips turn the torso and the head went with it, so the neck now undoes that turn; VR-E12, B9, mutation rows 24 to 26, and a facing check on two axes)
 
-- **Status:** revision 1, ready for a delta review
+- **Status:** revision 2, ready for a delta review
 - **Dependencies:** AD-1364 S1a (its `facesBack` and its test helper `vrmRig.ts`) and AD-1434. Base: `db25e24b2` (AD-1435's tracking commit) plus S1a's emitted files. S1a is built first, byte for byte equal to them; its commit id goes into the Build notes when it exists.
 - **Anchored on:** #1874 (stays open)
-- **Estimated tests:** 15 new cases in three files (one replaces an existing file's six), and one existing case rewritten
+- **Estimated tests:** 16 new cases in three files (one replaces an existing file's six), and one existing case rewritten
 - **Save as:** `prompts/ad-1364-s1b-body-clips-follow-the-call-status.md`
 
 ## 0. Scope
@@ -17,7 +18,7 @@
 |---|---|---|
 | RT | `ui/src/canvas/animation/retarget.ts` | whole file, replaced |
 | CS | `ui/src/components/profile/callStatus.ts` | CS-E1 |
-| VR | `ui/src/components/profile/CrewVRM.tsx` | VR-E1 to VR-E11 |
+| VR | `ui/src/components/profile/CrewVRM.tsx` | VR-E1 to VR-E12 |
 | MV | `ui/src/components/profile/MeetingView.tsx` | MV-E1, MV-E2 |
 
 UI only. The clip install is a main-lane slice (S1c). **Clips must not be installed on a vessel until the UI it serves contains S1a and S1b** (section 1). The merge alone is not enough: the vessel serves `ui/dist`, which the Captain rebuilds.
@@ -41,7 +42,7 @@ AD-721e gave `CrewVRM` a clip player. It cannot move a bone, and no caller asks 
 
 1. **Retarget.** For each rotation track of a mapped bone, the new value is `parentRest * q * inverse(boneRest)`, with rests as world rotations in the clip's own file, whose rest must be rigid (section 1). This gives the bone's turn from the T-pose. The X and Z parts change sign for a rig that faces -Z. The track is named after the real normalized node.
 2. **What a clip moves:** hips (rotation only), spine, shoulders, arms, hands, legs and feet. Other tracks are dropped.
-3. **The head and neck stay procedural**, so the sway and the status cues go on while a clip plays. The breathing code runs too, as it does without a clip: it scales the normalized chest bone, and a clip only turns it. That scale has never reached the mesh, because three-vrm copies only rotations and the hips' position to the raw bones, so no breathing is visible with or without a clip. This is an older defect, recorded on #2034 and not repaired here. This replaces AD-1434's rule 14, which released the cue because the clip was meant to own the head.
+3. **The head and neck stay procedural**, so the sway and the status cues go on while a clip plays. The neck undoes the turn that the clip gives the hips and the spine, so the head keeps the direction it has without a clip, and the eyes stay on the Captain. With no clip the torso has no turn, and the neck stays at rest. The breathing code runs too, as it does without a clip: it scales the normalized chest bone, and a clip only turns it. That scale has never reached the mesh, because three-vrm copies only rotations and the hips' position to the raw bones, so no breathing is visible with or without a clip. This is an older defect, recorded on #2034 and not repaired here. This replaces AD-1434's rule 14, which released the cue because the clip was meant to own the head.
 4. **One value.** The tile's status picks the body state:
 
 | Status | Body state |
@@ -61,6 +62,8 @@ AD-721e gave `CrewVRM` a clip player. It cannot move a bone, and no caller asks 
 
 - **Keeping the Mixamo map beside the new one:** it cannot match, and that source is not permitted.
 - **The clip's head movement:** it would fight the cues, and the eyes would drift off the Captain.
+- **Letting the head follow the torso:** measured on the real pack, the head leans by up to 21 degrees and turns off the Captain, which is more than any status cue.
+- **Another clip against the lean:** the idle clip leans as much as the talking one, and a later clip could bring the lean back.
 - **The clip's hip position:** it would slide the member out of a view measured once at load.
 - **Deriving the body state inside `CrewVRM`:** S4's gestures will not follow the status.
 - **`@pixiv/three-vrm-animation`:** a new dependency and a second file format, for one formula.
@@ -387,6 +390,30 @@ import type { BodyState, CallStatusKind } from './callStatus';
 >>>>>>> REPLACE
 ```
 
+**VR-E12** (M2)
+
+```
+<<<<<<< SEARCH
+    const chest = h?.getNormalizedBoneNode(VRMHumanBoneName.Chest)
+                ?? h?.getNormalizedBoneNode(VRMHumanBoneName.UpperChest)
+                ?? h?.getNormalizedBoneNode(VRMHumanBoneName.Spine);
+=======
+    // AD-1364: a clip turns the hips and the spine. The neck undoes that turn, so the head below keeps the direction it
+    // has without a clip, and eyes at rest look at the Captain.
+    const neck = h?.getNormalizedBoneNode(VRMHumanBoneName.Neck);
+    if (neck) {
+      neck.quaternion.identity();
+      for (let bone = neck.parent; bone && bone !== h.normalizedHumanBonesRoot; bone = bone.parent) {
+        neck.quaternion.premultiply(bone.quaternion);
+      }
+      neck.quaternion.invert();
+    }
+    const chest = h?.getNormalizedBoneNode(VRMHumanBoneName.Chest)
+                ?? h?.getNormalizedBoneNode(VRMHumanBoneName.UpperChest)
+                ?? h?.getNormalizedBoneNode(VRMHumanBoneName.Spine);
+>>>>>>> REPLACE
+```
+
 ### MV
 
 **MV-E1** (M2)
@@ -441,6 +468,7 @@ import { bodyStateFor, CALL_IDLE, memberCallStatus, type CallStatus, type Member
 | B6 | without a body state no clip plays | red in its second half |
 | B7 | from `MeetingView`'s status to a bone, with both components real | red: the poses are the same |
 | B8 | a change during a fade goes on from the pose in view, back to the first clip and on to a third | red: the arm is still |
+| B9 | the neck undoes the torso's turn in every frame, the fade too, on both kinds of model | red: the premise that the torso turned |
 | M1 | each status gives its body state | red: no prop |
 | M2 | reduced motion passes none (its first half shows the case can see one) | red in its first half |
 | M3 | a group's speaker talks and the others are idle | red: no prop |
@@ -913,6 +941,25 @@ describe('AD-1364 S1b body clips', () => {
     step(5);
     expect(turn(), 'at thinking').toBeCloseTo(2, 2);
   });
+
+  it('B9 the neck undoes the turn of the torso, so the head keeps its direction, on a VRM 1 and a VRM 0 model', async () => {
+    const torso = { pelvis: [0.2, 0.2], spine_01: [0.3, 0.3], spine_02: [0.2, 0.2], spine_03: [0.2, 0.2] } as const;
+    for (const facing of [1, -1] as const) {
+      const avatar = await mountAvatar(facing, ['idle'], { bodyState: 'idle' });
+      const off = (bone: string): number =>
+        avatar.rig.raw(bone).getWorldQuaternion(new THREE.Quaternion()).angleTo(avatar.rig.scene.quaternion);
+      await deliver('idle', buildPack().gltf('idle', torso));
+      const necks: number[] = [];
+      step(10, () => { necks.push(off('neck')); });
+      expect(off('upperChest'), `facing ${facing}: premise: the clip turned the torso`).toBeGreaterThan(0.5);
+      expect(Math.max(...necks), `facing ${facing}: the neck, during the fade and after`).toBeLessThan(SAME);
+      avatar.show({});
+      step(10);
+      expect(off('upperChest'), `facing ${facing}: the torso is back at rest`).toBeLessThan(SAME);
+      expect(off('neck'), `facing ${facing}: the neck too`).toBeLessThan(SAME);
+      avatar.unmount();
+    }
+  });
 });
 ```
 
@@ -1109,7 +1156,7 @@ describe('AD-1364 S1b the body state of a tile', () => {
 
 ## 6. Mutation table
 
-23 rows. Each `old` is one line and occurs once in its file at stage `final`. The cases named must go red; others may too.
+26 rows. Each `old` is one line and occurs once in its file at stage `final`. The cases named must go red; others may too.
 
 | Row | File | `old` | `new` | Killed by |
 |---|---|---|---|---|
@@ -1136,6 +1183,11 @@ describe('AD-1364 S1b the body state of a tile', () => {
 | 21 | VR | `      fadeRef.current = Math.min(1, fadeRef.current + delta / 0.3);` | `      fadeRef.current = Math.min(1, fadeRef.current + delta / 0.4);` | B2, B8 |
 | 22 | RT | `  ['ball_r', 'rightToes'],` | `  ['ball_r', 'rightToes'], ['root', 'hips'],` | R1 |
 | 23 | RT | `  ['ball_r', 'rightToes'],` | `  ['ball_r', 'rightToes'], ['index_01_l', 'leftIndexProximal'],` | R1 |
+| 24 | VR | `      neck.quaternion.invert();` | (none) | B9 |
+| 25 | VR | `        neck.quaternion.premultiply(bone.quaternion);` | `        neck.quaternion.multiply(bone.quaternion);` | B9 |
+| 26 | VR | `      for (let bone = neck.parent; bone && bone !== h.normalizedHumanBonesRoot; bone = bone.parent) {` | `      for (let bone = neck.parent; bone; bone = bone.parent) {` | B9 (VRM 0) |
+
+Revision 2 changes only `CrewVRM.tsx` and T2. Run rows 8 to 16, 20, 21 and 24 to 26 again (14 rows); the results of the other 12 stand.
 
 Rows 2 and 3, rows 9 and 10, and rows 22 and 23 change the same line in two ways. Row 20 is a fade that starts from full weight, as three's own does. If a row survives, report it to the Architect; do not weaken a test.
 
@@ -1143,20 +1195,21 @@ AD-1434's campaign row 42 no longer applies: its line is gone.
 
 ## 7. Milestones
 
-One Builder delegation for M1 and M2, on S1a's commit: 24 blocks in nine files, and two runs at each step. If M1 ends with more than 90 tool calls used, stop there and report; M2 is then a second delegation. Apply blocks byte for byte. No `git stash`. Stage by path; never `git add -A`.
+One Builder delegation for M1 and M2, on S1a's commit: 25 blocks in nine files, and two runs at each step. If M1 ends with more than 90 tool calls used, stop there and report; M2 is then a second delegation. Apply blocks byte for byte. No `git stash`. Stage by path; never `git add -A`.
 
 | Run | Files |
 |---|---|
-| A | T1, T2, T3, T4 (four files, 23 tests at the end) |
+| A | T1, T2, T3, T4 (four files, 24 tests at the end) |
 | B | twelve files: the ten of S1a's Run B other than `CrewVRM.callStatus.ad1434` (T4, in Run A), and S1a's T1 and T2 |
 
 T2 mounts the real mixer and humanoid: measure Run A's memory first, and run its files one at a time if it nears the cap.
 
 | Step | Do | Oracle |
 |---|---|---|
-| M1 | Run B and T4 on the base; write the tests; Run A | B's twelve files and T4's 7 tests pass, and counts are recorded. Then A: **17 fail and 6 pass**. T1's 5 tests run and fail at the call of `retargetToVRM`, which the base does not export (Vitest imports a missing name as `undefined`, so the file loads and no collection error appears); T2's 8, T3's 3 and V7 fail; the other six of T4 pass |
-| M2 | apply RT, CS, VR, MV; Runs A and B; `tsc -b` | A: 23 pass (T1 5, T2 8, T3 3, T4 7); B as before; no type error |
-| Campaign | the orchestrator, section 6 | 23 rows killed |
+| M1 | Run B and T4 on the base; write the tests; Run A | B's twelve files and T4's 7 tests pass, and counts are recorded. Then A: **18 fail and 6 pass** (17 and 6 before revision 2 added B9). T1's 5 tests run and fail at the call of `retargetToVRM`, which the base does not export (Vitest imports a missing name as `undefined`, so the file loads and no collection error appears); T2's 9, T3's 3 and V7 fail; the other six of T4 pass |
+| M2 | apply RT, CS, VR, MV; Runs A and B; `tsc -b` | A: 24 pass (T1 5, T2 9, T3 3, T4 7); B as before; no type error |
+| Revision 2 | on the built candidate: add B9 and run T2; then apply VR-E12; Runs A and B; `tsc -b` | T2 first: only B9 fails, at the neck and not at its premise. Then the M2 oracle |
+| Campaign | the orchestrator, section 6 | 26 rows killed |
 | M3 | tracking | ledger check exits 0 |
 
 No `not wrapped in act` line is expected in Run A. Report any.
@@ -1177,7 +1230,8 @@ No `not wrapped in act` line is expected in Run A. Report any.
 - The free packs have no listening clip. Listening uses the idle clip with AD-1434's tilt and nods.
 - **A limit:** on a rig without `chest` or `upperChest`, the clip's turn of that bone is lost, and nothing makes up for it. Everything above it, the arms too, misses that motion, however large it is. three-vrm's own example has the same limit.
 - **Breathing that shows** (#2034): the chest scale is written on the normalized bone and never reaches the mesh. The repair changes B4's chest assertion and mutation row 16, and decides again whether to breathe under a clip.
-- S2 (faces), S3 (fingers) and S4 (gestures the crew member chooses).
+- **A limit:** VRM 1 does not require a neck bone. An avatar without one keeps the clip's lean in its head.
+- S2 (faces), S3 (fingers) and S4 (gestures the crew member chooses). For S3: with the arms folded, a small skin-coloured patch shows through the left sleeve of the sample model, probably a straight finger or thumb of the other hand.
 
 ## 10. Review brief
 
@@ -1190,6 +1244,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 5. Without clips, without a body state, or with a clip that binds nothing, the avatar behaves as it does without this slice.
 6. Unmounting still stops and uncaches the mixer before the scene is disposed of.
 7. No change of state and no arriving clip makes the pose jump: a fade starts from the weights last drawn. Once one clip has reached full weight, the weights add up to 1 through every later change to another clip.
+8. On an avatar with a neck, the head's direction in the scene is the same with and without a clip, in every frame of a fade, for VRM 0 and VRM 1. With no clip the neck has no turn.
 
 ## 11. Tracking
 
@@ -1223,19 +1278,19 @@ Serve them by routes: the list at `/api/avatars/animations`, and the files at `/
 | Control: no clips | over 3 s of Speaking, the left upper arm bone's rotation changes by less than 0.01 rad | the probe reads the wrong bone |
 | Speaking moves the arms | over 3 s, an upper or lower arm bone turns by more than 0.05 rad between two frames 0.5 s apart | nothing bound: read the console warning |
 | Thinking is a different pose | the left hand is at least 0.15 m from where Idle holds it, and both hands are in front of the chest bone | the arms are twisted, or the clip did not play |
-| She still faces the Captain | in all three clips the head bone's up axis is within 20 degrees of vertical | the torso leans: report the angle; the Architect decides on a counter-turn |
+| She still faces the Captain | in all three clips, the largest of each window: the head bone's up axis is within 6 degrees of vertical, and its forward axis is within 6 degrees of +Z in Idle and Speaking and within 10 in Thinking, whose cue turns it. Before VR-E12, the up axis measured 19.6 / 20.2 / 16.6 degrees at scale 1 and 19.9 / 21.1 / 16.9 at scale 2 (Idle / Speaking / Thinking), and the frames showed the head turned aside | the neck does not undo the torso's turn: report both angles |
 | The cues go on | with a clip playing, Thinking's head yaw differs from Speaking's by more than 0.05 rad | a clip has the head |
 | It can be seen | at scales 1 and 2, Speaking and Thinking frames measure at least twice the idle spread | the movement is outside the frame |
 | Reduced motion | the control's limit holds with clips served | a clip plays |
 
 Keep frames of each status at scales 1 and 2. **If an arm passes through the body, or a pose looks wrong, report it with the frames:** the choice of clip is the Architect's to change.
 
-**The Captain:** first without clips: a 1:1 call looks as it did, with S1a's wider view. After S1c installs the clips and the vessel is restarted: choose Hide chat; speak, wait for the reply and listen. The body is at ease while she listens, the arms fold while she thinks, and she gestures while she speaks. Drag the tile larger to see her hands. Turn animation effects off: the body is still. If nothing moves, open the browser console (F12): a clip that loaded but has no bone this avatar knows is named there. A console without such a line does not say why. Check that animation effects are not turned off, and open `/api/avatars/animations` to see whether the vessel serves any clip, and which.
+**The Captain:** first without clips: a 1:1 call looks as it did, with S1a's wider view. After S1c installs the clips and the vessel is restarted: choose Hide chat; speak, wait for the reply and listen. The body is at ease while she listens, the arms fold while she thinks, and she gestures while she speaks. Look at her face too: at ease and while she speaks it points at you and her eyes meet yours; while she thinks they go up and to the side. Drag the tile larger to see her hands. Turn animation effects off: the body is still. If nothing moves, open the browser console (F12): a clip that loaded but has no bone this avatar knows is named there. A console without such a line does not say why. Check that animation effects are not turned off, and open `/api/avatars/animations` to see whether the vessel serves any clip, and which.
 
 ## 13. Acceptance criteria
 
-- [ ] The 15 new cases and the rewritten V7 pass; Run B passes with no other existing test edited.
-- [ ] All 23 campaign rows are killed.
+- [ ] The 16 new cases and the rewritten V7 pass; Run B passes with no other existing test edited.
+- [ ] All 26 campaign rows are killed.
 - [ ] `tsc -b` and the whole UI suite pass; the broad gate is green with a receipt.
 - [ ] The Chromium table is recorded with its numbers, the hashes of the downloads and the frames.
 - [ ] No byte of the pack is in the repository.
@@ -1260,7 +1315,7 @@ Keep frames of each status at scales 1 and 2. **If an arm passes through the bod
 **Blind spots**
 
 - The pack's facts come from other projects, not from a file I opened. The Chromium table checks them first.
-- A game idle may lean the torso. The head follows it, because the neck is straight; the 20 degree check measures that.
+- A game idle may lean the torso. It does: on the real pack the head leaned by up to 21 degrees and turned aside. The neck now undoes the torso's turn (rule 3). The first check measured only the up axis and could not see the turn.
 - Between a reply and its voice the status is idle for up to 2 s, so folded arms open before she speaks.
 - Every tile loads its own clips. S1c keeps each under 1 MB.
 - Considered, deferred: a different idle clip per crew member (S4).
