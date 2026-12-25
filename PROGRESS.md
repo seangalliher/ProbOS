@@ -1,5 +1,10 @@
 # ProbOS Progress
 
+**#1966 (2026-12-24), AD-1390 S0 and S1 -- the log says where a call turn spends its time, and whole-memory scans no longer hold the event loop.**
+- **Cause.** On a voice call a turn took about 14 s and the log had one number for all of recall. Four reads of episodic memory converted every episode on the event loop's own thread, about half a second each on the live store, and the whole vessel stood still meanwhile.
+- **Change.** S0: each Captain DM writes one line, `AD-1390: dm stages`, with the milliseconds of each stage of the turn and how late the event loop ran during it. It is log-only and the model sees the same text. S1: `count_for_agent`, `recent_for_agent`, `recent` and `get_stats` read and sort in a worker thread, one at a time; a stop waits for the running one; two overlapping micro-dreams replay an episode once, two overlapping activities graduate a boot-camp member once, and the idle dream does not start beside a forced one. Restart; no UI change, no new setting. Tests: `tests/test_ad1390_call_turn_stages.py`, `tests/test_ad1390_episode_scans_off_loop.py`. Contract `prompts/ad-1390-s0-s1-where-a-call-turn-spends-its-time-and-episode-scans-off-the-loop.md`.
+- **Not in this slice.** A turn still waits for its own scans. Slices S2 to S7 of the issue remain, among them fewer scans per turn and priority for the Captain's turn.
+
 **#1960 (2026-12-24), BF-1026 slice 1 -- a grant or a revoke of ambient vision takes effect at the next frame.**
 - **Cause.** The vision consumer took its list of members once, at startup. Both routes that change the setting changed the crew directory only, so a granted member saw nothing until a restart, and a revoked member kept getting frames in working memory and on episodes.
 - **Change.** Both routes now tell the running consumer, for every agent of the type, as startup does. A proactive notice goes only to a member who got the frame. No UI change, no new setting. Tests: `tests/test_bf1026_ambient_vision_live.py`. Contract `prompts/bf-1026-s1-a-grant-or-revoke-of-ambient-vision-takes-effect-live.md`.

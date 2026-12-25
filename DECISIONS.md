@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1966 -- AD-1390 S0 and S1: whole-memory scans run beside the event loop, one at a time (2026-12-24, #1966)
+- **The rule.** A read of the whole episode collection runs in a worker thread, on a reference taken under one scan lock. Only reading, filtering, sorting and counting happen there; building episodes, repairing a hash and the recall verdicts stay on the loop.
+- **Order.** Scans run one at a time, as before. They are not ordered against stores or eviction: one read sees a row or does not, as if it ran just before or after the write. A stop waits for the scan that runs, and a scan still waiting returns the empty result.
+- **What gave up the loop.** A caller may no longer assume that nothing ran during such a read. Three did: `micro_dream` now drops the episodes another dream replayed meanwhile, the boot camp tests again after its count whether the member has graduated, and the dream monitor reads its flag again before an idle dream. The contract holds the census of all 35 call sites. A hash repair starts from the row as it is at that moment.
+- **Where the time goes.** The stages of a Captain DM are kept in a context variable, never in the observation, with one scope for each cognitive cycle, and are written as one log line. A failed reading ends the measurement, never the turn. The lateness of the event loop comes from the BF-932 heartbeat.
+- **Rejected.** A lock shared with the writers, which would make each write wait for a queue of scans; a private thread pool; a cached count per agent, which needs upkeep at every writer.
+
 ### #1960 -- BF-1026 slice 1: a change of ambient vision holds at the next frame, for the whole type (2026-12-24, #1960)
 - **The rule.** A route that changes a member's ambient vision also changes the running consumer's list, for every registered agent of that type. The list after a change is the list a restart would build. A revoke may not wait for a restart.
 - **Why the type.** The crew directory, the override file and startup all hold the setting per agent type; the consumer was the one place that did not follow.
