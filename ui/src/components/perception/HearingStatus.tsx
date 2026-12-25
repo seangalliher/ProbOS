@@ -1,4 +1,5 @@
-/* AD-1378 (#1935) S1-H: hearing on/muted, the listening indicator and the speech mic, always visible.
+/* AD-1378 (#1935) S1-H: hearing on/muted, the listening indicator and the speech mic, always visible, except that
+ * the Captain can hide the normal "Speech mic" line (AD-1435, #2260: Bridge, Environment).
  *
  * A sibling of CameraLiveIndicator in the same corner stack (the camera's corner, stacked below each
  * live camera or screen indicator), and for the same reason: it is a privacy indicator, so it sits above
@@ -11,7 +12,7 @@
  * input is open right now ("on" means she may listen, the indicator means she is listening); and what the
  * speech microphone opened. Every state shown is the server's: a GET, an event, or the answer to a
  * mute route. 503 `hearing_unavailable` (hearing disabled) hides the hearing block entirely. */
-import { useRef, type CSSProperties, type ReactNode } from 'react';
+import { useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 
 import { speechMicName, speechRefusalText } from '../../audio/speechMicGuard';
 import { useCameraStore, type IndicatorCorner } from '../../store/useCameraStore';
@@ -19,6 +20,7 @@ import { useHearingStore, type HearingAgent } from '../../store/useHearingStore'
 import { useScreenStore } from '../../store/useScreenStore';
 import { useInsetProducer } from '../ui/indicatorInset';
 import { HearingMuteButton } from './HearingMuteButton';
+import { getShowSpeechMicLabel, subscribeShowSpeechMicLabel } from './speechMicLabel';
 import { useHearingLifecycle } from './useHearingLifecycle';
 
 const AMBER = '#f0b060';
@@ -161,6 +163,9 @@ export default function HearingStatus() {
   const notice = useHearingStore((s) => s.notice);
   const pendingAction = useHearingStore((s) => s.pendingAction);
   const speech = useHearingStore((s) => s.speech);
+  // AD-1435: the switch hides the normal line only; a refusal always shows.
+  const showLabel = useSyncExternalStore(subscribeShowSpeechMicLabel, getShowSpeechMicLabel);
+  const speechLine = speech !== null && (speech.refusal !== null || showLabel) ? speech : null;
   const regionRef = useRef<HTMLDivElement>(null);
 
   // AD-1308 S2b-D6, S3c-D4, S3c-D9: publish the measured rect of the block as `hearing` in every corner (nothing when no block
@@ -176,7 +181,7 @@ export default function HearingStatus() {
     : status === 'error' ? 'Could not read the hearing state from the vessel.'
     : null;
   // Nothing to show is no region at all (an empty landmark helps no one).
-  if (entries.length === 0 && problem === null && speech === null) return null;
+  if (entries.length === 0 && problem === null && speechLine === null) return null;
   const right = corner === 'tr' || corner === 'br';
 
   return (
@@ -211,11 +216,11 @@ export default function HearingStatus() {
           {notice[agent.agent_id]}
         </div>
       ) : null))}
-      {speech !== null && (speech.refusal !== null ? (
-        <div role="alert" data-testid="speech-mic" style={alertPanel}>{speechRefusalText(speech.refusal)}</div>
+      {speechLine !== null && (speechLine.refusal !== null ? (
+        <div role="alert" data-testid="speech-mic" style={alertPanel}>{speechRefusalText(speechLine.refusal)}</div>
       ) : (
         <div data-testid="speech-mic" style={{ ...panel, color: STROKE_DIM }}>
-          {speech.armed ? `Speech mic: ${speechMicName(speech.label)}` : 'Speech mic: off'}
+          {speechLine.armed ? `Speech mic: ${speechMicName(speechLine.label)}` : 'Speech mic: off'}
         </div>
       ))}
     </div>

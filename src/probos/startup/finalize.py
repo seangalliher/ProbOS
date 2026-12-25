@@ -3394,6 +3394,7 @@ def _wire_deferred_turns(*, runtime: Any, config: "SystemConfig") -> bool:
 
     from probos.cognitive.agent_mode import AGENT_MODE_FLOOR_PARAM, open_plan_mode_replay_gate
     from probos.cognitive.deferred_turns import DeferredTurnQueue
+    from probos.cognitive.live_call import mark_live_call
     from probos.execution.turn_provenance import CAPTAIN_UTTERANCE_PARAM, captain_conversation
     from probos.types import IntentMessage
 
@@ -3407,13 +3408,26 @@ def _wire_deferred_turns(*, runtime: Any, config: "SystemConfig") -> bool:
             runtime, runtime.chat_thread_store, thread_id, params.get(AGENT_MODE_FLOOR_PARAM),
             agent_id=agent_id,  # A-9: the held turn's agent names both reads
         )
+        # AD-1436 (#2262): the call as it is now, not as it was when the turn was
+        # held. A failed read costs the replay its call guidance, never its answer.
+        replay_params = dict(params)
+        try:
+            thread_now = runtime.chat_thread_store.get_thread(thread_id)
+        except Exception:
+            logger.warning(
+                "AD-1436: could not read thread %s before replaying a held turn; "
+                "%s answers it without the live call guidance",
+                thread_id, agent_id, exc_info=True,
+            )
+            thread_now = None
+        mark_live_call(replay_params, thread_now)
         # A FRESH IntentMessage, never the original object: re-sending one
         # reuses its ``message_id``, and correlation maps keyed on that id treat
         # a duplicate live key as the same in-flight request.
         with captain_conversation(agent_id if params.get(CAPTAIN_UTTERANCE_PARAM) is True else None):
             result = await runtime.intent_bus.send(IntentMessage(
                 intent="direct_message",
-                params=dict(params),
+                params=replay_params,
                 target_agent_id=agent_id,
                 ttl_seconds=60.0,
                 thread_id=thread_id,

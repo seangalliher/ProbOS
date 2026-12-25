@@ -1,4 +1,5 @@
 /* AD-1312 S4 (S4-D1, S4-D4, S4-D5, S4-D14): the one-change access draft as data and words. No DOM, store or network. */
+import { crewScopeRefusal } from '../../utils/crewScopeFetch';
 import { provenanceWord } from './crewTruth';
 
 export type SwitchKind = 'tool' | 'skill' | 'capability' | 'vision';
@@ -185,6 +186,9 @@ export async function readAnswer(response: Response): Promise<WriteAnswer> {
 }
 
 export function refusalMessage(answer: WriteAnswer): string | null {
+  // BF-1132 (#2034 F329): the crew-scope check answers before the route's handler, so nothing changed and no read is needed.
+  const crewScope = crewScopeRefusal(answer.status, answer.body);
+  if (crewScope !== null) return crewScope;
   const why = answer.detail ?? 'no reason given';
   switch (answer.status) {
     case 400:

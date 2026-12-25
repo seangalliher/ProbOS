@@ -42,6 +42,7 @@ from probos.cognitive.conversation_trust import (
 from probos.cognitive.dm import DmReplyContext, DmReplyPipeline
 from probos.cognitive.dm.write_ledger import WriteLedger
 from probos.cognitive.context_manifest import context_manifest_metadata  # AD-1357
+from probos.cognitive.live_call import mark_live_call  # AD-1436
 from probos.dm_reply import DmReply  # AD-1248
 from probos.cognitive.confab_probe import probe_referent
 from probos.cognitive.emergence_taxonomy import BehaviorCode
@@ -825,6 +826,8 @@ async def _fan_one_round(
         _room_sig = room_signals.get(agent_id)
         if _room_sig:
             params["room_signal"] = _room_sig
+        # AD-1436 (#2262): a group call is spoken too. The thread was read for this round.
+        mark_live_call(params, fanout_thread)
         # AD-916: only vision-capable participants receive image refs. The
         # ``agent`` above was already resolved for the callsign — reuse it.
         if vision_messages is not None:

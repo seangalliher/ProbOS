@@ -347,4 +347,25 @@ describe('AgentProfilePanel — AD-982b vision toggle', () => {
     await waitFor(() => expect(sets.length).toBe(1));
     expect(sets[0].enabled).toBe(true);
   });
+
+  it("A-1 the write carries the page's crew-scope token, and a refused token shows its words after the state is read again", async () => {
+    const requests = controlledRequests();
+    window.history.replaceState(null, '', '/?token=tok-1');
+    try {
+      render(<AgentProfilePanel />);
+      await settleRead(requests.profiles[0], true);
+      fireEvent.click(screen.getByLabelText('Disable ambient vision'));
+      expect(requests.writes).toHaveLength(1);
+      const write = vi.mocked(global.fetch).mock.calls.find(([input]) => String(input) === `/api/agent/${AGENT_ID}/vision-capability/set`);
+      expect(new Headers(write?.[1]?.headers).get('Authorization')).toBe('Bearer tok-1');
+      const before = requests.profiles.length;
+      await act(async () => requests.writes[0].resolve(Response.json({ detail: 'invalid_token' }, { status: 401 })));
+      expect(requests.profiles).toHaveLength(before + 1);
+      await settleRead(requests.profiles[before], true);
+      expect(screen.getByRole('alert')).toHaveTextContent("The token in this page's address was refused. Nothing was sent.");
+      expect(screen.getByLabelText('Disable ambient vision')).toBeEnabled();
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
 });

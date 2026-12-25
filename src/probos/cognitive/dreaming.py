@@ -279,6 +279,10 @@ class DreamingEngine:
 
         new_count = current_count - self._last_consolidated_count
         episodes = await self.episodic_memory.recent(k=min(new_count, 10))
+        # AD-1390 (#1966): the two reads give up the loop, so another dream may have replayed some of these meanwhile
+        # and moved the cursor. Only the episodes that are still new are kept; they are the newest, which come first.
+        if self._last_consolidated_count + new_count != current_count:
+            episodes = episodes[:max(0, current_count - self._last_consolidated_count)]
 
         if not episodes:
             return {"episodes_replayed": 0, "weights_strengthened": 0, "weights_weakened": 0}
@@ -3465,7 +3469,8 @@ class DreamScheduler:
                 time_since_last_dream = now - self._last_dream_time
 
                 if (
-                    idle_time >= self.idle_threshold_seconds
+                    not self._is_dreaming  # AD-1390 (#1966): a forced dream can start during the micro-dream
+                    and idle_time >= self.idle_threshold_seconds
                     and time_since_last_dream >= self.dream_interval_seconds
                 ):
                     # BF-930 (#1668): the operator reads these two lines to see whether an idle dream runs.

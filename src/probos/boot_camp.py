@@ -217,6 +217,8 @@ class BootCampCoordinator:
         except Exception:
             logger.debug("AD-638: Episode count failed for %s, treating as 0", agent_id)
             episode_count = 0
+        if state.graduated:  # AD-1390 (#1966): by another activity or the timeout, during the count
+            return True  # nothing is graduated or emitted twice
         if episode_count < self._config.min_episodes:
             return False
 

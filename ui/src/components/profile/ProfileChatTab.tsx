@@ -85,6 +85,7 @@ import { EmptyChatAddPeople } from './EmptyChatAddPeople';
 // AD-937: 3-way thread resolver (prop > group override > per-agent 1:1).
 import { resolveProfileThreadId } from './profileThreadResolution';
 import { MeetingView } from './MeetingView';
+import { isNoReplyLine, useCallStatus } from './callStatus';
 // AD-1058: Teams-style call control + the get-or-create-1:1-thread helper that
 // lets a call start from a fresh chat (no message first), and the shared camera.
 import { CallMenu } from './CallMenu';
@@ -501,6 +502,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // legacy callers that don't pass agent_id).
   const ttsActiveRef = useRef(false);
   const [ttsActive, setTtsActive] = useState(false);
+  const [ttsOwn, setTtsOwn] = useState(false); // AD-1434: the speech named this agent (ttsActive also counts unnamed speech)
+  const [callMicOn, setCallMicOn] = useState(false); // AD-1434: the call's open mic is armed
   // BF-655 — bounded self-heal for the BF-300 PTT gate. If a terminal 'end' is
   // ever missed (superseded audio, browser cancel/interrupt, or a future
   // producer regression), this timer clears the gate so the mic cannot lock
@@ -639,7 +642,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // group-fan-out send path (DRY) without making the unstable ``sendText``
   // callback an effect dependency.
   const speakingAgentIdRef = useRef<string | null>(null);
-  const sendTextRef = useRef<((text: string) => void | Promise<void>) | null>(null);
+  const sendTextRef = useRef<((text: string, spoken?: boolean) => void | Promise<void>) | null>(null);
   const sendingRef = useRef(false); // BF-1025 S1: a reply is pending (the call's open mic holds through it)
   // AD-826 — fetch voice-health on mount. The health endpoint is cheap
   // (filesystem stat); we refetch when the agent changes so a swap to
@@ -794,6 +797,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       if (event.type === 'start') {
         ttsActiveRef.current = true;
         setTtsActive(true);
+        setTtsOwn(event.agent_id === agentId); // AD-1434
         // BF-655: (re)arm the bounded self-heal watchdog. Clear any prior timer
         // first so a fresh utterance resets the ceiling. BF-1091 (#2034 F251): the
         // ceiling follows the chunk's expected length when the 'start' carries one.
@@ -1422,6 +1426,20 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     agentSpeakingRef.current = callSpeech;
     openMicRef.current?.agentSpeaking(callSpeech);
   }, [callSpeech]);
+  // AD-1434 (#2261): the one status of a 1:1 call's crew member; MeetingView draws it and hands it to the avatar.
+  // Listening is the open mic only: armed, its microphone open, and a speech model to hear it ('idle' and 'error' are
+  // the states in which the controller's capture is lost). ``ttsActive`` also closes its echo gate (``canListen``);
+  // speech that names another member does not, and words said then are taken, so Listening stays. A press-to-talk is
+  // not claimed: nothing says when it hears.
+  const oneToOneCall = meetingActive && meetingParticipantIds.length < 2;
+  const captureLive = micStatus.state === 'open' && sttStatus.state !== 'idle' && sttStatus.state !== 'error';
+  const { status: callStatus, beginTurn, settleTurn } = useCallStatus({
+    inCall: oneToOneCall,
+    threadId: activeThreadId ?? null,
+    speaking: ttsActive && ttsOwn,
+    micHears: callMicOn && captureLive && !ttsActive,
+    sending,
+  });
   // AD-1058: Teams-style call control. The CallMenu (top of a 1:1 crew chat)
   // starts a call straight from a fresh chat — no message needed.
   // ``handleStartCall`` ensures the canonical 1:1 thread (get-or-create: the SAME
@@ -1980,7 +1998,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // the guard below. By taking the text as an argument we capture the
   // transcript at call-time and bypass the stale-closure race.
   // ``input`` is intentionally NOT in the deps array — it is not read here.
-  const sendText = useCallback(async (textArg: string) => {
+  // AD-1434: ``spoken`` marks recognized speech, whose words a call shows as heard.
+  const sendText = useCallback(async (textArg: string, spoken = false) => {
     const requestAgentId = agentId;
     const text = textArg.trim();
     if ((!text && pendingAttachments.length === 0) || sending || progressSendRef.current) return;
@@ -2295,7 +2314,11 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       });
     }
 
+    // AD-1434: a turn of a live 1:1 call. It begins inside the `try`, so the `finally` below ends it on every path.
+    let callTurn: number | null = null;
+    let callReplied = false;
     try {
+      if (groupThreadId && isCallLiveNow(groupThreadId)) callTurn = beginTurn(groupThreadId, spoken && text ? text : null);
       // AD-791a: round-trip the chat-thread ID so subsequent turns route
       // to the same thread on the server. ``threadIdByAgent`` is empty on
       // first turn; the server creates the implicit default and returns
@@ -2392,11 +2415,13 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       // response: "Personality set to ..."}. Render as a system note
       // rather than an agent reply, and skip TTS.
       if (data?.system === true) {
+        callReplied = true; // AD-1434: the vessel answered the command
         const _sysReply = data.response || '(personality command)';
         useStore.getState().addAgentMessage(requestAgentId, 'system', _sysReply);
         return;
       }
       const reply = data.response || '(no response)';
+      callReplied = !isNoReplyLine(reply); // AD-1434
       useStore.getState().addAgentMessage(requestAgentId, 'agent', reply);
       // AD-938: mirror the 1:1 reply into the thread transcript (a warm 1:1 with
       // a server thread). authorId=agentId so ChatMessageRow shows the agent's
@@ -2454,8 +2479,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       useStore.getState().addAgentMessage(requestAgentId, 'agent', '(communication error)');
     } finally {
       setSending(false);
+      if (callTurn !== null) settleTurn(callTurn, callReplied); // AD-1434
     }
-  }, [agentId, threadId, sending, seedMemories, voiceProfile, pendingAttachments, speakMeetingReplies, activeThreadId, isOutputAudioEnabledNow, isCallLiveNow, claimStartedCall, speechOwner, setInput, setPendingAttachments, setAttachError, composerOwner]);
+  }, [agentId, threadId, sending, seedMemories, voiceProfile, pendingAttachments, speakMeetingReplies, activeThreadId, isOutputAudioEnabledNow, isCallLiveNow, claimStartedCall, speechOwner, setInput, setPendingAttachments, setAttachError, composerOwner, beginTurn, settleTurn]);
 
   // AD-985: keep the send ref current so the meeting open-mic's
   // ``submitTranscript`` routes through the live group-fan-out path.
@@ -2529,7 +2555,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         // submit's start, then goes to silence_pending (mic stays live).
         submitTranscript: async (text: string) => {
           const send = sendTextRef.current;
-          if (send) void send(text);
+          if (send) void send(text, true); // AD-1434: spoken
         },
         // BF-1088 (#2183): speech while the reply is pending is held by the controller and sent when the turn ends.
         onHeldTranscript: (text) => setHeldUtterance(text),
@@ -2543,6 +2569,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           if (state === 'inactive') notePause(false); // BF-1025 S2b-1: no pause outlives the arm (call)
           if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the call's open mic was released
           if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the call's open mic listens again
+          setCallMicOn(state !== 'inactive'); // AD-1434
         },
       });
       return () => {
@@ -2550,6 +2577,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         openMicRef.current = null;
         setHeldUtterance(null); // BF-1088: also when the controller's 'inactive' was coalesced (BF-918's R21)
         notePause(false); // BF-1025 S2b-1: the cue ends with the arm, also when its 'inactive' was coalesced (call)
+        setCallMicOn(false); // AD-1434: and so does the live-mic flag
         disposeConversation();
       };
     }
@@ -2956,7 +2984,14 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           the thread is in a meeting (metadata.meeting_active). The thread
           remains the transcript below. AD-923: speakingAgentId lights the
           active speaker's avatar (already in scope from useMeetingVoice). */}
-      {activeThreadId && meetingActive && <MeetingView threadId={activeThreadId} speakingAgentId={speakingAgentId} />}
+      {/* AD-1434: callStatus carries a 1:1 call's one status to its tile and avatar. */}
+      {activeThreadId && meetingActive && (
+        <MeetingView
+          threadId={activeThreadId}
+          speakingAgentId={speakingAgentId}
+          callStatus={oneToOneCall ? { agentId, status: callStatus } : null}
+        />
+      )}
       {/* AD-1075: drag-to-resize divider between the avatar gallery and the
           transcript. Only in a meeting (where they share the column). Grab and
           drag UP to make the chat taller (the gallery shrinks + scrolls). */}
@@ -3405,7 +3440,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                       setInput(text);
                       setListening(false);
                       cancelBrowserListening();
-                      scheduleCapture(() => { void sendText(text); }, 100);
+                      scheduleCapture(() => { void sendText(text, true); }, 100); // AD-1434: spoken (browser press)
                     },
                     () => {
                       if (!accept()) return;
@@ -3459,7 +3494,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                       }
                       if (meaningful) {
                         setInput(text);
-                        scheduleCapture(() => { void sendText(text); }, 100);
+                        scheduleCapture(() => { void sendText(text, true); }, 100); // AD-1434: spoken (local press)
                       }
                     }, scope));
                     if (!released && current()) { // BF-1107 (#2034 F254): the capture's lease, before it arms

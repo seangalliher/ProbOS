@@ -23,6 +23,7 @@ from probos.cognitive.commands.personality_command import (
     handle_personality_command,
     is_personality_command,
 )
+from probos.cognitive.live_call import mark_live_call  # AD-1436
 from probos.routers.deps import (
     WebSocketBroadcast, broadcast_ws_event, get_pending_designs, get_runtime,
     get_task_tracker, get_ws_broadcast,
@@ -275,6 +276,8 @@ async def chat(
                     ttl_seconds=60.0,  # AD-636
                     thread_id=(MAIN_CHAT_THREAD_ID if _main_thread_store is not None else None),  # AD-791g
                 )
+                # AD-1436 (#2262): spoken when the main chat's thread, as the seed above read it, is in a live call.
+                mark_live_call(intent.params, _main_thread)
                 try:
                     with captain_conversation(resolved["agent_id"]):
                         result = await runtime.intent_bus.send(
@@ -623,6 +626,8 @@ async def chat(
                 ttl_seconds=60.0,  # AD-636: Extended TTL for Captain DMs
                 thread_id=_inline_thread.id if _inline_thread is not None else None,  # AD-791a
             )
+            # AD-1436 (#2262): this is the agent's own 1:1 thread, read above, and it may be in a live call.
+            mark_live_call(intent.params, _inline_thread)
             # BF-790: same opt-in as the 1:1 route. A denial defaulted to
             # ``None`` and rendered "(no response)", which reads as an agent
             # with nothing to say rather than a refused request. The only

@@ -22,6 +22,7 @@ import {
 import { provenanceWord } from '../crew/crewTruth';
 import { Disclosure } from '../ui/Disclosure';
 import { ResourceStatus } from '../ui/ResourceStatus';
+import { crewScopeFetch } from '../../utils/crewScopeFetch';
 import { failedResource, idleResource, loadingResource, readErrorStatus, readResource } from '../../utils/resourceState';
 import type { ResourceState } from '../../utils/resourceState';
 
@@ -110,7 +111,7 @@ async function setCapability(
   id: string,
   enabled: boolean,
 ): Promise<WriteAnswer> {
-  const resp = await fetch(`/api/agent/${agentId}/capabilities/set`, {
+  const resp = await crewScopeFetch(`/api/agent/${agentId}/capabilities/set`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
