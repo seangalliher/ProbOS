@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1132 -- a Personnel view reads through one hook, and its writes carry the token (`2026-12-24`, #2034 F329, F330, X8)
+- **The rule.** The Role picker, the Skill Library and Tool Certifications read their catalogs and rosters through `usePanelRead`. There, a failed read shows its status, never an empty list, and a new read ends the one before. The read after a confirmed skill write keeps the list shown until its answer. The certifications list keeps its own read: selecting a crew member or pressing Retry clears the list, any good answer for the crew member shown brings it back, also an older read's while a newer one runs, and a failure shows only while no list is held. Role apply and Skill retire are held by row in `crewWrites.ts`. The access drafts keep their own reads around a write, which leave the list shown when they fail, and gain the token and its words.
+- **Why.** Nine writes sent no crew-scope token, so their routes could not be gated. A failed certifications read made a draft state that there were no records.
+- **Rejected.** Moving the drafts to `sendWrite`, which drops the reason they show; ending a certifications read when the crew member changes, which S4 pins against.
+
 ### #2106 -- BF-1047 slice 2a: working memory is written at the start of a stop and again near its end (2026-12-24, #2106)
 - **The rule.** A stop writes the crew's working memory directly after the `stopping` event row, before the Ward Room post, the grace waits and Phase 1, and once more after the turns have ended. The second write replaces the first. The session record, the crew orchestrator's stop and the long-run settle (at most 2 s) come before that row, so a stop that ends in them is not covered. The first write stays behind the started guard: ahead of it, a stop during a boot could replace the last session's rows with memory that was not restored yet. Work added to `shutdown()` that can wait does not go between the `stopping` event row and the first write.
 - **Why both.** The first alone would lose the last turns of every stop; the last alone lost whole sessions. Live stops ended in two different phases, so there was no single later place that would have saved them all.

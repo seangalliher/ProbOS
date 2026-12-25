@@ -17,6 +17,7 @@ import { deriveAgentSignals } from './avatarSignals';
 import { isGroupChat, chatDisplayName, hostAgentId } from '../chats/chatFilters';
 import { isWorkspaceRoom } from '../workspace/isWorkspaceRoom';
 import { profileSampleTime, useProfileResource, validProfile } from '../../hooks/useProfileResource';
+import { crewScopeFetch, crewScopeRefusal, readJson } from '../../utils/crewScopeFetch';
 import { RESOURCE_TIMEOUT_MS } from '../../utils/resourceState';
 import type { AvatarDSLDict } from '../../store/types';
 import { useOverlayLifecycle } from '../ui/overlay';
@@ -251,13 +252,16 @@ export function AgentProfilePanel() {
     const timeout = setTimeout(() => controller.abort(), RESOURCE_TIMEOUT_MS);
     let error: string | null = null;
     try {
-      const response = await fetch(`/api/agent/${agentId}/vision-capability/set`, {
+      const response = await crewScopeFetch(`/api/agent/${agentId}/vision-capability/set`, {
         method: 'POST', signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: next,
           reason: next ? 'Captain granted ambient vision' : 'Captain revoked ambient vision' }),
       });
-      if (!response.ok) error = 'Ambient vision update failed. The current state has been requested.';
+      if (!response.ok) {
+        error = crewScopeRefusal(response.status, await readJson(response))
+          ?? 'Ambient vision update failed. The current state has been requested.';
+      }
     } catch {
       error = 'Ambient vision update outcome is uncertain. The current state has been requested.';
     } finally {

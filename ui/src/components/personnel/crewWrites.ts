@@ -1,4 +1,5 @@
-/* BF-1128 (#2034 F299): the writes of Personnel's Standing Orders and Skill records panels. They are held here, outside the
+/* BF-1128 (#2034 F299): the writes of Personnel's Standing Orders and Skill records panels, and since BF-1132 (F329) the Role
+ * picker's Apply and the Skill Library's Retire. They are held here, outside the
  * panels, by the row they are for: a write keeps its pending state and its words while the panel shows another crew member or
  * is unmounted, and they show only at that row. `run` sends through `sendWrite`, so a write carries the page's crew-scope
  * token when the page has one. */
@@ -18,8 +19,8 @@ interface CrewWrite {
   done: string;
   /** Does the body of an OK answer say that it was done? */
   says: (body: Record<string, unknown>) => boolean;
-  /** Called when it does. */
-  whenDone?: () => void;
+  /** Called with that body when it does. */
+  whenDone?: (body: Record<string, unknown>) => void;
 }
 
 export class CrewWrites extends NotificationWrites {
@@ -44,7 +45,7 @@ export class CrewWrites extends NotificationWrites {
       this.readers.forEach((read) => { void read(); });
       const { body } = answer;
       if (typeof body === 'object' && body !== null && write.says(body as Record<string, unknown>)) {
-        write.whenDone?.();
+        write.whenDone?.(body as Record<string, unknown>);
         return null;
       }
       return `The vessel's answer does not say that the ${write.what} was ${write.done}.`;
@@ -56,9 +57,13 @@ export class CrewWrites extends NotificationWrites {
 export const directiveWrites = new CrewWrites();
 /** Skill records: by crew member and skill, and `acquire/<crew member>` for a new skill. */
 export const skillWrites = new CrewWrites();
+/** The Role picker's Apply: by crew member and role. */
+export const roleWrites = new CrewWrites();
+/** The Skill Library's Retire: by skill id. */
+export const definitionWrites = new CrewWrites();
 
-/** Renders the component again when one of `writes` changes, and calls `read` after each OK answer while it is mounted. */
-export function useCrewWrites(writes: CrewWrites, read: () => Promise<void>): void {
+/** Renders the component again when one of `writes` changes. While it is mounted, each OK answer calls `read`, when given. */
+export function useCrewWrites(writes: CrewWrites, read?: () => Promise<void>): void {
   useSyncExternalStore(writes.subscribe, writes.snapshot);
-  useEffect(() => writes.addReader(read), [writes, read]);
+  useEffect(() => (read ? writes.addReader(read) : undefined), [writes, read]);
 }
