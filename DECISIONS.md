@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1568 -- AD-1340 slice S1b: an erasure deletes the knowledge store's copy before anything else (2026-12-25, #1568)
+- **The rule.** An erasure should answer with success only when no store that a start reads from still holds the episode. The knowledge store's `episodes/{id}.json` is such a store. A new place that keeps episodes and feeds live memory has to be added to the erasure in the same change. Where the code still falls short of the rule is listed as R1 to R12 in the contract.
+- **The copy goes first.** When its delete fails, the episode is left whole, with its attachments, and a repeated request finds it. This is no promise for a later failure: once the records and the copy are gone, a repeated erasure by agent or resource finds nothing, and an erasure by the episode's id finishes what is left (index rows, unmarked audit rows). In the other order a cascade could not find it again: the rows it matches on would be gone, and the copy would be live after the next start.
+- **The copies are scanned too.** The request pipeline writes a copy whether or not live memory took the episode, so a copy can be the only record. A copy that cannot be read makes the erasure report a failure, after the matches are erased.
+- **An id is looked up, never turned into a path.** It comes from a request. The directory's listing decides whether there is a copy.
+- **`/rollback episode` never writes a copy that is not there.** The commit that records the delete is itself one of the file's commits, so one earlier version was enough to bring it back. The missing file is the record of the erasure; no list of erased ids is kept. The check is on the label given: `/rollback agent` or `/rollback qa` with the absolute path of the copy still writes it back (R9 of the contract).
+- **Rejected.** A list of erased ids, which is a new record of what the Captain asked to forget; filtering at the start, which leaves the text on disk and in the Oracle's answers; no longer writing the copies, which changes what a lost live store can be filled from. The text in the Git history is the Captain's decision.
+
+### #1927 -- BF-1018 slice 3: only a restore makes an archived episode live (2026-12-25, #1927)
+- **The rule.** `EpisodicMemory.seed()` never adds an id that the episode archive holds. `restore_from_archive` is the one way back to live memory. A new bulk path into the live store has to keep the same rule.
+- **Under the store write lock.** The lookup, the check for live ids and the add run under one hold of that lock. The order alone was not enough: an episode that is live at the lookup and archived while the lookup is awaited would pass both checks.
+- **When the archive cannot be read, nothing is seeded.** The copies stay in the knowledge store for the next start. Seeding them would undo the archive's work without a trace.
+- **Rejected.** Filtering in warm boot, which leaves the rule to each caller; ending the episode warm boot, which still fills a new or lost store; deleting the knowledge store's copy at archiving, which makes two stores depend on each other.
+
 ### #1966 -- AD-1390 S0 and S1: whole-memory scans run beside the event loop, one at a time (2026-12-24, #1966)
 - **The rule.** A read of the whole episode collection runs in a worker thread, on a reference taken under one scan lock. Only reading, filtering, sorting and counting happen there; building episodes, repairing a hash and the recall verdicts stay on the loop.
 - **Order.** Scans run one at a time, as before. They are not ordered against stores or eviction: one read sees a row or does not, as if it ran just before or after the write. A stop waits for the scan that runs, and a scan still waiting returns the empty result.
