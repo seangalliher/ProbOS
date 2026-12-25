@@ -7,10 +7,12 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any
 
 from probos.protocols import (
     CooperationSignatureAggregate,
     EventLogAggregateKind,
+    EventLogAuditOutcome,
     EventLogJsonValue,
     EventLogQueryAudit,
     EventLogQueryAuditSink,
@@ -19,19 +21,16 @@ from probos.protocols import (
     EventLogQuerySpec,
     EventLogReaderProtocol,
 )
-from probos.tools.protocol import (
-    ToolPermission,
-    ToolResult,
-    ToolType,
-    permission_includes,
+from probos.tools.event_log_access import (  # AD-1400 slice A: the access rule and the read's result
+    EventLogCaller,
+    EventLogRead,
+    EventLogReadResult,
+    event_log_refusal,
 )
+from probos.tools.protocol import ToolPermission, ToolResult, ToolType
 
 logger = logging.getLogger(__name__)
 
-_ALLOWED_DEPARTMENTS = frozenset({"engineering", "science", "security"})
-_ALLOWED_RANKS = frozenset(
-    {"ensign", "lieutenant", "commander", "senior_officer"}
-)
 _ALLOWED_KEYS = frozenset(
     {
         "start_time",
@@ -94,7 +93,18 @@ def _parse_rfc3339(value: object, field: str) -> datetime:
         raise _InvalidRequest(field) from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise _InvalidRequest(field)
-    return parsed.astimezone(timezone.utc)
+    try:
+        return parsed.astimezone(timezone.utc)
+    except OverflowError as exc:  # AD-1400 slice A: the offset moves the date before year 1 or after year 9999
+        raise _InvalidRequest(field) from exc
+
+
+def _storable_name(name: str) -> str:
+    """AD-1400 slice A: a request's key as its audit row keeps it: at most 64 characters, a lone surrogate as ``?``.
+
+    The row's JSON would accept the surrogate, and then every read that covers the row would fail on it.
+    """
+    return name[:64].encode("utf-8", "replace").decode("utf-8")
 
 
 def _parameter_names(params: object, limit: int) -> tuple[str, ...]:
@@ -105,7 +115,7 @@ def _parameter_names(params: object, limit: int) -> tuple[str, ...]:
         if index >= limit:
             break
         if type(key) is str:
-            names.append(key[:64])
+            names.append(_storable_name(key))
     return tuple(sorted(names))
 
 
@@ -139,6 +149,10 @@ def _parse_query(params: object) -> _ParsedQuery:
         value = params[name]
         if type(value) is not str or not value or len(value) > cap:
             raise _InvalidRequest(name)
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:  # AD-1400 slice A: JSON can carry a lone surrogate; SQLite cannot bind it
+            raise _InvalidRequest(name) from exc
         filters[name] = value
     if not any(value is not None for value in filters.values()):
         raise _InvalidRequest("filter_required")
@@ -339,17 +353,130 @@ def _build_output(
     return envelope
 
 
+class GovernedEventLogRead:
+    """AD-1400 slice A: the governed EventLog read: access, request, query, bound and audit, in that order.
+
+    ``OracleService.read_event_log`` runs it for its callers; ``EventLogQueryTool`` is the first of them. A refusal
+    and a failure carry a reason and no rows, so neither can be taken for a window with no rows.
+    """
+
+    def __init__(self, *, reader: EventLogReaderProtocol, audit_sink: EventLogQueryAuditSink) -> None:
+        self._reader = reader
+        self._audit_sink = audit_sink
+
+    async def read(self, request: object, *, caller: EventLogCaller) -> EventLogReadResult:
+        """One bounded, redacted read for ``caller``. Rows are returned only when the read's audit is recorded.
+
+        For a refusal or a failed query the audit is attempted, and the result stands without it; a log that is
+        unavailable gets no attempt.
+        """
+        refusal = event_log_refusal(caller.department, caller.rank, caller.held)
+        if refusal is not None:
+            await self._record_attempt(caller, "denied", _parameter_names(request, 10))
+            return EventLogReadResult.refused("denied", refusal)
+
+        try:
+            parsed = _parse_query(request)
+        except _InvalidRequest as exc:
+            names, window_seconds, aggregate = _raw_audit_details(request)
+            await self._record_attempt(caller, "invalid", names, window_seconds, aggregate)
+            return EventLogReadResult.refused(f"invalid:{exc.code}", f"request: {exc.code} is not valid")
+
+        try:
+            batch = await self._reader.query_governed(parsed.spec)
+            if not batch.available:
+                return EventLogReadResult.failed("unavailable", "the EventLog has not started")
+            output = _build_output(parsed, batch)
+        except Exception as exc:
+            logger.warning(
+                "Governed EventLog query failed before return; suppressing all "
+                "rows and returning the stable failure code"
+            )
+            await self._record_attempt(
+                caller, "failed", parsed.parameter_names, parsed.window_seconds, parsed.spec.aggregate,
+            )
+            return EventLogReadResult.failed("failed", f"the EventLog query did not complete ({type(exc).__name__})")
+
+        audit = EventLogQueryAudit(
+            actor_id=caller.actor_id,
+            department=caller.department,
+            rank=caller.rank,
+            outcome="success",
+            parameter_names=parsed.parameter_names,
+            window_seconds=parsed.window_seconds,
+            aggregate=parsed.spec.aggregate,
+            matched_count=batch.matched_count,
+            returned_count=int(output["returned_count"]),
+            truncated=bool(output["truncated"]),
+        )
+        try:
+            if await self._audit_sink.audit_governed_query(audit) is not True:
+                raise RuntimeError("governance audit did not commit")
+        except Exception as exc:
+            logger.warning(
+                "Governed EventLog success audit failed; suppressing all rows "
+                "and returning the stable failure code"
+            )
+            return EventLogReadResult.failed(
+                "failed",
+                f"the read was not recorded for audit ({type(exc).__name__}), so its rows are withheld",
+            )
+        return EventLogReadResult.answered(output)
+
+    async def _record_attempt(
+        self,
+        caller: EventLogCaller,
+        outcome: EventLogAuditOutcome,
+        parameter_names: tuple[str, ...],
+        window_seconds: int | None = None,
+        aggregate: EventLogAggregateKind = "none",
+    ) -> None:
+        """Audit an attempt that returns no rows. A failure to record it is logged and does not change the result."""
+        audit = EventLogQueryAudit(
+            actor_id=caller.actor_id,
+            department=caller.department,
+            rank=caller.rank,
+            outcome=outcome,
+            parameter_names=parameter_names,
+            window_seconds=window_seconds,
+            aggregate=aggregate,
+            matched_count=0,
+            returned_count=0,
+            truncated=False,
+        )
+        try:
+            if await self._audit_sink.audit_governed_query(audit) is not True:
+                logger.warning(
+                    "Governed EventLog attempt audit was unavailable; preserving "
+                    "the stable denied, invalid, or failed result"
+                )
+        except Exception:
+            logger.warning(
+                "Governed EventLog attempt audit failed; preserving the "
+                "stable denied, invalid, or failed result"
+            )
+
+
 class EventLogQueryTool:
-    """Read-only governed EventLog query surface for authorized agents."""
+    """Read-only governed EventLog query surface for authorized agents.
+
+    AD-1400 slice A: each call is a read of the Oracle. A vessel that started without its Oracle (startup goes on
+    without one) runs the same governed read directly.
+    """
 
     def __init__(
         self,
         *,
         reader: EventLogReaderProtocol,
         audit_sink: EventLogQueryAuditSink,
+        oracle: Any = None,
     ) -> None:
-        self._reader = reader
         self._audit_sink = audit_sink
+        self._read: EventLogRead = (
+            GovernedEventLogRead(reader=reader, audit_sink=audit_sink).read
+            if oracle is None
+            else oracle.read_event_log
+        )
 
     @property
     def tool_id(self) -> str:
@@ -520,99 +647,13 @@ class EventLogQueryTool:
         context: dict[str, object] | None = None,
     ) -> ToolResult:
         actor_id, department, rank, held = self._authorization_context(context)
-        if (
-            department not in _ALLOWED_DEPARTMENTS
-            or rank not in _ALLOWED_RANKS
-            or held is None
-            or not permission_includes(held, ToolPermission.READ)
-        ):
-            await self._best_effort_audit(
-                EventLogQueryAudit(
-                    actor_id=actor_id,
-                    department=department,
-                    rank=rank,
-                    outcome="denied",
-                    parameter_names=_parameter_names(params, 10),
-                    window_seconds=None,
-                    aggregate="none",
-                    matched_count=0,
-                    returned_count=0,
-                    truncated=False,
-                ),
-                log_failure=True,
-            )
-            return ToolResult(error="event_log_query_denied")
-
-        try:
-            parsed = _parse_query(params)
-        except _InvalidRequest as exc:
-            names, window_seconds, aggregate = _raw_audit_details(params)
-            await self._best_effort_audit(
-                EventLogQueryAudit(
-                    actor_id=actor_id,
-                    department=department,
-                    rank=rank,
-                    outcome="invalid",
-                    parameter_names=names,
-                    window_seconds=window_seconds,
-                    aggregate=aggregate,
-                    matched_count=0,
-                    returned_count=0,
-                    truncated=False,
-                ),
-                log_failure=True,
-            )
-            return ToolResult(error=f"event_log_query_invalid:{exc.code}")
-
-        try:
-            batch = await self._reader.query_governed(parsed.spec)
-            if not batch.available:
-                return ToolResult(error="event_log_query_unavailable")
-            output = _build_output(parsed, batch)
-        except Exception:
-            logger.warning(
-                "Governed EventLog query failed before return; suppressing all "
-                "rows and returning the stable failure code"
-            )
-            await self._best_effort_audit(
-                EventLogQueryAudit(
-                    actor_id=actor_id,
-                    department=department,
-                    rank=rank,
-                    outcome="failed",
-                    parameter_names=parsed.parameter_names,
-                    window_seconds=parsed.window_seconds,
-                    aggregate=parsed.spec.aggregate,
-                    matched_count=0,
-                    returned_count=0,
-                    truncated=False,
-                ),
-                log_failure=True,
-            )
-            return ToolResult(error="event_log_query_failed")
-
-        audit = EventLogQueryAudit(
-            actor_id=actor_id,
-            department=department,
-            rank=rank,
-            outcome="success",
-            parameter_names=parsed.parameter_names,
-            window_seconds=parsed.window_seconds,
-            aggregate=parsed.spec.aggregate,
-            matched_count=batch.matched_count,
-            returned_count=int(output["returned_count"]),
-            truncated=bool(output["truncated"]),
+        result = await self._read(
+            params, caller=EventLogCaller(actor_id=actor_id, department=department, rank=rank, held=held),
         )
-        try:
-            if await self._audit_sink.audit_governed_query(audit) is not True:
-                raise RuntimeError("governance audit did not commit")
-        except Exception:
-            logger.warning(
-                "Governed EventLog success audit failed; suppressing all rows "
-                "and returning the stable failure code"
-            )
-            return ToolResult(error="event_log_query_failed")
-        return ToolResult(output=output)
+        if result.output is not None:
+            return ToolResult(output=result.output)
+        # The code is one of denied, invalid:<what>, unavailable or failed: the error texts AD-1129 gave this tool.
+        return ToolResult(error=f"event_log_query_{result.code}")
 
     async def audit_denied_invocation(
         self,
@@ -629,7 +670,7 @@ class EventLogQueryTool:
             department=department,
             rank=rank,
             outcome="denied",
-            parameter_names=tuple(sorted(parameter_names[:10])),
+            parameter_names=tuple(sorted(_storable_name(name) for name in parameter_names[:10])),
             window_seconds=None,
             aggregate="none",
             matched_count=0,
@@ -662,23 +703,3 @@ class EventLogQueryTool:
         except ValueError:
             held = None
         return actor, department_value, rank_value, held
-
-    async def _best_effort_audit(
-        self,
-        audit: EventLogQueryAudit,
-        *,
-        log_failure: bool,
-    ) -> None:
-        try:
-            committed = await self._audit_sink.audit_governed_query(audit)
-            if committed is not True and log_failure:
-                logger.warning(
-                    "Governed EventLog attempt audit was unavailable; preserving "
-                    "the stable denied, invalid, or failed result"
-                )
-        except Exception:
-            if log_failure:
-                logger.warning(
-                    "Governed EventLog attempt audit failed; preserving the "
-                    "stable denied, invalid, or failed result"
-                )
