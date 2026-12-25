@@ -741,6 +741,14 @@ async def _boot_runtime(
     return runtime, config, console
 
 
+# BF-1047 slice 2b (#2106): how long the console and the server path wait for runtime.stop() before they
+# cancel it and end the process. It is longer than the limits of the steps a healthy stop can need, taken
+# together: the grace waits (5 s), a running dream (30 s by default), and the crew's queues, which stop at
+# the same time (15 s, and 5 s for shed messages). It is no hard deadline: a session consolidation that is
+# running when it fires gets its own budget again (BF-303), and the stop then goes on to its end.
+# The Bridge route has no bound. Not a setting: the steps have theirs.
+_RUNTIME_STOP_BOUND_S = 60
+
 # BF-1047 (#2106): the probos.log record of how the console or server path's bounded runtime.stop()
 # ended, written just before that path ends the process with os._exit(0). The console messages stay as
 # they were. With the route's "/api/system/shutdown calling os._exit(0)" line, a stop the process ends
@@ -751,7 +759,7 @@ _STOP_LOG = logging.getLogger("probos.stop")
 # from the INFO file handler.
 _STOP_LOG.setLevel(logging.WARNING)
 _STOP_RETURNED = "runtime.stop() returned"
-_STOP_BOUND = "the 10 s bound ended runtime.stop() (wait_for raised TimeoutError)"
+_STOP_BOUND = f"the {_RUNTIME_STOP_BOUND_S} s bound ended runtime.stop() (wait_for raised TimeoutError)"
 _STOP_RAISED = "runtime.stop() raised"
 _STOP_INTERRUPTED = "runtime.stop() was interrupted (KeyboardInterrupt or SystemExit)"
 _STOP_UNFINISHED = "runtime.stop() did not finish (the task awaiting it was cancelled)"
@@ -793,7 +801,8 @@ async def _await_runtime_stop(
 ) -> bool:
     """BF-1047: await the caller's bounded runtime.stop(), print its outcome and log it.
 
-    ``bounded_stop`` is the caller's ``runtime.stop()`` bounded to 10 s by ``asyncio.wait_for``, and ``path``
+    ``bounded_stop`` is the caller's ``runtime.stop()`` under ``asyncio.wait_for`` with
+    ``_RUNTIME_STOP_BOUND_S``, and ``path``
     is ``"console"`` or ``"server"``. The console messages are the ones both paths printed before: the
     console path printed nothing for an interruption of its stop and lets it propagate. In a ``finally``
     it writes one WARNING line to the ``probos.stop`` logger (``_log_runtime_stop_end``): the outcome,
@@ -810,7 +819,7 @@ async def _await_runtime_stop(
         console.print(" [green]done[/green]")
     except asyncio.TimeoutError:
         outcome = _STOP_BOUND
-        console.print(" [yellow]timed out (10s)[/yellow]")
+        console.print(f" [yellow]timed out ({_RUNTIME_STOP_BOUND_S}s)[/yellow]")
     except (KeyboardInterrupt, SystemExit):
         outcome = _STOP_INTERRUPTED
         if path != "server":
@@ -865,7 +874,7 @@ async def _boot_and_run(config_path: Path | None = None, fresh: bool = False, da
                 runtime,
                 console,
                 "console",
-                asyncio.wait_for(runtime.stop(reason=getattr(shell, '_quit_reason', '')), timeout=10),
+                asyncio.wait_for(runtime.stop(reason=getattr(shell, '_quit_reason', '')), timeout=_RUNTIME_STOP_BOUND_S),
             )
         finally:
             console.print("[dim]ProbOS stopped.[/dim]")
@@ -1148,7 +1157,7 @@ async def _serve(
         runtime_closed = False
         try:
             runtime_closed = await _await_runtime_stop(
-                runtime, console, "server", asyncio.wait_for(runtime.stop(), timeout=10),
+                runtime, console, "server", asyncio.wait_for(runtime.stop(), timeout=_RUNTIME_STOP_BOUND_S),
             )
         finally:
             console.print("[dim]ProbOS stopped.[/dim]")

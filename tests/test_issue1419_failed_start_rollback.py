@@ -1356,6 +1356,7 @@ def _stocked_runtime(
     runtime.intent_bus = SimpleNamespace(
         close_to_new_dispatches=lambda: None,
         _agent_queues={"agent-q": SimpleNamespace(
+            request_shutdown=lambda: None,
             shutdown=_async_hook(calls, "agent_queue.shutdown", error_for("cognitive queue shutdown")),
         )},
     )
