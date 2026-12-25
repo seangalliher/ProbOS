@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1956 -- BF-1023 slice 2: a greeting gives way to the Captain, also on the vessel (2026-12-24, #1956)
+- **The rule.** A turn the HXI started on its own is saved only when the Captain said nothing in that thread since it began. The question is asked before the reply has any effect (the hold queue, the memory) and again right before the save.
+- **Why a count.** Messages are only added, and they go only with their thread, so the number of the Captain's messages in a thread only grows while it exists. A larger number means that he spoke, whatever the clock says and however many crew rows came after his. The first draft looked at the newest 50 rows; review showed that a busy thread pushes his words out of that view.
+- **A thread goes whole or not at all.** The retention sweep and the deletion of a thread removed the messages and the thread row as separate steps. A message saved between them kept the thread and lost its history, and the count fell. Each removal is now one transaction, so the count holds and so does the history.
+- **When in doubt, keep.** A count that fails is not evidence that the Captain spoke. That check has no result, a warning says so, and the next check decides; when none is left, the greeting is kept.
+- **Rejected.** One check at the save: the memory of the greeting exists by then, and a held greeting already turns away the Captain's next message. A counter in the route: it misses the Captain's rows that other routes write. A cancel sent by the HXI: a second request that can be late itself.
+
 ### #1960 -- BF-1026 slice 1: a change of ambient vision holds at the next frame, for the whole type (2026-12-24, #1960)
 - **The rule.** A route that changes a member's ambient vision also changes the running consumer's list, for every registered agent of that type. The list after a change is the list a restart would build. A revoke may not wait for a restart.
 - **Why the type.** The crew directory, the override file and startup all hold the setting per agent type; the consumer was the one place that did not follow.

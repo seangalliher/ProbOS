@@ -1,5 +1,10 @@
 # ProbOS Progress
 
+**#1956 (2026-12-24), BF-1023 slice 2 -- a call greeting the Captain spoke over is not saved.**
+- **Cause.** The member's greeting at the start of a call takes seconds. When the Captain spoke first, the HXI dropped its own copy, but the vessel still saved the greeting in the transcript, stored it as a memory, and could hold it for a model that was down, which turned away the Captain's next message.
+- **Change.** A greeting turn counts the Captain's messages in the thread at its start and again after the model answered and right before the save (a new exact count in the thread store). If there are more, nothing is saved and the answer is marked `system`, which the HXI already ignores. Ordinary turns are untouched. So that the count can be trusted, the thread store now removes a thread and its messages in one transaction, in the retention sweep and in a deletion by hand; before, a message saved between the two steps left a thread without its history. Tests: `tests/test_bf1023_late_call_greeting.py`. Contract `prompts/bf-1023-s2-a-call-greeting-the-captain-spoke-over-is-not-saved.md`.
+- **Not in this slice.** A 1:1 with no talk on screen still greets, and there is no setting for the 30 minutes. If the Captain speaks in the last moment, while the reply is being finished, the member may still remember the greeting. The live check of #1956 is still to pass.
+
 **#1960 (2026-12-24), BF-1026 slice 1 -- a grant or a revoke of ambient vision takes effect at the next frame.**
 - **Cause.** The vision consumer took its list of members once, at startup. Both routes that change the setting changed the crew directory only, so a granted member saw nothing until a restart, and a revoked member kept getting frames in working memory and on episodes.
 - **Change.** Both routes now tell the running consumer, for every agent of the type, as startup does. A proactive notice goes only to a member who got the frame. No UI change, no new setting. Tests: `tests/test_bf1026_ambient_vision_live.py`. Contract `prompts/bf-1026-s1-a-grant-or-revoke-of-ambient-vision-takes-effect-live.md`.
