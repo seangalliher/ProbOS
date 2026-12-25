@@ -740,7 +740,8 @@ PT-E23 replaces the end of the arm effect: the call arm, the chat arm and the de
     // reply is SPOKEN is decided for each reply, in ``sendText``, by the BF-671 live output policy, so the Captain can
     // talk to an agent and read text replies without enabling any voice output.
     //
-    // The open thread is read live (``transcriptOwnerRef``) and is not a dependency: a re-arm would drop held speech.
+    // The open thread is read from the tab's last render (``transcriptOwnerRef``) and is not a dependency: a re-arm
+    // would drop held speech.
     endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends
     let ending = false; // BF-1025 S2a: set when this view ends the arm
     const heldIn: string[] = []; // BF-1135: the thread open at each of his held utterances
@@ -762,8 +763,9 @@ PT-E23 replaces the end of the arm effect: the call arm, the chat arm and the de
       // Fire-and-forget: the controller only awaits the submit's start, then goes to silence_pending (mic stays live).
       submitTranscript: async (text: string) => {
         const heldThreads = heldIn.splice(0);
-        // BF-1135: held words never go to another thread. The controller joins them into one text, so one utterance said
-        // elsewhere keeps all of it back. Words said before the chat had a thread name none: the first answer names one.
+        // BF-1135: held words are fenced against the thread from the tab's last render. The controller joins them into one
+        // text, so one utterance said elsewhere keeps all of it back. Words said before the chat had a thread name none:
+        // the first answer names one.
         if (heldThreads.some((id) => id !== transcriptOwnerRef.current.threadId)) {
           setCrewScopeNotice({
             agentId: armAgentId,
@@ -918,8 +920,8 @@ PT-E23 replaces the end of the arm effect: the call arm, the chat arm and the de
 =======
   /** BF-1025 S1 (#1959): the "the agent's turn is not over" signal (a reply is pending or speech is
    *  playing). When given, the release timer counts only quiet time: it disarms after
-   *  ``silenceTimeoutMs`` with this false, and trusts it for at most REPLY_HOLD_MAX_MS after the
-   *  Captain's last utterance. When omitted, the timer runs once, from the moment
+   *  ``silenceTimeoutMs`` with this false, and trusts it for at most REPLY_HOLD_MAX_MS from
+   *  the release period's start. When omitted, the timer runs once, from the moment
    *  ``markAgentReplyComplete`` or the submit starts it. */
 >>>>>>> REPLACE
 ```
@@ -987,7 +989,7 @@ The controller's remaining comments that speak of "the 1:1 path" or "the call pa
 | TVW | `ui/src/components/profile/__tests__/ProfileChatTab.voicewave.test.tsx` |
 | TBI | `ui/src/audio/__tests__/conversationController.bargeIn.bf1025s2b2.test.ts` |
 
-- stage `tests` = TP, T290-E1, T290-E2, T718-E1, T718-E2, T918, TAC-E1 to TAC-E6, TF9-E1 to TF9-E13, TPS-E1, TPS-E2, TVW-E1, TVW-E2, TBI-E1, and T767 deleted
+- stage `tests` = TP, T290-E1 to T290-E4, T718-E1 to T718-E4, T918, TAC-E1 to TAC-E8, TF9-E1 to TF9-E13, TPS-E1, TPS-E2, TVW-E1, TVW-E2, TBI-E1, and T767 deleted
 
 **New and ported cases**
 
@@ -1810,6 +1812,32 @@ describe('BF-1135 the 1:1 chat\'s open mic sends through the composer\'s send pa
 >>>>>>> REPLACE
 ```
 
+**T290-E3** (M1)
+
+```
+<<<<<<< SEARCH
+  disarmConversationModeMock: vi.fn(),
+  markAgentReplyCompleteMock: vi.fn(),
+  armWhisperSttMock: vi.fn(),
+=======
+  disarmConversationModeMock: vi.fn(),
+  armWhisperSttMock: vi.fn(),
+>>>>>>> REPLACE
+```
+
+**T290-E4** (M1)
+
+```
+<<<<<<< SEARCH
+  disarmConversationMode: mocks.disarmConversationModeMock,
+  markAgentReplyComplete: mocks.markAgentReplyCompleteMock,
+}));
+=======
+  disarmConversationMode: mocks.disarmConversationModeMock,
+}));
+>>>>>>> REPLACE
+```
+
 **T718-E1** (M1)
 
 ```
@@ -1939,6 +1967,32 @@ describe('BF-1135 the 1:1 chat\'s open mic sends through the composer\'s send pa
       .toEqual({ canListen: true, replyActive: false });
   });
 });
+>>>>>>> REPLACE
+```
+
+**T718-E3** (M1)
+
+```
+<<<<<<< SEARCH
+  disarmConversationMode: vi.fn(),
+  markAgentReplyComplete: vi.fn(),
+  speakMeetingReplies: vi.fn(),
+=======
+  disarmConversationMode: vi.fn(),
+  speakMeetingReplies: vi.fn(),
+>>>>>>> REPLACE
+```
+
+**T718-E4** (M1)
+
+```
+<<<<<<< SEARCH
+  disarmConversationMode: mocks.disarmConversationMode,
+  markAgentReplyComplete: mocks.markAgentReplyComplete,
+}));
+=======
+  disarmConversationMode: mocks.disarmConversationMode,
+}));
 >>>>>>> REPLACE
 ```
 
@@ -2647,6 +2701,32 @@ describe('BF-918 M7: a pipelined reply is one reply for the mic', () => {
 >>>>>>> REPLACE
 ```
 
+**TAC-E7** (M1)
+
+```
+<<<<<<< SEARCH
+  disarmConversationMode: vi.fn(),
+  markAgentReplyComplete: vi.fn(),
+  speakMeetingReplies: vi.fn(),
+=======
+  disarmConversationMode: vi.fn(),
+  speakMeetingReplies: vi.fn(),
+>>>>>>> REPLACE
+```
+
+**TAC-E8** (M1)
+
+```
+<<<<<<< SEARCH
+  disarmConversationMode: mocks.disarmConversationMode,
+  markAgentReplyComplete: mocks.markAgentReplyComplete,
+}));
+=======
+  disarmConversationMode: mocks.disarmConversationMode,
+}));
+>>>>>>> REPLACE
+```
+
 **TF9-E1** (M1)
 
 ```
@@ -3008,7 +3088,7 @@ describe('BF-1135 (#2034 F286): agentSpeaking(\'chat\')', () => {
 >>>>>>> REPLACE
 ```
 
-The blocks of stage `tests`, in full: TP, T918, T290-E1, T290-E2, T718-E1, T718-E2, TAC-E1 to TAC-E6, TF9-E1 to TF9-E13, TPS-E1, TPS-E2, TVW-E1, TVW-E2, TBI-E1, and T767 deleted. This list and the line under the test-key table say the same.
+The blocks of stage `tests`, in full: TP, T918, T290-E1 to T290-E4, T718-E1 to T718-E4, TAC-E1 to TAC-E8, TF9-E1 to TF9-E13, TPS-E1, TPS-E2, TVW-E1, TVW-E2, TBI-E1, and T767 deleted. This list and the line under the test-key table say the same.
 
 ## 5. Enumeration
 
@@ -3160,7 +3240,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 - **The rule.** In conversation mode the profile chat makes one arm for the 1:1 chat and the call, and hands each spoken turn to `sendText`. There is one place that builds a turn's history, names its thread, reads a refusal, recognises a vessel note and speaks the reply.
 - **Why.** The conversation controller had a send path of its own, and it drifted: it posted the history under a key the vessel does not read, named no thread, dropped a policy refusal, took a vessel note for the agent's words and posted overlapping turns. Repairing each inside the controller would have kept two paths to hold in step.
 - **Speech leaves the composer alone,** in calls too. A typed draft and an attachment wait for Send, and the composer takes typing while a spoken turn is unanswered.
-- **Held words belong to the thread they were said in.** The arm reads the open thread live instead of re-arming on a switch, because a re-arm drops held words without a sign. If any part of them was said in a thread other than the one open when they would go, none of them is sent, and the notice repeats them.
+- **Held words belong to the thread they were said in.** The arm reads the open thread from the tab's last render instead of re-arming on a switch, because a re-arm drops held words without a sign. If any part of them was said in a thread other than the one open when they would go, none of them is sent, and the notice repeats them.
 - **Words are not dropped at the hold bound.** The thread fence names held words that cannot go to the open thread and leaves the mic armed. Words that pass that fence and reach `sendText` while the previous send is still pending are named and release the mic; in calls those words vanished before. If the previous send has finished, they go as the next turn.
 - **Rejected.** Renaming the history key alone; clearing the draft in calls only; a union type for the turn's origin.
 - **Later.** The controller's own post has no production caller now. Its removal is a slice of its own, because it rewrites that module's tests.
