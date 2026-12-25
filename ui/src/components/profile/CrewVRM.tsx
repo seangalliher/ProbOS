@@ -131,6 +131,13 @@ export function applyRestingExpressionMultiMesh(
   return updated;
 }
 
+/** AD-1364: whether the rig faces away from the camera before `rotateVRM0` turns it (VRM 0). In the T-pose its left
+ *  arm then lies along -X, and rotations about X and Z change sign. Read from the rig, not from the file's version. */
+function facesBack(vrm: VRM): boolean {
+  const elbow = vrm.humanoid?.getNormalizedBoneNode(VRMHumanBoneName.LeftLowerArm);
+  return elbow ? elbow.position.x < 0 : false;
+}
+
 /** Set a relaxed A-pose so VRMs without an animation clip don't ship as
  *  T-pose ("arms straight out"). Most VRMs default arms ~90° outward; this
  *  rotates upper arms ~60° down at the shoulder and adds a small elbow bend. */
@@ -141,16 +148,15 @@ function applyAPose(vrm: VRM): void {
     const node = h.getNormalizedBoneNode(name);
     if (node) node.rotation.set(x, y, z);
   };
-  // Z-rotation on shoulders pulls arms down. Sign convention varies by VRM
-  // exporter — for VRoid/most VRM 0.x the LEFT upper arm needs negative Z and
-  // the RIGHT needs positive Z (the opposite of T-pose intuition).
-  set(VRMHumanBoneName.LeftUpperArm, 0, 0, -1.2);
-  set(VRMHumanBoneName.RightUpperArm, 0, 0, 1.2);
-  set(VRMHumanBoneName.LeftLowerArm, 0, -0.15, -0.1);
-  set(VRMHumanBoneName.RightLowerArm, 0, 0.15, 0.1);
+  // A left arm along +X comes down with a negative Z rotation, one along -X with a positive one.
+  const side = facesBack(vrm) ? -1 : 1;
+  set(VRMHumanBoneName.LeftUpperArm, 0, 0, -1.2 * side);
+  set(VRMHumanBoneName.RightUpperArm, 0, 0, 1.2 * side);
+  set(VRMHumanBoneName.LeftLowerArm, 0, -0.15, -0.1 * side);
+  set(VRMHumanBoneName.RightLowerArm, 0, 0.15, 0.1 * side);
   // Slight shoulder relax.
-  set(VRMHumanBoneName.LeftShoulder, 0, 0, -0.05);
-  set(VRMHumanBoneName.RightShoulder, 0, 0, 0.05);
+  set(VRMHumanBoneName.LeftShoulder, 0, 0, -0.05 * side);
+  set(VRMHumanBoneName.RightShoulder, 0, 0, 0.05 * side);
 }
 
 function applyExpressionsFromSignals(vrm: VRM, signals: AgentSignals, overrides: Record<string, number>): void {
