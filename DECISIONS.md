@@ -10,6 +10,21 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1134 -- a lesson-start answer must name the crew member it was asked for (2026-12-25, #1990 UH-F22, UH-F25)
+- **The rule.** `startLesson` accepts an answer only when its snapshot's `agent_id` equals the id the lesson was started for; any other answer is "not understood" and nothing of it is applied. After an answer that was not understood the tab reads the lesson status again, because a lesson may have started. A failure to obtain an HTTP response (`kind: 'error'` with `status: null`) does not cause another read.
+- **Reach.** An answer about another crew member is injected-only: the vessel does not send one. An answer that is not understood can also be a success answer whose body was cut off on the way, which is ordinary in kind and rare.
+- **Why the equality is safe.** The tab passes the id the lessons status lists, which is the runtime id the vessel stores in the lesson and answers with. The route also takes a certificate UUID or DID and answers the runtime id, so a later caller that sends one of those must compare differently.
+- **Where.** In the API layer, where BF-1098 already compares the lesson id of an action's answer.
+- **Rejected.** Comparing in `LessonStart`; refusing in `readStartAnswer`, which does not know the requested id; clearing the alert after the re-read, because with no lesson running it is the only account of what happened.
+
+### BF-1133 -- Compact shows the hearing block as a strip in its column (2026-12-25, #1990 UH-F5, #2034 F77)
+- **The rule.** `HearingStatus` has two placements. `corner`, the default, is the full HXI's: fixed, stacked away from the selected corner, clear of the camera and screen indicators, its rect published as an inset. `flow` is Compact's: a wrapping strip between the title bar and the chat, with the same rows, Mute buttons, listening indicator, notices and speech line. It publishes no inset, because it covers nothing beside it.
+- **Why.** Compact arms the same speech microphone with the same guard, but it said nothing: no indicator while a crew member listened, no Mute, and no word when the guard refused the microphone. AD-1378 S1-H had recorded that gap as its follow-up F3.
+- **One lifecycle.** `HearingStatus` runs `useHearingLifecycle` above its early return, and Compact mounts it without a condition, so Compact's own call is gone. Two calls would read twice and post the playback signal twice.
+- **No scroll box.** The block is a privacy indicator, and an indicator that is scrolled away is hidden. The strip takes its height from the chat instead, so the chat moves when it appears.
+- **AD-1435's switch now reaches Compact.** That entry says Compact has no corner label and so nothing to hide. Now it shows the same line, and the same per-browser switch hides it there. A refusal still shows.
+- **Rejected.** The corner block in a 480 px window, which covers the title bar button or the chat; a second component for Compact; space reserved when idle.
+
 ### AD-1364 S1b -- body clips move the body and follow the call status; the head stays with the status cues (2026-12-25, #1874)
 - **The rule.** A tile's one `CallStatus` (AD-1434) picks one body state, and the avatar plays that state's clip: speaking to talking; listening to listening; heard, thinking and still_thinking to thinking; idle and failed to idle. This wires the mapping that AD-1434 recorded and left unwired. The clip played is the state's own, else the idle clip, else none, and then the resting arms return. A group tile is talking for the speaker and idle for the rest. No `bodyState`, no clip: that is the avatar popout, and a tile under reduced motion.
 - **Where it is derived.** The map is in `callStatus.ts` and `MeetingView.tsx` passes the result, so the text, the ring, the cues and the body of a tile come from one `CallStatus` and cannot disagree. Rejected: deriving it inside `CrewVRM`, because S4's gestures will not follow the status.
