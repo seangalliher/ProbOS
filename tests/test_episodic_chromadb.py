@@ -66,13 +66,15 @@ async def test_issue1370_real_availability_empty_start_and_stop(tmp_path: Path, 
         result = await service.get_memory_state("subject")
         assert result["episode_count"] == 0
         assert result["measurement"]["status"] == "available"
-        assert collection.calls == [("count", None)]
+        # AD-1390 repoint (D9, #1966): the number comes from the rows of one read; count() is no longer called first.
+        assert collection.calls == [("get", ["metadatas"])]
     finally:
         await memory.stop()
     assert calls == ["open", "close"]
     assert memory.is_available is False
     assert (await service.get_memory_state("subject"))["episode_count"] == "unknown"
-    assert collection.calls == [("count", None)]
+    # AD-1390 repoint (D9, #1966): the number comes from the rows of one read; count() is no longer called first.
+    assert collection.calls == [("get", ["metadatas"])]
 
 
 @pytest.mark.asyncio
@@ -104,7 +106,8 @@ async def test_issue1370_real_count_is_unbounded_membership_not_recall(tmp_path:
         result = await service.get_memory_state("sovereign")
         assert result["episode_count"] == 254
         assert result["measurement"]["population"] == "stored_agent_membership"
-        assert collection.calls == [("count", None), ("get", ["metadatas"])] * 4
+        # AD-1390 repoint (D9, #1966): the number comes from the rows of one read; count() is no longer called first.
+        assert collection.calls == [("get", ["metadatas"])] * 4
     finally:
         await memory.stop()
 

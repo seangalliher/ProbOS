@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 THREAD_NAME = "probos-loop-stall-sampler"
 _STACK_DEPTH = 12
 _JOIN_TIMEOUT_S = 1.0
+_beating: LoopStallSampler | None = None  # AD-1390: the sampler whose heartbeat runs now; see loop_late_ms
 
 
 def _innermost_frames(thread_id: int, depth: int) -> str:
@@ -130,6 +131,7 @@ class LoopStallSampler:
         self.checks = 0
         self.stall_count = 0
         self.resume_count = 0
+        self._late_s = 0.0  # AD-1390: how late the heartbeats came, summed; written and read on the loop's thread only
 
     async def run(self) -> None:
         """Beat on the running loop and watch it from a daemon thread until cancelled.
@@ -149,17 +151,32 @@ class LoopStallSampler:
         )
         self._thread = thread
         thread.start()
+        global _beating
+        _beating = self
         try:
             while True:
                 with self._lock:
                     now = self._clock()
                     if self._last_beat == self._stalled_beat:  # the first beat after the stall the thread found
                         self._resume_gap_s = now - self._last_beat
+                    self._late_s += max(0.0, now - self._last_beat - self._tick_s)
                     self._last_beat = now
                 await asyncio.sleep(self._tick_s)
         finally:  # nothing on the cancellation path logs before the stop event is set
             self._stop.set()
+            if _beating is self:
+                _beating = None
             thread.join(timeout=_JOIN_TIMEOUT_S)
+
+    def late_ms(self) -> float:
+        """AD-1390 (#1966): the running total of the loop's lateness in milliseconds, stalls under the threshold too.
+
+        Each beat adds how long after its tick it came. The overdue part of the next beat is added here, so a stall is
+        in the total as soon as the loop runs again, before its beat. A stall counts for up to one tick less than it
+        lasted. Call it on the loop's thread: only that thread writes the two values.
+        """
+        overdue_s = max(0.0, self._clock() - self._last_beat - self._tick_s)
+        return (self._late_s + overdue_s) * 1000.0
 
     def _ended(self, loop: asyncio.AbstractEventLoop) -> bool:
         """True once the thread should end: told to stop, the loop closed, or ``active`` says no."""
@@ -212,3 +229,8 @@ class LoopStallSampler:
                     _drop(error)
         except Exception as error:  # the wait itself: the thread ends
             _drop(error)
+
+
+def loop_late_ms() -> float | None:
+    """AD-1390 (#1966): the running sampler's ``late_ms``, or None when no heartbeat runs (the sampler is off)."""
+    return None if _beating is None else _beating.late_ms()
