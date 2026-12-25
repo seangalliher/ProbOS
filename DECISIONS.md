@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1927 -- BF-1018 slice 3: only a restore makes an archived episode live (2026-12-25, #1927)
+- **The rule.** `EpisodicMemory.seed()` never adds an id that the episode archive holds. `restore_from_archive` is the one way back to live memory. A new bulk path into the live store has to keep the same rule.
+- **Under the store write lock.** The lookup, the check for live ids and the add run under one hold of that lock. The order alone was not enough: an episode that is live at the lookup and archived while the lookup is awaited would pass both checks.
+- **When the archive cannot be read, nothing is seeded.** The copies stay in the knowledge store for the next start. Seeding them would undo the archive's work without a trace.
+- **Rejected.** Filtering in warm boot, which leaves the rule to each caller; ending the episode warm boot, which still fills a new or lost store; deleting the knowledge store's copy at archiving, which makes two stores depend on each other.
+
 ### #2106 -- BF-1047 slice 2a: working memory is written at the start of a stop and again near its end (2026-12-24, #2106)
 - **The rule.** A stop writes the crew's working memory directly after the `stopping` event row, before the Ward Room post, the grace waits and Phase 1, and once more after the turns have ended. The second write replaces the first. The session record, the crew orchestrator's stop and the long-run settle (at most 2 s) come before that row, so a stop that ends in them is not covered. The first write stays behind the started guard: ahead of it, a stop during a boot could replace the last session's rows with memory that was not restored yet. Work added to `shutdown()` that can wait does not go between the `stopping` event row and the first write.
 - **Why both.** The first alone would lose the last turns of every stop; the last alone lost whole sessions. Live stops ended in two different phases, so there was no single later place that would have saved them all.
