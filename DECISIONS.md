@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1436 -- on a live call the crew member judges the length of its turn (2026-12-25, #2262)
+- **The rule.** A turn in a live call carries one key in its params, set from the thread's AD-920 flag, and the system prompt then says that the turn is spoken and how to judge the moment. The text names what to weigh and never a length.
+- **Whose word counts.** The block stands after the AD-950 text, because its offer of more is that turn's forward move, and before the `/personality` overlay. So a style the Captain set, and what he asks for, come before the crew member's own judgment.
+- **The call as it is now.** A held turn is replayed for the thread as it stands at that moment. A failed read of the thread costs the guidance, never the answer.
+- **Why no limit.** The Captain asked for judgment, not for short replies: a report he asked for, or an urgent matter, must be whole. Too little is a miss as much as too much.
+- **Rejected.** A word or token limit, a trim after the model, a second model call that shortens or grades, a classifier of the moment, a setting, and a change of the AD-950 text, which also serves text chats.
+
 ### #2106 -- BF-1047 slice 2a: working memory is written at the start of a stop and again near its end (2026-12-24, #2106)
 - **The rule.** A stop writes the crew's working memory directly after the `stopping` event row, before the Ward Room post, the grace waits and Phase 1, and once more after the turns have ended. The second write replaces the first. The session record, the crew orchestrator's stop and the long-run settle (at most 2 s) come before that row, so a stop that ends in them is not covered. The first write stays behind the started guard: ahead of it, a stop during a boot could replace the last session's rows with memory that was not restored yet. Work added to `shutdown()` that can wait does not go between the `stopping` event row and the first write.
 - **Why both.** The first alone would lose the last turns of every stop; the last alone lost whole sessions. Live stops ended in two different phases, so there was no single later place that would have saved them all.
