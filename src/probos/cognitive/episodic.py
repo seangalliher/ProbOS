@@ -1910,7 +1910,10 @@ class EpisodicMemory:
 
         Used for warm boot — does NOT trigger normal store() flow (no
         knowledge store hooks, no eviction). Skips episodes whose IDs
-        already exist in the collection.  Returns count of episodes seeded.
+        already exist in the collection and, from BF-1018 slice 3 (#1927), those the
+        AD-1340 archive holds: only ``restore_from_archive`` makes an archived episode
+        live again. When the archive cannot be read, nothing is seeded.  Returns count
+        of episodes seeded.
         """
         if not self._collection or not episodes:
             return 0
@@ -1921,34 +1924,52 @@ class EpisodicMemory:
         batch_docs: list[str] = []
         batch_metas: list[dict] = []
 
-        # Check which IDs already exist
-        existing_ids: set[str] = set()
-        try:
-            all_ids = [ep.id for ep in episodes]
-            result = self._collection.get(ids=all_ids)
-            if result and result["ids"]:
-                existing_ids = set(result["ids"])
-        except Exception:
-            logger.debug("Checking existing episode IDs failed", exc_info=True)
-
-        for ep in episodes:
-            if ep.id in existing_ids:
-                continue
-            batch_ids.append(ep.id)
-            batch_docs.append(self._prepare_document(ep))
-            batch_metas.append(self._episode_to_metadata(ep))
-            seeded += 1
-
-        if batch_ids:
+        all_ids = [ep.id for ep in episodes]
+        async with self._get_store_write_lock():  # BF-1018 slice 3: nothing is archived between the lookup and the add
+            # BF-1018 slice 3 (#1927): an archived episode stays archived. The knowledge store keeps a copy of it, and
+            # warm boot offers those copies at every start.
+            archived_ids: set[str] = set()
             try:
-                self._collection.add(
-                    ids=batch_ids,
-                    documents=batch_docs,
-                    metadatas=batch_metas,
+                archive = self._archive_or_none()
+                if archive is not None:  # BF-1018 slice 3: None is delete mode without an archive file
+                    archived_ids = {key[0] for key in await archive.archived_keys(all_ids)}
+            except Exception:
+                logger.warning(
+                    "BF-1018: the episode archive could not be read; none of the %d offered episode(s) was seeded",
+                    len(episodes), exc_info=True,
                 )
-            except Exception as e:
-                logger.warning("Seed batch add failed: %s", e)
-                seeded = 0
+                return 0  # BF-1018 slice 3: an archived id must not pass for a new one
+
+            # Check which IDs already exist
+            existing_ids: set[str] = set()
+            try:
+                result = self._collection.get(ids=all_ids)
+                if result and result["ids"]:
+                    existing_ids = set(result["ids"])
+            except Exception:
+                logger.debug("Checking existing episode IDs failed", exc_info=True)
+
+            archived_ids -= existing_ids  # a restored episode is live and keeps its archive row: it counts as live
+            episodes = [ep for ep in episodes if ep.id not in archived_ids]
+            for ep in episodes:
+                if ep.id in existing_ids:
+                    continue
+                batch_ids.append(ep.id)
+                batch_docs.append(self._prepare_document(ep))
+                batch_metas.append(self._episode_to_metadata(ep))
+                seeded += 1
+
+            if batch_ids:
+                try:
+                    self._collection.add(
+                        ids=batch_ids,
+                        documents=batch_docs,
+                        metadatas=batch_metas,
+                    )
+                except Exception as e:
+                    logger.warning("Seed batch add failed: %s", e)
+                    seeded = 0
+        logger.info("BF-1018: episode seed added %d, skipped %d archived and %d already live", seeded, len(archived_ids), len(existing_ids))
 
         # AD-567b: Populate FTS5 sidecar for seeded episodes
         if seeded > 0 and self._fts_db is not None:
