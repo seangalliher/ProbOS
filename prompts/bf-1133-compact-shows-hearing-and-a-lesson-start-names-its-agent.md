@@ -797,7 +797,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 ## Era V — Civilization (Phases 31-36)
 
 ### BF-1133 -- Compact shows the hearing block as a strip in its column (2026-12-25, #1990 UH-F5, #2034 F77)
-- **The rule.** `HearingStatus` has two placements. `corner`, the default, is the full HXI's: fixed, stacked below the camera and screen indicators, its rect published as an inset. `flow` is Compact's: a wrapping strip between the title bar and the chat, with the same rows, Mute buttons, listening indicator, notices and speech line. It publishes no inset, because it covers nothing beside it.
+- **The rule.** `HearingStatus` has two placements. `corner`, the default, is the full HXI's: fixed, stacked away from the selected corner, clear of the camera and screen indicators, its rect published as an inset. `flow` is Compact's: a wrapping strip between the title bar and the chat, with the same rows, Mute buttons, listening indicator, notices and speech line. It publishes no inset, because it covers nothing beside it.
 - **Why.** Compact arms the same speech microphone with the same guard, but it said nothing: no indicator while a crew member listened, no Mute, and no word when the guard refused the microphone. AD-1378 S1-H had recorded that gap as its follow-up F3.
 - **One lifecycle.** `HearingStatus` runs `useHearingLifecycle` above its early return, and Compact mounts it without a condition, so Compact's own call is gone. Two calls would read twice and post the playback signal twice.
 - **No scroll box.** The block is a privacy indicator, and an indicator that is scrolled away is hidden. The strip takes its height from the chat instead, so the chat moves when it appears.
