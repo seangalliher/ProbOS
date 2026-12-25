@@ -20,7 +20,7 @@ import { useScreenStore } from '../../store/useScreenStore';
 import { getCameraStream, startCameraStream, stopCameraStream } from '../../hooks/useCameraStream';
 import { getScreenStream } from '../../hooks/useScreenStream';
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
-import { CALL_IDLE, memberCallStatus, type CallStatus, type MemberCallStatus } from './callStatus';
+import { bodyStateFor, CALL_IDLE, memberCallStatus, type CallStatus, type MemberCallStatus } from './callStatus';
 
 const CAPTAIN_PARTICIPANT_ID = 'captain';
 
@@ -198,6 +198,7 @@ function AvatarSlot({
               onHeadY={setHeadTopY}
               restingExpression={appearance?.dsl?.expression_resting ?? null}
               callStatus={reducedMotion ? undefined : status.kind}
+              bodyState={reducedMotion ? undefined : bodyStateFor(status.kind)}
             />
           </Canvas>
         ) : (

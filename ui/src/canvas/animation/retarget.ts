@@ -1,106 +1,67 @@
-/** AD-721e: Bone retargeting from Mixamo (Quaternius CC0 source) to VRM
- *  Humanoid spec.
+/** AD-1364 S1b (#1874): puts a body clip of the animation pack onto a VRM.
  *
- *  Why this exists. Quaternius "Ultimate Animated Character Pack" (CC0) is
- *  rigged with Mixamo bone names (``mixamorig:Hips``, ``mixamorig:LeftArm``,
- *  ...). ``@pixiv/three-vrm`` Humanoid bones use unprefixed VRM Humanoid
- *  spec names (``hips``, ``leftUpperArm``, ...). ``THREE.AnimationMixer``
- *  matches ``KeyframeTrack.name`` to scene nodes by string match -- a
- *  Mixamo-rigged clip played directly against a VRM scene SILENTLY fails:
- *  the mixer ticks, time advances, no bones move, no console warning.
+ *  The pack is Quaternius' Universal Animation Library (CC0), the "Unreal-Godot" export: Unreal bone names, a T-pose
+ *  that faces +Z, and bones with their own turned axes. A VRM's normalized bones have no rotation in the T-pose, so a
+ *  bone's turn from its rest is `parentRest * q * inverse(boneRest)`, with both rests as world rotations in the clip's
+ *  file (the method of three-vrm's own Mixamo example).
  *
- *  Solution. Rewrite each track name from ``mixamorig:<X>.<channel>`` to
- *  ``<vrmName>.<channel>`` BEFORE ``mixer.clipAction(clip)``. Source bytes
- *  stay verbatim (no derivative-redistribution concerns; CC0 source is
- *  preserved on disk).
- *
- *  Tracks whose source bone has no VRM equivalent (e.g., individual finger
- *  bones, when the VRM doesn't define optional finger bones) are dropped.
- */
-
+ *  The mixer finds a node by name, so a track must carry the name of the VRM's real node, not its role. */
 import * as THREE from 'three';
+import type { VRMHumanBoneName } from '@pixiv/three-vrm';
 
-/** AD-721e: Mixamo -> VRM Humanoid bone-name map. Covers the 22 standard
- *  VRM Humanoid required bones. Finger / facial bones are intentionally
- *  omitted -- they are VRM-optional and silently dropped when missing. */
-export const MIXAMO_TO_VRM: Readonly<Record<string, string>> = Object.freeze({
-  'mixamorig:Hips': 'hips',
-  'mixamorig:Spine': 'spine',
-  'mixamorig:Spine1': 'chest',
-  'mixamorig:Spine2': 'upperChest',
-  'mixamorig:Neck': 'neck',
-  'mixamorig:Head': 'head',
-  'mixamorig:LeftShoulder': 'leftShoulder',
-  'mixamorig:LeftArm': 'leftUpperArm',
-  'mixamorig:LeftForeArm': 'leftLowerArm',
-  'mixamorig:LeftHand': 'leftHand',
-  'mixamorig:RightShoulder': 'rightShoulder',
-  'mixamorig:RightArm': 'rightUpperArm',
-  'mixamorig:RightForeArm': 'rightLowerArm',
-  'mixamorig:RightHand': 'rightHand',
-  'mixamorig:LeftUpLeg': 'leftUpperLeg',
-  'mixamorig:LeftLeg': 'leftLowerLeg',
-  'mixamorig:LeftFoot': 'leftFoot',
-  'mixamorig:LeftToeBase': 'leftToes',
-  'mixamorig:RightUpLeg': 'rightUpperLeg',
-  'mixamorig:RightLeg': 'rightLowerLeg',
-  'mixamorig:RightFoot': 'rightFoot',
-  'mixamorig:RightToeBase': 'rightToes',
-});
+/** Pack bone to VRM role. The neck and the head are left out: the call status moves them. Fingers are AD-1364 S3. */
+export const PACK_TO_VRM: ReadonlyMap<string, VRMHumanBoneName> = new Map<string, VRMHumanBoneName>([
+  ['pelvis', 'hips'],
+  ['spine_01', 'spine'],
+  ['spine_02', 'chest'],
+  ['spine_03', 'upperChest'],
+  ['clavicle_l', 'leftShoulder'],
+  ['upperarm_l', 'leftUpperArm'],
+  ['lowerarm_l', 'leftLowerArm'],
+  ['hand_l', 'leftHand'],
+  ['clavicle_r', 'rightShoulder'],
+  ['upperarm_r', 'rightUpperArm'],
+  ['lowerarm_r', 'rightLowerArm'],
+  ['hand_r', 'rightHand'],
+  ['thigh_l', 'leftUpperLeg'],
+  ['calf_l', 'leftLowerLeg'],
+  ['foot_l', 'leftFoot'],
+  ['ball_l', 'leftToes'],
+  ['thigh_r', 'rightUpperLeg'],
+  ['calf_r', 'rightLowerLeg'],
+  ['foot_r', 'rightFoot'],
+  ['ball_r', 'rightToes'],
+]);
 
-/** Parse a KeyframeTrack name like "mixamorig:LeftArm.quaternion" into its
- *  ``boneName`` and ``channel`` parts. Returns null when the track name is
- *  not Mixamo-shaped (e.g., a morph-target track) so the caller can
- *  forward it untouched. */
-export function _parseMixamoTrackName(
-  trackName: string,
-): { boneName: string; channel: string } | null {
-  const dotIdx = trackName.indexOf('.');
-  if (dotIdx <= 0) return null;
-  const boneName = trackName.slice(0, dotIdx);
-  const channel = trackName.slice(dotIdx + 1);
-  if (!boneName.startsWith('mixamorig:')) return null;
-  return { boneName, channel };
+interface NormalizedRig {
+  getNormalizedBoneNode(name: VRMHumanBoneName): THREE.Object3D | null;
 }
 
-/** AD-721e: Retarget a Mixamo-rigged AnimationClip to VRM Humanoid bone
- *  names. Returns a NEW clip with rewritten tracks; the input clip is
- *  unmodified (callers may cache the original for reuse).
- *
- *  Tracks for bones not in ``MIXAMO_TO_VRM`` are dropped with a debug
- *  log (typically finger bones not in the VRM Humanoid required set).
- *  Non-Mixamo tracks (e.g., morph-target tracks if any leak in) are
- *  passed through unchanged.
- */
-export function retargetMixamoToVRM(
-  clip: THREE.AnimationClip,
-): THREE.AnimationClip {
-  const out: THREE.KeyframeTrack[] = [];
-  let dropped = 0;
+/** Returns a new clip for `rig`, or null when no track of `clip` moves one of its bones. `source` is the clip's own
+ *  scene, still in its rest pose; no node of it may have a scale that is not positive and equal on all axes, or its
+ *  world rotations are not rotations. `facesBack`: the rig faces -Z (VRM 0). */
+export function retargetToVRM(
+  clip: THREE.AnimationClip, source: THREE.Object3D, rig: NormalizedRig, facesBack: boolean,
+): THREE.AnimationClip | null {
+  const sign = facesBack ? -1 : 1;
+  const tracks: THREE.KeyframeTrack[] = [];
+  const q = new THREE.Quaternion();
   for (const track of clip.tracks) {
-    const parsed = _parseMixamoTrackName(track.name);
-    if (parsed === null) {
-      // Non-Mixamo track -- pass through untouched.
-      out.push(track);
-      continue;
+    const [boneName, property] = track.name.split('.');
+    const role = property === 'quaternion' ? PACK_TO_VRM.get(boneName) : undefined;
+    const target = role === undefined ? null : rig.getNormalizedBoneNode(role);
+    const bone = target === null ? undefined : source.getObjectByName(boneName);
+    if (target === null || bone === undefined) continue;
+    const parentRest = new THREE.Quaternion();
+    bone.parent?.getWorldQuaternion(parentRest);
+    const undoRest = bone.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const out = track.clone();
+    out.name = `${target.name}.quaternion`;
+    for (let i = 0; i < out.values.length; i += 4) {
+      q.fromArray(out.values, i).premultiply(parentRest).multiply(undoRest);
+      out.values.set([sign * q.x, q.y, sign * q.z, q.w], i);
     }
-    const vrmName = MIXAMO_TO_VRM[parsed.boneName];
-    if (vrmName === undefined) {
-      dropped++;
-      continue;
-    }
-    // Clone the track with a rewritten name. Use ``clone()`` so the
-    // input clip stays intact for any other consumer.
-    const cloned = track.clone();
-    cloned.name = `${vrmName}.${parsed.channel}`;
-    out.push(cloned);
+    tracks.push(out);
   }
-  if (dropped > 0) {
-    // eslint-disable-next-line no-console
-    console.debug(
-      `[AD-721e retarget] clip=${clip.name} dropped ${dropped} ` +
-      `track(s) with no VRM Humanoid equivalent`,
-    );
-  }
-  return new THREE.AnimationClip(clip.name, clip.duration, out, clip.blendMode);
+  return tracks.length === 0 ? null : new THREE.AnimationClip(clip.name, clip.duration, tracks, clip.blendMode);
 }
