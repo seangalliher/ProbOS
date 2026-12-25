@@ -277,4 +277,23 @@ describe('AD-1364 S1b body clips', () => {
     step(5);
     expect(turn(), 'at thinking').toBeCloseTo(2, 2);
   });
+
+  it('B9 the neck undoes the turn of the torso, so the head keeps its direction, on a VRM 1 and a VRM 0 model', async () => {
+    const torso = { pelvis: [0.2, 0.2], spine_01: [0.3, 0.3], spine_02: [0.2, 0.2], spine_03: [0.2, 0.2] } as const;
+    for (const facing of [1, -1] as const) {
+      const avatar = await mountAvatar(facing, ['idle'], { bodyState: 'idle' });
+      const off = (bone: string): number =>
+        avatar.rig.raw(bone).getWorldQuaternion(new THREE.Quaternion()).angleTo(avatar.rig.scene.quaternion);
+      await deliver('idle', buildPack().gltf('idle', torso));
+      const necks: number[] = [];
+      step(10, () => { necks.push(off('neck')); });
+      expect(off('upperChest'), `facing ${facing}: premise: the clip turned the torso`).toBeGreaterThan(0.5);
+      expect(Math.max(...necks), `facing ${facing}: the neck, during the fade and after`).toBeLessThan(SAME);
+      avatar.show({});
+      step(10);
+      expect(off('upperChest'), `facing ${facing}: the torso is back at rest`).toBeLessThan(SAME);
+      expect(off('neck'), `facing ${facing}: the neck too`).toBeLessThan(SAME);
+      avatar.unmount();
+    }
+  });
 });

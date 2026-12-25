@@ -599,6 +599,17 @@ function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadE
       vrm.lookAt.yaw = cue.eyeYaw;
       vrm.lookAt.pitch = cue.eyePitch;
     }
+    // AD-1364: a clip turns the hips and the spine. The neck undoes that turn, so the head below keeps the direction it
+    // has without a clip, and eyes at rest look at the Captain. A node constraint on the head, the neck or a node
+    // above them can override this: `VRM.update` applies constraints after this write.
+    const neck = h?.getNormalizedBoneNode(VRMHumanBoneName.Neck);
+    if (neck) {
+      neck.quaternion.identity();
+      for (let bone = neck.parent; bone && bone !== h.normalizedHumanBonesRoot; bone = bone.parent) {
+        neck.quaternion.premultiply(bone.quaternion);
+      }
+      neck.quaternion.invert();
+    }
     const chest = h?.getNormalizedBoneNode(VRMHumanBoneName.Chest)
                 ?? h?.getNormalizedBoneNode(VRMHumanBoneName.UpperChest)
                 ?? h?.getNormalizedBoneNode(VRMHumanBoneName.Spine);
