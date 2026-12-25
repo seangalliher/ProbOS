@@ -1,4 +1,4 @@
-/** AD-1435 (#2260): whether the corner shows the normal "Speech mic" line. Kept per browser, as the microphone
+/** AD-1435 (#2260): whether HearingStatus shows the normal "Speech mic" line. Kept per browser, as the microphone
  *  choice is. The line is a privacy indicator, so only an explicit "off" hides it. This is about the label alone:
  *  speech detection does not read it. */
 export const SHOW_SPEECH_MIC_LABEL_KEY = 'hxi_show_speech_mic_status';

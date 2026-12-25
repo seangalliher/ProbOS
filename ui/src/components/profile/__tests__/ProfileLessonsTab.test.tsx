@@ -437,6 +437,61 @@ describe('Start', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/^Could not reach the vessel\.$/));
   });
 
+  it('F22-S1 a start answer about another crew member is not understood and is not applied', async () => {
+    const answer = { ...clone(lf.lessonsStart200Amber), agent_id: OTHER };
+    expect(isLessonSnapshot(answer), 'premise: a well-formed snapshot').toBe(true);
+    const user = await openTab({ routes: { [START]: { body: answer } } });
+    await typeAndStart(user, PHRASE);
+    expect((await screen.findByRole('alert')).textContent).toBe("The vessel's answer was not understood.");
+    expect(postsTo(START)).toHaveLength(1);
+    expect(useLessonsStore.getState().lesson).toBeNull();
+    expect(screen.queryByTestId('start-check')).toBeNull();
+    expect(screen.queryByText(/^A lesson is open with/)).toBeNull();
+    expect(startButton()).toBeEnabled();
+  });
+
+  it.each([
+    ['a 200 that is not a snapshot', { ok: true }],
+    ['a snapshot for another crew member', { ...clone(lf.lessonsStart200), agent_id: OTHER }],
+  ])('F25-S1 after a start answer that is not understood the tab reads the status again and shows her lesson: %s', async (_name, body) => {
+    const user = await openTab({ routes: { [START]: { body } } });
+    await waitFor(() => expect(routes!.callsTo(STATUS)).toHaveLength(1));
+    const held = heldRoute();
+    routes!.route(STATUS, held.route);
+    try {
+      await typeAndStart(user, PHRASE);
+      await waitFor(() => expect(postsTo(START)).toHaveLength(1));
+      await waitFor(() => expect(routes!.callsTo(STATUS)).toHaveLength(2));
+      expect((await screen.findByRole('alert')).textContent).toBe("The vessel's answer was not understood.");
+      expect(screen.queryByTestId('lesson-live'), 'premise: the second read has not answered').toBeNull();
+    } finally {
+      held.answer({ body: lf.lessonsStatusOpen });
+    }
+    expect(await screen.findByTestId('lesson-state')).toHaveTextContent(/^awaiting_model$/);
+    expect(screen.queryByRole('button', { name: 'Start lesson' })).toBeNull();
+  });
+
+  it('F25-S2 when the second read reports no lesson the alert stays and Start can be pressed again', async () => {
+    const user = await openTab({ routes: { [START]: { body: { ok: true } } } });
+    await waitFor(() => expect(routes!.callsTo(STATUS)).toHaveLength(1));
+    const before = useLessonsStore.getState().agents;
+    await typeAndStart(user, PHRASE);
+    await waitFor(() => expect(routes!.callsTo(STATUS)).toHaveLength(2));
+    await waitFor(() => expect(useLessonsStore.getState().agents, 'the second answer is applied').not.toBe(before));
+    expect(screen.getByRole('alert').textContent).toBe("The vessel's answer was not understood.");
+    expect(startButton()).toBeEnabled();
+  });
+
+  it('F25-S3 a start that could not reach the vessel does not read the status again', async () => {
+    // Her own start route fails as a refused connection does, after the call is recorded; the status route still answers.
+    const user = await openTab({ routes: { [START]: () => { throw new TypeError('Failed to fetch'); } } });
+    await waitFor(() => expect(routes!.callsTo(STATUS)).toHaveLength(1));
+    await typeAndStart(user, PHRASE);
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not reach the vessel.');
+    expect(postsTo(START)).toHaveLength(1);
+    expect(routes!.callsTo(STATUS)).toHaveLength(1);
+  });
+
   it('start_is_disabled_while_the_post_is_in_flight', async () => {
     let answer!: (spec: RouteSpec) => void;
     const held = new Promise<RouteSpec>((resolve) => { answer = resolve; });

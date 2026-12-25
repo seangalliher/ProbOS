@@ -10,8 +10,13 @@
  * member whose hearing the vessel reports: whether hearing is on or muted (with the Captain's Mute/Unmute
  * button), or that it has not been read yet; a SEPARATE, more prominent indicator while her
  * input is open right now ("on" means she may listen, the indicator means she is listening); and what the
- * speech microphone opened. Every state shown is the server's: a GET, an event, or the answer to a
- * mute route. 503 `hearing_unavailable` (hearing disabled) hides the hearing block entirely. */
+ * speech microphone opened. The mute state in the hearing rows, and the listening indicator, are the vessel's:
+ * a GET, an event, or the answer to a mute route. The speech microphone line and its refusal are the browser's own,
+ * from the speech-mic guard (`speechMicGuard.ts`), not the vessel's.
+ * 503 `hearing_unavailable` (hearing disabled) hides the hearing rows; the speech line can stay.
+ *
+ * Compact mounts it in the `flow` placement (BF-1133): a strip in the page's column, with the same rows. There it has no
+ * corner and publishes no rect, because nothing beside it is covered. */
 import { useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 
 import { speechMicName, speechRefusalText } from '../../audio/speechMicGuard';
@@ -46,7 +51,7 @@ function stackOffset(corner: IndicatorCorner, cameraActive: boolean, screenActiv
   return STACK_STEP * (slots + (corner === 'tl' || corner === 'tr' ? 1 : 0));
 }
 
-function placement(corner: IndicatorCorner, offset: number): CSSProperties {
+function cornerPlacement(corner: IndicatorCorner, offset: number): CSSProperties {
   const base = CORNER_STYLES[corner];
   return 'top' in base
     ? { ...base, top: (base.top as number) + offset }
@@ -150,7 +155,24 @@ function HearingRow({ agent, stale, pendingAction }: { agent: HearingAgent; stal
   );
 }
 
-export default function HearingStatus() {
+/** BF-1133: the `flow` placement. No scroll box: an indicator that is scrolled away is hidden. */
+const FLOW_STYLE: CSSProperties = {
+  flex: '0 0 auto',
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'flex-start',
+  gap: 6,
+  padding: '6px 12px',
+  borderBottom: '1px solid rgba(240, 176, 96, 0.15)',
+};
+
+interface HearingStatusProps {
+  /** `corner` (the default): fixed in the camera's corner. `flow`: a strip where it is mounted. */
+  placement?: 'corner' | 'flow';
+}
+
+export default function HearingStatus({ placement = 'corner' }: HearingStatusProps) {
+  const flow = placement === 'flow';
   useHearingLifecycle();
   const corner = useCameraStore((s) => s.indicatorCorner);
   const cameraActive = useCameraStore((s) => s.active);
@@ -170,8 +192,8 @@ export default function HearingStatus() {
 
   // AD-1308 S2b-D6, S3c-D4, S3c-D9: publish the measured rect of the block as `hearing` in every corner (nothing when no block
   // renders): edge `top` in a top corner and `bottom` in a bottom one, so the Bridge, the room and the Navigate list clear it.
-  // Above the early return below, so every render reaches it.
-  useInsetProducer('hearing', corner === 'tl' || corner === 'tr' ? 'top' : 'bottom', () => [regionRef.current]);
+  // Above the early return below, so every render reaches it. In `flow` it publishes nothing.
+  useInsetProducer('hearing', corner === 'tl' || corner === 'tr' ? 'top' : 'bottom', () => [flow ? null : regionRef.current]);
 
   // Hearing unavailable (or not read yet) hides the hearing block; the speech line stays.
   const showHearing = status === 'ready' || status === 'error';
@@ -190,10 +212,10 @@ export default function HearingStatus() {
       role="region"
       aria-label="Hearing"
       data-testid="hearing-status"
-      data-corner={corner}
-      style={{
+      data-corner={flow ? undefined : corner}
+      style={flow ? FLOW_STYLE : {
         position: 'fixed',
-        ...placement(corner, stackOffset(corner, cameraActive, screenActive)),
+        ...cornerPlacement(corner, stackOffset(corner, cameraActive, screenActive)),
         zIndex: 999,
         display: 'flex',
         flexDirection: 'column',
