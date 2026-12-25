@@ -25,6 +25,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **AD-1435's switch now reaches Compact.** That entry says Compact has no corner label and so nothing to hide. Now it shows the same line, and the same per-browser switch hides it there. A refusal still shows.
 - **Rejected.** The corner block in a 480 px window, which covers the title bar button or the chat; a second component for Compact; space reserved when idle.
 
+### #1982 -- AD-1400 slice A: an EventLog read is its own method of the Oracle, not a tier (2026-12-25, #1982)
+- **The rule.** The crew reach the EventLog through the Oracle, by a structured request: a window, filters, a limit. Free text cannot name a window, so it is a method beside `query()`; no tier runs it and it runs none.
+- **Three endings.** Answered, refused with a reason, failed with a reason. Only an answer carries rows, and the result type does not allow anything else, so "no rows" always means that the query ran. A request that is wrong is refused as the caller's mistake and does not raise, because an exception there is counted as a fault of the tool. The parser is the one step between a request and the store, and only values the store accepts leave it.
+- **Audit.** Rows are returned only when the read's audit is recorded. The audit of a refusal or a failure is attempted, and the result stands without it.
+- **One source for access.** `tools/event_log_access.py` says who may read. Startup registers the tool from it and the read checks it again, because later callers will not pass through the tool registry. Widening it is the Captain's decision.
+- **One path.** The `event_log_query` tool is the first caller. The governed read behind it was moved, not written again; without an Oracle the tool runs it directly.
+- **Rejected.** Letting each analyst pick fields: the same window would become several different results, which works against one shared pull. A gate for the whole Oracle: nothing else in it needs one.
+
 ### AD-1364 S1b -- body clips move the body and follow the call status; the head stays with the status cues (2026-12-25, #1874)
 - **The rule.** A tile's one `CallStatus` (AD-1434) picks one body state, and the avatar plays that state's clip: speaking to talking; listening to listening; heard, thinking and still_thinking to thinking; idle and failed to idle. This wires the mapping that AD-1434 recorded and left unwired. The clip played is the state's own, else the idle clip, else none, and then the resting arms return. A group tile is talking for the speaker and idle for the rest. No `bodyState`, no clip: that is the avatar popout, and a tile under reduced motion.
 - **Where it is derived.** The map is in `callStatus.ts` and `MeetingView.tsx` passes the result, so the text, the ring, the cues and the body of a tile come from one `CallStatus` and cannot disagree. Rejected: deriving it inside `CrewVRM`, because S4's gestures will not follow the status.

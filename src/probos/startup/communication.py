@@ -49,7 +49,9 @@ def _register_event_log_query_tool(
     enabled: bool,
     event_log_reader: "EventLogReaderProtocol | None",
     event_log_audit_sink: "EventLogQueryAuditSink | None",
+    oracle: Any = None,
 ) -> None:
+    """AD-1129; AD-1400 slice A: the tool reads through ``oracle``, which is given the governed read here."""
     if (
         not enabled
         or event_log_reader is None
@@ -57,12 +59,18 @@ def _register_event_log_query_tool(
         or tool_registry.get("event_log_query") is not None
     ):
         return
-    from probos.tools.event_log_query_tool import EventLogQueryTool
+    from probos.tools.event_log_access import EVENT_LOG_DEPARTMENTS, EVENT_LOG_RANK_PERMISSIONS
+    from probos.tools.event_log_query_tool import EventLogQueryTool, GovernedEventLogRead
 
+    if oracle is not None:
+        oracle.attach_event_log_read(
+            GovernedEventLogRead(reader=event_log_reader, audit_sink=event_log_audit_sink).read
+        )
     tool_registry.register(
         EventLogQueryTool(
             reader=event_log_reader,
             audit_sink=event_log_audit_sink,
+            oracle=oracle,
         ),
         provider="event_log",
         tags=[
@@ -71,13 +79,8 @@ def _register_event_log_query_tool(
             "diagnostics",
             "read_only",
         ],
-        allowed_departments=("engineering", "science", "security"),
-        default_permissions={
-            "ensign": "none",
-            "lieutenant": "read",
-            "commander": "read",
-            "senior_officer": "read",
-        },
+        allowed_departments=EVENT_LOG_DEPARTMENTS,
+        default_permissions=dict(EVENT_LOG_RANK_PERMISSIONS),
     )
 
 
@@ -887,6 +890,7 @@ async def init_communication(
         enabled=config.agentic_dispatch.orchestrator_enabled,
         event_log_reader=event_log_reader,
         event_log_audit_sink=event_log_audit_sink,
+        oracle=oracle,  # AD-1400 slice A
     )
     _register_oracle_query_tool(
         tool_registry=tool_registry,

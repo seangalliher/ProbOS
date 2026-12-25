@@ -26,6 +26,7 @@ from probos.knowledge.records_store import (  # BF-1015 S2 (#1904)
     record_is_readable,  # round 2: the keyword search's admission rule, applied to each semantic hit's read
     snippet_cut_text,
 )
+from probos.tools.event_log_access import EventLogCaller, EventLogRead, EventLogReadResult  # AD-1400 slice A
 from probos.types import (  # AD-462f (types.py has no reverse dep on oracle_service)
     MemoryRef,
     dominant_match_reason,  # AD-988
@@ -487,6 +488,7 @@ class OracleService:
         # AD-1341 S2 (D5): this crew's timeline (the ship's instance id), so an archive entry this crew archived is
         # labelled as its own record and every other entry as inherited. "" until the runtime attaches it.
         self._current_timeline = ""
+        self._event_log_read: EventLogRead | None = None  # AD-1400 slice A: not a tier; see read_event_log
         # AD-462f: Instance-scoped LRU for resolve_ref(). Bounded by
         # _MEMORY_REF_CACHE_SIZE; OrderedDict eviction (oldest first).
         self._ref_cache: OrderedDict[str, OracleResult] = OrderedDict()
@@ -620,6 +622,25 @@ class OracleService:
             )
             return _RECORDS_ANONYMOUS_READER, ""
         return resolved
+
+    def attach_event_log_read(self, read: EventLogRead) -> None:
+        """AD-1400 slice A: Late-bind the governed EventLog read. Last write wins, as for the other stores.
+
+        The communication phase attaches it, where the ``event_log_query`` tool is registered and under its flag.
+        """
+        self._event_log_read = read
+
+    async def read_event_log(self, request: object, *, caller: EventLogCaller) -> EventLogReadResult:
+        """AD-1400 slice A (#1982): one structured, bounded EventLog read for ``caller``.
+
+        ``request`` is a mapping: a window (``start_time``, ``end_time``), at least one filter (``category``,
+        ``event``, ``correlation_id``, ``agent_id``) and optionally ``limit``, ``order`` and ``aggregate``. There is
+        no free text, so this is not a tier: ``query()`` never runs it and it runs no tier. The result says whether
+        the read was answered, refused (with the reason) or failed (with the reason); only an answer has rows.
+        """
+        if self._event_log_read is None:
+            return EventLogReadResult.failed("unavailable", "no EventLog read is attached to the Oracle")
+        return await self._event_log_read(request, caller=caller)
 
     def attach_health_provider(self, health_provider: Any) -> None:
         """AD-695: Late-bind the runtime health provider.
