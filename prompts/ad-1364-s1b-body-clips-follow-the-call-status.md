@@ -5,6 +5,7 @@
 **Text repairs after round 2 of the contract review** (the orchestrator, 2026-12-25, as the reviewer prescribed; no block's code changed except the comment of `retargetToVRM`): T1 on the base fails at its call and does not fail to load, so Run A on the base reads 17 failed and 6 passed; the rigid-rest precondition asks for a positive scale that is equal on all axes, and a `matrix` is checked, not refused; the Captain's console check no longer claims to give every cause of a still body.
 **Text correction after the built-candidate review** (`claude-architect`, 2026-12-25; no block, test or mutation row changed): the breathing code runs under a clip, but it has never been visible on the mesh; rule 3, B4's row and section 9 now say so.
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-25 (revision 2, after the Chromium check on the real pack: the clips turn the torso and the head went with it, so the neck now undoes that turn; VR-E12, B9, mutation rows 24 to 26, and a facing check on two axes)
+**Text correction after the delta review of revision 2 and the review of that correction** (`claude-architect`, 2026-12-25; no line of code, test or mutation row changed, and the only change inside a block is VR-E12's comment): rule 3's guarantee now leaves out an avatar whose head, neck or a node above them is the destination of a node constraint; rule 3, VR-E12's comment, section 9, item 8 of section 10, section 12 and section 14 say so. Rule 3 and section 9 also say that the rows for the breathing and for this limit are filed on #2034 after the merge.
 
 - **Status:** revision 2, ready for a delta review
 - **Dependencies:** AD-1364 S1a (its `facesBack` and its test helper `vrmRig.ts`) and AD-1434. Base: `db25e24b2` (AD-1435's tracking commit) plus S1a's emitted files. S1a is built first, byte for byte equal to them; its commit id goes into the Build notes when it exists.
@@ -42,7 +43,7 @@ AD-721e gave `CrewVRM` a clip player. It cannot move a bone, and no caller asks 
 
 1. **Retarget.** For each rotation track of a mapped bone, the new value is `parentRest * q * inverse(boneRest)`, with rests as world rotations in the clip's own file, whose rest must be rigid (section 1). This gives the bone's turn from the T-pose. The X and Z parts change sign for a rig that faces -Z. The track is named after the real normalized node.
 2. **What a clip moves:** hips (rotation only), spine, shoulders, arms, hands, legs and feet. Other tracks are dropped.
-3. **The head and neck stay procedural**, so the sway and the status cues go on while a clip plays. The neck undoes the turn that the clip gives the hips and the spine, so the head keeps the direction it has without a clip, and the eyes stay on the Captain. With no clip the torso has no turn, and the neck stays at rest. The breathing code runs too, as it does without a clip: it scales the normalized chest bone, and a clip only turns it. That scale has never reached the mesh, because three-vrm copies only rotations and the hips' position to the raw bones, so no breathing is visible with or without a clip. This is an older defect, recorded on #2034 and not repaired here. This replaces AD-1434's rule 14, which released the cue because the clip was meant to own the head.
+3. **The head and neck stay procedural**, so the sway and the status cues go on while a clip plays. The neck undoes the turn that the clip gives the hips and the spine, so the head keeps the direction it has without a clip, and the eyes stay on the Captain. This holds for an avatar that has a neck bone, and whose head, neck and the nodes above them are not the destination of a node constraint (section 9). With no clip the torso has no turn, and the neck stays at rest. The breathing code runs too, as it does without a clip: it scales the normalized chest bone, and a clip only turns it. That scale has never reached the mesh, because three-vrm copies only rotations and the hips' position to the raw bones, so no breathing is visible with or without a clip. This is an older defect, not repaired here; its row is filed on #2034 after this slice merges. This replaces AD-1434's rule 14, which released the cue because the clip was meant to own the head.
 4. **One value.** The tile's status picks the body state:
 
 | Status | Body state |
@@ -399,7 +400,8 @@ import type { BodyState, CallStatusKind } from './callStatus';
                 ?? h?.getNormalizedBoneNode(VRMHumanBoneName.Spine);
 =======
     // AD-1364: a clip turns the hips and the spine. The neck undoes that turn, so the head below keeps the direction it
-    // has without a clip, and eyes at rest look at the Captain.
+    // has without a clip, and eyes at rest look at the Captain. A node constraint on the head, the neck or a node
+    // above them can override this: `VRM.update` applies constraints after this write.
     const neck = h?.getNormalizedBoneNode(VRMHumanBoneName.Neck);
     if (neck) {
       neck.quaternion.identity();
@@ -1231,6 +1233,7 @@ No `not wrapped in act` line is expected in Run A. Report any.
 - **A limit:** on a rig without `chest` or `upperChest`, the clip's turn of that bone is lost, and nothing makes up for it. Everything above it, the arms too, misses that motion, however large it is. three-vrm's own example has the same limit.
 - **Breathing that shows** (#2034): the chest scale is written on the normalized bone and never reaches the mesh. The repair changes B4's chest assertion and mutation row 16, and decides again whether to breathe under a clip.
 - **A limit:** VRM 1 does not require a neck bone. An avatar without one keeps the clip's lean in its head.
+- **A limit:** `VRM.update` runs the file's node constraints (`VRMC_node_constraint`: roll, aim or rotation) after it has copied the pose to the raw bones. If one of them has the head, the neck or a node above them as its destination, it replaces that rotation, and the head can lean or turn with the clip. No avatar on hand has one: the vessel's avatar files use no node constraint, and the sample's 14 all move helper nodes. Its row is filed on #2034 after this slice merges.
 - S2 (faces), S3 (fingers) and S4 (gestures the crew member chooses). For S3: with the arms folded, a small skin-coloured patch shows through the left sleeve of the sample model, probably a straight finger or thumb of the other hand.
 
 ## 10. Review brief
@@ -1244,7 +1247,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 5. Without clips, without a body state, or with a clip that binds nothing, the avatar behaves as it does without this slice.
 6. Unmounting still stops and uncaches the mixer before the scene is disposed of.
 7. No change of state and no arriving clip makes the pose jump: a fade starts from the weights last drawn. Once one clip has reached full weight, the weights add up to 1 through every later change to another clip.
-8. On an avatar with a neck, the head's direction in the scene is the same with and without a clip, in every frame of a fade, for VRM 0 and VRM 1. With no clip the neck has no turn.
+8. On an avatar with a neck, and with no node constraint whose destination is the head, the neck or a node above them (a recorded limit, section 9), the head's direction in the scene is the same with and without a clip, in every frame of a fade, for VRM 0 and VRM 1. With no clip the neck has no turn.
 
 ## 11. Tracking
 
@@ -1257,7 +1260,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 ## 12. PR text and checks
 
 - UI only: the Captain rebuilds `ui/dist` (`cd ui; npm run build`, then Ctrl+Shift+R); no vessel restart.
-- One pull request and one gate with S1a: two slices of one AD. Title: `HXI: a call shows head and shoulders, and the body moves with the call's status`. The body says that S1c installs clips only once the UI the vessel serves contains both slices, not at the merge. It ends with `Refs #1874`, with no closing line. Before the merge, `scripts/nightly_status.py --check-merge`.
+- One pull request and one gate with S1a: two slices of one AD. Title: `HXI: a call shows head and shoulders, and the body moves with the call's status`. The body says that S1c installs clips only once the UI the vessel serves contains both slices, not at the merge. It also states the limit on node constraints (section 9). It ends with `Refs #1874`, with no closing line. Before the merge, `scripts/nightly_status.py --check-merge`.
 
 **Orchestrator, in Chromium, before the pull request**
 
@@ -1316,6 +1319,7 @@ Keep frames of each status at scales 1 and 2. **If an arm passes through the bod
 
 - The pack's facts come from other projects, not from a file I opened. The Chromium table checks them first.
 - A game idle may lean the torso. It does: on the real pack the head leaned by up to 21 degrees and turned aside. The neck now undoes the torso's turn (rule 3). The first check measured only the up axis and could not see the turn.
+- The neck is written before `vrm.update`, and node constraints run inside it, after the pose is copied. `vrmRig.ts` runs only the humanoid's update, and no constraint of the sample model has the head, the neck or a node above them as its destination. So neither B9 nor the Chromium check covers such an avatar (section 9).
 - Between a reply and its voice the status is idle for up to 2 s, so folded arms open before she speaks.
 - Every tile loads its own clips. S1c keeps each under 1 MB.
 - Considered, deferred: a different idle clip per crew member (S4).
