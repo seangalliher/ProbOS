@@ -15,6 +15,7 @@ import {
   getSpeechMicStatus, listSpeechMics, loadSpeechMicChoice, requestSpeechMicReopen, saveSpeechMicChoice,
   speechMicFieldDescription, speechMicStatusText, subscribeSpeechMicStatus, type SpeechMicDevice,
 } from '../../audio/speechMicDevice';
+import { getShowSpeechMicLabel, setShowSpeechMicLabel, subscribeShowSpeechMicLabel } from '../perception/speechMicLabel';
 import { Button } from '../ui/Button';
 import { Field, FIELD_SELECT_STYLE } from '../ui/Field';
 import { Range } from '../ui/Range';
@@ -43,6 +44,9 @@ export function BridgeEnvironment() {
   const voiceOut = useField({ hasDescription: false, hasError: false });
   const wake = useField({ hasDescription: false, hasError: false });
   const legend = useField({ hasDescription: false, hasError: false });
+  // AD-1435 (#2260): whether the corner shows the speech microphone's status line.
+  const micLabel = useField({ hasDescription: false, hasError: false });
+  const micLabelShown = useSyncExternalStore(subscribeShowSpeechMicLabel, getShowSpeechMicLabel);
 
   useEffect(() => {
     if (!('speechSynthesis' in window)) return;
@@ -252,6 +256,25 @@ export function BridgeEnvironment() {
             </div>
           )}
         </Field>
+
+        {/* AD-1435 (#2260): the label only. Speech detection does not read this switch. */}
+        <div style={rowStyle}>
+          <Toggle
+            {...micLabel.controlProps}
+            checked={micLabelShown}
+            onCheckedChange={setShowSpeechMicLabel}
+            style={btnStyle(micLabelShown)}
+            title={micLabelShown ? 'Hide the speech mic status (does not change speech detection)' : 'Show the speech mic status (does not change speech detection)'}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={micLabelShown ? '#ffcc66' : '#8888aa'} strokeWidth="1.5" strokeLinecap="round">
+              <rect x="6" y="2" width="4" height="7" rx="2" />
+              <path d="M4 8a4 4 0 0 0 8 0" />
+              <path d="M8 12v2" />
+              {!micLabelShown && <path d="M3 3l10 10" />}
+            </svg>
+          </Toggle>
+          <span id={micLabel.labelId} style={rowLabelStyle}>Show speech mic status</span>
+        </div>
 
         {/* AD-705: wake-word loop toggle. Default OFF — Captain explicitly
             opts in. Stroke-only inline SVG; no emoji (HXI Principle #3). */}

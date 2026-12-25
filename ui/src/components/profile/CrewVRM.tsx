@@ -24,6 +24,8 @@ import {
 import { useLipSyncCapture } from '../../audio/useLipSyncCapture';
 import type { LipSyncFrame } from '../../audio/lipSyncCapture';
 import type { AgentSignals } from './avatarSignals';
+import type { CallStatusKind } from './callStatus';
+import { easeCue, headCueTarget, restCue, type HeadCue } from './callStatusCues';
 
 /** AD-721b: collect every mesh whose ``morphTargetDictionary`` contains any
  *  of the candidate names. Refactor of the inline traverse block previously
@@ -78,6 +80,9 @@ interface Props {
   // Lip-sync (morphTargetInfluences) is orthogonal to body bones and
   // continues regardless of the active body clip.
   bodyState?: 'idle' | 'talking' | 'listening' | 'thinking';
+  // AD-1434: the call status the head and eye cues follow. Absent (no call, a
+  // popout, reduced motion): no cue. Separate from bodyState, which picks clips.
+  callStatus?: CallStatusKind;
   // AD-964: report the measured crown (top-of-head) world-Y once the VRM has
   // loaded, so a gallery slot can aim its camera relative to THIS avatar's
   // head height instead of a fixed face height (crew have different heights).
@@ -212,7 +217,7 @@ export function CrewVRM(props: Props): ReactElement {
   return <ParticipantVRM key={JSON.stringify([props.agentId, props.vrmUrl])} {...props} />;
 }
 
-function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadError, restingExpression, bodyState, onHeadY }: Props) {
+function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadError, restingExpression, bodyState, callStatus, onHeadY }: Props) {
   const vrmRef = useRef<VRM | null>(null);
   const loadCallbacks = useRef({ onLoadError, onHeadY, restingExpression });
   useLayoutEffect(() => {
@@ -263,6 +268,12 @@ function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadE
   // AD-721b: active viseme track (null = fallback to amplitude path).
   const currentTrackRef = useRef<LipSyncTrack | null>(null);
   const startedAtMsRef = useRef<number>(0);
+  // AD-1434: the eased cue, the pose it moves to (both made at the first frame), and the status that pose is for with
+  // the time it began.
+  const cueRef = useRef<HeadCue | null>(null);
+  const cueTargetRef = useRef<HeadCue | null>(null);
+  const cueKindRef = useRef<CallStatusKind | undefined>(undefined);
+  const cueSinceRef = useRef(0);
 
   // AD-721b-2: real-audio capture path. Always-on — honest-degrade chains
   // end-to-end on the server (capture-fail → 0-byte short-circuit, server-fail
@@ -564,6 +575,26 @@ function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadE
     const t = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
     const h = vrm.humanoid;
     const head = h?.getNormalizedBoneNode(VRMHumanBoneName.Head);
+    // AD-1434: the call status's head and eye cue. No expression or morph is written here. A clip owns the head and
+    // moves no eye, so while one plays there is no cue: the eyes ease back to the Captain, then nothing is written.
+    const cueKind = clipActive ? undefined : callStatus;
+    if (cueKindRef.current !== cueKind) {
+      cueKindRef.current = cueKind;
+      cueSinceRef.current = t;
+    }
+    const cue = (cueRef.current ??= restCue());
+    const cueTarget = (cueTargetRef.current ??= restCue());
+    easeCue(cue, headCueTarget(cueKind, t - cueSinceRef.current, cueTarget), delta);
+    // A VRM 0 model's normalized bones face the other way, which reverses pitch and roll but not yaw.
+    const facing = (vrm.meta as { metaVersion?: string } | undefined)?.metaVersion === '0' ? -1 : 1;
+    // The eyes are written only while the cue or the last written angle is away from rest: each write makes three-vrm
+    // apply the look again, which on a rig whose eyes are expressions replaces the lookUp the signals set above.
+    const cueAway = Math.abs(cue.eyeYaw) + Math.abs(cue.eyePitch) > 0.01;
+    const eyesAway = vrm.lookAt ? Math.abs(vrm.lookAt.yaw) + Math.abs(vrm.lookAt.pitch) > 0.01 : false;
+    if (vrm.lookAt && (cueAway || eyesAway)) {
+      vrm.lookAt.yaw = cue.eyeYaw;
+      vrm.lookAt.pitch = cue.eyePitch;
+    }
     const chest = h?.getNormalizedBoneNode(VRMHumanBoneName.Chest)
                 ?? h?.getNormalizedBoneNode(VRMHumanBoneName.UpperChest)
                 ?? h?.getNormalizedBoneNode(VRMHumanBoneName.Spine);
@@ -571,8 +602,9 @@ function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadE
       const sway = Math.sin(t * 0.6) * 0.03;
       const bob = Math.sin(t * 1.4) * 0.015;
       const speakBob = speakingRef.current ? Math.sin(t * 5) * 0.04 : 0;
-      head.rotation.y = sway;
-      head.rotation.x = bob + speakBob;
+      head.rotation.y = sway + cue.yaw;
+      head.rotation.x = bob + speakBob + facing * cue.pitch;
+      head.rotation.z = facing * cue.roll;
     }
     if (chest && !clipActive) {
       // Subtle breathing — 0.25 Hz, ±1.5%.
