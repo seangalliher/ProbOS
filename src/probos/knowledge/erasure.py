@@ -79,8 +79,9 @@ class ErasureCascadeIncomplete(Exception):
     and the episode was erased all the same: an owner the scan did not reach was not checked.
 
     ``result`` is what was erased, ``failures`` maps each episode id whose erase raised to the original error, and
-    ``enumeration_error`` is the first scan failure, the live scan's before the archive's (BF-905); the matches both
-    scans found were erased all the same. The message carries counts only: no id and no content.
+    ``enumeration_error`` is the first scan failure: the live scan's, then the archive's (BF-905), then the one over
+    the knowledge store's copies (AD-1340 S1b). The matches the scans found were erased all the same. The message
+    carries counts only: no id and no content.
     """
 
     def __init__(
@@ -132,6 +133,30 @@ async def _live_episodes(memory: Any) -> AsyncIterator[Any]:
     """
     async for episode in memory.iter_live_episodes():
         yield episode
+
+
+async def _episode_copies(store: Any | None) -> AsyncIterator[Any]:
+    """AD-1340 S1b (#1568): every episode copy the knowledge store holds; no store, no copies.
+
+    A copy can be the only record of an episode: the request pipeline also writes one when the live store refused the
+    episode, and the next warm boot makes it live. So a cascade scans the copies beside the two stores. Without an
+    episodic memory a cascade scans nothing, the copies included (register R12 of the contract).
+    """
+    if store is None:
+        return
+    async for copy in store.iter_episode_copies():
+        yield copy
+
+
+async def _erase_copy(store: Any | None, episode_id: str) -> bool:
+    """AD-1340 S1b (#1568): delete the knowledge store's copy of one episode; True when there was one.
+
+    Called before anything else of the episode goes. A failed delete raises and leaves the episode whole, so a
+    repeated request still finds it. The other order would lose the live and archive rows a cascade matches on, and
+    the copy left behind would be live after the next start. A module function, so ``ErasureManager`` stays within
+    its 15-method SRP trigger.
+    """
+    return store is not None and await store.erase_episode(episode_id)
 
 
 @dataclasses.dataclass
@@ -308,6 +333,7 @@ class ErasureManager:
         *,
         archive_store: ArchiveStore | None = None,
         exit_note_citations: Mapping[str, tuple[str, ...]] | None = None,
+        knowledge_store: Any | None = None,
     ) -> None:
         self._episodic_memory = episodic_memory
         self._attachment_store = attachment_store
@@ -316,6 +342,8 @@ class ErasureManager:
         self._exit_note_citations = exit_note_citations
         # AD-1341 S3: the open Ship's Archive, read only to refuse an erasure while an entry cites its episodes
         self._archive_store = archive_store
+        # AD-1340 S1b: the knowledge store, whose episode copies an erasure deletes too; None has none
+        self._knowledge_store = knowledge_store
 
     async def forget_episode(self, episode_id: str, reason: str = "user_request") -> ErasureResult:
         """Delete one episode and the attachments no other episode names, then mark audit rows.
@@ -343,13 +371,14 @@ class ErasureManager:
         async with _one_erasure_at_a_time(self._episodic_memory):  # BF-939 (A-4): scan, decide and erase as one
             await _refuse_while_the_archive_cites(self._archive_store, [episode_id])  # AD-1341 S3: before anything is erased
             _refuse_while_an_exit_note_cites(self._exit_note_citations, [episode_id])  # AD-1341 S4: before anything is erased
+            copy_erased = await _erase_copy(self._knowledge_store, episode_id)  # AD-1340 S1b: first, so a failed delete stops this erasure
             attachment_ids = await self._attachment_ids_for_episode(episode_id)
             owners: dict[str, set[str]] = {}
             scan_error: Exception | None = None
             if attachment_ids and self._attachment_store is not None:  # BF-939: one owner scan, only when a blob could go
                 _found, scan_error = await self._matching_ids(lambda _episode: False, owners, attachment_ids)
             unlink, kept = _decide_attachments(0, attachment_ids, owners, {}, {episode_id}, set())
-            result = await self._erase_episode(episode_id, reason, unlink, kept)
+            result = await self._erase_episode(episode_id, reason, unlink, kept, copy_erased)
         if scan_error is not None:
             logger.warning(
                 "BF-939: the attachment-owner scan failed, so an owner it did not reach was not checked; "
@@ -359,9 +388,12 @@ class ErasureManager:
         return result
 
     async def _erase_episode(
-        self, episode_id: str, reason: str, unlink: set[str], kept: dict[str, list[str]],
+        self, episode_id: str, reason: str, unlink: set[str], kept: dict[str, list[str]], copy_erased: bool,
     ) -> ErasureResult:
         """Unlink ``unlink``, erase the episode, then mark its audit rows; ``kept`` is reported (BF-939).
+
+        ``copy_erased`` says that the caller deleted the knowledge store's copy (AD-1340 S1b); an episode that only
+        that copy held counts as erased.
 
         The one erase path of ``forget_episode`` and the cascades, after their checks, so AD-1340's order (unlink,
         then evict) is written once.
@@ -376,6 +408,9 @@ class ErasureManager:
                     [episode_id], reason=reason, disposition=EvictionDisposition.ERASE,
                 )
             )
+
+        if copy_erased and not deleted_episodes:
+            deleted_episodes = 1  # AD-1340 S1b: only the knowledge store still held it
 
         if self._audit_log is not None:
             await self._audit_log.mark_deleted(episode_id)
@@ -451,7 +486,9 @@ class ErasureManager:
             )
         live, live_error = await self._scan("live", _live_episodes(memory), matches)
         archived, archive_error = await self._scan("archive", self._archived_episodes(), matches)
-        enumeration_error = live_error if live_error is not None else archive_error
+        # AD-1340 S1b: a copy the knowledge store holds can be the only record of an episode, so it is scanned too
+        copied, copy_error = await self._scan("knowledge-store", _episode_copies(self._knowledge_store), matches)
+        enumeration_error = next((e for e in (live_error, archive_error, copy_error) if e is not None), None)
         if failures.first is not None:
             logger.warning(
                 "BF-939: recording the attachment owners of %d scanned episode(s) failed (%s); they were still "
@@ -460,7 +497,7 @@ class ErasureManager:
             )
         if enumeration_error is None and failures.first is not None:
             enumeration_error = failures.first  # BF-939 (A-4): the scans' own errors first, then the recording's
-        found = live + archived
+        found = live + archived + copied
         return list(dict.fromkeys(episode_id for episode_id in found if episode_id)), enumeration_error
 
     async def _scan(
@@ -517,6 +554,7 @@ class ErasureManager:
                 # AD-1341 S3 (D10) and S4: the per-episode checks forget_episode makes, unchanged (S4 register R17)
                 await _refuse_while_the_archive_cites(self._archive_store, [episode_id])
                 _refuse_while_an_exit_note_cites(self._exit_note_citations, [episode_id])
+                copy_erased = await _erase_copy(self._knowledge_store, episode_id)  # AD-1340 S1b: before its erase begins
                 attachment_ids = await self._attachment_ids_for_episode(episode_id)
                 candidates = (attachment_ids | due.get(turn, set())) - decided
                 unlink, kept = _decide_attachments(turn, candidates, owners, last_turns, request, intact)
@@ -524,7 +562,7 @@ class ErasureManager:
                 for attachment_id, holders in kept.items():
                     retained.setdefault(attachment_id, set()).update(holders)
                 began = True
-                result = await self._erase_episode(episode_id, "user_request", unlink, kept)
+                result = await self._erase_episode(episode_id, "user_request", unlink, kept, copy_erased)
             except Exception as exc:
                 failures[episode_id] = exc  # erase the rest, then raise one error naming every failure
                 if not began:

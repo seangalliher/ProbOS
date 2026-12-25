@@ -28,6 +28,7 @@ from probos.knowledge.archive_store import ArchiveStore
 from probos.knowledge.erasure import ArchiveCitationsBlockErasure, ErasureManager
 from probos.knowledge.erasure import ExitNotesBlockErasure
 from probos.knowledge.records_store import RecordsStore
+from probos.knowledge.store import KnowledgeStore
 from probos.routers.auth import require_crew_scope
 from probos.routers.deps import get_runtime
 from probos.security.audit_log import AuditLog
@@ -110,6 +111,9 @@ async def request_erasure(
     erase them too to remove it. Attachment references held outside episodic memory (thread pins, chat, work items,
     artifacts) are not checked, so an attachment only they hold is removed, as before.
 
+    AD-1340 S1b (#1568): the knowledge store's copy of each episode is deleted first. When that fails, that episode is
+    left whole and the answer is a 500; ask again. Versions already in the knowledge store's Git history stay there.
+
     A-4: overlapping erasure requests run one at a time, so a request can wait for one already running (a cascade
     over 100k episodes takes about 15 s). An episode stored while an erasure runs is not covered by its owner check
     (register G2). A 500 carries no erasure result (BF-905 D6; the body is the framework's plain-text ``Internal
@@ -118,11 +122,13 @@ async def request_erasure(
     """
     archive = getattr(runtime, "archive_store", None)  # AD-1341 S3: consulted only when it is a real store
     citations = await _pending_exit_note_citations(runtime, archive)  # AD-1341 S4 (D14): once, before any erase
+    copies = getattr(runtime, "_knowledge_store", None)  # AD-1340 S1b: as routers/system.py and the console read it
     manager = ErasureManager(
         episodic_memory=getattr(runtime, "episodic_memory", None),
         attachment_store=getattr(runtime, "attachment_store", None),
         audit_log=_get_audit_log(runtime),
         exit_note_citations=citations,  # AD-1341 S4 (D14): the pending notes' citations
+        knowledge_store=copies if isinstance(copies, KnowledgeStore) else None,  # AD-1340 S1b: a real store, or none
         archive_store=archive if isinstance(archive, ArchiveStore) else None,  # AD-1341 S3: a real store, or none
     )
 

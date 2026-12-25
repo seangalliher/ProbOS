@@ -154,6 +154,7 @@ class TestStoreUsesEnrichedDocument:
         em._collection = mock_collection
         em._fts_db = None
         em._participant_index = None
+        em._archive_state = "absent"  # BF-1018 slice 3 (#1927): seed() asks whether there is an archive to read
 
         ep = _make_episode(
             user_input="seeded episode",

@@ -1,8 +1,8 @@
 {
   "git": {
-    "captured_at": "2026-12-25T11:53:49+00:00",
-    "head": "72fd7d465",
-    "subject_count": 6703,
+    "captured_at": "2026-12-25T12:21:05+00:00",
+    "head": "a00089ef2",
+    "subject_count": 6706,
     "tokens": {
       "AD-1000": [
         "git AD-1000a",
