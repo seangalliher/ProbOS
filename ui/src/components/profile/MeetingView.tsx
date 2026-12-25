@@ -20,6 +20,7 @@ import { useScreenStore } from '../../store/useScreenStore';
 import { getCameraStream, startCameraStream, stopCameraStream } from '../../hooks/useCameraStream';
 import { getScreenStream } from '../../hooks/useScreenStream';
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
+import { CALL_IDLE, memberCallStatus, type CallStatus, type MemberCallStatus } from './callStatus';
 
 const CAPTAIN_PARTICIPANT_ID = 'captain';
 
@@ -69,16 +70,29 @@ function FaceFraming({ targetY }: { targetY: number }) {
   return null;
 }
 
+// AD-1434: read by a screen reader, not drawn.
+const VISUALLY_HIDDEN: CSSProperties = {
+  position: 'absolute', width: 1, height: 1, margin: -1, padding: 0,
+  overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0,
+};
+/** AD-1434: the two reserved lines of the call status, with the gap above them. */
+const _STATUS_LINE_H = 26;
+const _STATUS_LINE_ROOM = _STATUS_LINE_H + 4;
+
 /** One gallery cell: a live VRM when the agent has one, else a badge. */
 function AvatarSlot({
   agentId,
-  speaking = false,
+  status = CALL_IDLE,
+  statusLine = false,
   someoneSpeaking = false,
   scale = 1,
   reducedMotion = false,
 }: {
   agentId: string;
-  speaking?: boolean;
+  /** AD-1434: the one value the text, the ring and the avatar's cues read. */
+  status?: CallStatus;
+  /** AD-1434: whether the tile shows the status in words (a 1:1 call). */
+  statusLine?: boolean;
   someoneSpeaking?: boolean;
   /** AD-974: gallery size multiplier (drag-to-resize). 1 = the original size. */
   scale?: number;
@@ -116,6 +130,8 @@ function AvatarSlot({
   const showVRM = !!vrmUrl && !loadFailed;
   const dept = extra?.department ?? '';
   const callsign = agent?.callsign ?? agentId;
+  const speaking = status.kind === 'speaking';
+  const thinking = status.kind === 'thinking' || status.kind === 'still_thinking';
 
   // AD-923: who's-speaking highlight (HXI #4 motion = state) — a WRAPPER
   // treatment on the inner avatar container only, CrewVRM is untouched.
@@ -142,16 +158,24 @@ function AvatarSlot({
           boxShadow: '0 0 0 2px #f0b060, 0 0 12px rgba(240,176,96,0.55)',
           ...(reducedMotion ? {} : { animation: 'meetingSpeakingPulse 1.6s ease-in-out infinite' }),
         }
-      : {}),
+      : thinking
+        ? { // AD-1434: dashed and slow, unlike the speaking ring; static under reduced motion
+            outline: '2px dashed rgba(240,176,96,0.75)',
+            outlineOffset: 2,
+            ...(reducedMotion ? {} : { animation: 'meetingThinkingPulse 3.2s ease-in-out infinite' }),
+          }
+        : {}),
   };
 
   return (
     <div
       data-testid={`avatar-slot-${agentId}`}
       data-speaking={speaking ? 'true' : 'false'}
+      data-call-status={status.kind}
       style={{
         display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
-        width: Math.round(120 * scale), height: Math.round(160 * scale),
+        width: Math.round(120 * scale),
+        height: Math.round(160 * scale) + (statusLine ? _STATUS_LINE_ROOM : 0),
       }}
     >
       <div data-dim={dim ? 'true' : 'false'} style={innerStyle}>
@@ -168,6 +192,7 @@ function AvatarSlot({
               onLoadError={() => setLoadFailed(true)}
               onHeadY={setHeadTopY}
               restingExpression={appearance?.dsl?.expression_resting ?? null}
+              callStatus={reducedMotion ? undefined : status.kind}
             />
           </Canvas>
         ) : (
@@ -183,6 +208,26 @@ function AvatarSlot({
       >
         {callsign}
       </span>
+      {statusLine && (
+        <div
+          role="status"
+          data-testid={`call-status-${agentId}`}
+          style={{ position: 'relative', width: innerW, height: _STATUS_LINE_H, flexShrink: 0 }}
+        >
+          <span style={VISUALLY_HIDDEN}>{status.announcement ? `${callsign}: ${status.announcement}` : ''}</span>
+          <span
+            aria-hidden="true"
+            data-testid={`call-status-text-${agentId}`}
+            title={status.text || undefined}
+            style={{
+              display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+              overflowWrap: 'anywhere', textAlign: 'center', color: '#f0b060', fontSize: 10, lineHeight: '13px',
+            }}
+          >
+            {status.text}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
@@ -290,9 +335,13 @@ function CaptainSlot({ scale = 1 }: { scale?: number }) {
 export function MeetingView({
   threadId,
   speakingAgentId = null,
+  callStatus = null,
 }: {
   threadId: string;
+  /** AD-923: the crew member a group batch is speaking for. */
   speakingAgentId?: string | null;
+  /** AD-1434: the status of a 1:1 call's member; null in a group call. */
+  callStatus?: MemberCallStatus | null;
 }) {
   const thread = useStore((s) => s.chatThreads.get(threadId));
   const agents = useStore((s) => s.agents);
@@ -372,6 +421,10 @@ export function MeetingView({
           0%, 100% { box-shadow: 0 0 0 2px #f0b060, 0 0 8px rgba(240,176,96,0.4); }
           50% { box-shadow: 0 0 0 2px #f0b060, 0 0 16px rgba(240,176,96,0.8); }
         }
+        @keyframes meetingThinkingPulse {
+          0%, 100% { outline-color: rgba(240,176,96,0.3); }
+          50% { outline-color: rgba(240,176,96,0.9); }
+        }
       `}</style>
 
       {/* AD-923: presence header — crew count + the Captain-present chip. The
@@ -415,7 +468,8 @@ export function MeetingView({
             <AvatarSlot
               key={id}
               agentId={id}
-              speaking={id === speakingAgentId}
+              status={memberCallStatus(id, callStatus, speakingAgentId)}
+              statusLine={callStatus !== null && callStatus.agentId === id}
               someoneSpeaking={someoneSpeaking}
               scale={galleryScale}
               reducedMotion={reducedMotion}
