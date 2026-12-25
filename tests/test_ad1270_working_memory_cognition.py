@@ -850,13 +850,21 @@ async def test_the_real_shutdown_freezes_working_memory_after_an_earlier_cancell
 
 
 def test_shutdown_stops_the_cycle_before_working_memory_is_frozen() -> None:
-    """Source scan of production source (a shared contract), parsed from bytes."""
-    calls = _calls_in(_SRC / "startup" / "shutdown.py", "shutdown")
-    stops = [line for line, name in calls if name == "_stop_working_memory_cognition"]
-    freezes = [line for line, name in calls if name == "save_all"]
+    """Source scan of production source (a shared contract), parsed from bytes.
 
-    assert len(stops) == 1 and len(freezes) == 1
-    assert stops[0] < freezes[0]
+    BF-1047 slice 2a (#2106): shutdown() writes working memory twice through one helper, which holds the only
+    ``save_all`` call. The first write comes before the cycle is stopped on purpose, for a stop that is cut short.
+    The order protected here is that of the last write, which replaces the first.
+    """
+    path = _SRC / "startup" / "shutdown.py"
+    calls = _calls_in(path, "shutdown")
+    stops = [line for line, name in calls if name == "_stop_working_memory_cognition"]
+    freezes = [line for line, name in calls if name == "_freeze_working_memory"]
+
+    assert len(stops) == 1 and len(freezes) == 2
+    assert freezes[0] < stops[0] < freezes[1]
+    assert "save_all" not in [name for _, name in calls]
+    assert [name for _, name in _calls_in(path, "_freeze_working_memory")].count("save_all") == 1
 
 
 def test_startup_starts_the_cycle_after_the_stasis_restore() -> None:
