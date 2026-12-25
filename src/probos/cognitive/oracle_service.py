@@ -30,6 +30,7 @@ from probos.types import (  # AD-462f (types.py has no reverse dep on oracle_ser
     MemoryRef,
     dominant_match_reason,  # AD-988
 )
+from probos.utils.step_timing import mark_stage  # AD-1390 (#1966): log-only, counted during a Captain DM's recall
 
 logger = logging.getLogger(__name__)
 
@@ -731,6 +732,7 @@ class OracleService:
                 all_results.extend(tier_results)
             except Exception:
                 logger.debug("Oracle: Tier 1 (episodic) query failed", exc_info=True)
+            mark_stage("oracle_episodic")
 
         # Tier 2: Ship's Records
         if self._records_store and "records" in active_tiers:
@@ -751,6 +753,7 @@ class OracleService:
                 all_results.extend(tier_results)
             except Exception:
                 logger.debug("Oracle: Tier 2 (records) query failed", exc_info=True)
+            mark_stage("oracle_records")
 
         # Tier 3: Operational / KnowledgeStore
         if self._knowledge_store and "operational" in active_tiers:
@@ -759,6 +762,7 @@ class OracleService:
                 all_results.extend(tier_results)
             except Exception:
                 logger.debug("Oracle: Tier 3 (operational) query failed", exc_info=True)
+            mark_stage("oracle_operational")
 
         # Tier 4: Ship's Archive (AD-524) — cross-reset knowledge
         if self._archive_store and "archive" in active_tiers:
@@ -767,6 +771,7 @@ class OracleService:
                 all_results.extend(tier_results)
             except Exception:
                 logger.debug("Oracle: Tier 4 (archive) query failed", exc_info=True)
+            mark_stage("oracle_archive")
 
         # Tier 5: Semantic Knowledge Layer (AD-686) — non-episode ChromaDB collections
         if "semantic" in active_tiers:
@@ -775,6 +780,7 @@ class OracleService:
                 all_results.extend(tier_results)
             except Exception:
                 logger.debug("Oracle: Tier 5 (semantic) query failed", exc_info=True)
+            mark_stage("oracle_semantic")
 
         # Tier 6: Knowledge Graph (AD-688/692) — typed-triple traversal,
         # classification-gated when ``agent_id`` is supplied.
@@ -792,6 +798,7 @@ class OracleService:
                 all_results.extend(tier_results)
             except Exception:
                 logger.warning("BF-265: Tier 6 (graph) query FAILED", exc_info=True)
+            mark_stage("oracle_graph")
 
         # Tier 7: Ship Health (AD-695) — observable runtime telemetry
         # (vitals, pools, attention, degradation) as queryable OracleResults.
@@ -801,6 +808,7 @@ class OracleService:
                 all_results.extend(tier_results)
             except Exception:
                 logger.debug("Oracle: Tier 7 (health) query failed", exc_info=True)
+            mark_stage("oracle_health")
 
         # AD-688: Post-merge graph expansion — 1-hop enrichment of top-K
         # results from all tiers. Runs BEFORE the final sort/truncate so
@@ -810,6 +818,7 @@ class OracleService:
             all_results.extend(expansion_results)
         except Exception:
             logger.debug("Oracle: graph expansion failed", exc_info=True)
+        mark_stage("oracle_expand")
 
         # Merge & sort by score descending
         all_results.sort(key=lambda r: r.score, reverse=True)

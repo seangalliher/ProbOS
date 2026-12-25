@@ -16,7 +16,7 @@ import logging
 import math
 import re
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -1389,6 +1389,80 @@ def _sole_agent_id(episode: Episode) -> str | None:
     return ids[0] if type(ids) is list and len(ids) == 1 and type(ids[0]) is str and ids[0] else None
 
 
+# AD-1390 S1 (#1966): the whole-collection reads. EpisodicMemory._scan runs each one in a worker thread, on a reference
+# it was given: they read rows and count, and touch no other state. The number of rows is that of the same read.
+
+
+def _in_shard(metadata: dict, agent_id: str) -> bool:
+    """Whether an episode's metadata names ``agent_id``; a list that cannot be read names nobody."""
+    try:
+        agent_ids = json.loads(metadata.get("agent_ids_json", "[]"))
+    except (json.JSONDecodeError, TypeError):
+        agent_ids = []
+    return agent_id in agent_ids
+
+
+def _all_rows(collection: Any) -> list[tuple[str, dict, str]]:
+    """Every episode as (id, metadata, document), in the collection's order."""
+    result = collection.get(include=["metadatas", "documents"])
+    if not result or not result["ids"]:
+        return []
+    return list(zip(result["ids"], result["metadatas"], result["documents"]))
+
+
+def _newest(rows: list[tuple[str, dict, str]], k: int) -> list[tuple[str, dict, str]]:
+    """The ``k`` newest rows, newest first; rows with the same time keep their order."""
+    return sorted(rows, key=lambda row: row[1].get("timestamp", 0), reverse=True)[:k]
+
+
+def _newest_rows(collection: Any, k: int) -> list[tuple[str, dict, str]]:
+    return _newest(_all_rows(collection), k)
+
+
+def _newest_shard_rows(collection: Any, agent_id: str, k: int) -> list[tuple[str, dict, str]]:
+    return _newest([row for row in _all_rows(collection) if _in_shard(row[1], agent_id)], k)
+
+
+def _shard_size(collection: Any, agent_id: str) -> int:
+    result = collection.get(include=["metadatas"])
+    if not result or not result["metadatas"]:
+        return 0
+    return sum(1 for metadata in result["metadatas"] if _in_shard(metadata, agent_id))
+
+
+def _store_stats(collection: Any) -> dict[str, Any]:
+    """What ``EpisodicMemory.get_stats`` returns."""
+    result = collection.get(include=["metadatas"])
+    if not result or not result["metadatas"]:
+        return {"total": len(result["ids"]) if result else 0}
+
+    from collections import Counter
+    intent_counts: Counter[str] = Counter()
+    agent_counts: Counter[str] = Counter()
+    success_total = 0
+    outcome_total = 0
+
+    for metadata in result["metadatas"]:
+        outcomes = json.loads(metadata.get("outcomes_json", "[]"))
+        agents = json.loads(metadata.get("agent_ids_json", "[]"))
+        for o in outcomes:
+            intent_counts[o.get("intent", "unknown")] += 1
+            outcome_total += 1
+            if o.get("success"):
+                success_total += 1
+        for a in agents:
+            agent_counts[a] += 1
+
+    return {
+        "total": len(result["ids"]),
+        "intent_distribution": dict(intent_counts.most_common(10)),
+        "avg_success_rate": (
+            success_total / outcome_total if outcome_total else 0.0
+        ),
+        "most_used_agents": dict(agent_counts.most_common(5)),
+    }
+
+
 class EpisodicMemory:
     """ChromaDB-backed episodic memory with semantic similarity recall."""
 
@@ -1505,6 +1579,7 @@ class EpisodicMemory:
         self._cycle_registry: CycleIdResolver | None = None  # AD-1360 (#1828): bound by set_cycle_registry
         self._store_write_lock = asyncio.Lock()
         self._store_tails: dict[str, list[asyncio.Event]] = {}  # AD-1340 R3: see _get_store_tails
+        self._scan_lock: asyncio.Lock | None = None  # AD-1390 (#1966): made by _get_scan_lock
 
     @property
     def is_available(self) -> bool:
@@ -1828,7 +1903,8 @@ class EpisodicMemory:
         self._archive_state = "absent"
         if self._client is not None:
             try:
-                self._client.close()
+                async with self._get_scan_lock():  # AD-1390: after the scan that is running
+                    self._client.close()
             except Exception:
                 pass  # Teardown cleanup — errors expected and harmless
         self._collection = None
@@ -2048,6 +2124,46 @@ class EpisodicMemory:
         if not isinstance(lock, asyncio.Lock):
             raise TypeError("_store_write_lock must be an asyncio.Lock")
         return lock
+
+    def _get_scan_lock(self) -> asyncio.Lock:
+        """AD-1390 (#1966): the lock of the whole-collection reads; made here, as tests build this class with ``__new__``."""
+        lock = getattr(self, "_scan_lock", None)
+        if lock is None:
+            lock = self._scan_lock = asyncio.Lock()
+        return lock
+
+    async def _scan(self, read: Callable[..., Any], *args: Any, empty: Any) -> Any:
+        """AD-1390 (#1966): ``read(collection, *args)`` in a worker thread, so the event loop keeps running meanwhile.
+
+        ``read`` converts every row, about 0.5 s for 3,000 episodes, most of it without the interpreter lock. One scan
+        runs at a time, in the order asked for. The lock does not order scans against ``store`` or eviction: one read
+        sees a row or does not, as if it ran just before or after the write. The collection is taken under the lock, so
+        a scan that waited past ``stop`` returns ``empty``. A cancelled caller frees the lock while its thread ends on
+        its own; what that thread read is dropped.
+        """
+        async with self._get_scan_lock():  # AD-1390: one whole-collection read at a time
+            collection = self._collection
+            if not collection:  # AD-1390: stopped while this scan waited
+                return empty
+            return await asyncio.to_thread(read, collection, *args)
+
+    def _episode_of_scanned_row(self, doc_id: str, document: str, metadata: dict) -> Episode:
+        """AD-1390 (#1966): the row's episode, its AD-541e content hash verified and repaired as before.
+
+        A repair writes the row's whole metadata back, and the loop ran since the worker read it. So a row whose hash
+        does not match is read again here, and the repair starts from the row as it is now.
+        """
+        ep = self._metadata_to_episode(doc_id, document, metadata)
+        stored_hash = metadata.get("content_hash", "")
+        if not self._verify_on_recall or not self._collection or not stored_hash or compute_episode_hash(ep) == stored_hash:
+            return ep
+        now = self._collection.get(ids=[doc_id], include=["metadatas", "documents"])
+        if not now or not now["ids"]:
+            return ep  # removed since the scan: there is no row to repair
+        metadata, document = now["metadatas"][0], now["documents"][0]
+        ep = self._metadata_to_episode(doc_id, document, metadata)
+        _verify_episode_hash(ep, metadata.get("content_hash", ""), metadata, self._collection)
+        return ep
 
     def _get_store_tails(self) -> dict[str, list[asyncio.Event]]:
         """AD-1340 R3: episode ids whose store() tail (FTS and participant inserts) has not finished."""
@@ -4251,40 +4367,10 @@ class EpisodicMemory:
         """
         if not self._collection:
             return []
-        count = self._collection.count()
-        if count == 0:
-            return []
-
-        result = self._collection.get(
-            include=["metadatas", "documents"],
-        )
-        if not result or not result["ids"]:
-            return []
-
-        # Filter to this agent's sovereign shard, sort by timestamp
-        agent_episodes: list[tuple[str, dict, str]] = []
-        for i, doc_id in enumerate(result["ids"]):
-            metadata = result["metadatas"][i] if result["metadatas"] else {}
-            agent_ids_json = metadata.get("agent_ids_json", "[]")
-            try:
-                agent_ids = json.loads(agent_ids_json)
-            except (json.JSONDecodeError, TypeError):
-                agent_ids = []
-            if agent_id in agent_ids:
-                document = result["documents"][i] if result["documents"] else ""
-                agent_episodes.append((doc_id, metadata, document))
-
-        # Sort by timestamp descending (most recent first)
-        agent_episodes.sort(key=lambda x: x[1].get("timestamp", 0), reverse=True)
-
-        episodes: list[Episode] = []
-        for doc_id, metadata, document in agent_episodes[:k]:
-            ep = self._metadata_to_episode(doc_id, document, metadata)
-            # AD-541e: Content hash verification
-            if self._verify_on_recall:
-                stored_hash = metadata.get("content_hash", "")
-                _verify_episode_hash(ep, stored_hash, metadata, self._collection)
-            episodes.append(ep)
+        episodes = [
+            self._episode_of_scanned_row(doc_id, document, metadata)
+            for doc_id, metadata, document in await self._scan(_newest_shard_rows, agent_id, k, empty=[])
+        ]
         # AD-1293 (#1200): after the k-cap, so an excluded episode shortens the
         # result rather than promoting an older one -- the safe direction, and
         # it keeps the single-pass scan this fallback exists to be.
@@ -4346,27 +4432,13 @@ class EpisodicMemory:
         """Return the k most recent episodes."""
         if not self._collection:
             return []
-
-        count = self._collection.count()
-        if count == 0:
-            return []
-
-        result = self._collection.get(
-            include=["metadatas", "documents"],
-        )
-
-        if not result or not result["ids"]:
-            return []
-
-        # Sort by timestamp descending
-        paired = list(zip(result["ids"], result["metadatas"], result["documents"]))
-        paired.sort(key=lambda x: x[1].get("timestamp", 0), reverse=True)
+        rows = await self._scan(_newest_rows, k, empty=[])
 
         return self._drop_security_anomalies(  # BF-984 (#1830): AD-607's recall verdict, after the exclusion
             self._drop_self_contradicted(  # AD-1293 (#1200)
                 [
                     self._metadata_to_episode(doc_id, document, metadata)
-                    for doc_id, metadata, document in paired[:k]
+                    for doc_id, metadata, document in rows
                 ],
                 include_self_contradicted,
             )
@@ -4405,61 +4477,13 @@ class EpisodicMemory:
         """BF-033: Return the total episode count for a specific agent."""
         if not self._collection:
             return 0
-        count = self._collection.count()
-        if count == 0:
-            return 0
-        result = self._collection.get(include=["metadatas"])
-        if not result or not result["metadatas"]:
-            return 0
-        total = 0
-        for metadata in result["metadatas"]:
-            agent_ids_json = metadata.get("agent_ids_json", "[]")
-            try:
-                agent_ids = json.loads(agent_ids_json)
-            except (json.JSONDecodeError, TypeError):
-                agent_ids = []
-            if agent_id in agent_ids:
-                total += 1
-        return total
+        return await self._scan(_shard_size, agent_id, empty=0)
 
     async def get_stats(self) -> dict[str, Any]:
         """Total episodes, intent distribution, average success rate, most-used agents."""
         if not self._collection:
             return {"total": 0}
-
-        count = self._collection.count()
-        if count == 0:
-            return {"total": 0}
-
-        result = self._collection.get(include=["metadatas"])
-        if not result or not result["metadatas"]:
-            return {"total": count}
-
-        from collections import Counter
-        intent_counts: Counter[str] = Counter()
-        agent_counts: Counter[str] = Counter()
-        success_total = 0
-        outcome_total = 0
-
-        for metadata in result["metadatas"]:
-            outcomes = json.loads(metadata.get("outcomes_json", "[]"))
-            agents = json.loads(metadata.get("agent_ids_json", "[]"))
-            for o in outcomes:
-                intent_counts[o.get("intent", "unknown")] += 1
-                outcome_total += 1
-                if o.get("success"):
-                    success_total += 1
-            for a in agents:
-                agent_counts[a] += 1
-
-        return {
-            "total": count,
-            "intent_distribution": dict(intent_counts.most_common(10)),
-            "avg_success_rate": (
-                success_total / outcome_total if outcome_total else 0.0
-            ),
-            "most_used_agents": dict(agent_counts.most_common(5)),
-        }
+        return await self._scan(_store_stats, empty={"total": 0})
 
     # ---- helpers --------------------------------------------------
 
