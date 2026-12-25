@@ -7,6 +7,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 export type CallStatusKind =
   | 'idle' | 'listening' | 'heard' | 'thinking' | 'still_thinking' | 'speaking' | 'failed';
 
+/** AD-1364: the body states the avatar can have a clip for. */
+export type BodyState = 'idle' | 'talking' | 'listening' | 'thinking';
+
+const BODY_STATES: Readonly<Record<CallStatusKind, BodyState>> = {
+  idle: 'idle',
+  listening: 'listening',
+  heard: 'thinking',
+  thinking: 'thinking',
+  still_thinking: 'thinking',
+  speaking: 'talking',
+  failed: 'idle',
+};
+
+export const bodyStateFor = (kind: CallStatusKind): BodyState => BODY_STATES[kind];
+
 export interface CallStatus {
   readonly kind: CallStatusKind;
   /** The words on the tile; empty when there is nothing to say. */

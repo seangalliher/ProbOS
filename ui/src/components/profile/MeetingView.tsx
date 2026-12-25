@@ -20,7 +20,7 @@ import { useScreenStore } from '../../store/useScreenStore';
 import { getCameraStream, startCameraStream, stopCameraStream } from '../../hooks/useCameraStream';
 import { getScreenStream } from '../../hooks/useScreenStream';
 import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
-import { CALL_IDLE, memberCallStatus, type CallStatus, type MemberCallStatus } from './callStatus';
+import { bodyStateFor, CALL_IDLE, memberCallStatus, type CallStatus, type MemberCallStatus } from './callStatus';
 
 const CAPTAIN_PARTICIPANT_ID = 'captain';
 
@@ -51,22 +51,27 @@ function _loadGalleryScale(): number {
 // [0,0,0] (the floor) — the avatar rendered showing only its FEET. The
 // CrewAvatarPopout avoids this with OrbitControls target={[0,1.42,0]}; the
 // non-interactive gallery slots have no controls, so aim the camera at the
-// avatar's head. AD-964: the target is now PER-AVATAR — ``targetY`` is the
-// face-center height (the measured crown minus a fixed head-center drop), so a
-// tall and a short crew member each show a centered head instead of a fixed
-// 1.42 crop. Until the crown is measured it defaults to ~1.42 (prior framing).
-// The camera is moved level with the target (preserving the original gentle
-// downward tilt and viewing distance) AND aimed at it. Pure side-effect.
+// avatar's head. AD-964: the framing is PER-AVATAR, from the measured crown,
+// so a tall and a short crew member are framed alike.
+// AD-1364 S1a: the view takes in the body: head and shoulders on the smallest
+// tile, to the waist from twice that size. The camera stays level with the
+// face, so the member's eyes meet the viewer's, and tilts down.
 const _HEAD_CENTER_DROP = 0.12; // crown → head/face center (≈ half a head)
-const _DEFAULT_FACE_Y = 1.42;   // fallback face height before measurement (AD-947)
+const _DEFAULT_CROWN_Y = 1.54;  // crown height before measurement
+const _CALL_FOV = 28;
+const _VIEW_SMALL_M = 0.55;
+const _VIEW_LARGE_M = 0.72;
+const _HEADROOM_M = 0.04;
 
-function FaceFraming({ targetY }: { targetY: number }) {
+function CallFraming({ crownY, scale }: { crownY: number; scale: number }) {
   const camera = useThree((s) => s.camera);
   useEffect(() => {
-    camera.position.set(0, targetY + 0.03, 0.85);
-    camera.lookAt(0, targetY, 0);
+    const view = _VIEW_SMALL_M + (_VIEW_LARGE_M - _VIEW_SMALL_M) * Math.min(1, scale - 1);
+    const distance = view / (2 * Math.tan((_CALL_FOV * Math.PI) / 360));
+    camera.position.set(0, crownY - _HEAD_CENTER_DROP, distance);
+    camera.lookAt(0, crownY + _HEADROOM_M - view / 2, 0);
     camera.updateProjectionMatrix();
-  }, [camera, targetY]);
+  }, [camera, crownY, scale]);
   return null;
 }
 
@@ -180,8 +185,8 @@ function AvatarSlot({
     >
       <div data-dim={dim ? 'true' : 'false'} style={innerStyle}>
         {showVRM ? (
-          <Canvas camera={{ position: [0, 1.45, 0.85], fov: 28 }} flat frameloop="always">
-            <FaceFraming targetY={headTopY != null ? headTopY - _HEAD_CENTER_DROP : _DEFAULT_FACE_Y} />
+          <Canvas camera={{ position: [0, 1.42, 1.1], fov: _CALL_FOV }} flat frameloop="always">
+            <CallFraming crownY={headTopY ?? _DEFAULT_CROWN_Y} scale={scale} />
             <ambientLight intensity={0.4} />
             <directionalLight position={[1, 2, 2]} intensity={0.6} />
             <CrewVRM
@@ -193,6 +198,7 @@ function AvatarSlot({
               onHeadY={setHeadTopY}
               restingExpression={appearance?.dsl?.expression_resting ?? null}
               callStatus={reducedMotion ? undefined : status.kind}
+              bodyState={reducedMotion ? undefined : bodyStateFor(status.kind)}
             />
           </Canvas>
         ) : (

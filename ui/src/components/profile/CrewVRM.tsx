@@ -24,7 +24,7 @@ import {
 import { useLipSyncCapture } from '../../audio/useLipSyncCapture';
 import type { LipSyncFrame } from '../../audio/lipSyncCapture';
 import type { AgentSignals } from './avatarSignals';
-import type { CallStatusKind } from './callStatus';
+import type { BodyState, CallStatusKind } from './callStatus';
 import { easeCue, headCueTarget, restCue, type HeadCue } from './callStatusCues';
 
 /** AD-721b: collect every mesh whose ``morphTargetDictionary`` contains any
@@ -72,14 +72,10 @@ interface Props {
   // (multi-material face splits where the VRM expression manager binding
   // only points at the first face mesh).
   restingExpression?: string | null;
-  // AD-721e: skeletal body state. When a matching CC0/MIT clip is
-  // registered in the AnimationManifest (operator-fetched via
-  // scripts/animations-fetch.ps1), CrewVRM plays it via THREE.AnimationMixer
-  // with cross-fade on state change. When no clip is available, the
-  // procedural breathing + sway loop runs unchanged (honest-degrade).
-  // Lip-sync (morphTargetInfluences) is orthogonal to body bones and
-  // continues regardless of the active body clip.
-  bodyState?: 'idle' | 'talking' | 'listening' | 'thinking';
+  // AD-721e / AD-1364: the body clip to play: this state's, else the idle clip, else none, and the arms rest at the
+  // sides. Absent (a popout, reduced motion): no clip. A clip moves the body from the shoulders down; the head, the
+  // eyes, the breathing and the mouth go on as without one.
+  bodyState?: BodyState;
   // AD-1434: the call status the head and eye cues follow. Absent (no call, a
   // popout, reduced motion): no cue. Separate from bodyState, which picks clips.
   callStatus?: CallStatusKind;
@@ -131,6 +127,13 @@ export function applyRestingExpressionMultiMesh(
   return updated;
 }
 
+/** AD-1364: whether the rig faces away from the camera before `rotateVRM0` turns it (VRM 0). In the T-pose its left
+ *  arm then lies along -X, and rotations about X and Z change sign. Read from the rig, not from the file's version. */
+function facesBack(vrm: VRM): boolean {
+  const elbow = vrm.humanoid?.getNormalizedBoneNode(VRMHumanBoneName.LeftLowerArm);
+  return elbow ? elbow.position.x < 0 : false;
+}
+
 /** Set a relaxed A-pose so VRMs without an animation clip don't ship as
  *  T-pose ("arms straight out"). Most VRMs default arms ~90° outward; this
  *  rotates upper arms ~60° down at the shoulder and adds a small elbow bend. */
@@ -141,16 +144,15 @@ function applyAPose(vrm: VRM): void {
     const node = h.getNormalizedBoneNode(name);
     if (node) node.rotation.set(x, y, z);
   };
-  // Z-rotation on shoulders pulls arms down. Sign convention varies by VRM
-  // exporter — for VRoid/most VRM 0.x the LEFT upper arm needs negative Z and
-  // the RIGHT needs positive Z (the opposite of T-pose intuition).
-  set(VRMHumanBoneName.LeftUpperArm, 0, 0, -1.2);
-  set(VRMHumanBoneName.RightUpperArm, 0, 0, 1.2);
-  set(VRMHumanBoneName.LeftLowerArm, 0, -0.15, -0.1);
-  set(VRMHumanBoneName.RightLowerArm, 0, 0.15, 0.1);
+  // A left arm along +X comes down with a negative Z rotation, one along -X with a positive one.
+  const side = facesBack(vrm) ? -1 : 1;
+  set(VRMHumanBoneName.LeftUpperArm, 0, 0, -1.2 * side);
+  set(VRMHumanBoneName.RightUpperArm, 0, 0, 1.2 * side);
+  set(VRMHumanBoneName.LeftLowerArm, 0, -0.15, -0.1 * side);
+  set(VRMHumanBoneName.RightLowerArm, 0, 0.15, 0.1 * side);
   // Slight shoulder relax.
-  set(VRMHumanBoneName.LeftShoulder, 0, 0, -0.05);
-  set(VRMHumanBoneName.RightShoulder, 0, 0, 0.05);
+  set(VRMHumanBoneName.LeftShoulder, 0, 0, -0.05 * side);
+  set(VRMHumanBoneName.RightShoulder, 0, 0, 0.05 * side);
 }
 
 function applyExpressionsFromSignals(vrm: VRM, signals: AgentSignals, overrides: Record<string, number>): void {
@@ -235,7 +237,11 @@ function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadE
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
   const clipsCacheRef = useRef<Map<string, THREE.AnimationClip>>(new Map());
   const currentActionRef = useRef<THREE.AnimationAction | null>(null);
-  const currentBodyStateRef = useRef<string | null>(null);
+  // AD-1364: one fade for all clips: the weight each had when it began, and how far it has come (1 is done).
+  const fadeFromRef = useRef<Map<THREE.AnimationAction, number>>(new Map());
+  const fadeRef = useRef(1);
+  // AD-1364: counts the clips as they arrive, so that one that comes after its state is still played.
+  const [clipsReady, setClipsReady] = useState(0);
   const analyserRef = useRef<AnalyserNode | FakeAnalyser | null>(null);
   const speakingRef = useRef(false);
   // Cache which mouth blendshape names this VRM actually exposes — different
@@ -427,7 +433,7 @@ function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadE
           ? payload.clips
           : [];
         if (clipList.length === 0) return;
-        const { retargetMixamoToVRM } = await import('../../canvas/animation/retarget');
+        const { retargetToVRM } = await import('../../canvas/animation/retarget');
         const clipLoader = new GLTFLoader();
         for (const meta of clipList) {
           if (cancelled) return;
@@ -438,8 +444,14 @@ function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadE
                 if (cancelled) { resolve(); return; }
                 const raw = (gltf.animations ?? [])[0] as THREE.AnimationClip | undefined;
                 if (raw !== undefined) {
-                  const retargeted = retargetMixamoToVRM(raw);
-                  clipsCacheRef.current.set(meta.name, retargeted);
+                  const clip = retargetToVRM(raw, gltf.scene, vrmReady.humanoid, facesBack(vrmReady));
+                  if (clip === null) {
+                    // eslint-disable-next-line no-console
+                    console.warn(`[AD-1364] clip ${meta.name} moves no bone of this avatar (unknown bone names); not used`);
+                  } else {
+                    clipsCacheRef.current.set(meta.name, clip);
+                    setClipsReady((count) => count + 1);
+                  }
                 }
                 resolve();
               },
@@ -466,7 +478,7 @@ function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadE
       }
       mixerRef.current = null;
       currentActionRef.current = null;
-      currentBodyStateRef.current = null;
+      fadeFromRef.current.clear();
       clipsCacheRef.current.clear();
     };
   }, [vrmReady]);
@@ -477,36 +489,25 @@ function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadE
     if (vrm) VRMUtils.deepDispose(vrm.scene);
   }, []);
 
-  // AD-721e: cross-fade body state. When the requested state has a cached
-  // clip, fade from current action to the new one over ~300 ms. When no
-  // clip is registered for the state, stop any current action so the
-  // procedural breathing loop owns the body bones.
+  // AD-721e / AD-1364: play the clip of the body state, else the idle clip, else none. A change begins a 300 ms fade that
+  // the frame loop steps. It starts from the weight each clip has now, so a change during a fade goes on from the pose in
+  // view (three's own fades start at 0 or 1). What the weights leave over is the resting pose the bones had before.
   useEffect(() => {
     const mixer = mixerRef.current;
     if (!mixer) return;
-    const requested = bodyState ?? 'idle';
-    if (currentBodyStateRef.current === requested) return;
-    const clip = clipsCacheRef.current.get(requested);
-    const prev = currentActionRef.current;
-    if (!clip) {
-      // No clip for this state -> stop any running clip; procedural loop runs.
-      if (prev) {
-        prev.fadeOut(0.3);
-      }
-      currentActionRef.current = null;
-      currentBodyStateRef.current = requested;
-      return;
+    const clips = clipsCacheRef.current;
+    const clip = bodyState === undefined ? undefined : clips.get(bodyState) ?? clips.get('idle');
+    const next = clip === undefined ? null : mixer.clipAction(clip);
+    if (next === currentActionRef.current) return;
+    const from = fadeFromRef.current;
+    if (next !== null && !from.has(next)) {
+      from.set(next, 0);
+      next.setEffectiveWeight(0).play();
     }
-    const next = mixer.clipAction(clip);
-    next.reset();
-    next.setLoop(THREE.LoopRepeat, Infinity);
-    next.fadeIn(0.3).play();
-    if (prev && prev !== next) {
-      prev.crossFadeTo(next, 0.3, false);
-    }
+    for (const action of from.keys()) from.set(action, action.getEffectiveWeight());
     currentActionRef.current = next;
-    currentBodyStateRef.current = requested;
-  }, [bodyState, vrmReady]);
+    fadeRef.current = 0;
+  }, [bodyState, clipsReady, vrmReady]);
 
   // Subscribe to TTS events for mouth animation.
   useEffect(() => {
@@ -562,22 +563,25 @@ function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadE
     if (!vrm) return;
     applyExpressionsFromSignals(vrm, signals, expressionOverrides);
 
-    // AD-721e: tick the AnimationMixer when present. The mixer drives bone
-    // transforms; the procedural breathing/sway loop below is skipped when
-    // a clip action is active to avoid double-writing bones.
+    // AD-721e: tick the AnimationMixer when present. AD-1364: a clip turns the body's bones and never the neck or the
+    // head, and the breathing below only scales the chest, so nothing here is written twice.
     const mixer = mixerRef.current;
     if (mixer) {
+      fadeRef.current = Math.min(1, fadeRef.current + delta / 0.3);
+      for (const [action, from] of fadeFromRef.current) {
+        const to = action === currentActionRef.current ? 1 : 0;
+        action.setEffectiveWeight(from + (to - from) * fadeRef.current);
+      }
       mixer.update(delta);
     }
-    const clipActive = currentActionRef.current !== null;
 
-    // Idle body animation: breathing + gentle sway. Adds life when no clip exists.
+    // Breathing + gentle head sway, with or without a clip.
     const t = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
     const h = vrm.humanoid;
     const head = h?.getNormalizedBoneNode(VRMHumanBoneName.Head);
-    // AD-1434: the call status's head and eye cue. No expression or morph is written here. A clip owns the head and
-    // moves no eye, so while one plays there is no cue: the eyes ease back to the Captain, then nothing is written.
-    const cueKind = clipActive ? undefined : callStatus;
+    // AD-1434: the call status's head and eye cue. No expression or morph is written here. It goes on while a body clip
+    // plays (AD-1364).
+    const cueKind = callStatus;
     if (cueKindRef.current !== cueKind) {
       cueKindRef.current = cueKind;
       cueSinceRef.current = t;
@@ -595,10 +599,21 @@ function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadE
       vrm.lookAt.yaw = cue.eyeYaw;
       vrm.lookAt.pitch = cue.eyePitch;
     }
+    // AD-1364: a clip turns the hips and the spine. The neck undoes that turn, so the head below keeps the direction it
+    // has without a clip, and eyes at rest look at the Captain. A node constraint on the head, the neck or a node
+    // above them can override this: `VRM.update` applies constraints after this write.
+    const neck = h?.getNormalizedBoneNode(VRMHumanBoneName.Neck);
+    if (neck) {
+      neck.quaternion.identity();
+      for (let bone = neck.parent; bone && bone !== h.normalizedHumanBonesRoot; bone = bone.parent) {
+        neck.quaternion.premultiply(bone.quaternion);
+      }
+      neck.quaternion.invert();
+    }
     const chest = h?.getNormalizedBoneNode(VRMHumanBoneName.Chest)
                 ?? h?.getNormalizedBoneNode(VRMHumanBoneName.UpperChest)
                 ?? h?.getNormalizedBoneNode(VRMHumanBoneName.Spine);
-    if (head && !clipActive) {
+    if (head) {
       const sway = Math.sin(t * 0.6) * 0.03;
       const bob = Math.sin(t * 1.4) * 0.015;
       const speakBob = speakingRef.current ? Math.sin(t * 5) * 0.04 : 0;
@@ -606,7 +621,7 @@ function ParticipantVRM({ vrmUrl, agentId, expressionOverrides, signals, onLoadE
       head.rotation.x = bob + speakBob + facing * cue.pitch;
       head.rotation.z = facing * cue.roll;
     }
-    if (chest && !clipActive) {
+    if (chest) {
       // Subtle breathing — 0.25 Hz, ±1.5%.
       const breathe = 1 + Math.sin(t * 2 * Math.PI * 0.25) * 0.015;
       chest.scale.set(breathe, breathe, breathe);
