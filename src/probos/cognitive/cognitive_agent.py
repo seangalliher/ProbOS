@@ -59,6 +59,8 @@ from probos.cognitive.output_grounding import (  # BF-922
 )
 from probos.cognitive.sub_task import CHAIN_PRIORITY_KEY, SubTaskResult, decided_actions  # BF-688; the others: BF-1016
 from probos.utils import format_duration
+from probos.utils.loop_stall import loop_late_ms  # AD-1390 (#1966)
+from probos.utils.step_timing import begin_stages, mark_stage, own_stages, write_stages  # AD-1390 (#1966): log-only
 
 if TYPE_CHECKING:
     from probos.cognitive.attention_faculty import AttentionFaculty
@@ -4269,7 +4271,9 @@ class CognitiveAgent(BaseAgent):
                     exc_info=True,
                 )
 
+        mark_stage("pre_assembly", observation.get("intent_id"))
         user_message = await self._build_user_message(observation)
+        mark_stage("assembly", observation.get("intent_id"))
         # AD-1357 (#1749): the ledger ``_build_user_message`` left for a
         # direct_message prompt, or None. Text appended below is recorded by its
         # name and length, never its content.
@@ -4678,6 +4682,7 @@ class CognitiveAgent(BaseAgent):
         # Claude Cowork / Codex / Copilot parity. A no-tool turn is a single pass.
         # Honest-degrades to the single-pass path below on any miss/failure
         # (the helper returns None), so the flag never drops the Captain's turn.
+        mark_stage("system_prompt", observation.get("intent_id"))
         _t_turn = time.monotonic()  # AD-1357: the DM-turn journal row's latency
         _agentic_output = await self._maybe_run_conversational_agentic(
             observation,
@@ -4685,6 +4690,7 @@ class CognitiveAgent(BaseAgent):
             user_message=user_message,
             owned_steps_presentation=owned_presentation,
         )
+        mark_stage("model", observation.get("intent_id"))
         if _agentic_output is not None:
             decision = {
                 "action": "execute",
@@ -4881,6 +4887,7 @@ class CognitiveAgent(BaseAgent):
                     }},
                 )
         response = await self._llm_client.complete(request, priority=_priority)
+        mark_stage("model", observation.get("intent_id"))
         if owned_presentation is not None and getattr(response, "error", None) is None:
             _, owner, reference, actual_context = owned_presentation
             await owner.admit_owned_steps_presentation(reference, actual_context)
@@ -5272,6 +5279,8 @@ class CognitiveAgent(BaseAgent):
             _current_run: dict[str, str | None] = {"run_id": None}
 
             def _record_run_started(run_id: str) -> None:
+                if _current_run["run_id"] is None:  # AD-1390: the first pass ends the tool setup
+                    mark_stage("tool_setup", observation.get("intent_id"))
                 _current_run["run_id"] = run_id
 
             def _current_work_item_id() -> str | None:
@@ -7890,7 +7899,8 @@ class CognitiveAgent(BaseAgent):
         token = bind_cycle(cycle_id)
         try:
             try:
-                result = await self._run_cognitive_lifecycle(intent, cognitive_skill_instructions, skill_entries)
+                with own_stages():  # AD-1390 (#1966): not the stages of a turn this cycle may run inside
+                    result = await self._run_cognitive_lifecycle(intent, cognitive_skill_instructions, skill_entries)
             except Exception:
                 await record_cycle_cause(
                     journal, cycle_id=cycle_id, agent_id=self.id, agent_type=self.agent_type, cause=cause,
@@ -7930,15 +7940,19 @@ class CognitiveAgent(BaseAgent):
             recreation_turn is None or recreation_turns is None
         ):
             return await self._run_recreation_turn(intent)
-        _t_perceive = time.perf_counter()  # BF-932: log-only stamps of the turn's start
+        _t_perceive = time.perf_counter()  # BF-932, AD-1390: log-only stamps; the stages start where perceive ends
         observation = await self.perceive(intent)
         _t_recall = time.perf_counter()
         if recreation_turn is not None:
             observation["_recreation_turn"] = recreation_turn
 
         # AD-430c (Pillar 4): Enrich observation with relevant episodic memories
+        _captain_dm = intent.intent == "direct_message" and intent.params.get("from") == "hxi_profile"
+        if _captain_dm:
+            begin_stages(intent.id, loop_late_ms)  # AD-1390 (#1966): the stages of this turn, written at its end
         observation = await self._recall_relevant_memories(intent, observation)
-        if intent.intent == "direct_message" and intent.params.get("from") == "hxi_profile":
+        if _captain_dm:
+            mark_stage("transcript", intent.id, ends_recall=True)
             # BF-932: one line per Captain DM (the HXI route's own marker), keyed by the id the route's line carries.
             from probos.utils.step_timing import emit_line, ms_between
 
@@ -8391,6 +8405,8 @@ class CognitiveAgent(BaseAgent):
         if _wm:
             _wm.clear_correlation_id()
         self._current_correlation_id = ""
+        if _captain_dm:
+            write_stages(logger, intent.id, self.id)
 
         return IntentResult(
             intent_id=intent.id,
@@ -12140,6 +12156,7 @@ class CognitiveAgent(BaseAgent):
             except Exception:
                 logger.debug("AD-570c: Anchor recall failed, falling through to semantic", exc_info=True)
 
+            mark_stage("anchor", intent.id)
             # AD-567b: Use salience-weighted recall when available
             em = self._runtime.episodic_memory
             trust_net = getattr(self._runtime, 'trust_network', None)
@@ -12206,12 +12223,14 @@ class CognitiveAgent(BaseAgent):
                 compute_adaptive_budget, compute_source_framing,
             )
             _intent_type = intent.intent if hasattr(intent, 'intent') else ""
+            mark_stage("strategy", intent.id)
             _episode_count = 0
             if hasattr(em, 'count_for_agent'):
                 try:
                     _episode_count = await em.count_for_agent(_mem_id)
                 except Exception:
                     _episode_count = 1  # Assume non-zero on error — fail toward retrieval
+            mark_stage("count", intent.id)
             # AD-568d: Thread confabulation rate from Counselor profile
             _confab_rate = 0.0
             try:
@@ -12387,6 +12406,7 @@ class CognitiveAgent(BaseAgent):
 
                 # AD-620: Oracle Service — clearance-based access
                 # Agents with ORACLE tier (via rank or billet clearance) get Oracle on any strategy.
+                mark_stage("weighted", intent.id)
                 logger.debug(
                     "recall_tier=%s for %s (query=%s)",
                     _recall_tier.value, self.agent_type, query[:80],
@@ -12496,6 +12516,7 @@ class CognitiveAgent(BaseAgent):
             # almost perfectly yet carry zero information for answering it, and
             # they crowd the genuine answer ("My dog Grim is a giant schnauzer")
             # to the bottom of, or out of, the rendered memory section.
+            mark_stage("framing", intent.id)
             if episodes and query:
                 _non_echo = _filter_query_echoes(episodes, query)
                 if len(_non_echo) != len(episodes):
@@ -12598,6 +12619,7 @@ class CognitiveAgent(BaseAgent):
 
                     memory_list.append(mem)
 
+                mark_stage("event_log", intent.id)
                 observation["recent_memories"] = memory_list
                 context_manifest.note_episodes(observation, episodes)  # AD-1357
                 # BF-631 DIAG: surface what the per-message recall actually fed
@@ -12658,6 +12680,7 @@ class CognitiveAgent(BaseAgent):
             except Exception:
                 logger.warning("AD-1038: recall-confidence probe failed; continuing", exc_info=True)
 
+        mark_stage("probe", intent.id)
         # AD-986b: transcript-grounded recall. The sovereign shard above is a
         # subjective, lossy recollection; the ChatThreadStore transcript is the
         # objective record (the recording). Surface the relevant excerpt of the
