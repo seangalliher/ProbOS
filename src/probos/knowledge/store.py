@@ -21,7 +21,8 @@ import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Literal, TypeVar
+from types import SimpleNamespace
+from typing import Any, AsyncIterator, Awaitable, Callable, Literal, TypeVar
 
 from probos.config import KnowledgeConfig
 from probos.execution.command_env import trusted_command_env
@@ -98,6 +99,14 @@ def _validate_source_sha256(source_sha256: str) -> str:
 def _source_sha256(source_code: str) -> str:
     """Hash persisted UTF-8 skill source."""
     return hashlib.sha256(source_code.encode("utf-8")).hexdigest()
+
+
+def _episode_copy_names(episodes_dir: Path) -> list[str]:
+    """AD-1340 S1b: the file names of the episode copies, sorted. No directory, no copies; another failure raises."""
+    try:
+        return sorted(name for name in os.listdir(episodes_dir) if name.endswith(".json"))
+    except FileNotFoundError:
+        return []
 
 
 class KnowledgeStore:
@@ -212,6 +221,51 @@ class KnowledgeStore:
 
         episodes.sort(key=lambda e: e.timestamp, reverse=True)
         return episodes[:limit]
+
+    async def iter_episode_copies(self) -> AsyncIterator[SimpleNamespace]:
+        """AD-1340 S1b (#1568): every episode copy, as a plain record of its JSON fields, for an erasure's scan.
+
+        ``load_episodes`` is warm boot's best-effort read, with a limit. Here a copy that cannot be read is logged by
+        file name and exception type (never its content), and after the last copy ``episode_copies_unreadable:<count>``
+        is raised, so a scan never ends as complete over a copy it could not check. ``id`` is the file's name: it is
+        what ``erase_episode`` deletes.
+        """
+        episodes_dir = self._repo_path / "episodes"
+        unreadable = 0
+        for name in _episode_copy_names(episodes_dir):
+            try:
+                fields = await self._read_json(episodes_dir / name)
+                copy = SimpleNamespace(**{**fields, "id": Path(name).stem})
+            except FileNotFoundError:
+                continue  # it left the directory after the listing: no copy
+            except Exception as exc:
+                unreadable += 1
+                log.warning(
+                    "AD-1340: episode copy %s could not be read (%s); an erasure by agent or resource cannot match "
+                    "it, an erasure by its episode id removes it",
+                    name, type(exc).__name__,
+                )
+                continue
+            yield copy
+        if unreadable:
+            raise RuntimeError(f"episode_copies_unreadable:{unreadable}")
+
+    async def erase_episode(self, episode_id: str) -> bool:
+        """AD-1340 S1b (#1568): delete the copy of one episode, for an AD-754 erasure; True when there was one.
+
+        The copy is looked up in the directory's listing, so an id from a request never becomes a path: one with a
+        separator, a character the file system refuses or another letter case names no copy here. A listing or a
+        delete that fails raises, so the erasure that called this reports no success over a copy that the next warm
+        boot would make live again. Earlier versions stay in this repository's Git history; a rollback asked for as
+        ``episode`` writes none back (see ``rollback_artifact``).
+        """
+        episodes_dir = self._repo_path / "episodes"
+        name = f"{episode_id}.json"
+        if name not in _episode_copy_names(episodes_dir):
+            return False
+        (episodes_dir / name).unlink(missing_ok=True)
+        await self._schedule_commit("Erase an episode copy")
+        return True
 
     async def _evict_episodes(self) -> None:
         """Remove oldest episodes beyond max_episodes limit."""
@@ -1504,6 +1558,11 @@ class KnowledgeStore:
                 raise ValueError(
                     "Persisted skill artifact path changed before rollback write"
                 )
+        # AD-1340 S1b (#1568): an ``episode`` rollback writes back no copy that is not there now (erased or evicted).
+        # The label given is checked, not where the path of another label leads (register R9 of the contract).
+        # Nothing suspends between this check and the write, so an erasure during the Git reads above wins.
+        if artifact_type == "episode" and not file_path.is_file():
+            return False
         file_path.write_text(previous_content, encoding="utf-8")
         await self._git_commit(f"Rollback {artifact_type}/{identifier} to {prev_commit[:8]}")
         return True
