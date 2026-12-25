@@ -2951,6 +2951,36 @@ def _build_reply_metadata(
     return meta
 
 
+def _captain_message_count(store: Any, thread_id: str) -> int | None:
+    """BF-1023 (#1956): how many messages the Captain has in the thread; None when the store gives no count."""
+    try:
+        return store.count_messages(thread_id, role="captain")
+    except Exception:
+        logger.warning(
+            "BF-1023: could not count the Captain's messages in thread=%s; this check for words spoken over the call "
+            "greeting has no result",
+            thread_id, exc_info=True,
+        )
+        return None  # BF-1023: unknown, not zero
+
+
+def _captain_spoke_since(store: Any, thread: Any, before: int | None) -> bool:
+    """BF-1023: whether the Captain wrote in the thread after ``before`` was counted. False when a count is missing."""
+    if before is None:
+        return False
+    now = _captain_message_count(store, thread.id)
+    return now is not None and now > before
+
+
+def _unheard_greeting(agent_id: str, callsign: str, thread: Any) -> dict[str, Any]:
+    """BF-1023: the answer to a call greeting the Captain spoke over. ``system`` tells the HXI to show and say nothing."""
+    logger.info("BF-1023: the Captain spoke before the call greeting of agent=%s was ready; it is not saved", agent_id)
+    return {
+        "response": "", "callsign": callsign, "agentId": agent_id, "system": True,
+        "thread_id": thread.id, "title": thread.title,
+    }
+
+
 @router.post("/{agent_id}/thread")
 async def get_or_create_agent_thread(
     agent_id: str, runtime: Any = Depends(get_runtime),
@@ -3215,6 +3245,12 @@ async def _agent_chat_impl(
                 "AD-791a: append captain message failed for thread=%s agent=%s",
                 thread.id, agent_id, exc_info=True,
             )
+
+    # BF-1023 (#1956): a call greeting notes how many messages the Captain had in the thread when it began.
+    _said_before = (
+        _captain_message_count(_thread_store, thread.id)
+        if thread is not None and req.system_trigger is True else None
+    )
 
     _t_thread = time.perf_counter()  # BF-932: log-only; the thread-store calls above run synchronously on the event loop
 
@@ -3806,6 +3842,9 @@ async def _agent_chat_impl(
     if hasattr(runtime, 'callsign_registry'):
         callsign = runtime.callsign_registry.get_callsign(agent.agent_type)
 
+    if _captain_spoke_since(_thread_store, thread, _said_before):  # BF-1023: before the hold and the reply steps
+        return _unheard_greeting(agent_id, callsign, thread)
+
     response_text = ""
     if _held_notice:
         response_text = _held_notice
@@ -3941,6 +3980,8 @@ async def _agent_chat_impl(
     ))
     await pipeline.run()
     response = pipeline.build_response()
+    if _captain_spoke_since(_thread_store, thread, _said_before):  # BF-1023: again, the reply steps can wait
+        return _unheard_greeting(agent_id, callsign, thread)
     # AD-791a: append the agent's reply to the thread message log and
     # surface the thread_id on the response dict. Both steps are
     # log-and-degrade so an outage in the thread store cannot block a

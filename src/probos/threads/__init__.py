@@ -1062,6 +1062,7 @@ class ChatThreadStore:
 
     def delete_thread(self, thread_id: str) -> bool:
         with _closing_connection(self._connect) as conn:
+            conn.execute("BEGIN IMMEDIATE")  # BF-1023: the messages and the thread go together
             conn.execute(
                 "DELETE FROM chat_thread_messages WHERE thread_id = ?", (thread_id,)
             )
@@ -1085,6 +1086,7 @@ class ChatThreadStore:
             return False
         now = self._clock()
         with _closing_connection(self._connect) as conn:
+            conn.execute("BEGIN IMMEDIATE")  # BF-1023: tombstone, messages and thread, all or nothing
             # Tombstone first (so a crash mid-purge never deletes without a trace).
             conn.execute(
                 "INSERT OR REPLACE INTO chat_thread_tombstones "
@@ -1622,6 +1624,20 @@ class ChatThreadStore:
                     (*params, limit),
                 ).fetchall()
         return [_row_to_message(r) for r in rows]
+
+    def count_messages(self, thread_id: str, *, role: str) -> int:
+        """BF-1023 (#1956): how many messages of ``role`` the thread holds; 0 for a thread that does not exist.
+
+        Messages are only added, and they are removed only together with their thread, in one transaction. So in a
+        thread that exists a larger count means a new message, whatever the clock says and however many rows of other
+        authors came after it.
+        """
+        with _closing_connection(self._connect) as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM chat_thread_messages WHERE thread_id = ? AND role = ?",
+                (thread_id, role),
+            ).fetchone()
+        return int(row["n"])
 
     # AD-792: search + recents helpers for the sidebar.
 
