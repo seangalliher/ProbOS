@@ -44,6 +44,7 @@ from probos.cognitive.introspective_telemetry import (
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_DM_ROUTE, active_stop
 from probos.cognitive.context_manifest import context_manifest_metadata  # AD-1357
+from probos.cognitive.live_call import mark_live_call  # AD-1436
 from probos.crew_utils import is_crew_agent
 from probos.execution.turn_provenance import CAPTAIN_UTTERANCE_PARAM, captain_conversation
 from probos.mesh.intent import IntentAuthorizationDenied
@@ -3761,6 +3762,9 @@ async def _agent_chat_impl(
     # AD-1378 S0: the held turn carries whether it was a Captain utterance, so its replay marks the same way.
     if _captain_utterance:
         _params[CAPTAIN_UTTERANCE_PARAM] = True
+    # AD-1436 (#2262): the reply is spoken when the thread read above is in a live
+    # call, the greeting included.
+    mark_live_call(_params, thread)
 
     # AD-1230: a thread whose earlier turn is still held takes no new work. The
     # check is here rather than after the send so a blocked thread does not

@@ -662,7 +662,9 @@ async def test_a_replayed_plan_mode_turn_is_posted_as_the_route_shows_a_plan_mod
 
 @pytest.mark.parametrize(
     ("modes", "mode", "floor", "reads"),
-    [(False, "plan", "plan", 0), (True, "execute", None, 2)],
+    # AD-1436 repoint (A-4 had 0 and 2): every replay also reads the thread once to see whether a live
+    # call runs on it now. Plan mode itself still reads nothing with its modes off, and twice with them on.
+    [(False, "plan", "plan", 1), (True, "execute", None, 3)],
     ids=["modes-off-with-a-plan-record-and-floor", "execute"],
 )
 async def test_outside_plan_mode_the_replay_posts_what_it_posted_before(

@@ -31,6 +31,7 @@ from probos.cognitive.agentic_disposition import AGENTIC_DISPOSITION  # AD-1180
 from probos.cognitive.concurrency_manager import ConcurrencyManager
 from probos.cognitive.attention import AttentionBid, ContextAssembler, estimate_tokens
 from probos.cognitive import context_manifest  # AD-1357
+from probos.cognitive.live_call import live_call_block  # AD-1436
 from probos.cognitive.action_accounting import CATEGORY as INTENDED_ACTIONS_CATEGORY, intended_tags, record_declared  # BF-934
 from probos.cognitive.action_billets import decision_billet  # BF-934
 from probos.cognitive.proposal_block import parse_proposal_block  # BF-934
@@ -4618,6 +4619,11 @@ class CognitiveAgent(BaseAgent):
             _grounding_proto = self._conversational_grounding_cue_block(observation)
             if _grounding_proto:
                 composed += _grounding_proto
+            # AD-1436 (#2262): on a turn in a live call, how to judge what the moment
+            # wants, offer a long turn and write to be heard. After the blocks above,
+            # because its offer is AD-950's forward move, and before the AD-809
+            # overlay, which so has the last word. Empty on every other turn.
+            composed += live_call_block(observation)
         else:
             composed = compose_instructions(
                 agent_type=getattr(self, "agent_type", self.__class__.__name__.lower()),
