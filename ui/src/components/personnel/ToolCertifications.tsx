@@ -28,8 +28,12 @@ import { Button } from '../ui/Button';
 import { Disclosure } from '../ui/Disclosure';
 import { Field } from '../ui/Field';
 import { Input } from '../ui/Input';
+import { ResourceStatus } from '../ui/ResourceStatus';
 import { Select } from '../ui/Select';
-import { readResource } from '../../utils/resourceState';
+import { crewScopeFetch } from '../../utils/crewScopeFetch';
+import { failedResource, idleResource, loadingResource, readErrorStatus, readResource } from '../../utils/resourceState';
+import type { ResourceState } from '../../utils/resourceState';
+import { isObject, isOptionalText, isRosterPayload, ROSTER_URL, usePanelRead } from './crewReads';
 import { isCertificationsPayload } from './ServiceRecord';
 
 interface CatalogTool {
@@ -42,11 +46,11 @@ interface CatalogTool {
   enabled: boolean;
 }
 
-interface RosterEntry {
-  agent_id: string;
-  callsign?: string | null;
-  post?: string | null;
-  department?: string | null;
+// The page shows a tool's name, or its id.
+function isCatalogPayload(payload: unknown): payload is { tools: CatalogTool[] } {
+  return isObject(payload) && Array.isArray(payload.tools) && payload.tools.every(
+    (tool) => isObject(tool) && typeof tool.tool_id === 'string' && isOptionalText(tool.name),
+  );
 }
 
 interface Certification {
@@ -114,17 +118,30 @@ type RevokeDraft = Extract<AccessDraft, { kind: 'revoke' }>;
 const isCertifyDraft = (draft: AccessDraft): draft is CertifyDraft => draft.kind === 'certify';
 const isRevokeDraft = (draft: AccessDraft): draft is RevokeDraft => draft.kind === 'revoke';
 
+// This page also shows a record's reason; an object there would throw while it renders.
+function isCertList(payload: unknown): payload is { certifications: Certification[] } {
+  return isCertificationsPayload(payload) && payload.certifications.every((cert) => !isObject(cert.reason));
+}
+
+/** Rejects with the status of a failed read. */
+const readCerts = async (agentId: string): Promise<Certification[]> => (
+  (await readResource(`/api/crew/${encodeURIComponent(agentId)}/tools`, isCertList)).certifications
+);
+
 interface ToolCertificationsProps {
   /** AD-1312 S4: false (Personnel closed) ends an open draft, as a change of crew member does. Default true. */
   active?: boolean;
 }
 
 export default function ToolCertifications({ active = true }: ToolCertificationsProps) {
-  const [catalog, setCatalog] = useState<CatalogTool[]>([]);
-  const [roster, setRoster] = useState<RosterEntry[]>([]);
+  const catalogRead = usePanelRead('/api/tools', isCatalogPayload);
+  const rosterRead = usePanelRead(ROSTER_URL, isRosterPayload);
+  const catalog = catalogRead.state.data?.tools ?? [];
+  const roster = rosterRead.state.data?.crew ?? [];
   const [selectedAgentId, setSelectedAgentId] = useState('');
-  // The list is tagged with the crew member it was read for: another member's rows are never shown under this one.
-  const [certs, setCerts] = useState<{ agentId: string; rows: Certification[] }>({ agentId: '', rows: [] });
+  // The state is tagged with the crew member it was read for: another member's rows are never shown under this one.
+  const [certs, setCerts] = useState<ResourceState<Certification[]>>(() => idleResource<Certification[]>());
+  const [certAttempt, setCertAttempt] = useState(0);
   const [grant, setGrant] = useState<GrantForm>(EMPTY_GRANT);
   const [grantError, setGrantError] = useState<string | null>(null);
   const host = useAccessDraft(selectedAgentId, active);
@@ -132,77 +149,39 @@ export default function ToolCertifications({ active = true }: ToolCertifications
   useLayoutEffect(() => { selectedRef.current = selectedAgentId; });
   // Every read and re-read is shown through this: a late answer for a crew member no longer selected lands nowhere.
   const showCerts = useCallback((agentId: string, rows: Certification[]): void => {
-    if (selectedRef.current === agentId) setCerts({ agentId, rows });
+    if (selectedRef.current !== agentId) return;
+    setCerts({ ...idleResource<Certification[]>(agentId), status: 'ready', data: rows, observedAt: Date.now(), lastSuccess: 'ready' });
   }, []);
-  const certifications = certs.agentId === selectedAgentId ? certs.rows : null;
+  const certsView = certs.identity === selectedAgentId
+    ? certs
+    : loadingResource(idleResource<Certification[]>(selectedAgentId), selectedAgentId);
+  const certifications = certsView.data;
 
-  const refreshCatalog = useCallback(async () => {
-    try {
-      const resp = await fetch('/api/tools');
-      if (!resp.ok) {
-        setCatalog([]);
-        return;
-      }
-      const data = await resp.json();
-      setCatalog(Array.isArray(data?.tools) ? data.tools : []);
-    } catch {
-      setCatalog([]);
-    }
-  }, []);
-
-  const refreshRoster = useCallback(async () => {
-    try {
-      const resp = await fetch('/api/crew/roster');
-      if (!resp.ok) {
-        setRoster([]);
-        return;
-      }
-      const data = await resp.json();
-      setRoster(Array.isArray(data?.crew) ? data.crew : []);
-    } catch {
-      setRoster([]);
-    }
-  }, []);
-
-  const refreshCertifications = useCallback(async (agentId: string) => {
-    if (!agentId) {
-      showCerts(agentId, []);
-      return;
-    }
-    try {
-      const resp = await fetch(`/api/crew/${encodeURIComponent(agentId)}/tools`);
-      if (!resp.ok) {
-        showCerts(agentId, []);
-        return;
-      }
-      const data = await resp.json();
-      showCerts(agentId, Array.isArray(data?.certifications) ? data.certifications : []);
-    } catch {
-      showCerts(agentId, []);
-    }
-  }, [showCerts]);
-
+  // BF-1132 (#2034 X8): a selection or a Retry starts with no list, and only a good answer brings one: a failure never brings an empty
+  // list. Neither ends the read before it (S4, 6.6-6): its good answer still shows, and a failure changes nothing while a list is held.
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      await Promise.all([refreshCatalog(), refreshRoster()]);
-      if (cancelled) return;
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [refreshCatalog, refreshRoster]);
+    if (!selectedAgentId) return;
+    setCerts(loadingResource(idleResource<Certification[]>(selectedAgentId), selectedAgentId));
+    readCerts(selectedAgentId).then(
+      (rows) => showCerts(selectedAgentId, rows),
+      (error: unknown) => setCerts((held) => (
+        held.identity === selectedAgentId && held.status === 'loading' ? failedResource(held, readErrorStatus(error)) : held
+      )),
+    );
+  }, [selectedAgentId, certAttempt, showCerts]);
 
-  useEffect(() => {
-    refreshCertifications(selectedAgentId);
-  }, [selectedAgentId, refreshCertifications]);
+  // Retry's own button goes when the read starts, so focus moves to the region first.
+  const retryCerts = (): void => {
+    host.regionRef.current?.focus();
+    setCertAttempt((n) => n + 1);
+  };
 
   const selectedCallsign = roster.find((r) => r.agent_id === selectedAgentId)?.callsign || selectedAgentId;
 
   // null: the read failed, or answered a body the page does not accept; the draft then sends nothing (T3).
   const readCertifications = async (agentId: string): Promise<Certification[] | null> => {
     try {
-      return (await readResource(`/api/crew/${encodeURIComponent(agentId)}/tools`, isCertificationsPayload)).certifications;
+      return await readCerts(agentId);
     } catch {
       return null;
     }
@@ -224,14 +203,19 @@ export default function ToolCertifications({ active = true }: ToolCertifications
       setGrantError('Permission is required.');
       return;
     }
-    if (certifications === null) { setGrantError('Tool qualifications were still loading. Try again.'); return; }
+    if (certifications === null) {
+      setGrantError(certsView.status === 'loading'
+        ? 'Tool qualifications were still loading. Try again.'
+        : 'Tool qualifications could not be read, so nothing was drafted.');
+      return;
+    }
     host.toggle({
       agentId: selectedAgentId, callsign: selectedCallsign, kind: 'certify', itemId: grant.tool_id,
       itemName: catalog.find((t) => t.tool_id === grant.tool_id)?.name || grant.tool_id, rowKey: 'certify',
       permission: grant.permission, isRestriction: grant.is_restriction, reason: grant.reason,
       from: certFingerprint(certifications, grant.tool_id), fromText: certNowText(certifications, grant.tool_id), sourceText: EXPLICIT_ONLY,
     });
-  }, [selectedAgentId, selectedCallsign, grant, certifications, catalog, host]);
+  }, [selectedAgentId, selectedCallsign, grant, certifications, certsView.status, catalog, host]);
 
   const openRevoke = (c: Certification): void => {
     if (certifications === null) return;
@@ -265,7 +249,7 @@ export default function ToolCertifications({ active = true }: ToolCertifications
     }
     let answer: WriteAnswer | null = null;
     try {
-      const resp = await fetch(`/api/crew/${encodeURIComponent(draft.agentId)}/tools`, {
+      const resp = await crewScopeFetch(`/api/crew/${encodeURIComponent(draft.agentId)}/tools`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -315,10 +299,8 @@ export default function ToolCertifications({ active = true }: ToolCertifications
     }
     let answer: WriteAnswer | null = null;
     try {
-      const resp = await fetch(
-        `/api/crew/${encodeURIComponent(draft.agentId)}/tools/${encodeURIComponent(draft.itemId)}`,
-        { method: 'DELETE' },
-      );
+      const grantUrl = `/api/crew/${encodeURIComponent(draft.agentId)}/tools/${encodeURIComponent(draft.itemId)}`;
+      const resp = await crewScopeFetch(grantUrl, { method: 'DELETE' });
       answer = await readAnswer(resp);
     } catch {
       answer = null;
@@ -401,6 +383,8 @@ export default function ToolCertifications({ active = true }: ToolCertifications
         </div>
       </div>
 
+      <ResourceStatus label="Crew roster" state={rosterRead.state} onRetry={() => rosterRead.retry(host.regionRef.current)} />
+      <ResourceStatus label="Tool catalog" state={catalogRead.state} onRetry={() => catalogRead.retry(host.regionRef.current)} />
       <section ref={host.regionRef} tabIndex={-1} data-hxi-focus="" aria-label="Tool qualifications">
       {/* Grant form */}
       <div
@@ -517,6 +501,7 @@ export default function ToolCertifications({ active = true }: ToolCertifications
       {certifyDraft !== null && strip(false)}
 
       {/* Certification list */}
+      {selectedAgentId !== '' && <ResourceStatus label="Tool certifications" state={certsView} onRetry={retryCerts} />}
       {!selectedAgentId ? (
         <div style={{ fontSize: 11, color: '#8888a0', padding: '8px 0' }}>
           Select a crew member to view their tool qualifications.

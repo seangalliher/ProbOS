@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Agent, AgentProfileData } from '../../store/types';
 import { validProfile } from '../../hooks/useProfileResource';
+import { crewScopeFetch } from '../../utils/crewScopeFetch';
 import { readResource } from '../../utils/resourceState';
 import { AccessDraftStrip, useAccessDraft } from '../crew/AccessDraftStrip';
 import {
@@ -79,7 +80,7 @@ export function ProfileHealthTab({ profileData, agent, onRefresh }: Props): Reac
     }
     let answer: WriteAnswer | null;
     try {
-      const response = await fetch(`/api/agent/${agent.id}/proactive-cooldown`, {
+      const response = await crewScopeFetch(`/api/agent/${agent.id}/proactive-cooldown`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cooldown: draft.seconds }),

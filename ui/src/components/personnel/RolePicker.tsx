@@ -13,12 +13,15 @@
  * HXI compliance: stroke-only chrome, amber accents, no emoji.
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useRef, useState } from 'react';
 
 import { Button } from '../ui/Button';
 import { Disclosure } from '../ui/Disclosure';
 import { Field } from '../ui/Field';
+import { ResourceStatus } from '../ui/ResourceStatus';
 import { Select } from '../ui/Select';
+import { isObject, isOptionalText, isRosterPayload, ROSTER_URL, usePanelRead } from './crewReads';
+import { roleWrites, useCrewWrites } from './crewWrites';
 
 interface RoleSkill {
   id: string;
@@ -36,18 +39,23 @@ interface RoleView {
   capabilities: string[];
 }
 
-interface RosterEntry {
-  agent_id: string;
-  callsign?: string | null;
-  post?: string | null;
-  department?: string | null;
+// The card shows each of these; an object where text belongs would throw while it renders.
+function isRole(member: unknown): boolean {
+  return isObject(member) && typeof member.role_id === 'string'
+    && [member.title, member.agent_type, member.department].every(isOptionalText)
+    && Array.isArray(member.skills) && member.skills.every((skill) => isObject(skill) && typeof skill.id === 'string')
+    && [member.tools, member.capabilities].every((list) => Array.isArray(list) && list.every((item) => typeof item === 'string'));
+}
+
+function isRolesPayload(payload: unknown): payload is { roles: RoleView[] } {
+  return isObject(payload) && Array.isArray(payload.roles) && payload.roles.every(isRole);
 }
 
 interface ApplyResult {
-  applied_role: string;
-  agent_type: string;
-  skills_acquired: string[];
-  tools_granted: string[];
+  /** The write's key, so a result shows only under the crew member it is for. */
+  key: string;
+  skills: number;
+  tools: number;
 }
 
 const DEPT_COLORS: Record<string, string> = {
@@ -97,87 +105,45 @@ const fieldStyle: React.CSSProperties = {
   padding: '5px 8px',
 };
 
-export interface RolePickerProps {
-  /** Optional injected fetchers (tests). Default to the real API. */
-  deps?: {
-    fetchRoles?: () => Promise<RoleView[]>;
-    fetchRoster?: () => Promise<RosterEntry[]>;
-    applyRole?: (agentId: string, roleId: string) => Promise<ApplyResult | null>;
-  };
-}
-
-async function fetchRolesApi(): Promise<RoleView[]> {
-  const resp = await fetch('/api/crew/roles');
-  if (!resp.ok) return [];
-  const data = await resp.json();
-  return Array.isArray(data?.roles) ? data.roles : [];
-}
-
-async function fetchRosterApi(): Promise<RosterEntry[]> {
-  const resp = await fetch('/api/crew/roster');
-  if (!resp.ok) return [];
-  const data = await resp.json();
-  return Array.isArray(data?.crew) ? data.crew : [];
-}
-
-async function applyRoleApi(agentId: string, roleId: string): Promise<ApplyResult | null> {
-  const resp = await fetch(`/api/crew/${encodeURIComponent(agentId)}/apply-role`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ role_id: roleId }),
-  });
-  if (!resp.ok) return null;
-  return resp.json();
-}
-
-export default function RolePicker({ deps }: RolePickerProps = {}) {
-  const _fetchRoles = deps?.fetchRoles ?? fetchRolesApi;
-  const _fetchRoster = deps?.fetchRoster ?? fetchRosterApi;
-  const _applyRole = deps?.applyRole ?? applyRoleApi;
-
-  const [roles, setRoles] = useState<RoleView[]>([]);
-  const [roster, setRoster] = useState<RosterEntry[]>([]);
+export default function RolePicker() {
+  const rolesRead = usePanelRead('/api/crew/roles', isRolesPayload);
+  const rosterRead = usePanelRead(ROSTER_URL, isRosterPayload);
+  const roles = rolesRead.state.data?.roles ?? null;
+  const roster = rosterRead.state.data?.crew ?? [];
+  const panelRef = useRef<HTMLDivElement>(null);
   const [selectedAgentId, setSelectedAgentId] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [busyRole, setBusyRole] = useState<string | null>(null);
-  const [result, setResult] = useState<{ roleId: string; res: ApplyResult } | null>(null);
+  const [result, setResult] = useState<ApplyResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useCrewWrites(roleWrites);
 
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      const [r, c] = await Promise.all([_fetchRoles(), _fetchRoster()]);
-      if (!alive) return;
-      setRoles(r);
-      setRoster(c);
-    })();
-    return () => { alive = false; };
-  }, [_fetchRoles, _fetchRoster]);
+  const keyOf = (roleId: string): string => `${selectedAgentId}/${roleId}`;
 
-  const apply = useCallback(async (roleId: string) => {
+  const apply = (roleId: string): void => {
     setError(null);
     setResult(null);
     if (!selectedAgentId) {
       setError('Select a crew member to apply the role to.');
       return;
     }
-    setBusyRole(roleId);
-    try {
-      const res = await _applyRole(selectedAgentId, roleId);
-      if (res) {
-        setResult({ roleId, res });
-      } else {
-        setError('Apply failed.');
-      }
-    } catch {
-      setError('Apply failed.');
-    } finally {
-      setBusyRole(null);
-    }
-  }, [selectedAgentId, _applyRole]);
+    const key = keyOf(roleId);
+    void roleWrites.send({
+      key,
+      url: `/api/crew/${encodeURIComponent(selectedAgentId)}/apply-role`,
+      method: 'POST',
+      json: { role_id: roleId },
+      name: 'Apply',
+      what: 'role',
+      done: 'applied',
+      says: (body) => typeof body.applied_role === 'string' && Array.isArray(body.skills_acquired) && Array.isArray(body.tools_granted),
+      whenDone: (body) => setResult({
+        key, skills: (body.skills_acquired as unknown[]).length, tools: (body.tools_granted as unknown[]).length,
+      }),
+    });
+  };
 
   return (
-    <div data-testid="role-picker" style={{ fontFamily: "'JetBrains Mono', monospace", color: '#c8c8d4' }}>
+    <div ref={panelRef} data-testid="role-picker" style={{ fontFamily: "'JetBrains Mono', monospace", color: '#c8c8d4' }}>
       <div style={{ fontSize: 11, color: '#a8a8b8', marginBottom: 10, letterSpacing: 0.5 }}>
         Apply a role as a starting template (skills + tools). Per-agent grants and
         restrictions override the role.
@@ -201,6 +167,7 @@ export default function RolePicker({ deps }: RolePickerProps = {}) {
           </Select>
         )}
       </Field>
+      <ResourceStatus label="Crew roster" state={rosterRead.state} onRetry={() => rosterRead.retry(panelRef.current)} />
 
       {error && (
         <div data-testid="role-error" style={{ fontSize: 11, color: '#d05050', marginBottom: 8 }}>
@@ -208,7 +175,8 @@ export default function RolePicker({ deps }: RolePickerProps = {}) {
         </div>
       )}
 
-      {roles.length === 0 ? (
+      <ResourceStatus label="Roles" state={rolesRead.state} onRetry={() => rolesRead.retry(panelRef.current)} />
+      {roles === null ? null : roles.length === 0 ? (
         <div data-testid="role-empty" style={{ fontSize: 11, color: '#8888a0', padding: '8px 0' }}>
           No roles available.
         </div>
@@ -217,6 +185,8 @@ export default function RolePicker({ deps }: RolePickerProps = {}) {
           {roles.map((role) => {
             const accent = deptColor(role.department);
             const isOpen = expanded === role.role_id;
+            const key = keyOf(role.role_id);
+            const write = roleWrites.get(key);
             return (
               <div
                 key={role.role_id}
@@ -248,10 +218,10 @@ export default function RolePicker({ deps }: RolePickerProps = {}) {
                   <Button
                     data-testid={`role-apply-${role.role_id}`}
                     onClick={() => apply(role.role_id)}
-                    disabled={busyRole === role.role_id}
+                    pending={write.busy}
                     style={chipStyle('#f0b060')}
                   >
-                    {busyRole === role.role_id ? 'Applying…' : 'Apply'}
+                    {write.busy ? 'Applying…' : 'Apply'}
                   </Button>
                 </div>
 
@@ -278,9 +248,18 @@ export default function RolePicker({ deps }: RolePickerProps = {}) {
                   </div>
                 )}
 
-                {result && result.roleId === role.role_id && (
+                {result && result.key === key && (
                   <div data-testid={`role-result-${role.role_id}`} style={{ marginTop: 8, fontSize: 10, color: '#50b0a0' }}>
-                    Applied — {result.res.skills_acquired.length} skills, {result.res.tools_granted.length} tools granted.
+                    Applied — {result.skills} skills, {result.tools} tools granted.
+                  </div>
+                )}
+                {write.text && (
+                  <div
+                    role="status"
+                    data-testid={`role-note-${role.role_id}`}
+                    style={{ marginTop: 8, fontSize: 10, color: '#d05050', overflowWrap: 'anywhere' }}
+                  >
+                    {write.text}
                   </div>
                 )}
               </div>
@@ -291,5 +270,3 @@ export default function RolePicker({ deps }: RolePickerProps = {}) {
     </div>
   );
 }
-
-export { fetchRolesApi, fetchRosterApi, applyRoleApi };

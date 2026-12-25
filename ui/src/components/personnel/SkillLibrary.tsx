@@ -14,12 +14,16 @@
  * HXI compliance: stroke-only chrome, amber accents, no emoji.
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { ResourceStatus } from '../ui/ResourceStatus';
 import { Select } from '../ui/Select';
 import { Textarea } from '../ui/Textarea';
+import { sendWrite, unconfirmedNote } from '../bridge/bridgeWrites';
+import { isObject, isOptionalText, usePanelRead } from './crewReads';
+import { definitionWrites, useCrewWrites } from './crewWrites';
 
 interface SkillDef {
   skill_id: string;
@@ -30,6 +34,20 @@ interface SkillDef {
   prerequisites: string[];
   decay_rate_days: number;
   origin: string;
+}
+
+// The row and the form show each of these; an object where text belongs would throw while it renders. So would a category named like
+// a property of every object (`constructor`): its label is not text.
+function isDefinition(member: unknown): boolean {
+  return isObject(member)
+    && [member.skill_id, member.name, member.category].every((text) => typeof text === 'string')
+    && isOptionalText(CATEGORY_LABELS[String(member.category)])
+    && isOptionalText(member.description) && isOptionalText(member.domain)
+    && (member.prerequisites === undefined || member.prerequisites === null || Array.isArray(member.prerequisites));
+}
+
+function isDefinitionsPayload(payload: unknown): payload is { definitions: SkillDef[] } {
+  return isObject(payload) && Array.isArray(payload.definitions) && payload.definitions.every(isDefinition);
 }
 
 interface DraftForm {
@@ -85,39 +103,18 @@ const fieldStyle: React.CSSProperties = {
 };
 
 export default function SkillLibrary() {
-  const [definitions, setDefinitions] = useState<SkillDef[]>([]);
   const [filterCategory, setFilterCategory] = useState('');
+  const { state: read, refresh, retry } = usePanelRead(
+    filterCategory ? `/api/skills/definitions?category=${encodeURIComponent(filterCategory)}` : '/api/skills/definitions',
+    isDefinitionsPayload,
+  );
+  const definitions = read.data?.definitions ?? null;
+  const panelRef = useRef<HTMLDivElement>(null);
+  useCrewWrites(definitionWrites, refresh);
   const [mode, setMode] = useState<'create' | 'edit' | null>(null);
   const [form, setForm] = useState<DraftForm>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [rowError, setRowError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    try {
-      const qs = filterCategory ? `?category=${encodeURIComponent(filterCategory)}` : '';
-      const resp = await fetch(`/api/skills/definitions${qs}`);
-      if (!resp.ok) {
-        setDefinitions([]);
-        return;
-      }
-      const data = await resp.json();
-      setDefinitions(Array.isArray(data?.definitions) ? data.definitions : []);
-    } catch {
-      setDefinitions([]);
-    }
-  }, [filterCategory]);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      await refresh();
-      if (cancelled) return;
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [refresh]);
 
   const openCreate = useCallback(() => {
     setForm(EMPTY_FORM);
@@ -172,57 +169,37 @@ export default function SkillLibrary() {
         ? '/api/skills/definitions'
         : `/api/skills/definitions/${encodeURIComponent(form.skill_id)}`;
     const method = mode === 'create' ? 'POST' : 'PUT';
-    try {
-      const resp = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (!resp.ok) {
-        let detail = 'Skill rejected.';
-        try {
-          const body = await resp.json();
-          if (body?.detail) detail = body.detail;
-        } catch {
-          /* keep default */
-        }
-        setFormError(detail);
-        return;
-      }
-      closeForm();
-      await refresh();
-    } catch {
-      setFormError('Request failed.');
+    const answer = await sendWrite(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    // The registry changes its list before the database write, so an error can follow a stored change.
+    if (!answer.ok) {
+      setFormError(mode === 'create'
+        ? unconfirmedNote(answer, 'Create', 'The skill may still have been created.')
+        : unconfirmedNote(answer, 'Save', 'The skill may still have been saved.'));
+      return;
     }
+    closeForm();
+    await refresh();
   }, [form, mode, closeForm, refresh]);
 
-  const retire = useCallback(async (skillId: string) => {
-    setRowError(null);
-    try {
-      const resp = await fetch(`/api/skills/definitions/${encodeURIComponent(skillId)}`, {
-        method: 'DELETE',
-      });
-      if (!resp.ok) {
-        let detail = 'Retire rejected.';
-        try {
-          const body = await resp.json();
-          if (body?.detail) detail = body.detail;
-        } catch {
-          /* keep default */
-        }
-        setRowError(detail);
-        return;
-      }
-      await refresh();
-    } catch {
-      setRowError('Retire failed.');
-    } finally {
-      setConfirmDeleteId(null);
-    }
-  }, [refresh]);
+  const retire = async (skillId: string): Promise<void> => {
+    await definitionWrites.send({
+      key: skillId,
+      url: `/api/skills/definitions/${encodeURIComponent(skillId)}`,
+      method: 'DELETE',
+      name: 'Retire',
+      what: 'skill',
+      done: 'retired',
+      says: (body) => body.deleted === true,
+    });
+    setConfirmDeleteId((current) => (current === skillId ? null : current));
+  };
 
   return (
-    <div data-testid="skill-library" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
+    <div ref={panelRef} data-testid="skill-library" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
       {/* Header — filter + new */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
         <span style={{ fontSize: 11, letterSpacing: 1.5, fontWeight: 700, color: '#f0b060' }}>
@@ -253,11 +230,13 @@ export default function SkillLibrary() {
       </div>
 
       {/* Definition list */}
-      {definitions.length === 0 ? (
+      <ResourceStatus label="Skill definitions" state={read} onRetry={() => retry(panelRef.current)} />
+      {definitions === null ? null : definitions.length === 0 ? (
         <div style={{ fontSize: 11, color: '#666680' }}>No skill definitions.</div>
       ) : (
         definitions.map(d => {
           const builtin = d.origin === 'builtin';
+          const write = definitionWrites.get(d.skill_id);
           return (
             <div
               key={d.skill_id}
@@ -297,7 +276,8 @@ export default function SkillLibrary() {
                   <Button
                     type="button"
                     data-testid={`skill-delete-confirm-${d.skill_id}`}
-                    onClick={() => retire(d.skill_id)}
+                    pending={write.busy}
+                    onClick={() => { void retire(d.skill_id); }}
                     style={chipStyle('#d05050')}
                   >
                     Confirm retire
@@ -306,25 +286,26 @@ export default function SkillLibrary() {
                   <Button
                     type="button"
                     data-testid={`skill-delete-${d.skill_id}`}
-                    onClick={() => {
-                      setRowError(null);
-                      setConfirmDeleteId(d.skill_id);
-                    }}
+                    pending={write.busy}
+                    onClick={() => setConfirmDeleteId(d.skill_id)}
                     style={chipStyle('#d05050')}
                   >
                     Retire
                   </Button>
                 )}
               </div>
+              {write.text && (
+                <div
+                  role="status"
+                  data-testid={`skill-row-error-${d.skill_id}`}
+                  style={{ fontSize: 10, color: '#d05050', marginTop: 6, overflowWrap: 'anywhere' }}
+                >
+                  {write.text}
+                </div>
+              )}
             </div>
           );
         })
-      )}
-
-      {rowError && (
-        <div data-testid="skill-row-error" style={{ fontSize: 10, color: '#d05050', marginTop: 6 }}>
-          {rowError}
-        </div>
       )}
 
       {/* Create / Edit form */}
