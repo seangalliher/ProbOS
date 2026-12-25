@@ -46,6 +46,7 @@ import { TRUST_CAPTION, trustText } from '../crew/TrustReading';
 import { Disclosure } from '../ui/Disclosure';
 import { ResourceStatus } from '../ui/ResourceStatus';
 import { isCapabilityRequestView, useStore } from '../../store/useStore';
+import { crewScopeFetch } from '../../utils/crewScopeFetch';
 import { idleResource, loadingResource, readResource, requestResource, resourceMessage } from '../../utils/resourceState';
 import type { ResourceState } from '../../utils/resourceState';
 
@@ -436,7 +437,7 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
     const next = draft.enabled;
     let answer: WriteAnswer | null = null;
     try {
-      const resp = await fetch(`/api/agent/${agentId}/vision-capability/set`, {
+      const resp = await crewScopeFetch(`/api/agent/${agentId}/vision-capability/set`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -127,7 +127,7 @@ describe('Tool Certifications drafts (AD-1312 S4, 6.6)', () => {
     await screen.findByTestId('tool-cert-draft-outcome');
     const sent = calls.slice(before);
     expect(sent.map((call) => `${call.method} ${call.url}`)).toEqual([`GET ${toolsUrl('a1')}`, `POST ${toolsUrl('a1')}`, `GET ${toolsUrl('a1')}`]);
-    expect(sent[1].headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(Object.fromEntries(new Headers(sent[1].headers as HeadersInit))).toEqual({ 'content-type': 'application/json' });
     expect(sent[1].body).toBe('{"tool_id":"file_reader","permission":"write","reason":"","is_restriction":false}');
     expect(screen.getByTestId('tool-cert-grant-2')).toBeInTheDocument();
     expect(screen.queryByTestId('tool-cert-draft')).toBeNull();

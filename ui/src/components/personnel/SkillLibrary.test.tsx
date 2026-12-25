@@ -122,7 +122,7 @@ describe('SkillLibrary (AD-898)', () => {
     fireEvent.click(screen.getByTestId('skill-delete-skill-diag'));
     fireEvent.click(screen.getByTestId('skill-delete-confirm-skill-diag'));
     await waitFor(() => {
-      expect(screen.getByTestId('skill-row-error').textContent).toContain('in active use');
+      expect(screen.getByTestId('skill-row-error-skill-diag').textContent).toContain('in active use');
     });
   });
 
