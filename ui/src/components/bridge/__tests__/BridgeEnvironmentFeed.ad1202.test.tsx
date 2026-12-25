@@ -181,12 +181,13 @@ afterEach(() => {
 });
 
 describe('AD-1202 1b the Environment station, the task cards and the notification controls', () => {
-  it('four switches in a group named Environment, named by their row labels; aria-checked mirrors the store; Space flips it; off-state titles unchanged', async () => {
+  // AD-1435: the group's fifth switch, "Show speech mic status", is not in the store; its own file covers it.
+  it('four store switches in a group named Environment, named by their row labels; aria-checked mirrors the store; Space flips it; off-state titles unchanged', async () => {
     const user = userEvent.setup();
     render(<BridgeEnvironment />);
 
     const group = screen.getByRole('group', { name: 'Environment' });
-    expect(within(group).getAllByRole('switch')).toHaveLength(4);
+    expect(within(group).getAllByRole('switch')).toHaveLength(5);
     const toggles = SWITCHES.map(row => within(group).getByRole('switch', { name: row.name }));
     SWITCHES.forEach((row, i) => {
       expect(toggles[i], row.name).toHaveAttribute('aria-checked', 'false');

@@ -264,7 +264,7 @@ function measuredGroups(page: Page): Array<{ name: string; locator: Locator; cou
     { name: 'rank selects', locator: panel.getByRole('combobox', { name: /^Minimum rank to (?:DM|play):$/ }), count: 2 },
     { name: 'search box', locator: panel.getByRole('textbox', { name: 'Message History Search', exact: true }), count: 1 },
     { name: 'Search', locator: button('Search'), count: 1 },
-    { name: 'switches', locator: environment.getByRole('switch'), count: 4 },
+    { name: 'switches', locator: environment.getByRole('switch'), count: 5 },
     { name: 'Ambient volume', locator: environment.getByRole('slider', { name: 'Ambient volume', exact: true }), count: 1 },
     { name: 'Voice', locator: environment.getByRole('combobox', { name: 'Voice', exact: true }), count: 1 },
     { name: 'task header', locator: panel.getByRole('button', { name: /Rebuild the sensor array/ }), count: 1 },
@@ -321,7 +321,7 @@ test('every 1b control is at least 24x24 and keeps the intended face', async ({ 
 
   const textBearing = controls.filter(control => control.tag === 'button' && control.role !== 'switch' && control.text !== '');
   expect([...new Set(textBearing.map(control => control.group))]).toEqual(textBearingGroups);
-  expect(controls.filter(control => control.role === 'switch')).toHaveLength(4);
+  expect(controls.filter(control => control.role === 'switch')).toHaveLength(5);
   // The premise of the alignment check: a control the migration leaves alone computes the start edge, so `center` is the override's doing.
   expect(controls.find(control => control.group === 'fault row')?.textAlign).toBe('left');
 
@@ -401,8 +401,8 @@ test('Environment: switches, range and select are named and operable', async ({ 
   await expandStation(page, 'engineering');
   const environment = bridge(page).getByRole('group', { name: 'Environment', exact: true });
 
-  const names = ['Ambient sound', 'Voice output', 'Wake-word', 'Visual legend'];
-  await expect(environment.getByRole('switch')).toHaveCount(4);
+  const names = ['Ambient sound', 'Voice output', 'Show speech mic status', 'Wake-word', 'Visual legend'];
+  await expect(environment.getByRole('switch')).toHaveCount(5);
   for (const name of names) await expect(environment.getByRole('switch', { name, exact: true }), name).toHaveCount(1);
 
   const legend = environment.getByRole('switch', { name: 'Visual legend', exact: true });
