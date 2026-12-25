@@ -822,8 +822,8 @@ def test_the_new_bounds_exist_on_the_model() -> None:
     assert cfg.audit_write_queue_maxsize == 1000
     assert cfg.audit_write_max_retries == 3
     assert cfg.audit_spill_maxsize == 10_000
-    # Deliberately NOT `shutdown_drain_timeout_s` (30.0), which is larger than
-    # the 10s `__main__.py` allows the whole teardown.
+    # Deliberately NOT `shutdown_drain_timeout_s` (30.0), which is half of what
+    # `__main__.py` allows the whole teardown.
     assert cfg.audit_drain_timeout_s < 10.0
 
 

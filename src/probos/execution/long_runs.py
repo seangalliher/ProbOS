@@ -68,7 +68,7 @@ _LONG_RUN_ANSWER_MARGIN_SECONDS: float = 300.0
 
 # How long the stop path waits for killed runs to reach their audit record. It
 # equals the tool's launch-resolve bound (``execution.audit.LAUNCH_RESOLVE_SECONDS``)
-# and is a fifth of the 10 s budget ``__main__`` gives ``runtime.stop()``; a stop
+# and is small beside the budget ``__main__`` gives ``runtime.stop()``; a stop
 # that finds a tracked run (long or inline) still unwinding can take up to that
 # much longer.
 LONG_RUN_SETTLE_SECONDS: float = 2.0

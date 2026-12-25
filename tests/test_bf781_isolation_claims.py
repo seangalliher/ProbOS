@@ -357,16 +357,31 @@ class TestTheSchemaCommentDoesNotClaimLenBasedSequencing:
 class TestShutdownReportsTheRealOuterTimeout:
     """``shutdown.py`` said "__main__.py enforces a 5s timeout on stop()".
 
-    It is 10s (``__main__.py:653`` and ``:938``); the 5s at ``:928`` bounds
-    ``adapter.stop()``, a different call. The number matters because the whole
-    teardown budget is what bounds the AD-1278 audit drain.
+    It was 10s then and is 60s since BF-1047 slice 2b (``_RUNTIME_STOP_BOUND_S``);
+    the 5s bounds ``adapter.stop()``, a different call. The number matters because
+    the whole teardown budget is what bounds the AD-1278 audit drain.
     """
 
     def test_the_false_claim_is_gone(self) -> None:
         assert "enforces a 5s timeout on stop()" not in _text(SHUTDOWN)
 
     def test_the_correction_is_present(self) -> None:
-        assert "enforces a 10s timeout on stop()" in _text(SHUTDOWN)
+        assert "enforces a 60s timeout on stop()" in _text(SHUTDOWN)
+
+    def test_no_other_text_names_the_old_budget(self) -> None:
+        """Comments, docstrings and messages of the whole package, in digits or in words, wrapped or not. A sweep
+        for digits on one line missed three docstrings when the budget went from 10 s to 60 s."""
+        import re
+
+        budget = r"(?:whole[\s#-]+teardown|runtime\.stop\(|timeout on stop\(\))"
+        ten = r"\b(?:ten|10)[\s#-]*(?:s|sec|seconds?)\b"
+        old = re.compile(f"{budget}.{{0,80}}?{ten}|{ten}.{{0,80}}?{budget}", re.IGNORECASE)
+        claims = ("gives the WHOLE teardown ten # seconds", "a ten-second whole-teardown budget", "10s timeout on stop()")
+        assert all(old.search(claim) for claim in claims)
+
+        sources = sorted(Path("src/probos").rglob("*.py"))
+        assert Path(SHUTDOWN) in sources
+        assert [path.as_posix() for path in sources if old.search(_text(str(path)))] == []
 
     def test_the_number_the_correction_depends_on(self) -> None:
         """Read from ``__main__.py`` rather than restated, so a change to the
@@ -376,10 +391,13 @@ class TestShutdownReportsTheRealOuterTimeout:
         source = _text("src/probos/__main__.py")
 
         stops = re.findall(
-            r"asyncio\.wait_for\(runtime\.stop\(.{0,80}?\), timeout=(\d+)",
+            r"asyncio\.wait_for\(runtime\.stop\(.{0,80}?\), timeout=(\w+)",
             source,
         )
-        assert stops == ["10", "10"], stops
+        assert stops == ["_RUNTIME_STOP_BOUND_S", "_RUNTIME_STOP_BOUND_S"], stops
+        # From the raw text: _text() joins all lines into one, where a line anchor matches nothing.
+        raw = Path("src/probos/__main__.py").read_text(encoding="utf-8")
+        assert re.findall(r"^_RUNTIME_STOP_BOUND_S = (\d+)$", raw, re.MULTILINE) == ["60"]
         # The 5s in the same file bounds `adapter.stop()`, which is what the
         # old comment had confused it with.
         assert "asyncio.wait_for(adapter.stop(), timeout=5)" in source
