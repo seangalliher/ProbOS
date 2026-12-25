@@ -234,6 +234,17 @@ class AgentCognitiveQueue:
             name=f"cognitive-queue-{self._agent_id[:12]}",
         )
 
+    def request_shutdown(self) -> None:
+        """Tell the processor to stop after the turn in flight, and return at once.
+
+        No waiting item is started once this has returned. ``shutdown()`` calls it
+        too. A caller that stops several queues calls it on each of them before it
+        waits for any (BF-1047 slice 2b): ``shutdown()`` in a task of its own begins
+        only in a later turn of the loop, and a processor may start an item before.
+        """
+        self._shutdown_requested = True
+        self._notify.set()  # Wake up if sleeping
+
     async def shutdown(self) -> None:
         """Stop the processor, give in-flight handler up to 10s to finish, then force cancel.
 
@@ -242,8 +253,7 @@ class AgentCognitiveQueue:
         is safe because it only removes the in-memory references; the server-side
         un-acked messages remain.
         """
-        self._shutdown_requested = True
-        self._notify.set()  # Wake up if sleeping
+        self.request_shutdown()
 
         if self._task and not self._task.done():
             # AD-1273: `asyncio.wait`, NOT `wait_for`. On timeout `wait_for`

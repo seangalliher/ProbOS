@@ -3,7 +3,7 @@
 The real shutdown() runs on a bare runtime with a real SQLite working-memory store, which already holds a row of the
 previous session. A stop that is cut short in a held step keeps this session's entry; a normal stop also keeps what
 came after the first write; a rollback writes nothing. No test waits for a length of time: a held step sets an event
-and waits for ever, and the test then cancels the stop, as the 10 s bound of the console and server paths does.
+and waits for ever, and the test then cancels the stop, as the bound of the console and server paths does.
 """
 
 from __future__ import annotations
@@ -167,7 +167,8 @@ async def test_a_stop_cut_short_in_a_held_step_keeps_this_sessions_working_memor
         vessel.runtime.dream_scheduler = SimpleNamespace(stop_gracefully=held)
     else:
         vessel.runtime.intent_bus = SimpleNamespace(
-            close_to_new_dispatches=lambda: None, _agent_queues={"crew-1": SimpleNamespace(shutdown=held)},
+            close_to_new_dispatches=lambda: None,
+            _agent_queues={"crew-1": SimpleNamespace(request_shutdown=lambda: None, shutdown=held)},
         )
 
     stop = asyncio.create_task(shutdown(vessel.runtime, reason="cut short"))

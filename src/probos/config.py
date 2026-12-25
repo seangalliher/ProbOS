@@ -2923,9 +2923,9 @@ class SecurityInfraConfig(BaseModel):
     # ~10,000 rows is ~6 MB by the #1243 measurement.
     audit_max_entries: int = 10_000
     # AD-1278: how long shutdown waits for the audit writer to flush. Small on
-    # purpose -- `__main__.py` gives the WHOLE teardown 10s, so a drain that
+    # purpose -- `__main__.py` gives the WHOLE teardown one budget, so a drain that
     # hangs shutdown is a worse defect than the tail it saves. Deliberately NOT
-    # `shutdown_drain_timeout_s` (30.0), which is larger than the outer budget.
+    # `shutdown_drain_timeout_s` (30.0), which is half of that budget.
     audit_drain_timeout_s: float = 2.0
     # AD-1278: bound on entries awaiting the sink, replacing one task per
     # append. A full queue holds the entry in an overflow buffer and says so; it

@@ -247,7 +247,7 @@ async def test_the_bound_ending_a_stop_that_hangs_in_a_step_writes_that_step_to_
     tmp_path: Path, caplog: pytest.LogCaptureFixture, attribute: str, step: str,
 ) -> None:
     """The real shutdown() on a bare runtime hangs in one step; the server path's helper awaits it
-    through asyncio.wait_for, whose bound fires on a stop that never returns. The line names the 10 s
+    through asyncio.wait_for, whose bound fires on a stop that never returns. The line names the 60 s
     bound and the step the stop had entered. "sidecar" hangs in the runtime SQLite sidecar step, after
     the elastic team store; "named-step" hangs in a step the shutdown step guard names."""
     caplog.set_level(logging.WARNING, logger=_STOP_LOGGER)
@@ -268,12 +268,12 @@ async def test_the_bound_ending_a_stop_that_hangs_in_a_step_writes_that_step_to_
     assert stop_task.cancelled()
     assert shutdown_has_started(runtime) is True
     assert shutdown_step_reached(runtime) == step
-    assert "timed out (10s)" in out.getvalue()
+    assert "timed out (60s)" in out.getvalue()
     [record] = _stop_lines(caplog)
     message = record.getMessage()
     assert record.levelno == logging.WARNING
     assert message.startswith(
-        "BF-1047: the 10 s bound ended runtime.stop() (wait_for raised TimeoutError); "
+        "BF-1047: the 60 s bound ended runtime.stop() (wait_for raised TimeoutError); "
         "the server path ends the process next (os._exit), "
     )
     assert message.endswith(f"s after the bounded stop began; last named shutdown step entered: {step!r}")

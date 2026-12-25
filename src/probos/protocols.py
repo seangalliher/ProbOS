@@ -296,6 +296,10 @@ class AgentCognitiveQueueProtocol(Protocol):
         """Start the queue processor loop (asyncio.Task)."""
         ...
 
+    def request_shutdown(self) -> None:
+        """Tell the processor loop to stop after the turn in flight. Returns at once."""
+        ...
+
     async def shutdown(self) -> None:
         """Stop the processor loop. In-flight handler gets grace period, then cancel."""
         ...
