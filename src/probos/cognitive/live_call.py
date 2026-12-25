@@ -25,6 +25,9 @@ from collections.abc import Mapping, MutableMapping
 from typing import Any
 
 LIVE_CALL_PARAM = "live_call"
+# BF-1028 S2 (#1963): set beside it by the DM route. True: an earlier visual question of the call speaks for the turn.
+# False: it did, and the call ended while the turn was held. Absent: no such question, or the call's state could not be read.
+VISUAL_FOLLOW_THROUGH_PARAM = "_visual_follow_through"
 
 CALL_GUIDANCE = (
     "You are on a live call with the Captain: what you write now is spoken "
@@ -59,6 +62,15 @@ def is_live_call(thread: Any) -> bool:
     return isinstance(metadata, dict) and metadata.get("meeting_active") is True
 
 
+def live_call_started_after(thread: Any) -> int | None:
+    """BF-1028 S2 (#1963): the row number of the thread's newest message when its live call began, 0 if it had none.
+
+    None outside a call, and for a call whose start was not stored (one that was running before the store kept it).
+    """
+    after = thread.metadata.get("meeting_started_after") if is_live_call(thread) else None
+    return after if type(after) is int else None
+
+
 def mark_live_call(params: MutableMapping[str, Any], thread: Any) -> None:
     """Say in a turn's ``params`` whether ``thread`` is in a live call now.
 
@@ -69,6 +81,12 @@ def mark_live_call(params: MutableMapping[str, Any], thread: Any) -> None:
         params[LIVE_CALL_PARAM] = True
     else:
         params.pop(LIVE_CALL_PARAM, None)
+        # BF-1028 S2 (#1963): a question of a call that ended speaks for no turn after it. A thread that could not be read
+        # does not say that the call ended, so its turn is weighed as if there had been no question.
+        if thread is None:
+            params.pop(VISUAL_FOLLOW_THROUGH_PARAM, None)
+        elif VISUAL_FOLLOW_THROUGH_PARAM in params:
+            params[VISUAL_FOLLOW_THROUGH_PARAM] = False
 
 
 def live_call_block(observation: Mapping[str, Any]) -> str:
@@ -79,4 +97,7 @@ def live_call_block(observation: Mapping[str, Any]) -> str:
     return "\n\n" + CALL_GUIDANCE
 
 
-__all__ = ["CALL_GUIDANCE", "LIVE_CALL_PARAM", "is_live_call", "live_call_block", "mark_live_call"]
+__all__ = [
+    "CALL_GUIDANCE", "LIVE_CALL_PARAM", "VISUAL_FOLLOW_THROUGH_PARAM", "is_live_call", "live_call_block",
+    "live_call_started_after", "mark_live_call",
+]
