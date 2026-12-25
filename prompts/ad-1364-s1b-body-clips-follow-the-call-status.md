@@ -3,6 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-24
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-25 (revision 1, call `w23-1874-s1b-rev1`, after round 1 of the contract review: one fade that starts from the weights in view, B8, a tight B2, R1's root and finger, mutation rows 5, 11, 12 and 20 to 23, the served-UI condition, the base and its line numbers)
 **Text repairs after round 2 of the contract review** (the orchestrator, 2026-12-25, as the reviewer prescribed; no block's code changed except the comment of `retargetToVRM`): T1 on the base fails at its call and does not fail to load, so Run A on the base reads 17 failed and 6 passed; the rigid-rest precondition asks for a positive scale that is equal on all axes, and a `matrix` is checked, not refused; the Captain's console check no longer claims to give every cause of a still body.
+**Text correction after the built-candidate review** (`claude-architect`, 2026-12-25; no block, test or mutation row changed): the breathing code runs under a clip, but it has never been visible on the mesh; rule 3, B4's row and section 9 now say so.
 
 - **Status:** revision 1, ready for a delta review
 - **Dependencies:** AD-1364 S1a (its `facesBack` and its test helper `vrmRig.ts`) and AD-1434. Base: `db25e24b2` (AD-1435's tracking commit) plus S1a's emitted files. S1a is built first, byte for byte equal to them; its commit id goes into the Build notes when it exists.
@@ -40,7 +41,7 @@ AD-721e gave `CrewVRM` a clip player. It cannot move a bone, and no caller asks 
 
 1. **Retarget.** For each rotation track of a mapped bone, the new value is `parentRest * q * inverse(boneRest)`, with rests as world rotations in the clip's own file, whose rest must be rigid (section 1). This gives the bone's turn from the T-pose. The X and Z parts change sign for a rig that faces -Z. The track is named after the real normalized node.
 2. **What a clip moves:** hips (rotation only), spine, shoulders, arms, hands, legs and feet. Other tracks are dropped.
-3. **The head and neck stay procedural**, so the sway and the status cues go on while a clip plays. Breathing goes on too: it scales the chest, and a clip only turns it. This replaces AD-1434's rule 14, which released the cue because the clip was meant to own the head.
+3. **The head and neck stay procedural**, so the sway and the status cues go on while a clip plays. The breathing code runs too, as it does without a clip: it scales the normalized chest bone, and a clip only turns it. That scale has never reached the mesh, because three-vrm copies only rotations and the hips' position to the raw bones, so no breathing is visible with or without a clip. This is an older defect, recorded on #2034 and not repaired here. This replaces AD-1434's rule 14, which released the cue because the clip was meant to own the head.
 4. **One value.** The tile's status picks the body state:
 
 | Status | Body state |
@@ -435,7 +436,7 @@ import { bodyStateFor, CALL_IDLE, memberCallStatus, type CallStatus, type Member
 | B1 | a clip that arrives after its state moves the arm bones between two frames, to the same place on both kinds of model | red: the arm is still |
 | B2 | a change of state is exactly half done at 0.15 s and complete at 0.3 s, and comes back | red: the two poses are the same |
 | B3 | a state with no clip uses the idle clip; with no idle clip the resting arms return | red: the premise that a clip moved the arm |
-| B4 | the head cue and the breathing go on under a clip, and the clip's head tracks are ignored | red: the arm is still |
+| B4 | the head cue goes on and the breathing code still runs under a clip (not that the breathing shows on the mesh), and the clip's head tracks are ignored | red: the arm is still |
 | B5 | a clip with unknown names is named in the console and changes nothing | red: no warning |
 | B6 | without a body state no clip plays | red in its second half |
 | B7 | from `MeetingView`'s status to a bone, with both components real | red: the poses are the same |
@@ -1175,6 +1176,7 @@ No `not wrapped in act` line is expected in Run A. Report any.
 - **S1c, the main lane:** `scripts/animations-fetch.ps1` (pinned downloads, SHA-256, one small file per state), `src/probos/routers/avatars.py:515` (the clip directory follows the working directory, not the platform data directory), and `docs/research/skeletal-animations-license.md` (the pack, its URL and its bone names). **S1c installs no clip on a vessel until the UI that vessel serves contains S1a and S1b.** The merge is not enough: the Captain rebuilds `ui/dist` first.
 - The free packs have no listening clip. Listening uses the idle clip with AD-1434's tilt and nods.
 - **A limit:** on a rig without `chest` or `upperChest`, the clip's turn of that bone is lost, and nothing makes up for it. Everything above it, the arms too, misses that motion, however large it is. three-vrm's own example has the same limit.
+- **Breathing that shows** (#2034): the chest scale is written on the normalized bone and never reaches the mesh. The repair changes B4's chest assertion and mutation row 16, and decides again whether to breathe under a clip.
 - S2 (faces), S3 (fingers) and S4 (gestures the crew member chooses).
 
 ## 10. Review brief
