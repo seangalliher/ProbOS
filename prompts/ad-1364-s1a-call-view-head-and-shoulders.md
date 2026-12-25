@@ -573,3 +573,117 @@ CLAIM: no test outside Run B draws the real MeetingView
 RUN:   Grep "meeting_active['\"]?: ?(true|active)" in ui/src, *.test.tsx; then Grep each file's vi.mock of MeetingView
 FOUND: every other file that starts a meeting mocks MeetingView, except CognitiveCanvas.pointerMissed (draws only the canvas) and the GroupChatHeader tests (draw only the header)
 ```
+
+## Build notes
+
+Drafted on 2026-12-25 (the clock times below are UTC) from the branch `feat/ad-1364-s1-call-body-language-20261225` (work tree `D:\ProbOS-worktrees\speech-hxi-f145`): the code of S1a is `069b60c9b` (M2), over its tests `d3389b692` (M1) and its contract `d475a48ee` (revision 1), all over the base `db25e24b2` (wave 9's last commit; main's `ui/` tree `6e24214a31e813b8b47325ec5fc97a904169c1ab`). S1a and S1b are two slices of AD-1364 S1 (#1874): one branch, one pull request, and no new AD number (the AD ceiling is AD-1436). Counts are section 4's and section 6's of the contract: 9 new test cases in 2 new test files and a helper, no existing test edited, and 9 mutation rows. Nothing was pushed when these notes were drafted.
+
+### What was built
+
+- `d475a48ee` the contract, revision 1 (`prompts/ad-1364-s1a-call-view-head-and-shoulders.md`)
+- `d3389b692` M1: the three new test files (the helper `vrmRig.ts`, `MeetingView.framing.ad1364s1a.test.tsx` and `CrewVRM.arms.ad1364s1a.test.tsx`)
+- `069b60c9b` M2: `MeetingView.tsx` and `CrewVRM.tsx`
+
+S1b's commits follow on the same branch, then a merge of `origin/main` (`66e55aa9b`; main's `3f860171c`, the main lane's #2268): 26 files, none under `ui/`, so the `ui/` tree stays `d20591e10cb91882193846d32fc05fd94ef049df` through it.
+
+**The problem.** The call camera stood 0.85 m away with a 28 degree view (`MeetingView.tsx`, `FaceFraming`) and showed 0.424 m: the face. Arms and hands were out of frame, so a body pose could not be seen. A wider view also shows the resting arms, and `applyAPose` lowered them with one fixed sign: right for a left arm along +X, wrong for a VRM 0 rig that faces -Z, whose left arm lies along -X, where the same sign raises it.
+
+**The change.**
+- `MeetingView.tsx`: `CallFraming` replaces `FaceFraming`, for every crew tile, 1:1 and group. The view is 0.55 m high at tile scale 1 and 0.72 m from scale 2, linear between (nominal: what a level camera would show at that distance; the tilt makes the real height 0.556 m at scale 1, 0.645 m at 1.5 and 0.735 m at 2 and 3). The camera stands level with the face (the crown minus 0.12 m) and tilts down, so the eyes meet the viewer's. The crown is the measured `headTopY`, or 1.54 m before it is measured.
+- `CrewVRM.tsx`: `facesBack(vrm)` reads the rig (the left lower arm's normalized bone, `position.x < 0`), and `applyAPose` multiplies its angles by that sign.
+
+**Face height** (the projected distance from the head bone to the crown, for 0.22 m), before then after:
+
+| Tile scale | Tile (px) | Before (px) | After (px) | Ratio |
+|---|---|---|---|---|
+| 1 | 132 | 68.5 | 53.5 | 0.78 |
+| 1.5 | 198 | 102.7 | 69.8 | 0.68 |
+| 2 | 264 | 137.0 | 82.4 | 0.60 |
+| 3 | 396 | 205.5 | 123.6 | 0.60 |
+
+**Reach.** Ordinary: the production mounts are `ProfileChatTab.tsx:2989` to `MeetingView` to `CrewVRM`, so every crew tile of a call gets the view and the arm sign. The avatar popout (`CrewAvatarPopout.tsx`) keeps its own camera and gets the shared arm correction. The tile's size, text and ring, the call view's layout, `bodyState`, the head and eye cues, lip sync and expressions do not change.
+
+### Red first (M1) and the focused set (M2)
+
+Run A is the two new files: T1 `MeetingView.framing.ad1364s1a.test.tsx` (7 tests: F1 the face height at scales 1, 1.5, 2 and 3; F2 the camera's height for a short and a tall member; F3 the framing before the crown is measured; F4 a drag that widens the view at once) and T2 `CrewVRM.arms.ad1364s1a.test.tsx` (2 tests: A1 on a VRM 1 and a VRM 0 model; the VRM 0 one is a synthetic rig from `vrmRig.ts`, a small humanoid on three-vrm's own `VRMHumanoid`). Run B is the eleven existing files that draw `MeetingView` or `CrewVRM`. The orchestrator made the red-first runs through `vitest_guarded.ps1` against the base's production files (labels `s1a-b1-base`, `s1a-b2-base`, `s1a-a-base`).
+
+**Run A on the base: 8 failed, 1 passed** (`RESULT: exit=1 killed=no seconds=5.0 peakTreeMB=410`). The first failing assertion of each case:
+
+| Case | First failing assertion |
+|---|---|
+| F1, scale 1 | `expected 68.4865533365648 to be less than 57` |
+| F1, scale 1.5 | `102.72983000484717 ... 73` |
+| F1, scale 2 | `136.9731066731296 ... 87` |
+| F1, scale 3 | `205.45966000969435 ... 130` |
+| F2 | `expected 1.16 to be close to 1.13` (the camera is 0.09 m below the crown, not 0.12) |
+| F3 | `0.21582407945216964 ... 0.1` (the crown 22% down the tile) |
+| F4 | `136.9731066731296 ... 87`, at its last assertion, after its premises passed |
+| A1, VRM 0 | `left hand below its shoulder, in metres: expected -0.4495726691249722 to be greater than 0.35` |
+| A1, VRM 1 | passes: the guard for a model whose left arm lies along +X |
+
+**Run B on the base: 82 passed**, by file: `ProfileChatTab.callStatus.ad1434` 16, `CrewVRM.expressionResting` 4, `CrewVRM.mouthClock.bf931` 3 (with 3 `not wrapped in act` lines), `CrewVRM.realAudioFallback` 12, `lipSyncTrack.crewVRM` 3, `CrewVRM.callStatus.ad1434` 7, `MeetingView.callStatus.ad1434` 5, `MeetingView.captain` 10, `MeetingView.reducedMotion` 2, `MeetingView.speaking` 6 and `MeetingView` 14.
+
+**Green (M2).** Run A 9 passed and Run B 82 passed, each file's passed count and `not wrapped in act` count equal to the base's, in the Builder's runs (`s1a-a-m2`, `s1a-b1-m2`, `s1a-b2-m2`) and in the orchestrator's consolidated check on the frozen candidate (`s1a-cand-a`, `s1a-cand-b1`, `s1a-cand-b2`; all `exit=0 killed=no`; peaks 396, 408 and 416 MB). No existing test was edited.
+
+### Campaign of record
+
+The orchestrator's runner `run_rows_w9.py` (a row counts as killed only when each case its cell names fails), spec `hxi\rows-ad1364s1a.json`, labels `s1a-r*`: the BASE passed 9, then 9 rows, 10 runs in all, 0 restore failures, peaks 337 to 358 MB. Every row was killed by each case its cell names (T1 has 7 tests and T2 has 2):
+
+| Row | One-line edit | Failed |
+|---|---|---|
+| 1 | `_VIEW_SMALL_M = 0.42` | F1 at scales 1 and 1.5 (2 of 7) |
+| 2 | `_VIEW_LARGE_M = 0.55` | F1 at 1.5, 2 and 3, and F4 (4 of 7) |
+| 3 | `_HEADROOM_M = 0.2` | all four F1 and F3 (5 of 7) |
+| 4 | `_DEFAULT_CROWN_Y = 1.2` | F3 (1 of 7) |
+| 5 | the camera at the view's centre | F2, with F1 at 2 and 3 (3 of 7) |
+| 6 | the framing effect without `scale` | F4 (1 of 7) |
+| 7 | `CallFraming` ignores the measured crown | all four F1 and F2, with F3 (6 of 7) |
+| 8 | `side = 1` | A1 on VRM 0 (1 of 2) |
+| 9 | a step at scale 2 instead of the linear view | F1 at 1.5 (1 of 7) |
+
+No row covers the camera's first position in the `Canvas` prop: the framing effect replaces it (the contract's section 6).
+
+### Type check, the whole UI suite and the browser
+
+These ran once, for both slices together, after S1b's code was in (its revision 1, `57354717b`). S1b's revision 2, one block and one test case, came after them; S1b's notes say what ran on it.
+
+- `npx tsc -b`: exit 0 in 28 s (the orchestrator's own chain, on HEAD `57354717b`, which is S1b's M2 and holds both slices). The merge of `origin/main` that followed left the `ui/` tree as it was, so a measurement of that tree stands for the tree after the merge.
+- **The whole UI suite, in two shards:** both passed. Shard 1 of 2 (the chain, in a window with no gate running, `run_suite_bf1089.ps1 -Workers 1`): 296 files and 3,695 tests passed in 748.75 s, `LIVE UNCHANGED: True` (the live archive file). Shard 2 of 2: 295 files and 3,478 tests passed and 1 skipped in 628.58 s, `RESULT: exit=0 killed=no seconds=637.7 peakTreeMB=1,491`, `LIVE UNCHANGED: True`. **Shard 2 ran beside a nightly gate, under a watcher.** The nightly gate `nightly-20261225-010004` (3 workers, started 08:00:04Z by the nightly worktree) was running and stopped the chain's own run of shard 2, because the runner refuses a whole-suite run while a gate runs. So the orchestrator ran shard 2 through `suite_beside.ps1` beside the gate, under its 90% commit-charge watcher, with the main lane's yes of 2026-12-25 08:09Z (comment `8060597430`); a first try at 08:17:16Z ended after two seconds on a wall-limit argument that the capped runner refuses. The watcher never warned.
+- **The whole suite:** 591 files and 7,173 tests passed and 1 skipped (wave 9's whole suite had 587 files and 7,154 tests passed and 1 skipped: +4 files and +19 tests, which are S1a's 9 tests in 2 files and S1b's T2 8 and T3 3 in 2 files, minus 1 for T1's six tests replaced by five). These totals are as measured, on `57354717b`, before S1b's revision 2, which added one test case later (B9, in S1b's T2, which has 9 tests now); the whole suite was not rerun after it (S1b's notes say so).
+- The broad gate (one, for both slices) and the pull request had not run when these notes were drafted.
+
+### Real browser (Chromium)
+
+- **What ran.** The orchestrator's Chromium runs of the contract's section 12 ("Orchestrator, in Chromium"), with the real VRM 1.0 sample model, on the base and on the candidate: the framing test at tile scales 1, 1.5, 2 and 3, at 1280 px and at 390 px wide; the two existing specs `ui/e2e/meeting-avatars.spec.ts` and `ui/e2e/audio-output-control.spec.ts`; and the AD-1434 cue probe at 1280 px and tile scale 1, on the candidate and, as a control, on the base. The framing test and the cue probe are lab specs of the orchestrator's (`ad1364-probe.spec.ts` and `ad1434-probe.spec.ts`), not part of the change. Times are UTC, 2026-12-25. Where the orchestrator's record has no seconds or peak for a run, they are computed from the csv beside the run's log (`utc,processes,private_mb,peak_mb`): the start is its first row, the end its last (a few seconds before the wrapper's own), the peak its largest `peak_mb` of the process tree.
+- **The lab tree and the model.** The lab tree is `speech-hxi-lab1312s3`, made equal to the tree under test by `sync_lab_s4.ps1`, which proves every file by SHA-1: the candidate with 1,039 files for `ui/src` plus `ui/e2e` (its `ui/` tree is `d20591e10cb91882193846d32fc05fd94ef049df`: S1a and S1b's M2, before S1b's revision 2) and the base with 1,033 (main's `ui/` tree `6e24214a31e813b8b47325ec5fc97a904169c1ab`). The model is the VRM 1.0 sample `VRM1_Constraint_Twist_Sample.vrm` (10,776,032 bytes), a scratch copy outside the repository, served by a route for the avatar URL and never committed. Chromium 148.0.7778.96, WebGL 2.0 through ANGLE on an NVIDIA GeForce RTX 5090 (Direct3D 11).
+- **Isolation and the host.** Every request was answered inside the browser (stubs and routes). The hygiene records of the framing runs (the base's two and the candidate's two) and of the two cue-probe runs list no denied or escaped request or socket and no browser error; the isolation blocks, as expected, the avatar telemetry socket (`ws://127.0.0.1:5234/api/agent/avatar-telemetry/stream`, 8 attempts per page load) and `serviceWorker.register`, and counts them apart. One Playwright process ran at a time, through the orchestrator's wrapper, beside the nightly gate `nightly-20261225-010004` (started 08:00:04Z), under the orchestrator's 90% commit-charge watcher, whose log shows a highest charge of 81.9% and no warning line; the main lane's yes is comment `8060597430`.
+- **1, the two existing specs**, on port 5173 under the lab config `playwright.w9avatars.config.ts`. On the candidate 7 passed and 2 failed (run `s1-avatars-cand`, 09:29:46Z, 108 s, peak 1,761 MB); on the base the same 7 passed and the same 2 failed (run `s1-avatars-base`, 09:32:28Z, 108 s, peak 1,749 MB). The two failures are `bounds telemetry and recovers asset errors` at 1440px and at 430px, each expecting the title `Loading STT model: 25%` and receiving `Loading STT model Xenova/whisper-tiny.en` followed by one ellipsis character, which is F232 on #2034 and failed the same way on the base in wave 9; so no case differs from the base.
+- **2, the framing test** (`ad1364-probe.spec.ts`, projects `w1280` (1280x800) and `w390` (390x844); labels `s1-base` and `s1-cand`; the transcript is hidden so that the tile is in view, as in wave 9). Runs, with each start and peak from the csv and the seconds Playwright's own: the base's setup check at 1280 px, 08:45:09Z, 16.1 s, peak 2,530 MB, 1 passed; the base's framing test at both widths, 08:55:39Z, 51.4 s, peak 2,493 MB, 2 passed; the candidate's setup check and framing test at both widths, in the first run of S1b's clip checks (08:57:35Z to 09:00:47Z by its csv, 3.2 min, peak 2,583 MB; 7 passed, 2 failed and 5 skipped: the two failures are S1b's and are in S1b's notes).
+- **What the framing test found.** Every check held on both trees. The camera stands where the measured crown (1.61542 m, by the model's bounding box as the product measures it) puts it, at every scale: its height is 1.52542 on the base and 1.49542 on the candidate (the crown minus 0.12 m); its distance from the model, from the candidate's JSON, is 1.10296, 1.27342, 1.44388 and 1.44388 m at scales 1, 1.5, 2 and 3 (the base's is 0.85 m at all four). The portrait boxes are 112x132, 168x198, 224x264 and 336x396 px at the four scales. The face height in pixels as the probe measures it, before then after, with the ratio: at 1280 px, scale 1 69.18 then 53.51 (0.774), 1.5 103.64 then 71.19 (0.687), 2 138.54 then 83.87 (0.605), 3 206.79 then 126.37 (0.611); at 390 px, scale 1 67.93 then 53.43 (0.786), 1.5 103.90 then 71.28 (0.686), 2 138.00 then 83.85 (0.608), 3 206.67 then 125.77 (0.609). The probe's bands hold (0.73 to 0.83 at scale 1, 0.55 to 0.65 at scales 2 and 3); scale 1.5 has no band and is recorded; the unit tests' geometry gives 0.78, 0.68, 0.60 and 0.60. The upper chest bone is on the tile at every scale (its screen height at 1280 px is 112.5, 146.9, 173.0 and 259.7 px for tiles 132, 198, 264 and 396 px high) and the spine bone from scale 2 (251.0 and 376.5 px; at scales 1 and 1.5 it is below the tile, at 163.7 px in 132 and 212.9 in 198). The probe asserts the upper chest at scale 1 and the spine at scale 2, on both widths; the other scales are read from the same JSON. The hands hang 0.4156 to 0.4215 m below the upper arms at every scale and both widths (the arms rule asks for at least 0.3 m).
+- **3, the AD-1434 cue probe** (`ad1434-probe.spec.ts`, 1280 px, tile scale 1, the real VRM; the harness has no audio, so the statuses are reached through the fakes that AD-1434's notes describe). On the candidate (label `s1-cand`, 09:22:51Z, the test 49.0 s, peak 2,510 MB; no-cue distance p90 5.498, threshold 10.996) the movement checks pass: Listening 22.2 and its nod 21.3 to 23.1, Thinking 22.7, Still thinking 24.3 and back at 3.9, Failed 3.0, and the Heard nod peaking at 16.2 against the bound of 10.996. The two lip checks fail: the mouth-band rms of the eight Speaking frames is 2.7 to 4.5 against a needed 10.03 (the idle p90 being 4.011), and the mouth steps are up to 6.1 against idle steps up to 4.997. On the base as a control (label `s1-ctl-cand`, 09:35:22Z, the test 48.0 s, peak 2,521 MB; p90 5.219, threshold 10.438): Listening 14.4 and its nod 14.0 to 15.4, Thinking 14.5, Still thinking 15.2, and the Heard nod peaking at 20.3; the lip checks fail there too: rms up to 12.9 against 16.49 needed (the idle p90 being 6.595), steps up to 11.9 against idle steps up to 7.028. So the two lip checks are inconclusive on both trees in this harness (no audio), as in wave 9 (peak 11.5 against 18.2 at 390 px). The candidate's mouth-band signal is about 3 times smaller than the base's (4.5 against 12.9): the orchestrator's reading is that the face is 53 px high against 69 px, and the probe's mouth band (x 0.35 to 0.85 and y 0.62 to 0.9 of the crop) was fitted to the base's framing in wave 9. The product's lip code is unchanged by S1a (S1a changes the camera's view and the arms' sign). The candidate's result JSON of this probe vanished at 09:25:04Z (cause unknown; one of wave 9's vanished with it), so its numbers here are the run log's.
+- **What was seen.** The orchestrator opened the candidate's framing frames at scales 1 to 3 and the base's: the head and shoulders are in view, level with the viewer, and the head is smaller at scale 1.
+- **Not run:** a real VRM 0 model in a browser, real audio-driven lips, a group call, and the call window's default layout with the transcript shown (the probe hides the transcript so that the tile is in view, as in wave 9).
+
+### Review
+
+The reviews are by the `Diff Reviewer` agent, read-only, by reading and searches; the model is named where the record gives it.
+
+- **The contract** (drafted by `claude-architect`, Opus 5.6, 2026-12-24). Round 1 (agent `1da66c3b`, `gpt-6.1-sol`, 785 s): NOT READY, four findings. P2: F4's `< 57` premise failed on the base before the drag. P3: the geometry statement was not exact (nominal against real height). P3: Run B omitted `ProfileChatTab.callStatus.ad1434`. P3, injected-only: nothing told a linear view from a step (scale 1.5 added). The Architect's revision 1 (call `w23-1874-s1a-rev1`, 06:12 to 06:15Z, 18 patches) adopted all four and changed no production block. The delta review: READY, `Size findings: 0`.
+- **The Builders** (fresh agents, one delegation per milestone). M1 (agent `6fb20cb7`, 171 s): 0 findings; its files' hashes equal the oracle (the checker's emitted files) on the first try. M2 (agent `8065d6ce`, 288 s): findings, none blocking: four existing tests mention the removed name `FaceFraming` in comments only (below), and the contract is silent for a scale below 1 (`_GALLERY_SCALE_MIN` is 1 and `clampGalleryScale` clamps to [1, 3]). No departures.
+- **The built candidate** (agent `17c2f7c7`, `gpt-6.1-sol`, 745 s, report `review-ad1364-s1a-candidate-report.md`): **READY, `Size findings: 0`**, no finding. Verified by reading and arithmetic: the stored and dragged scales reach the framing effect clamped to [1, 3]; the crown callback reaches the camera with no stale closure; the camera height is the crown minus 0.12 m at every scale; the projected face matches the contract's pixels (53.48, 69.79, 82.38 and 123.57); on a real VRM 0 model `facesBack` reads a local coordinate that `rotateVRM0` (a Y rotation of the scene only) does not change, so reading it after the rotation and before the pose is valid; the missing-object guards hold; the popout keeps its own camera and receives the shared arm correction. Not checked: the whole-scene bounding box crown for models with props, and real rendered assets.
+- **`Size findings: 0`:** the delta review and the built-candidate review each end with it.
+
+### Departures
+
+None from the contract's blocks: the Builders took none. One slip of the process: the built candidate was committed locally (`d3389b692` and `069b60c9b`; nothing is pushed) before the Diff Reviewer read it. The review ran before anything is pushed, and it found nothing to repair.
+
+### Findings recorded
+
+To be filed on #2034 after the merge (none is filed yet; the numbers are assigned when the rows are filed):
+
+- **Stale comments.** Four existing tests mention the removed name `FaceFraming` in comments only: `MeetingView.reducedMotion.test.tsx:15`, `MeetingView.captain.test.tsx:27`, `MeetingView.test.tsx:26` and `MeetingView.speaking.test.tsx:16`. The contract edits no existing test, so they were left as they are.
+- **An unmeasured real VRM 0 model.** No real VRM 0 model was at hand for the arms check in a browser: the unit case A1 uses a synthetic VRM 0 rig. The built-candidate review read `rotateVRM0` and found the reading of `facesBack` valid on a real VRM 0 model by reading, not by a run.
+
+Recorded, not built (the contract's section 9): with the chat shown at its default height the call view is 59 px tall at 390x844 and 93 px at 1280x800 (AD-1434's Build notes), so most of a tile is below the fold; the fix belongs to `ProfileChatTab`'s layout, which this change does not touch. S1b plays the body clips, and S1c, the main lane's slice, installs the animation pack.
+
+Open for the Captain: #1874 stays open for his live check (in a 1:1 call, choose Hide chat; on the smallest tile see head and shoulders with the arms down; drag the handle down and see the view reach the waist), so the pull request says `Refs #1874` and carries no closing line.
