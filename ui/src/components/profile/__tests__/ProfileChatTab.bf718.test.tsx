@@ -17,13 +17,14 @@
  *  BEFORE returning the HTTP body — the optimistic row and the canonical row
  *  carry different ids.
  *
- *  So all four speakers now share one CLAIM keyed on role + author + content.
+ *  So all the speakers now share one CLAIM keyed on role + author + content.
  *  Whichever sees the message first speaks it; the rest fall silent without
  *  needing to know they raced. The transcript watcher is the one that closes
  *  BF-718, because it is the only one that sees a message nobody requested.
- *  The other three are kept because each sees something it cannot: a reply
- *  landing in a thread the Captain navigated away from (BF-671), and the
- *  conversation-mode turn-taking signal (BF-290). A GROUP room still defers to
+ *  The send path and the greeting are kept because each sees something it
+ *  cannot, such as a reply landing in a thread the Captain navigated away from
+ *  (BF-671). The BF-290 callback is gone since BF-1135: a spoken turn uses the
+ *  send path, and the open mic reads the speech gate. A GROUP room still defers to
  *  the AD-921 meeting sequencer, which drives the reveal clock; a 1:1 call does
  *  NOT, because the sequencer is only ever handed group fan-out replies.
  *
@@ -58,7 +59,6 @@ const mocks = vi.hoisted(() => {
   stopListening: vi.fn(),
   armConversationMode: vi.fn(() => () => {}),
   disarmConversationMode: vi.fn(),
-  markAgentReplyComplete: vi.fn(),
   speakMeetingReplies: vi.fn(),
   startCameraStream: vi.fn(async () => undefined),
   stopCameraStream: vi.fn(async () => undefined),
@@ -81,7 +81,6 @@ vi.mock('../../../audio/speechInput', () => ({
 vi.mock('../../../audio/conversationController', () => ({
   armConversationMode: mocks.armConversationMode,
   disarmConversationMode: mocks.disarmConversationMode,
-  markAgentReplyComplete: mocks.markAgentReplyComplete,
 }));
 vi.mock('../../../audio/transformersStt', () => ({
   armTransformersStt: vi.fn(),
@@ -463,80 +462,29 @@ describe('BF-718 — an ordinary reply is spoken exactly once', () => {
     expect(spokenTexts().some((t) => t.includes('rbac'))).toBe(false);
   });
 
-  it('waits for the winning utterance before signalling conversation-mode completion', async () => {
-    // The controller's reply can reach onAgentReply after the server already
-    // pushed the same text and the transcript spoke it. Staying silent is
-    // right. Signalling completion IMMEDIATELY is not: it detaches the
-    // barge-in guard and starts the silence timer while the agent is still
-    // audibly talking. Completion must track the utterance that actually won.
+  it('a reply the socket delivers first closes the open mic\'s echo gate and holds its timer while it plays', async () => {
+    // BF-1135: this replaces three cases about the completion signal of the removed `onAgentReply` callback. No turn
+    // waits for a signal now, so none can be stranded. What the first case protected (barge-in and the release timer
+    // while the winning utterance plays) is read from the speech gate, whichever speaker won the claim.
     localStorage.setItem(`hxi_chat_mic_mode_${AGENT_ID}`, 'conversation');
     seed({ tts: true });
     await mount();
 
     await waitFor(() => expect(mocks.armConversationMode).toHaveBeenCalled());
-    const [[opts]] = mocks.armConversationMode.mock.calls as unknown as
-      Array<[{ onAgentReply: (text: string) => void }]>;
+    const arms = mocks.armConversationMode.mock.calls as unknown as
+      Array<[{ canListen?: () => boolean; replyActive?: () => boolean }]>;
+    const [opts] = arms[arms.length - 1];
+    expect(opts.canListen).toBeTypeOf('function');
+    expect(opts.replyActive).toBeTypeOf('function');
 
-    await serverPushes('the controller and the socket agree');
-    expect(spokenTexts().filter((t) => t === 'the controller and the socket agree'))
-      .toHaveLength(1);
-
-    mocks.markAgentReplyComplete.mockClear();
-    const listenersBefore = mocks.onSpeechEvent.mock.calls.length;
-    act(() => { opts.onAgentReply('the controller and the socket agree'); });
-
-    // Silent, and NOT yet complete — it subscribed instead.
-    expect(spokenTexts().filter((t) => t === 'the controller and the socket agree'))
-      .toHaveLength(1);
-    expect(mocks.markAgentReplyComplete).not.toHaveBeenCalled();
-    expect(mocks.onSpeechEvent.mock.calls.length).toBe(listenersBefore + 1);
-
-    // The transcript's utterance ends; NOW the controller may advance.
-    const [listener] = (mocks.onSpeechEvent.mock.calls as unknown as
-      Array<[(e: { type: string; agent_id?: string }) => void]>)[listenersBefore];
-    act(() => { listener({ type: 'end', agent_id: AGENT_ID }); });
-    expect(mocks.markAgentReplyComplete).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not wait for an utterance that never existed', async () => {
-    // Losing the claim is NOT proof that someone is speaking. Identical text
-    // said earlier in the scope also loses, and then no 'end' ever fires —
-    // waiting on one strands the controller in agent_speaking forever, which
-    // is worse than the bug being fixed.
-    localStorage.setItem(`hxi_chat_mic_mode_${AGENT_ID}`, 'conversation');
-    seed({ tts: true });
-    await mount();
-
-    await waitFor(() => expect(mocks.armConversationMode).toHaveBeenCalled());
-    const [[opts]] = mocks.armConversationMode.mock.calls as unknown as
-      Array<[{ onAgentReply: (text: string) => void }]>;
-
-    // Said once and finished long ago.
-    await serverPushes('Acknowledged.');
+    await serverPushes('the socket was first');
+    expect(spokenTexts().filter((t) => t === 'the socket was first')).toHaveLength(1);
+    act(() => { mocks.fireSpeech({ type: 'start', agent_id: AGENT_ID }); });
+    expect({ canListen: opts.canListen!(), replyActive: opts.replyActive!() })
+      .toEqual({ canListen: false, replyActive: true });
     act(() => { mocks.fireSpeech({ type: 'end', agent_id: AGENT_ID }); });
-
-    mocks.markAgentReplyComplete.mockClear();
-    act(() => { opts.onAgentReply('Acknowledged.'); });
-
-    expect(mocks.markAgentReplyComplete).toHaveBeenCalledTimes(1);
-  });
-
-  it('signals conversation-mode completion at once when audio is off', async () => {
-    // Nothing will ever emit an 'end', so waiting would strand the controller.
-    localStorage.setItem(`hxi_chat_mic_mode_${AGENT_ID}`, 'conversation');
-    seed({ tts: false });
-    useStore.setState({ voiceEnabled: false });
-    await mount();
-
-    await waitFor(() => expect(mocks.armConversationMode).toHaveBeenCalled());
-    const [[opts]] = mocks.armConversationMode.mock.calls as unknown as
-      Array<[{ onAgentReply: (text: string) => void }]>;
-
-    mocks.markAgentReplyComplete.mockClear();
-    act(() => { opts.onAgentReply('nobody will hear this'); });
-
-    expect(spokenTexts()).not.toContain('nobody will hear this');
-    expect(mocks.markAgentReplyComplete).toHaveBeenCalledTimes(1);
+    expect({ canListen: opts.canListen!(), replyActive: opts.replyActive!() })
+      .toEqual({ canListen: true, replyActive: false });
   });
 });
 

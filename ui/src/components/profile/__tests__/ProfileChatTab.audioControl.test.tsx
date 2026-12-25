@@ -23,7 +23,6 @@ const mocks = vi.hoisted(() => ({
   stopListening: vi.fn(),
   armConversationMode: vi.fn(() => () => {}),
   disarmConversationMode: vi.fn(),
-  markAgentReplyComplete: vi.fn(),
   speakMeetingReplies: vi.fn(),
   startCameraStream: vi.fn(async () => undefined),
   stopCameraStream: vi.fn(async () => undefined),
@@ -47,7 +46,6 @@ vi.mock('../../../audio/speechInput', () => ({
 vi.mock('../../../audio/conversationController', () => ({
   armConversationMode: mocks.armConversationMode,
   disarmConversationMode: mocks.disarmConversationMode,
-  markAgentReplyComplete: mocks.markAgentReplyComplete,
 }));
 
 vi.mock('../../../audio/transformersStt', () => ({
@@ -806,81 +804,50 @@ describe('BF-671 live 1:1 send and PTT boundaries', () => {
 });
 
 describe('BF-671 live conversation-controller callback', () => {
-  async function captureOrdinaryReply(
-    tts: boolean,
-    callAudio: boolean,
-  ): Promise<(text: string) => void> {
+  // BF-1135: the ordinary chat's arm hands the turn to the send path, so these two cases replace two that drove the
+  // removed `onAgentReply` callback and its completion signal. The network answers "Typed response.".
+  async function speakOrdinaryTurn(tts: boolean, callAudio: boolean): Promise<void> {
     const thread = mkThread('one-to-one', ['captain', AGENT_ID]);
     seed(thread, { tts, callAudio, conversation: true });
     await renderProfileChat({ agentId: AGENT_ID, threadId: thread.id });
-    await waitFor(() => expect(currentArmRecord?.opts.onAgentReply).toBeTypeOf('function'));
+    await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
     const current = requireCurrentArm();
     expect(current.index).toBe(armRecords.length - 1);
-    return current.opts.onAgentReply!;
+    await act(async () => {
+      await current.opts.submitTranscript?.('Ordinary turn');
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      const messages = useStore.getState().agentConversations.get(AGENT_ID)?.messages ?? [];
+      expect(messages.map((message) => message.text)).toEqual(['Ordinary turn', 'Typed response.']);
+    });
   }
 
-  it('ordinary enabled reply subscribes before speech and completes on matching end', async () => {
-    const onAgentReply = await captureOrdinaryReply(true, false);
-    const subscriptionsBefore = mocks.onSpeechEvent.mock.calls.length;
-    const unsubscribe = vi.fn();
-    mocks.onSpeechEvent.mockReturnValueOnce(unsubscribe);
-
-    act(() => onAgentReply('Ordinary audible.'));
-
-    expectSpeech('Ordinary audible.');
-    expect(mocks.onSpeechEvent.mock.invocationCallOrder[subscriptionsBefore])
-      .toBeLessThan(mocks.speakResponse.mock.invocationCallOrder[0]);
-    expect(mocks.markAgentReplyComplete).not.toHaveBeenCalled();
-    const speechCalls = mocks.onSpeechEvent.mock.calls as unknown[][];
-    const listener = speechCalls[subscriptionsBefore][0] as
-      ((event: { type: string; agent_id?: string; utterance_id?: number }) => void);
-    // BF-767: the 'end' now has to match the utterance, not just the agent.
-    // Review round 1: these were fired in ONE act() with only the final count
-    // checked, so a bug that completed on the WRONG-agent end would still have
-    // left the count at 1 and passed. Each event now gets its own assertion.
-    act(() => {
-      listener({ type: 'start', agent_id: AGENT_ID, utterance_id: SPOKEN_UTTERANCE_ID });
-    });
-    expect(mocks.markAgentReplyComplete).not.toHaveBeenCalled();
-
-    act(() => {
-      listener({ type: 'end', agent_id: OTHER_AGENT_ID, utterance_id: SPOKEN_UTTERANCE_ID });
-    });
-    expect(
-      mocks.markAgentReplyComplete,
-      'a wrong-agent end must not complete this turn',
-    ).not.toHaveBeenCalled();
-    expect(unsubscribe, 'and must not tear the listener down').not.toHaveBeenCalled();
-
-    act(() => {
-      listener({ type: 'end', agent_id: AGENT_ID, utterance_id: SPOKEN_UTTERANCE_ID });
-    });
-    expect(mocks.markAgentReplyComplete).toHaveBeenCalledTimes(1);
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  it('ordinary enabled spoken turn is appended and its reply spoken once, as an interactive turn', async () => {
+    await speakOrdinaryTurn(true, false);
+    expectSpeech('Typed response.');
+    expect(mocks.speakResponse.mock.calls.map((call) => [call[0], call[4]]))
+      .toEqual([['Typed response.', 'interactive']]);
   });
 
-  it('ordinary disabled reply appends and completes immediately without speech subscription', async () => {
-    const onAgentReply = await captureOrdinaryReply(false, true);
-    const subscriptionsBefore = mocks.onSpeechEvent.mock.calls.length;
-
-    act(() => onAgentReply('Ordinary silent.'));
-
+  it('ordinary disabled spoken turn is appended and its reply not spoken, whatever the call audio says', async () => {
+    await speakOrdinaryTurn(false, true);
     expect(mocks.speakResponse).not.toHaveBeenCalled();
-    expect(mocks.onSpeechEvent.mock.calls).toHaveLength(subscriptionsBefore);
-    expect(mocks.markAgentReplyComplete).toHaveBeenCalledTimes(1);
   });
 
   it('active-call audible policy invokes the latest current meeting-arm callback', async () => {
     const thread = mkThread('one-to-one', ['captain', AGENT_ID]);
     seed(thread, { tts: false, callAudio: true, conversation: true });
     await renderProfileChat({ agentId: AGENT_ID, threadId: thread.id });
-    await waitFor(() => expect(currentArmRecord?.opts.onAgentReply).toBeTypeOf('function'));
+    await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
     const ordinaryOwner = requireCurrentArm();
 
     act(() => setMeeting(thread.id, true));
-    await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
+    await waitFor(() => {
+      expect(currentArmRecord).not.toBe(ordinaryOwner);
+      expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function');
+    });
     const current = requireCurrentArm();
-    expect(current).not.toBe(ordinaryOwner);
     expect(current.index).toBe(armRecords.length - 1);
     expect(current.opts.onAgentReply).toBeUndefined();
 
@@ -898,13 +865,15 @@ describe('BF-671 live conversation-controller callback', () => {
     const thread = mkThread('one-to-one', ['captain', AGENT_ID]);
     seed(thread, { tts: true, callAudio: true, conversation: true });
     await renderProfileChat({ agentId: AGENT_ID, threadId: thread.id });
-    await waitFor(() => expect(currentArmRecord?.opts.onAgentReply).toBeTypeOf('function'));
+    await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
     const ordinaryOwner = requireCurrentArm();
 
     act(() => setMeeting(thread.id, true));
-    await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
+    await waitFor(() => {
+      expect(currentArmRecord).not.toBe(ordinaryOwner);
+      expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function');
+    });
     const current = requireCurrentArm();
-    expect(current).not.toBe(ordinaryOwner);
     expect(current.index).toBe(armRecords.length - 1);
 
     await act(async () => {
@@ -929,7 +898,7 @@ describe('BF-671 live conversation-controller callback', () => {
     const thread = mkThread('one-to-one', ['captain', AGENT_ID]);
     seed(thread, { tts: true, callAudio: true, conversation: true });
     const view = await renderProfileChat({ agentId: AGENT_ID, threadId: thread.id });
-    await waitFor(() => expect(currentArmRecord?.opts.onAgentReply).toBeTypeOf('function'));
+    await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
     const ownerA = requireCurrentArm();
     const globalDisarmsBefore = mocks.disarmConversationMode.mock.calls.length;
 
@@ -1122,11 +1091,15 @@ describe('BF-1025 S1 the call open mic through the agent turn', () => {
     const thread = mkThread('dm', ['captain', AGENT_ID]);
     seed(thread, { tts: false, callAudio: true, conversation: true });
     await renderProfileChat({ agentId: AGENT_ID, threadId: thread.id });
-    await waitFor(() => expect(currentArmRecord?.opts.onAgentReply).toBeTypeOf('function'));
-    const oneToOne = requireCurrentArm().opts.silenceTimeoutMs;
+    await waitFor(() => expect(currentArmRecord).not.toBeNull()); // the chat's arm, whatever callbacks it is given
+    const chatArm = requireCurrentArm();
+    const oneToOne = chatArm.opts.silenceTimeoutMs;
 
     act(() => setMeeting(thread.id, true));
-    await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
+    await waitFor(() => {
+      expect(currentArmRecord).not.toBe(chatArm);
+      expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function');
+    });
     expect(requireCurrentArm().opts.onAgentReply).toBeUndefined();
     const call = requireCurrentArm().opts.silenceTimeoutMs;
     // What the settings store held when the arms read it: the premise of every expectation below.
@@ -1213,15 +1186,15 @@ describe('BF-1025 S1 the call open mic through the agent turn', () => {
     }
   });
 
-  // R-UI5 (section 4): a guard (green before and after the change).
-  it('the_1_1_non_call_arm_passes_no_replyActive', async () => {
+  // R-UI5: BF-1025 S1 pinned the opposite (the chat arm passed neither). BF-1135 gives the chat the call's arm.
+  it('the_1_1_non_call_arm_passes_submitTranscript_and_replyActive', async () => {
     const thread = mkThread('dm', ['captain', AGENT_ID]);
     seed(thread, { tts: false, callAudio: true, conversation: true });
     await renderProfileChat({ agentId: AGENT_ID, threadId: thread.id });
-    await waitFor(() => expect(currentArmRecord?.opts.onAgentReply).toBeTypeOf('function'));
+    await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
     const arm = requireCurrentArm();
-    expect(arm.opts.submitTranscript).toBeUndefined();
-    expect(arm.opts.replyActive).toBeUndefined();
+    expect(arm.opts.replyActive).toBeTypeOf('function');
+    expect(arm.opts.onAgentReply).toBeUndefined();
   });
 
   // Q1 (section 4): the call arm's submit while a send is pending posts nothing, and posts again once the reply has arrived.
@@ -1234,10 +1207,12 @@ describe('BF-1025 S1 the call open mic through the agent turn', () => {
     await waitFor(() => expect(currentArmRecord?.opts.submitTranscript).toBeTypeOf('function'));
     expect(requireCurrentArm().opts.onAgentReply).toBeUndefined();
     expect(requireCurrentArm().opts.replyActive).toBeTypeOf('function');
-    const replyActive = (): boolean => requireCurrentArm().opts.replyActive!();
+    // BF-1135: the refused words end the arm, so the case keeps its own handle to it.
+    const arm = requireCurrentArm();
+    const replyActive = (): boolean => arm.opts.replyActive!();
     const submit = async (text: string): Promise<void> => {
       await act(async () => {
-        await requireCurrentArm().opts.submitTranscript?.(text);
+        await arm.opts.submitTranscript?.(text);
         await Promise.resolve();
       });
     };
