@@ -351,7 +351,9 @@ async def test_a_final_mark_whose_clean_stop_cannot_be_saved_saves_neither(tmp_p
 def test_shutdown_stops_the_vessel_clock_after_the_working_memory_freeze_and_before_the_pools() -> None:
     source = inspect.getsource(shutdown)
     assert source.count('steps("vessel clock stop"') == 1
-    freeze = source.index('"AD-573: Froze working memory for %d agents"')
+    # BF-1047 slice 2a (#2106): the freeze and its line moved into a helper that shutdown() calls twice. The clean
+    # mark must follow the last of the two writes.
+    freeze = source.index("await _freeze_working_memory(runtime, rollback=rollback, early=False)")
     clock_stop = source.index('steps("vessel clock stop"')
     pools = source.index('steps("pools stop and intent bus drain")')
     assert freeze < clock_stop < pools
