@@ -117,9 +117,13 @@ import HearingStatus from './components/perception/HearingStatus';
 
 ```
 <<<<<<< SEARCH
+ * speech microphone opened. Every state shown is the server's: a GET, an event, or the answer to a
  * mute route. 503 `hearing_unavailable` (hearing disabled) hides the hearing block entirely. */
 =======
- * mute route. 503 `hearing_unavailable` (hearing disabled) hides the hearing rows; the speech line can stay.
+ * speech microphone opened. The mute state in the hearing rows, and the listening indicator, are the vessel's:
+ * a GET, an event, or the answer to a mute route. The speech microphone line and its refusal are the browser's own,
+ * from the speech-mic guard (`speechMicGuard.ts`), not the vessel's.
+ * 503 `hearing_unavailable` (hearing disabled) hides the hearing rows; the speech line can stay.
  *
  * Compact mounts it in the `flow` placement (BF-1133): a strip in the page's column, with the same rows. There it has no
  * corner and publishes no rect, because nothing beside it is covered. */
@@ -900,6 +904,7 @@ CompactApp.tsx:58-59     // AD-1378 S1-H: the compact root renders no hearing st
 CompactApp.tsx:142       void startVoiceActivity({ guard: speechMicGuard });
 CompactApp.tsx:230-231   {/* Chat surface ... */}  <div style={{ flex: '1 1 auto', minHeight: 0, ...
 CompactApp.tsx:271       : 'Connecting to Yeo…'}
+HearingStatus.tsx:13-14  the header comment: "Every state shown is the server's" (false for the speech line; HS-E1 corrects it)
 HearingStatus.tsx:49     function placement(corner: IndicatorCorner, offset: number): CSSProperties {
 HearingStatus.tsx:154    useHearingLifecycle();
 HearingStatus.tsx:174    useInsetProducer('hearing', ... () => [regionRef.current]);
@@ -912,6 +917,7 @@ useHearingStore.ts:210-214  runLoad: a load during a load asks for one more read
 useHearingStore.ts:300   await runLoad();   (after each mute answer)
 voiceActivity.ts:659-664 no detector: return false, before getUserMedia
 speechMicGuard.ts:61     ..., which is the hearing input. Choose your speech microphone in the browser's site settings, then reload.
+speechMicGuard.ts:114, :120  setSpeech(...): the guard sets the speech line's state in the browser, at the check and at the release
 lessonsApi.ts:240-243    readStartAnswer: compares no agent
 lessonsApi.ts:356-370    postRoute: an unaccepted success is `error` with its status; no answer is `error` with null
 lessonsApi.ts:373-374    acceptSnapshotOf (BF-1098)
