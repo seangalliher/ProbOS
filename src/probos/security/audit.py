@@ -67,7 +67,7 @@ class AuditEntry:
 _WRITER_CANCEL_GRACE_SECONDS = 1.0
 
 # AD-1278: backoff between attempts at a batch the sink refused. Small because
-# the whole teardown budget is ten seconds and a retry that outlives shutdown
+# the whole teardown shares one budget and a retry that outlives shutdown
 # saves nothing.
 _WRITE_RETRY_BACKOFF_SECONDS = 0.05
 
@@ -355,7 +355,7 @@ class AuditLog:
         stays open -- ``drain`` is the shutdown-time version that closes it.
 
         BOUNDED, and revision 3 made it so: shutdown phase 1 calls this inside a
-        ten-second whole-teardown budget, and a bare ``queue.join()`` against a
+        budget for the whole teardown, and a bare ``queue.join()`` against a
         wedged sink is a hang waiting to happen. On expiry it logs and returns
         so the caller can proceed -- ``drain`` tries again with the full budget.
         ``asyncio.wait``, never ``asyncio.wait_for``, for the reason ``drain``
@@ -382,8 +382,8 @@ class AuditLog:
     async def drain(self, *, timeout_seconds: float = 2.0) -> int:
         """Close registration, flush the writer, and return what was left.
 
-        Bounded on purpose: ``__main__.py`` gives the WHOLE teardown ten
-        seconds, so a drain that hangs shutdown is a worse defect than the tail
+        Bounded on purpose: ``__main__.py`` gives the WHOLE teardown one shared
+        budget, so a drain that hangs shutdown is a worse defect than the tail
         it saves. On expiry the writer is cancelled and the loss is logged at
         ERROR with the sequence range, because an unstated loss is how a
         best-effort control passes for a guarantee.

@@ -293,23 +293,23 @@ class TestShutdownOrdering:
 # ===========================================================================
 
 class TestMainShutdownTimeout:
-    """Verify __main__.py shutdown timeout is 10s (BF-207)."""
+    """Verify that both paths of __main__.py bound runtime.stop() by one constant (BF-207; BF-1047 slice 2b)."""
 
-    def test_boot_and_run_timeout_10s(self):
-        """_boot_and_run shutdown uses 10s timeout."""
+    def test_boot_and_run_uses_the_shared_stop_bound(self):
+        """_boot_and_run shutdown uses the shared bound."""
         import probos.__main__ as main_mod
         source = inspect.getsource(main_mod._boot_and_run)
-        assert "runtime.stop(reason=" in source and "timeout=10" in source, \
-            "runtime.stop() shutdown timeout should be 10s"
+        assert "runtime.stop(reason=" in source and "timeout=_RUNTIME_STOP_BOUND_S" in source, \
+            "runtime.stop() should use the shared bound"
         assert "timeout=5)" not in source, "old 5s timeout should be removed"
 
-    def test_serve_timeout_10s(self):
-        """_serve shutdown uses 10s timeout for runtime, 5s for adapter."""
+    def test_serve_uses_the_shared_stop_bound(self):
+        """_serve shutdown uses the shared bound for runtime, 5s for adapter."""
         import probos.__main__ as main_mod
         source = inspect.getsource(main_mod._serve)
-        # Pin both: runtime stop at 10s AND adapter stop at 5s (asymmetric by design)
-        assert "runtime.stop(), timeout=10" in source, \
-            "runtime.stop() should use 10s timeout"
+        # Pin both: runtime stop at the shared bound AND adapter stop at 5s (asymmetric by design)
+        assert "runtime.stop(), timeout=_RUNTIME_STOP_BOUND_S" in source, \
+            "runtime.stop() should use the shared bound"
         assert "adapter.stop(), timeout=5" in source, \
             "adapter.stop() should remain at 5s (separate concern)"
 

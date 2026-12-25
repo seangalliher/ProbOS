@@ -379,9 +379,11 @@ class TestRecreationLifecycleWiring:
 
         runtime = SimpleNamespace(
             recreation_service=None if scenario == "absent" else service,
-            intent_bus=SimpleNamespace(_agent_queues={"crew-id": SimpleNamespace(shutdown=drain)}),
+            intent_bus=SimpleNamespace(_agent_queues={
+                "crew-id": SimpleNamespace(request_shutdown=lambda: None, shutdown=drain),
+            }),
         )
-        namespace = dict(runtime=runtime, logger=logging.getLogger(__name__))
+        namespace = dict(runtime=runtime, logger=logging.getLogger(__name__), asyncio=asyncio)
         exec(compile(module, shutdown.__code__.co_filename, "exec"), namespace)
         try:
             with patch.object(service.turns, "stop", side_effect=stop) as observed:

@@ -307,8 +307,9 @@ async def _flush_audit_log(runtime: Any) -> None:
     absent.
 
     Budget: HALF of ``security_infra.audit_drain_timeout_s``, because phase 2
-    gets the full value afterwards and ``__main__.py`` gives the whole teardown
-    ten seconds. On expiry ``flush`` logs and returns; phase 2 tries again.
+    gets the full value afterwards and the whole teardown has one budget
+    (``_RUNTIME_STOP_BOUND_S`` in ``__main__.py``). On expiry ``flush`` logs and
+    returns; phase 2 tries again.
     """
     audit_log = getattr(runtime, "audit_log", None)
     if audit_log is None or not callable(getattr(audit_log, "flush", None)):
@@ -341,8 +342,9 @@ async def _drain_audit_log(runtime: Any) -> None:
     after it.
 
     Bounded by ``security_infra.audit_drain_timeout_s`` and log-and-degrade
-    throughout: ``__main__.py`` gives the whole teardown ten seconds, and a
-    drain that hangs shutdown is a worse defect than the tail it saves.
+    throughout: the whole teardown shares one budget (``_RUNTIME_STOP_BOUND_S``
+    in ``__main__.py``), and a drain that hangs shutdown is a worse defect than
+    the tail it saves.
     ``CancelledError`` is deliberately not caught -- it belongs to the shutdown.
     """
     audit_log = getattr(runtime, "audit_log", None)
@@ -1089,7 +1091,7 @@ async def shutdown(
         # A rollback is the teardown of a start that failed. Set here as well as by
         # rollback_failed_start so that a direct call is flagged too: two steps below must
         # keep their AST shape (tests/test_ad654d_internal_emitters.py executes them with
-        # only ``runtime`` and ``logger``), so they read this instead of ``steps``.
+        # only ``runtime``, ``logger`` and ``asyncio``), so they read this instead of ``steps``.
         runtime._start_failed = True
 
     crew_orchestrator = getattr(runtime, "crew_orchestrator", None)
@@ -1128,8 +1130,8 @@ async def shutdown(
 
     # BF-135: Persist session record FIRST — synchronous file write, microseconds.
     # Must happen before any async operations (Ward Room, event log) because
-    # __main__.py enforces a 10s timeout on stop() (`__main__.py:653`, `:938`;
-    # the 5s at `:928` bounds `adapter.stop()`, a different call). If Ward Room
+    # __main__.py enforces a 60s timeout on stop() (`_RUNTIME_STOP_BOUND_S`; the
+    # 5s there bounds `adapter.stop()`, a different call). If Ward Room
     # create_thread() or event log writes are slow, the timeout cancels stop()
     # and the session record is never written — causing stale stasis duration on
     # next boot.
@@ -1698,7 +1700,7 @@ async def shutdown(
 
     # BF-882: these two statements are best-effort in a rollback, like every other step,
     # but they are executed on their own by tests/test_ad654d_internal_emitters.py with
-    # only ``runtime`` and ``logger`` in scope, so they read the runtime's own flag
+    # only ``runtime``, ``logger`` and ``asyncio`` in scope, so they read the runtime's own flag
     # (set by the rollback) instead of the ``steps`` guard. A CancelledError is never
     # swallowed here: turns.stop() does synchronous work and AgentCognitiveQueue.shutdown()
     # waits with asyncio.wait, so neither re-raises a cancellation of its own, and the only
@@ -1717,21 +1719,35 @@ async def shutdown(
                 exc_info=True,
             )
 
-    # AD-654b: Shutdown cognitive queues (before proactive loop stops)
+    # AD-654b: Shutdown cognitive queues (before proactive loop stops). BF-1047 slice 2b (#2106): tell
+    # all of them first, without an await in between, so that the turn in flight is each member's last;
+    # then wait for all of them at once. Each gives its turn 10 s and then 5 s to end; one after another,
+    # those waits added up with the number of busy crew members. A queue that raises is reported after
+    # all of them have stopped.
     if hasattr(runtime, 'intent_bus') and runtime.intent_bus:
-        for agent_id, queue in list(runtime.intent_bus._agent_queues.items()):
-            try:
-                await queue.shutdown()
-            except Exception:
-                if not getattr(runtime, "_start_failed", False):
-                    raise
-                logger.warning(
-                    "BF-882: startup rollback step 'cognitive queue shutdown' raised for "
-                    "agent %s; it may not have released everything. The rollback continues "
-                    "with the next step.",
-                    agent_id,
-                    exc_info=True,
-                )
+        queues = list(runtime.intent_bus._agent_queues.items())
+        for _, queue in queues:
+            # A console that started before this build loads this code only now, at its stop, and its queues
+            # have no such method (BF-291 has the same for config fields): only their shutdown() tells them, so
+            # such a queue can still start waiting turns until that first runs, in the wait below.
+            request = getattr(queue, "request_shutdown", None)
+            if request is not None:
+                request()
+        outcomes = await asyncio.gather(
+            *(queue.shutdown() for _, queue in queues), return_exceptions=True,
+        )
+        for (agent_id, _), outcome in zip(queues, outcomes, strict=True):
+            if not isinstance(outcome, BaseException):
+                continue
+            if not isinstance(outcome, Exception) or not getattr(runtime, "_start_failed", False):
+                raise outcome
+            logger.warning(
+                "BF-882: startup rollback step 'cognitive queue shutdown' raised for "
+                "agent %s; it may not have released everything. The rollback continues "
+                "with the next step.",
+                agent_id,
+                exc_info=outcome,
+            )
         logger.info("Shutdown: cognitive queues stopped")
 
     # AD-743: Stop ConversationPacingScheduler (cancels any pending follow-ups)
