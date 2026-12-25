@@ -47,7 +47,7 @@ UI and documentation only. Nothing under `src/`, `tests/`, `config/`, `scripts/`
 ### BF-1134
 
 6. A start answer is understood only when its snapshot's `agent_id` equals the id the lesson was started for. Otherwise nothing of it is applied, and the form says "The vessel's answer was not understood."
-7. After an answer that was not understood (the vessel answered, with any success status) the tab reads the lesson status again, as it already does after 409 `lesson_in_progress`. A network failure does not read again.
+7. After an answer that was not understood (the vessel answered, with any success status) the tab reads the lesson status again, as it already does after 409 `lesson_in_progress`. A failure to obtain an HTTP response (`kind: 'error'` with `status: null`) does not cause another read.
 
 After that read:
 
@@ -68,7 +68,7 @@ The first three rows hold while the Lessons view is available: lessons are enabl
 - **Reserved space when idle:** it takes chat height for nothing.
 - **Both lifecycle calls:** two reads and two playback signals.
 - **Comparing the agent in `LessonStart` or in `readStartAnswer`:** the API layer already compares for lesson actions (BF-1098), and `readStartAnswer` does not know the requested id.
-- **Reading again after a network failure:** nothing says the vessel answered.
+- **Reading again after a failure to obtain an HTTP response (`kind: 'error'` with `status: null`):** nothing says the vessel answered.
 - **Clearing the alert after the re-read:** with no lesson open it is the only account of what happened.
 
 ## 3. The change
@@ -339,7 +339,7 @@ In both places the switch "Show speech mic status" (Bridge, Environment; kept pe
 | F22-S1 | an answer about another crew member is said and not applied | red: no alert |
 | F25-S1 (two runs) | the status is read again, and her lesson replaces the form | red: one status read, not two |
 | F25-S2 | the re-read reports no lesson: the alert stays, Start is enabled | red: one status read |
-| F25-S3 | a network failure does not read again | passes: a guard |
+| F25-S3 | a failure to obtain an HTTP response (`kind: 'error'` with `status: null`) does not cause another read | passes: a guard |
 
 jsdom has no layout. Where the strip lies on a real page, and that it covers nothing, is the Chromium table of section 12.
 
@@ -811,7 +811,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 ## Era V — Civilization (Phases 31-36)
 
 ### BF-1134 -- a lesson-start answer must name the crew member it was asked for (2026-12-25, #1990 UH-F22, UH-F25)
-- **The rule.** `startLesson` accepts an answer only when its snapshot's `agent_id` equals the id the lesson was started for; any other answer is "not understood" and nothing of it is applied. After an answer that was not understood the tab reads the lesson status again, because a lesson may have started. A network failure does not read again.
+- **The rule.** `startLesson` accepts an answer only when its snapshot's `agent_id` equals the id the lesson was started for; any other answer is "not understood" and nothing of it is applied. After an answer that was not understood the tab reads the lesson status again, because a lesson may have started. A failure to obtain an HTTP response (`kind: 'error'` with `status: null`) does not cause another read.
 - **Reach.** An answer about another crew member is injected-only: the vessel does not send one. An answer that is not understood can also be a success answer whose body was cut off on the way, which is ordinary in kind and rare.
 - **Why the equality is safe.** The tab passes the id the lessons status lists, which is the runtime id the vessel stores in the lesson and answers with. The route also takes a certificate UUID or DID and answers the runtime id, so a later caller that sends one of those must compare differently.
 - **Where.** In the API layer, where BF-1098 already compares the lesson id of an action's answer.
