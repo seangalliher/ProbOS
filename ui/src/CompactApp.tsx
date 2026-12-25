@@ -23,7 +23,7 @@ import { resolveProfileThreadId } from './components/profile/profileThreadResolu
 import { stopCameraStream } from './hooks/useCameraStream';
 import { startVoiceActivity, stopVoiceActivity } from './audio/voiceActivity';
 import { speechMicGuard } from './audio/speechMicGuard';
-import { useHearingLifecycle } from './components/perception/useHearingLifecycle';
+import HearingStatus from './components/perception/HearingStatus';
 import { useSettingsStore } from './store/useSettingsStore';
 import { NewChatModal } from './components/chats/NewChatModal';
 import { conversationAgentOf, createShellPresenter, installConversationShellReaders } from './navigation/conversationShell';
@@ -55,8 +55,6 @@ function switchToFull(): void {
 
 export default function CompactApp(): ReactElement {
   useWebSocket();
-  // AD-1378 S1-H: the compact root renders no hearing state, but its speech mic needs the same lifecycle.
-  useHearingLifecycle();
 
   const conversationRef = useRef<HTMLDivElement>(null);
   const agents = useStore((s) => s.agents);
@@ -226,6 +224,10 @@ export default function CompactApp(): ReactElement {
           FULL HXI
         </button>
       </div>
+
+      {/* BF-1133 (#1990): the hearing block, as a strip above the chat. It has no condition here, so it shows before
+          Yeo is online, and the hearing lifecycle it runs is there whenever this root arms the speech mic. */}
+      <HearingStatus placement="flow" />
 
       {/* Chat surface — sidebar (left) + chat (right) fill the rest of the window. */}
       <div style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, display: 'flex', position: 'relative' }}>

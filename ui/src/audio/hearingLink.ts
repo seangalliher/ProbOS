@@ -1,5 +1,5 @@
 /* AD-1378 (#1935) S1-H: the audio side of the hearing UI, started once by `useHearingLifecycle()`
- * (HearingStatus and the compact root both call it).
+ * (HearingStatus calls it, in the full root and in CompactApp).
  *
  * It starts the TTS playback signal, resumes it when the live stream restarts (the vessel may have
  * changed), and re-checks the speech mic after each hearing read: hearing can be enabled by a

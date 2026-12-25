@@ -2,8 +2,9 @@
  *
  * Read the hearing state on mount and again whenever the live stream restarts or repairs (events missed
  * in between are reconciled from the vessel's own answer), and start the audio link: the speech-mic
- * re-check and the TTS playback signal. HearingStatus (the full root) and CompactApp both call it, so the
- * safety behaviour does not depend on which root is mounted; only HearingStatus renders anything. */
+ * re-check and the TTS playback signal. HearingStatus calls it, also while it has nothing to show, and each root
+ * that arms the speech mic mounts one HearingStatus: the full root in a corner, CompactApp in its column (BF-1133).
+ * A root that called it as well would read twice and post the playback signal twice. */
 import { useEffect } from 'react';
 
 import { startHearingLink } from '../../audio/hearingLink';
