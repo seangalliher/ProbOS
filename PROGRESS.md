@@ -1,5 +1,10 @@
 # ProbOS Progress
 
+**#1982 (2026-12-26), AD-1400 item A3 -- one stored row with half a character no longer fails every EventLog query that covers it.**
+- **Cause.** JSON can carry a lone surrogate, half of a two-part character, which UTF-8 cannot encode. The log stores it as an escape. The governed read decoded it, could not measure the row, and answered `failed` to every reader until the row was pruned. An outside MCP server's error text could cause it.
+- **Change.** The read shows such a character as `?`, in values, keys and aggregate intents, before it redacts the text. Rows already stored are answered too and are not rewritten. New durable event rows store the `?`, because their write uses the same step. The `data` of a belief-conflict settlement row is now sized as it is stored and decoded, so two halves that join are counted as one whole character. The hash chain verifies as before. Restart; no new setting. Tests: `tests/test_ad1400_a3_a_lone_surrogate_in_a_stored_row.py`. Contract `prompts/ad-1400-a3-a-lone-surrogate-in-a-stored-row-reads-as-a-question-mark.md`.
+- **Unchanged.** Who can read, what is redacted, the limits, the audit, and any text that UTF-8 can hold. Slices B to F stay on #1982.
+
 **#1933 (2026-12-26), AD-1376 -- the Captain's standing decisions are listed and checked against the code.**
 - **Cause.** Older code was never compared with a new decision. The qualification harness, built in April, broke three of the four trial rules of 2026-10-20, and it was noticed five weeks later.
 - **Change.** `docs/development/standing-decisions-audit.md` lists 24 decisions that constrain what the running ship does, each with its source and the code read at main `0de3187ce`: 13 hold, 9 break, 2 cannot be tested today. Each break names the existing issue that owns it. What was not examined is listed there too. `prompts/review-criteria.md` section 8 now asks about standing decisions. Contract `prompts/ad-1376-the-captains-standing-decisions-checked-against-existing-code.md`.

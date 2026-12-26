@@ -289,11 +289,13 @@ def _event_text(row: Mapping[str, Any]) -> str:
 
 
 def _row_bytes(agent_id: str, detail: str, data: Mapping[str, Any]) -> int:
-    """The UTF-8 bytes of the row's JSON as the governed query hands it on: each value through
-    ``bounded_json_payload`` (``event_log.py:269-271``: the redaction and string cap ``query_governed`` applies before
-    its byte cap), then measured as that query measures a row (``event_log.py:319-327``: sorted keys, no ASCII
-    escaping, compact), less the columns the event log adds (id, timestamp and four empty ones)."""
-    row = {"agent_id": agent_id, "category": SETTLEMENT_CATEGORY, "data": data, "detail": detail, "event": SETTLEMENT_EVENT}
+    """The UTF-8 bytes of the row's JSON as the governed query hands it on: ``data`` as the event log stores and
+    decodes it (``event_log.py:659`` and ``:281``: two surrogate halves side by side come back as one character), each
+    value through ``bounded_json_payload`` (``event_log.py:269-271``: the redaction and string cap ``query_governed``
+    applies before its byte cap), then measured as that query measures a row (``event_log.py:319-327``: sorted keys, no
+    ASCII escaping, compact), less the columns the event log adds (id, timestamp and four empty ones)."""
+    read = json.loads(json.dumps(data, sort_keys=True, default=str))
+    row = {"agent_id": agent_id, "category": SETTLEMENT_CATEGORY, "data": read, "detail": detail, "event": SETTLEMENT_EVENT}
     shown = {key: bounded_json_payload(value)[0] for key, value in row.items()}
     text = json.dumps(shown, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return len(text.encode("utf-8", "surrogatepass"))
