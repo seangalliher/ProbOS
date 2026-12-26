@@ -92,13 +92,14 @@ export interface OpenMicCapture {
    *  an earlier restart failed, or when the capture could not start again; after a failed restart the arm captures
    *  nothing until it ends. */
   restart(): boolean;
-  /** BF-1025 S2b-2 (#1959): the view reports whether the agent's reply is playing. For a call arm (``submitTranscript``
-   *  given) that owns the controller, ``true`` attaches the AD-760 detector once the capture is tapped, unless
+  /** BF-1025 S2b-2 (#1959): the view reports whether the agent's reply is playing. For an arm given ``submitTranscript``
+   *  that owns the controller, ``true`` attaches the AD-760 detector once the capture is tapped, unless
    *  ``bargeInEnabled`` is false, and ``false`` detaches it. A fire detaches it and calls ``ArmOptions.onBargeIn``; the
-   *  next ``true`` attaches it again. Ignored by an arm that does not own the controller and by a 1:1 chat arm, whose
-   *  detector follows ``agent_speaking``. BF-1025 S2b-4: ``'group'`` is ``true`` for a crew reply in a group call, and
-   *  its episode line reads ``path=group``. A detector keeps the path it attached with until it detaches. */
-  agentSpeaking(playing: boolean | 'group'): void;
+   *  next ``true`` attaches it again. Ignored by an arm that does not own the controller and by an arm without
+   *  ``submitTranscript``, whose detector follows ``agent_speaking``. BF-1025 S2b-4: ``'group'`` is ``true`` for a crew
+   *  reply in a group call, and its episode line reads ``path=group``; BF-1135: ``'chat'`` is ``true`` for a reply in a
+   *  1:1 chat outside a call (``path=chat``). A detector keeps the path it attached with until it detaches. */
+  agentSpeaking(playing: boolean | 'group' | 'chat'): void;
 }
 
 export interface ArmOptions {
@@ -116,11 +117,11 @@ export interface ArmOptions {
   /** BF-1102 (#2034 F9): fires with the Captain's words when the route's crew-scope check refuses the built-in chat
    *  POST (`crewScopeRefusal`). The controller then returns to listening, as for any other non-OK answer. */
   onRefused?: (notice: string) => void;
-  /** AD-985: group-meeting submission override. When provided, a completed
-   *  utterance is handed to this callback INSTEAD of the built-in 1:1
-   *  ``/api/agent/{id}/chat`` POST — the meeting path routes it to the group
-   *  fan-out (``POST /api/threads/{id}/messages``). The crew's replies are
-   *  spoken externally (``useMeetingVoice``), so the controller does NOT manage
+  /** AD-985: submission override. When provided, a completed utterance is
+   *  handed to this callback INSTEAD of the built-in 1:1
+   *  ``/api/agent/{id}/chat`` POST. BF-1135: the profile chat gives it for a
+   *  1:1 chat and for a call, and sends the turn as the composer does. The
+   *  replies are spoken by the view, so the controller does NOT manage
    *  ``agent_speaking``/``onAgentReply`` in this mode: after the submit
    *  resolves it goes straight to ``silence_pending`` (mic stays live, gated by
    *  ``canListen``) to await the Captain's next turn. Fire-and-forget is fine —
@@ -130,18 +131,17 @@ export interface ArmOptions {
     history: Array<{ role: string; content: string }>,
   ) => Promise<void>;
   /** AD-985: echo-gate predicate, checked before a transcript is accepted.
-   *  Returns ``false`` when the mic must NOT listen right now — in a meeting
-   *  that is ``speakingAgentId != null`` (any crew member mid-TTS), so the mic
-   *  never transcribes the crew's own speech (the AD-922 meeting-wide echo
-   *  gate). A dropped echo refreshes the silence timer (room activity keeps the
-   *  session alive). When omitted, all transcripts are accepted (the 1:1 path,
-   *  which has its own BF-300 host-filtered guard). */
+   *  Returns ``false`` when the mic must NOT listen right now: the profile
+   *  chat returns ``false`` while the meeting voice speaks (AD-922) or this
+   *  agent's own TTS plays (BF-300). A dropped echo refreshes the silence
+   *  timer (room activity keeps the session alive). When omitted, all
+   *  transcripts are accepted. */
   canListen?: () => boolean;
-  /** BF-1025 S1 (#1959): the call path's "the agent's turn is not over" signal (a reply is pending or
-   *  speech is playing). When given, the release timer counts only quiet time: it disarms after
-   *  ``silenceTimeoutMs`` with this false, and trusts it for at most REPLY_HOLD_MAX_MS after the
-   *  Captain's last utterance. When omitted (the 1:1 path, which starts the timer at TTS end through
-   *  ``markAgentReplyComplete``), the timer is unchanged. */
+  /** BF-1025 S1 (#1959): the "the agent's turn is not over" signal (a reply is pending or speech is
+   *  playing). When given, the release timer counts only quiet time: it disarms after
+   *  ``silenceTimeoutMs`` with this false, and trusts it for at most REPLY_HOLD_MAX_MS from
+   *  the release period's start. When omitted, the timer runs once, from the moment
+   *  ``markAgentReplyComplete`` or the submit starts it. */
   replyActive?: () => boolean;
   /** BF-1088 (#2183): the call path (``submitTranscript`` given) holds an utterance spoken while
    *  ``replyActive`` says the agent's turn is pending, or while an earlier one is held, and submits the
@@ -197,7 +197,7 @@ let _idleSince = 0; // BF-1025 S1: Date.now() when the call last had a pending r
 let _heldTranscript: string | null = null; // BF-1088: the Captain's call speech waiting for the agent's turn to end
 let _opts: ArmOptions | null = null;
 let _bargeInDisarm: (() => void) | null = null;
-let _agentPlaying: boolean | 'group' = false; // BF-1025 S2b-2: the call arm's view reports the agent's reply playing (agentSpeaking); S2b-4: 'group'
+let _agentPlaying: boolean | 'group' | 'chat' = false; // BF-1025 S2b-2: the view reports the agent's reply playing (agentSpeaking); S2b-4: 'group'; BF-1135: 'chat'
 let _sttStatusUnsub: (() => void) | null = null; // BF-1029 S3: this arm's watch on the speech model's status
 let _sttCaptureLost = false; // BF-1029 S3, BF-1112: a speech-worker failure or a teardown cancelled this arm's capture
 let _ownershipGeneration = 0;
@@ -258,8 +258,8 @@ function _owns(owner: ControllerOwner): boolean {
 type BargeInPath = 'call' | 'chat' | 'group';
 
 /** AD-760: attach the detector for this owner unless one listens or ``bargeInEnabled`` is false. ``path`` names the arm
- *  in the episode line: ``chat`` (``agent_speaking``), ``call`` (BF-1025 S2b-2, ``OpenMicCapture.agentSpeaking``) or
- *  ``group`` (BF-1025 S2b-4, ``agentSpeaking('group')``). */
+ *  in the episode line: ``call`` (BF-1025 S2b-2, ``OpenMicCapture.agentSpeaking(true)``), ``group`` (BF-1025 S2b-4,
+ *  ``agentSpeaking('group')``) or ``chat`` (BF-1135, ``agentSpeaking('chat')``; also ``agent_speaking``). */
 function _attachBargeIn(owner: ControllerOwner, path: BargeInPath, onBargeIn: () => void): boolean {
   if (!_owns(owner)) return false;
   if (_bargeInDisarm !== null) return true;
@@ -319,9 +319,9 @@ function _logBargeInEpisode(
 }
 
 /** BF-1025 S2b-2 (#1959): ``OpenMicCapture.agentSpeaking``. */
-function _agentSpeaking(owner: ControllerOwner, playing: boolean | 'group'): void {
+function _agentSpeaking(owner: ControllerOwner, playing: boolean | 'group' | 'chat'): void {
   if (!_owns(owner)) return;
-  if (owner.opts.submitTranscript === undefined) return; // BF-1025 S2b-2: a 1:1 chat arm's detector follows agent_speaking
+  if (owner.opts.submitTranscript === undefined) return; // BF-1025 S2b-2: without it the detector follows agent_speaking
   _agentPlaying = playing;
   _syncCallBargeIn(owner);
 }
@@ -331,7 +331,7 @@ function _agentSpeaking(owner: ControllerOwner, playing: boolean | 'group'): voi
 function _syncCallBargeIn(owner: ControllerOwner): void {
   if (!_owns(owner)) return;
   if (_agentPlaying && _vadUnsub !== null) {
-    _attachBargeIn(owner, _agentPlaying === 'group' ? 'group' : 'call', () => _onCallBargeIn(owner)); // BF-1025 S2b-4
+    _attachBargeIn(owner, _agentPlaying === true ? 'call' : _agentPlaying, () => _onCallBargeIn(owner));
   } else {
     _detachBargeIn(); // BF-1025 S2b-2: the reply ended, or the capture is not tapped yet
   }

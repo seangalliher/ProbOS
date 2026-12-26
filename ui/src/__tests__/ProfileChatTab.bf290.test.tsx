@@ -5,7 +5,11 @@
  *     give-up + whisper subscription leak on next press).
  *  2. Conversation mode missing onAgentReply/onStateChange handlers, so
  *     agent replies silently dropped and controller stuck in
- *     agent_speaking forever.
+ *     agent_speaking forever. Since BF-1135 the arm hands each turn to the
+ *     composer's send path (submitTranscript), so there is no reply handler
+ *     to miss; the two cases that drove onAgentReply are retired. Their
+ *     subjects are covered by ProfileChatTab.openMicSend.bf1135 (O-1, O-9)
+ *     and ProfileChatTab.audioControl (the ordinary spoken turn).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -16,7 +20,6 @@ const mocks = vi.hoisted(() => ({
   stopListeningMock: vi.fn(),
   armConversationModeMock: vi.fn(() => () => {}),
   disarmConversationModeMock: vi.fn(),
-  markAgentReplyCompleteMock: vi.fn(),
   armWhisperSttMock: vi.fn(),
   disarmWhisperSttMock: vi.fn(),
   whisperOnTranscriptMock: vi.fn(() => () => {}),
@@ -41,7 +44,6 @@ vi.mock('../audio/speechInput', () => ({
 vi.mock('../audio/conversationController', () => ({
   armConversationMode: mocks.armConversationModeMock,
   disarmConversationMode: mocks.disarmConversationModeMock,
-  markAgentReplyComplete: mocks.markAgentReplyCompleteMock,
 }));
 
 vi.mock('../audio/transformersStt', () => ({
@@ -160,7 +162,7 @@ describe('BF-290 PTT toggle + whisper fallback cleanup', () => {
 });
 
 describe('BF-290 conversation mode handler wiring', () => {
-  it('armConversationMode receives onAgentReply AND onStateChange handlers', async () => {
+  it('armConversationMode receives submitTranscript AND onStateChange handlers, and no onAgentReply', async () => {
     localStorage.setItem('hxi_chat_mic_mode_a1', 'conversation');
     useStore.setState({ voiceEnabled: true });
     render(<ProfileChatTab agentId="a1" />);
@@ -169,82 +171,11 @@ describe('BF-290 conversation mode handler wiring', () => {
     const opts = (mocks.armConversationModeMock.mock.calls as any[][])[0][0] as any;
     expect(opts).toEqual(
       expect.objectContaining({
-        onAgentReply: expect.any(Function),
+        submitTranscript: expect.any(Function),
         onStateChange: expect.any(Function),
       }),
     );
-  });
-
-  it('onAgentReply appends message, speaks, and signals completion on TTS end', async () => {
-    localStorage.setItem('hxi_chat_mic_mode_a1', 'conversation');
-    localStorage.setItem('hxi_chat_tts_a1', '1');
-    useStore.setState({ voiceEnabled: true, agentConversations: new Map() });
-    render(<ProfileChatTab agentId="a1" />);
-
-    await waitFor(() => expect(mocks.armConversationModeMock).toHaveBeenCalled());
-    const opts = (mocks.armConversationModeMock.mock.calls as any[][])[0][0] as any;
-    const onAgentReply = opts.onAgentReply as (text: string) => void;
-
-    const subscribeCountBefore = mocks.onSpeechEventMock.mock.calls.length;
-    onAgentReply('Hello, Captain.');
-
-    // 1. Message appended to per-agent conversation.
-    await waitFor(() => {
-      const conv = useStore.getState().agentConversations.get('a1');
-      expect(conv?.messages.some((m) => m.role === 'agent' && m.text === 'Hello, Captain.')).toBe(true);
-    });
-
-    // 2. speakResponse invoked with (text, voiceProfile, agentId).
-    expect(mocks.speakResponseMock).toHaveBeenCalledTimes(1);
-    const [spokenText, , spokenAgentId] = (mocks.speakResponseMock.mock.calls as any[][])[0];
-    expect(spokenText).toBe('Hello, Captain.');
-    expect(spokenAgentId).toBe('a1');
-
-    // 3. Subscribed to speech events (one new subscription from onAgentReply,
-    //    on top of any subscriptions the component made on mount).
-    expect(mocks.onSpeechEventMock.mock.calls.length).toBe(subscribeCountBefore + 1);
-    const speechListener = (mocks.onSpeechEventMock.mock.calls as any[][])[subscribeCountBefore][0] as (e: any) => void;
-
-    // 4. Driving the matching 'end' event invokes markAgentReplyComplete.
-    speechListener({ type: 'end', agent_id: 'a1', utterance: {} });
-    expect(mocks.markAgentReplyCompleteMock).toHaveBeenCalledTimes(1);
-
-    // 5. Second turn — onAgentReply works repeatedly.
-    onAgentReply('Second turn.');
-    await waitFor(() => {
-      const conv = useStore.getState().agentConversations.get('a1');
-      expect(conv?.messages.filter((m) => m.role === 'agent').length).toBe(2);
-    });
-    expect(mocks.speakResponseMock).toHaveBeenCalledTimes(2);
-  });
-
-  it('onAgentReply with TTS disabled signals completion immediately (no speakResponse)', async () => {
-    localStorage.setItem('hxi_chat_mic_mode_a1', 'conversation');
-    localStorage.setItem('hxi_chat_tts_a1', '0');
-    useStore.setState({ voiceEnabled: true, agentConversations: new Map() });
-    render(<ProfileChatTab agentId="a1" />);
-
-    await waitFor(() => expect(mocks.armConversationModeMock).toHaveBeenCalled());
-    const opts = (mocks.armConversationModeMock.mock.calls as any[][])[0][0] as any;
-    const onAgentReply = opts.onAgentReply as (text: string) => void;
-
-    const subscribeCountBefore = mocks.onSpeechEventMock.mock.calls.length;
-    onAgentReply('Hi.');
-
-    // Message still appended.
-    await waitFor(() => {
-      const conv = useStore.getState().agentConversations.get('a1');
-      expect(conv?.messages.some((m) => m.text === 'Hi.')).toBe(true);
-    });
-
-    // TTS not invoked.
-    expect(mocks.speakResponseMock).not.toHaveBeenCalled();
-
-    // Completion signaled immediately.
-    expect(mocks.markAgentReplyCompleteMock).toHaveBeenCalledTimes(1);
-
-    // No NEW speech event subscription from onAgentReply (we shortcut
-    // before subscribing; the component may have mount-time subscriptions).
-    expect(mocks.onSpeechEventMock.mock.calls.length).toBe(subscribeCountBefore);
+    // BF-1135: the reply belongs to the send path, so no turn waits for a completion signal.
+    expect(opts.onAgentReply).toBeUndefined();
   });
 });

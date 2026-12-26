@@ -348,3 +348,18 @@ describe('BF-1025 S2b-4 (#1959): agentSpeaking(\'group\')', () => {
     expect(bargeInLines()[0]).toMatch(/^BF-1025 barge-in path=group outcome=missed frames=0 /);
   });
 });
+
+describe('BF-1135 (#2034 F286): agentSpeaking(\'chat\')', () => {
+  // S13: an arm with submitTranscript, as the 1:1 chat's is; the view reports the reply playing outside a call.
+  it('S13 a chat report attaches the detector, and a fire calls onBargeIn once and logs path=chat', () => {
+    const chat = armCall();
+    expect(getConversationState()).toBe('listening');
+    expect(_taps.size).toBe(1);
+
+    chat.capture().agentSpeaking('chat');
+    expect(_taps.size).toBe(2);
+    frames(8, LOUD, 0.95);
+    expect({ bargeIns: chat.bargeIns(), taps: _taps.size, lines: bargeInLines() })
+      .toEqual({ bargeIns: 1, taps: 1, lines: [FIRED_LINE.replace('path=call', 'path=chat')] });
+  });
+});

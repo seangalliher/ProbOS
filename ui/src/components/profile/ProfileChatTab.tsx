@@ -38,7 +38,6 @@ interface VoiceHealth {
 import {
   armConversationMode,
   disarmConversationMode,
-  markAgentReplyComplete,
   type ArmOptions,
   type OpenMicCapture,
 } from '../../audio/conversationController';
@@ -74,7 +73,7 @@ import type {
 import {
   selectTranscriptMessages, threadDtoToMessage, buildTranscriptItems,
   groupReplyToMessage,
-  admitMessages, claimSpeech, speechScopeKey, speechKeyFor,
+  admitMessages, claimSpeech, speechScopeKey,
   sharedSpeechLedger, markScopeSeen, markScopeLoaded,
   captainReplyToMessage,
 } from './profileTranscript';
@@ -479,13 +478,14 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   }
   const speechOwner = speechOwnerRef.current;
   const [sending, setSending] = useState(false);
+  const [micTurnPending, setMicTurnPending] = useState(false); // BF-1135: the latest send is an open-mic turn; the composer stays usable
   const [listening, setListening] = useState(false);
-  const [heldUtterance, setHeldUtterance] = useState<string | null>(null); // BF-1088 (#2183): call speech held until the reply ends
+  const [heldUtterance, setHeldUtterance] = useState<string | null>(null); // BF-1088 (#2183): open-mic speech held until the reply ends
   // BF-1102 (#2034 F9): a refusal by the chat route's crew-scope check, kept with the agent of the refused turn and
   // shown above the composer, as the Ward Room's refusal strip is, so it shows with or without an active thread.
   // BF-1111 (#2034 F268): so is a policy refusal (BF-812) of a turn sendText posts.
   const [crewScopeNotice, setCrewScopeNotice] = useState<{ agentId: string; text: string } | null>(null);
-  // BF-1102: the number of the latest attempt from this view (a send, or a transcript of the 1:1 arm).
+  // BF-1102: the number of the latest attempt from this view (a send, typed or spoken).
   const crewScopeAttemptRef = useRef(0);
   // BF-294b — real-time amplitude meter for MicIndicator (0..1, smoothed
   // via EMA at RAF cadence). Stays at 0 when the voiceActivity loop
@@ -638,12 +638,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // AD-985: refs the relocated arm effect reads at callback time without
   // re-arming on every render. ``speakingAgentIdRef`` is the meeting-wide echo
   // gate source (the AD-922 ``speakingAgentId != null`` rule); ``sendTextRef``
-  // lets the meeting ``submitTranscript`` route a transcript through the live
-  // group-fan-out send path (DRY) without making the unstable ``sendText``
+  // lets the open mic's ``submitTranscript`` route a transcript through the
+  // composer's live send path (DRY) without making the unstable ``sendText``
   // callback an effect dependency.
   const speakingAgentIdRef = useRef<string | null>(null);
-  const sendTextRef = useRef<((text: string, spoken?: boolean) => void | Promise<void>) | null>(null);
-  const sendingRef = useRef(false); // BF-1025 S1: a reply is pending (the call's open mic holds through it)
+  const sendTextRef = useRef<((text: string, spoken?: boolean, openMic?: boolean) => void | Promise<void>) | null>(null);
+  const sendingRef = useRef(false); // BF-1025 S1: a reply is pending (the open mic holds through it)
   // AD-826 — fetch voice-health on mount. The health endpoint is cheap
   // (filesystem stat); we refetch when the agent changes so a swap to
   // a tab with different STT settings honors the new config.
@@ -787,10 +787,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // new SR session while TTS is playing (echo-loop guard), and the
   // MicIndicator can show the 'muted' visual.
   //
-  // Coexists with the per-reply subscription inside ``armConversationMode``
-  // (line ~256): that one fires ``markAgentReplyComplete`` on 'end' to
-  // hand back to the controller; this one is purely for PTT gating and
-  // does not call into the controller.
+  // BF-1135: the open mic reads the same ref for its echo gate and its
+  // release timer, in a 1:1 chat and in a call.
   useEffect(() => {
     const unsub = onSpeechEvent((event) => {
       if (event.agent_id && event.agent_id !== agentId) return;
@@ -1002,8 +1000,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const outputPolicyThreadIdRef = useRef(threadId);
   outputPolicyAgentIdRef.current = agentId;
   outputPolicyThreadIdRef.current = threadId;
-  // BF-718: four things can speak a 1:1 reply — this effect, the send round
-  // trip, the AD-1062 call greeting, and the BF-290 conversation-mode callback
+  // BF-718: three things can speak a 1:1 reply — this effect, the send round
+  // trip (typed and spoken turns, BF-1135) and the AD-1062 call greeting
   // — and each sees a different subset, so they share one claim rather than one
   // of them owning the path. A scope is seeded — recorded without speaking —
   // the first time it is seen and after any reload that was not triggered by a
@@ -1019,10 +1017,6 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // seeding load is in flight and be inside that load's response, so seeding
   // per-array would claim it silently — BF-718 again. Seeding skips these.
   const speechLiveIdsRef = useRef(new Set<string>());
-  // Speech keys currently being uttered. Losing a claim does NOT prove someone
-  // is speaking: the claim may have lost to identical text said earlier, in
-  // which case no 'end' will ever fire and anything waiting on one strands.
-  const speechInFlightRef = useRef(new Set<string>());
 
   // AD-938: the displayed transcript. In a thread context (group or warm 1:1)
   // render the thread's real messages (loaded on open below); with no thread (a
@@ -1416,12 +1410,14 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   useEffect(() => {
     sendingRef.current = sending;
   }, [sending]);
-  // BF-1025 S2b-2/S2b-4 (#1959): the open mic hears what plays in the call: ``true`` while this agent's reply plays in a
-  // call with one crew member (BF-300's gate), ``'group'`` while the meeting voice speaks a crew reply in a group call
-  // (its ``speakingAgentId``). A 1:1 chat arm ignores it. The call arm reads the ref when it starts, so an arm made
-  // mid-reply listens too.
-  const callSpeech: boolean | 'group' = meetingParticipantIds.length < 2 ? ttsActive : speakingAgentId != null && 'group';
-  const agentSpeakingRef = useRef<boolean | 'group'>(false);
+  // BF-1025 S2b-2/S2b-4 (#1959): the open mic hears what plays: ``true`` while this agent's reply plays in a call with
+  // one crew member (BF-300's gate), ``'chat'`` while it plays in a 1:1 chat (BF-1135), ``'group'`` while the meeting
+  // voice speaks a crew reply in a group call (its ``speakingAgentId``). The arm reads the ref when it starts, so an arm
+  // made mid-reply listens too.
+  const callSpeech: boolean | 'group' | 'chat' = meetingParticipantIds.length < 2
+    ? ttsActive && (meetingActive || 'chat')
+    : speakingAgentId != null && 'group';
+  const agentSpeakingRef = useRef<boolean | 'group' | 'chat'>(false);
   useEffect(() => {
     agentSpeakingRef.current = callSpeech;
     openMicRef.current?.agentSpeaking(callSpeech);
@@ -1506,7 +1502,6 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         claimSpeech(speechLedgerRef.current, speechScopeKey(tid, requestAgentId), greetingMsg)
         && isOutputAudioEnabledNow(requestAgentId, tid)
       ) {
-        speechInFlightRef.current.add(speechKeyFor(greetingMsg, requestAgentId));
         // AD-1291: a call greeting is a live conversational turn, so it
         // pre-empts queued narration rather than waiting behind it.
         speakResponse(
@@ -1741,41 +1736,13 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     }
   }, [activeThreadId, liveRepairEpoch, refreshThreadTranscript]);
 
-  // BF-718: an utterance has ended, so nothing is waiting on it any more.
-  // Cleared per AGENT rather than per utterance, deliberately, even though
-  // BF-767 now publishes `utterance_id` on the event and the completion
-  // listener below correlates on it. This set is keyed by (agent, content) and
-  // has no utterance id to match against — the key is minted before
-  // `speakResponse` is called, and on the lost-claim path it is never called
-  // here at all. Erring toward "not speaking" keeps a missed correlation from
-  // stranding the conversation controller, which is the opposite of the
-  // failure BF-767 fixes. Over-clearing here is not free (BF-918, #1626: R20):
-  // clearing another same-agent key lets a later lost claim on that key skip
-  // its wait and complete the turn while that utterance still plays. The
-  // alternative is worse:
-  // over-matching there ended the wrong turn.
-  // BF-918 (#1626, review round 2): or it was dropped. A dispatched utterance that
-  // lost the device before any of its audio started ends with 'dropped'
-  // (`cancelled-before-audio`), never 'end', and a pre-empted or flushed entry
-  // never played at all. Keeping its key made a later identical answer wait on an
-  // 'end' that nothing would emit. Same per-agent rule, same direction of error (R20).
-  useEffect(() => onSpeechEvent((event) => {
-    if (event.type !== 'end' && event.type !== 'dropped') return;
-    const ended = event.agent_id;
-    for (const key of [...speechInFlightRef.current]) {
-      if (!ended || key.startsWith(`agent\u0000${ended}\u0000`)) {
-        speechInFlightRef.current.delete(key);
-      }
-    }
-  }), []);
-
   // BF-718: speak a message because of what it IS, not because of how it got
   // here. A promoted turn's report (AD-1165) is appended server-side and
   // arrives over the WebSocket, so it never passed through the send round trip
   // that used to do the speaking — the Captain heard every ordinary reply and
   // silence for the background report saying the work had landed.
   //
-  // This speaker and the other three share the ledger's claim, so an ordinary
+  // This speaker and the other two share the ledger's claim, so an ordinary
   // reply is spoken exactly once whichever of them sees it first.
   //
   // The ONE deferral is a room the AD-921 sequencer actually serves. That
@@ -1800,7 +1767,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     }
   }, []);
   useEffect(() => () => endGroupSpeech(activeThreadId), [activeThreadId, meetingActive, callAudioEnabled, endGroupSpeech]);
-  // BF-1025 S2b-2 (#1959): nothing of this agent plays now, so BF-300's gate opens and the call's echo gate with it
+  // BF-1025 S2b-2 (#1959): nothing of this agent plays now, so BF-300's gate opens and the open mic's echo gate with it
   // (``canListen`` reads ``ttsActiveRef``), also where no 'end' came. Shared by a press after a stop and a barge-in.
   const openSpeechGate = useCallback((): void => {
     if (ttsWatchdogRef.current !== null) {
@@ -1810,7 +1777,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     ttsActiveRef.current = false;
     setTtsActive(false);
   }, []);
-  // BF-1025 S2b-2 (#1959): the open mic's detector heard the Captain over this agent's reply in a 1:1 call, or (S2b-4)
+  // BF-1025 S2b-2 (#1959): the open mic's detector heard the Captain over this agent's reply in a 1:1 chat or call, or (S2b-4)
   // over a crew reply in a group call. The open mic is already listening and his utterance is in progress, so no press
   // follows and nothing waits for an 'end'.
   const stopSpeechForBargeIn = useCallback((): void => {
@@ -1921,7 +1888,6 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     for (const msg of arrivals) {
       const author = msg.authorId || agentId;
       if (!isOutputAudioEnabledNow(author, activeThreadId ?? undefined)) continue;
-      speechInFlightRef.current.add(speechKeyFor(msg, agentId));
       // BF-766: `msg.emotion` is undefined for rows persisted before the
       // server carried it, which speakResponse omits exactly as before.
       // AD-1291: 'narration' -- this text is already rendered in the
@@ -1999,10 +1965,22 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // transcript at call-time and bypass the stale-closure race.
   // ``input`` is intentionally NOT in the deps array — it is not read here.
   // AD-1434: ``spoken`` marks recognized speech, whose words a call shows as heard.
-  const sendText = useCallback(async (textArg: string, spoken = false) => {
+  // BF-1135 (#2034 F286): ``openMic`` marks a turn the open mic heard, in a chat or a call. It leaves the composer's text
+  // and attachments alone and keeps the composer usable while its reply is pending.
+  const sendText = useCallback(async (textArg: string, spoken = false, openMic = false) => {
     const requestAgentId = agentId;
     const text = textArg.trim();
-    if ((!text && pendingAttachments.length === 0) || sending || progressSendRef.current) return;
+    const turnAttachments = openMic ? [] : pendingAttachments;
+    if (!text && turnAttachments.length === 0) return;
+    if (sending || progressSendRef.current) {
+      // BF-1135: REPLY_HOLD_MAX_MS bounds the controller's replyActive predicate, not the age of held words.
+      // If an open-mic turn reaches this guard while a send is pending, name the words and release the mic.
+      if (openMic) {
+        setCrewScopeNotice({ agentId: requestAgentId, text: 'Not sent: your last message has no answer yet. You said: "' + text + '"' });
+        disarmConversationMode(); // BF-1135: his next words would meet the same pending answer
+      }
+      return;
+    }
     const destinationState = useStore.getState();
     let requestThreadId = resolveProfileThreadId(
       threadId, destinationState.activeProfileThreadId, destinationState.threadIdByAgent, requestAgentId,
@@ -2016,8 +1994,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     const callElectionSupported = callSpeaker().role(null) !== 'unsupported';
     let unheldThreadId: string | null = null;
     let unheldView: AD791aChatThreadView | null = null;
-    setInput('');
+    if (!openMic) setInput('');
     setSending(true);
+    setMicTurnPending(openMic);
     setCrewScopeNotice(null); // BF-1102: a new attempt; a refusal of it shows its own notice
     const crewScopeAttempt = ++crewScopeAttemptRef.current; // BF-1102: this send is now the latest attempt
     // AD-1062: the Captain spoke — invalidate any in-flight call-open greeting so
@@ -2040,13 +2019,13 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
 
     // Compose display text including attachment filenames (so the user sees
     // their own message with the attachments listed).
-    const attachmentSummary = pendingAttachments.length
-      ? '\n\n' + pendingAttachments.map(a => `[attached: ${a.filename || a.attachment_id}]`).join('\n')
+    const attachmentSummary = turnAttachments.length
+      ? '\n\n' + turnAttachments.map(a => `[attached: ${a.filename || a.attachment_id}]`).join('\n')
       : '';
     const displayText = (text || '(attachment)') + attachmentSummary;
 
-    const attachmentIds = pendingAttachments.map(a => a.attachment_id);
-    const attachmentFilenames = Object.fromEntries(pendingAttachments.flatMap(attachment => {
+    const attachmentIds = turnAttachments.map(a => a.attachment_id);
+    const attachmentFilenames = Object.fromEntries(turnAttachments.flatMap(attachment => {
       if (!attachment.filename || !/^[0-9a-f]{64}$/.test(attachment.attachment_id)) return [];
       const basename = (attachment.filename.split(/[\\/]/).pop() ?? '')
         .replace(/[\x00-\x1f\x7f<>:"|?*]/g, '').trim();
@@ -2061,7 +2040,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       }
       return label && label !== '.' && label !== '..' ? [[attachment.attachment_id, label]] : [];
     }));
-    setPendingAttachments([]);
+    if (!openMic) setPendingAttachments([]);
 
     if (!requestThreadId
       && useSettingsStore.getState().snapshot?.config?.agentic_loop?.event_correlation_enabled === true) {
@@ -2161,10 +2140,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
               text: draft.text || text,
               attachments: [
                 ...draft.attachments,
-                ...pendingAttachments.filter(attachment => !draft.attachments.some(existing => existing.attachment_id === attachment.attachment_id)),
+                ...turnAttachments.filter(attachment => !draft.attachments.some(existing => existing.attachment_id === attachment.attachment_id)),
               ],
-              error: groupRefusal ?? (pendingAttachments.length > 0
-                ? 'Message not sent. Attachments retained for retry.' : 'Message not sent. Draft retained for retry.'),
+              // BF-1135: his spoken words go into an empty composer (`text` above); beside a typed draft this line repeats them.
+              error: (groupRefusal ?? (turnAttachments.length > 0
+                ? 'Message not sent. Attachments retained for retry.' : 'Message not sent. Draft retained for retry.'))
+                + (openMic && draft.text ? ' You said: "' + text + '"' : ''),
             }));
             return;
           }
@@ -2462,16 +2443,18 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         const _emotion = typeof data?.emotion === 'string' && data.emotion.length > 0
           ? data.emotion
           : undefined;
-        speechInFlightRef.current.add(speechKeyFor(replyRow, requestAgentId));
         // AD-1291: during a live call this reply is a conversational turn and
-        // pre-empts queued narration; in ordinary chat the same text is already
-        // on screen, so it takes its turn behind whatever is speaking.
+        // pre-empts queued narration; so is the reply to an open-mic turn sent
+        // outside a call (BF-1135). A turn sent in a call (``callTurn``) whose
+        // answer comes after the call ended, and a typed chat turn, are
+        // narration: the same text is already on screen, so it takes its turn
+        // behind whatever is speaking.
         speakResponse(
           stripMarkdownForSpeech(reply),
           voiceProfile ?? undefined,
           requestAgentId,
           _emotion,
-          isCallLiveNow(responseThreadId) ? 'interactive' : 'narration',
+          (openMic && callTurn === null) || isCallLiveNow(responseThreadId) ? 'interactive' : 'narration',
           speechOwner,
         );
       }
@@ -2483,8 +2466,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     }
   }, [agentId, threadId, sending, seedMemories, voiceProfile, pendingAttachments, speakMeetingReplies, activeThreadId, isOutputAudioEnabledNow, isCallLiveNow, claimStartedCall, speechOwner, setInput, setPendingAttachments, setAttachError, composerOwner, beginTurn, settleTurn]);
 
-  // AD-985: keep the send ref current so the meeting open-mic's
-  // ``submitTranscript`` routes through the live group-fan-out path.
+  // AD-985, BF-1135: keep the send ref current so the open mic's
+  // ``submitTranscript`` routes through the live send path.
   sendTextRef.current = sendText;
 
   // AD-760/BF-623/AD-985: arm / disarm the natural-conversation controller for
@@ -2524,279 +2507,88 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         return;
       }
       console.info(`AD-985: meeting open-mic armed for thread of agent ${agentId}`);
-      endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (call)
-      let ending = false; // BF-1025 S2a: set when this view ends the arm
-      const disposeConversation = armConversationMode({
-        agentId: armAgentId,
-        onCapture: (capture) => {
-          openMicRef.current = capture; // BF-1025 S2a
-          capture.agentSpeaking(agentSpeakingRef.current); // BF-1025 S2b-2: an arm made while the reply plays listens too
-        },
-        historyProvider: () => {
-          const conv = useStore.getState().agentConversations.get(armAgentId);
-          const msgs = conv?.messages ?? [];
-          return msgs.slice(-20).map((m) => ({
-            role: m.role === 'user' ? 'user' : 'agent',
-            content: m.text,
-          }));
-        },
-        // AD-922 meeting-wide echo gate: never transcribe while ANY crew member
-        // is mid-TTS (not BF-300's host-filtered ref, which misses non-host
-        // speakers — the exact AD-922 lesson).
-        // BF-1025 S1 (#1959): in a 1:1 call the reply is spoken by speakResponse, which never sets
-        // speakingAgentId, so this agent's own TTS (ttsActiveRef, BF-300) is echo too.
-        canListen: () => speakingAgentIdRef.current == null && !ttsActiveRef.current,
-        // BF-1025 S1: the release timer counts only quiet after the turn: a pending reply or speech holds it.
-        replyActive: () => sendingRef.current || ttsActiveRef.current || speakingAgentIdRef.current != null,
-        silenceTimeoutMs,
-        // Route the utterance through the live group send path (DRY): sendText
-        // self-routes to the AD-914 fan-out and useMeetingVoice speaks the
-        // crew replies. Fire-and-forget — the controller only awaits the
-        // submit's start, then goes to silence_pending (mic stays live).
-        submitTranscript: async (text: string) => {
-          const send = sendTextRef.current;
-          if (send) void send(text, true); // AD-1434: spoken
-        },
-        // BF-1088 (#2183): speech while the reply is pending is held by the controller and sent when the turn ends.
-        onHeldTranscript: (text) => setHeldUtterance(text),
-        speechEndHangoverMs: getConversationPauseMs, // BF-1025 S2b-1: the pause picked in the mic-mode menu (call)
-        onPause: notePause, // BF-1025 S2b-1: the "Still listening..." cue (call)
-        bargeInEnabled, // BF-1025 S2b-2: cognitive.conversation_barge_in_enabled (call)
-        onBargeIn: stopSpeechForBargeIn, // BF-1025 S2b-2: the Captain spoke over the reply (call)
-        onStateChange: (state) => {
-          console.info(`AD-985: meeting conversation state: ${state}`);
-          if (state === 'inactive') setHeldUtterance(null); // BF-1088: the arm's held text ends with it
-          if (state === 'inactive') notePause(false); // BF-1025 S2b-1: no pause outlives the arm (call)
-          if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the call's open mic was released
-          if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the call's open mic listens again
-          setCallMicOn(state !== 'inactive'); // AD-1434
-        },
-      });
-      return () => {
-        ending = true;
-        openMicRef.current = null;
-        setHeldUtterance(null); // BF-1088: also when the controller's 'inactive' was coalesced (BF-918's R21)
-        notePause(false); // BF-1025 S2b-1: the cue ends with the arm, also when its 'inactive' was coalesced (call)
-        setCallMicOn(false); // AD-1434: and so does the live-mic flag
-        disposeConversation();
-      };
+    } else {
+      console.info(`AD-760: mic mode ${mode} armed for agent ${armAgentId}`);
     }
 
-    // 1:1 path. BF-623: Conversation mode is ITSELF the voice opt-in — arming
-    // the hot mic depends ONLY on the mic-mode selection, not on the global
-    // Ship's-Computer ``voiceEnabled`` flag (the bug) and not on the per-agent
-    // TTS toggle either. The open mic is an INPUT affordance; whether the
-    // agent's reply is SPOKEN is decided per-reply in ``onAgentReply`` through
-    // the BF-671 live output policy (call audio in an active call, per-agent TTS
-    // otherwise), so the Captain can talk to an agent and read text replies
-    // without enabling any voice output.
+    // BF-1135 (#2034 F286, F269, F282, F283, F270): one arm for the 1:1 chat and the call. Each spoken turn goes through
+    // ``sendText``, so its history, thread, refusals, vessel notes and speech are those of a typed turn.
     //
-    // BF-918 (#1626, review round 3, C F1): a completion a reply of THIS arm
-    // sets up is retired when React's cleanup ends the arm (an unmount, or a
-    // re-run of this effect) and when the controller delivers 'inactive' to
-    // this arm (a newer arm, a pre-emption, the silence timer).
-    // `markAgentReplyComplete` completes whichever arm owns the controller when
-    // it is called, so a listener that outlived its arm ended the next arm's
-    // turn on its own late 'end' or 'dropped'. Not covered (review rounds 4 and
-    // 5): the controller does not always deliver 'inactive' (R21 in BF-918's
-    // contract names the case); an arm it does not tell keeps its listeners
-    // until React's cleanup. The reply counter is per arm for the same reason.
-    // `onAgentReply` needs no liveness check of its own: the controller calls
-    // it only while this arm owns it.
-    const pendingReplies = new Set<() => boolean>();
-    const retirePendingReplies = (): void => {
-      for (const retireReply of [...pendingReplies]) retireReply();
-    };
-    let replyTurn = 0;
-    let armNoticeAttempt = 0; // BF-1102: the attempt number of this arm's latest transcript
+    // BF-623: Conversation mode is ITSELF the voice opt-in. Outside a call, arming depends ONLY on the mic-mode
+    // selection, not on the global Ship's-Computer ``voiceEnabled`` flag and not on the per-agent TTS toggle. Whether a
+    // reply is SPOKEN is decided for each reply, in ``sendText``, by the BF-671 live output policy, so the Captain can
+    // talk to an agent and read text replies without enabling any voice output.
+    //
+    // The open thread is read from the tab's last render (``transcriptOwnerRef``) and is not a dependency: a re-arm
+    // would drop held speech.
+    endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends
     let ending = false; // BF-1025 S2a: set when this view ends the arm
-    endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends (chat)
+    const heldIn: string[] = []; // BF-1135: the thread open at each of his held utterances
     const armOpts: ArmOptions = {
       agentId: armAgentId,
       silenceTimeoutMs,
-      onCapture: (capture) => { openMicRef.current = capture; }, // BF-1025 S2a
-      speechEndHangoverMs: getConversationPauseMs, // BF-1025 S2b-1: the pause picked in the mic-mode menu (chat)
-      onPause: notePause, // BF-1025 S2b-1: the "Still listening..." cue (chat)
-      bargeInEnabled, // BF-1025 S2b-2: cognitive.conversation_barge_in_enabled (chat)
-      historyProvider: () => {
-        const conv = useStore.getState().agentConversations.get(armAgentId);
-        return historyTurns(conv?.messages).map((m) => ({ // BF-1111 (#2034 F268): the turns only
-          role: m.role === 'user' ? 'user' : 'agent',
-          content: m.text,
-        }));
+      onCapture: (capture) => {
+        openMicRef.current = capture; // BF-1025 S2a
+        capture.agentSpeaking(agentSpeakingRef.current); // BF-1025 S2b-2: an arm made while the reply plays listens too
       },
-      onTranscript: (text: string) => {
-        setInput(text);
-        armNoticeAttempt = ++crewScopeAttemptRef.current; // BF-1102: this open-mic turn is now the latest attempt
-        setCrewScopeNotice(null); // BF-1102: a new open-mic turn; a refusal of it shows its own notice
-      },
-      // BF-1102 (#2034 F9): a voice turn the route's crew-scope check refused is shown above the composer, not dropped,
-      // unless a newer attempt has started since this arm's latest transcript (the notice is one slot).
-      onRefused: (notice: string) => {
-        if (crewScopeAttemptRef.current !== armNoticeAttempt) return; // BF-1102: a newer attempt owns the notice
-        setCrewScopeNotice({ agentId: armAgentId, text: notice });
-      },
-      // BF-290: wire agent-reply path. Without this the controller posts the
-      // user transcript, gets a reply, calls _opts?.onAgentReply?.(replyText)
-      // which is undefined, advances to agent_speaking, and waits forever
-      // for markAgentReplyComplete() to be called. Stuck state blocks the
-      // next mic press because armConversationMode returns early when armed.
-      onAgentReply: (replyText: string) => {
-        // BF-918 (review rounds 2 and 3): this reply now holds this arm's turn.
-        const ourTurn = ++replyTurn;
-        // 1. Append to the per-agent conversation so the operator sees it
-        // in the DM thread.
-        useStore.getState().addAgentMessage(armAgentId, 'agent', replyText);
-        // 2. Speak it (when TTS is enabled for this agent) and signal
-        // controller completion when the TTS 'end' event fires. When TTS
-        // is disabled, signal completion immediately so the controller
-        // advances to silence_pending and the silence timer can run.
-        //
-        // BF-718: claim first, so the transcript effect does not also speak the
-        // message this just appended. This runs synchronously during the
-        // controller callback, before React re-renders, so it wins the claim
-        // and keeps ownership of the turn-taking signal below.
-        const replyMsg: AgentProfileMessage = {
-          id: '', role: 'agent', text: replyText, timestamp: 0, authorId: armAgentId,
-        };
-        const claimed = claimSpeech(
-          speechLedgerRef.current,
-          speechScopeKey(
-            resolveProfileThreadId(
-              threadId,
-              useStore.getState().activeProfileThreadId,
-              useStore.getState().threadIdByAgent,
-              armAgentId,
-            ),
-            armAgentId,
-          ),
-          replyMsg,
-        );
-        // Audio off: nothing will ever emit an 'end', so signal immediately or
-        // the controller waits forever in agent_speaking and the next mic press
-        // is refused (BF-290).
-        if (!isOutputAudioEnabledNow(armAgentId)) {
-          markAgentReplyComplete();
+      // AD-922 meeting-wide echo gate: never transcribe while ANY crew member
+      // is mid-TTS (not BF-300's host-filtered ref, which misses non-host
+      // speakers — the exact AD-922 lesson).
+      // BF-1025 S1 (#1959): a 1:1 reply is spoken by speakResponse, which never sets speakingAgentId, so this agent's own
+      // TTS (ttsActiveRef, BF-300) is echo too.
+      canListen: () => speakingAgentIdRef.current == null && !ttsActiveRef.current,
+      // BF-1025 S1: the release timer counts only quiet after the turn: a pending reply or speech holds it.
+      replyActive: () => sendingRef.current || ttsActiveRef.current || speakingAgentIdRef.current != null,
+      // Fire-and-forget: the controller only awaits the submit's start, then goes to silence_pending (mic stays live).
+      submitTranscript: async (text: string) => {
+        const heldThreads = heldIn.splice(0);
+        // BF-1135: held words are fenced against the thread from the tab's last render. The controller joins them into one
+        // text, so one utterance said elsewhere keeps all of it back. Words said before the chat had a thread name none:
+        // the first answer names one.
+        if (heldThreads.some((id) => id !== transcriptOwnerRef.current.threadId)) {
+          setCrewScopeNotice({
+            agentId: armAgentId,
+            text: `Not sent: you opened another chat while your words waited. You said: "${text}"`,
+          });
           return;
         }
-        // BF-718: losing the claim does NOT prove someone is speaking. It also
-        // happens when identical text was said earlier in this scope, in which
-        // case no utterance exists and no 'end' will ever arrive — waiting on
-        // one would strand the controller worse than the bug being fixed.
-        // Only wait when this exact content is genuinely in flight.
-        const speechKey = speechKeyFor(replyMsg, armAgentId);
-        if (!claimed && !speechInFlightRef.current.has(speechKey)) {
-          markAgentReplyComplete();
-          return;
-        }
-        // Subscribe BEFORE speakResponse so we don't race the 'start' event.
-        // Set up whether or not this callback won: losing to an utterance that
-        // IS in flight means completion has to track that utterance's end, or
-        // the barge-in guard detaches and the silence timer starts while the
-        // agent is still audibly talking.
-        //
-        // BF-767: correlate on the UTTERANCE, not the agent. speakResponse's
-        // first action is to cancel whatever is speaking, and that cancellation
-        // emits a terminal 'end' carrying this same agent_id — straight into the
-        // listener armed one line earlier, for an utterance that has not started.
-        // The turn was completing on the death rattle of the one it cancelled.
-        // ``ourUtteranceId`` is only ever written from THIS call's return value,
-        // so the superseded utterance's id can never match it — and because the
-        // match is on id rather than on "not yet known", it holds whether that
-        // stale 'end' arrives synchronously inside speakResponse (Piper pause)
-        // or in a later task (real browsers queue both pause and cancel).
-        let ourUtteranceId: number | undefined;
-        let completed = false;
-        const retire = (): boolean => {
-          if (completed) return false;
-          completed = true;
-          pendingReplies.delete(retire);
-          try { unsub(); } catch { /* Tier-2 */ }
-          return true;
-        };
-        const complete = (): void => {
-          if (retire()) markAgentReplyComplete();
-        };
-        const unsub = onSpeechEvent((event) => {
-          // BF-918 (#1626, review round 2): this reply's OWN utterance never reached
-          // audio (a stop, or a newer dispatch, before its first 'start'), so its
-          // terminal event is 'dropped' and no 'end' is coming. Retire this
-          // listener, and complete the turn only if no later reply of this arm has
-          // taken the controller since: a late 'dropped' must not end a newer turn.
-          // Never a synthetic 'end' (BF-767). The lost-claim path cannot know the id
-          // and keeps waiting on the agent's 'end' (BF-718) until its arm ends.
-          if (event.type === 'dropped') {
-            if (!claimed || event.utterance_id !== ourUtteranceId) return;
-            if (replyTurn !== ourTurn) { retire(); return; }
-            complete();
-            return;
-          }
-          if (event.type !== 'end') return;
-          // BF-918 M6 (#1626): a newer reply of this arm has taken the turn since this
-          // one was set up, so this reply's turn is over. Completing now would end the
-          // newer turn: `markAgentReplyComplete` completes whichever turn the controller
-          // holds. A superseded listener has nothing left to complete, so any 'end'
-          // retires it (the 'dropped' branch above does the same for its own drop).
-          if (replyTurn !== ourTurn) {
-            retire();
-            return;
-          }
-          // BF-767: strict equality. An 'end' with NO agent_id used to match
-          // every agent, so an unattributed utterance elsewhere in the app
-          // could close this turn.
-          if (event.agent_id !== armAgentId) return;
-          // Lost the claim: a different caller owns the in-flight utterance and
-          // we cannot know its id, so that path stays agent-scoped (BF-718 —
-          // requiring an id we can never learn would strand the controller).
-          if (claimed && event.utterance_id !== ourUtteranceId) return;
-          // BF-918 M7 (#1626): under AD-1071 pipelining every sentence fires an 'end'
-          // with the reply's id, and `final: false` says more of it will play (M5).
-          // Completing on it moved the controller to `silence_pending` mid-reply, so
-          // barge-in stopped working and the silence timer started early. The last
-          // sentence, or a stop while one plays, carries `final: true`; every other
-          // 'end' carries no `final` and completes as before. A stop between two
-          // sentences emits no further 'end': barge-in, its one production cause, moves
-          // the controller itself (GUARD 2's later dispatch is BF-918's R32).
-          if (event.final === false) return;
-          complete();
-        });
-        // BF-918 (review round 3): this arm's end retires the listener, claimed or
-        // not, and it is in the set before speakResponse can emit anything for it.
-        pendingReplies.add(retire);
-        if (!claimed) return;
-        speechInFlightRef.current.add(speechKey);
-        ourUtteranceId = speakResponse(
-          stripMarkdownForSpeech(replyText), voiceProfile ?? undefined, armAgentId,
-          undefined, 'interactive', speechOwner,
-        );
-        // No TTS engine at all — nothing will ever emit an 'end' (BF-290).
-        if (ourUtteranceId === undefined) complete();
+        const send = sendTextRef.current;
+        if (send) void send(text, true, true);
       },
+      // BF-1088 (#2183): speech while the reply is pending is held by the controller and sent when the turn ends. The
+      // controller reports null just before it submits the held words, so ``heldIn`` is emptied by the submit, not here.
+      onHeldTranscript: (text) => {
+        const saidIn = transcriptOwnerRef.current.threadId;
+        if (text !== null && saidIn !== undefined) heldIn.push(saidIn);
+        setHeldUtterance(text);
+      },
+      speechEndHangoverMs: getConversationPauseMs, // BF-1025 S2b-1: the pause picked in the mic-mode menu
+      onPause: notePause, // BF-1025 S2b-1: the "Still listening..." cue
+      // BF-1025 S2b-2: cognitive.conversation_barge_in_enabled, and what a barge-in does.
+      bargeInEnabled,
+      onBargeIn: stopSpeechForBargeIn,
       onStateChange: (state) => {
-        console.info(`AD-747/BF-290: conversation state for ${armAgentId}: ${state}`);
-        // BF-918 (review round 3): the controller has ended this arm (a newer arm
-        // took it, a pre-emption, the silence timer, or this arm's own dispose).
-        // Nothing re-arms these options, so retiring is enough.
-        if (state === 'inactive') retirePendingReplies();
-        if (state === 'inactive') notePause(false); // BF-1025 S2b-1: no pause outlives the arm (chat)
-        if (state === 'inactive' && !ending) setOpenMicReleased(true); // BF-1025 S2a: the chat's open mic was released
-        if (state !== 'inactive') setOpenMicReleased(false); // BF-1025 S2a: the chat's open mic listens again
+        console.info(meetingActive
+          ? `AD-985: meeting conversation state: ${state}`
+          : `AD-747/BF-290: conversation state for ${armAgentId}: ${state}`);
+        if (state === 'inactive') setHeldUtterance(null); // BF-1088: the arm's held text ends with it
+        if (state === 'inactive') notePause(false); // BF-1025 S2b-1: no pause outlives the arm
+        // BF-1025 S2a: the controller released the open mic, or it listens again.
+        if (state === 'inactive' && !ending) setOpenMicReleased(true);
+        if (state !== 'inactive') setOpenMicReleased(false);
+        setCallMicOn(meetingActive && state !== 'inactive'); // AD-1434: the call's open mic only
       },
     };
-    console.info(`AD-760: mic mode ${mode} armed for agent ${armAgentId}`);
     const disposeConversation = armConversationMode(armOpts);
-    // BF-918 (review round 3): React ends the arm here (an unmount, or a change
-    // of any dependency below). Retire first, whether or not the controller
-    // still tells this arm it is inactive; disposing may then notify again,
-    // which finds nothing left.
     return () => {
       ending = true;
       openMicRef.current = null;
-      retirePendingReplies();
-      notePause(false); // BF-1025 S2b-1: the cue ends with the arm, also when its 'inactive' was coalesced (chat)
+      setHeldUtterance(null); // BF-1088: also when the controller's 'inactive' was coalesced (BF-918's R21)
+      notePause(false); // BF-1025 S2b-1: the cue ends with the arm, also when its 'inactive' was coalesced
+      setCallMicOn(false); // AD-1434: and so does the live-mic flag
       disposeConversation();
     };
-  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner, openMicEpoch, endPressCapture, notePause, stopSpeechForBargeIn]);
+  }, [agentId, micMode, meetingActive, callAudioEnabled, callPlaysElsewhere, openMicEpoch, endPressCapture, notePause, stopSpeechForBargeIn]);
 
   // AD-973: the single mic is the composer mic next to Send (the MicIndicator
   // button below). It already captures one VAD-bounded utterance via the
@@ -3078,7 +2870,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       {pendingUploads > 0 && (
         <div role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>Uploading attachments...</div>
       )}
-      {/* BF-1088 (#2183): call speech the controller holds until the reply ends, then sends as the next turn. */}
+      {/* BF-1088 (#2183), BF-1135: open-mic speech the controller holds until the reply ends, then sends as the next turn. */}
       {heldUtterance !== null && (
         <div data-testid="bf1088-held-utterance" role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>
           {`Held until the reply ends, then sent: "${heldUtterance}"`}
@@ -3097,6 +2889,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         </div>
       )}
       {/* A refusal of the last turn from this view, by the route's crew-scope check (BF-1102, #2034 F9) or, for a turn sendText posts, by policy (BF-1111, #2034 F268); shown while this view shows that turn's agent. */}
+      {/* BF-1135: also open-mic words that were not sent: another thread was opened, or the turn before has no answer yet. */}
       {crewScopeNotice !== null && crewScopeNotice.agentId === agentId && (
         <div data-testid="bf1102-crew-scope-notice" role="status" style={{ padding: '6px 12px', color: '#f0b060', fontSize: 11 }}>
           {crewScopeNotice.text}
@@ -3288,7 +3081,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           onChange={e => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder="Message..."
-          disabled={sending}
+          disabled={sending && !micTurnPending}
           style={{
             flex: '1 1 160px',
             minWidth: 120,

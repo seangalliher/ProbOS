@@ -10,6 +10,15 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1135 -- the 1:1 chat's open mic sends through the composer's own send path (2026-12-25, #2034 F286, F269, F282, F283, F270, F285)
+- **The rule.** In conversation mode the profile chat makes one arm for the 1:1 chat and the call, and hands each spoken turn to `sendText`. There is one place that builds a turn's history, names its thread, reads a refusal, recognises a vessel note and speaks the reply.
+- **Why.** The conversation controller had a send path of its own, and it drifted: it posted the history under a key the vessel does not read, named no thread, dropped a policy refusal, took a vessel note for the agent's words and posted overlapping turns. Repairing each inside the controller would have kept two paths to hold in step.
+- **Speech leaves the composer alone,** in calls too. A typed draft and an attachment wait for Send, and the composer takes typing while a spoken turn is unanswered.
+- **Held words belong to the thread they were said in.** The arm reads the open thread from the tab's last render instead of re-arming on a switch, because a re-arm drops held words without a sign. If any part of them was said in a thread other than the one open when they would go, none of them is sent, and the notice repeats them.
+- **Words are not dropped at the hold bound.** The thread fence names held words that cannot go to the open thread and leaves the mic armed. Words that pass that fence and reach `sendText` while the previous send is still pending are named and release the mic; in calls those words vanished before. If the previous send has finished, they go as the next turn.
+- **Rejected.** Renaming the history key alone; clearing the draft in calls only; a union type for the turn's origin.
+- **Later.** The controller's own post has no production caller now. Its removal is a slice of its own, because it rewrites that module's tests.
+
 ### #1963 -- BF-1028 slice 2: a visual question speaks for the next few turns of a call (2026-12-25, #1963)
 - **The rule.** In a live 1:1 call, a question about what the camera shows makes the scene prominent for the Captain's next three messages of that call, for at most ten minutes. The DM route decides it once and tells the agent. Everything else about when the scene is prominent is as he tuned it.
 - **Two tests, not one.** The broad word list decides one turn, where a false match costs little. What starts a follow-through is narrower, because "I see" and "looks good" would otherwise put the scene on nearly every turn.

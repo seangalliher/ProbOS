@@ -188,7 +188,7 @@ function resetStore(): void {
     typingAgent: null,
     voiceEnabled: false,
     chatDrafts: {},
-    composerDrafts: new Map(), // BF-1111: the composer's draft, which an open-mic transcript writes (H2)
+    composerDrafts: new Map(), // BF-1111: the composer's draft; since BF-1135 an open-mic turn leaves it alone (H2)
   });
 }
 
@@ -271,8 +271,8 @@ async function mountWarm(): Promise<void> {
   expect(notice()).toBeNull();
 }
 
-/** Mounts the 1:1 chat with the open mic armed: in a live call (`meetingActive`) the chat send posts each turn;
- *  outside a call the conversation controller does. `warm` mounts it on the thread `dm`; otherwise with no thread. */
+/** Mounts the 1:1 chat with the open mic armed, in a live call (`meetingActive`) or outside one. The chat send posts each
+ *  turn in both (BF-1135). `warm` mounts it on the thread `dm`; otherwise with no thread. */
 async function openMic(meetingActive: boolean, warm = true): Promise<void> {
   const thread = mkThread('dm', ['captain', AGENT_ID], meetingActive);
   if (warm) seed(thread);
@@ -383,7 +383,7 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
     expect(notice()).toBeNull();
   });
 
-  // V-O1: the 1:1 open mic outside a call; the turn is posted by the conversation controller (conversationController.ts:660)
+  // V-O1: the 1:1 open mic outside a call; since BF-1135 the chat send posts the turn, so its body names the attachments
   it('V-O1 an open-mic turn posts with the page token as a bearer', async () => {
     window.history.replaceState({}, '', `/?token=${TOKEN}`);
     chatAnswer = { status: 200, body: { response: 'Open-mic answer.' } };
@@ -393,12 +393,12 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
 
     const posts = chatPosts();
     expect(posts.map((post) => post.body.message)).toEqual(['hello']);
-    expect('attachment_ids' in posts[0].body).toBe(false);
+    expect(posts[0].body.attachment_ids).toEqual([]);
     expect(posts[0].headers.get('Authorization')).toBe(`Bearer ${TOKEN}`);
   });
 
   // V-O2: the open-mic turn refused because the vessel cannot read its token, in the warm thread `dm`
-  it('V-O2 a refused open-mic turn in a warm thread is shown above the composer, the mic listens again and the next turn clears it', async () => {
+  it('V-O2 a refused open-mic turn in a warm thread is shown above the composer, the mic keeps hearing and the next turn clears it', async () => {
     chatAnswer = { status: 403, body: { detail: 'crew_scope_token_unavailable' } };
     await openMic(false);
 
@@ -406,7 +406,7 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
 
     expect(chatPosts()).toHaveLength(1);
     await waitFor(() => expect(notice()?.textContent).toBe(UNAVAILABLE));
-    expect(getConversationState()).toBe('listening');
+    expect(getConversationState()).toBe('silence_pending');
     expect(conversation().some((message) => message.role === 'system')).toBe(false);
 
     chatAnswer = { status: 200, body: { response: 'Open-mic answer.' } };
@@ -416,8 +416,8 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
     expect(notice()).toBeNull();
   });
 
-  // V-O3 (guard): any other non-OK answer returns to listening, and its body is not read
-  it('V-O3 an open-mic turn answered 404 adds no notice, leaves its body unread and the mic listens again', async () => {
+  // V-O3: any other non-OK answer reads as it does for a typed send (BF-1135; before, the controller dropped it unread)
+  it('V-O3 an open-mic turn answered 404 adds no notice, shows a reply line as a typed send does and the mic keeps hearing', async () => {
     chatAnswer = { status: 404, body: { detail: `Agent ${AGENT_ID} not found` } };
     await openMic(false);
 
@@ -426,13 +426,13 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
 
     expect(chatPosts()).toHaveLength(1);
     expect(chatResponses).toHaveLength(1);
-    expect(getConversationState()).toBe('listening');
+    expect(getConversationState()).toBe('silence_pending');
     expect(notice()).toBeNull();
-    expect(chatResponses[0].json).not.toHaveBeenCalled();
+    expect(conversation()).toEqual([{ role: 'user', text: 'hello' }, { role: 'agent', text: '(no response)' }]);
   });
 
   // V-O4: the open mic in a 1:1 chat with no thread (a cold chat); the page's token is refused
-  it('V-O4 a refused open-mic turn in a cold chat is shown above the composer and the mic listens again', async () => {
+  it('V-O4 a refused open-mic turn in a cold chat is shown above the composer and the mic keeps hearing', async () => {
     window.history.replaceState({}, '', '/?token=stale');
     chatAnswer = { status: 401, body: { detail: 'invalid_token' } };
     await openMic(false, false);
@@ -441,7 +441,7 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
 
     expect(chatPosts()).toHaveLength(1);
     await waitFor(() => expect(notice()?.textContent).toBe(REFUSED));
-    expect(getConversationState()).toBe('listening');
+    expect(getConversationState()).toBe('silence_pending');
     expect(conversation().some((message) => message.role === 'system')).toBe(false);
   });
 
@@ -459,8 +459,8 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
   });
 
   // V-F1: the Captain's typed message to f9-host is unanswered when he switches to f9-other and speaks; the route
-  // refuses both (the same page, so the same answer), f9-other's first. The older refusal must not take the one slot.
-  it('V-F1 an older typed refusal of one agent does not erase the newer open-mic refusal of the agent shown', async () => {
+  // refuses both. Since BF-1135 his words to f9-other wait for the first answer, so f9-host's refusal comes first.
+  it('V-F1 words to another agent wait for the typed turn, and each refusal is shown for its own agent', async () => {
     localStorage.setItem(`hxi_chat_mic_mode_${OTHER_ID}`, 'conversation');
     localStorage.setItem(`hxi_chat_tts_${OTHER_ID}`, '0');
     seedCold(false);
@@ -498,13 +498,19 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
       expect(notice()).toBeNull();
 
       await captainSays('to other');
-      expect(chatResponses).toHaveLength(2);
-      await waitFor(() => expect(notice()?.textContent).toBe(REQUIRED));
+      expect(screen.getByTestId('bf1088-held-utterance').textContent)
+        .toBe('Held until the reply ends, then sent: "to other"');
+      expect(chatResponses).toHaveLength(1);
 
       await act(async () => { for (const release of held.splice(0)) release(); await flush(); });
       await act(async () => { await flush(); });
       expect(chatResponses[0].json).toHaveBeenCalled();
       expect(screen.getByPlaceholderText('Message...')).toHaveProperty('disabled', false);
+      expect(notice()).toBeNull();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      await act(async () => { await flush(); });
+      expect(chatResponses).toHaveLength(2);
       expect(notice()?.textContent).toBe(REQUIRED);
 
       await act(async () => { view.rerender(<ProfileChatTab agentId={AGENT_ID} />); await flush(); });
@@ -516,9 +522,9 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
   });
 
   // V-F2: the page's token cannot be read on the vessel yet (BF-908's lock); the Captain's spoken turn to f9-host is
-  // unanswered when he types to the same agent; the typed send is answered (the lock has cleared), then the spoken
-  // turn's older 403 arrives. It must not bring a notice back over the newer, answered turn.
-  it('V-F2 an older open-mic refusal that arrives after a newer typed send of the same agent is not shown', async () => {
+  // unanswered when he types to the same agent. Since BF-1135 a typed send waits for the spoken turn, so the spoken
+  // turn's 403 comes first and is shown; the typed send is then answered (the lock has cleared) and clears it.
+  it('V-F2 a message typed while a spoken turn is unanswered waits in the composer, and sending it clears the refusal', async () => {
     window.history.replaceState({}, '', `/?token=${TOKEN}`);
     await openMic(false, false);
     const route = vi.mocked(global.fetch).getMockImplementation();
@@ -541,18 +547,25 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
       expect(spoken.map((post) => post.body.message)).toEqual(['spoken']);
       expect(spoken[0].headers.get('Authorization')).toBe(`Bearer ${TOKEN}`);
       expect(held).toHaveLength(1);
-      expect(getConversationState()).toBe('submitted');
+      expect(getConversationState()).toBe('silence_pending');
 
       sendTyped('typed');
       await act(async () => { await flush(); });
-      expect(chatPosts().map((post) => post.body.message)).toEqual(['spoken', 'typed']);
+      expect(chatPosts().map((post) => post.body.message)).toEqual(['spoken']);
       expect(screen.getByPlaceholderText('Message...')).toHaveProperty('disabled', false);
+      expect(screen.getByPlaceholderText('Message...')).toHaveProperty('value', 'typed');
       expect(notice()).toBeNull();
 
       await act(async () => { for (const release of held.splice(0)) release(); await flush(); });
       await act(async () => { await flush(); });
       expect(chatResponses[0].json).toHaveBeenCalled();
-      expect(getConversationState()).toBe('listening');
+      expect(notice()?.textContent).toBe(UNAVAILABLE);
+
+      await act(async () => {
+        fireEvent.keyDown(screen.getByPlaceholderText('Message...'), { key: 'Enter' });
+        await flush();
+      });
+      expect(chatPosts().map((post) => post.body.message)).toEqual(['spoken', 'typed']);
       expect(notice()).toBeNull();
     } finally {
       for (const release of held.splice(0)) release();
@@ -619,8 +632,8 @@ describe('BF-1111 a policy refusal is shown above the composer, and no system ro
     expect(posts[0].body.history).toEqual(turns);
   });
 
-  // H2: the 1:1 open mic outside a call, in the warm thread `dm`; the conversation controller posts the arm's history.
-  // The rows' text key is not asserted (§9 FU5).
+  // H2: the 1:1 open mic outside a call, in the warm thread `dm`. BF-1135 (#2034 F286): the rows carry their text under
+  // `text`, the key the vessel reads; before, the controller posted it under `content` and this case did not say so.
   it('H2 an open-mic turn posts as history the buffer turns and no system row', async () => {
     await openMic(false);
     await act(async () => {
@@ -634,9 +647,7 @@ describe('BF-1111 a policy refusal is shown above the composer, and no system ro
 
     const posts = chatPosts();
     expect(posts.map((post) => post.body.message)).toEqual(['hello']);
-    const history = posts[0].body.history as Array<Record<string, string>>;
-    expect(history.map((row) => row.role)).toEqual(['user', 'agent']);
-    expect(JSON.stringify(history)).not.toContain(PERSONALITY);
+    expect(posts[0].body.history).toEqual([{ role: 'user', text: 'before' }, { role: 'agent', text: 'reply' }]);
   });
 
   // H3: AD-809's /personality answer in the warm thread `dm`, then the Captain's next message

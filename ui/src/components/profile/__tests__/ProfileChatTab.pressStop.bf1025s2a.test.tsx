@@ -1329,10 +1329,10 @@ describe('BF-1025 S2b-2 barge-in in a 1:1 call', () => {
     expect(mocks.stopSpeaking).toHaveBeenCalledTimes(1);
   });
 
-  // B8: an ordinary 1:1 chat in conversation mode; one turn and its reply (TTS off, so the reply completes at once).
+  // B8: an ordinary 1:1 chat in conversation mode; the agent's reply plays and the Captain speaks over it (BF-1135).
   it.each([['unset', 1], ['false', 0]] as Array<[string, number]>)(
-    'B8 the ordinary chat open mic reads conversation_barge_in_enabled at the arm: a reply logs a chat episode unless it is false [%s]',
-    async (setting, episodes) => {
+    'B8 in an ordinary chat speaking over the reply stops it, unless conversation_barge_in_enabled is false at the arm [%s]',
+    async (setting, stops) => {
       useSettingsStore.setState({
         snapshot: {
           config: { cognitive: setting === 'false' ? { conversation_barge_in_enabled: false } : {} },
@@ -1340,13 +1340,14 @@ describe('BF-1025 S2b-2 barge-in in a 1:1 call', () => {
       });
       await mountDm(true, false);
       expect(getConversationState()).toBe('listening');
-      await captainSays('Hello.');
-      await advance(1000);
-      expect(chatPosts().map((body) => body.message)).toEqual(['Hello.']);
-      expect(getConversationState()).toBe('silence_pending');
-      const chatLines = bargeInLines()
-        .filter((line) => line.startsWith('BF-1025 barge-in path=chat outcome=missed frames=0 '));
-      expect(chatLines).toHaveLength(episodes);
+      agentSpeaks(AGENT_ID);
+      expect(muted()).toBe(true);
+      voiceFrames(8, LOUD, 0.95);
+      expect(mocks.stopSpeaking).toHaveBeenCalledTimes(stops);
+      expect(muted()).toBe(stops === 0);
+      expect(bargeInLines()).toHaveLength(stops);
+      expect(bargeInLines().filter((line) => line.startsWith('BF-1025 barge-in path=chat outcome=fired frames=8 ')))
+        .toHaveLength(stops);
     },
   );
 });

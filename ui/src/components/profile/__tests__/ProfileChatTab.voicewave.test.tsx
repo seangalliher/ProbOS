@@ -30,7 +30,7 @@ describe('BF-623 1:1 conversation-mode gate', () => {
   it('does not gate 1:1 arming on the per-agent TTS toggle either', () => {
     // The transient `if (!ttsEnabled) { disarmConversationMode(); ... }` gate
     // (an earlier BF-623 draft) must NOT be present — speaking is decided
-    // per-reply in onAgentReply, not at arm time.
+    // per-reply in sendText, not at arm time.
     expect(profileChatSource).not.toMatch(/if \(!ttsEnabled\) \{\s*disarmConversationMode\(\);/);
   });
 });
@@ -66,11 +66,11 @@ describe('AD-985 group-meeting open-mic wiring', () => {
     // or leaving a call re-arms the controller for the right surface.
     //
     // The trailing `[^\]]*` is deliberate: this guards that those deps are
-    // PRESENT, not that the array is closed to additions. BF-718 appended
-    // `threadId` because onAgentReply now resolves the claim scope, and an
-    // exact-array match would have read that correct addition as a regression.
+    // PRESENT, not that the array is closed to additions. BF-1135 removed
+    // `voiceProfile`, `ttsKey`, `threadId` and `speechOwner`: only the removed
+    // onAgentReply read them, and a re-arm on a thread change drops held speech.
     expect(profileChatSource).toMatch(
-      /\[agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey[^\]]*\]/,
+      /\[agentId, micMode, meetingActive, callAudioEnabled, callPlaysElsewhere[^\]]*\]/,
     );
   });
 });
