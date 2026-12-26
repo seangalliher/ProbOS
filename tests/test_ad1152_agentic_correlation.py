@@ -46,6 +46,7 @@ from probos.workforce import WorkItemStore
 from tests import test_ad1125_room_bound_execution as room
 from tests.offered_tools import offer  # #1796: the loop runs only offered tools.
 from tests.test_ad1258_self_knowledge import _OfferSysProxy
+from tests.web_frames import take_frames_off
 
 
 BASE_COMMIT = "7dd9542289fbe3b574b09f4e9b5fe934c35f424c"
@@ -484,6 +485,9 @@ async def _off_observation(
         assert [request["request"]["tools"] for request in client.requests] == [offer("read_page")] * 2
         for request in client.requests:
             request["request"]["tools"] = []
+        # BF-1136 (#2274): both read_page results now stand inside an untrusted-text frame. The frames are counted and
+        # taken off, so every other byte stays compared with the golden.
+        assert [take_frames_off(request["request"]) for request in client.requests] == [0, 2]
         assert result.stopped_reason == "complete" and result.total_tokens == 18
         assert len(tools.calls) == 2 and len(client.requests) == 2
         assert callbacks == [tools.calls[0]["context"]["_agentic_run_id"]]

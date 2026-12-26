@@ -37,6 +37,7 @@ from probos.config import AgenticDispatchConfig, AgenticLoopConfig
 from probos.tools.protocol import ToolResult
 from probos.types import LLMRequest, LLMResponse
 from tests.offered_tools import offer  # #1796: the loop runs only offered tools.
+from tests.web_frames import unframed, web_frames  # BF-1136: a web tool's text is shown inside a frame.
 
 _MUTATING_TOOL_IDS = ("run_python", "write_file", "edit_file", "run_command")
 
@@ -309,7 +310,8 @@ async def test_results_stay_in_request_order_when_completion_order_inverts() -> 
     assert executor.finished == ["read_page", "web_search"], "completion must invert"
     tool_msgs = [m for m in (client.requests[1].messages or []) if m["role"] == "tool"]
     assert [m["tool_call_id"] for m in tool_msgs] == ["call-0", "call-1"]
-    assert [m["content"] for m in tool_msgs] == [
+    assert [[f[0] for f in web_frames(m["content"])] for m in tool_msgs] == [["web_search"], ["read_page"]]
+    assert [unframed(m["content"]) for m in tool_msgs] == [
         "web_search-output",
         "read_page-output",
     ]
@@ -337,7 +339,8 @@ async def test_mixed_batch_keeps_the_sequential_result_in_its_request_slot() -> 
     )
 
     tool_msgs = [m for m in (client.requests[1].messages or []) if m["role"] == "tool"]
-    assert [m["content"] for m in tool_msgs] == [
+    assert [len(web_frames(m["content"])) for m in tool_msgs] == [1, 0, 1]
+    assert [unframed(m["content"]) for m in tool_msgs] == [
         "web_search-output",
         "write_file-output",
         "read_page-output",
@@ -406,9 +409,10 @@ async def test_one_failing_tool_does_not_cancel_its_siblings() -> None:
 
     tool_msgs = [m for m in (client.requests[1].messages or []) if m["role"] == "tool"]
     assert [m["tool_call_id"] for m in tool_msgs] == ["call-0", "call-1", "call-2"]
-    assert tool_msgs[0]["content"] == "web_search-output"
+    assert [len(web_frames(m["content"])) for m in tool_msgs] == [1, 0, 1]
+    assert unframed(tool_msgs[0]["content"]) == "web_search-output"
     assert tool_msgs[1]["content"] == "Tool read_page failed: boom"
-    assert tool_msgs[2]["content"] == "http_fetch-output"
+    assert unframed(tool_msgs[2]["content"]) == "http_fetch-output"
     assert sorted(executor.finished) == ["http_fetch", "read_page", "web_search"]
     assert result.stopped_reason == "complete"
 
@@ -432,7 +436,10 @@ async def test_failing_tool_error_shape_matches_the_sequential_path() -> None:
             if m["role"] == "tool"
         ]
 
-    assert _contents(parallel_client) == _contents(sequential_client)
+    # BF-1136: each frame has its own marker, so the text inside it is what the two paths share.
+    for client in (parallel_client, sequential_client):
+        assert [len(web_frames(c)) for c in _contents(client)] == [1, 0]
+    assert [unframed(c) for c in _contents(parallel_client)] == [unframed(c) for c in _contents(sequential_client)]
     assert _contents(parallel_client)[1] == "Tool read_page failed: nope"
 
 
@@ -617,7 +624,8 @@ async def test_default_off_legacy_prompt_is_byte_identical() -> None:
         "[tool_result:call-0 error=False]\nweb_search-output\n\n"
         "[tool_result:call-1 error=False]\nread_page-output"
     )
-    assert expected in client.requests[1].prompt
+    assert len(web_frames(client.requests[1].prompt)) == 2  # BF-1136: the flattened turn holds both frames
+    assert expected in unframed(client.requests[1].prompt)
 
 
 @pytest.mark.asyncio
@@ -630,7 +638,9 @@ async def test_enabled_run_produces_the_same_message_content_as_default_off() ->
         "web_search", "read_page", "write_file", enabled=True
     )
 
-    assert on_client.requests[1].prompt == off_client.requests[1].prompt
+    on_prompt, off_prompt = on_client.requests[1].prompt, off_client.requests[1].prompt
+    assert len(web_frames(on_prompt)) == len(web_frames(off_prompt)) == 2  # BF-1136: write_file is not framed
+    assert unframed(on_prompt) == unframed(off_prompt)
     assert [tc.name for tc in on_result.tool_calls] == [
         tc.name for tc in off_result.tool_calls
     ]
