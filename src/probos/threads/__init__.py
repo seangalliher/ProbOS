@@ -496,7 +496,9 @@ class ChatThreadStore:
         generic metadata PATCH) so callers cannot clobber sibling keys
         such as ``created_by_agent`` (AD-918) or ``title_locked``
         (AD-794). ``active=True`` sets the flag; ``active=False`` removes
-        the key entirely (clean "not in a meeting"). The read-modify-
+        the key entirely (clean "not in a meeting"). BF-1028 S2 (#1963):
+        ``meeting_started_after`` comes and goes with it: the row number of
+        the thread's newest message at Start. The read-modify-
         write of the JSON ``metadata`` column uses ``BEGIN IMMEDIATE``
         for race safety, matching ``set_title(lock=True)``.
 
@@ -519,9 +521,18 @@ class ChatThreadStore:
                     except (json.JSONDecodeError, TypeError):
                         existing = {}
                 if active:
+                    if existing.get("meeting_active") is not True:  # BF-1028 S2: a Start on a running call keeps its start
+                        # The thread's newest message, by row number. Rows are only added, and removed only with their
+                        # thread, so every later message has a larger number, whatever the clock says. It has to be this
+                        # thread's own: SQLite can give the numbers of another thread's deleted rows out again.
+                        existing["meeting_started_after"] = conn.execute(
+                            "SELECT COALESCE(MAX(rowid), 0) FROM chat_thread_messages WHERE thread_id = ?",
+                            (thread_id,),
+                        ).fetchone()[0]
                     existing["meeting_active"] = True
                 else:
                     existing.pop("meeting_active", None)
+                    existing.pop("meeting_started_after", None)
                 conn.execute(
                     "UPDATE chat_threads SET metadata = ? WHERE id = ?",
                     (json.dumps(existing), thread_id),
@@ -1623,6 +1634,22 @@ class ChatThreadStore:
                     "ORDER BY created_at ASC LIMIT ?",
                     (*params, limit),
                 ).fetchall()
+        return [_row_to_message(r) for r in rows]
+
+    def messages_after(self, thread_id: str, after: int, *, role: str, through: str) -> list[ChatThreadMessage]:
+        """BF-1028 S2 (#1963): the messages of ``role`` stored after row ``after``, up to and including message ``through``.
+
+        In the order they were stored; none if that message is gone. ``after`` is ``metadata.meeting_started_after`` of a
+        running call. No date is read here, so a clock that was set back moves no message and leaves none out. Every one
+        between the two is returned: a limit here would count work items too.
+        """
+        with _closing_connection(self._connect) as conn:
+            rows = conn.execute(
+                "SELECT * FROM chat_thread_messages WHERE thread_id = ? "
+                "AND rowid <= (SELECT rowid FROM chat_thread_messages WHERE id = ?) "
+                "AND role = ? AND rowid > ? ORDER BY rowid",
+                (thread_id, through, role, after),
+            ).fetchall()
         return [_row_to_message(r) for r in rows]
 
     def count_messages(self, thread_id: str, *, role: str) -> int:

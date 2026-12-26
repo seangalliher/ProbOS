@@ -31,7 +31,7 @@ from probos.cognitive.agentic_disposition import AGENTIC_DISPOSITION  # AD-1180
 from probos.cognitive.concurrency_manager import ConcurrencyManager
 from probos.cognitive.attention import AttentionBid, ContextAssembler, estimate_tokens
 from probos.cognitive import context_manifest  # AD-1357
-from probos.cognitive.live_call import live_call_block  # AD-1436
+from probos.cognitive.live_call import LIVE_CALL_PARAM, VISUAL_FOLLOW_THROUGH_PARAM, live_call_block  # AD-1436
 from probos.cognitive.action_accounting import CATEGORY as INTENDED_ACTIONS_CATEGORY, intended_tags, record_declared  # BF-934
 from probos.cognitive.action_billets import decision_billet  # BF-934
 from probos.cognitive.proposal_block import parse_proposal_block  # BF-934
@@ -11136,6 +11136,7 @@ class CognitiveAgent(BaseAgent):
                 *,
                 salience: float | None = None,
                 zone_floor: int | None = None,
+                beside_budget: bool = False,
             ) -> None:
                 idx = len(_bids)
                 text = "\n".join(segments)
@@ -11146,7 +11147,9 @@ class CognitiveAgent(BaseAgent):
                     # ON) overrides the fixed insertion priority; default None ⇒
                     # float(idx) ⇒ byte-identical to the AD-1028/1029 path.
                     salience=float(idx) if salience is None else salience,
-                    token_cost=estimate_tokens(text),
+                    # BF-1028 S2 (#1963): a bid beside the budget is always kept and takes nothing from the others.
+                    token_cost=0 if beside_budget else estimate_tokens(text),
+                    pin=beside_budget,
                     # AD-1031: an explicit zone_floor (the camera-scene bid)
                     # overrides the emission-order default; None ⇒ idx ⇒
                     # byte-identical to the AD-1028/1029/1030 path.
@@ -11434,7 +11437,14 @@ class CognitiveAgent(BaseAgent):
 
                 # BF-632: reference-detect off the RAW Captain message, NEVER the
                 # merged ``text`` (which historically LED with the scene block).
-                _referenced = visual_reference_score(
+                # BF-1028 S2 (#1963): in a live call a tight budget never cuts the scene, and the scene pushes nothing
+                # else out, the Captain's words least of all. Only a 1:1 turn brings ``_visual_scene``, so a group
+                # round competes as before.
+                _on_call = params.get(LIVE_CALL_PARAM) is True
+                # A visual question of the call speaks for this turn (True), or did until the call ended while the turn
+                # was held (False): then the scene it carries is one quiet line, whatever it scored when it was taken.
+                _after_call = params.get(VISUAL_FOLLOW_THROUGH_PARAM) is False
+                _referenced = (_on_call and params.get(VISUAL_FOLLOW_THROUGH_PARAM) is True) or visual_reference_score(
                     params.get("captain_message", "")
                 ) > 0.0
                 _novelty_min = float(
@@ -11444,7 +11454,7 @@ class CognitiveAgent(BaseAgent):
                     float(params.get("_visual_novelty", 0.0) or 0.0) >= _novelty_min
                 )
                 _visual_task = bool(params.get("has_image_attachment"))
-                _prominent = _referenced or _changed or _visual_task
+                _prominent = not _after_call and (_referenced or _changed or _visual_task)
                 _summary = params.get("_visual_summary") or ""
                 if _prominent or not _summary:
                     # PROMINENT — or the empty-WM BF-294 sentinel (no
@@ -11455,6 +11465,7 @@ class CognitiveAgent(BaseAgent):
                         [str(_visual_scene), ""],
                         salience=_CAMERA_PROMINENT_SALIENCE,
                         zone_floor=_CAMERA_PROMINENT_ZONE_FLOOR,
+                        beside_budget=_on_call,
                     )
                 else:
                     # RECESSIVE — a short, clearly-framed "live camera" one-liner
@@ -11466,6 +11477,7 @@ class CognitiveAgent(BaseAgent):
                         [f"[Live camera] {_one_line}", ""],
                         salience=_CAMERA_RECESSIVE_SALIENCE,
                         zone_floor=_CAMERA_RECESSIVE_ZONE_FLOOR,
+                        beside_budget=_on_call,
                     )
 
             # AD-1029: when the deterministic AttentionFaculty is composed (attention

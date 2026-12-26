@@ -32,6 +32,9 @@ __all__ = [
     "importance_norm",
     "compute_salience",
     "visual_reference_score",
+    "visual_ask",
+    "VISUAL_FOLLOW_THROUGH_TURNS",
+    "VISUAL_FOLLOW_THROUGH_SECONDS",
 ]
 
 
@@ -172,6 +175,37 @@ _VISUAL_REFERENCE_PHRASES: tuple[str, ...] = (
 
 _VISUAL_TOKEN_RE = re.compile(r"[a-z]+")
 
+# BF-1028 S2 (#1963): in a live call, for how many of the Captain's next messages a visual question still speaks ("Try it
+# now" names nothing visual), and for how long at most.
+VISUAL_FOLLOW_THROUGH_TURNS = 3
+VISUAL_FOLLOW_THROUGH_SECONDS = 600.0
+
+# Asking what is seen, or saying that something is shown, held or worn. Narrower than the word list above on purpose:
+# "I see", "looks good" and "how is the hull holding up" are ordinary talk and match nothing here.
+_VISUAL_ASK_RE = re.compile(
+    r"\b(?:"
+    r"(?:do|can|could) you see"
+    r"|what you (?:can )?see"
+    r"|(?:see|look at) (?:this|what i)"
+    r"|look at (?:me|my)"
+    r"|in my (?:left |right |other )?hands?"
+    r"|(?:i['\u2019]?m|i am|am i) (?:holding|wearing|showing)"
+    r"|hold(?:ing)? (?:this|it|one) up"
+    r"|describe (?:this|it)"
+    r"|behind me"
+    r"|camera"
+    r"|on (?:the |my |your )?screen"
+    r")\b"
+)
+
+
+def visual_ask(text: str) -> bool:
+    """BF-1028 S2 (#1963): whether ``text`` asks about what the camera shows, so that plain follow-ups are about it too.
+
+    Pure, like :func:`visual_reference_score`, which accepts every text this accepts and also any passing visual word.
+    """
+    return isinstance(text, str) and _VISUAL_ASK_RE.search(text.lower()) is not None
+
 
 def visual_reference_score(text: str) -> float:
     """AD-1031: ``1.0`` if ``text`` references vision, else ``0.0``.
@@ -195,6 +229,8 @@ def visual_reference_score(text: str) -> float:
     for phrase in _VISUAL_REFERENCE_PHRASES:
         if phrase in lowered:
             return 1.0
+    if visual_ask(lowered):
+        return 1.0
     tokens = set(_VISUAL_TOKEN_RE.findall(lowered))
     if tokens & _VISUAL_REFERENCE_WORDS:
         return 1.0

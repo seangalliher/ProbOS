@@ -44,7 +44,7 @@ from probos.cognitive.introspective_telemetry import (
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_DM_ROUTE, active_stop
 from probos.cognitive.context_manifest import context_manifest_metadata  # AD-1357
-from probos.cognitive.live_call import mark_live_call  # AD-1436
+from probos.cognitive.live_call import VISUAL_FOLLOW_THROUGH_PARAM, live_call_started_after, mark_live_call  # AD-1436
 from probos.crew_utils import is_crew_agent
 from probos.execution.turn_provenance import CAPTAIN_UTTERANCE_PARAM, captain_conversation
 from probos.mesh.intent import IntentAuthorizationDenied
@@ -2972,6 +2972,37 @@ def _captain_spoke_since(store: Any, thread: Any, before: int | None) -> bool:
     return now is not None and now > before
 
 
+def _visual_ask_still_counts(store: Any, thread: Any, current: Any) -> bool:
+    """BF-1028 S2 (#1963): whether one of the Captain's last messages in this live call asked about what he shows.
+
+    "Try again" and "Try it now" follow such a question and name nothing visual themselves. His messages are read in the
+    order they were stored, from the start of the running call up to ``current``, the one being answered: what he says
+    while it waits for its attachment belongs to later turns. The clock says only how old a question is. A work item an
+    agent wrote is stored under his role too (AD-839) and is left out. False outside a call, for a call whose start was
+    not stored, for a turn that stored no message, and when the thread or one of those questions cannot be used.
+    """
+    from probos.cognitive.salience import VISUAL_FOLLOW_THROUGH_SECONDS, VISUAL_FOLLOW_THROUGH_TURNS, visual_ask
+
+    after = live_call_started_after(thread) if current is not None else None
+    if after is None:
+        return False
+    try:
+        rows = store.messages_after(thread.id, after, role="captain", through=current.id)
+        said = [row for row in rows if (row.metadata or {}).get("source") != "work_item_dispatch"]
+        now = time.time()
+        return any(
+            visual_ask(row.body) and 0 <= now - row.created_at <= VISUAL_FOLLOW_THROUGH_SECONDS
+            for row in said[-(VISUAL_FOLLOW_THROUGH_TURNS + 1):]
+        )
+    except Exception:
+        logger.warning(
+            "BF-1028: could not read or use thread=%s for a visual question in the Captain's last messages; the camera scene "
+            "is weighed on this message alone",
+            thread.id, exc_info=True,
+        )
+        return False
+
+
 def _unheard_greeting(agent_id: str, callsign: str, thread: Any) -> dict[str, Any]:
     """BF-1023: the answer to a call greeting the Captain spoke over. ``system`` tells the HXI to show and say nothing."""
     logger.info("BF-1023: the Captain spoke before the call greeting of agent=%s was ready; it is not saved", agent_id)
@@ -3231,9 +3262,10 @@ async def _agent_chat_impl(
     # per AD-794 Section 2 ordering.) AD-1062: a system trigger (call-open
     # greeting) is NOT a Captain utterance — skip logging it so only the
     # agent's greeting reply lands in the transcript.
+    _captain_row = None  # BF-1028 S2: the message this turn stored; later ones can be stored before this turn is answered
     if _thread_store is not None and thread is not None and not req.system_trigger:
         try:
-            _thread_store.append_message(
+            _captain_row = _thread_store.append_message(
                 thread.id,
                 author_id="captain",
                 role="captain",
@@ -3560,6 +3592,7 @@ async def _agent_chat_impl(
     _visual_scene_for_bid: str | None = None
     _visual_novelty_for_bid: float = 0.0
     _visual_summary_for_bid: str = ""
+    _visual_follow_through: bool = False  # BF-1028 S2: an earlier visual question of this call speaks for this turn
     _camera_scene_bid_on = bool(
         getattr(
             getattr(
@@ -3665,8 +3698,13 @@ async def _agent_chat_impl(
                         # the Captain referenced vision, it's a visual task, or the
                         # latest frame materially changed). Default threshold 0.0
                         # ⇒ never suppress ⇒ byte-identical to AD-1031.
+                        _visual_referenced = visual_reference_score(req.message) > 0.0
+                        # BF-1028 S2: read only when this message names nothing visual itself.
+                        _visual_follow_through = not _visual_referenced and _visual_ask_still_counts(
+                            _thread_store, thread, _captain_row
+                        )
                         _suppress = suppress_visual_injection(
-                            referenced=visual_reference_score(req.message) > 0.0,
+                            referenced=_visual_referenced or _visual_follow_through,
                             is_visual_task=vision_messages is not None,
                             raw_novelty=_raw_novelty,
                             decayed_novelty=_wm.decayed_novelty(
@@ -3728,6 +3766,8 @@ async def _agent_chat_impl(
         _params["_visual_scene"] = _visual_scene_for_bid
         _params["_visual_novelty"] = _visual_novelty_for_bid
         _params["_visual_summary"] = _visual_summary_for_bid
+        if _visual_follow_through:
+            _params[VISUAL_FOLLOW_THROUGH_PARAM] = True  # BF-1028 S2: the agent scores this message alone
     _owned_steps_capture_feedback: str | None = None
     try:
         _owned_steps_turn = await _capture_owned_steps_turn(
