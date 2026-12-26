@@ -3,11 +3,12 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 -- revision 1, the repair of contract review round 1 (five findings adopted, two adapted). Mutation row 3, which did not compile either, and section 10's first rule are corrected too, and the base counts of Runs C to F are filled in.
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 -- revision 2, the repair of code review round 1. The words of an image keep their line breaks in a message (A-1, M-9, M-10, mutation rows 1 and 28), and the act-line counts of section 7 are corrected.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 -- revision 3, the repair of the BF-1141 review round 1. A scroll event that arrives between a change of the box and the observer no longer ends the following (C-1's second pair, T-5, mutation rows 29 to 32).
 
-**Status:** revision 2, after code review round 1 (one P3)
+**Status:** revision 3, after the BF-1141 review round 1 (one P2)
 **Issues:** #2034 (F370, F3, F360) and #1142 (AD-1202). Both stay open.
 **Depends on:** BF-1137 and BF-1138 (`30ef06548`), merged
-**Tests:** 44 new runs, 1 ported pin, none retired
+**Tests:** 45 new runs, 1 ported pin, none retired
 **Tree of every anchor:** `30ef06548`, `HEAD:ui` = `fb125c149895`
 
 ## 0. Scope
@@ -60,8 +61,8 @@ What the Captain sees change on the three existing surfaces:
 
 ### BF-1141: rules
 
-1. When the transcript's box changes size and the view was at its end, it goes to the end again. (T-1)
-2. When he has scrolled up, the scroll position is not written. (T-2)
+1. When the transcript's box changes size and the view was at its end, it goes to the end again. (T-1) A scroll event that arrives after the box has shrunk and before the observer runs is judged by the height the box had, so it does not end the following. (T-5)
+2. When he has scrolled up, the scroll position is not written, also when the box grows and shrinks again around him. (T-2, T-5)
 3. The observer follows the box: it is attached again when the transcript is shown again, and detached when the transcript is hidden or the tab closes. (T-3)
 4. Without `ResizeObserver` the chat works as today. (T-4)
 
@@ -97,6 +98,7 @@ What the Captain sees change on the three existing surfaces:
 | moving card detection into the Markdown tree | larger, and `ProfileChatTab.a2ui.test.tsx` pins today's order |
 | rendering the Captain's own rows | he should see what he typed |
 | more dependencies on the scroll effect | each new line above the composer would need one |
+| judging the end in the observer, by the box's previous height | a reader 150 px above the end would be moved when a line goes and comes back: the box grows, he is within 80 px of the end without a scroll, and the next change takes him there |
 
 ## 3. The change
 
@@ -459,15 +461,35 @@ import { EndorsementButtons } from './WardRoomEndorsement';
   // BF-1141 (#2034 F360): the transcript's box gets shorter when a line appears above the composer or a strip above the
   // chat, and a box that shrinks does not scroll. While the view is at its end it goes to the new end; when the Captain
   // has scrolled up it is left alone. The box is a new element each time the transcript is shown again.
+  // A scroll event can arrive after the box has changed and before the observer runs. The scroll handler then needs the
+  // height the observer last saw; it is 0 where there is no observer.
+  const watchedHeightRef = useRef(0);
   useEffect(() => {
     const box = scrollContainerRef.current;
     if (!box || typeof ResizeObserver === 'undefined') return;
+    watchedHeightRef.current = box.clientHeight; // before the first change
     const observer = new ResizeObserver(() => {
+      watchedHeightRef.current = box.clientHeight; // for the next change
       if (pinnedToBottomRef.current) box.scrollTop = box.scrollHeight;
     });
     observer.observe(box);
     return () => observer.disconnect();
   }, [showTranscript]);
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+        onScroll={() => {
+          pinnedToBottomRef.current = isPinnedToBottom(scrollContainerRef.current);
+        }}
+=======
+        onScroll={() => {
+          // BF-1141: until the observer has seen a box that shrank, judge by the height the box had.
+          const box = scrollContainerRef.current;
+          pinnedToBottomRef.current = isPinnedToBottom(box && {
+            scrollTop: box.scrollTop,
+            scrollHeight: box.scrollHeight,
+            clientHeight: Math.max(box.clientHeight, watchedHeightRef.current),
+          });
+        }}
 >>>>>>> REPLACE
 ```
 
@@ -488,10 +510,11 @@ import { EndorsementButtons } from './WardRoomEndorsement';
 | T-2 | 1 | no observer watches the box (its premise) |
 | T-3 | 1 | the same |
 | T-4 | 1 | **passes** (a guard: no `ResizeObserver`) |
+| T-5 | 1 | the view is not moved. With the observer alone, as in revision 2, it fails at the same place |
 
-New runs: 30 + 3 + 5 + 2 + 4 = **44**. The ported pin adds none.
+New runs: 30 + 3 + 5 + 2 + 5 = **45**. The ported pin adds none.
 
-The seams: S-1 to S-3 for BF-1140, C-5 and W-1 for the slice, and T-1 for BF-1141, each through the real surface. jsdom fetches no image, so "no request" is the probe's to show (section 12, Q-1).
+The seams: S-1 to S-3 for BF-1140, C-5 and W-1 for the slice, and T-1 and T-5 for BF-1141, each through the real surface. jsdom fetches no image, so "no request" is the probe's to show (section 12, Q-1).
 
 ### BF-1140 test files
 
@@ -1174,6 +1197,27 @@ describe('BF-1141 (#2034 F360): the transcript stays at its end when its box cha
     const transcript = await screen.findByTestId('chat-transcript') as HTMLElement;
     expect(transcript.scrollTop).toBe(2_000);
   });
+
+  it('T-5 a scroll event that arrives between the change and the observer does not end the following', async () => {
+    seedActiveThread('thread-late', mkMessages(20, 'late'));
+    render(<ProfileChatTab agentId={AGENT_ID} threadId="thread-late" />);
+    const transcript = await screen.findByTestId('chat-transcript') as HTMLElement;
+
+    // A browser's order: the box shrinks, the scroll event of the last move arrives (100 px short now), the observer runs.
+    for (const [height, top] of [[400, 1_500], [300, 1_600]]) {
+      metricClientHeight = height;
+      setScrollPosition(transcript, top);
+      scrollTopWrites = [];
+      resize(transcript, height);
+      expect(scrollTopWrites).toEqual([{ element: transcript, value: 2_000 }]);
+    }
+
+    setScrollPosition(transcript, 1_550); // he scrolls up, to 150 px from the end
+    scrollTopWrites = [];
+    resize(transcript, 400); // 50 px from the end now, with no scroll event
+    resize(transcript, 300);
+    expect(scrollTopWrites).toHaveLength(0);
+  });
 });
 
 describe('BF-664 mounted load, context, visibility, and cleanup', () => {
@@ -1200,7 +1244,7 @@ All searches at `30ef06548` over `ui/src`, tests excluded unless named.
 
 **Ward Room text.** WP is mounted at WT:341 (DM, flat), WT:344 (channel) and by itself for nested replies (WP:118). Plain previews, which stay plain: `WardRoomPanel.tsx:56`, `BridgeCommunications.tsx:154`, `ProfileInfoTab.tsx:355`.
 
-**Who sets `pinnedToBottomRef` or scrolls:** PT:1597, 1641-1658 and 2882. C-1 adds one reader.
+**Who sets `pinnedToBottomRef` or scrolls:** PT:1597, 1641-1658 and 2882. C-1 adds one reader, and changes how the scroll handler at 2882 judges between a change of the box and the observer.
 
 **Tests**
 
@@ -1221,7 +1265,7 @@ No unit test pins the bubble's `pre-wrap`: a search for `pre-wrap|whiteSpace` ov
 
 ## 6. Mutation table
 
-28 rows. Each `old` is one line and occurs once in its file on the final tree, ignoring leading spaces. "(none)" removes the line. Killers are by reading. A named case fails with its row applied; others may fail too. A case with several runs is named without a label only when all its runs fail. Report a survivor to the Architect and do not weaken a test. Each mutant compiles under this tree's `strict` settings, by reading. A red that comes from a type or transform error is not a kill: report that row too. In rows 2, 3 and 5, `\|` stands for `|`.
+32 rows. Each `old` is one line and occurs once in its file on the final tree, ignoring leading spaces. "(none)" removes the line. Killers are by reading. A named case fails with its row applied; others may fail too. A case with several runs is named without a label only when all its runs fail. Report a survivor to the Architect and do not weaken a test. Each mutant compiles under this tree's `strict` settings, by reading. A red that comes from a type or transform error is not a kill: report that row too. In rows 2, 3 and 5, `\|` stands for `|`.
 
 | Row | Part | File | `old` | `new` | Killed by |
 |---|---|---|---|---|---|
@@ -1248,18 +1292,22 @@ No unit test pins the bubble's `pre-wrap`: a search for `pre-wrap|whiteSpace` ov
 | 21 | slice | PT | `endRun(); // the lines after the last card` | (none) | C-1, C-3, C-4, C-5 |
 | 22 | slice | PT | `body={renderMessageBodyWithArtifacts(item.msg.text, activeThreadId, (opt) => sendText(opt), onArtifactOpen, item.msg.role === 'agent')}` | the same line with `item.msg.role !== 'user'` | C-2 (the system note) |
 | 23 | slice | PT | the same line as row 22 | the same line with `item.msg.role !== 'system'` | C-2 (his own text) |
-| 24 | 1141 | PT | `if (pinnedToBottomRef.current) box.scrollTop = box.scrollHeight;` | `box.scrollTop = box.scrollHeight;` | T-2 |
-| 25 | 1141 | PT | `if (pinnedToBottomRef.current) box.scrollTop = box.scrollHeight;` | (none) | T-1, T-3 |
+| 24 | 1141 | PT | `if (pinnedToBottomRef.current) box.scrollTop = box.scrollHeight;` | `box.scrollTop = box.scrollHeight;` | T-2, T-5 |
+| 25 | 1141 | PT | `if (pinnedToBottomRef.current) box.scrollTop = box.scrollHeight;` | (none) | T-1, T-3, T-5 |
 | 26 | 1141 | PT | `}, [showTranscript]);` | `}, []);` | T-3 |
 | 27 | 1141 | PT | `return () => observer.disconnect();` | (none) | T-3 |
 | 28 | 1140 | AM | `rewrite(link, keepBreaks);` | (none) | M-9 [inside an image, inside a linked image] |
+| 29 | 1141 | PT | `clientHeight: Math.max(box.clientHeight, watchedHeightRef.current),` | `clientHeight: box.clientHeight,` | T-5 |
+| 30 | 1141 | PT | `watchedHeightRef.current = box.clientHeight; // before the first change` | (none) | T-5 (its first late event) |
+| 31 | 1141 | PT | `watchedHeightRef.current = box.clientHeight; // for the next change` | (none) | T-5 (after he has scrolled up) |
+| 32 | 1141 | PT | `clientHeight: Math.max(box.clientHeight, watchedHeightRef.current),` | `clientHeight: watchedHeightRef.current,` | the two older `bf664` cases that follow a pinned agent append (at 200 and at 100) |
 
 - Rows 22 and 23 also turn the `a2ui` pin red, so judge them by C-2 alone.
 - Removing the `typeof ResizeObserver` guard has no row. It would turn T-4 and every other mounted test of PT red.
 - Raw HTML (M-3) has no row, because the rule belongs to react-markdown and no line here sets it.
 - The guard `if (words.trim())` has no row. Without it a run of blank lines would add only an empty box of no height. C-3 asserts that no such box stands between its two cards.
 
-The campaign runs once, on the reviewed tree. Its baseline is the six test files of section 4: TA-1, TA-2, TB-1, TB-2, `a2ui` and `bf664`. Record the base tree and the sha256 of AM, IX, IS, WT, WP, AV and PT. If BF-1141 is dropped, leave out rows 24 to 27. If the slice is dropped, leave out rows 19 to 23 and the C and W cases.
+The campaign runs once, on the reviewed tree. Its baseline is the six test files of section 4: TA-1, TA-2, TB-1, TB-2, `a2ui` and `bf664`. Record the base tree and the sha256 of AM, IX, IS, WT, WP, AV and PT. If BF-1141 is dropped, leave out rows 24 to 27 and 29 to 32. If the slice is dropped, leave out rows 19 to 23 and the C and W cases.
 
 ## 7. Milestones
 
@@ -1318,17 +1366,17 @@ BF-1137's Build notes counted 3 act lines for `ProfileChatTabVoice` and 1 for `c
 | M3 | TB-1 to TB-3; Run E | 147 run. 7 fail: C-1, C-3 (at `Before`, after its premises), C-4, C-5, W-1 (both) and the `a2ui` pin. The other 140 pass, C-2 among them |
 | M4 | B-1 to B-6; Runs C, E and F | all pass: C 74, E 147, F 208 |
 | Review 2, commit 2 | the same for the slice | |
-| M5 | TC-1; Run E | 151 run. 3 fail: T-1, T-2 and T-3. The other 148 pass, T-4 among them |
-| M6 | C-1 of section 3 (PT); Runs E and F | all pass: E 151 (`bf664` 15), F 208 |
+| M5 | TC-1; Run E | 152 run. 4 fail: T-1, T-2, T-3 and T-5. The other 148 pass, T-4 among them |
+| M6 | C-1 of section 3 (PT, two pairs); Runs E and F | all pass: E 152 (`bf664` 16), F 208 |
 | Review 3, commit 3 | the same for BF-1141 | |
-| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the probe | exit 0; section 12's counts; 28 rows killed; section 12's rows |
+| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the probe | exit 0; section 12's counts; 32 rows killed; section 12's rows |
 | M7 | the documents, after merging `origin/main`; commit 4 | the ledger check exits 0 |
 
 While the host is shared, the Builder runs one guarded Vitest process at a time, and M1 to M6 need nothing else. `npx tsc -b` runs before commit 1 if the host allows it, and before the push in any case.
 
 If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit. If `npx tsc -b` rejects a type in AM, report the message: the plugin and `components` types were read, not compiled.
 
-**`not wrapped in act` lines.** The change adds no state and no asynchronous step, so no change is expected in an existing file. The base reads 1 in Run C, 236 in Run D, 1 in Run E without its two new files, and 27 in Run F, by file as in the table above. Revision 1's BF-1140 candidate read the same in Runs C and D. Run with `--reporter=verbose` and count stderr by its `stderr | <file>` headers; a log without console output proves nothing. After each milestone a file's count must equal its base count, and a different count is a finding. At risk are the files that mount the crew room and send: `ProfileChatTabVoice`, `crewScope.f264`, `openMicSend.bf1135`, `groupsend`, and in the whole suite `bf292`, `bf293` and `bf918`, which have no base count here, so measure them on the base tree before you compare. The new test files and T-1 to T-4 have no base either: report their lines. Where a count differs, run that file three times on each tree and report all the counts with the finding. Silence nothing.
+**`not wrapped in act` lines.** The change adds no state and no asynchronous step, so no change is expected in an existing file. The base reads 1 in Run C, 236 in Run D, 1 in Run E without its two new files, and 27 in Run F, by file as in the table above. Revision 1's BF-1140 candidate read the same in Runs C and D. Run with `--reporter=verbose` and count stderr by its `stderr | <file>` headers; a log without console output proves nothing. After each milestone a file's count must equal its base count, and a different count is a finding. At risk are the files that mount the crew room and send: `ProfileChatTabVoice`, `crewScope.f264`, `openMicSend.bf1135`, `groupsend`, and in the whole suite `bf292`, `bf293` and `bf918`, which have no base count here, so measure them on the base tree before you compare. The new test files and T-1 to T-5 have no base either: report their lines. Where a count differs, run that file three times on each tree and report all the counts with the finding. Silence nothing.
 
 ## 8. What does not change
 
@@ -1373,9 +1421,10 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 
 **BF-1141**
 
-1. Only a view that was at its end is moved.
+1. Only a view that was at its end is moved. It is moved also when a scroll event arrives between the change of the box and the observer.
 2. Each shown transcript box has one live observer, and a hidden or closed one has none.
-3. The observer writes only `scrollTop`, so it cannot change the box it watches.
+3. On the page the observer writes only `scrollTop`, so it cannot change the box it watches. The height it records is a ref, which draws nothing.
+4. Once the observer has run, and where there is no observer, the scroll handler judges as on the base.
 
 ## 11. Tracking
 
@@ -1418,6 +1467,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 =======
 ### BF-1141 -- the transcript stays at its end when the chat gets shorter (2026-12-26, #2034 F360)
 - **The rule.** When the transcript's box changes size, a view that was at its end goes to the new end, and a view the Captain has scrolled up is left alone.
+- **A late scroll event.** A browser can deliver a scroll event after the box has shrunk and before the observer runs. Until then the view is judged by the height the box had, so two changes close together do not leave it short.
 - **Why the box.** Lines and strips above and below the chat come and go. Watching the box covers them all; naming each one would miss the next.
 
 ### BF-1140 -- an agent's Markdown loads nothing by itself (2026-12-26, #2034 F370)
@@ -1443,7 +1493,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
   - Crew replies show bold, lists and code. His own messages show what he typed.
   - Ward Room replies keep their lines and lists.
   - The newest words stay in view when a line or strip makes the chat shorter, unless he has scrolled up.
-- `npx tsc -b`, and the whole UI suite on the candidate. Against the base (592 files, 7,223 passed, 1 skipped, BF-1137's final files): **596 files, 7,267 passed, 1 skipped**, if main adds none. Every `IntentSurface` file must be among those that ran.
+- `npx tsc -b`, and the whole UI suite on the candidate. Against the base (592 files, 7,223 passed, 1 skipped, BF-1137's final files): **596 files, 7,268 passed, 1 skipped**, if main adds none. Every `IntentSurface` file must be among those that ran.
 
 **Orchestrator, in Chromium, before the pull request.** The lab tree made equal to the candidate and proved by hash, then the same probe on the base. Reuse the BF-1137 probe: its fixtures, the held chat POST, `treeIdentity` and the hygiene check. The tree identity also takes the digests of AM, IX, IS, WT, WP and AV. The probe is reviewed before it runs.
 
@@ -1464,6 +1514,10 @@ Its author adds a route for `https://evil.example/**` on the browser context, no
 | Q-6 (control) | type a plain message and answer it normally, all sizes | one reply, an empty and enabled composer | the same |
 
 If the BF-1133 probe's strip steps still run at `c480` and `m390`, repeat Q-4 with them: the four-row strip, LISTENING, and the refusal. The base's distances there are 69, 116 and 167 px at 390 and 70, 107 and 158 px at 480.
+
+Q-4 makes one change at a time. For two changes close together, run the minimal page of section 15 with the logic of C-1:
+- The view is at its end, and the box shrinks from 600 to 429 px, then to 333 px in a task before the next frame: the final distance is at most 1 px.
+- The view is 150 px above its end in a box of 333 px, and the box grows to 429 px and shrinks back: `scrollTop` does not change.
 
 **Numbers for Q-2 and Q-3**
 
@@ -1504,7 +1558,7 @@ The probe does not exercise the desktop window, a host lookup, a real model's re
 ## 13. Acceptance criteria
 
 1. Every case of section 4 behaves as its table says, on the base and on the candidate.
-2. All 28 mutation rows are killed.
+2. All 32 mutation rows are killed.
 3. `npx tsc -b` exits 0, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
 4. The probe's six rows pass at their sizes, with their premises, and Q-1's base shows its requests.
 5. No file outside section 0's list changes, apart from the tests and documents named here.
@@ -1513,7 +1567,7 @@ The probe does not exercise the desktop window, a host lookup, a real model's re
 
 ## 14. Prior Art and Blind Spots
 
-**Internal.** AD-1202 slice 1 named this slice and its row (UX-06, F3). AD-1074b set the rule that converted HTML is sanitized before it is shown. BF-1136 frames fetched web text for the model; this change bounds what a misled model can do to the browser. AD-984c, AD-1075 and BF-664 decided when the transcript scrolls; BF-1141 adds the box and keeps those rules.
+**Internal.** AD-1202 slice 1 named this slice and its row (UX-06, F3). AD-1074b set the rule that converted HTML is sanitized before it is shown. BF-1136 frames fetched web text for the model; this change bounds what a misled model can do to the browser. AD-984c, AD-1075 and BF-664 decided when the transcript scrolls; BF-1141 adds the box and keeps those rules. It changes how a scroll event is judged only between a change of the box and the observer.
 
 **External**
 
@@ -1554,6 +1608,7 @@ The probe does not exercise the desktop window, a host lookup, a real model's re
 | the post body and its mounts | WP:107-109, 118; WT:341, 344 |
 | the scroll state, effect and handler | PT:1596-1662, 2872-2891 |
 | the 80 px tolerance | `ui/src/chat/scrollAnchor.ts:21, 26-35` |
+| a scroll event can arrive after the box has shrunk and before its observer runs | the orchestrator's minimal page in Chromium 148.0.7778.96, 2026-12-26: a box of 2,000 px of content shrinks from 600 to 429 px and, in a task after the observer's write, to 333 px. The scroll event comes next (`scrollTop` 1571, 96 px short) and the observer last. With the flag alone the view stays 96 px short |
 | the guard for a missing `ResizeObserver` is used elsewhere | `KnowledgeGraphView.tsx:143`; `ThreadSidebar.tsx:529` |
 | a stub replaces the whole source span | `src/probos/cognitive/dm/artifact_extractor.py:661, 759-765` |
 | the ported pin | `ProfileChatTab.a2ui.test.tsx:88-93` |
