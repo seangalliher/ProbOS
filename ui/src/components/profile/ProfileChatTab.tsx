@@ -660,7 +660,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // callback an effect dependency.
   const speakingAgentIdRef = useRef<string | null>(null);
   const sendTextRef = useRef<((text: string, spoken?: boolean, openMic?: boolean) => void | Promise<void>) | null>(null);
-  const sendingRef = useRef(false); // BF-1025 S1: a reply is pending (the open mic holds through it)
+  const sendingRef = useRef(false); // BF-1025 S1: a reply is pending (the open mic holds through it); written as a send starts and ends (BF-1138)
   // AD-826 — fetch voice-health on mount. The health endpoint is cheap
   // (filesystem stat); we refetch when the agent changes so a swap to
   // a tab with different STT settings honors the new config.
@@ -1195,16 +1195,19 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     callMountedRef.current = true;
     return () => { callMountedRef.current = false; };
   }, []);
-  const claimStartedCall = useCallback((tid: string): void => {
-    if (!callMountedRef.current) return;
+  /** The open thread as ``sendText`` resolves it now: from the store, not from the last render (BF-1138). */
+  const openThreadNow = useCallback((): string | undefined => {
     const state = useStore.getState();
-    const viewThread = resolveProfileThreadId(
+    return resolveProfileThreadId(
       outputPolicyThreadIdRef.current, state.activeProfileThreadId, state.threadIdByAgent, outputPolicyAgentIdRef.current,
     );
-    if (viewThread !== tid) return;
+  }, []);
+  const claimStartedCall = useCallback((tid: string): void => {
+    if (!callMountedRef.current) return;
+    if (openThreadNow() !== tid) return;
     // Recorded before the caller's store update, which renders the call live and runs the join that consumes it.
     if (!callSpeaker().takeOver(tid)) callTakeOverRef.current = tid;
-  }, []);
+  }, [openThreadNow]);
   // AD-1291: the live-call signal, extracted so the send path's speech CLASS
   // and the output-audio policy cannot drift apart. The same reply is a
   // conversational turn during a live call and narration of already-rendered
@@ -1424,9 +1427,6 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   useEffect(() => {
     speakingAgentIdRef.current = speakingAgentId;
   }, [speakingAgentId]);
-  useEffect(() => {
-    sendingRef.current = sending;
-  }, [sending]);
   // BF-1025 S2b-2/S2b-4 (#1959): the open mic hears what plays: ``true`` while this agent's reply plays in a call with
   // one crew member (BF-300's gate), ``'chat'`` while it plays in a 1:1 chat (BF-1135), ``'group'`` while the meeting
   // voice speaks a crew reply in a group call (its ``speakingAgentId``). The arm reads the ref when it starts, so an arm
@@ -1989,7 +1989,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     const text = textArg.trim();
     const turnAttachments = openMic ? [] : pendingAttachments;
     if (!text && turnAttachments.length === 0) return;
-    if (sending || progressSendRef.current) {
+    if (sendingRef.current || progressSendRef.current) {
       // BF-1135: REPLY_HOLD_MAX_MS bounds the controller's replyActive predicate, not the age of held words.
       // If an open-mic turn reaches this guard while a send is pending, name the words and release the mic.
       if (openMic) {
@@ -2012,6 +2012,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     let unheldThreadId: string | null = null;
     let unheldView: AD791aChatThreadView | null = null;
     if (!openMic) setInput('');
+    sendingRef.current = true; // BF-1138: at once, so speech heard before the next render is held
     setSending(true);
     setMicTurnPending(openMic);
     setCrewScopeNotice(null); // BF-1102: a new attempt; a refusal of it shows its own notice
@@ -2029,6 +2030,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     // it yields to this real turn instead of double-greeting / talking over.
     greetTokenRef.current += 1;
     const sendGeneration = greetTokenRef.current;
+    // BF-1138 (#2034): a send ends only itself. A room's next send can start while this one still reveals its replies.
+    const endSend = (): void => {
+      if (crewScopeAttemptRef.current !== crewScopeAttempt) return; // a newer send has begun
+      sendingRef.current = false;
+      setSending(false);
+    };
     // BF-1027: a send into a live call is the Captain choosing this tab, so this tab plays the call from now on.
     if (groupThreadId && isCallLiveNow(groupThreadId)) callSpeaker().takeOver(groupThreadId);
 
@@ -2162,17 +2169,18 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
             const state = useStore.getState();
             state.setThreadMessages(groupThreadId, (state.threadMessages.get(groupThreadId) ?? [])
               .filter(message => !(message.optimistic && message.id === `optimistic:${clientMessageId}`)));
-            state.updateComposerDraft(composerOwner, draft => ({
+            state.updateComposerDraft(composerOwnerOf(requestAgentId, groupThreadId), draft => ({
               ...draft,
               text: draft.text || text,
               attachments: [
                 ...draft.attachments,
                 ...turnAttachments.filter(attachment => !draft.attachments.some(existing => existing.attachment_id === attachment.attachment_id)),
               ],
-              // BF-1135: his spoken words go into an empty composer (`text` above); beside a typed draft this line repeats them.
+              // BF-1135, BF-1138: his words go into an empty composer (`text` above); beside text that is already there (a
+              // typed draft, or held words handed back while a typed send waited) this line repeats them.
               error: (groupRefusal ?? (turnAttachments.length > 0
                 ? 'Message not sent. Attachments retained for retry.' : 'Message not sent. Draft retained for retry.'))
-                + (openMic && draft.text ? ' You said: "' + text + '"' : ''),
+                + (draft.text && text ? (openMic ? ' You said: "' : ' You wrote: "') + text + '"' : ''),
             }));
             return;
           }
@@ -2208,9 +2216,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           // background, rather than locking the input for the whole
           // (now human-speed) reveal. The reveal below is still awaited so
           // the meeting-voice call keeps its ordering; the input is simply
-          // no longer gated on it. The `finally` setSending(false) remains a
-          // harmless idempotent safety for the error path.
-          setSending(false);
+          // no longer gated on it. The `finally` ends this send again, for the
+          // error path; it leaves a newer send alone (BF-1138).
+          endSend();
           // AD-962: the first reply has arrived — clear the generic "the crew
           // is thinking" beat. The text path's revealRepliesProgressively below
           // immediately re-sets a per-agent "{callsign} is typing" beat; the
@@ -2305,7 +2313,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           setGroupTyping(null);
           showSendLine(answered ? ANSWER_NOT_HANDLED : NO_ANSWER); // BF-1137: his message stays in the room
         } finally {
-          setSending(false);
+          endSend();
         }
         return;
       }
@@ -2493,10 +2501,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     } catch {
       showSendLine(answered ? ANSWER_NOT_HANDLED : NO_ANSWER); // BF-1137: never a row in the agent's name
     } finally {
-      setSending(false);
+      endSend();
       if (callTurn !== null) settleTurn(callTurn, callReplied); // AD-1434
     }
-  }, [agentId, threadId, sending, seedMemories, voiceProfile, pendingAttachments, speakMeetingReplies, activeThreadId, isOutputAudioEnabledNow, isCallLiveNow, claimStartedCall, speechOwner, setInput, setPendingAttachments, composerOwner, beginTurn, settleTurn]);
+  }, [agentId, threadId, seedMemories, voiceProfile, pendingAttachments, speakMeetingReplies, activeThreadId, isOutputAudioEnabledNow, isCallLiveNow, claimStartedCall, speechOwner, setInput, setPendingAttachments, beginTurn, settleTurn]);
 
   // AD-985, BF-1135: keep the send ref current so the open mic's
   // ``submitTranscript`` routes through the live send path.
@@ -2551,11 +2559,26 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     // reply is SPOKEN is decided for each reply, in ``sendText``, by the BF-671 live output policy, so the Captain can
     // talk to an agent and read text replies without enabling any voice output.
     //
-    // The open thread is read from the tab's last render (``transcriptOwnerRef``) and is not a dependency: a re-arm
-    // would drop held speech.
+    // The open thread is read when it is needed (``openThreadNow``) and is not a dependency: a re-arm would end the wait
+    // of held speech and hand it back.
     endPressCapture(); // BF-1025 S2a: the open mic is the only capture, so this view's press capture ends
     let ending = false; // BF-1025 S2a: set when this view ends the arm
-    const heldIn: string[] = []; // BF-1135: the thread open at each of his held utterances
+    // BF-1135, BF-1138: the thread open at each of his held utterances (none: the chat had no thread yet), and their text
+    // as the controller joined it. Empty once the words were sent, named or handed back.
+    const heldIn: Array<string | undefined> = [];
+    let heldWords = '';
+    // BF-1138 (#2034): the arm ends while his words wait. They go back to the chat they were said in, unsent: into its
+    // composer when that has no text, else onto the line above it. Words from several chats are named in the last one.
+    const returnHeldWords = (): void => {
+      setHeldUtterance(null);
+      const owners = heldIn.splice(0).map((id) => composerOwnerOf(armAgentId, id));
+      if (owners.length === 0) return;
+      const oneChat = new Set(owners).size === 1;
+      useStore.getState().updateComposerDraft(owners[owners.length - 1], (draft) => (
+        oneChat && !draft.text
+          ? { ...draft, text: heldWords }
+          : { ...draft, error: `Not sent: the open mic ended while your words waited. You said: "${heldWords}"` }));
+    };
     const armOpts: ArmOptions = {
       agentId: armAgentId,
       silenceTimeoutMs,
@@ -2574,10 +2597,11 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       // Fire-and-forget: the controller only awaits the submit's start, then goes to silence_pending (mic stays live).
       submitTranscript: async (text: string) => {
         const heldThreads = heldIn.splice(0);
-        // BF-1135: held words are fenced against the thread from the tab's last render. The controller joins them into one
-        // text, so one utterance said elsewhere keeps all of it back. Words said before the chat had a thread name none:
-        // the first answer names one.
-        if (heldThreads.some((id) => id !== transcriptOwnerRef.current.threadId)) {
+        // BF-1135, BF-1138: held words go only to the chat they were said in, which is compared with the chat ``sendText``
+        // resolves now. The controller joins them into one text, so one utterance said elsewhere keeps all of it back.
+        // Words said before the chat had a thread belong to the crew member's 1:1 chat, whose thread the first answer names.
+        const openChat = composerOwnerOf(outputPolicyAgentIdRef.current, openThreadNow());
+        if (heldThreads.some((id) => composerOwnerOf(armAgentId, id) !== openChat)) {
           setCrewScopeNotice({
             agentId: armAgentId,
             text: `Not sent: you opened another chat while your words waited. You said: "${text}"`,
@@ -2590,8 +2614,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       // BF-1088 (#2183): speech while the reply is pending is held by the controller and sent when the turn ends. The
       // controller reports null just before it submits the held words, so ``heldIn`` is emptied by the submit, not here.
       onHeldTranscript: (text) => {
-        const saidIn = transcriptOwnerRef.current.threadId;
-        if (text !== null && saidIn !== undefined) heldIn.push(saidIn);
+        if (text !== null) {
+          heldIn.push(openThreadNow());
+          heldWords = text;
+        }
         setHeldUtterance(text);
       },
       speechEndHangoverMs: getConversationPauseMs, // BF-1025 S2b-1: the pause picked in the mic-mode menu
@@ -2603,7 +2629,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         console.info(meetingActive
           ? `AD-985: meeting conversation state: ${state}`
           : `AD-747/BF-290: conversation state for ${armAgentId}: ${state}`);
-        if (state === 'inactive') setHeldUtterance(null); // BF-1088: the arm's held text ends with it
+        if (state === 'inactive') returnHeldWords(); // BF-1088, BF-1138: the arm's held line ends with it, the words go back
         if (state === 'inactive') notePause(false); // BF-1025 S2b-1: no pause outlives the arm
         // BF-1025 S2a: the controller released the open mic, or it listens again.
         if (state === 'inactive' && !ending) setOpenMicReleased(true);
@@ -2615,12 +2641,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     return () => {
       ending = true;
       openMicRef.current = null;
-      setHeldUtterance(null); // BF-1088: also when the controller's 'inactive' was coalesced (BF-918's R21)
+      returnHeldWords(); // BF-1088, BF-1138: also when the controller's 'inactive' was coalesced (BF-918's R21)
       notePause(false); // BF-1025 S2b-1: the cue ends with the arm, also when its 'inactive' was coalesced
       setCallMicOn(false); // AD-1434: and so does the live-mic flag
       disposeConversation();
     };
-  }, [agentId, micMode, meetingActive, callAudioEnabled, callPlaysElsewhere, openMicEpoch, endPressCapture, notePause, stopSpeechForBargeIn]);
+  }, [agentId, micMode, meetingActive, callAudioEnabled, callPlaysElsewhere, openMicEpoch, endPressCapture, notePause, stopSpeechForBargeIn, openThreadNow]);
 
   // AD-973: the single mic is the composer mic next to Send (the MicIndicator
   // button below). It already captures one VAD-bounded utterance via the
@@ -2958,7 +2984,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
               >×</button>
             </span>
           ))}
-          {/* The draft's one red line: an attachment's error, or what became of a send (BF-1137). It wraps, and a long one scrolls in its box. */}
+          {/* The draft's one red line: an attachment's error, what became of a send (BF-1137), or held words that went back (BF-1138). It wraps, and a long one scrolls in its box. */}
           {attachError && (
             <span style={{ color: '#ff8080', maxHeight: 96, overflowY: 'auto', overflowWrap: 'anywhere' }}>{attachError}</span>
           )}

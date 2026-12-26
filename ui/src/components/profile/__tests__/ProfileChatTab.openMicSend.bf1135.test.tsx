@@ -341,6 +341,34 @@ async function send(text: string, spoken: boolean): Promise<void> {
 /** The line above the composer that reads `text`, or null. */
 const redLine = (text: string): string | null => screen.queryByText(text)?.textContent ?? null;
 
+/** "one" is sent and unanswered, then "two" is said and held. */
+async function holdTwo(
+  openThread: string | null, opts: { call?: boolean } = {},
+): Promise<{ first: Deferred<Reply>; switchTo: (threadId: string) => Promise<void> }> {
+  const first = deferred<Reply>();
+  chatAnswers = [first.promise];
+  const switchTo = await mount(openThread, opts);
+  await captainSays('one');
+  await captainSays('two');
+  expect(said()).toEqual(['one']);
+  expect(heldText()).toBe('Held until the reply ends, then sent: "two"');
+  return { first, switchTo };
+}
+
+/** Back to press-to-talk, in the microphone's menu. */
+async function micOff(): Promise<void> {
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Voice input' }));
+  await act(async () => { fireEvent.click(screen.getByTestId('profile-chat-mic-mode-ptt')); await flush(); });
+}
+
+async function setCall(threadId: string, live: boolean): Promise<void> {
+  await act(async () => {
+    const thread = useStore.getState().chatThreads.get(threadId)!;
+    useStore.getState().setChatThread({ ...thread, metadata: { meeting_active: live } });
+    await flush();
+  });
+}
+
 /** Shows another crew member in the same tab, as picking one in the full HXI does. */
 async function showCrew(agentId: string, threadId: string | null): Promise<void> {
   await act(async () => {
@@ -790,5 +818,196 @@ describe('BF-1137 a message the vessel did not answer says so', () => {
     expect(redLine(NO_ANSWER)).toBeNull();
     await settle(second, ok({ response: 'Noted.', thread_id: OPEN }));
     expect(redLine(NO_ANSWER)).toBeNull();
+  });
+});
+
+const MOVED = 'Not sent: you opened another chat while your words waited. You said: "two"';
+const micEnded = (words: string): string => `Not sent: the open mic ended while your words waited. You said: "${words}"`;
+
+describe('BF-1138 words the open mic holds are never lost or sent to the wrong chat', () => {
+  it.each([
+    ['the mic mode is switched off', false, micOff],
+    ['the call ends', true, () => setCall(OPEN, false)],
+    ['a call starts', false, () => setCall(OPEN, true)],
+    ['call audio is switched off', true, async () => {
+      await act(async () => { useStore.setState({ callAudioEnabled: false }); await flush(); });
+    }],
+    ['he selects another crew member', false, () => showCrew(PEER_ID, null)],
+    ['the tab closes', false, async () => { await act(async () => { view.unmount(); await flush(); }); }],
+  ] as Array<[string, boolean, () => Promise<void>]>)('H-1 held words go into the empty composer of their chat when the arm ends, and are not sent [%s]', async (_kind, call, end) => {
+    const { first } = await holdTwo(OPEN, { call });
+    await end();
+    expect(heldText()).toBeNull();
+    expect(draftOf(OPEN)).toMatchObject({ text: 'two', error: null });
+
+    await settle(first, ok({ response: 'First answer.', thread_id: OPEN }));
+    await advance(6000);
+    expect(said()).toEqual(['one']);
+    expect(draftOf(OPEN)?.text).toBe('two');
+  });
+
+  it('H-2 the words are in the first chat\'s composer when he comes back, and not in the other crew member\'s', async () => {
+    await holdTwo(OPEN);
+    await showCrew(PEER_ID, null);
+    expect(composer().value).toBe('');
+    await showCrew(AGENT_ID, OPEN);
+    expect(composer().value).toBe('two');
+  });
+
+  it('H-3 beside a typed draft the line repeats them and the draft stays', async () => {
+    await holdTwo(OPEN);
+    type('typed draft');
+    await micOff();
+    expect(composer().value).toBe('typed draft');
+    expect(redLine(micEnded('two'))).toBe(micEnded('two'));
+  });
+
+  it('H-4 words from two chats are named in the chat of the last of them', async () => {
+    const { switchTo } = await holdTwo(OPEN);
+    await switchTo(DEFAULT_THREAD);
+    await captainSays('three');
+    await micOff();
+    expect(redLine(micEnded('two three'))).toBe(micEnded('two three'));
+    expect(draftOf(DEFAULT_THREAD)?.text).toBe('');
+    expect(draftOf(OPEN)?.text ?? '').toBe('');
+    expect(draftOf(OPEN)?.error ?? null).toBeNull();
+  });
+
+  it.each([['before', true], ['after', false]] as Array<[string, boolean]>)(
+    'H-5 in a chat with no thread yet they stay in its composer when the arm ends %s the first answer names a thread',
+    async (_when, endFirst) => {
+      const { first } = await holdTwo(null);
+      if (endFirst) {
+        await micOff();
+        expect(composer().value).toBe('two');
+      }
+      await settle(first, ok({ response: 'First answer.', thread_id: 'dm-new' }));
+      if (!endFirst) await micOff();
+      expect(said()).toEqual(['one']);
+      expect(composer().value).toBe('two');
+      expect(draftOf('dm-new')?.text).toBe('two');
+    },
+  );
+
+  it('H-6 a handoff between the change of chat and the next render does not post to the new chat', async () => {
+    const { first } = await holdTwo(OPEN);
+    await settle(first, ok({ response: 'First answer.', thread_id: OPEN }));
+    await advance(3000);
+    expect(said()).toEqual(['one']);
+    // One synchronous act: the timers run before React renders the change.
+    act(() => {
+      useStore.setState({ activeProfileThreadId: DEFAULT_THREAD });
+      vi.advanceTimersByTime(3000);
+    });
+    await act(async () => { await flush(); });
+    expect(heldText()).toBeNull();
+    expect(said()).toEqual(['one']);
+    expect(noticeText()).toBe(MOVED);
+  });
+
+  it('H-7 of two transcripts heard before one render, the second is held and sent as the next turn', async () => {
+    const first = deferred<Reply>();
+    chatAnswers = [first.promise];
+    await mount(OPEN);
+    await act(async () => {
+      for (const text of ['one', 'two']) {
+        for (const listener of [...hardware.transcripts]) listener(text);
+      }
+      await flush();
+    });
+    expect(said()).toEqual(['one']);
+    expect(heldText()).toBe('Held until the reply ends, then sent: "two"');
+    await settle(first, ok({ response: 'First answer.', thread_id: OPEN }));
+    await advance(6000);
+    expect(said()).toEqual(['one', 'two']);
+  });
+
+  it('H-8 the end of a room\'s reply reveal does not end the next send', async () => {
+    const second = deferred<Reply>();
+    roomAnswers = [
+      ok({ id: 'room-1', thread_id: ROOM, per_agent_replies: [{ agent_id: PEER_ID, callsign: 'Peer', text: 'All stations ready.' }] }),
+      second.promise,
+    ];
+    await mount(ROOM);
+    await send('one', false);
+    expect(composer().disabled).toBe(false);
+    await send('two', false);
+    expect(roomPosts().map((body) => body.body)).toEqual(['one', 'two']);
+    expect(composer().disabled).toBe(true);
+
+    await advance(20_000);
+    expect(rows(ROOM)).toContainEqual({ role: 'agent', text: 'All stations ready.' });
+    expect(composer().disabled).toBe(true);
+    await captainSays('three');
+    expect(heldText()).toBe('Held until the reply ends, then sent: "three"');
+    expect(roomPosts()).toHaveLength(2);
+
+    await settle(second, roomAnswer);
+    expect(composer().disabled).toBe(false);
+  });
+
+  it('H-9 a typed room message answered with an error is named beside held words that went back', async () => {
+    const first = deferred<Reply>();
+    roomAnswers = [first.promise];
+    await mount(ROOM);
+    await send('typed', false);
+    await captainSays('one');
+    await micOff();
+    expect(composer().value).toBe('one');
+
+    await settle(first, { status: 500, body: {} });
+    expect(composer().value).toBe('one');
+    expect(redLine(`${NOT_SENT} You wrote: "typed"`)).toBe(`${NOT_SENT} You wrote: "typed"`);
+  });
+
+  it('H-10 a room message sent before the room is rendered goes back to the room\'s own draft', async () => {
+    roomAnswers = [{ status: 500, body: {} }];
+    await mount(OPEN);
+    await act(async () => {
+      useStore.setState({ activeProfileThreadId: ROOM });
+      for (const listener of [...hardware.transcripts]) listener('Crew report');
+      await flush();
+    });
+    expect(roomPosts()).toHaveLength(1);
+    expect(draftOf(ROOM)?.text).toBe('Crew report');
+    expect(draftOf(OPEN)?.text ?? '').toBe('');
+  });
+
+  it('H-11 words said before the chat had a thread do not go to another chat he opens', async () => {
+    const { first, switchTo } = await holdTwo(null);
+    await switchTo(OPEN);
+    await settle(first, ok({ response: 'First answer.', thread_id: 'dm-new' }));
+    await advance(6000);
+    expect(said()).toEqual(['one']);
+    expect(noticeText()).toBe(MOVED);
+  });
+
+  it('H-12 words that were sent do not come back when the arm ends', async () => {
+    const { first } = await holdTwo(OPEN);
+    await settle(first, ok({ response: 'First answer.', thread_id: OPEN }));
+    await advance(6000);
+    expect(said()).toEqual(['one', 'two']);
+    await micOff();
+    expect(composer().value).toBe('');
+    expect(draftOf(OPEN)?.error ?? null).toBeNull();
+  });
+
+  it('H-13 a New chat that has its thread before the first answer takes the draft, and the held words are not sent to it', async () => {
+    const { first } = await holdTwo(null);
+    type('typed draft');
+    // BF-1138 (#2034): the sidebar's New chat sets the agent's thread, then the shell gives the tab that thread.
+    await act(async () => {
+      useStore.getState().setChatThread(mkThread('dm-made', [AGENT_ID]));
+      useStore.getState().setThreadForAgent(AGENT_ID, 'dm-made');
+      view.rerender(<ProfileChatTab agentId={AGENT_ID} threadId="dm-made" />);
+      await flush();
+    });
+    expect(composer().value).toBe('typed draft');
+
+    await settle(first, ok({ response: 'First answer.', thread_id: 'dm-first' }));
+    await advance(6000);
+    expect(said()).toEqual(['one']);
+    expect(noticeText()).toBe(MOVED);
+    expect(composer().value).toBe('typed draft');
   });
 });
