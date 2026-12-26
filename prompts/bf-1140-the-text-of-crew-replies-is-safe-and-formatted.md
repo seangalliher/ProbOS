@@ -2,11 +2,12 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 -- revision 1, the repair of contract review round 1 (five findings adopted, two adapted). Mutation row 3, which did not compile either, and section 10's first rule are corrected too, and the base counts of Runs C to F are filled in.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 -- revision 2, the repair of code review round 1. The words of an image keep their line breaks in a message (A-1, M-9, M-10, mutation rows 1 and 28), and the act-line counts of section 7 are corrected.
 
-**Status:** revision 1, after contract review round 1 (two P2, four P3, one P4)
+**Status:** revision 2, after code review round 1 (one P3)
 **Issues:** #2034 (F370, F3, F360) and #1142 (AD-1202). Both stay open.
 **Depends on:** BF-1137 and BF-1138 (`30ef06548`), merged
-**Tests:** 42 new runs, 1 ported pin, none retired
+**Tests:** 44 new runs, 1 ported pin, none retired
 **Tree of every anchor:** `30ef06548`, `HEAD:ui` = `fb125c149895`
 
 ## 0. Scope
@@ -40,7 +41,7 @@ UI and documents only. Nothing under `src/`, `tests/`, `config/`, `scripts/`, `d
 3. **Links** open in a new tab with `rel="noopener noreferrer"`. (M-6)
 4. **A refused address** leaves the text alone, with no link. react-markdown's own `defaultUrlTransform` decides: it passes http, https, irc, ircs, mailto, xmpp and addresses without a protocol. We keep that list because its maintainers keep it. (M-2, M-7)
 5. **Raw HTML stays text.** That is react-markdown's rule while no plugin parses it. Do not add `rehype-raw`. (M-3)
-6. **Line breaks.** In a message a single line break stays a break. In an artifact it flows, as Markdown says, because documents are often wrapped at a fixed width. (M-9, M-10)
+6. **Line breaks.** In a message a single line break stays a break, in the words of an image too. In an artifact it flows, as Markdown says, because documents are often wrapped at a fixed width. (M-9, M-10)
 7. **One look.** Blocks are 8 px apart with nothing extra at the edges. A numbered list keeps its first number. A long code line scrolls in its own box. In a message the headings are small; in an artifact they keep the browser's sizes. (M-8, M-11, M-12)
 8. **Read once while it is mounted.** The component is memoized on its props. While one instance stays mounted with unchanged props, its text is not parsed again, so a keystroke in the composer does not parse the replies on screen. A new mount parses its text again. (M-13, C-4)
 9. **No early host lookup.** IX asks the browser not to look up the hosts of the page's links before a click. (M-14)
@@ -69,6 +70,7 @@ What the Captain sees change on the three existing surfaces:
 - Text that happens to be Markdown is read as Markdown in crew rooms and Ward Room replies, as it already is in the main chat. For example, a backslash before a punctuation mark disappears, and a paragraph that is only a link definition, such as `[Note]: done`, is not shown.
 - In a crew room each nonblank line goes to a card or to the component, in its order. A run of blank lines alone is left out, and the white space around a run follows Markdown, so blank lines are not kept one by one as they are today.
 - An empty fenced code block takes the look of a code span inside its box, because it has no text to tell it by.
+- A hard break inside an image's description (two spaces or a backslash before the line break) is dropped by the parser before our code sees the text, so the words on its two sides join. A plain line break there is kept.
 - `remark-gfm` is not installed. Tables show as lines, and a bare address is not a link.
 - A reference-style link and its definition must be on the same side of a card.
 - A stub line quoted inside a fenced block still becomes a card, and the text after it can be read as code. The vessel's own replacement covers the block's whole span (`artifact_extractor.py:661, 765`), so this needs an agent to quote a stub line.
@@ -124,15 +126,16 @@ interface MarkdownNode {
 }
 
 /** Turns each image into a link, and, when `keepBreaks`, each line break inside a text into a hard one. Links do not
- *  nest, so an image inside a link is its words alone. */
+ *  nest, so an image inside a link is its words alone. An image's words are treated as any other text. */
 function rewrite(node: MarkdownNode, keepBreaks: boolean, inLink = false): void {
   if (!node.children) return;
   const linked = inLink || node.type === 'link' || node.type === 'linkReference';
   node.children = node.children.flatMap((child): MarkdownNode[] => {
     if (child.type === 'image' || child.type === 'imageReference') {
       const words: MarkdownNode = { type: 'text', value: child.alt?.trim() || 'image' };
-      if (linked) return [words];
-      return [{ ...child, type: child.type === 'image' ? 'link' : 'linkReference', children: [words] }];
+      const link = { ...child, type: child.type === 'image' ? 'link' : 'linkReference', children: [words] };
+      rewrite(link, keepBreaks);
+      return linked ? link.children : [link];
     }
     if (keepBreaks && child.type === 'text' && child.value) {
       return child.value.split(/\r\n|\r|\n/).flatMap((value, index): MarkdownNode[] => (
@@ -472,7 +475,7 @@ import { EndorsementButtons } from './WardRoomEndorsement';
 
 | Case | Runs | What it sees on the tree before its change |
 |---|---|---|
-| M-1 to M-14 | 28 | the file does not load, because the component does not exist |
+| M-1 to M-14 | 30 | the file does not load, because the component does not exist |
 | S-1, S-2, S-3 | 3 | an `<img>` with the remote address |
 | C-1 | 1 | `**Ready.**` as typed |
 | C-2 | 1 | **passes** (a guard: his and system rows stay as typed) |
@@ -486,7 +489,7 @@ import { EndorsementButtons } from './WardRoomEndorsement';
 | T-3 | 1 | the same |
 | T-4 | 1 | **passes** (a guard: no `ResizeObserver`) |
 
-New runs: 28 + 3 + 5 + 2 + 4 = **42**. The ported pin adds none.
+New runs: 30 + 3 + 5 + 2 + 4 = **44**. The ported pin adds none.
 
 The seams: S-1 to S-3 for BF-1140, C-5 and W-1 for the slice, and T-1 for BF-1141, each through the real surface. jsdom fetches no image, so "no request" is the probe's to show (section 12, Q-1).
 
@@ -608,6 +611,8 @@ describe('BF-1140 formatting', () => {
     ['a carriage return and a line feed', 'one\r\ntwo'],
     ['a hard break', 'one  \ntwo'],
     ['inside bold', '**one\ntwo**'],
+    ['inside an image', `![one\ntwo](${REMOTE})`],
+    ['inside a linked image', `[![one\ntwo](${REMOTE})](https://docs.example/a)`],
   ])('M-9 a line break in a message is one break: %s', (_kind, text) => {
     const { container } = render(<AgentMarkdown text={text} />);
     expect(container.querySelectorAll('p')).toHaveLength(1);
@@ -616,8 +621,9 @@ describe('BF-1140 formatting', () => {
   });
 
   it('M-10 a line break in a document flows', () => {
-    const { container } = render(<AgentMarkdown text={'one\ntwo'} asDocument />);
+    const { container } = render(<AgentMarkdown text={`one\ntwo ![three\nfour](${REMOTE})`} asDocument />);
     expect(container.querySelectorAll('p')).toHaveLength(1);
+    expect(container.querySelector('p')!.textContent).toBe('one\ntwo three\nfour');
     expect(container.querySelectorAll('br')).toHaveLength(0);
   });
 
@@ -1215,17 +1221,17 @@ No unit test pins the bubble's `pre-wrap`: a search for `pre-wrap|whiteSpace` ov
 
 ## 6. Mutation table
 
-27 rows. Each `old` is one line and occurs once in its file on the final tree, ignoring leading spaces. "(none)" removes the line. Killers are by reading. A named case fails with its row applied; others may fail too. A case with several runs is named without a label only when all its runs fail. Report a survivor to the Architect and do not weaken a test. Each mutant compiles under this tree's `strict` settings, by reading. A red that comes from a type or transform error is not a kill: report that row too. In rows 2, 3 and 5, `\|` stands for `|`.
+28 rows. Each `old` is one line and occurs once in its file on the final tree, ignoring leading spaces. "(none)" removes the line. Killers are by reading. A named case fails with its row applied; others may fail too. A case with several runs is named without a label only when all its runs fail. Report a survivor to the Architect and do not weaken a test. Each mutant compiles under this tree's `strict` settings, by reading. A red that comes from a type or transform error is not a kill: report that row too. In rows 2, 3 and 5, `\|` stands for `|`.
 
 | Row | Part | File | `old` | `new` | Killed by |
 |---|---|---|---|---|---|
-| 1 | 1140 | AM | `if (linked) return [words];` | (none) | M-5 |
+| 1 | 1140 | AM | `return linked ? link.children : [link];` | `return [link];` | M-5 |
 | 2 | 1140 | AM | `if (child.type === 'image' \|\| child.type === 'imageReference') {` | `if (child.type === 'image') {` | M-1 [full, collapsed and shortcut reference] |
-| 3 | 1140 | AM | `if (child.type === 'image' \|\| child.type === 'imageReference') {` | `if (['imageReference'].includes(child.type)) {` | M-1 [inline, protocol-relative, on the vessel], M-2, M-4, M-5, S-1, S-2, S-3, C-1, W-1 |
-| 4 | 1140 | AM | `rewrite(child, keepBreaks, linked);` | (none) | M-1, M-2, M-4, M-5, M-9 [a line feed, a carriage return and a line feed, inside bold], S-1, S-2, S-3, C-1, C-5, W-1 |
+| 3 | 1140 | AM | `if (child.type === 'image' \|\| child.type === 'imageReference') {` | `if (['imageReference'].includes(child.type)) {` | M-1 [inline, protocol-relative, on the vessel], M-2, M-4, M-5, M-9 [inside an image, inside a linked image], M-10, S-1, S-2, S-3, C-1, W-1 |
+| 4 | 1140 | AM | `rewrite(child, keepBreaks, linked);` | (none) | M-1, M-2, M-4, M-5, M-9 [a line feed, a carriage return and a line feed, inside bold, inside an image, inside a linked image], M-10, S-1, S-2, S-3, C-1, C-5, W-1 |
 | 5 | 1140 | AM | `const words: MarkdownNode = { type: 'text', value: child.alt?.trim() \|\| 'image' };` | `const words: MarkdownNode = { type: 'text', value: child.alt ?? '' };` | M-4 |
 | 6 | 1140 | AM | `if (keepBreaks && child.type === 'text' && child.value) {` | `if (child.type === 'text' && child.value) {` | M-10, S-3 |
-| 7 | 1140 | AM | `if (keepBreaks && child.type === 'text' && child.value) {` | `if (!keepBreaks && child.type === 'text' && child.value) {` | M-9 [a line feed, a carriage return and a line feed, inside bold], M-10, S-1, S-3, C-5, W-1 |
+| 7 | 1140 | AM | `if (keepBreaks && child.type === 'text' && child.value) {` | `if (!keepBreaks && child.type === 'text' && child.value) {` | M-9 [a line feed, a carriage return and a line feed, inside bold, inside an image, inside a linked image], M-10, S-1, S-3, C-5, W-1 |
 | 8 | 1140 | AM | `a: ({ href, title, children }) => (href` | `a: ({ href, title, children }) => (true` | M-2, M-7 |
 | 9 | 1140 | AM | `? <a href={href} title={title} target="_blank" rel="noopener noreferrer" style={{ color: LINK }}>{children}</a>` | `? <a href={href} title={title} style={{ color: LINK }}>{children}</a>` | M-6, S-1, S-2, S-3, C-1, W-1 |
 | 10 | 1140 | AM | `ol: ({ start, children }) => <ol start={start} style={LIST}>{children}</ol>,` | `ol: ({ children }) => <ol style={LIST}>{children}</ol>,` | M-8, C-3 |
@@ -1246,6 +1252,7 @@ No unit test pins the bubble's `pre-wrap`: a search for `pre-wrap|whiteSpace` ov
 | 25 | 1141 | PT | `if (pinnedToBottomRef.current) box.scrollTop = box.scrollHeight;` | (none) | T-1, T-3 |
 | 26 | 1141 | PT | `}, [showTranscript]);` | `}, []);` | T-3 |
 | 27 | 1141 | PT | `return () => observer.disconnect();` | (none) | T-3 |
+| 28 | 1140 | AM | `rewrite(link, keepBreaks);` | (none) | M-9 [inside an image, inside a linked image] |
 
 - Rows 22 and 23 also turn the `a2ui` pin red, so judge them by C-2 alone.
 - Removing the `typeof ResizeObserver` guard has no row. It would turn T-4 and every other mounted test of PT red.
@@ -1271,14 +1278,14 @@ Each run is guarded: one worker, a 1,024 MB cap and about 290 s. C is the larges
 
 **Base counts**
 
-Measured on the base tree on 2026-12-26, 14:39 to 14:41Z, on an idle host, each run through the guarded wrapper. All passed.
+Tests, time and peak were measured on the base tree on 2026-12-26, 14:39 to 14:41Z, on an idle host, each run through the guarded wrapper. All passed. That capture held no console output, so the act lines were measured later the same day, on a clean copy of the same `ui/` tree, through the wrapper with `--reporter=verbose`: the `not wrapped in act` lines of each run's stderr, counted by file under its `stderr | <file>` headers. The test counts were the same.
 
 | Run | Files | Tests | act lines | Time | Peak |
 |---|---|---|---|---|---|
-| C | 12 | 74 | 0 | 31.5 s | 412 MB |
-| D | 4 | 54 | 0 | 15.8 s | 467 MB |
-| E without its two new files | 7 | 140 | 0 | 19.1 s | 548 MB |
-| F | 11 | 208 | 0 | 37.2 s | 472 MB |
+| C | 12 | 74 | 1 | 31.5 s | 412 MB |
+| D | 4 | 54 | 236 | 15.8 s | 467 MB |
+| E without its two new files | 7 | 140 | 1 | 19.1 s | 548 MB |
+| F | 11 | 208 | 27 | 37.2 s | 472 MB |
 
 Per file, where known:
 
@@ -1288,13 +1295,25 @@ Per file, where known:
 | `bf664`, `a2ui`, `WardRoomPostItem`, `ArtifactDrawer.markdown-render` | 11, 14, 7, 1 | counted by reading |
 | all others | not measured | the run totals above are the oracle |
 
-BF-1137's Build notes counted 3 act lines for `ProfileChatTabVoice` and 1 for `crewScope.f264`. They were measured under load, beside the other lane's gates. Both files read 0 when run alone at 14:44Z on the idle host.
+Act lines per file on the base. Every other file of Runs C to F reads 0.
+
+| Run | File | act lines |
+|---|---|---|
+| C | `ArtifactDrawer.version-selector` | 1 |
+| D | `BuildQueueApprove.bf937` | 20 |
+| D | `BuildReview.bf978` | 216 |
+| E | `bf664` | 1 |
+| F | `ProfileChatTabVoice` | 3 |
+| F | `crewScope.f264` | 1 |
+| F | `crewSession` | 23 |
+
+BF-1137's Build notes counted 3 act lines for `ProfileChatTabVoice` and 1 for `crewScope.f264`, and both figures were right.
 
 | Step | Do | Oracle |
 |---|---|---|
-| Base | the orchestrator, before any change: Runs C, D, E (without its two new files) and F. Done on 2026-12-26 | all pass: C 74, D 54, E 140, F 208; 0 `not wrapped in act` lines in each |
+| Base | the orchestrator, before any change: Runs C, D, E (without its two new files) and F. Done on 2026-12-26 | all pass: C 74, D 54, E 140, F 208; `not wrapped in act` lines: C 1, D 236, E 1, F 27 |
 | M1 | the Builder reproduces Run C's base, then adds TA-1 and TA-2; Runs A and B | C: 74 pass. A: the file does not load (`AgentMarkdown` cannot be resolved). B: 3 of 3 fail, each at the `<img>` count |
-| M2 | A-1 to A-8; Runs A to D | all pass: A 28, B 3, C 74, D 54 |
+| M2 | A-1 to A-8; Runs A to D | all pass: A 30, B 3, C 74, D 54; act lines C 1, D 236 |
 | Review 1, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only) on BF-1140; the orchestrator commits it | |
 | M3 | TB-1 to TB-3; Run E | 147 run. 7 fail: C-1, C-3 (at `Before`, after its premises), C-4, C-5, W-1 (both) and the `a2ui` pin. The other 140 pass, C-2 among them |
 | M4 | B-1 to B-6; Runs C, E and F | all pass: C 74, E 147, F 208 |
@@ -1302,14 +1321,14 @@ BF-1137's Build notes counted 3 act lines for `ProfileChatTabVoice` and 1 for `c
 | M5 | TC-1; Run E | 151 run. 3 fail: T-1, T-2 and T-3. The other 148 pass, T-4 among them |
 | M6 | C-1 of section 3 (PT); Runs E and F | all pass: E 151 (`bf664` 15), F 208 |
 | Review 3, commit 3 | the same for BF-1141 | |
-| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the probe | exit 0; section 12's counts; 27 rows killed; section 12's rows |
+| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the probe | exit 0; section 12's counts; 28 rows killed; section 12's rows |
 | M7 | the documents, after merging `origin/main`; commit 4 | the ledger check exits 0 |
 
 While the host is shared, the Builder runs one guarded Vitest process at a time, and M1 to M6 need nothing else. `npx tsc -b` runs before commit 1 if the host allows it, and before the push in any case.
 
 If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit. If `npx tsc -b` rejects a type in AM, report the message: the plugin and `components` types were read, not compiled.
 
-**`not wrapped in act` lines.** The change adds no state and no asynchronous step, so no change is expected in an existing file. That is by reading. The base reads 0 in Runs C, D, E and F on an idle host, and a count taken beside another lane's gate can be higher. At risk are the files that mount the crew room and send: `ProfileChatTabVoice`, `crewScope.f264`, `openMicSend.bf1135`, `groupsend`, and in the whole suite `bf292`, `bf293` and `bf918`. Where a count differs, run that file three times on each tree and report it. Silence nothing.
+**`not wrapped in act` lines.** The change adds no state and no asynchronous step, so no change is expected in an existing file. The base reads 1 in Run C, 236 in Run D, 1 in Run E without its two new files, and 27 in Run F, by file as in the table above. Revision 1's BF-1140 candidate read the same in Runs C and D. Run with `--reporter=verbose` and count stderr by its `stderr | <file>` headers; a log without console output proves nothing. After each milestone a file's count must equal its base count, and a different count is a finding. At risk are the files that mount the crew room and send: `ProfileChatTabVoice`, `crewScope.f264`, `openMicSend.bf1135`, `groupsend`, and in the whole suite `bf292`, `bf293` and `bf918`, which have no base count here, so measure them on the base tree before you compare. The new test files and T-1 to T-4 have no base either: report their lines. Where a count differs, run that file three times on each tree and report all the counts with the finding. Silence nothing.
 
 ## 8. What does not change
 
@@ -1343,6 +1362,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 4. The Captain's text in the main chat is not rendered.
 5. A mounted instance whose props do not change does not parse its text again. A new mount does.
 6. The comments and section 2's Limits say what the code does.
+7. In a message a single line break is one break, also in the words of an image, inside a link or not. In a document it flows. The Limits name the one exception.
 
 **The slice**
 
@@ -1423,7 +1443,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
   - Crew replies show bold, lists and code. His own messages show what he typed.
   - Ward Room replies keep their lines and lists.
   - The newest words stay in view when a line or strip makes the chat shorter, unless he has scrolled up.
-- `npx tsc -b`, and the whole UI suite on the candidate. Against the base (592 files, 7,223 passed, 1 skipped, BF-1137's final files): **596 files, 7,265 passed, 1 skipped**, if main adds none. Every `IntentSurface` file must be among those that ran.
+- `npx tsc -b`, and the whole UI suite on the candidate. Against the base (592 files, 7,223 passed, 1 skipped, BF-1137's final files): **596 files, 7,267 passed, 1 skipped**, if main adds none. Every `IntentSurface` file must be among those that ran.
 
 **Orchestrator, in Chromium, before the pull request.** The lab tree made equal to the candidate and proved by hash, then the same probe on the base. Reuse the BF-1137 probe: its fixtures, the held chat POST, `treeIdentity` and the hygiene check. The tree identity also takes the digests of AM, IX, IS, WT, WP and AV. The probe is reviewed before it runs.
 
@@ -1484,7 +1504,7 @@ The probe does not exercise the desktop window, a host lookup, a real model's re
 ## 13. Acceptance criteria
 
 1. Every case of section 4 behaves as its table says, on the base and on the candidate.
-2. All 27 mutation rows are killed.
+2. All 28 mutation rows are killed.
 3. `npx tsc -b` exits 0, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
 4. The probe's six rows pass at their sizes, with their premises, and Q-1's base shows its requests.
 5. No file outside section 0's list changes, apart from the tests and documents named here.
@@ -1522,6 +1542,8 @@ The probe does not exercise the desktop window, a host lookup, a real model's re
 | only two handlers make an `img` | `mdast-util-to-hast/lib/handlers/image.js:32`, `image-reference.js:36` |
 | a link reference is resolved from the same definitions | `link-reference.js:22-29` |
 | a hard break is a `<br>` followed by a line feed | `break.js:21` |
+| an image's alt text keeps a plain line break and drops a hard one | `mdast-util-from-markdown/lib/index.js:91, 113-114, 669-682, 804-817`; `mdast-util-to-string/lib/index.js:52-72` |
+| a line feed left in a text makes no `<br>` | `mdast-util-to-hast/lib/handlers/text.js:19-23` |
 | the text of a code block that is not empty ends with a line feed, and an empty block has no text; a code span holds none | `code.js:18`; `inline-code.js:19` |
 | a definition line is not shown | `mdast-util-to-hast/lib/handlers/index.js:61` |
 | the page's reset | IX:14 |
