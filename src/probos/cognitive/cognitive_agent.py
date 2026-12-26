@@ -11407,6 +11407,15 @@ class CognitiveAgent(BaseAgent):
                 _sh_segments.append("")
                 _emit("session_history", _sh_segments)
 
+            # AD-1421 S1 (#2066): the ship's record of the calls behind this agent's own recent replies in this
+            # conversation. Switch off, a group turn, no conversation id or no traced reply: nothing is added. Read
+            # nothing here: each read belongs inside own_trace_for_prompt's guard, so that none can end this prompt.
+            from probos.cognitive.own_trace import own_trace_for_prompt
+
+            _own_trace = await own_trace_for_prompt(self, params, observation)
+            if _own_trace:
+                _emit("own_trace", _own_trace)
+
             # AD-572: Active game state awareness in DM path
             active_game_ctx = self._build_active_game_context()
             if active_game_ctx:

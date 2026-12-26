@@ -12,17 +12,17 @@ baseline_id: ad-1185-config-profiles-v1
 tracking_issue: 1121
 smoke_test_node_id: tests/test_ad1185_config_profiles.py::test_supported_profile_boots_and_reads_a_file
 census:
-  measured_at_commit: AD-1362 (issue 1859) adds qualification.distractor_answer_probe_enabled, default-False and not
-    armed by config/system.yaml, to the counts of AD-1302 S1 (issue 1355); every other count is unchanged (that
-    entry measured 460, 240, 220, 86 and 154)
+  measured_at_commit: AD-1421 S1 (issue 2066) adds dm_agentic.own_trace_context_enabled, default-False and not
+    armed by config/system.yaml, to the counts of AD-1362 (issue 1859); every other count is unchanged (that
+    entry measured 461, 241, 220, 86 and 155)
   instrument: scripts/check_config_profiles.py default_false_flags() -- walks the nested Pydantic
     model tree from SystemConfig, each model type visited once per path, cycle-guarded. Armed
     counts compare against config/system.yaml loaded through load_config.
-  boolean_fields_reachable: 461
-  default_false: 241
+  boolean_fields_reachable: 462
+  default_false: 242
   default_true: 220
   default_false_armed_by_system_yaml: 86
-  default_false_never_armed: 155
+  default_false_never_armed: 156
   unattributable_deltas:
   - measure: default-OFF boolean count
     this_manifest: 202
@@ -611,6 +611,17 @@ flags:
     it. In plan mode the model is offered only read-only tools and a withheld call is refused
     without running; /mode execute restores the full offer. The OFF test proves a stored record
     inert and the model's request unchanged.
+  external_dependency: null
+  requires:
+  - dm_agentic.enabled
+  conflicts_with: []
+- path: dm_agentic.own_trace_context_enabled
+  kind: consent-gate
+  profiles: []
+  evidence_to_promote: Not promotable by a test. Arming it changes what a crew member is shown in a one-to-one
+    conversation (the tool trace of its own recent replies, AD-1421, issue 2066) and how it explains itself; arming
+    it is the Captain's decision. tests/test_ad1421_s1_own_trace.py proves the calls of a real past run reach the
+    next prompt when it is on, and that no store is read and the prompt is the base's when it is off.
   external_dependency: null
   requires:
   - dm_agentic.enabled
