@@ -1622,6 +1622,13 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // while they are reading an earlier turn. Starts pinned (fresh view).
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const pinnedToBottomRef = useRef(true);
+  // BF-1141 (#2034 F360): the two instant moves to the end, the jump and the observer's below, go through here. The
+  // position a move reached is kept until the next scroll event, which can arrive after the box has changed again.
+  const movedToRef = useRef<number | null>(null);
+  const goToEnd = (el: HTMLElement): void => {
+    el.scrollTop = el.scrollHeight;
+    movedToRef.current = el.scrollTop; // read back: the browser stops at the end of the content
+  };
 
   // AD-1056 / BF-664: scroll management. Context switches, transcript remounts,
   // initial history, and replacement/bulk loads snap INSTANTLY. Ordinary and
@@ -1670,7 +1677,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     if (decision.jump) {
       pinnedToBottomRef.current = true;
       const el = scrollContainerRef.current;
-      if (el) el.scrollTop = el.scrollHeight;
+      if (el) goToEnd(el);
       else messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
       return;
     }
@@ -1687,6 +1694,19 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       return () => cancelAnimationFrame(frameId);
     }
   }, [messages.length, currentTailId, agentId, activeThreadId, showTranscript]);
+
+  // BF-1141 (#2034 F360): the transcript's box gets shorter when a line appears above the composer or a strip above the
+  // chat, and a box that shrinks does not scroll. While the view is at its end it goes to the new end; when the Captain
+  // has scrolled up it is left alone. The box is a new element each time the transcript is shown again.
+  useEffect(() => {
+    const box = scrollContainerRef.current;
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (pinnedToBottomRef.current) goToEnd(box);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [showTranscript]);
 
   // AD-1075: independently resize the meeting transcript. In a meeting the
   // avatar gallery (MeetingView) is flex:1 and the transcript was a fixed
@@ -2906,7 +2926,11 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         aria-relevant="additions text"
         aria-label="Conversation transcript"
         onScroll={() => {
-          pinnedToBottomRef.current = isPinnedToBottom(scrollContainerRef.current);
+          // BF-1141: the event of our own move leaves the pin as it was. Every other event is judged by the box as it is.
+          const box = scrollContainerRef.current;
+          const isOurMove = box !== null && box.scrollTop === movedToRef.current;
+          movedToRef.current = null; // the next event is another move
+          if (!isOurMove) pinnedToBottomRef.current = isPinnedToBottom(box);
         }}
         style={{
         flex: 1,

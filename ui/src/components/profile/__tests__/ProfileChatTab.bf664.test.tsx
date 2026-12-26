@@ -527,6 +527,164 @@ describe('BF-664 mounted cold-buffer cap', () => {
   });
 });
 
+describe('BF-1141 (#2034 F360): the transcript stays at its end when its box changes size', () => {
+  type Observed = { fire: () => void; targets: Element[]; live: boolean };
+  let observed: Observed[];
+
+  const watching = (element: Element): boolean => observed.some((o) => o.live && o.targets.includes(element));
+
+  function resize(element: HTMLElement, clientHeight: number): void {
+    metricClientHeight = clientHeight;
+    act(() => {
+      for (const o of observed) if (o.live && o.targets.includes(element)) o.fire();
+    });
+  }
+
+  /** A browser's setter: the position stops at the end of the content. The writes are recorded as they were asked for. */
+  function clampScrollTop(): void {
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
+      configurable: true,
+      get(this: HTMLElement) { return scrollPositions.get(this) ?? 0; },
+      set(this: HTMLElement, value: number) {
+        scrollPositions.set(this, Math.max(0, Math.min(value, metricScrollHeight - metricClientHeight)));
+        scrollTopWrites.push({ element: this, value });
+      },
+    });
+  }
+
+  beforeEach(() => {
+    observed = [];
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly record: Observed;
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { fire: () => callback([], this as unknown as ResizeObserver), targets: [], live: true };
+        observed.push(this.record);
+      }
+      observe(target: Element): void { this.record.targets.push(target); }
+      unobserve(): void {}
+      disconnect(): void { this.record.live = false; }
+    });
+  });
+
+  it('T-1 a view at its end goes to the new end, each time the box gets shorter', async () => {
+    seedActiveThread('thread-shrink', mkMessages(20, 'shrink'));
+    render(<ProfileChatTab agentId={AGENT_ID} threadId="thread-shrink" />);
+    const transcript = await screen.findByTestId('chat-transcript') as HTMLElement;
+    setScrollPosition(transcript, 1_500);
+
+    scrollTopWrites = [];
+    resize(transcript, 429);
+    expect(scrollTopWrites).toEqual([{ element: transcript, value: 2_000 }]);
+
+    scrollPositions.set(transcript, 1_571);
+    scrollTopWrites = [];
+    resize(transcript, 333);
+    expect(scrollTopWrites).toEqual([{ element: transcript, value: 2_000 }]);
+  });
+
+  it('T-2 a view he has scrolled up is left alone', async () => {
+    seedActiveThread('thread-up', mkMessages(20, 'up'));
+    render(<ProfileChatTab agentId={AGENT_ID} threadId="thread-up" />);
+    const transcript = await screen.findByTestId('chat-transcript') as HTMLElement;
+    setScrollPosition(transcript, 100);
+    expect(watching(transcript)).toBe(true); // premise: a resize would be heard
+
+    scrollTopWrites = [];
+    resize(transcript, 333);
+    expect(scrollTopWrites).toHaveLength(0);
+  });
+
+  it('T-3 the observer follows the box when the transcript is hidden, shown again and closed', async () => {
+    seedActiveThread('thread-again', mkMessages(20, 'again'), true);
+    const view = render(<ProfileChatTab agentId={AGENT_ID} threadId="thread-again" />);
+    const first = await screen.findByTestId('chat-transcript') as HTMLElement;
+    expect(watching(first)).toBe(true);
+
+    act(() => { useStore.setState({ meetingChatVisible: false }); });
+    expect(watching(first)).toBe(false);
+
+    act(() => { useStore.setState({ meetingChatVisible: true }); });
+    const second = screen.getByTestId('chat-transcript') as HTMLElement;
+    expect(second).not.toBe(first);
+    scrollTopWrites = [];
+    resize(second, 333);
+    expect(scrollTopWrites).toEqual([{ element: second, value: 2_000 }]);
+
+    view.unmount();
+    expect(watching(second)).toBe(false);
+  });
+
+  it('T-4 without ResizeObserver the chat still opens at its end', async () => {
+    vi.stubGlobal('ResizeObserver', undefined);
+    seedActiveThread('thread-none', mkMessages(20, 'none'));
+    render(<ProfileChatTab agentId={AGENT_ID} threadId="thread-none" />);
+    const transcript = await screen.findByTestId('chat-transcript') as HTMLElement;
+    expect(transcript.scrollTop).toBe(2_000);
+  });
+
+  it('T-5 the scroll event of our own move does not end the following when the box has shrunk again', async () => {
+    clampScrollTop();
+    seedActiveThread('thread-late', mkMessages(20, 'late'));
+    render(<ProfileChatTab agentId={AGENT_ID} threadId="thread-late" />);
+    const transcript = await screen.findByTestId('chat-transcript') as HTMLElement;
+
+    // A browser's order: the box shrinks, the event of the last move arrives (100 px short now), the observer runs. The
+    // last move is the jump that opened the chat, and then the observer's own.
+    for (const height of [400, 300]) {
+      metricClientHeight = height;
+      fireEvent.scroll(transcript);
+      scrollTopWrites = [];
+      resize(transcript, height);
+      expect(scrollTopWrites).toEqual([{ element: transcript, value: 2_000 }]);
+    }
+  });
+
+  it('T-6 his own scroll in that gap is judged by the box as it is, and he is followed again at the end', async () => {
+    clampScrollTop();
+    seedActiveThread('thread-reader', mkMessages(20, 'reader'));
+    render(<ProfileChatTab agentId={AGENT_ID} threadId="thread-reader" />);
+    const transcript = await screen.findByTestId('chat-transcript') as HTMLElement;
+
+    metricClientHeight = 400;
+    setScrollPosition(transcript, 1_450); // he scrolls up, to 150 px from the end, before the observer runs
+    scrollTopWrites = [];
+    resize(transcript, 400);
+    resize(transcript, 500); // 50 px from the end now, with no scroll event
+    resize(transcript, 400);
+    expect(scrollTopWrites).toHaveLength(0);
+
+    resize(transcript, 500);
+    setScrollPosition(transcript, 1_500); // back at the end, at the position where the chat opened
+    resize(transcript, 400);
+    expect(scrollTopWrites).toEqual([{ element: transcript, value: 2_000 }]);
+  });
+
+  it('T-7 the scroll event of a jump does not end the following when the observer never saw that size', async () => {
+    clampScrollTop();
+    seedActiveThread('thread-one', mkMessages(20, 'one'));
+    useStore.setState({
+      chatThreads: new Map([
+        ['thread-one', mkThread('thread-one')],
+        ['thread-two', mkThread('thread-two')],
+      ]),
+    });
+    useStore.getState().setThreadMessages('thread-two', mkMessages(20, 'two'));
+    const view = render(<ProfileChatTab agentId={AGENT_ID} threadId="thread-one" />);
+    const transcript = await screen.findByTestId('chat-transcript') as HTMLElement;
+    resize(transcript, 300); // the last size the observer sees
+
+    metricClientHeight = 500;
+    view.rerender(<ProfileChatTab agentId={AGENT_ID} threadId="thread-two" />);
+    expect(transcript.scrollTop).toBe(1_500); // premise: the jump went to the end of the larger box
+
+    metricClientHeight = 400;
+    fireEvent.scroll(transcript); // the jump's event, 100 px short now
+    scrollTopWrites = [];
+    resize(transcript, 400);
+    expect(scrollTopWrites).toEqual([{ element: transcript, value: 2_000 }]);
+  });
+});
+
 describe('BF-664 mounted load, context, visibility, and cleanup', () => {
   it('jumps directly when an initial active-thread load resolves with 200 messages', async () => {
     seedActiveThread('thread-load', []);
