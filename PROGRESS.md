@@ -1,5 +1,13 @@
 # ProbOS Progress
 
+**#2066 (2026-12-26), AD-1421 slice 1 -- in a direct conversation an agent can see the ship's record of its own recent tool calls.**
+- **Why.** An agent asked why it did something answered from memory. The ship keeps an exact trace of the calls behind each reply, and no prompt on any path held it.
+- **Change.** With `dm_agentic.own_trace_context_enabled` on, a one-to-one prompt lists the calls behind up to three of the agent's newest traced replies in that conversation: masked, bounded, one outcome word each. The section asks the agent to cite the trace and to call an unsupported reason a hypothesis.
+- **Off by default.** Then no store is read and the prompt is as before. Arming it is the Captain's decision; the recommendation is to read one real section first.
+- **Limits.** A trace records calls, not reasons, and only the last tool run of a reply. Tool results are not shown. No test without a model shows that an agent follows the instruction.
+- **Remaining on #2066.** One-to-one rows that lose the reference, the Ward Room and agent work, and a read tool for older actions.
+- **Contract.** `prompts/ad-1421-s1-an-agent-sees-its-own-tool-trace-in-a-direct-conversation.md`.
+
 **#1859 (2026-12-26), AD-1362 -- two arms measure recall when near-misses sit beside the true memory.**
 - **Why.** The probes asked whether an agent recalls a fact, among facts that are nothing alike. They did not ask whether it recalls the right one when an episode beside it differs in one detail.
 - **Change.** Six facts, each with two near-misses that differ in one named constraint. A new tier-1 test, `distractor_retrieval_benchmark`, runs with every qualification run and records where recall ranks the true episode with none, one and two near-misses. A new tier-2 test, `distractor_answer_probe`, asks the agent and reads each answer as correct, distractor, abstained or other.

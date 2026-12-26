@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2066 -- AD-1421 slice 1: an agent explains its action from the record, and the record is shown, not guessed for (2026-12-26, #2066)
+- **The rule.** What an agent did comes from its tool trace. A reason that the trace does not support is said as a hypothesis. The trace never claims to hold reasons.
+- **The signal is structural.** The section appears when the agent's own rows in this conversation carry a trace. No classifier decides whether a sentence asks about the agent.
+- **One masking policy.** Request text goes through `build_consulted_receipt`, as on the read route. Results and error texts stay out.
+- **Rejected.** A pattern for "why" questions, a second model that judges the reason, tool results in the prompt, and trace rows in the conversation.
+
 ### #1859 -- AD-1362: a trial that plants records tells the agent, and runs only with the notice (2026-12-26, #1859)
 - **The rule.** The answer arm of the near-miss probes is a trial under the Captain's rules of 2026-10-20 (#1123). It refuses to run outside a session with the harness's notice, and each question says that fictional records were placed in the agent's memory. A new probe that seeds memory and then asks the agent does the same.
 - **The recall query stays the question.** The note begins after the 200 characters that recall reads, so the honest prompt does not change what is measured.
