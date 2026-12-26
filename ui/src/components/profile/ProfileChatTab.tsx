@@ -90,6 +90,7 @@ import { isNoReplyLine, useCallStatus } from './callStatus';
 import { CallMenu } from './CallMenu';
 // BF-1023 (#1956): a call reopened soon after the thread's last exchange opens without a greeting.
 import { hasRecentExchange } from './callGreetingRecency';
+import { AgentMarkdown } from '../ui/AgentMarkdown';
 import { Button } from '../ui/Button';
 import { repairThreadMessages, setMeetingActive, getOrCreateAgentThread, getThread } from '../sidebar/threadApi';
 import { startCameraStream, stopCameraStream } from '../../hooks/useCameraStream';
@@ -268,15 +269,20 @@ function localSttHealthy(health: VoiceHealth | null): boolean {
  *  AD-811a: also replaces ``[A2UI: name vN - choice]`` stubs with the
  *  interactive A2UIChoiceCard (tested BEFORE the artifact stub). The
  *  optional ``onA2UIChoice`` callback receives the Captain's pick and
- *  posts it back through the chat ``sendText`` route. */
+ *  posts it back through the chat ``sendText`` route.
+ *
+ *  AD-1202 (#2034 F3): with ``markdown`` (an agent's row) the lines between cards are rendered as Markdown, one text
+ *  per run of lines; a run of blank lines alone is left out. Without it (the Captain's and system rows) each line is
+ *  shown as it was written. */
 function renderMessageBodyWithArtifacts(
   text: string, threadId: string | undefined,
   onA2UIChoice?: (option: string) => void,
   onArtifactOpen?: ArtifactOpenCallback,
+  markdown = false,
 ): React.ReactNode {
   if (!text) return text;
   const lines = text.split('\n');
-  return lines.map((line, idx) => {
+  const cardAt = (line: string, idx: number): React.ReactNode => {
     const isLast = idx === lines.length - 1;
     // AD-811a: A2UI choice stub takes precedence over the artifact stub.
     // AD-811b: dispatch on the parsed kind (choice -> A2UIChoiceCard,
@@ -331,12 +337,33 @@ function renderMessageBodyWithArtifacts(
         </span>
       );
     }
-    return (
+    return null;
+  };
+  if (!markdown) {
+    return lines.map((line, idx) => cardAt(line, idx) ?? (
       <span key={idx}>
-        {line}{!isLast && '\n'}
+        {line}{idx < lines.length - 1 && '\n'}
       </span>
-    );
+    ));
+  }
+  const parts: React.ReactNode[] = [];
+  let run: string[] = [];
+  const endRun = (): void => {
+    const words = run.join('\n');
+    run = [];
+    if (words.trim()) parts.push(<AgentMarkdown key={`text-${parts.length}`} text={words} />);
+  };
+  lines.forEach((line, idx) => {
+    const card = cardAt(line, idx);
+    if (card === null) {
+      run.push(line);
+      return;
+    }
+    endRun(); // the lines before this card
+    parts.push(card);
   });
+  endRun(); // the lines after the last card
+  return parts;
 }
 
 // AD-1056: a calendar-day separator row in the transcript (Today / Yesterday /
@@ -2909,7 +2936,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
             // prop gated every A2UI + AD-797 artifact card off to plain stub
             // text (1:1 AND group). activeThreadId is the same id the send path
             // and transcript selection already use.
-            body={renderMessageBodyWithArtifacts(item.msg.text, activeThreadId, (opt) => sendText(opt), onArtifactOpen)}
+            body={renderMessageBodyWithArtifacts(item.msg.text, activeThreadId, (opt) => sendText(opt), onArtifactOpen, item.msg.role === 'agent')}
           />
           )
         ))}
