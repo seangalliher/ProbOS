@@ -12,6 +12,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from probos.knowledge.archive_store import ARCHIVE_ORIGIN_NOTICE, holds_archive_label  # AD-1341 S2 (A2)
+from probos.tools.untrusted_text import frame_untrusted_text, holds_untrusted_text  # BF-1136 S2 (#2274)
 from probos.types import LLMRequest
 
 if TYPE_CHECKING:
@@ -146,6 +147,13 @@ class SessionCompactor:
         # puts the archive origin notice first, so restated archive knowledge never reaches the next request
         # unlabelled. It cannot say which sentence is archived (RS2-9).
         notice = f"{ARCHIVE_ORIGIN_NOTICE}\n" if holds_archive_label(older_text) else ""
+        # BF-1136 S2 (#2274): a summary by a model that read framed web text is text a page could have shaped, so it
+        # is framed as the page was. A later compaction finds this frame and frames its own summary too.
+        # ``str``: a model's content is not checked to be text, and the line below shows any value.
+        if holds_untrusted_text(older_text):
+            summary = frame_untrusted_text(
+                str(summary), "a model that summarised your earlier steps, web text among them,",
+            )
         summary_msg: dict = {
             "role": "user",
             "content": f"[CONTEXT SUMMARY — earlier exchanges]\n{notice}{summary}",

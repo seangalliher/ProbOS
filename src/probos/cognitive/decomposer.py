@@ -16,6 +16,7 @@ from probos.cognitive.prompt_builder import PromptBuilder, get_platform_context
 from probos.cognitive.working_memory import WorkingMemoryManager, WorkingMemorySnapshot
 from probos.events import EventType
 from probos.security.secret_masking import RouteTextMask, SecretMasker, secret_masker_of
+from probos.tools.untrusted_text import frame_untrusted_text, names_a_web_tool  # BF-1136 S2 (#2274)
 from probos.types import ConsensusOutcome, IntentDescriptor, LLMRequest, TaskDAG, TaskNode, Episode, AttentionEntry
 
 if TYPE_CHECKING:
@@ -482,6 +483,10 @@ class IntentDecomposer:
             for node in dag.nodes:
                 node_result = results.get(node.id, {})
                 summary = _summarize_node_result(node_result, clip=mask.clip)
+                # BF-1136 S2 (#2274): the cap below may take the frame's last line. Only the ship's truncation line
+                # follows such a cut, so no web text stands outside a frame.
+                if names_a_web_tool(node.intent):
+                    summary = frame_untrusted_text(summary, node.intent)
                 status = getattr(node, "status", "unknown")
                 result_parts.append(
                     f"- [{status}] {node.intent}({node.params}): {summary}"

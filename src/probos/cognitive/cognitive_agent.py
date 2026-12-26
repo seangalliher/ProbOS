@@ -59,6 +59,7 @@ from probos.cognitive.output_grounding import (  # BF-922
     shown_hex_runs,
 )
 from probos.cognitive.sub_task import CHAIN_PRIORITY_KEY, SubTaskResult, decided_actions  # BF-688; the others: BF-1016
+from probos.tools.untrusted_text import PARTIAL_TEXT_EXCEPTION, frame_untrusted_text, names_a_web_tool  # BF-1136 S2
 from probos.utils import format_duration
 from probos.utils.loop_stall import loop_late_ms  # AD-1390 (#1966)
 from probos.utils.step_timing import begin_stages, mark_stage, own_stages, write_stages  # AD-1390 (#1966): log-only
@@ -1166,6 +1167,23 @@ def _conversational_thread_id(
         "thread_id" in observation,
     )
     return resolved
+
+
+def _split_web_steps(params: Any) -> tuple[Any, dict[str, Any]]:
+    """BF-1136 S2 (#2274): ``params`` without the results of earlier web steps, and those results.
+
+    ``DAGExecutor`` gives a step the result of each step it depends on, under ``$<step id>``.
+    """
+    if not isinstance(params, dict):
+        return params, {}
+    web = {
+        key: value for key, value in params.items()
+        if isinstance(key, str) and key.startswith("$") and isinstance(value, dict)
+        and names_a_web_tool(value.get("intent"))
+    }
+    if not web:
+        return params, {}
+    return {key: value for key, value in params.items() if key not in web}, web
 
 
 def _notebook_block_lines(nb_content: Mapping[str, Any]) -> list[str]:
@@ -12039,12 +12057,20 @@ class CognitiveAgent(BaseAgent):
             return "\n".join(pt_parts)
 
         parts = [f"Intent: {intent_name}"]
-        if params:
-            parts.append(f"Parameters: {params}")
+        own, web = _split_web_steps(params)
+        if own:
+            parts.append(f"Parameters: {own}")
+        if web:
+            parts.append(
+                "Parameters from earlier steps:\n" + frame_untrusted_text(str(web), "an earlier web step")
+            )
         if observation.get("context"):
             parts.append(f"Context: {observation['context']}")
         if observation.get("fetched_content"):
-            parts.append(f"Fetched content:\n{observation['fetched_content']}")
+            fetched = observation["fetched_content"]
+            if not self._fetched_content_is_ships_own:
+                fetched = frame_untrusted_text(str(fetched), "a web fetch", exception=PARTIAL_TEXT_EXCEPTION)
+            parts.append(f"Fetched content:\n{fetched}")
         # AD-535: Include procedure guidance hints for Level 2 (Guided) replay
         if observation.get("procedure_guidance"):
             parts.append(f"\n--- Suggested approach ---\n{observation['procedure_guidance']}")
@@ -13618,6 +13644,10 @@ class CognitiveAgent(BaseAgent):
     #: determined the answer. The allowlist above makes the key *reachable*;
     #: it cannot make it *complete*. This is the substantive reason
     #: ``cognitive.decision_cache_enabled`` defaults to off.
+
+    #: BF-1136 S2 (#2274): ``fetched_content`` is shown to the model as untrusted text unless the class says that it
+    #: is the ship's own (a note, a list). The default is the safe one: an agent the ship designs sets only the text.
+    _fetched_content_is_ships_own: ClassVar[bool] = False
 
     def _compute_cache_key(self, observation: dict) -> str:
         """Compute a deterministic hash from instructions + allowlisted fields."""
