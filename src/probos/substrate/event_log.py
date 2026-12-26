@@ -140,7 +140,7 @@ def _is_no_active_transaction(exc: BaseException) -> bool:
 def _bounded_redacted_text(value: object, cap: int) -> tuple[str, bool]:
     if type(value) is not str:
         raise ValueError("event_log_query_invalid:stored_text")
-    redacted = PIIRedactor.redact_all(value)
+    redacted = PIIRedactor.redact_all(value.encode("utf-8", "replace").decode("utf-8"))  # a lone surrogate: "?"
     if len(redacted) <= cap:
         return redacted, False
     prefix_length = max(0, cap - len(_TRUNCATION_MARKER))

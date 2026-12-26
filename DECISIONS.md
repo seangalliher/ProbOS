@@ -23,6 +23,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **Rejected.** An allowlist of image hosts; `rehype-raw`; a new dependency for line breaks.
 - **Whose text (AD-1202's safe rich content slice, #1142, F3).** In crew rooms and quarters an agent's rows are rendered, while the Captain's and system rows stay as written. In the Ward Room every post is rendered, his included, as a thread's first post already was. The lines between cards are rendered; the cards are found line by line, as before.
 
+### #1982 -- AD-1400 item A3: stored text is made encodable where it is read (2026-12-26, #1982)
+- **The rule.** Text from an EventLog row passes one step, `_bounded_redacted_text`, before it is measured or handed on. That step replaces what UTF-8 cannot encode with `?`, then redacts. A reader of the governed query can encode, hash and store every text it gets.
+- **On read, not by rewriting.** Any writer may have stored such a character, and the hash chain covers the stored text, so a stored row is never changed.
+- **The price.** A new durable row keeps the `?` and not the character. Two keys that differ only in such a character become one. The answer says that it was cut when the read itself meets both keys. It does not say so for a durable row that was cut to one key before it was stored (item A5 on #1982).
+- **A writer that sizes its row sizes the stored text as decoded.** The settlement row is sized after the same JSON write and decode the log uses, because two halves stored side by side are read as one whole character. For text without such characters the size is what it was. The size is not a promise about every row: the read has bounds of its own that it does not include (item A6 on #1982).
+- **Rejected.** Measuring with a lenient encoder: the next consumer would fail in place of the log.
+
 ### #1933 -- AD-1376: a decision that constrains behaviour is checked against existing code when it is made (2026-12-26, #1933)
 - **The rule.** A new Captain decision that constrains what the running ship does gets a row in `docs/development/standing-decisions-audit.md` in the change that records it. The row says whether existing code holds, breaks or cannot be tested, and names the issue that owns a break.
 - **Three results, and a fourth list.** A decision that was not checked is listed as not examined. It is never counted as holding.
