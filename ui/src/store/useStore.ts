@@ -2419,11 +2419,21 @@ export const useStore = create<HXIState>((set, get) => ({
   // by ProfileChatTab + the inline-callsign handler in CompactApp when a
   // server response carries thread_id. ``hydrateChatThreads`` is called
   // once on store init (or on demand) with the /api/threads payload.
-  setThreadForAgent: (agentId, threadId) => {
-    const next = new Map(get().threadIdByAgent);
-    next.set(agentId, threadId);
-    set({ threadIdByAgent: next });
-  },
+  setThreadForAgent: (agentId, threadId) => set((state) => {
+    if (!threadId) return state; // BF-1138 (#2034): an empty id names no thread, so the agent's thread and draft stay
+    const threadIdByAgent = new Map(state.threadIdByAgent);
+    threadIdByAgent.set(agentId, threadId);
+    // BF-1138 (#2034): the first thread of a chat takes the composer draft written before it, unless the thread's own draft
+    // has text or attachments. An upload still running reports to the old key, so its count stays there.
+    const cold = state.threadIdByAgent.has(agentId) ? undefined : state.composerDrafts.get(`agent:${agentId}`);
+    if (!cold || !(cold.text || cold.attachments.length > 0 || cold.error)) return { threadIdByAgent };
+    const there = state.composerDrafts.get(`thread:${threadId}`);
+    if (there && (there.text || there.attachments.length > 0)) return { threadIdByAgent };
+    const composerDrafts = new Map(state.composerDrafts);
+    composerDrafts.set(`agent:${agentId}`, { text: '', attachments: [], pendingUploads: cold.pendingUploads, error: null });
+    composerDrafts.set(`thread:${threadId}`, { ...cold, pendingUploads: there?.pendingUploads ?? 0 });
+    return { threadIdByAgent, composerDrafts };
+  }),
   setChatThread: (thread) => {
     const next = new Map(get().chatThreads);
     next.set(thread.id, thread);

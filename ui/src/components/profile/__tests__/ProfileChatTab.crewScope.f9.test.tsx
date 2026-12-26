@@ -416,8 +416,8 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
     expect(notice()).toBeNull();
   });
 
-  // V-O3: any other non-OK answer reads as it does for a typed send (BF-1135; before, the controller dropped it unread)
-  it('V-O3 an open-mic turn answered 404 adds no notice, shows a reply line as a typed send does and the mic keeps hearing', async () => {
+  // V-O3: any other non-OK answer is the vessel's error, named above the composer as for a typed send (BF-1137)
+  it('V-O3 an open-mic turn answered 404 adds no notice and no agent row, names the error and the mic keeps hearing', async () => {
     chatAnswer = { status: 404, body: { detail: `Agent ${AGENT_ID} not found` } };
     await openMic(false);
 
@@ -428,7 +428,8 @@ describe('BF-1102 the DM posts carry the page\'s crew-scope token; a crew-scope 
     expect(chatResponses).toHaveLength(1);
     expect(getConversationState()).toBe('silence_pending');
     expect(notice()).toBeNull();
-    expect(conversation()).toEqual([{ role: 'user', text: 'hello' }, { role: 'agent', text: '(no response)' }]);
+    expect(screen.queryByText(`The vessel answered with an error (status 404): Agent ${AGENT_ID} not found`)).not.toBeNull();
+    expect(conversation()).toEqual([{ role: 'user', text: 'hello' }]);
   });
 
   // V-O4: the open mic in a 1:1 chat with no thread (a cold chat); the page's token is refused
