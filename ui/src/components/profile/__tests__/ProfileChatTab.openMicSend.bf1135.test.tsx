@@ -136,12 +136,19 @@ const ATTACHMENT: ChatAttachment = {
 };
 
 type JsonValue = Record<string, unknown>;
-type Answer = { status: number; body: JsonValue };
+/** A string body is an answer that is not JSON. */
+type Answer = { status: number; body: JsonValue | string };
+/** `'no answer'` is a request that fails: the vessel is stopped, or the connection breaks. */
+type Reply = Answer | 'no answer';
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void };
 
 /** The chat route's answers, in order; when it is empty the route answers "Answer.". */
-let chatAnswers: Array<Answer | Promise<Answer>>;
+let chatAnswers: Array<Reply | Promise<Reply>>;
+/** The room route's answers, in order; when it is empty the route answers `roomAnswer`. */
+let roomAnswers: Array<Reply | Promise<Reply>>;
 let roomAnswer: Answer;
+/** The mounted tab. */
+let view: ReturnType<typeof render>;
 /** The voice profile the agent's profile route names; null for none. */
 let voiceProfile: JsonValue | null;
 let snapshotBefore: ConfigSnapshot | null;
@@ -157,13 +164,19 @@ function ok(body: JsonValue): Answer {
 }
 
 function toResponse({ status, body }: Answer): Response {
-  const serialised = JSON.stringify(body);
+  const serialised = typeof body === 'string' ? body : JSON.stringify(body);
   return {
     ok: status >= 200 && status < 300,
     status,
-    json: () => Promise.resolve(JSON.parse(serialised)),
+    json: async () => JSON.parse(serialised) as unknown,
     text: () => Promise.resolve(serialised),
   } as unknown as Response;
+}
+
+async function respond(pending: Reply | Promise<Reply>): Promise<Response> {
+  const reply = await pending;
+  if (reply === 'no answer') throw new TypeError('Failed to fetch');
+  return toResponse(reply);
 }
 
 function installNetwork(): void {
@@ -179,8 +192,8 @@ function installNetwork(): void {
       const threadId = decodeURIComponent(url.match(/\/api\/threads\/([^/?]+)/)?.[1] ?? '');
       return toResponse(ok({ thread_id: threadId, messages: [] }));
     }
-    if (url === `/api/threads/${ROOM}/messages` && method === 'POST') return toResponse(roomAnswer);
-    if (url === CHAT_URL && method === 'POST') return toResponse(await (chatAnswers.shift() ?? ok({ response: 'Answer.' })));
+    if (url === `/api/threads/${ROOM}/messages` && method === 'POST') return respond(roomAnswers.shift() ?? roomAnswer);
+    if (url === CHAT_URL && method === 'POST') return respond(chatAnswers.shift() ?? ok({ response: 'Answer.' }));
     return toResponse(ok({}));
   }));
 }
@@ -245,7 +258,6 @@ async function mount(
     threadIdByAgent: openThread === null ? new Map() : new Map([[AGENT_ID, DEFAULT_THREAD]]),
     chatThreads: new Map(threads.map((thread) => [thread.id, thread])),
   });
-  let view!: ReturnType<typeof render>;
   await act(async () => { view = render(tab(openThread)); await flush(); });
   await waitFor(() => expect(getConversationState()).toBe('listening'));
   await act(async () => { await flush(); });
@@ -277,7 +289,7 @@ function voiceFrames(count: number): void {
   });
 }
 
-async function settle(pending: Deferred<Answer>, answer: Answer): Promise<void> {
+async function settle<T>(pending: Deferred<T>, answer: NoInfer<T>): Promise<void> {
   await act(async () => { pending.resolve(answer); await flush(); });
 }
 
@@ -316,6 +328,28 @@ async function pressEnter(): Promise<void> {
   await act(async () => { fireEvent.keyDown(composer(), { key: 'Enter' }); await flush(); });
 }
 
+/** One turn: said into the open mic, or typed and sent with Enter. */
+async function send(text: string, spoken: boolean): Promise<void> {
+  if (spoken) {
+    await captainSays(text);
+    return;
+  }
+  type(text);
+  await pressEnter();
+}
+
+/** The line above the composer that reads `text`, or null. */
+const redLine = (text: string): string | null => screen.queryByText(text)?.textContent ?? null;
+
+/** Shows another crew member in the same tab, as picking one in the full HXI does. */
+async function showCrew(agentId: string, threadId: string | null): Promise<void> {
+  await act(async () => {
+    useStore.setState({ activeProfileAgent: agentId, activeProfileThreadId: threadId });
+    view.rerender(<ProfileChatTab agentId={agentId} />);
+    await flush();
+  });
+}
+
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
   mocks.stopSpeaking.mockImplementation(() => { speech.stop(); });
@@ -326,6 +360,7 @@ beforeEach(() => {
   resetMicArbiter();
   _resetConversationControllerForTests();
   chatAnswers = [];
+  roomAnswers = [];
   roomAnswer = ok({ id: 'room-1', thread_id: ROOM, per_agent_replies: [] });
   voiceProfile = null;
   snapshotBefore = useSettingsStore.getState().snapshot;
@@ -648,5 +683,112 @@ describe('BF-1135 the 1:1 chat\'s open mic sends through the composer\'s send pa
     // The second answer carries the new profile: the premise that the tab did load it.
     expect(mocks.speakResponse.mock.calls.map((call) => [call[0], call[1]]))
       .toEqual([['First answer.', undefined], ['Answer.', voiceProfile]]);
+  });
+});
+
+const NO_ANSWER = 'No answer from the vessel. Your message may not have arrived.';
+const NOT_HANDLED = 'The vessel answered, but this page failed to handle the reply.';
+const STOPPED = 'Not delivered: this agent is stopped by the Captain\'s order. Nothing was started.';
+
+describe('BF-1137 a message the vessel did not answer says so', () => {
+  it.each([
+    ['typed, no answer', false, OPEN, 'no answer', NO_ANSWER],
+    ['spoken, no answer', true, OPEN, 'no answer', NO_ANSWER],
+    ['typed, no answer, in a chat with no thread yet', false, null, 'no answer', NO_ANSWER],
+    ['spoken, an error that is not JSON', true, OPEN, { status: 500, body: 'Internal Server Error' },
+      'The vessel answered with an error (status 500). Your message may not have been handled.'],
+    ['typed, an error with a reason', false, OPEN, { status: 503, body: { detail: 'Runtime not ready' } },
+      'The vessel answered with an error (status 503): Runtime not ready'],
+    ['typed, a stopped crew member', false, null,
+      { status: 409, body: { detail: { code: 'agent_stopped', message: STOPPED } } },
+      `The vessel answered with an error (status 409): ${STOPPED}`],
+  ] as Array<[string, boolean, string | null, Reply, string]>)('F-1 a 1:1 message that got no reply is named above the composer and stays his only row [%s]', async (_kind, spoken, openThread, reply, line) => {
+    chatAnswers = [reply];
+    await mount(openThread, { tts: true });
+    await send('Report.', spoken);
+
+    expect(said()).toEqual(['Report.']);
+    expect(redLine(line)).toBe(line);
+    expect(screen.getByText(line)).toHaveStyle({ maxHeight: '96px', overflowY: 'auto', overflowWrap: 'anywhere' });
+    expect(conversation()).toEqual([{ role: 'user', text: 'Report.' }]);
+    if (openThread !== null) expect(rows(openThread)).toEqual([{ role: 'user', text: 'Report.' }]);
+    expect(composer().value).toBe('');
+    expect(composer().disabled).toBe(false);
+    expect(noticeText()).toBeNull();
+    expect(mocks.speakResponse).not.toHaveBeenCalled();
+    if (spoken) expect(getConversationState()).toBe('silence_pending');
+  });
+
+  it.each([['typed', false], ['spoken', true]] as Array<[string, boolean]>)(
+    'F-2 a room message with no answer is named, stays in the room and is not put back [%s]',
+    async (_kind, spoken) => {
+      roomAnswers = ['no answer'];
+      await mount(ROOM);
+      await send('Crew report', spoken);
+
+      expect(roomPosts()).toHaveLength(1);
+      expect(redLine(NO_ANSWER)).toBe(NO_ANSWER);
+      expect(rows(ROOM)).toEqual([{ role: 'user', text: 'Crew report' }]);
+      expect(conversation()).toEqual([]);
+      expect(composer().value).toBe('');
+      expect(composer().disabled).toBe(false);
+    },
+  );
+
+  it.each([['a 1:1 chat', OPEN], ['a room', ROOM]] as Array<[string, string]>)(
+    'F-3 an answer this page cannot read is not called silence [%s]',
+    async (_kind, openThread) => {
+      const unreadable: Answer = { status: 200, body: '<!doctype html>' };
+      chatAnswers = [unreadable];
+      roomAnswers = [unreadable];
+      await mount(openThread);
+      await send('Report.', false);
+
+      expect(redLine(NOT_HANDLED)).toBe(NOT_HANDLED);
+      expect(conversation()).toEqual([{ role: 'user', text: 'Report.' }]);
+      expect(rows(openThread)).toEqual([{ role: 'user', text: 'Report.' }]);
+    },
+  );
+
+  it.each([['a chat with a thread', OPEN, OPEN], ['a chat that had none', null, 'dm-new']] as Array<[string, string | null, string]>)(
+    'F-4 a fault after the reply is shown keeps the reply and says what failed [%s]',
+    async (_kind, openThread, answeredIn) => {
+      mocks.speakResponse.mockImplementationOnce(() => { throw new Error('speech failed'); });
+      chatAnswers = [ok({ response: 'Noted.', thread_id: answeredIn })];
+      await mount(openThread, { tts: true });
+      await send('Report.', false);
+
+      expect(mocks.speakResponse).toHaveBeenCalledTimes(1);
+      expect(conversation()).toEqual([{ role: 'user', text: 'Report.' }, { role: 'agent', text: 'Noted.' }]);
+      expect(draftOf(answeredIn)?.error).toBe(NOT_HANDLED);
+      expect(redLine(NOT_HANDLED)).toBe(NOT_HANDLED);
+    },
+  );
+
+  it('F-5 an answer with no text is still the agent\'s empty reply, with no line', async () => {
+    chatAnswers = [ok({ response: '', thread_id: OPEN })];
+    await mount(OPEN);
+    await send('Report.', false);
+    expect(rows(OPEN)).toEqual([{ role: 'user', text: 'Report.' }, { role: 'agent', text: '(no response)' }]);
+    expect(draftOf(OPEN)?.error ?? null).toBeNull();
+  });
+
+  it('F-6 the line waits in the chat it belongs to, and the next send there takes it down', async () => {
+    const first = deferred<Reply>();
+    const second = deferred<Reply>();
+    chatAnswers = [first.promise, second.promise];
+    await mount(OPEN);
+    await send('Report.', false);
+    await showCrew(PEER_ID, null);
+    await settle(first, 'no answer');
+    expect(redLine(NO_ANSWER)).toBeNull();
+
+    await showCrew(AGENT_ID, OPEN);
+    expect(redLine(NO_ANSWER)).toBe(NO_ANSWER);
+    await send('Again.', false);
+    expect(said()).toEqual(['Report.', 'Again.']);
+    expect(redLine(NO_ANSWER)).toBeNull();
+    await settle(second, ok({ response: 'Noted.', thread_id: OPEN }));
+    expect(redLine(NO_ANSWER)).toBeNull();
   });
 });

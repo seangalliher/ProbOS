@@ -221,9 +221,9 @@ describe('AD-718 ProfileChatTab voice', () => {
     expect(speakResponseMock).not.toHaveBeenCalled();
   });
 
-  it("system error placeholders starting with '(' do not trigger TTS", async () => {
+  it('a send with no answer is named above the composer, adds no agent row and is not spoken', async () => {
     useStore.setState({ voiceEnabled: true });
-    // Force the chat POST to reject so handleSend lands '(communication error)'.
+    // The chat POST fails, as it does when the vessel is stopped.
     global.fetch = vi.fn((url: any, init?: any) => {
       const u = String(url);
       if (u.endsWith('/chat/history')) {
@@ -245,10 +245,9 @@ describe('AD-718 ProfileChatTab voice', () => {
     fireEvent.change(input, { target: { value: 'hello' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await waitFor(() => {
-      const conv = useStore.getState().agentConversations.get('agent-007');
-      expect(conv?.messages?.some(m => m.text.includes('communication error'))).toBe(true);
-    });
+    await screen.findByText('No answer from the vessel. Your message may not have arrived.');
+    const messages = useStore.getState().agentConversations.get('agent-007')?.messages ?? [];
+    expect(messages.map((m) => [m.role, m.text])).toEqual([['user', 'hello']]);
     expect(speakResponseMock).not.toHaveBeenCalled();
   });
 });

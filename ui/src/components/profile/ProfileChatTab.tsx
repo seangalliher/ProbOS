@@ -9,7 +9,7 @@ import {
   speakResponse, stripMarkdownForSpeech, flushSpeechQueue, stopSpeaking, stopSpeakingFor, type VoiceProfile,
 } from '../../audio/voice';
 import { denialNotice, policyDenialOf } from '../../chat/policyDenial';
-import { crewScopeFetch, crewScopeRefusal, jsonPost, readJson } from '../../utils/crewScopeFetch';
+import { crewScopeFetch, crewScopeRefusal, errorCode, errorMessage, jsonPost, readJson } from '../../utils/crewScopeFetch';
 import { useMeetingVoice } from '../../audio/useMeetingVoice';
 import type { PerAgentReply } from '../../audio/meetingVoice';
 import { callSpeaker, mayPlayCallAudio } from '../../audio/callSpeaker';
@@ -448,6 +448,23 @@ async function requestProgressThread(
  *  `system`. A `system` row is a note, not a turn (AD-809's `/personality` answer is one). */
 function historyTurns(messages: readonly AgentProfileMessage[] | undefined): AgentProfileMessage[] {
   return (messages ?? []).filter((message) => message.role !== 'system').slice(-20);
+}
+
+// BF-1137 (#2034): what the line above the composer says about a send that got no reply.
+const NO_ANSWER = 'No answer from the vessel. Your message may not have arrived.';
+const ANSWER_NOT_HANDLED = 'The vessel answered, but this page failed to handle the reply.';
+
+/** An answer that is not OK, with the vessel's own words when it gave some. */
+function errorAnswerLine(status: number, body: unknown): string {
+  const words = errorMessage(body) ?? errorCode(body);
+  return `The vessel answered with an error (status ${status})${words ? `: ${words}` : '. Your message may not have been handled.'}`;
+}
+
+/** The `composerDrafts` key of a chat: its thread's, or, for a chat that had none, that of the crew member's 1:1 chat as
+ *  it is now. */
+function composerOwnerOf(agentId: string, threadId: string | undefined): string {
+  const known = threadId ?? useStore.getState().threadIdByAgent.get(agentId);
+  return known ? `thread:${known}` : `agent:${agentId}`;
 }
 
 export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef, composerInputRef }: Props) {
@@ -1999,6 +2016,15 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     setMicTurnPending(openMic);
     setCrewScopeNotice(null); // BF-1102: a new attempt; a refusal of it shows its own notice
     const crewScopeAttempt = ++crewScopeAttemptRef.current; // BF-1102: this send is now the latest attempt
+    // BF-1137 (#2034): a send that gets no reply says so in the draft of the chat it was sent in. The start of a send takes
+    // down the line that is there.
+    let answered = false;
+    const showSendLine = (line: string | null): void => {
+      useStore.getState().updateComposerDraft(
+        composerOwnerOf(requestAgentId, requestThreadId), (draft) => ({ ...draft, error: line }),
+      );
+    };
+    if (useStore.getState().composerDrafts.get(composerOwnerOf(requestAgentId, requestThreadId))?.error) showSendLine(null);
     // AD-1062: the Captain spoke — invalidate any in-flight call-open greeting so
     // it yields to this real turn instead of double-greeting / talking over.
     greetTokenRef.current += 1;
@@ -2128,6 +2154,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
             ...(Object.keys(attachmentFilenames).length > 0 ? { attachment_filenames: attachmentFilenames } : {}),
             metadata: { client_message_id: clientMessageId },
           });
+          answered = true; // BF-1137: a fault from here on is this page's
           if (!res.ok) {
             // BF-1108: of the answers that are not OK, only a 401 or 403 is read; a crew-scope refusal is the error line below.
             const groupRefusal = [401, 403].includes(res.status) ? crewScopeRefusal(res.status, await readJson(res)) : null;
@@ -2151,7 +2178,6 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           }
           useStore.getState().addAgentMessage(requestAgentId, 'user', displayText);
           const data = await res.json();
-          setAttachError(null);
           const captainRow = captainReplyToMessage(data, groupThreadId, clientMessageId, useStore.getState().agents);
           if (captainRow) useStore.getState().reconcileThreadMessage(groupThreadId, captainRow);
           // AD-914 returns {**msg.to_dict(), per_agent_replies: [{agent_id,
@@ -2277,7 +2303,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           // AD-962: clear the thinking/typing indicator on the error path so it
           // never sticks after a failed send.
           setGroupTyping(null);
-          useStore.getState().addAgentMessage(requestAgentId, 'agent', '(communication error)');
+          showSendLine(answered ? ANSWER_NOT_HANDLED : NO_ANSWER); // BF-1137: his message stays in the room
         } finally {
           setSending(false);
         }
@@ -2317,7 +2343,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       };
       if (knownThreadId) requestBody.thread_id = knownThreadId;
       const res = await jsonPost(`/api/agent/${requestAgentId}/chat`, requestBody); // BF-1102: the page's crew-scope token
-      const data = await res.json();
+      answered = true; // BF-1137: a fault from here on is not the vessel's silence
+      const data = res.ok ? await res.json() : await readJson(res); // BF-1137: an error's body may not be JSON
       // BF-1102 (#2034 F9): a refusal by the route's crew-scope check is the vessel's answer, not the agent's: the
       // notice above the composer, never the agent-authored '(no response)' below. BF-1111 (#2034 F268): so is a
       // policy refusal (BF-812), in a chat with or without an active thread.
@@ -2326,6 +2353,11 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       if (sendRefusal !== null) {
         if (crewScopeAttemptRef.current !== crewScopeAttempt) return; // BF-1102: a newer send or open-mic turn owns the notice
         setCrewScopeNotice({ agentId: requestAgentId, text: sendRefusal });
+        return;
+      }
+      // BF-1137 (#2034): any other answer that is not OK is the vessel's too, never the agent's '(no response)'.
+      if (!res.ok) {
+        showSendLine(errorAnswerLine(res.status, data));
         return;
       }
       const responseThreadId = typeof data?.thread_id === 'string' && data.thread_id.length > 0
@@ -2459,12 +2491,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         );
       }
     } catch {
-      useStore.getState().addAgentMessage(requestAgentId, 'agent', '(communication error)');
+      showSendLine(answered ? ANSWER_NOT_HANDLED : NO_ANSWER); // BF-1137: never a row in the agent's name
     } finally {
       setSending(false);
       if (callTurn !== null) settleTurn(callTurn, callReplied); // AD-1434
     }
-  }, [agentId, threadId, sending, seedMemories, voiceProfile, pendingAttachments, speakMeetingReplies, activeThreadId, isOutputAudioEnabledNow, isCallLiveNow, claimStartedCall, speechOwner, setInput, setPendingAttachments, setAttachError, composerOwner, beginTurn, settleTurn]);
+  }, [agentId, threadId, sending, seedMemories, voiceProfile, pendingAttachments, speakMeetingReplies, activeThreadId, isOutputAudioEnabledNow, isCallLiveNow, claimStartedCall, speechOwner, setInput, setPendingAttachments, composerOwner, beginTurn, settleTurn]);
 
   // AD-985, BF-1135: keep the send ref current so the open mic's
   // ``submitTranscript`` routes through the live send path.
@@ -2926,8 +2958,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
               >×</button>
             </span>
           ))}
+          {/* The draft's one red line: an attachment's error, or what became of a send (BF-1137). It wraps, and a long one scrolls in its box. */}
           {attachError && (
-            <span style={{ color: '#ff8080' }}>{attachError}</span>
+            <span style={{ color: '#ff8080', maxHeight: 96, overflowY: 'auto', overflowWrap: 'anywhere' }}>{attachError}</span>
           )}
         </div>
       )}
