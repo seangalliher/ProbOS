@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1933 -- AD-1376: a decision that constrains behaviour is checked against existing code when it is made (2026-12-26, #1933)
+- **The rule.** A new Captain decision that constrains what the running ship does gets a row in `docs/development/standing-decisions-audit.md` in the change that records it. The row says whether existing code holds, breaks or cannot be tested, and names the issue that owns a break.
+- **Three results, and a fourth list.** A decision that was not checked is listed as not examined. It is never counted as holding.
+- **The price.** The document is written by hand and its line numbers age. It states the commit it was checked at.
+- **Rejected.** A test over the table, which would fail on moved lines and say nothing about the decisions; a new issue for the breaks, since each has an owner.
+
 ### BF-1139 -- a tool that returns a part of a text masks the whole text first (2026-12-26, #1754)
 - **The rule.** Masking works on whole values, so it runs before any cut. A tool that returns sections calls `mask_before_cut`, cuts the masked text and counts its offsets there. The executor's masking stays as the second line.
 - **Settled or withheld.** A second pass must change nothing. If it would, the executor would rewrite the section after the cut, so the tool returns the masking-failed error instead.
