@@ -102,7 +102,7 @@ def _parse_rfc3339(value: object, field: str) -> datetime:
 def _storable_name(name: str) -> str:
     """AD-1400 slice A: a request's key as its audit row keeps it: at most 64 characters, a lone surrogate as ``?``.
 
-    The row's JSON would accept the surrogate, and then every read that covers the row would fail on it.
+    The event log writes ``?`` for it as well (#1982, item A3); done here, the name is storable by any audit sink.
     """
     return name[:64].encode("utf-8", "replace").decode("utf-8")
 
