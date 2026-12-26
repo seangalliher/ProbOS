@@ -29,7 +29,10 @@ can carry the name, so it gets :data:`NO_RECORD` and no warning (Linux caps one 
 
 DD-4 Bounded and stated, as ``read_page`` (BF-889): the text after the frontmatter comes in sections of
 :data:`SECTION_CHARS`; each answer opens with the characters it holds, the total, and the next call or the end. An answer
-is at most :data:`MAX_OUTPUT_CHARS`, below the agentic loop's shipped per-result bound (6,000), so the loop never cuts it.
+is at most :data:`MAX_OUTPUT_CHARS`, below the agentic loop's shipped per-result bound (6,000), so the loop does not cut it.
+BF-1139 (#1754): the whole text is masked before it is cut, and every offset and total counts the masked text. So no edge
+splits a known value, and the executor's later masking changes no section. It can still lengthen the header, when the
+record's own path holds a known value.
 ``_parse_offset`` mirrors ``agents/utility/web_agents._parse_offset`` (the tools layer does not import the agents layer).
 
 DD-5 Every string this module authors is checked against ``decomposer._CAPABILITY_GAP_RE`` in the tests.
@@ -48,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from probos.knowledge.records_store import record_is_readable
+from probos.security.secret_masking import MASKING_FAILED_TEXT, PreMaskedResult, SecretMasker, mask_before_cut
 from probos.tools.protocol import ToolResult, ToolType, refuse_undeclared_params
 
 logger = logging.getLogger(__name__)
@@ -166,9 +170,17 @@ class ReadRecordTool:
     Constructed with the records store and BF-679's reader resolver (constructor injection), as ``PublishFindingTool``.
     """
 
-    def __init__(self, *, records_store: Any, reader_resolver: ReaderResolver) -> None:
+    def __init__(
+        self,
+        *,
+        records_store: Any,
+        reader_resolver: ReaderResolver,
+        secret_masker_fn: Callable[[], SecretMasker | None] | None = None,
+    ) -> None:
         self._records = records_store
         self._resolve_reader = reader_resolver
+        # BF-1139: asked at each call, because the runtime builds its masker after this tool. None masks nothing.
+        self._secret_masker_fn = secret_masker_fn
 
     @property
     def tool_id(self) -> str:
@@ -240,16 +252,23 @@ class ReadRecordTool:
         if found is None:
             return ToolResult(error=NO_RECORD.format(path=path), duration_ms=_elapsed(started))
         canonical, text = found
+        masker = self._secret_masker_fn() if self._secret_masker_fn is not None else None
+        masked = await mask_before_cut(masker, text)  # BF-1139: every offset below counts the masked text
+        if masked.failed:
+            return PreMaskedResult(error=MASKING_FAILED_TEXT, duration_ms=_elapsed(started), masking_failed=True)
+        text = masked.text
         total = len(text)
         if offset > 0 and offset >= total:
-            return ToolResult(
+            return PreMaskedResult(
                 error=PAST_END.format(offset=offset, path=canonical, total=total), duration_ms=_elapsed(started),
+                masked_names=masked.names,
             )
         end = min(offset + SECTION_CHARS, total)
         header = _header(canonical, offset, end, total)
         output = f"{header}\n\n{text[offset:end]}" if total else header
-        return ToolResult(
+        return PreMaskedResult(
             output=output, duration_ms=_elapsed(started), metadata={"start": offset, "end": end, "total": total},
+            masked_names=masked.names,
         )
 
     def _reader(self, context: Any) -> tuple[str, str]:

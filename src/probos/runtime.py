@@ -3450,6 +3450,7 @@ class ProbOSRuntime:
             nats_bus=self.nats_bus,  # AD-637c: NATS JetStream for Ward Room events
             oracle=self.oracle,  # AD-1139: read-only Oracle consult tool
             records_store=self._records_store,  # AD-1140: commons-write tool
+            secret_masker_fn=lambda: secret_masker_of(self),  # BF-1139 (#1754): None until finalize builds the masker
             notebook_quality_engine=self._notebook_quality_engine,  # AD-1140
             pull_resource_resolver=self.resolve_workforce_pull_resource,
             admission=self.admission_service,  # AD-1346 M3e4d6 (D322): handed to the capability request store's constructor and, from AD-1346 M3e4d8 (D336), the work item store's; None checks nothing

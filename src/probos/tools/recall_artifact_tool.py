@@ -32,6 +32,7 @@ import logging
 import time
 from typing import Any
 
+from probos.security.secret_masking import MASKING_FAILED_TEXT, PreMaskedResult, mask_before_cut, secret_masker_of
 from probos.tools.protocol import ToolResult, ToolType, refuse_undeclared_params
 
 logger = logging.getLogger(__name__)
@@ -266,7 +267,18 @@ class RecallArtifactTool:
         # valid UTF-8 inside a text/* artifact is a storage anomaly, and losing
         # one character is a better outcome for the turn than losing the read.
         text = bytes(blob or b"").decode("utf-8", errors="replace")
-        return _done(self._page(text, offset, located, ref))
+        # BF-1139 (#1754): masked whole, then cut, so no edge splits a known value and every offset and total counts
+        # the masked text. The masker is looked up at each call, because the runtime builds it late.
+        masked = await mask_before_cut(secret_masker_of(self._runtime), text)
+        if masked.failed:
+            return PreMaskedResult(
+                error=MASKING_FAILED_TEXT, duration_ms=(time.monotonic() - t0) * 1000.0, masking_failed=True,
+            )
+        return PreMaskedResult(
+            output=self._page(masked.text, offset, located, ref),
+            duration_ms=(time.monotonic() - t0) * 1000.0,
+            masked_names=masked.names,
+        )
 
     # ── Internals ─────────────────────────────────────────────────
     @staticmethod

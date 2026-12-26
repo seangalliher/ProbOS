@@ -1003,9 +1003,10 @@ def _mask_registry_result(masker: "SecretMasker", ctx: InvocationContext, result
     The paths that never reach the registry are not masked here: an ambiguous name, a pre-hook abort and a dispatch
     guard return fixed text, and a raised exception never becomes a ``ToolResult`` here. Its text reaches the model
     as ``Tool X failed: ...``, which the render seam (AD-1337 S3) masks. A pass that fails, or a registry answer that
-    is not a ``ToolResult``, withholds the output (fail closed).
+    is not a ``ToolResult``, withholds the output (fail closed). A tool that masked its text before cutting it hands
+    its labels on in a ``PreMaskedResult``, and they join this pass's own; malformed ones withhold it too (BF-1139).
     """
-    from probos.security.secret_masking import MASKING_FAILED_TEXT
+    from probos.security.secret_masking import MASKING_FAILED_TEXT, PreMaskedResult, carried_labels
     from probos.tools.protocol import ToolResult
 
     if not isinstance(result, ToolResult):
@@ -1016,9 +1017,19 @@ def _mask_registry_result(masker: "SecretMasker", ctx: InvocationContext, result
         ctx.secret_masking_failed = True
         return ToolResult(error=MASKING_FAILED_TEXT)
     masked = masker.mask_result(result)
-    ctx.secrets_masked = tuple(sorted(masked.names))
-    ctx.secret_masking_failed = masked.failed
-    return masked.result
+    names, failed, answer = masked.names, masked.failed, masked.result
+    if not masked.failed and isinstance(result, PreMaskedResult):
+        carried = carried_labels(masker, result)
+        if carried is None:
+            logger.error(
+                "BF-1139: tool=%s returned malformed masking fields; the output is withheld", ctx.record_tool_id,
+            )
+            failed, answer = True, ToolResult(error=MASKING_FAILED_TEXT)
+        else:
+            names, failed = names | carried, failed or result.masking_failed
+    ctx.secrets_masked = tuple(sorted(names))
+    ctx.secret_masking_failed = failed
+    return answer
 
 
 #: AD-1337 S2: how often a registry call waiting for the masker's startup priming checks it again. It must exceed
