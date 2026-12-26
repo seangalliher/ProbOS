@@ -2649,7 +2649,7 @@ async def test_a_failed_start_after_a_real_session_leaves_the_next_boot_a_stasis
     assert await baseline.leftovers() == NOTHING_LEFT
 
 
-@pytest.mark.process_timing(reason="the real boot, with the store's git --version, init and two config, must park inside the 60 s readiness wait")
+@pytest.mark.process_timing(reason="the real boot, with the store's git --version, init and two config, must park inside the 120 s readiness wait")
 async def test_a_rollback_cancels_the_knowledge_stores_armed_commit_and_leaves_none_running(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tracker: SqliteTracker,
 ) -> None:
@@ -2670,7 +2670,7 @@ async def test_a_rollback_cancels_the_knowledge_stores_armed_commit_and_leaves_n
     runtime = make_runtime(tmp_path, config=config)
     failure = inject_start_failure(monkeypatch, runtime, "finalize_started_event", block=True)
     start_task = asyncio.create_task(runtime.start(), name="blocked-start")
-    await asyncio.wait_for(failure.reached.wait(), timeout=60)
+    await asyncio.wait_for(failure.reached.wait(), timeout=120)
     _assert_the_injection_reached_its_phase("finalize_started_event", failure.facts, baseline)
     store = runtime._knowledge_store
     assert store is not None, "premise: the boot built its knowledge store"

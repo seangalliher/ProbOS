@@ -10,7 +10,7 @@ import re
 from typing import Any
 
 _FRAME = re.compile(
-    r"The text between the two lines marked (?P<marker>[0-9a-f]{32}) is what (?P<source>[a-z_]+) returned\."
+    r"The text between the two lines marked (?P<marker>[0-9a-f]{32}) is what (?P<source>[a-z_ ,]+?) returned\."
     r"[^\n]*\nBEGIN UNTRUSTED TEXT (?P=marker)\n(?P<text>.*?)\nEND UNTRUSTED TEXT (?P=marker)",
     re.DOTALL,
 )

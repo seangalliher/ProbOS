@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from probos.identity import AgentIdentityRegistry
     from probos.mesh.intent import IntentBus
     from probos.protocols import EventLogQueryAuditSink, EventLogReaderProtocol
+    from probos.security.secret_masking import SecretMasker
     from probos.substrate.registry import AgentRegistry
     from probos.tools.registry import ToolRegistry
     from probos.tools.work_item_pull_tool import PullResourceResolver
@@ -139,6 +140,7 @@ def _register_read_record_tool(
     records_store: Any,
     registry: "AgentRegistry",
     ontology: Any,
+    secret_masker_fn: Callable[[], SecretMasker | None] | None = None,  # BF-1139: the tool asks it at each call
 ) -> None:
     """BF-1015 S1 (#1904): register ``read_record`` beside ``oracle_query`` (default-OFF; the same flag).
 
@@ -162,6 +164,7 @@ def _register_read_record_tool(
     tool_registry.register(
         ReadRecordTool(
             records_store=records_store,
+            secret_masker_fn=secret_masker_fn,
             reader_resolver=make_reader_identity_resolver(registry=registry, ontology=ontology),
         ),
         provider="records",
@@ -382,6 +385,7 @@ async def init_communication(
     nats_bus: Any = None,  # AD-637c: NATS event bus for JetStream ward room dispatch
     oracle: Any = None,  # AD-1139: OracleService for the read-only consult tool
     records_store: Any = None,  # AD-1140: RecordsStore for the commons-write tool
+    secret_masker_fn: Callable[[], SecretMasker | None] | None = None,  # BF-1139 (#1754): for read_record
     notebook_quality_engine: Any = None,  # AD-1140: AD-555 quality metrics sink
     pull_resource_resolver: Callable[
         [str, Literal["discover", "claim", "assign", "resume"], bool],
@@ -899,6 +903,7 @@ async def init_communication(
     )
     _register_read_record_tool(  # BF-1015 S1: the read half of the records search, under the same flag
         tool_registry=tool_registry,
+        secret_masker_fn=secret_masker_fn,
         enabled=config.agentic_tools.oracle_query_enabled,
         records_store=records_store,
         registry=registry,

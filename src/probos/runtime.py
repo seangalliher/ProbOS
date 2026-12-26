@@ -2850,6 +2850,11 @@ class ProbOSRuntime:
         logger.info("ProbOS %s starting...", self.config.system.version)
         logger.info("=" * 60)
 
+        # AD-1377 (#1934): the commit this vessel runs, read once, before the checkout can move under it.
+        from probos.startup.issue_lookup import SOURCE_ROOT, read_boot_commit
+
+        self.boot_commit = read_boot_commit(SOURCE_ROOT)
+
         # --- AD-757: Identity and Continuity wiring ---
         from probos.captain_card.card import load_card, save_card, CaptainCard
         from probos.identity import VoiceProfileManager, AvatarProfileManager, ContinuityValidator
@@ -3445,6 +3450,7 @@ class ProbOSRuntime:
             nats_bus=self.nats_bus,  # AD-637c: NATS JetStream for Ward Room events
             oracle=self.oracle,  # AD-1139: read-only Oracle consult tool
             records_store=self._records_store,  # AD-1140: commons-write tool
+            secret_masker_fn=lambda: secret_masker_of(self),  # BF-1139 (#1754): None until finalize builds the masker
             notebook_quality_engine=self._notebook_quality_engine,  # AD-1140
             pull_resource_resolver=self.resolve_workforce_pull_resource,
             admission=self.admission_service,  # AD-1346 M3e4d6 (D322): handed to the capability request store's constructor and, from AD-1346 M3e4d8 (D336), the work item store's; None checks nothing
@@ -3859,6 +3865,18 @@ class ProbOSRuntime:
                 reader=partial(records_reader_for, self),
                 event_log=self.event_log,
             ),
+        )
+
+        # AD-1377 (#1934): the crew's read-only issue lookup (register_github_issue_tool's docstring says when it is
+        # registered). Here, before Phase 8, so that the proactive loop's first turn can be offered it.
+        from probos.startup.issue_lookup import register_github_issue_tool
+
+        register_github_issue_tool(
+            self.tool_registry,
+            repository=self.config.agentic_tools.issue_lookup_repository,
+            credential_store=self.credential_store,
+            boot_commit=self.boot_commit,
+            secret_masker_fn=lambda: secret_masker_of(self),  # None until Phase 8 builds it
         )
 
         # Phase 8: Finalization (AD-517)

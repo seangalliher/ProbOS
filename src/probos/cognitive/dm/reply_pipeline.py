@@ -49,6 +49,7 @@ from probos.cognitive.dm.write_ledger import (  # AD-1285 (#1087)
 from probos.cycle_trace import cycle_scope, result_cycle_id  # AD-1360 (#1828)
 from probos.dm_reply import DmReply, ToolInvocations  # AD-1248 / AD-1295
 from probos.hooks.bus import HookEvent
+from probos.tools.untrusted_text import PARTIAL_TEXT_EXCEPTION, frame_untrusted_text  # BF-1136 S2 (#2274)
 
 if TYPE_CHECKING:
     from probos.cognitive.agent_mode import PlanModeReplyGate
@@ -1619,10 +1620,12 @@ class DmReplyPipeline:
             from probos.cognitive.llm_client import LLMRequest
             callsign = self.ctx.callsign or self.ctx.agent_id
             question = (self.ctx.req_message or self.ctx.message_text or "").strip()
+            # BF-1136 S2 (#2274): framed for the model only; what the Captain is shown stays bare.
+            framed = frame_untrusted_text(rendered, intent_name, exception=PARTIAL_TEXT_EXCEPTION)
             resp = await client.complete(LLMRequest(
                 prompt=(
                     f"The Captain asked:\n{question}\n\n"
-                    f"Results from your {intent_name}:\n{rendered}\n\n"
+                    f"Results from your {intent_name}:\n{framed}\n\n"
                     "Answer the Captain's question now by reasoning over these "
                     "results in your own voice — synthesise the key findings, "
                     "don't just list them. Note the most relevant sources inline. "

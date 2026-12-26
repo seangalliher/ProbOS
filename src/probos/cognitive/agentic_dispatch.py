@@ -157,6 +157,7 @@ _GATED_TOOL_IDS = frozenset(
         "drill_query",  # AD-628i S3
         "corroboration_query",  # AD-1426 S4
         "belief_conflicts",  # AD-1427 S2b1
+        "github_issue",  # AD-1377
     }
 )
 # AD-1378 S0 and S1: tools offered only by their own block; a persisted grant never adds one. The ids are
@@ -3741,6 +3742,19 @@ class WorkItemAgenticExecutor:
             ):
                 belief_conflict_ids = ["belief_conflicts"]
 
+        # AD-1377 (#1934): offer the read-only GitHub issue lookup when the runtime registered it
+        # (agentic_tools.issue_lookup_repository). An agent outside its departments does not see it.
+        github_issue_ids: list[str] = []
+        if registry is not None and registry.get("github_issue") is not None:
+            if registry.check_permission(
+                agent_id,
+                "github_issue",
+                ToolPermission.READ,
+                agent_department=department,
+                agent_rank=rank,
+            ):
+                github_issue_ids = ["github_issue"]
+
         # AD-1140: offer the commons-write tool when startup registered it
         # (default-OFF via config.agentic_tools). It is the write half of Σ —
         # the agent records a finding into Ship's Records so a different agent
@@ -3860,7 +3874,7 @@ class WorkItemAgenticExecutor:
                 *granted_ids, *mesh_ids, *mcp_ids, *exec_ids, *skill_ids,
                 *status_ids, *owned_steps_ids, *recall_ids, *interest_ids,
                 *search_ids, *delegate_ids, *event_log_ids, *oracle_ids, *read_record_ids,
-                *drill_query_ids, *corroboration_ids, *belief_conflict_ids,
+                *drill_query_ids, *corroboration_ids, *belief_conflict_ids, *github_issue_ids,
                 *publish_ids, *work_pull_ids, *browser_ids, *self_query_ids,
                 *receipt_ids,
                 *synth_ids,

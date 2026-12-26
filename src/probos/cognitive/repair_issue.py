@@ -13,6 +13,7 @@ from typing import Any, Protocol
 import httpx
 
 from probos.capability_request import CapabilityRequest, repair_action
+from probos.cognitive.github_reader import Credentials, GitHubReader, github_headers
 from probos.cognitive.repair_brief import build_repair_brief
 from probos.cognitive.trace_analysis import analyse_trace, load_trace, quote_for_prose
 from probos.diagnostic_safety import SanitisedTraceReader, sanitise_diagnostic_value
@@ -28,10 +29,6 @@ logger = logging.getLogger(__name__)
 _FILING_LIFECYCLE_NOTICE = (
     "Filing this issue is not a fix and does not alter the fault's lifecycle status."
 )
-
-class Credentials(Protocol):
-    def get(self, name: str, *, requester: str = "unknown") -> str | None: ...
-
 
 class ApprovedRequests(Protocol):
     async def get(
@@ -127,23 +124,19 @@ def _receipt(data: object, repository: str) -> IssueReceipt | None:
     return receipt if valid_issue_receipt(repository, receipt) else None
 
 
-class GitHubIssueClient:
-    """One injected HTTP boundary: create an issue or reconcile an uncertain one."""
+class GitHubIssueClient(GitHubReader):
+    """One injected HTTP boundary: create an issue or reconcile an uncertain one. AD-1377: the credential and the
+    HTTP client are ``GitHubReader``'s; the crew's lookup holds a plain reader, never this class."""
 
     def __init__(
         self, *, credential_store: Credentials | None,
         http_client_factory: Callable[[], httpx.AsyncClient],
         attachment_store: TraceReader | None = None,
     ) -> None:
-        self._credentials = credential_store
-        self._http = http_client_factory
-        self._attachments = attachment_store
-
-    def _token(self) -> str | None:
-        return (
-            self._credentials.get("github", requester="repair_issue")
-            if self._credentials is not None else None
+        super().__init__(
+            credential_store=credential_store, http_client_factory=http_client_factory, requester="repair_issue",
         )
+        self._attachments = attachment_store
 
     async def create(self, repository: str, fault: FaultReport) -> IssueAttempt:
         dispatched = False
@@ -161,11 +154,7 @@ class GitHubIssueClient:
                 try:
                     response = await client.post(
                         f"https://api.github.com/repos/{repository}/issues",
-                        headers={
-                            "Authorization": f"Bearer {token}",
-                            "Accept": "application/vnd.github+json",
-                            "X-GitHub-Api-Version": "2022-11-28",
-                        },
+                        headers=github_headers(token),
                         json={"title": report.title, "body": report.body},
                     )
                 except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
@@ -206,11 +195,7 @@ class GitHubIssueClient:
                         "q": f'repo:{repository} is:issue in:body "{marker}"',
                         "per_page": 100, "page": 1,
                     },
-                    headers={
-                        "Authorization": f"Bearer {token}",
-                        "Accept": "application/vnd.github+json",
-                        "X-GitHub-Api-Version": "2022-11-28",
-                    },
+                    headers=github_headers(token),
                 )
                 if response.status_code != 200:
                     return unknown

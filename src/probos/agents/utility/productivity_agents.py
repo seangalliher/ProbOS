@@ -145,6 +145,7 @@ class TodoAgent(_BundledMixin, UnreadableListGuard, CognitiveAgent):
     _handled_intents = {"manage_todo"}
     default_capabilities = [CapabilityDescriptor(can="manage_todo")]
 
+    _fetched_content_is_ships_own = True  # BF-1136 S2: his to-do list
     _TODO_PATH = "~/.probos/todos.json"
 
     async def perceive(self, intent: Any) -> dict:

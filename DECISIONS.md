@@ -10,6 +10,34 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1933 -- AD-1376: a decision that constrains behaviour is checked against existing code when it is made (2026-12-26, #1933)
+- **The rule.** A new Captain decision that constrains what the running ship does gets a row in `docs/development/standing-decisions-audit.md` in the change that records it. The row says whether existing code holds, breaks or cannot be tested, and names the issue that owns a break.
+- **Three results, and a fourth list.** A decision that was not checked is listed as not examined. It is never counted as holding.
+- **The price.** The document is written by hand and its line numbers age. It states the commit it was checked at.
+- **Rejected.** A test over the table, which would fail on moved lines and say nothing about the decisions; a new issue for the breaks, since each has an owner.
+
+### BF-1139 -- a tool that returns a part of a text masks the whole text first (2026-12-26, #1754)
+- **The rule.** Masking works on whole values, so it runs before any cut. A tool that returns sections calls `mask_before_cut`, cuts the masked text and counts its offsets there. The executor's masking stays as the second line.
+- **Settled or withheld.** A second pass must change nothing. If it would, the executor would rewrite the section after the cut, so the tool returns the masking-failed error instead.
+- **The audit trail follows the masking.** The labels travel in the typed `PreMaskedResult`, and the executor adds them to `SECRET_MASKED`. They are the labels of the whole text, so a section without a placeholder can also give an event. The executor checks them first: a carried label that is not plain, or that holds a known value, withholds the output.
+- **One event per seam.** The render seam keeps its own event, so a call whose rendering alone shows a known value can give two.
+- **A section is counted in characters.** One over 12,288 bytes is offloaded whole to the workspace, as any other result.
+- **The masker is looked up at each call**, because the runtime builds it after most tools are registered.
+
+### #2274 -- BF-1136 slice 2: a model's summary of a page has the page's standing (2026-12-25, #2274)
+- **The rule.** Text that a model wrote after it read untrusted text is untrusted too when another model reads it as input. The compactor's summary and the research summary are framed as the pages were.
+- **Framed unless declared the ship's own.** `fetched_content` is framed where the prompt is built, and a class must say that its content is the ship's own to be left out. An agent the ship designs knows nothing of the rule, so the default has to be the safe one.
+- **What it costs.** A framed summary's decisions are information, not orders. The task and the last exchanges stay outside it, word for word.
+- **A cut frame.** The reflect prompt's cap may take a frame's last line. That is accepted because only the ship's truncation line follows the cut.
+- **For the model, not for the Captain.** A frame is put in a prompt and never in a reply, a post or a stored record.
+
+### #1934 -- AD-1377: the crew read GitHub issues with GET only, and "running" means ancestry of the boot commit (2026-12-25, #1934)
+- **The rule.** A crew tool that reads GitHub holds a `GitHubReader`, which has no method that writes. The operator sets the one repository in a read-only setting of its own; the setting that gives filing its destination is never reused for reading.
+- **Running is not merged.** The vessel's commit is read once at the start, as files. A pull request is in the running vessel only when its merge commit is that commit or an ancestor of it, by GitHub's compare answer. When that answer puts the merge commit after the running commit or on another line of history (`behind`, `diverged`), the word is no. When nothing settles it (no commit was read at the start, GitHub does not know that commit, the comparison failed), it is unknown and is said to be unknown.
+- **No guess.** An AD or BF id is matched as a whole id in titles, then bodies. When that does not leave one issue, or when a search made for it was incomplete, the candidates are returned.
+- **Text from GitHub is data.** It is shown only between two lines with a random marker, after a line that calls it untrusted. The held copy is GitHub's own text; for each answer the secret values the ship knows by then are replaced in all of it before it is cut into sections, so that no cut leaves a part of a value, also of one learned after the read. An answer that masking would still change, or that passes the tool's size cap, is refused whole. Before the ship has built its masker the tool asks GitHub nothing.
+- **Tier.** Elevated: the call leaves the ship.
+
 ### BF-1138 -- held words are never lost or sent to the wrong chat (2026-12-26, #2034)
 - **The rule.** Words the open mic holds are posted to the chat they were said in, or handed back to it. When the arm ends they become the text of that chat's empty composer; otherwise a line above it repeats them. They are never added to a typed draft.
 - **One reading of the open chat.** The fence resolves the thread from the store when it is needed, as `sendText` does. A chat with no thread is the crew member's 1:1 chat, whatever thread that has by now.
