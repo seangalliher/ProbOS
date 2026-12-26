@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1934 -- AD-1377: the crew read GitHub issues with GET only, and "running" means ancestry of the boot commit (2026-12-25, #1934)
+- **The rule.** A crew tool that reads GitHub holds a `GitHubReader`, which has no method that writes. The operator sets the one repository in a read-only setting of its own; the setting that gives filing its destination is never reused for reading.
+- **Running is not merged.** The vessel's commit is read once at the start, as files. A pull request is in the running vessel only when its merge commit is that commit or an ancestor of it, by GitHub's compare answer. When that answer puts the merge commit after the running commit or on another line of history (`behind`, `diverged`), the word is no. When nothing settles it (no commit was read at the start, GitHub does not know that commit, the comparison failed), it is unknown and is said to be unknown.
+- **No guess.** An AD or BF id is matched as a whole id in titles, then bodies. When that does not leave one issue, or when a search made for it was incomplete, the candidates are returned.
+- **Text from GitHub is data.** It is shown only between two lines with a random marker, after a line that calls it untrusted. The held copy is GitHub's own text; for each answer the secret values the ship knows by then are replaced in all of it before it is cut into sections, so that no cut leaves a part of a value, also of one learned after the read. An answer that masking would still change, or that passes the tool's size cap, is refused whole. Before the ship has built its masker the tool asks GitHub nothing.
+- **Tier.** Elevated: the call leaves the ship.
+
 ### #2274 -- BF-1136: text from outside the ship is shown between two lines it had no way to know (2026-12-25, #2274)
 - **The rule.** Text a stranger wrote enters a prompt through `frame_untrusted_text` (`tools/untrusted_text.py`): a notice, then the text between two lines with a random marker drawn after the text exists. A constant marker is not enough, because the text can write it.
 - **Bound first, then frame.** The frame is added where the tool's name and the bounded text are both known, once, when the result enters the message history. It is never part of the tool's result, so the trace, events and comparisons read the bare text.

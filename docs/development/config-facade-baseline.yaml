@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1924
-  field_definitions: 1926
+  canonical_dump_leaves: 1925
+  field_definitions: 1927
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: 95924cb6cfa25cdcf332441d16f744d98ad4711790de88bef5ed0668d4a566f6
+canonical_dump_sha256: 9f8502a537f470d908eea5e3bccf1f9a79c03552480e5fa15479d0484347dc95
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -545,7 +545,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 1d5225c85af3b356e35d52119a7c6c6d8ff0082b09d784dd97b4510bffe6855f
+    schema_sha256: c8f2a6ecf9ee3c0a89a1a97bdbc7c8cedf2ffbd22063fc58baad2521783c0f5c
     fields:
     - {default: 'False', name: tool_search_enabled}
     - {default: 'False', name: delegation_enabled}
@@ -553,6 +553,7 @@ models:
     - {default: '5', name: delegation_max_iterations}
     - {default: '''standard''', name: delegation_tier}
     - {default: 'False', name: oracle_query_enabled}
+    - {default: '''''', name: issue_lookup_repository}
     - {default: 'False', name: publish_finding_enabled}
     - {default: '12', name: publish_finding_max_per_hour}
     - {default: '4000', name: publish_finding_max_content_chars}
@@ -3495,7 +3496,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: e0c1f21ac986376643853d048862abaad3665bf63a53d592646218e01ccaff29
+    schema_sha256: 8b8cc6e896a85a99deda6379d204c26045417d0f114a150f1d911e31199007fe
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

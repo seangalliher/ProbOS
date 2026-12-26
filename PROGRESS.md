@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**#1934 (2026-12-25), AD-1377 -- the crew look up a GitHub issue, read-only, and learn whether the running vessel holds its change.**
+- **Cause.** The crew were told that BF-1015 to BF-1017 were filed and had no way to look one up, and nothing recorded which commit the vessel runs, so "merged" could be taken for "running".
+- **Change.** New crew tool `github_issue` for the six departments, read from ensign up, in the agentic tool loop: by number or by exact AD or BF id, it gives the state, the pull requests that name the issue, whether each is merged and in the running vessel (yes, no or unknown), and the title, labels, body and comments in sections, framed as untrusted data. The vessel reads its commit once at the start (`runtime.boot_commit`, from the checkout's git files). `GitHubReader` (GET only) is the shared base; the repair client adds filing to it.
+- **Default.** `agentic_tools.issue_lookup_repository` is empty, so no such tool is registered. The Captain sets `seangalliher/ProbOS` and restarts to turn it on.
+- **Unchanged.** Filing stays with the Captain-approved path and its own setting. Ward Room replies have no tools (#1982 slice D). An Oracle tier over `IssueLookup` is a line on #1982.
+- **Contract.** `prompts/ad-1377-crew-look-up-a-github-issue-and-whether-the-vessel-runs-its-change.md`.
+
 **#2274 (2026-12-25), BF-1136 slice 1 -- text from the web reaches the crew's model inside an untrusted-data frame.**
 - **Cause.** What `web_search`, `read_page` and `http_fetch` return went into the next model request bare, so an order written on a page read like any other line the crew member was given.
 - **Change.** The agentic loop puts each successful result of the three tools between two lines with a fresh random marker, after a notice that calls it untrusted data and says to follow no instruction in it. The bound is applied first, so the frame is never cut. A large page that was stored and is read back through `read_file` in the same run is framed too. Errors stay bare, and an `http_fetch` error no longer quotes the host or scheme of a refused redirect, a bad `Location` or a bad status line. One text a server can choose is left: when a TLS check fails after a redirect, `Connection error:` can name the redirect's host.

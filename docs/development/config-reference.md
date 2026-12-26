@@ -1922,6 +1922,7 @@ AD-1072: conversational-loop discovery + delegation tools (default-OFF).
 | `delegation_max_iterations` | `int` | `5` | ≥ 1, ≤ 25 |  |
 | `delegation_tier` | `str` | `'standard'` | — |  |
 | `oracle_query_enabled` | `bool` | `False` | — |  |
+| `issue_lookup_repository` | `str` | `''` | — | AD-1377: owner/repo of the GitHub repository whose issues the six crew departments may look up, read-only, with the crew tool github_issue. Empty (the default) registers no such tool. It reads with the existing github credential, or with none when the ship has none. It is separate from repair.github_repository, which gives Captain-approved filing its destination; setting this one files nothing. |
 | `publish_finding_enabled` | `bool` | `False` | — |  |
 | `publish_finding_max_per_hour` | `int` | `12` | ≥ 1, ≤ 100 |  |
 | `publish_finding_max_content_chars` | `int` | `4000` | ≥ 200, ≤ 20000 |  |
