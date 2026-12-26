@@ -5,8 +5,8 @@
 sinks and checks the image endpoint as a model call (``tests/test_ad1346_admission_egress_sinks.py``); AD-1346 M3e3c
 adds the browser engine's two sinks (``tests/test_ad1346_admission_browser_egress.py``).
 
-- EN1  every (file, scope) the scan finds is a row with its count, and every row is one: 43 points in 40 rows, 4 sink,
-       no pending, 2 of another class, 28 system in 27 rows, 2 reached only from named files and 7 command-line in 5 rows.
+- EN1  every (file, scope) the scan finds is a row with its count, and every row is one: 44 points in 41 rows, 4 sink,
+       no pending, 2 of another class, 29 system in 28 rows, 2 reached only from named files and 7 command-line in 5 rows.
 - EN2  the scan on a synthetic module: an import alias, a lambda, a nested function, an argument, a keyword argument, a
        from-import, a function's own import and a module-level call are points; a parameter named like a module, a
        method of an attribute, an annotation and a name only a relative import binds are not.
@@ -63,9 +63,9 @@ def test_every_egress_point_is_a_row_and_every_row_a_point() -> None:
     kinds = (Sink, Pending, OtherClass, System, ReachedOnlyFrom, OutsideRuntime)  # AD-1346 M3e3b: Sink
     points = {kind.__name__: sum(n for n, cover in EGRESS_SITES.values() if type(cover) is kind) for kind in kinds}
     rows = {kind.__name__: sum(type(cover) is kind for _n, cover in EGRESS_SITES.values()) for kind in kinds}
-    assert points == {"Sink": 4, "Pending": 0, "OtherClass": 2, "System": 28, "ReachedOnlyFrom": 2, "OutsideRuntime": 7}, points  # AD-1346 M3e3c: the browser rows are sinks
-    assert rows == {"Sink": 4, "Pending": 0, "OtherClass": 2, "System": 27, "ReachedOnlyFrom": 2, "OutsideRuntime": 5}, rows
-    assert sum(found.values()) == 43
+    assert points == {"Sink": 4, "Pending": 0, "OtherClass": 2, "System": 29, "ReachedOnlyFrom": 2, "OutsideRuntime": 7}, points  # AD-1346 M3e3c: the browser rows are sinks; AD-1377: + the issue lookup
+    assert rows == {"Sink": 4, "Pending": 0, "OtherClass": 2, "System": 28, "ReachedOnlyFrom": 2, "OutsideRuntime": 5}, rows
+    assert sum(found.values()) == 44
 
 
 def test_the_egress_scan_on_synthetic_modules() -> None:

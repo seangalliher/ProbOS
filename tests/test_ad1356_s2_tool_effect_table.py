@@ -92,7 +92,7 @@ def _notes(tmp_path: Path) -> Path:
 # ET1
 def test_the_table_pins_each_tier_and_anything_it_does_not_list_is_critical() -> None:
     """Routine: the ten tools agent work called directly before S2, three code readers, read_record (BF-1015 S1), drill_query (AD-628i S3) and corroboration_query (AD-1426 S4); the two path readers are
-    routine only while reads are confined. Elevated: find_mcp_tool, the three web reads and list_files. Anything else
+    routine only while reads are confined. Elevated: find_mcp_tool, the three web reads, github_issue (AD-1377) and list_files. Anything else
     is critical: a tool the table does not list, an MCP tool, a str subclass and an id that is not a str."""
 
     class _Named(str):
@@ -100,7 +100,7 @@ def test_the_table_pins_each_tier_and_anything_it_does_not_list_is_critical() ->
 
     assert ROUTINE_TOOL_IDS == BEFORE_S2 | CODE_READERS | RECORD_READER | DRILL_READER | CORROBORATION_READER
     assert READ_POLICY_TOOL_IDS == {"codebase_read_source", "read_file"}
-    assert ELEVATED_TOOL_IDS == {"find_mcp_tool", "web_search", "read_page", "http_fetch", "list_files"}
+    assert ELEVATED_TOOL_IDS == {"find_mcp_tool", "web_search", "read_page", "http_fetch", "list_files", "github_issue"}
     assert routine_tool_ids(reads_confined=True) == ROUTINE_TOOL_IDS
     assert routine_tool_ids(reads_confined=False) == (
         BEFORE_S2 | {"codebase_query"} | RECORD_READER | DRILL_READER | CORROBORATION_READER

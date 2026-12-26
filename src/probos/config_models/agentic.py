@@ -1031,6 +1031,16 @@ class AgenticToolsConfig(BaseModel):  # AD-1072
     delegation_max_iterations: int = Field(default=5, ge=1, le=25)
     delegation_tier: str = "standard"
     oracle_query_enabled: bool = False  # AD-1139; also registers read_record (BF-1015 S1)
+    issue_lookup_repository: str = Field(
+        default="",
+        description=(
+            "AD-1377: owner/repo of the GitHub repository whose issues the six crew departments may look up, "
+            "read-only, with the crew tool github_issue. Empty (the default) registers no such tool. It reads with "
+            "the existing github credential, or with none when the ship has none. It is separate from "
+            "repair.github_repository, which gives Captain-approved filing its destination; setting this one files "
+            "nothing."
+        ),
+    )
     publish_finding_enabled: bool = False  # AD-1140
     publish_finding_max_per_hour: int = Field(default=12, ge=1, le=100)
     publish_finding_max_content_chars: int = Field(default=4000, ge=200, le=20000)
@@ -1212,6 +1222,13 @@ class AgenticToolsConfig(BaseModel):  # AD-1072
             "Trials."
         ),
     )
+
+    @field_validator("issue_lookup_repository")
+    @classmethod
+    def validate_issue_lookup_repository(cls, value: str) -> str:
+        if value and not valid_github_repository(value):
+            raise ValueError("issue_lookup_repository must be empty or owner/repo")
+        return value
 
 
 class DiscoveryConfig(BaseModel):

@@ -237,6 +237,7 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {   'AgenticDispatchConfig': {   
                               'delegation_max_iterations': 5,
                               'delegation_tier': 'standard',
                               'oracle_query_enabled': False,
+                              'issue_lookup_repository': '',
                               'publish_finding_enabled': False,
                               'publish_finding_max_per_hour': 12,
                               'publish_finding_max_content_chars': 4000,

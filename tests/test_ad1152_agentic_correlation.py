@@ -259,6 +259,8 @@ async def _off_observation(
         "delegation_tree_max_concurrent", "delegation_tree_max_children",
     ):
         assert config["agentic_tools"].pop(name) is None
+    # AD-1377's inert, empty issue lookup repository was added after this capture too.
+    assert config["agentic_tools"].pop("issue_lookup_repository") == ""
     # AD-1189's inert 0 threshold was added after this capture too.
     assert config["agentic_tools"].pop("deferred_tool_schema_threshold_bytes") == 0
     # AD-1246's inert long-run reach (0 = off) and its slot limit were added after this capture too.
