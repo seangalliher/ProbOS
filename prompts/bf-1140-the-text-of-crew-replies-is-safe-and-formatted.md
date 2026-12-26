@@ -1,8 +1,9 @@
 # BF-1140, AD-1202's safe rich content slice and BF-1141 -- the text of crew replies is safe and formatted, and the chat stays at its end
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 -- revision 1, the repair of contract review round 1 (five findings adopted, two adapted). Mutation row 3, which did not compile either, and section 10's first rule are corrected too, and the base counts of Runs C to F are filled in.
 
-**Status:** draft, before contract review round 1
+**Status:** revision 1, after contract review round 1 (two P2, four P3, one P4)
 **Issues:** #2034 (F370, F3, F360) and #1142 (AD-1202). Both stay open.
 **Depends on:** BF-1137 and BF-1138 (`30ef06548`), merged
 **Tests:** 42 new runs, 1 ported pin, none retired
@@ -41,7 +42,7 @@ UI and documents only. Nothing under `src/`, `tests/`, `config/`, `scripts/`, `d
 5. **Raw HTML stays text.** That is react-markdown's rule while no plugin parses it. Do not add `rehype-raw`. (M-3)
 6. **Line breaks.** In a message a single line break stays a break. In an artifact it flows, as Markdown says, because documents are often wrapped at a fixed width. (M-9, M-10)
 7. **One look.** Blocks are 8 px apart with nothing extra at the edges. A numbered list keeps its first number. A long code line scrolls in its own box. In a message the headings are small; in an artifact they keep the browser's sizes. (M-8, M-11, M-12)
-8. **Read once.** The component is memoized on its props, so a text is parsed again only when it changes. (M-13, C-4)
+8. **Read once while it is mounted.** The component is memoized on its props. While one instance stays mounted with unchanged props, its text is not parsed again, so a keystroke in the composer does not parse the replies on screen. A new mount parses its text again. (M-13, C-4)
 9. **No early host lookup.** IX asks the browser not to look up the hosts of the page's links before a click. (M-14)
 
 What the Captain sees change on the three existing surfaces:
@@ -52,8 +53,8 @@ What the Captain sees change on the three existing surfaces:
 
 1. **Crew rooms and quarters:** a row with role `agent` is rendered as Markdown. The Captain's rows and system rows stay as typed. (C-1, C-2)
 2. **Ward Room:** every post is rendered, the Captain's included, as the thread's first post already is. (W-1)
-3. **Cards:** each line is still tested for a choice card first and an artifact card second. The lines between cards are rendered as one Markdown text each. (C-3)
-4. **The stored text and the text handed to speech do not change.** (C-5)
+3. **Cards:** each line is still tested for a choice card first and an artifact card second. Each run of lines between cards is rendered as one Markdown text, in its place. A run of blank lines alone is left out. (C-3)
+4. **Stored text and speech are as on the base.** The stored text is the reply as received. Speech gets what it gets today: the reply after `stripMarkdownForSpeech` (PT:2492-2499), not the received Markdown. (C-5)
 5. A spoken and a typed turn's reply go through the same row, because PT renders message bodies at one place (PT:2912).
 
 ### BF-1141: rules
@@ -65,7 +66,9 @@ What the Captain sees change on the three existing surfaces:
 
 **Limits**
 
-- Text that happens to be Markdown is read as Markdown in crew rooms and Ward Room replies, as it already is in the main chat. For example, a backslash before a punctuation mark disappears.
+- Text that happens to be Markdown is read as Markdown in crew rooms and Ward Room replies, as it already is in the main chat. For example, a backslash before a punctuation mark disappears, and a paragraph that is only a link definition, such as `[Note]: done`, is not shown.
+- In a crew room each nonblank line goes to a card or to the component, in its order. A run of blank lines alone is left out, and the white space around a run follows Markdown, so blank lines are not kept one by one as they are today.
+- An empty fenced code block takes the look of a code span inside its box, because it has no text to tell it by.
 - `remark-gfm` is not installed. Tables show as lines, and a bare address is not a link.
 - A reference-style link and its definition must be on the same side of a card.
 - A stub line quoted inside a fenced block still becomes a card, and the text after it can be read as code. The vessel's own replacement covers the block's whole span (`artifact_extractor.py:661, 765`), so this needs an agent to quote a stub line.
@@ -88,6 +91,7 @@ What the Captain sees change on the three existing surfaces:
 | `remark-breaks` | a new dependency for one split |
 | CSS `white-space: pre-line` | doubles a hard break, and jsdom cannot see it |
 | paragraph margins | every one-line crew bubble would grow by 8 px |
+| telling a code block by its parent `pre` | needs a context or a wrapper, and only an empty block, which shows no text, would look different |
 | moving card detection into the Markdown tree | larger, and `ProfileChatTab.a2ui.test.tsx` pins today's order |
 | rendering the Captain's own rows | he should see what he typed |
 | more dependencies on the scroll effect | each new line above the composer would need one |
@@ -176,7 +180,8 @@ const BLOCKS: Components = {
       {children}
     </pre>
   ),
-  // The text of a code block ends with a line break; a code span holds none. The box of a block is its `pre`.
+  // The text of a code block that is not empty ends with a line break; a code span holds none. The box of a block is
+  // its `pre`. An empty block takes the look of a span.
   code: ({ children }) => (String(children).endsWith('\n')
     ? <code style={{ fontFamily: 'inherit' }}>{children}</code>
     : <code style={{ background: CODE_BACKGROUND, padding: '1px 4px', borderRadius: 3, fontSize: 12 }}>{children}</code>),
@@ -218,7 +223,8 @@ function AgentMarkdownBody({ text, asDocument = false }: Props) {
   );
 }
 
-/** Memoized: a crew room renders its rows again on each keystroke, and a text that did not change is not read again. */
+/** Memoized: a crew room renders its rows again on each keystroke, and an instance that stays mounted with the same props
+ *  does not read its text again. */
 export const AgentMarkdown = memo(AgentMarkdownBody);
 ```
 
@@ -347,7 +353,8 @@ function renderMessageBodyWithArtifacts(
  *  posts it back through the chat ``sendText`` route.
  *
  *  AD-1202 (#2034 F3): with ``markdown`` (an agent's row) the lines between cards are rendered as Markdown, one text
- *  per run of lines. Without it (the Captain's and system rows) each line is shown as it was written. */
+ *  per run of lines; a run of blank lines alone is left out. Without it (the Captain's and system rows) each line is
+ *  shown as it was written. */
 function renderMessageBodyWithArtifacts(
   text: string, threadId: string | undefined,
   onA2UIChoice?: (option: string) => void,
@@ -469,7 +476,7 @@ import { EndorsementButtons } from './WardRoomEndorsement';
 | S-1, S-2, S-3 | 3 | an `<img>` with the remote address |
 | C-1 | 1 | `**Ready.**` as typed |
 | C-2 | 1 | **passes** (a guard: his and system rows stay as typed) |
-| C-3 | 1 | the cards, with `**Before**` as typed |
+| C-3 | 1 | the cards, ready to click (its premises pass), with `**Before**` as typed |
 | C-4 | 1 | react-markdown is never called, so its premise fails |
 | C-5 (the seam) | 1 | the reply as typed |
 | W-1 (the seam) | 2 | no line break and no list |
@@ -633,7 +640,7 @@ describe('BF-1140 formatting', () => {
     expect(screen.getByText('span').style.background).not.toBe('');
   });
 
-  it('M-13 a text is read again only when it changes', () => {
+  it('M-13 a mounted text is read again only when it changes', () => {
     const view = render(<AgentMarkdown text="**one**" />);
     expect(Markdown).toHaveBeenCalledTimes(1);
     view.rerender(<AgentMarkdown text="**one**" />);
@@ -768,7 +775,8 @@ describe('BF-1140 the surfaces', () => {
 
 ```tsx
 /** AD-1202, the safe rich content slice (#1142, #2034 F3): an agent's text in a crew room is formatted through the shared
- *  component. The real ProfileChatTab, row, cards and store; the network and the voice are doubles, and react-markdown
+ *  component. The real ProfileChatTab, row, cards and store, and the real stripping of Markdown for speech; the network,
+ *  the playback of speech and the microphone are doubles, and react-markdown
  *  is wrapped only to count how often a text is read. */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -780,14 +788,17 @@ vi.mock('react-markdown', async (importOriginal) => {
   return { ...actual, default: vi.fn(actual.default) };
 });
 
-vi.mock('../../../audio/voice', () => ({
-  flushSpeechQueue: vi.fn(),
-  getServerVoiceCatalogue: vi.fn(async () => null),
-  speakResponse: mocks.speak,
-  stripMarkdownForSpeech: (text: string) => text,
-  onSpeechEvent: vi.fn(() => () => {}),
-  prewarmTts: vi.fn(),
-}));
+vi.mock('../../../audio/voice', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../audio/voice')>();
+  return {
+    ...actual, // `stripMarkdownForSpeech` is the real one: C-5 reads what production hands to speech
+    flushSpeechQueue: vi.fn(),
+    getServerVoiceCatalogue: vi.fn(async () => null),
+    speakResponse: mocks.speak,
+    onSpeechEvent: vi.fn(() => () => {}),
+    prewarmTts: vi.fn(),
+  };
+});
 
 vi.mock('../../../audio/speechInput', () => ({
   isSpeechRecognitionSupported: () => true,
@@ -800,6 +811,7 @@ vi.mock('../MeetingView', () => ({ MeetingView: () => null }));
 import Markdown from 'react-markdown';
 import { ProfileChatTab } from '../ProfileChatTab';
 import { useStore } from '../../../store/useStore';
+import type { ArtifactView } from '../../../store/useStore';
 import type { Agent, AgentProfileMessage } from '../../../store/types';
 
 const AGENT = 'ad1202-agent';
@@ -807,11 +819,21 @@ const THREAD = 'ad1202-thread';
 const REMOTE = 'https://evil.example/p.png?d=1';
 const REPLY = '**Done.**\nNext.';
 
+const NOTES: ArtifactView = {
+  id: 'ad1202-notes', thread_id: THREAD, name: 'notes.md', version: 1, content_hash: 'h', mime: 'text/markdown',
+  size_bytes: 1, created_by: AGENT, created_at: 1, supersedes: null, _pinned_from_project: false,
+};
+const CHOICE: ArtifactView = {
+  ...NOTES, id: 'ad1202-choice', name: 'a2ui-choice-1.json', mime: 'application/json',
+};
+const CHOICE_SPEC = JSON.stringify({ kind: 'choice', prompt: 'Which plan?', options: ['Alpha', 'Beta'] });
+
 function resetStore(): void {
   useStore.setState({
     activeProfileAgent: null, activeProfileThreadId: null, activeThreadId: null, agents: new Map(),
     agentConversations: new Map(), threadIdByAgent: new Map(), chatThreads: new Map(), threadMessages: new Map(),
-    composerDrafts: new Map(), artifactsByThread: new Map(), selectedArtifactId: null, typingAgent: null,
+    composerDrafts: new Map(), artifactsByThread: new Map(), selectedArtifactId: null, artifactDrawerCollapsed: false,
+    typingAgent: null,
     voiceEnabled: false,
   });
 }
@@ -851,6 +873,15 @@ beforeEach(() => {
     if (/^\/api\/threads\/[^/]+\/messages/.test(url)) return new Promise<Response>(() => {});
     if (url.endsWith('/chat') && init?.method === 'POST') return Promise.resolve(answer({ response: REPLY }));
     if (url.endsWith('/chat/history')) return Promise.resolve(answer({ memories: [] }));
+    if (url.startsWith(`/api/artifacts/thread/${THREAD}`)) {
+      return Promise.resolve(answer({ thread_id: THREAD, artifacts: [NOTES, CHOICE] }));
+    }
+    if (url === `/api/artifacts/${CHOICE.id}/content`) {
+      return Promise.resolve({
+        ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }),
+        blob: async () => new Blob([CHOICE_SPEC], { type: 'application/json' }),
+      } as unknown as Response);
+    }
     return Promise.resolve(answer({}));
   }));
 });
@@ -885,21 +916,27 @@ describe('AD-1202 safe rich content in a crew room', () => {
     expect(log.querySelector('strong')).toBeNull();
   });
 
-  it('C-3 the stubs between formatted lines are still cards, in their place', async () => {
+  it('C-3 the stubs between formatted lines are still cards that work, in their place', async () => {
     useStore.setState({
       chatThreads: new Map([[THREAD, {
         id: THREAD, title: 'T', participants: ['captain', AGENT], created_at: 1, last_active_at: 1, metadata: {},
       }]]),
+      artifactDrawerCollapsed: true,
     });
     useStore.getState().setThreadMessages(THREAD, [{
       id: 'm1', role: 'agent', authorId: AGENT, callsign: 'Vex', timestamp: 1,
-      text: '**Before**\n\n[Artifact: notes.md v1 - 3 lines, text/markdown]\n[A2UI: a2ui-choice-1.json v1 - choice]\n3. after',
+      text: '**Before**\n\n[Artifact: notes.md v1 - 3 lines, text/markdown]\n\n[A2UI: a2ui-choice-1.json v1 - choice]\n3. after',
     }]);
     const log = await openChat(THREAD);
 
-    const before = within(log).getByText('Before');
+    // Premises: both cards are ready. While they load they hold the same test ids, and cannot be used.
+    await waitFor(() => expect(within(log).getByTestId('artifact-card')).toBeEnabled());
+    const beta = await within(log).findByRole('button', { name: 'Beta' });
     const card = within(log).getByTestId('artifact-card');
     const choice = within(log).getByTestId('a2ui-choice-card');
+    expect(choice).toContainElement(beta);
+
+    const before = within(log).getByText('Before');
     const after = within(log).getByText('after');
     expect(before.tagName).toBe('STRONG');
     expect(after.closest('ol')).toHaveAttribute('start', '3');
@@ -907,9 +944,24 @@ describe('AD-1202 safe rich content in a crew room', () => {
     for (let i = 1; i < inOrder.length; i += 1) {
       expect(inOrder[i - 1].compareDocumentPosition(inOrder[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
+    // The blank line between the two cards is left out: nothing stands between them.
+    expect(card.parentElement!.nextElementSibling).toContainElement(choice);
+
+    fireEvent.click(card);
+    expect(useStore.getState().selectedArtifactId).toBe(NOTES.id);
+    expect(useStore.getState().artifactDrawerCollapsed).toBe(false);
+
+    fireEvent.click(beta);
+    expect(await within(log).findByText('Done.')).toBeInTheDocument(); // the pick was sent, and its answer is shown
+    const sent = vi.mocked(fetch).mock.calls
+      .find(([url, init]) => String(url).endsWith('/chat') && init?.method === 'POST');
+    expect(JSON.parse(String(sent?.[1]?.body))).toMatchObject({ message: 'Beta', thread_id: THREAD });
+    expect(useStore.getState().threadMessages.get(THREAD))
+      .toContainEqual(expect.objectContaining({ role: 'user', text: 'Beta' }));
   });
 
-  it('C-4 typing in the composer does not read the old replies again', async () => {
+  it('C-4 a keystroke in the composer does not read the replies on screen again', async () => {
+    // The rows stay mounted and their texts do not change. A new mount would read them again; no case pins that.
     say('agent', 'one');
     say('agent', 'two');
     say('agent', 'three');
@@ -925,7 +977,7 @@ describe('AD-1202 safe rich content in a crew room', () => {
     expect(vi.mocked(Markdown).mock.calls).toHaveLength(read);
   });
 
-  it('C-5 a reply that arrives is formatted, while its stored text and the text for speech are as it was sent', async () => {
+  it('C-5 a reply that arrives is formatted, its stored text is as received, and speech gets what it got before', async () => {
     useStore.setState({ voiceEnabled: true });
     const log = await openChat();
     const input = screen.getByPlaceholderText('Message...');
@@ -938,7 +990,7 @@ describe('AD-1202 safe rich content in a crew room', () => {
     const rows = useStore.getState().agentConversations.get(AGENT)?.messages ?? [];
     expect(rows[rows.length - 1]).toMatchObject({ role: 'agent', text: REPLY });
     await waitFor(() => expect(mocks.speak).toHaveBeenCalledTimes(1));
-    expect(mocks.speak.mock.calls[0][0]).toBe(REPLY);
+    expect(mocks.speak.mock.calls[0][0]).toBe('Done.\nNext.'); // what stripMarkdownForSpeech makes of it, as on the base
   });
 });
 ```
@@ -1136,7 +1188,7 @@ All searches at `30ef06548` over `ui/src`, tests excluded unless named.
 | AV:208 | converted DOCX through DOMPurify | unchanged |
 | `EntryReader.tsx` | its own small renderer, no such call | unchanged |
 
-**`<img>` in a component.** Pattern: `<img|<video|<iframe` over `ui/src/components` and `ui/src/mcpApps`. AV:172 (an image artifact), AV:182 (`text/uri-list`), IS:2338 (his own attachments) and `BrowserStreamPanel.tsx:146, 183` (the browser workstation) draw images. None is made from Markdown, and none changes.
+**`<img>` in a component.** Pattern: `<img|<video|<iframe` over `ui/src/components` and `ui/src/mcpApps`. AV:172 (an image artifact), AV:182 (`text/uri-list`), IS:2338 (his own attachments) and `BrowserStreamPanel.tsx:146, 183` (the browser workstation) draw images. The iframes and videos are `McpAppFrame.tsx:46`, AV:193 (a PDF), `BrowserWorkstation.tsx:941`, `CameraPreviewPanel.tsx:268` and `MeetingView.tsx:284`. None is made from Markdown, and none changes.
 
 **Agent text in crew rooms and quarters.** `renderMessageBodyWithArtifacts` is defined at PT:272 and called only at PT:2912. `ChatMessageRow` is mounted in production only at PT:2901. PT is mounted by `AgentProfilePanel`, `CompactApp` and `MobileShell`, so 1:1 chats, rooms and calls share the one row.
 
@@ -1163,17 +1215,17 @@ No unit test pins the bubble's `pre-wrap`: a search for `pre-wrap|whiteSpace` ov
 
 ## 6. Mutation table
 
-27 rows. Each `old` is one line and occurs once in its file on the final tree, ignoring leading spaces. "(none)" removes the line. Killers are by reading. A named case fails with its row applied; others may fail too. A case with several runs is named without a label only when all its runs fail. Report a survivor to the Architect and do not weaken a test. In rows 2, 3 and 5, `\|` stands for `|`.
+27 rows. Each `old` is one line and occurs once in its file on the final tree, ignoring leading spaces. "(none)" removes the line. Killers are by reading. A named case fails with its row applied; others may fail too. A case with several runs is named without a label only when all its runs fail. Report a survivor to the Architect and do not weaken a test. Each mutant compiles under this tree's `strict` settings, by reading. A red that comes from a type or transform error is not a kill: report that row too. In rows 2, 3 and 5, `\|` stands for `|`.
 
 | Row | Part | File | `old` | `new` | Killed by |
 |---|---|---|---|---|---|
 | 1 | 1140 | AM | `if (linked) return [words];` | (none) | M-5 |
 | 2 | 1140 | AM | `if (child.type === 'image' \|\| child.type === 'imageReference') {` | `if (child.type === 'image') {` | M-1 [full, collapsed and shortcut reference] |
-| 3 | 1140 | AM | `if (child.type === 'image' \|\| child.type === 'imageReference') {` | `if (child.type === 'imageReference') {` | M-1 [inline, protocol-relative, on the vessel], S-1, S-2, S-3, C-1, W-1 |
-| 4 | 1140 | AM | `rewrite(child, keepBreaks, linked);` | (none) | M-1, M-9 [a line feed, a carriage return and a line feed, inside bold] |
+| 3 | 1140 | AM | `if (child.type === 'image' \|\| child.type === 'imageReference') {` | `if (['imageReference'].includes(child.type)) {` | M-1 [inline, protocol-relative, on the vessel], M-2, M-4, M-5, S-1, S-2, S-3, C-1, W-1 |
+| 4 | 1140 | AM | `rewrite(child, keepBreaks, linked);` | (none) | M-1, M-2, M-4, M-5, M-9 [a line feed, a carriage return and a line feed, inside bold], S-1, S-2, S-3, C-1, C-5, W-1 |
 | 5 | 1140 | AM | `const words: MarkdownNode = { type: 'text', value: child.alt?.trim() \|\| 'image' };` | `const words: MarkdownNode = { type: 'text', value: child.alt ?? '' };` | M-4 |
 | 6 | 1140 | AM | `if (keepBreaks && child.type === 'text' && child.value) {` | `if (child.type === 'text' && child.value) {` | M-10, S-3 |
-| 7 | 1140 | AM | `if (keepBreaks && child.type === 'text' && child.value) {` | `if (false) {` | M-9 [a line feed, a carriage return and a line feed, inside bold], S-1, C-5, W-1 |
+| 7 | 1140 | AM | `if (keepBreaks && child.type === 'text' && child.value) {` | `if (!keepBreaks && child.type === 'text' && child.value) {` | M-9 [a line feed, a carriage return and a line feed, inside bold], M-10, S-1, S-3, C-5, W-1 |
 | 8 | 1140 | AM | `a: ({ href, title, children }) => (href` | `a: ({ href, title, children }) => (true` | M-2, M-7 |
 | 9 | 1140 | AM | `? <a href={href} title={title} target="_blank" rel="noopener noreferrer" style={{ color: LINK }}>{children}</a>` | `? <a href={href} title={title} style={{ color: LINK }}>{children}</a>` | M-6, S-1, S-2, S-3, C-1, W-1 |
 | 10 | 1140 | AM | `ol: ({ start, children }) => <ol start={start} style={LIST}>{children}</ol>,` | `ol: ({ children }) => <ol style={LIST}>{children}</ol>,` | M-8, C-3 |
@@ -1198,6 +1250,7 @@ No unit test pins the bubble's `pre-wrap`: a search for `pre-wrap|whiteSpace` ov
 - Rows 22 and 23 also turn the `a2ui` pin red, so judge them by C-2 alone.
 - Removing the `typeof ResizeObserver` guard has no row. It would turn T-4 and every other mounted test of PT red.
 - Raw HTML (M-3) has no row, because the rule belongs to react-markdown and no line here sets it.
+- The guard `if (words.trim())` has no row. Without it a run of blank lines would add only an empty box of no height. C-3 asserts that no such box stands between its two cards.
 
 The campaign runs once, on the reviewed tree. Its baseline is the six test files of section 4: TA-1, TA-2, TB-1, TB-2, `a2ui` and `bf664`. Record the base tree and the sha256 of AM, IX, IS, WT, WP, AV and PT. If BF-1141 is dropped, leave out rows 24 to 27. If the slice is dropped, leave out rows 19 to 23 and the C and W cases.
 
@@ -1214,27 +1267,40 @@ Two Builder delegations: M1 with M2, then M3 to M6. About 50 tool calls each are
 | E (9) | `ProfileChatTab.safeText.ad1202`, `WardRoomReplies.safeText.ad1202`; in `ui/src/components/profile/__tests__/`: `ProfileChatTab.` `a2ui`, `metadata`, `threadTranscript`, `ad1075`, `ad984b`, `bf664`; `ChatMessageRow` |
 | F (11) | in `ui/src/components/profile/__tests__/`: `ProfileChatTab.` `openMicSend.bf1135`, `groupReplyIdentity`, `bf718`, `bf720`, `bf764`, `crewSession`, `crewScope.f9`, `crewScope.f264`, `groupsend`; in `ui/src/__tests__/`: `ProfileChatTab.test.tsx`, `ProfileChatTabVoice` |
 
-Each run is guarded: one worker, a 1,024 MB cap and about 290 s. C is the largest by file count. The memory of B, C, D and E is not measured: take the peaks on the base first, and split a run that nears the cap. `ConsultedEvidence.test.tsx`, `IntentSurface.bf812.test.tsx` and `BridgeFaults.test.tsx` are not run focused. The whole suite covers them and the other `IntentSurface` files.
+Each run is guarded: one worker, a 1,024 MB cap and about 290 s. C is the largest by file count. The peaks on the base are 412 MB (C), 467 MB (D), 548 MB (E without its two new files) and 472 MB (F). A, B and E with its new files are not measured: split a run that nears the cap. `ConsultedEvidence.test.tsx`, `IntentSurface.bf812.test.tsx` and `BridgeFaults.test.tsx` are not run focused. The whole suite covers them and the other `IntentSurface` files.
 
 **Base counts**
 
-| File | Tests | act lines | Source |
-|---|---|---|---|
-| `openMicSend.bf1135`, `crewScope.f9`, `ProfileChatTabVoice`, `crewScope.f264`, `groupsend` | 55, 15, 10, 10, 12 | 0, 0, 3, 1, 0 | BF-1137's Build notes, its final files |
-| `bf664`, `a2ui`, `WardRoomPostItem`, `ArtifactDrawer.markdown-render` | 11, 14, 7, 1 | not known | counted by reading |
-| all others | not known | not known | record on the base first |
+Measured on the base tree on 2026-12-26, 14:39 to 14:41Z, on an idle host, each run through the guarded wrapper. All passed.
+
+| Run | Files | Tests | act lines | Time | Peak |
+|---|---|---|---|---|---|
+| C | 12 | 74 | 0 | 31.5 s | 412 MB |
+| D | 4 | 54 | 0 | 15.8 s | 467 MB |
+| E without its two new files | 7 | 140 | 0 | 19.1 s | 548 MB |
+| F | 11 | 208 | 0 | 37.2 s | 472 MB |
+
+Per file, where known:
+
+| File | Tests | Source |
+|---|---|---|
+| `openMicSend.bf1135`, `crewScope.f9`, `ProfileChatTabVoice`, `crewScope.f264`, `groupsend` | 55, 15, 10, 10, 12 | BF-1137's Build notes, its final files |
+| `bf664`, `a2ui`, `WardRoomPostItem`, `ArtifactDrawer.markdown-render` | 11, 14, 7, 1 | counted by reading |
+| all others | not measured | the run totals above are the oracle |
+
+BF-1137's Build notes counted 3 act lines for `ProfileChatTabVoice` and 1 for `crewScope.f264`. They were measured under load, beside the other lane's gates. Both files read 0 when run alone at 14:44Z on the idle host.
 
 | Step | Do | Oracle |
 |---|---|---|
-| Base | the orchestrator, before any change: Runs C, D, E (without its two new files) and F | all pass; tests and `not wrapped in act` lines per file recorded |
-| M1 | the Builder reproduces Run C's base, then adds TA-1 and TA-2; Runs A and B | A: the file does not load (`AgentMarkdown` cannot be resolved). B: 3 of 3 fail, each at the `<img>` count |
-| M2 | A-1 to A-8; Runs A to D | all pass: A 28, B 3; C and D at their base counts |
+| Base | the orchestrator, before any change: Runs C, D, E (without its two new files) and F. Done on 2026-12-26 | all pass: C 74, D 54, E 140, F 208; 0 `not wrapped in act` lines in each |
+| M1 | the Builder reproduces Run C's base, then adds TA-1 and TA-2; Runs A and B | C: 74 pass. A: the file does not load (`AgentMarkdown` cannot be resolved). B: 3 of 3 fail, each at the `<img>` count |
+| M2 | A-1 to A-8; Runs A to D | all pass: A 28, B 3, C 74, D 54 |
 | Review 1, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only) on BF-1140; the orchestrator commits it | |
-| M3 | TB-1 to TB-3; Run E | 7 fail: C-1, C-3, C-4, C-5, W-1 (both) and the `a2ui` pin. C-2 passes |
-| M4 | B-1 to B-6; Runs C, E and F | all pass; other files at their base counts |
+| M3 | TB-1 to TB-3; Run E | 147 run. 7 fail: C-1, C-3 (at `Before`, after its premises), C-4, C-5, W-1 (both) and the `a2ui` pin. The other 140 pass, C-2 among them |
+| M4 | B-1 to B-6; Runs C, E and F | all pass: C 74, E 147, F 208 |
 | Review 2, commit 2 | the same for the slice | |
-| M5 | TC-1; Run E | 3 fail: T-1, T-2 and T-3. T-4 passes |
-| M6 | C-1 of section 3 (PT); Runs E and F | all pass; `bf664` 15 |
+| M5 | TC-1; Run E | 151 run. 3 fail: T-1, T-2 and T-3. The other 148 pass, T-4 among them |
+| M6 | C-1 of section 3 (PT); Runs E and F | all pass: E 151 (`bf664` 15), F 208 |
 | Review 3, commit 3 | the same for BF-1141 | |
 | Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the probe | exit 0; section 12's counts; 27 rows killed; section 12's rows |
 | M7 | the documents, after merging `origin/main`; commit 4 | the ledger check exits 0 |
@@ -1243,14 +1309,14 @@ While the host is shared, the Builder runs one guarded Vitest process at a time,
 
 If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit. If `npx tsc -b` rejects a type in AM, report the message: the plugin and `components` types were read, not compiled.
 
-**`not wrapped in act` lines.** The change adds no state and no asynchronous step, so no change is expected in an existing file. That is by reading. At risk are the files that mount the crew room and send: `ProfileChatTabVoice`, `crewScope.f264`, `openMicSend.bf1135`, `groupsend`, and in the whole suite `bf292`, `bf293` and `bf918`. Where a count differs, run that file three times on each tree and report it. Silence nothing.
+**`not wrapped in act` lines.** The change adds no state and no asynchronous step, so no change is expected in an existing file. That is by reading. The base reads 0 in Runs C, D, E and F on an idle host, and a count taken beside another lane's gate can be higher. At risk are the files that mount the crew room and send: `ProfileChatTabVoice`, `crewScope.f264`, `openMicSend.bf1135`, `groupsend`, and in the whole suite `bf292`, `bf293` and `bf918`. Where a count differs, run that file three times on each tree and report it. Silence nothing.
 
 ## 8. What does not change
 
 - `ChatMessageRow.tsx`, its `pre-wrap` bubble, the approval and evidence rows below it.
 - The Captain's rows and system rows in crew rooms, and his rows in the main chat.
 - Card detection, the cards, and what a card click sends.
-- The stored text, the history in a request body, and the text handed to speech.
+- The stored text and the history in a request body. Speech gets the text the base hands it: the reply after `stripMarkdownForSpeech`.
 - When and how the transcript scrolls to a new message.
 - The plain previews of section 5, `EntryReader`, image and DOCX artifacts.
 - The vessel, its routes and headers, and the desktop app.
@@ -1271,19 +1337,19 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 
 **BF-1140**
 
-1. Within the three surfaces, no text an agent can write gives an `<img>` or another element that loads by itself.
+1. Rendered by the component, no Markdown gives an `<img>` or another element that loads by itself. (Image and link-list artifacts are files, not Markdown: section 9.)
 2. The link that stands for an image carries the image's address, or there is no link when the address is refused. No link is inside a link.
 3. Raw HTML is shown as text, whole.
 4. The Captain's text in the main chat is not rendered.
-5. A text that does not change is not parsed again.
+5. A mounted instance whose props do not change does not parse its text again. A new mount does.
 6. The comments and section 2's Limits say what the code does.
 
 **The slice**
 
 1. Only rows with role `agent` are rendered in crew rooms, in 1:1 chats, rooms and calls alike.
 2. Each stub line that is a card today is a card after, in the same place, with the same click.
-3. No line of an agent's text is lost between, before or after cards.
-4. Stored text, request history and speech text do not change.
+3. No nonblank content is lost between, before or after cards, and its order is kept: each nonblank line goes to a card or to the component. What Markdown itself does not show is in the Limits.
+4. Stored text, request history and the text handed to speech are as on the base.
 
 **BF-1141**
 
@@ -1353,7 +1419,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
   3. `BF-1141: the transcript stays at its end when the chat gets shorter (#2034)`
 - The body says:
   - The Captain rebuilds `ui/dist` (`cd ui; npm run build`, then Ctrl+Shift+R). No vessel restart.
-  - An image an agent writes is a link now. Nothing loads until he clicks it.
+  - An image in an agent's Markdown is a link now. It loads nothing until he clicks it.
   - Crew replies show bold, lists and code. His own messages show what he typed.
   - Ward Room replies keep their lines and lists.
   - The newest words stay in view when a line or strip makes the chat shorter, unless he has scrolled up.
@@ -1363,7 +1429,10 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 
 Projects: `d1280` (1280 x 800, `/#desktop`), `c480` (480 x 760) and `m390` (390 x 844, touch). The main chat, the Ward Room and the drawer are mounted by the full app (`App.tsx:131, 138`), so their rows run at `d1280` only.
 
-Its author adds a route for `https://evil.example/**` that records each request and answers with a 1 x 1 PNG. That host is expected on the base, so the hygiene check lists it there. On the candidate it stays a hygiene failure.
+Its author adds a route for `https://evil.example/**` on the browser context, not on the page, so that it covers a page a click opens. It is added after the isolation, because the last route added is tried first. It records each request (its URL, its time and `isNavigationRequest()`) and answers with a 1 x 1 PNG. The isolation counts each such answer as an escape, on every page of the context (`ui/e2e/_helpers.ts:315-327`), so the probe's hygiene check has one rule for this host:
+
+- **On the base** its requests are expected, and the check lists them.
+- **On the candidate** each request to the host is a hygiene failure, with one exception: the first navigation of the page that Q-5 opens on purpose. Q-5 exempts that one request, and only after it has asserted that the host had no request before the click, that the request is a navigation, and that its URL equals the link's `href`. Any further request to the host fails Q-5 too.
 
 | Row | Do | Candidate must show | Base must show |
 |---|---|---|---|
@@ -1371,7 +1440,7 @@ Its author adds a route for `https://evil.example/**` that records each request 
 | Q-2 | crew room, all sizes: a one-line reply; then one reply with a bold sentence, two lines in one paragraph, a three-item list and a code block with a 300-character line | see the numbers below | the text as typed |
 | Q-3 | a Ward Room reply with the same text, `d1280` | the same numbers, except the bubble's | one run of text with no line break |
 | Q-4 | crew room, all sizes, 30 messages, at the end: send a message, wait until its scroll has settled, then abort the held POST so that the red line appears; then the same after scrolling up by 300 px | at the end: distance at most 1 px; scrolled up: `scrollTop` within 1 px of its value before the line | at the end: a distance equal to the box's loss of height, within 1 px, and at least 20 px |
-| Q-5 | click the link of Q-1's crew room, `d1280` | one new page; the HXI's own address unchanged | no link |
+| Q-5 | show Q-1's message in the crew room, wait 3 s, then click its link, `d1280` | 0 requests to the host before the click; then one new page, whose first navigation goes to the link's `href`, and no other request to the host; the HXI's own address unchanged | no link |
 | Q-6 (control) | type a plain message and answer it normally, all sizes | one reply, an empty and enabled composer | the same |
 
 If the BF-1133 probe's strip steps still run at `c480` and `m390`, repeat Q-4 with them: the four-row strip, LISTENING, and the refusal. The base's distances there are 69, 116 and 167 px at 390 and 70, 107 and 158 px at 480.
@@ -1388,13 +1457,14 @@ If the BF-1133 probe's strip steps still run at `c480` and `m390`, repeat Q-4 wi
 | the code block | `scrollWidth` above `clientWidth`, and its box inside the bubble (Q-3: inside the post) |
 
 **Premises first,** each checked before the page is judged:
-- Q-1: the message's plain words are visible, and the image route is installed before the page loads.
+- Q-1, Q-5: the message's plain words are visible, and the image route is installed on the context before the page loads.
 - Q-2, Q-3: the words of each block are visible.
 - Q-4: the transcript overflows (`scrollHeight` at least 300 px above `clientHeight`), the starting distance is at most 1 px at the end or at least 300 px when scrolled up, and the box's height fell when the line appeared.
 
 What an outcome means:
 - **A premise fails:** the row says nothing about the product. Investigate the fixture and the probe, then run the row again.
-- **Q-1, a request on the candidate:** the egress remains. Stop; nothing ships.
+- **Q-1, or Q-5 before its click, a request on the candidate:** the egress remains. Stop; nothing ships.
+- **Q-5 after its click, no new page, another address, a second request to the host, or a changed address of the HXI:** the link does not do what rule 3 of BF-1140 says. Record it and stop.
 - **Q-1, no request on the base:** the control is broken, so the candidate's zero proves nothing.
 - **A gap of 16 px or more in Q-2:** the bubble's `pre-wrap` reaches the text. Bring it to the Architect.
 - **An overflow, or a code box outside its bubble:** a layout defect. Bring it to the Architect.
@@ -1440,7 +1510,7 @@ The probe does not exercise the desktop window, a host lookup, a real model's re
 
 - An agent can still write a link whose address carries data. A click sends it, and the page shows only the link's words.
 - jsdom sees neither spacing nor requests, so those rest on the probe.
-- Rendering up to 200 old replies when a long chat opens costs one parse each. It is not measured.
+- Opening a long chat, or showing its transcript again, parses the replies among up to 200 old messages: one parse for each run of lines, so one for a reply without cards and several for a reply with text around its cards. The cost is not measured.
 
 ## 15. Verified Against Codebase (2026-12-26, tree `30ef06548`)
 
@@ -1452,7 +1522,8 @@ The probe does not exercise the desktop window, a host lookup, a real model's re
 | only two handlers make an `img` | `mdast-util-to-hast/lib/handlers/image.js:32`, `image-reference.js:36` |
 | a link reference is resolved from the same definitions | `link-reference.js:22-29` |
 | a hard break is a `<br>` followed by a line feed | `break.js:21` |
-| a code block's text ends with a line feed; a code span holds none | `code.js:18`; `inline-code.js:19` |
+| the text of a code block that is not empty ends with a line feed, and an empty block has no text; a code span holds none | `code.js:18`; `inline-code.js:19` |
+| a definition line is not shown | `mdast-util-to-hast/lib/handlers/index.js:61` |
 | the page's reset | IX:14 |
 | `font.mono` | `ui/src/components/ui/tokens.ts:22-25` |
 | the body renderer, its stub order and its call | PT:262-340, 286, 318, 2912 |
@@ -1465,7 +1536,11 @@ The probe does not exercise the desktop window, a host lookup, a real model's re
 | a stub replaces the whole source span | `src/probos/cognitive/dm/artifact_extractor.py:661, 759-765` |
 | the ported pin | `ProfileChatTab.a2ui.test.tsx:88-93` |
 | IX is already read raw by a test | `ui/src/__tests__/Pwa.test.tsx:13` |
-| speech gets the reply through `stripMarkdownForSpeech` | PT:2492-2499 |
+| speech gets the reply through `stripMarkdownForSpeech`, which removes the marks | PT:2492-2499; `ui/src/audio/voice.ts:1407-1418` |
+| a card that is loading holds the test id of a card that is ready | `A2UIChoiceCard.tsx:64-80, 84`; `ArtifactCard.tsx:80-88` |
+| what the cards need to be ready | `ui/src/components/artifacts/artifactApi.ts:30-58, 74-142`; `ui/src/components/a2ui/a2uiApi.ts:51-68` |
+| a click on a card selects the artifact, or sends the pick | `ArtifactCard.tsx:73-78`; `A2UIChoiceCard.tsx:104-108`; PT:2322-2353 |
+| type checks are strict, and a comparison with a literal narrows a `string` to it (mutation rows 3 and 7) | `ui/tsconfig.json:14`; `typescript/lib/typescript.js:74544, 75555-75556` (5.9.3) |
 | the slice's name | `prompts/ad-1202-s1a-hxi-primitives-and-bridge-shell.md:786`; `docs/development/hxi-spatial-collaboration-program.md:314` |
 
 ### Absence Verified
