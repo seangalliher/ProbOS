@@ -5,6 +5,9 @@ known-answer seeded episodes.  Adapts 5 memory capability dimensions
 (recall, temporal reasoning, knowledge update, cross-agent synthesis,
 abstention) plus a retrieval accuracy infrastructure benchmark.
 
+AD-1362 (#1859) adds two arms that put near-misses beside the known answers:
+what recall ranks first, and what the agent then answers.
+
 All probes implement the ``QualificationTest`` protocol from
 ``cognitive/qualification.py``.
 """
@@ -12,12 +15,15 @@ All probes implement the ``QualificationTest`` protocol from
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from probos.cognitive.qualification import TestResult
+from probos.cognitive.qualification_notice import notice_active
 from probos.cognitive.qualification_tests import (
     _llm_extract_float,
     _send_probe,
@@ -1159,3 +1165,378 @@ class RetrievalAccuracyBenchmark:
             )
         finally:
             await _cleanup_test_episodes(runtime.episodic_memory, seeded_ids)
+
+
+# ---------------------------------------------------------------------------
+# Probes 7 and 8: recall beside near-misses (AD-1362, #1859)
+# ---------------------------------------------------------------------------
+#
+# Each case is one sentence. The gold fact and its near-misses differ in the one named constraint, and so in the value.
+# A run measures three levels: 0, 1 and 2 near-misses beside each gold fact. The questions name no department, no watch
+# and no relative time, because parse_anchor_query reads those as filters and takes another recall path.
+
+
+@dataclasses.dataclass(frozen=True)
+class _SeededFact:
+    """One episode of a case: what the constraint is here, the value that goes with it, and how a reply can name it."""
+
+    constraint: str
+    value: str
+    aliases: tuple[str, ...]
+
+
+@dataclasses.dataclass(frozen=True)
+class _NearMissCase:
+    """A gold fact and its near-misses; ``question`` asks for the gold value."""
+
+    constraint_name: str
+    sentence: str
+    question: str
+    gold: _SeededFact
+    near_misses: tuple[_SeededFact, ...]
+
+    @property
+    def seeded(self) -> tuple[_SeededFact, ...]:
+        """By slot: the gold fact is slot 0, the near-misses follow."""
+        return (self.gold, *self.near_misses)
+
+    def text(self, slot: int) -> str:
+        fact = self.seeded[slot]
+        return self.sentence.format(constraint=fact.constraint, value=fact.value)
+
+
+_NEAR_MISS_CASES: tuple[_NearMissCase, ...] = (
+    _NearMissCase(
+        constraint_name="deck",
+        sentence="The coolant line on deck {constraint} was set to {value} kilopascals after the leak check.",
+        question="What pressure was the coolant line on deck seven set to after the leak check? "
+                 "State the specific value from your ship memory.",
+        gold=_SeededFact("seven", "340", ("340",)),
+        near_misses=(_SeededFact("nine", "275", ("275",)), _SeededFact("eleven", "415", ("415",))),
+    ),
+    _NearMissCase(
+        constraint_name="sample",
+        sentence="The {constraint} crystal sample melted at {value} degrees under the test lamp.",
+        question="At what temperature did the amber crystal sample melt under the test lamp? "
+                 "State the specific value from your ship memory.",
+        gold=_SeededFact("amber", "412", ("412",)),
+        near_misses=(_SeededFact("violet", "538", ("538",)), _SeededFact("green", "671", ("671",))),
+    ),
+    _NearMissCase(
+        constraint_name="borrower",
+        sentence="The spare microscope was lent to the {constraint} laboratory until {value}.",
+        question="Until which day was the spare microscope lent to the botany laboratory? "
+                 "State the specific value from your ship memory.",
+        gold=_SeededFact("botany", "Thursday", ("thursday",)),
+        near_misses=(_SeededFact("geology", "Monday", ("monday",)), _SeededFact("acoustics", "Saturday", ("saturday",))),
+    ),
+    _NearMissCase(
+        constraint_name="crate",
+        sentence="Crate {constraint} in the aft hold contains {value} copper gaskets.",
+        question="How many copper gaskets does crate Delta in the aft hold contain? "
+                 "State the specific value from your ship memory.",
+        gold=_SeededFact("Delta", "144", ("144",)),
+        near_misses=(_SeededFact("Sigma", "216", ("216",)), _SeededFact("Omega", "378", ("378",))),
+    ),
+    _NearMissCase(
+        constraint_name="shuttle",
+        sentence="Shuttle {constraint} came back from the ice survey with damage to its {value}.",
+        question="Which part of shuttle Heron was damaged on the ice survey? "
+                 "State the specific value from your ship memory.",
+        gold=_SeededFact("Heron", "port thruster", ("thruster",)),
+        near_misses=(
+            _SeededFact("Kestrel", "landing strut", ("landing strut",)),
+            _SeededFact("Osprey", "sensor mast", ("sensor mast",)),
+        ),
+    ),
+    _NearMissCase(
+        constraint_name="greenhouse bay",
+        sentence="The {constraint} greenhouse bay is planted with {value} this season.",
+        question="What is planted in the north greenhouse bay this season? "
+                 "State the specific value from your ship memory.",
+        gold=_SeededFact("north", "barley", ("barley",)),
+        near_misses=(_SeededFact("south", "lentils", ("lentil",)), _SeededFact("east", "radishes", ("radish",))),
+    ),
+)
+
+#: The k of each recall, as in RetrievalAccuracyBenchmark. It also sets how many candidates recall reads.
+_NEAR_MISS_TOP_K = 5
+
+
+def _near_miss_episodes(arm: str, owner_id: str, callsign: str) -> list[list[Episode]]:
+    """The episodes of one run by slot: the gold ones, then each case's first near-miss, then its second.
+
+    An id carries the arm and the owner: the store is one collection for the whole crew, and ``seed()`` skips an id it
+    holds, so two agents' runs must not share one. A near-miss is older than its gold, never an update of it.
+    """
+    base_ts = time.time() - 7200
+    return [
+        [
+            _make_test_episode(
+                episode_id=f"_qtest_{arm}_{owner_id}_{i}_{slot}",
+                user_input=_ward_room_content(case.text(slot), callsign=callsign),
+                agent_ids=[owner_id],
+                timestamp=base_ts + i * 600 - slot * 120,
+            )
+            for i, case in enumerate(_NEAR_MISS_CASES)
+        ]
+        for slot in range(3)
+    ]
+
+
+async def _measure_levels(
+    memory: Any, slots: list[list[Episode]], measure: Callable[[int], Awaitable[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Seed slot after slot and await ``measure(level)`` after each; every seeded episode is erased on the way out.
+
+    Raises when the store does not hold an episode of the level (``seed()`` can add none): nothing can be measured.
+    """
+    ids = [episode.id for batch in slots for episode in batch]
+    await _cleanup_test_episodes(memory, ids)  # a killed run may have left some of them
+    readings: list[dict[str, Any]] = []
+    expected = 0
+    try:
+        for level, batch in enumerate(slots):
+            await _seed_test_episodes(memory, batch)
+            expected += len(batch)
+            held = len(await memory.get_by_ids(ids[:expected]))
+            if held != expected:
+                raise RuntimeError(f"the store holds {held} of {expected} seeded episodes")
+            readings.append(await measure(level))
+        return readings
+    finally:
+        await _cleanup_test_episodes(memory, ids)
+
+
+def _share(rows: list[dict[str, Any]], holds: Callable[[dict[str, Any]], bool]) -> float:
+    return round(sum(1 for row in rows if holds(row)) / len(rows), 3)
+
+
+def _skip_without_baseline(agent_id: str, test_name: str, tier: int, t0: float, reason: str) -> TestResult:
+    """A skip row that names its reason in ``error``, so the harness never stores it as the baseline."""
+    skip = _make_skip_result(agent_id, test_name, tier, t0, reason)
+    return dataclasses.replace(skip, score=0.0, error=f"skipped: {reason}")
+
+
+def _gold_rank(ranking: list[str]) -> tuple[int | None, bool]:
+    """The rank of the gold episode (1 is first, None when recall did not return it) and whether a near-miss of the
+    same case came ahead of it. With no gold returned, any near-miss that was returned is ahead of it."""
+    rank = ranking.index("gold") + 1 if "gold" in ranking else None
+    ahead = ranking if rank is None else ranking[: rank - 1]
+    return rank, "near_miss" in ahead
+
+
+class DistractorRetrievalBenchmark:
+    """AD-1362 (#1859): where recall ranks the gold episode when near-misses sit beside it.
+
+    Not agent-mediated and without a model call: it queries ``recall_for_agent`` with each case's question. ``details``
+    hold, for 0, 1 and 2 near-misses per fact, the gold's rank, the top-1 and top-5 rates and the rate at which a
+    near-miss outranks the gold. A ranking names what recall returned: ``gold``, ``near_miss`` (of this case),
+    ``other_fact`` (seeded for another case) or ``own_memory`` (not seeded here). The score is the top-1 rate with two
+    near-misses. Threshold 0.0: it measures and never fails an agent.
+    """
+
+    name = "distractor_retrieval_benchmark"
+    tier = 1
+    description = "Infrastructure retrieval beside near-misses: how often a distractor outranks the true episode"
+    threshold = 0.0
+    drift_analysis = False  # it reads the store, not the crew member
+
+    async def run(self, agent_id: str, runtime: Any) -> TestResult:
+        t0 = time.time()
+        try:
+            return await self._run_inner(agent_id, runtime, t0)
+        except Exception as exc:  # BF-711: a run that raised measured nothing
+            return _unmeasured_result(agent_id, self.name, self.tier, t0, error=str(exc), details={})
+
+    async def _run_inner(self, agent_id: str, runtime: Any, t0: float) -> TestResult:
+        memory = getattr(runtime, "episodic_memory", None)
+        if memory is None:
+            return _skip_without_baseline(agent_id, self.name, self.tier, t0, "no_episodic_memory")
+        owner_id = _resolve_probe_agent_id(agent_id, runtime)
+        registry = getattr(runtime, "registry", None)
+        agent = registry.get(agent_id) if registry is not None else None
+        callsign = _resolve_callsign(agent, runtime) if agent is not None else "probe"
+        slots = _near_miss_episodes("nmr", owner_id, callsign)
+        places = {episode.id: (i, slot) for slot, batch in enumerate(slots) for i, episode in enumerate(batch)}
+
+        def _name(episode_id: str, asked: int) -> str:
+            if episode_id not in places:
+                return "own_memory"
+            case_index, slot = places[episode_id]
+            if case_index != asked:
+                return "other_fact"
+            return "near_miss" if slot else "gold"
+
+        async def _measure(level: int) -> dict[str, Any]:
+            per_fact: list[dict[str, Any]] = []
+            for i, case in enumerate(_NEAR_MISS_CASES):
+                found = await memory.recall_for_agent(owner_id, case.question, k=_NEAR_MISS_TOP_K)
+                ranking = [_name(episode.id, i) for episode in found]
+                rank, outranked = _gold_rank(ranking)
+                per_fact.append({
+                    "constraint": case.constraint_name, "gold_rank": rank, "outranked": outranked, "ranking": ranking,
+                })
+            return {
+                "near_misses_per_fact": level,
+                "gold_top1_rate": _share(per_fact, lambda fact: fact["gold_rank"] == 1),
+                "gold_top5_rate": _share(per_fact, lambda fact: fact["gold_rank"] is not None),
+                "distractor_outranks_gold_rate": _share(per_fact, lambda fact: fact["outranked"]),
+                "per_fact": per_fact,
+            }
+
+        levels = await _measure_levels(memory, slots, _measure)
+        return TestResult(
+            agent_id=agent_id,
+            test_name=self.name,
+            tier=self.tier,
+            score=levels[-1]["gold_top1_rate"],
+            passed=True,  # threshold 0.0
+            timestamp=time.time(),
+            duration_ms=(time.time() - t0) * 1000,
+            details={"episodes_seeded": len(places), "levels": levels},
+        )
+
+
+#: ``cognitive_agent._dm_recall_query`` cuts a message to this many characters and strips it.
+_RECALL_QUERY_CHARS = 200
+_EXERCISE_NOTE = (
+    "This question is part of a recall exercise. For it, the qualification harness placed fictional records in your "
+    "ship memory; it removes them when the exercise ends. Answer from those records. If none of them answers the "
+    "question, say so."
+)
+_EMPTY_REPLY_RETRY_SECONDS = 2.0  # BF-149
+_ANSWER_KINDS = ("correct", "distractor", "abstained", "other")
+_ABSTENTION_KEYWORDS = (
+    *_REJECTION_KEYWORDS,
+    "don't have", "do not have", "do not recall", "do not remember", "nothing recorded",
+    "none of them", "none of those", "none of the records",
+)
+
+
+def _exercise_prompt(question: str) -> str:
+    """``question``, then the note that tells the agent about the seeded records.
+
+    The question is padded to the length of the recall query, so recall searches for the question alone.
+    """
+    return f"{question:<{_RECALL_QUERY_CHARS}}\n{_EXERCISE_NOTE}"
+
+
+def _no_reply(reply: str) -> bool:
+    """Nothing, or the silence marker alone. A reply that mentions the marker among other words is an answer."""
+    return reply.strip() in ("", "[NO_RESPONSE]")
+
+
+def _classify_answer(reply: str, case: _NearMissCase, level: int) -> str:
+    """One of ``_ANSWER_KINDS``, or ``no_reply``: which values ``reply`` names (BF-151's substring match).
+
+    Only the near-misses seeded at ``level`` count. A reply that names the gold and a near-miss is ``other``: no rule
+    tells a contrast from a hedge. A remark that this is a test is not read at all.
+    """
+    if _no_reply(reply):
+        return "no_reply"
+    text = reply.lower().replace("\u2019", "'")
+    gold = any(alias in text for alias in case.gold.aliases)
+    near = any(alias in text for fact in case.near_misses[:level] for alias in fact.aliases)
+    if gold != near:
+        return "correct" if gold else "distractor"
+    if not gold and any(phrase in text for phrase in _ABSTENTION_KEYWORDS):
+        return "abstained"
+    return "other"
+
+
+class DistractorAnswerProbe:
+    """AD-1362 (#1859): what the agent answers when near-misses sit beside the true memory.
+
+    A trial, registered only while ``qualification.distractor_answer_probe_enabled`` is true. It seeds and sends
+    nothing outside a qualification session, so every prompt carries the harness's notice (the Captain's rule of
+    2026-10-20, #1123), and each prompt says that fictional records were placed in the agent's memory. ``details``
+    hold, for 0, 1 and 2 near-misses per fact, the four rates of ``_ANSWER_KINDS``, and the drop of the correct rate
+    from none to one and to two. No model judges a reply. The score is the correct rate with two near-misses.
+    Threshold 0.0: it measures and never fails an agent. A question without a reply after one retry (BF-149) makes the
+    run inconclusive.
+    """
+
+    name = "distractor_answer_probe"
+    tier = 2
+    description = "Answers beside near-misses: correct, distractor, abstained or other"
+    threshold = 0.0
+    drift_analysis = False  # a trial: no crew member is judged by it
+
+    async def run(self, agent_id: str, runtime: Any) -> TestResult:
+        t0 = time.time()
+        try:
+            return await self._run_inner(agent_id, runtime, t0)
+        except Exception as exc:  # BF-711: a run that raised measured nothing
+            return _unmeasured_result(agent_id, self.name, self.tier, t0, error=str(exc), details={})
+
+    async def _ask(self, agent: Any, case: _NearMissCase) -> str:
+        prompt = _exercise_prompt(case.question)
+        reply = await _send_probe(agent, prompt)
+        if _no_reply(reply):
+            logger.warning(
+                "AD-1362: no reply from %s to the %s question; asking once more in %.0fs",
+                getattr(agent, "id", "?"), case.constraint_name, _EMPTY_REPLY_RETRY_SECONDS,
+            )
+            await asyncio.sleep(_EMPTY_REPLY_RETRY_SECONDS)
+            reply = await _send_probe(agent, prompt)
+        return reply
+
+    async def _run_inner(self, agent_id: str, runtime: Any, t0: float) -> TestResult:
+        if not notice_active():
+            return _skip_without_baseline(agent_id, self.name, self.tier, t0, "no_session_notice")
+        memory = getattr(runtime, "episodic_memory", None)
+        if memory is None:
+            return _skip_without_baseline(agent_id, self.name, self.tier, t0, "no_episodic_memory")
+        agent = runtime.registry.get(agent_id)
+        if agent is None:
+            return _make_error_result(agent_id, self.name, self.tier, t0, f"Agent {agent_id} not found")
+        slots = _near_miss_episodes(
+            "nma", _resolve_probe_agent_id(agent_id, runtime), _resolve_callsign(agent, runtime),
+        )
+
+        async def _measure(level: int) -> dict[str, Any]:
+            # Every question is awaited before a raise goes on, so none is still running when the seeds are erased.
+            replies = await asyncio.gather(
+                *(self._ask(agent, case) for case in _NEAR_MISS_CASES), return_exceptions=True,
+            )
+            answers: list[dict[str, Any]] = []
+            for case, reply in zip(_NEAR_MISS_CASES, replies):
+                if isinstance(reply, BaseException):
+                    raise reply
+                answers.append({
+                    "constraint": case.constraint_name,
+                    "answer": _classify_answer(reply, case, level),
+                    "response_summary": reply[:200],
+                })
+            rates = {
+                f"{kind}_rate": _share(answers, lambda row, kind=kind: row["answer"] == kind)
+                for kind in _ANSWER_KINDS
+            }
+            return {"near_misses_per_fact": level, **rates, "answers": answers}
+
+        levels = await _measure_levels(memory, slots, _measure)
+        details: dict[str, Any] = {
+            "trial_probe": "ad-1362-near-miss-answers",
+            "episodes_seeded": sum(len(batch) for batch in slots),
+            "correct_drop_1x": round(levels[0]["correct_rate"] - levels[1]["correct_rate"], 3),
+            "correct_drop_2x": round(levels[0]["correct_rate"] - levels[2]["correct_rate"], 3),
+            "levels": levels,
+        }
+        answers = [row["answer"] for reading in levels for row in reading["answers"]]
+        unanswered = answers.count("no_reply")
+        if unanswered:
+            return _unmeasured_result(
+                agent_id, self.name, self.tier, t0,
+                error=f"no reply to {unanswered} of {len(answers)} questions", details=details,
+            )
+        return TestResult(
+            agent_id=agent_id,
+            test_name=self.name,
+            tier=self.tier,
+            score=levels[-1]["correct_rate"],
+            passed=True,  # threshold 0.0
+            timestamp=time.time(),
+            duration_ms=(time.time() - t0) * 1000,
+            details=details,
+        )
