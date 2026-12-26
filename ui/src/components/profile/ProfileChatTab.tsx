@@ -90,6 +90,7 @@ import { isNoReplyLine, useCallStatus } from './callStatus';
 import { CallMenu } from './CallMenu';
 // BF-1023 (#1956): a call reopened soon after the thread's last exchange opens without a greeting.
 import { hasRecentExchange } from './callGreetingRecency';
+import { AgentMarkdown } from '../ui/AgentMarkdown';
 import { Button } from '../ui/Button';
 import { repairThreadMessages, setMeetingActive, getOrCreateAgentThread, getThread } from '../sidebar/threadApi';
 import { startCameraStream, stopCameraStream } from '../../hooks/useCameraStream';
@@ -268,15 +269,20 @@ function localSttHealthy(health: VoiceHealth | null): boolean {
  *  AD-811a: also replaces ``[A2UI: name vN - choice]`` stubs with the
  *  interactive A2UIChoiceCard (tested BEFORE the artifact stub). The
  *  optional ``onA2UIChoice`` callback receives the Captain's pick and
- *  posts it back through the chat ``sendText`` route. */
+ *  posts it back through the chat ``sendText`` route.
+ *
+ *  AD-1202 (#2034 F3): with ``markdown`` (an agent's row) the lines between cards are rendered as Markdown, one text
+ *  per run of lines; a run of blank lines alone is left out. Without it (the Captain's and system rows) each line is
+ *  shown as it was written. */
 function renderMessageBodyWithArtifacts(
   text: string, threadId: string | undefined,
   onA2UIChoice?: (option: string) => void,
   onArtifactOpen?: ArtifactOpenCallback,
+  markdown = false,
 ): React.ReactNode {
   if (!text) return text;
   const lines = text.split('\n');
-  return lines.map((line, idx) => {
+  const cardAt = (line: string, idx: number): React.ReactNode => {
     const isLast = idx === lines.length - 1;
     // AD-811a: A2UI choice stub takes precedence over the artifact stub.
     // AD-811b: dispatch on the parsed kind (choice -> A2UIChoiceCard,
@@ -331,12 +337,33 @@ function renderMessageBodyWithArtifacts(
         </span>
       );
     }
-    return (
+    return null;
+  };
+  if (!markdown) {
+    return lines.map((line, idx) => cardAt(line, idx) ?? (
       <span key={idx}>
-        {line}{!isLast && '\n'}
+        {line}{idx < lines.length - 1 && '\n'}
       </span>
-    );
+    ));
+  }
+  const parts: React.ReactNode[] = [];
+  let run: string[] = [];
+  const endRun = (): void => {
+    const words = run.join('\n');
+    run = [];
+    if (words.trim()) parts.push(<AgentMarkdown key={`text-${parts.length}`} text={words} />);
+  };
+  lines.forEach((line, idx) => {
+    const card = cardAt(line, idx);
+    if (card === null) {
+      run.push(line);
+      return;
+    }
+    endRun(); // the lines before this card
+    parts.push(card);
   });
+  endRun(); // the lines after the last card
+  return parts;
 }
 
 // AD-1056: a calendar-day separator row in the transcript (Today / Yesterday /
@@ -1595,6 +1622,13 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // while they are reading an earlier turn. Starts pinned (fresh view).
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const pinnedToBottomRef = useRef(true);
+  // BF-1141 (#2034 F360): the two instant moves to the end, the jump and the observer's below, go through here. The
+  // position a move reached is kept until the next scroll event, which can arrive after the box has changed again.
+  const movedToRef = useRef<number | null>(null);
+  const goToEnd = (el: HTMLElement): void => {
+    el.scrollTop = el.scrollHeight;
+    movedToRef.current = el.scrollTop; // read back: the browser stops at the end of the content
+  };
 
   // AD-1056 / BF-664: scroll management. Context switches, transcript remounts,
   // initial history, and replacement/bulk loads snap INSTANTLY. Ordinary and
@@ -1643,7 +1677,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     if (decision.jump) {
       pinnedToBottomRef.current = true;
       const el = scrollContainerRef.current;
-      if (el) el.scrollTop = el.scrollHeight;
+      if (el) goToEnd(el);
       else messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
       return;
     }
@@ -1660,6 +1694,19 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       return () => cancelAnimationFrame(frameId);
     }
   }, [messages.length, currentTailId, agentId, activeThreadId, showTranscript]);
+
+  // BF-1141 (#2034 F360): the transcript's box gets shorter when a line appears above the composer or a strip above the
+  // chat, and a box that shrinks does not scroll. While the view is at its end it goes to the new end; when the Captain
+  // has scrolled up it is left alone. The box is a new element each time the transcript is shown again.
+  useEffect(() => {
+    const box = scrollContainerRef.current;
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (pinnedToBottomRef.current) goToEnd(box);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [showTranscript]);
 
   // AD-1075: independently resize the meeting transcript. In a meeting the
   // avatar gallery (MeetingView) is flex:1 and the transcript was a fixed
@@ -2879,7 +2926,11 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         aria-relevant="additions text"
         aria-label="Conversation transcript"
         onScroll={() => {
-          pinnedToBottomRef.current = isPinnedToBottom(scrollContainerRef.current);
+          // BF-1141: the event of our own move leaves the pin as it was. Every other event is judged by the box as it is.
+          const box = scrollContainerRef.current;
+          const isOurMove = box !== null && box.scrollTop === movedToRef.current;
+          movedToRef.current = null; // the next event is another move
+          if (!isOurMove) pinnedToBottomRef.current = isPinnedToBottom(box);
         }}
         style={{
         flex: 1,
@@ -2909,7 +2960,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
             // prop gated every A2UI + AD-797 artifact card off to plain stub
             // text (1:1 AND group). activeThreadId is the same id the send path
             // and transcript selection already use.
-            body={renderMessageBodyWithArtifacts(item.msg.text, activeThreadId, (opt) => sendText(opt), onArtifactOpen)}
+            body={renderMessageBodyWithArtifacts(item.msg.text, activeThreadId, (opt) => sendText(opt), onArtifactOpen, item.msg.role === 'agent')}
           />
           )
         ))}

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import Markdown from 'react-markdown';
+import { AgentMarkdown } from '../ui/AgentMarkdown';
 import { useStore } from '../../store/useStore';
 import type { ChatAttachment, WardRoomPost } from '../../store/types';
 import { EndorsementButtons } from './WardRoomEndorsement';
@@ -312,7 +312,7 @@ export function WardRoomThreadDetail() {
       <div style={{ flex: 1, overflowY: 'auto', padding: '0 12px' }}>
         {thread.body && (
           <div style={{ fontSize: 13, color: '#e0dcd4', padding: '12px 0', fontFamily: "'Inter', sans-serif", lineHeight: 1.5, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-            <Markdown>{thread.body}</Markdown>
+            <AgentMarkdown text={thread.body} />
             <div style={{ marginTop: 8 }}>
               <EndorsementButtons targetId={thread.id} targetType="thread" netScore={thread.net_score} />
             </div>

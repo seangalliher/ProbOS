@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useStore } from '../../store/useStore';
 import type { WardRoomPost } from '../../store/types';
 import { jsonPost } from '../../utils/crewScopeFetch';
+import { AgentMarkdown } from '../ui/AgentMarkdown';
 import { EndorsementButtons } from './WardRoomEndorsement';
 import { postRefusal } from './wardRoomRefusal';
 import { timeAgo } from './timeAgo';
@@ -105,7 +106,7 @@ export function WardRoomPostItem({ post, threadId, depth = 0, flat = false, allP
         <span style={{ color: '#666680', marginLeft: 8 }}>{timeAgo(post.created_at)}</span>
       </div>
       <div style={{ fontSize: 13, color: '#e0dcd4', marginTop: 2, fontFamily: "'Inter', sans-serif" }}>
-        {post.body}
+        <AgentMarkdown text={post.body} />
       </div>
       <div style={{ fontSize: 11, color: '#666680', marginTop: 4, display: 'flex', gap: 12, alignItems: 'center' }}>
         <EndorsementButtons targetId={post.id} targetType="post" netScore={post.net_score} />
