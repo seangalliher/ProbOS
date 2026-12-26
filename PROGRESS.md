@@ -1,5 +1,10 @@
 # ProbOS Progress
 
+**#1933 (2026-12-26), AD-1376 -- the Captain's standing decisions are listed and checked against the code.**
+- **Cause.** Older code was never compared with a new decision. The qualification harness, built in April, broke three of the four trial rules of 2026-10-20, and it was noticed five weeks later.
+- **Change.** `docs/development/standing-decisions-audit.md` lists 24 decisions that constrain what the running ship does, each with its source and the code read at main `0de3187ce`: 13 hold, 9 break, 2 cannot be tested today. Each break names the existing issue that owns it. What was not examined is listed there too. `prompts/review-criteria.md` section 8 now asks about standing decisions. Contract `prompts/ad-1376-the-captains-standing-decisions-checked-against-existing-code.md`.
+- **Unchanged.** Code, configuration, standing orders and tests. No break is repaired here.
+
 **BF-1139 (2026-12-26), #1754 -- a paged record or artifact is masked whole before a section is cut from it.**
 - **Cause.** `read_record` and `recall_artifact` cut a section of at most 4,000 characters and the executor masked it afterwards. A known credential value across a section's edge reached the crew member's model in two halves, and a placeholder longer than its value made the loop drop text between two stated offsets.
 - **Change.** Both tools mask the whole text with the vessel's masker, in a worker thread, and cut the masked text, so offsets and totals count masked characters. If a pass fails, or a second pass would still change the text, the tool withholds it. The `SECRET_MASKED` event still names what was masked.
