@@ -24,6 +24,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **Text from GitHub is data.** It is shown only between two lines with a random marker, after a line that calls it untrusted. The held copy is GitHub's own text; for each answer the secret values the ship knows by then are replaced in all of it before it is cut into sections, so that no cut leaves a part of a value, also of one learned after the read. An answer that masking would still change, or that passes the tool's size cap, is refused whole. Before the ship has built its masker the tool asks GitHub nothing.
 - **Tier.** Elevated: the call leaves the ship.
 
+### BF-1138 -- held words are never lost or sent to the wrong chat (2026-12-26, #2034)
+- **The rule.** Words the open mic holds are posted to the chat they were said in, or handed back to it. When the arm ends they become the text of that chat's empty composer; otherwise a line above it repeats them. They are never added to a typed draft.
+- **One reading of the open chat.** The fence resolves the thread from the store when it is needed, as `sendText` does. A chat with no thread is the crew member's 1:1 chat, whatever thread that has by now.
+- **A pending send is known at once.** The mark is written when a send starts and ends, not at a render, and a send ends only itself.
+- **The first thread of a chat takes the draft written before it.** A New chat started from the sidebar takes it if it is the first thread the crew member is pointed at. Held words do not follow the draft: each utterance belongs to the thread that was open when its text arrived, and one that arrived before the chat had a thread belongs to the chat the crew member points at when the words are used. Words that wait together are sent only if all of them belong to the open chat; otherwise none is sent and a notice repeats them all.
+- **Known exceptions.** A New chat can receive words held before the old chat had a thread, if every utterance waiting with them belongs to the New chat by then. Two microphone preemptions in one task can leave an older view's held words on its held line until its arm's cleanup.
+- **Rejected.** Appending held words to a draft; keeping the arm alive across a switch of crew member.
+
+### BF-1137 -- a message the vessel did not answer says so (2026-12-26, #2034 F276, F343)
+- **The rule.** One line above the composer of the chat a message was sent in says when the vessel did not answer, answered a 1:1 message with an error (with the vessel's words), or gave an answer this page failed to handle. His message stays, no failure notice is a row in the agent's name, and a reply already received stays. An OK 1:1 answer with no text, and an OK room answer with no replies, read as before.
+- **Why there.** The line lives in that chat's composer draft, so it survives a switch of chat and is never posted back as history.
+- **The text is not put back when there was no answer.** The message may have arrived, and a second send would double it. A room message answered with an error still goes back to the composer.
+- **Rejected.** Removing his row and restoring the text (F276's filed repair); a transcript row; the crew-scope notice slot.
+
 ### #2274 -- BF-1136: text from outside the ship is shown between two lines it had no way to know (2026-12-25, #2274)
 - **The rule.** Text a stranger wrote enters a prompt through `frame_untrusted_text` (`tools/untrusted_text.py`): a notice, then the text between two lines with a random marker drawn after the text exists. A constant marker is not enough, because the text can write it.
 - **Bound first, then frame.** The frame is added where the tool's name and the bounded text are both known, once, when the result enters the message history. It is never part of the tool's result, so the trace, events and comparisons read the bare text.

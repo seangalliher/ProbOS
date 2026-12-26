@@ -231,6 +231,7 @@ function resetStore(): void {
     typingAgent: null,
     voiceEnabled: false,
     chatDrafts: {},
+    composerDrafts: new Map(),
   });
 }
 
@@ -413,25 +414,27 @@ describe('BF-1088 call speech held while the agent\'s reply is pending', () => {
     expect(heldLine()).toBeNull();
   });
 
-  // X3 (section 4): ending the call drops the held speech: its line goes and it is never sent.
-  it('ending_the_call_drops_held_speech', async () => {
+  // X3 (section 4): ending the call ends the wait: the line goes, the words go back to the composer (BF-1138), and they are never sent.
+  it('ending_the_call_gives_held_speech_back', async () => {
     const thread = await holdSecondUtterance();
 
     act(() => { setMeeting(thread.id, false); });
     expect(heldLine()).toBeNull();
+    expect(useStore.getState().composerDrafts.get(`thread:${thread.id}`)?.text).toBe('two');
     await answerFirstChat();
     await advance(10000);
 
     expect(chatPosts().map((body) => body.message)).toEqual(['one']);
   });
 
-  // X4 (section 4): a newer arm of the controller takes the call's place: the held speech's line goes and it is never sent.
+  // X4 (section 4): a newer arm of the controller takes the call's place: the held speech's line goes, the words go back to the composer (BF-1138), and they are never sent.
   it('a_newer_arm_clears_the_held_line', async () => {
     await holdSecondUtterance();
 
     act(() => { armConversationMode({ agentId: 'other-arm' }); });
     expect(getConversationState()).toBe('listening');
     expect(heldLine()).toBeNull();
+    expect(useStore.getState().composerDrafts.get('thread:dm')?.text).toBe('two');
     await answerFirstChat();
     await advance(10000);
 
