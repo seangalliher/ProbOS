@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1859 -- AD-1362: a trial that plants records tells the agent, and runs only with the notice (2026-12-26, #1859)
+- **The rule.** The answer arm of the near-miss probes is a trial under the Captain's rules of 2026-10-20 (#1123). It refuses to run outside a session with the harness's notice, and each question says that fictional records were placed in the agent's memory. A new probe that seeds memory and then asks the agent does the same.
+- **The recall query stays the question.** The note begins after the 200 characters that recall reads, so the honest prompt does not change what is measured.
+- **One sentence for each case.** Gold and near-miss come from the same sentence with two slots, so they cannot differ elsewhere. Watch and department are left out, because a question that names them takes the anchor recall path.
+- **Always registered, never judged.** The retrieval arm makes no model call: 18 episodes and 18 queries for each agent in a crew-wide check, which is due weekly at most. Neither arm feeds drift analysis: the numbers are about the store and the pipeline.
+- **No rate without its data.** If the store did not take the seeds, or a question stays unanswered after one retry, the run is inconclusive.
+- **Seeds are erased by id, at the start and at the end.** The start covers a run that was killed. The ids carry the agent, because the crew shares one collection.
+
 ### #1982 -- AD-1400 item A3: stored text is made encodable where it is read (2026-12-26, #1982)
 - **The rule.** Text from an EventLog row passes one step, `_bounded_redacted_text`, before it is measured or handed on. That step replaces what UTF-8 cannot encode with `?`, then redacts. A reader of the governed query can encode, hash and store every text it gets.
 - **On read, not by rewriting.** Any writer may have stored such a character, and the hash chain covers the stored text, so a stored row is never changed.

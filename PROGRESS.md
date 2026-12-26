@@ -1,5 +1,13 @@
 # ProbOS Progress
 
+**#1859 (2026-12-26), AD-1362 -- two arms measure recall when near-misses sit beside the true memory.**
+- **Why.** The probes asked whether an agent recalls a fact, among facts that are nothing alike. They did not ask whether it recalls the right one when an episode beside it differs in one detail.
+- **Change.** Six facts, each with two near-misses that differ in one named constraint. A new tier-1 test, `distractor_retrieval_benchmark`, runs with every qualification run and records where recall ranks the true episode with none, one and two near-misses. A new tier-2 test, `distractor_answer_probe`, asks the agent and reads each answer as correct, distractor, abstained or other.
+- **Off by default.** The second test needs `qualification.distractor_answer_probe_enabled` and `qualification.session_notice_enabled`. Without the notice it seeds nothing and sends nothing. Each question says that fictional records were placed in the agent's memory for the exercise.
+- **Unchanged.** Recall itself, the other probes, trust and the drift reports: neither test feeds drift analysis. A restart brings it in.
+- **Not measured yet.** No number exists from the live vessel. That run sends trial prompts to the crew and is the Captain's call; #1859 stays on the board for it, and AD-1363 (#1860) needs it.
+- **Contract.** `prompts/ad-1362-recall-beside-near-misses.md`.
+
 **#1982 (2026-12-26), AD-1400 item A3 -- one stored row with half a character no longer fails every EventLog query that covers it.**
 - **Cause.** JSON can carry a lone surrogate, half of a two-part character, which UTF-8 cannot encode. The log stores it as an escape. The governed read decoded it, could not measure the row, and answered `failed` to every reader until the row was pruned. An outside MCP server's error text could cause it.
 - **Change.** The read shows such a character as `?`, in values, keys and aggregate intents, before it redacts the text. Rows already stored are answered too and are not rewritten. New durable event rows store the `?`, because their write uses the same step. The `data` of a belief-conflict settlement row is now sized as it is stored and decoded, so two halves that join are counted as one whole character. The hash chain verifies as before. Restart; no new setting. Tests: `tests/test_ad1400_a3_a_lone_surrogate_in_a_stored_row.py`. Contract `prompts/ad-1400-a3-a-lone-surrogate-in-a-stored-row-reads-as-a-question-mark.md`.
