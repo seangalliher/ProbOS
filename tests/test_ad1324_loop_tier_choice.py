@@ -184,8 +184,13 @@ async def test_unbudgeted_discarded_negative_preserves_historic_floor_redo_accou
         "standard",
     ]
     assert result.stopped_reason == "complete"
-    assert result.total_tokens - 100 - 1406 == 26
-    assert result.total_tokens == 1532
+    from tests.web_frames import frame_token_growth
+
+    # BF-1136: the estimated request holds one http_fetch result, now inside its frame.
+    grown = frame_token_growth(client.requests[1].prompt)
+    assert grown > 0
+    assert result.total_tokens - 100 - 1406 == 26 + grown
+    assert result.total_tokens == 1532 + grown
     assert result.token_source == "mixed"
     assert result.completion_spends == ()
 

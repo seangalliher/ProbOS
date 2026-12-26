@@ -1148,8 +1148,13 @@ async def test_production_observer_direct_executor_floor_redo_captures_distinct_
         )
         assert type(worker) is WorkItemAgenticExecutor
         assert outcome.stopped_reason == "complete"
-        assert outcome.total_tokens == 1532
-        assert outcome.total_tokens - 5 - 3 == 1524
+        from tests.web_frames import frame_token_growth
+
+        # BF-1136: the estimated request holds one http_fetch result, now inside its frame.
+        grown = frame_token_growth(client.requests[1].prompt)
+        assert grown > 0
+        assert outcome.total_tokens == 1532 + grown
+        assert outcome.total_tokens - 5 - 3 == 1524 + grown
         assert outcome.token_source == "mixed"
         assert len(client.requests) == 3
         assert [request.tier for request in client.requests] == [
@@ -1186,7 +1191,7 @@ async def test_production_observer_direct_executor_floor_redo_captures_distinct_
             spends[1].token_source,
             spends[1].total_tokens,
             spends[1].provider_reported_total_tokens,
-        ) == ("estimated", 1524, -1)
+        ) == ("estimated", 1524 + grown, -1)
         assert spends[2].total_tokens == 3
         assert all(
             spend.prompt_tokens >= 0

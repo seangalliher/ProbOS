@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2274 -- BF-1136: text from outside the ship is shown between two lines it had no way to know (2026-12-25, #2274)
+- **The rule.** Text a stranger wrote enters a prompt through `frame_untrusted_text` (`tools/untrusted_text.py`): a notice, then the text between two lines with a random marker drawn after the text exists. A constant marker is not enough, because the text can write it.
+- **Bound first, then frame.** The frame is added where the tool's name and the bounded text are both known, once, when the result enters the message history. It is never part of the tool's result, so the trace, events and comparisons read the bare text.
+- **An error is the ship's own text** and stays bare, because it holds refusals and approvals that the model must act on. A producer therefore keeps outside words out of an error. `http_fetch` has one recorded exception: `Connection error:` keeps the TLS library's text, which can name the host a redirect chose.
+- **The ship's note inside the text.** `read_page` puts its section note at the head of its output. The notice allows such a note one use: to decide whether to read more of the same page and to say how much was read.
+- **Not a filter.** A frame lowers the risk and does not prove that a model obeys it. Refusing or screening content is a separate control (#1659).
+
 ### BF-1135 -- the 1:1 chat's open mic sends through the composer's own send path (2026-12-25, #2034 F286, F269, F282, F283, F270, F285)
 - **The rule.** In conversation mode the profile chat makes one arm for the 1:1 chat and the call, and hands each spoken turn to `sendText`. There is one place that builds a turn's history, names its thread, reads a refusal, recognises a vessel note and speaks the reply.
 - **Why.** The conversation controller had a send path of its own, and it drifted: it posted the history under a key the vessel does not read, named no thread, dropped a policy refusal, took a vessel note for the agent's words and posted overlapping turns. Repairing each inside the controller would have kept two paths to hold in step.

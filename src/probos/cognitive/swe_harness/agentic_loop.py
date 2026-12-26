@@ -46,6 +46,7 @@ from probos.cognitive.swe_harness.result_offload import (
 )
 from probos.cognitive.swe_harness.render_masking import RenderMask, SecretMaskerSlot
 from probos.cognitive.swe_harness.turn_diff import TurnDiffSlot
+from probos.cognitive.swe_harness.web_result_frame import WebResultFrames
 from probos.crew_execution_usage import (
     TOKEN_SOURCE_ESTIMATED,
     TOKEN_SOURCE_MEASURED,
@@ -1711,6 +1712,7 @@ class AgenticLoop:
         # ``self._max_iter`` may be 0, in which case the exit is reached without
         # a single pass.
         last_assistant_text = ""
+        web_frames = WebResultFrames()  # BF-1136: web text enters the history inside an untrusted-data frame.
         presentation_frames: list[
             tuple[dict[str, Any], tuple[PresentedToolResult, ...]]
         ] = []
@@ -2251,20 +2253,28 @@ class AgenticLoop:
                     head_chars=self._tool_result_head_chars,
                     tail_chars=self._tool_result_tail_chars,
                 )
-                messages.extend(result_messages)
-                if self._on_model_request_presented is not None:
-                    for use, tool_result, frame in zip(
+                # BF-1136: framed after the AD-1148 bound, so no cut can take a part of the frame.
+                shown_messages = [
+                    {**message, "content": web_frames.frame(use, tool_result, message["content"])}
+                    for use, tool_result, message in zip(
                         executed_uses, outcomes, result_messages, strict=True,
+                    )
+                ]
+                messages.extend(shown_messages)
+                if self._on_model_request_presented is not None:
+                    for use, tool_result, bare, shown in zip(
+                        executed_uses, outcomes, result_messages, shown_messages, strict=True,
                     ):
                         if (
                             not tool_result.is_error
-                            and frame.get("content") == tool_result.output
+                            # BF-1136: the bare text is compared; the framed message is what the history holds.
+                            and bare.get("content") == tool_result.output
                             # AD-1240: an offloaded, source or recovered presentation is a
                             # pointer or a slice, never what an acknowledgement compares.
                             and result_delivery(tool_result) is None
                         ):
                             presentation_frames.append((
-                                dict(frame),
+                                dict(shown),
                                 (PresentedToolResult(
                                     tool_result.id,
                                     use.tool_call.name,
@@ -2274,7 +2284,7 @@ class AgenticLoop:
             else:
                 tool_result_text = "\n\n".join(
                     f"[tool_result:{trb.result.id} error={trb.result.is_error}]\n"
-                    + (
+                    + web_frames.frame(use, trb.result, (
                         format_tool_result_content(
                             trb.result,
                             max_chars=self._tool_result_max_chars,
@@ -2284,8 +2294,8 @@ class AgenticLoop:
                         if isinstance(trb.result, DelegatedToolCallResult)
                         or result_delivery(trb.result) is not None
                         else self._bound_tool_output(trb.result.output)
-                    )
-                    for trb in tool_result_blocks
+                    ))
+                    for use, trb in zip(executed_uses, tool_result_blocks, strict=True)
                 )
                 result_message = {"role": "user", "content": tool_result_text}
                 messages.append(result_message)
