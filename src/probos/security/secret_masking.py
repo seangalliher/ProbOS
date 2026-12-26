@@ -26,6 +26,7 @@ seams that call this module, and the masking event, are AD-1337 S2 and S3.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import dataclasses
 import json
@@ -96,6 +97,20 @@ class MaskedResult(NamedTuple):
     result: ToolResult
     names: frozenset[str]
     failed: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class PreMaskedResult(ToolResult):
+    """BF-1139 (#1754): the result of a tool that masked its whole text before it cut a section (``mask_before_cut``).
+
+    The executor's pass finds nothing left in that section, so the labels of the whole text travel here, and the
+    producer seam checks them (``carried_labels``) and adds them to the call's ``SECRET_MASKED`` event. Typed fields
+    and not ``metadata``, which any tool may fill: nothing a tool puts there is read as a label. ``masking_failed``:
+    the tool withheld its text.
+    """
+
+    masked_names: frozenset[str] = frozenset()
+    masking_failed: bool = False
 
 
 def env_name_is_mask_shaped(name: str) -> bool:
@@ -265,6 +280,57 @@ def residue_after_masking(masker: SecretMasker, value: object) -> MaskOutcome:
     except (TypeError, ValueError, RecursionError):
         return MaskOutcome(MASKING_FAILED_TEXT, frozenset(), True)
     return masker.mask_text(text)
+
+
+def _mask_settled(masker: SecretMasker, text: str) -> MaskOutcome:
+    """``mask_before_cut``'s passes, on the calling thread."""
+    first = masker.mask_text(text)
+    if first.failed or not first.names:
+        return first
+    second = masker.mask_text(first.text)
+    if second.failed:
+        return second
+    if second.text != first.text:
+        logger.error("BF-1139: a second secret masking pass changed the text; the output is withheld")
+        return MaskOutcome(MASKING_FAILED_TEXT, frozenset(), True)
+    return first
+
+
+async def mask_before_cut(masker: SecretMasker | None, text: str) -> MaskOutcome:
+    """BF-1139 (#1754): ``text`` masked whole, for a tool that returns one section of it.
+
+    The executor masks only what a tool returns. A value that a section's edge splits is whole in neither section, and
+    a placeholder longer than its value moves text past the offsets the section states. So such a tool masks first,
+    cuts the masked text and counts its offsets there. Without a masker ``text`` itself, as in the executor.
+
+    A second pass must change nothing, or the executor would rewrite the section after the cut. If it changes the text,
+    or a pass fails, ``failed`` is true and the text is ``MASKING_FAILED_TEXT``, which the tool returns as its error.
+    The passes run in a worker thread, because the length of ``text`` has no bound.
+    """
+    if masker is None:
+        return MaskOutcome(text, frozenset(), False)
+    return await asyncio.to_thread(_mask_settled, masker, text)
+
+
+def carried_labels(masker: SecretMasker, result: PreMaskedResult) -> frozenset[str] | None:
+    """BF-1139: the labels ``result`` carries for ``SECRET_MASKED``, or None when one of its two fields is malformed.
+
+    The event is stored, so a tool's word is not enough: the flag is a ``bool``, each name is a plain label and none
+    holds a known value. Each name is tested by itself, against one read of the values: a text made of several names
+    can hold a known value that none of them holds. The labels of ``mask_text`` pass, because ``_patterns`` applied
+    the same rules to them, unless the values changed in between. A read that fails gives None (AD-1337 D7).
+    """
+    names = result.masked_names
+    if type(result.masking_failed) is not bool or not isinstance(names, frozenset):
+        return None
+    if any(secret_label(name) != name for name in names):
+        return None
+    try:
+        patterns = masker._patterns()
+    except Exception as exc:  # AD-1337 D7: fail closed
+        _log_failure(exc)
+        return None
+    return None if any(_present(patterns, name) for name in names) else names
 
 
 class RouteTextMask:

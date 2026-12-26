@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1139 -- a tool that returns a part of a text masks the whole text first (2026-12-26, #1754)
+- **The rule.** Masking works on whole values, so it runs before any cut. A tool that returns sections calls `mask_before_cut`, cuts the masked text and counts its offsets there. The executor's masking stays as the second line.
+- **Settled or withheld.** A second pass must change nothing. If it would, the executor would rewrite the section after the cut, so the tool returns the masking-failed error instead.
+- **The audit trail follows the masking.** The labels travel in the typed `PreMaskedResult`, and the executor adds them to `SECRET_MASKED`. They are the labels of the whole text, so a section without a placeholder can also give an event. The executor checks them first: a carried label that is not plain, or that holds a known value, withholds the output.
+- **One event per seam.** The render seam keeps its own event, so a call whose rendering alone shows a known value can give two.
+- **A section is counted in characters.** One over 12,288 bytes is offloaded whole to the workspace, as any other result.
+- **The masker is looked up at each call**, because the runtime builds it after most tools are registered.
+
 ### #2274 -- BF-1136 slice 2: a model's summary of a page has the page's standing (2026-12-25, #2274)
 - **The rule.** Text that a model wrote after it read untrusted text is untrusted too when another model reads it as input. The compactor's summary and the research summary are framed as the pages were.
 - **Framed unless declared the ship's own.** `fetched_content` is framed where the prompt is built, and a class must say that its content is the ship's own to be left out. An agent the ship designs knows nothing of the rule, so the default has to be the safe one.
