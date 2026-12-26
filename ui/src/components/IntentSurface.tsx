@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import ReactMarkdown from 'react-markdown';
+import { AgentMarkdown } from './ui/AgentMarkdown';
 import { useStore } from '../store/useStore';
 import { navigate } from '../navigation/navigate';
 import type { SelfModProposal, BuildProposal, BuildFailureReport, ArchitectProposalView, Agent, ChatAttachment } from '../store/types';
@@ -1175,24 +1175,7 @@ export function IntentSurface() {
                       whiteSpace: msg.role === 'user' ? 'pre-wrap' : undefined,
                       wordBreak: 'break-word',
                     }}>
-                      {msg.role === 'user' ? msg.text : (
-                        <ReactMarkdown
-                          components={{
-                            p: ({children}) => <p style={{ margin: '4px 0' }}>{children}</p>,
-                            strong: ({children}) => <strong style={{ color: '#f0d0a0' }}>{children}</strong>,
-                            h2: ({children}) => <h2 style={{ fontSize: 14, margin: '8px 0 4px', color: '#f0d0a0' }}>{children}</h2>,
-                            h3: ({children}) => <h3 style={{ fontSize: 13, margin: '6px 0 3px', color: '#f0d0a0' }}>{children}</h3>,
-                            ul: ({children}) => <ul style={{ margin: '4px 0', paddingLeft: 20 }}>{children}</ul>,
-                            ol: ({children}) => <ol style={{ margin: '4px 0', paddingLeft: 20 }}>{children}</ol>,
-                            li: ({children}) => <li style={{ margin: '2px 0' }}>{children}</li>,
-                            code: ({children}) => <code style={{ background: 'rgba(240, 176, 96, 0.1)', padding: '1px 4px', borderRadius: 3, fontSize: 12 }}>{children}</code>,
-                            hr: () => <hr style={{ border: 'none', borderTop: '1px solid rgba(136, 164, 200, 0.15)', margin: '8px 0' }} />,
-                            a: ({href, children}) => <a href={href} target="_blank" rel="noopener noreferrer" style={{ color: '#88a4c8' }}>{children}</a>,
-                          }}
-                        >
-                          {msg.text}
-                        </ReactMarkdown>
-                      )}
+                      {msg.role === 'user' ? msg.text : <AgentMarkdown text={msg.text} />}
                     </div>
 
                     {/* Build review lists under a build_success message (BF-978) */}
