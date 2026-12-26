@@ -10,6 +10,15 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1135 -- the 1:1 chat's open mic sends through the composer's own send path (2026-12-25, #2034 F286, F269, F282, F283, F270, F285)
+- **The rule.** In conversation mode the profile chat makes one arm for the 1:1 chat and the call, and hands each spoken turn to `sendText`. There is one place that builds a turn's history, names its thread, reads a refusal, recognises a vessel note and speaks the reply.
+- **Why.** The conversation controller had a send path of its own, and it drifted: it posted the history under a key the vessel does not read, named no thread, dropped a policy refusal, took a vessel note for the agent's words and posted overlapping turns. Repairing each inside the controller would have kept two paths to hold in step.
+- **Speech leaves the composer alone,** in calls too. A typed draft and an attachment wait for Send, and the composer takes typing while a spoken turn is unanswered.
+- **Held words belong to the thread they were said in.** The arm reads the open thread from the tab's last render instead of re-arming on a switch, because a re-arm drops held words without a sign. If any part of them was said in a thread other than the one open when they would go, none of them is sent, and the notice repeats them.
+- **Words are not dropped at the hold bound.** The thread fence names held words that cannot go to the open thread and leaves the mic armed. Words that pass that fence and reach `sendText` while the previous send is still pending are named and release the mic; in calls those words vanished before. If the previous send has finished, they go as the next turn.
+- **Rejected.** Renaming the history key alone; clearing the draft in calls only; a union type for the turn's origin.
+- **Later.** The controller's own post has no production caller now. Its removal is a slice of its own, because it rewrites that module's tests.
+
 ### #2106 -- BF-1047 slice 2b: the crew's queues stop together, and a terminal stop has 60 seconds (2026-12-25, #2106)
 - **The rule.** A stop first tells every cognitive queue that offers `request_shutdown()`, with that synchronous request and no await in between, and then waits once for all queues; a `gather` over their `shutdown()` alone tells them too late, because a processor that is already due runs first and can start waiting turns. The bound of the console and server paths is longer than the limits of the steps a healthy stop can need, taken together: the grace waits (5 s), one running dream at its default budget (30 s) and the queues (20 s). A test pins that sum, so a step limit that is raised has to be weighed against the bound.
 - **Why together.** The wait of one queue is bounded; the wait of all of them one after another was not, because it grew with the number of busy crew members. Only a wait that does not grow lets the outer bound be a constant.
