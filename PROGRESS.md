@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1139 (2026-12-26), #1754 -- a paged record or artifact is masked whole before a section is cut from it.**
+- **Cause.** `read_record` and `recall_artifact` cut a section of at most 4,000 characters and the executor masked it afterwards. A known credential value across a section's edge reached the crew member's model in two halves, and a placeholder longer than its value made the loop drop text between two stated offsets.
+- **Change.** Both tools mask the whole text with the vessel's masker, in a worker thread, and cut the masked text, so offsets and totals count masked characters. If a pass fails, or a second pass would still change the text, the tool withholds it. The `SECRET_MASKED` event still names what was masked.
+- **Unchanged.** A text without a known value, character for character; who may read what; settings, approvals and consensus. A restart brings it in.
+- **Limits.** `read_page` and `ward_room_lookup` hand their sections to an inner model without masking: a separate item on #1754.
+- **Contract.** `prompts/bf-1139-two-paged-readers-mask-the-whole-text-before-they-cut-it.md`.
+
 **#2274 (2026-12-25), BF-1136 slice 2 -- fetched web text stays inside the frame in every later model prompt.**
 - **Cause.** Slice 1 framed web text in a crew member's tool loop. The same text still went bare into other prompts: the own model of the agents that search, read pages and get weather or news, the answer to a `[MESH]` read, the summary that shortens a long run, the reflect step and the later steps of a plan, and the research before a design (switched off).
 - **Change.** Each of them now shows it through `frame_untrusted_text`. An agent's `fetched_content` is framed unless its class says it is the ship's own, which the notes, to-do and schedule agents do. A summary of earlier steps is framed when those steps held framed text, and stays framed when it is summarised again.
