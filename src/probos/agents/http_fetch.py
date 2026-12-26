@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import time
 import urllib.parse
@@ -33,6 +34,27 @@ logger = logging.getLogger(__name__)
 #: are deliberately absent: a 304 can legally carry a Location and is a cache
 #: answer, not a redirect.
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+
+def _is_plain_address(detail: str) -> bool:
+    """An IP address without a scope: ``ipaddress`` accepts any text after ``%``, and the URL's writer chooses it."""
+    try:
+        ipaddress.ip_address(detail)
+    except ValueError:
+        return False
+    return "%" not in detail
+
+
+def _reported_refusal(reason: str, hop: int) -> str:
+    """BF-1136: the guard's reason, without words that a redirect chose. Hop 0 is the caller's own URL.
+
+    A host, a scheme or an address scope is text the server chose, and an error reaches the model outside the
+    untrusted-data frame. The one detail of a refused redirect that is reported is a plain address.
+    """
+    kind, _, detail = reason.partition(": ")
+    if hop == 0 or _is_plain_address(detail):
+        return reason
+    return f"{kind} (the target of a redirect)"
 
 #: #1421: the only methods the governed fetch sends; both are safe (RFC 9110 9.2.1).
 SAFE_FETCH_METHODS: frozenset[str] = frozenset({"GET", "HEAD"})
@@ -598,7 +620,7 @@ class HttpFetchAgent(BaseAgent):
                     if target.reason:
                         return {
                             "success": False,
-                            "error": f"SSRF protection: {target.reason}",
+                            "error": f"SSRF protection: {_reported_refusal(target.reason, hop)}",
                         }
                     # `current` stays the NAME throughout: `previous.join` needs
                     # it to resolve a relative Location, `_get_domain_state`
@@ -715,7 +737,10 @@ class HttpFetchAgent(BaseAgent):
                 "error": f"Request timed out after {self.DEFAULT_TIMEOUT}s",
             }
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            # BF-1136: httpx and h11 quote the server's own bytes (a Location, a status line) in these messages.
+            kind = type(e).__name__
+            logger.warning("BF-1136: HTTP fetch by %s failed with %s; reporting the type only", self.id, kind)
+            return {"success": False, "error": f"The request failed before an answer could be read ({kind})."}
 
     @staticmethod
     def _pin_kwargs(
