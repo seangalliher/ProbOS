@@ -68,6 +68,7 @@ Limit: the first pattern sees a subtraction from `time.time()`, `now` or `_now` 
 | `src/probos/proactive.py` | `time.time() - ep.timestamp` | the age label of a recalled memory | W | Display. |
 | `src/probos/proactive.py` | `now - ep.timestamp` | the age of a recalled memory in its context entry | W | Display. |
 | `src/probos/proactive.py` | `time.time() - _created_ts` | the notebook repetition window | S2 | A Ship's Records age. |
+| `src/probos/routers/agents.py` | `now - row.created_at` | `_visual_ask_still_counts`, the ten-minute age of the Captain's question in a live call (BF-1028) | W | Freshness against a scene that changes during a stasis; a call's stored start survives a restart, so a stop may lie between the two times. |
 | `src/probos/tools/browser/session.py` | `time.time() - self._created_at` | not classified here | S2 | |
 | `src/probos/watch_rotation.py` | `time.time() - self._orders.created_at` | not classified here | S2 | |
 
