@@ -7,6 +7,7 @@ import logging
 import urllib.parse
 from typing import Any, TYPE_CHECKING
 
+from probos.tools.untrusted_text import frame_untrusted_text
 from probos.types import LLMRequest
 
 if TYPE_CHECKING:
@@ -247,7 +248,11 @@ class ResearchPhase:
             if f["content"]:
                 content_parts.append(f"--- {f['url']} ---\n{f['content']}")
 
-        fetched_content = "\n\n".join(content_parts) or "No content available."
+        # BF-1136 S2 (#2274): each page was cut in _fetch_pages, so nothing cuts the frame.
+        fetched_content = (
+            frame_untrusted_text("\n\n".join(content_parts), "a web fetch")
+            if content_parts else "No content available."
+        )
 
         prompt = RESEARCH_SYNTHESIS_PROMPT.format(
             intent_name=intent_name,
@@ -262,4 +267,6 @@ class ResearchPhase:
         if not response.content or response.error:
             return "No useful documentation found."
 
-        return response.content
+        # The designer's model reads this: a summary of pages has the pages' standing. ``str``: a model's content is
+        # not checked to be text, and the design prompt shows any value.
+        return frame_untrusted_text(str(response.content), "a model that read fetched documentation")

@@ -159,6 +159,7 @@ class NoteTakerAgent(_BundledMixin, CognitiveAgent):
     _handled_intents = {"manage_notes"}
     default_capabilities = [CapabilityDescriptor(can="manage_notes")]
 
+    _fetched_content_is_ships_own = True  # BF-1136 S2: the Captain's saved notes
     _NOTES_DIR = "~/.probos/notes"
 
     async def perceive(self, intent: Any) -> dict:
@@ -311,6 +312,7 @@ class SchedulerAgent(_BundledMixin, UnreadableListGuard, CognitiveAgent):
     _handled_intents = {"manage_schedule"}
     default_capabilities = [CapabilityDescriptor(can="manage_schedule")]
 
+    _fetched_content_is_ships_own = True  # BF-1136 S2: his reminders and the ship's schedule
     _REMINDERS_PATH = "~/.probos/reminders.json"
 
     async def perceive(self, intent: Any) -> dict:

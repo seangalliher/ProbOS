@@ -79,6 +79,7 @@ PLAN_MODE_TOOL_IDS: frozenset[str] = frozenset({
     "read_record",  # BF-1015 S1: reads one Ship's Records entry; no write path
     "drill_query",  # AD-628i S3: reads the drill calendar; no write path
     "corroboration_query",  # AD-1426 S4: one recall over the crew's memories; writes to no store
+    "github_issue",  # AD-1377: reads one GitHub issue with GET requests; no write path
     "self_query",
     "message_receipts",
     "discover_work_items",

@@ -222,6 +222,7 @@ EGRESS_SITES: Final[dict[tuple[str, str], tuple[int, Sink | Pending | System | O
     ("src/probos/channels/discord_adapter.py", "DiscordAdapter._run_with_error_handling"): (1, System(SHIP, "the operator's Discord bot")),
     ("src/probos/consultation/delivery.py", "GitHubAdapter._default_http_post"): (1, System(SHIP, "a consultation delivery")),
     ("src/probos/startup/finalize.py", "_wire_repair_dispatcher"): (1, System(SHIP, "the repair pipeline's GitHub issue client")),
+    ("src/probos/startup/issue_lookup.py", "register_github_issue_tool"): (1, System(SHIP, "the crew's read-only issue lookup: the operator sets the one repository, the host is a constant")),
     ("src/probos/federation/attachment_fetch.py", "fetch_remote_attachment"): (1, System(SHIP, "a federation peer's attachment")),
     ("src/probos/federation/attachment_fetch.py", "fetch_remote_attachment_signed"): (1, System(SHIP, "a federation peer's attachment")),
     ("src/probos/federation/ard/client.py", "ArdClient._get_bytes"): (1, System(SHIP, "an ARD request")),
