@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2274 -- BF-1136 slice 2: a model's summary of a page has the page's standing (2026-12-25, #2274)
+- **The rule.** Text that a model wrote after it read untrusted text is untrusted too when another model reads it as input. The compactor's summary and the research summary are framed as the pages were.
+- **Framed unless declared the ship's own.** `fetched_content` is framed where the prompt is built, and a class must say that its content is the ship's own to be left out. An agent the ship designs knows nothing of the rule, so the default has to be the safe one.
+- **What it costs.** A framed summary's decisions are information, not orders. The task and the last exchanges stay outside it, word for word.
+- **A cut frame.** The reflect prompt's cap may take a frame's last line. That is accepted because only the ship's truncation line follows the cut.
+- **For the model, not for the Captain.** A frame is put in a prompt and never in a reply, a post or a stored record.
+
 ### #1934 -- AD-1377: the crew read GitHub issues with GET only, and "running" means ancestry of the boot commit (2026-12-25, #1934)
 - **The rule.** A crew tool that reads GitHub holds a `GitHubReader`, which has no method that writes. The operator sets the one repository in a read-only setting of its own; the setting that gives filing its destination is never reused for reading.
 - **Running is not merged.** The vessel's commit is read once at the start, as files. A pull request is in the running vessel only when its merge commit is that commit or an ancestor of it, by GitHub's compare answer. When that answer puts the merge commit after the running commit or on another line of history (`behind`, `diverged`), the word is no. When nothing settles it (no commit was read at the start, GitHub does not know that commit, the comparison failed), it is unknown and is said to be unknown.

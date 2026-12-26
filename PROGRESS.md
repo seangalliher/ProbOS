@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**#2274 (2026-12-25), BF-1136 slice 2 -- fetched web text stays inside the frame in every later model prompt.**
+- **Cause.** Slice 1 framed web text in a crew member's tool loop. The same text still went bare into other prompts: the own model of the agents that search, read pages and get weather or news, the answer to a `[MESH]` read, the summary that shortens a long run, the reflect step and the later steps of a plan, and the research before a design (switched off).
+- **Change.** Each of them now shows it through `frame_untrusted_text`. An agent's `fetched_content` is framed unless its class says it is the ship's own, which the notes, to-do and schedule agents do. A summary of earlier steps is framed when those steps held framed text, and stays framed when it is summarised again.
+- **Unchanged.** What the Captain reads in a reply; prompts that hold no web text, byte for byte; the masking order of the reflect prompt; egress, approvals and consensus. No setting. A restart brings it in.
+- **Limits.** A large page that was stored and is read back in a later run is not framed, because the stored record does not name its tool. A crew member's own words about a page carry no frame. Refusing or screening content is #1659.
+- **Contract.** `prompts/bf-1136-s2-fetched-web-text-stays-in-a-frame-in-every-later-model-prompt.md`.
+
 **#1934 (2026-12-25), AD-1377 -- the crew look up a GitHub issue, read-only, and learn whether the running vessel holds its change.**
 - **Cause.** The crew were told that BF-1015 to BF-1017 were filed and had no way to look one up, and nothing recorded which commit the vessel runs, so "merged" could be taken for "running".
 - **Change.** New crew tool `github_issue` for the six departments, read from ensign up, in the agentic tool loop: by number or by exact AD or BF id, it gives the state, the pull requests that name the issue, whether each is merged and in the running vessel (yes, no or unknown), and the title, labels, body and comments in sections, framed as untrusted data. The vessel reads its commit once at the start (`runtime.boot_commit`, from the checkout's git files). `GitHubReader` (GET only) is the shared base; the repair client adds filing to it.
