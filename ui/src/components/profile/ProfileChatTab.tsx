@@ -9,7 +9,7 @@ import {
   speakResponse, stripMarkdownForSpeech, flushSpeechQueue, stopSpeaking, stopSpeakingFor, type VoiceProfile,
 } from '../../audio/voice';
 import { denialNotice, policyDenialOf } from '../../chat/policyDenial';
-import { crewScopeFetch, crewScopeRefusal, errorCode, errorMessage, jsonPost, readJson } from '../../utils/crewScopeFetch';
+import { NO_ANSWER, crewScopeFetch, crewScopeRefusal, errorAnswerLine, jsonPost, readJson } from '../../utils/crewScopeFetch';
 import { useMeetingVoice } from '../../audio/useMeetingVoice';
 import type { PerAgentReply } from '../../audio/meetingVoice';
 import { callSpeaker, mayPlayCallAudio } from '../../audio/callSpeaker';
@@ -477,15 +477,9 @@ function historyTurns(messages: readonly AgentProfileMessage[] | undefined): Age
   return (messages ?? []).filter((message) => message.role !== 'system').slice(-20);
 }
 
-// BF-1137 (#2034): what the line above the composer says about a send that got no reply.
-const NO_ANSWER = 'No answer from the vessel. Your message may not have arrived.';
+// BF-1137 (#2034): what the line above the composer says when an answer came and this page failed on it. The lines for no
+// answer and for an error are in `crewScopeFetch.ts`, shared with the Ward Room.
 const ANSWER_NOT_HANDLED = 'The vessel answered, but this page failed to handle the reply.';
-
-/** An answer that is not OK, with the vessel's own words when it gave some. */
-function errorAnswerLine(status: number, body: unknown): string {
-  const words = errorMessage(body) ?? errorCode(body);
-  return `The vessel answered with an error (status ${status})${words ? `: ${words}` : '. Your message may not have been handled.'}`;
-}
 
 /** The `composerDrafts` key of a chat: its thread's, or, for a chat that had none, that of the crew member's 1:1 chat as
  *  it is now. */

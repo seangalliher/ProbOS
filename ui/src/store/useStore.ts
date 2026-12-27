@@ -584,6 +584,8 @@ function approvalRows(queue: ApprovalQueue, resource: ResourceState<ApprovalPayl
 }
 
 export interface ComposerDraft {
+  /** BF-1143 (#2034): the title of a new Ward Room thread. Only that form uses it. */
+  title?: string;
   text: string;
   attachments: import('./types').ChatAttachment[];
   pendingUploads: number;

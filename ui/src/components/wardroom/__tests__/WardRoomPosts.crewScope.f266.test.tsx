@@ -154,7 +154,7 @@ afterEach(() => {
   window.history.replaceState({}, '', '/');
   useStore.setState({
     wardRoomView: 'channels', wardRoomActiveChannel: null, wardRoomActiveThread: null,
-    wardRoomThreadDetail: null, wardRoomDmChannels: [], wardRoomDmPending: null,
+    wardRoomThreadDetail: null, wardRoomDmChannels: [], wardRoomDmPending: null, composerDrafts: new Map(),
   });
 });
 
@@ -231,7 +231,8 @@ describe('BF-1109 the channel reply carries the page\'s crew-scope token; a refu
     expect(postResponses[0].json).not.toHaveBeenCalled();
   });
 
-  it('C6 a 500 keeps today\'s handling: no notice, the text cleared, the thread read again', async () => {
+  // BF-1143 (#2034 F279): this case pinned the defect ("no notice, the text cleared"): a 500 took his words with no line.
+  it('C6 a 500 keeps the Captain\'s text, gives the vessel\'s words, and the thread is read again', async () => {
     postAnswer = { status: 500, body: { detail: 'internal_error' } };
     seedChannel(THREAD_A);
     render(<WardRoomThreadDetail />);
@@ -240,8 +241,8 @@ describe('BF-1109 the channel reply carries the page\'s crew-scope token; a refu
 
     await waitFor(() => expect(posts(THREAD_A)).toHaveLength(1));
     await waitFor(() => expect(detailReads(THREAD_A)).toBe(1));
-    expect(screen.queryByTestId(NOTICE)).toBeNull();
-    expect(composer().value).toBe('');
+    expect(screen.queryByTestId(NOTICE)?.textContent).toBe('The vessel answered with an error (status 500): internal_error');
+    expect(composer().value).toBe(TEXT);
   });
 
   it('K1 each thread keeps its own notice; a late refusal neither moves the view nor fills another thread\'s composer', async () => {
