@@ -110,6 +110,7 @@ class DreamingEngine:
     _quality_trigger: Any = None
     _quality_router: Any = None
     _continuous_promotion: Any = None  # AD-1341 S5: the Ship's Archive dream step; None, the default, runs none
+    _skill_decay_shadow: Any = None  # AD-1379 S2: the skill decay report; None, the default, runs none
     _belief_shadow: BeliefShadowRecorder | None = None  # AD-1426 S2: an engine built with __new__ (tests) has it too
 
     def __init__(
@@ -250,6 +251,11 @@ class DreamingEngine:
         """AD-1341 S5: late-bind the Ship's Archive continuous promotion (an async callable), run once per full dream
         cycle; None runs none. Wired only when the Captain enables ``archive_promotion``."""
         self._continuous_promotion = step
+
+    def set_skill_decay_shadow(self, step: Any) -> None:
+        """AD-1379 S2 (#1945): late-bind the skill decay report (an async callable), run once per full dream cycle.
+        Wired only when ``dreaming.skill_decay_shadow_enabled`` is on. It lowers no level."""
+        self._skill_decay_shadow = step
 
     @property
     def last_clusters(self) -> list[Any]:
@@ -508,6 +514,14 @@ class DreamingEngine:
                 await self._continuous_promotion()
             except Exception:
                 logger.warning("AD-1341 S5: continuous promotion failed; the dream goes on", exc_info=True)
+
+        # Step 0c: what idleness would do to skill levels (AD-1379 S2), in shadow, default off. Before the no-episode
+        # return, because it reads skill records, and before Step 3, where a dream may count as an exercise.
+        if self._skill_decay_shadow is not None:
+            try:
+                await self._skill_decay_shadow()
+            except Exception:
+                logger.warning("AD-1379: the skill decay report failed; the dream goes on", exc_info=True)
 
         episodes = await self.episodic_memory.recent(k=self.config.replay_episode_count)
 
@@ -3259,6 +3273,13 @@ def _full_dream_complete_payload(report: DreamReport) -> dict[str, Any]:
     }
 
 
+class DreamInProgressError(RuntimeError):
+    """BF-1145 (#1820): a full dream was asked for while one is running. Nothing was started."""
+
+    def __init__(self) -> None:
+        super().__init__("a full dream is already running, so no second one was started")
+
+
 class DreamScheduler:
     """Background scheduler that triggers dream cycles during idle periods."""
 
@@ -3383,16 +3404,23 @@ class DreamScheduler:
             raise
 
     async def force_dream(self) -> DreamReport:
-        """Force an immediate dream cycle (for /dream now command)."""
+        """Run one full dream now: ``/dream now``, the Surgeon and the Counselor.
+
+        BF-1145 (#1820): here and in the monitor loop the flag is read and set with no await between, so one full
+        dream runs at a time. A second request raises ``DreamInProgressError`` and starts nothing. In both places the
+        ``try`` that releases the flag starts right after it is set, so a dream that fails to start releases it too.
+        """
+        if self._is_dreaming:
+            raise DreamInProgressError()
         self._is_dreaming = True
-        if self._emergent_detector:
-            self._emergent_detector.set_dreaming(True)
-        if self._pre_dream_fn:
-            try:
-                self._pre_dream_fn()
-            except Exception as e:
-                logger.debug("Pre-dream callback failed: %s", e)
         try:
+            if self._emergent_detector:
+                self._emergent_detector.set_dreaming(True)
+            if self._pre_dream_fn:
+                try:
+                    self._pre_dream_fn()
+                except Exception as e:
+                    logger.debug("Pre-dream callback failed: %s", e)
             report = await self.engine.dream_cycle()
             self._last_dream_report = report
             self._last_dream_time = time.monotonic()
@@ -3479,14 +3507,14 @@ class DreamScheduler:
                     logger.info("BF-930: idle full dream starting idle_s=%.0f", idle_time)
                     idle_dream_started_at = time.monotonic()
                     self._is_dreaming = True
-                    if self._emergent_detector:
-                        self._emergent_detector.set_dreaming(True)
-                    if self._pre_dream_fn:
-                        try:
-                            self._pre_dream_fn()
-                        except Exception as e:
-                            logger.debug("Pre-dream callback failed: %s", e)
                     try:
+                        if self._emergent_detector:
+                            self._emergent_detector.set_dreaming(True)
+                        if self._pre_dream_fn:
+                            try:
+                                self._pre_dream_fn()
+                            except Exception as e:
+                                logger.debug("Pre-dream callback failed: %s", e)
                         report = await self.engine.dream_cycle()
                         self._last_dream_report = report
                         self._last_dream_time = time.monotonic()

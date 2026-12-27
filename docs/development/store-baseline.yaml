@@ -158,6 +158,7 @@ undeclared_stores:
   - agent_development_goals
   - agent_skills
   - qualification_records
+  - skill_decay_shadow
   - skill_definitions
 - module: probos.skill_request
   tables:

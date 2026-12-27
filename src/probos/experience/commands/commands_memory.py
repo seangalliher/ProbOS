@@ -89,6 +89,12 @@ async def cmd_dream(runtime: ProbOSRuntime, console: Console, args: str) -> None
         console.print("[yellow]Dreaming is not enabled (no episodic memory).[/yellow]")
         return
     if args.strip().lower() == "now":
+        if scheduler.is_dreaming:  # BF-1145 (#1820)
+            console.print(
+                "[yellow]A full dream is already running, so no second one was started. "
+                "When it ends, /dream shows the last report.[/yellow]"
+            )
+            return
         console.print("[dim]Triggering dream cycle...[/dim]")
         report = await scheduler.force_dream()
         console.print(panels.render_dream_panel(report))

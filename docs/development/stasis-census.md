@@ -87,6 +87,7 @@ Limit: the first pattern sees a subtraction from `time.time()`, `now` or `_now` 
 | `src/probos/cognitive/episodic.py` | recency of `recall_weighted`, `recall_by_anchor_scored` and AD-873 `_composite_recall_score`; AD-873 `sweep_episode_decay` strength age (#2116 B3, B4) | AD-1375 S1b |
 | `src/probos/cognitive/retrieval_practice.py` | `_schedule_due`, the AD-541c interval from the last practice (#2116 B6) | AD-1375 S1b |
 | `src/probos/cognitive/memory_metabolism.py` | AD-670 `decay` (#2116 B2) | AD-1375 S1c |
+| `src/probos/skill_decay.py` | `idle_report`, the idle days that would lower a skill level; a shadow report, no level is written | AD-1379 S2 |
 
 ## Found by other searches (not in the tripwire)
 
@@ -97,6 +98,8 @@ Searches: `half_life|recency_weight\s*=|exp\(-.*age|decay.*time\.time|time\.time
 | `src/probos/cognitive/memory_metabolism.py` | `abs(first.timestamp - second.timestamp) > 300` | AD-670 `audit`, entries written within 300 s of each other | W | Two entries either side of a stasis describe different moments. |
 | `src/probos/cognitive/self_improvement/evolution_store.py` | `when - ts`, `when - lesson.timestamp` | AD-482d lesson ranking, 30-day half-life | F | Low; #2116 B11. |
 | `src/probos/cognitive/episodic.py` | `time.time() - 3600`, `SIMILARITY_WINDOW_MINUTES` | BF-039 rate limit and duplicate window of `store` | W | Flood controls over real time. |
+| `src/probos/skill_decay.py` | `active_age(None, record.last_exercised, now)` | `idle_report`, the wall figure stored beside the active one | W | It shows what counting a stasis would have changed, and lowers nothing. |
+| `src/probos/skill_framework.py` | `now - record.last_exercised` | `AgentSkillService.check_decay` | F | It has no caller in `src` and must not get one as it is: it also lowers a level again for the same idle time (AD-1379 S1, section 1), and it divides by a decay period of 0. |
 
 ## One clock (decision item 2)
 

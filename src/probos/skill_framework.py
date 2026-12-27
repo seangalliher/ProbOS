@@ -660,7 +660,7 @@ class SkillDefinition:
     description: str = ""
     domain: str = "*"           # "security", "engineering", "*" (universal)
     prerequisites: list[str] = field(default_factory=list)  # skill_ids required at APPLY+
-    decay_rate_days: int = 14   # Days idle before proficiency drops one level
+    decay_rate_days: int = 14   # Days idle before proficiency drops one level; 0 or less: the skill does not fade
     origin: str = "built_in"    # "built_in" (PCC), "role", "acquired", "designed"
     preferred_tools: list[ToolPreference] = field(default_factory=list)
     # AD-428b v1: composite-skill membership. When non-empty, this skill is a
@@ -1171,6 +1171,22 @@ CREATE TABLE IF NOT EXISTS agent_development_goals (
 CREATE INDEX IF NOT EXISTS idx_dev_goals_agent ON agent_development_goals(agent_id);
 """
 
+# AD-1379 S2 (#1945): made at the first report, so a vessel with the shadow off has no such table.
+_DECAY_SHADOW_SCHEMA = """
+CREATE TABLE IF NOT EXISTS skill_decay_shadow (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    first_wall REAL NOT NULL,
+    last_wall REAL NOT NULL,
+    cycles INTEGER NOT NULL,
+    examined INTEGER NOT NULL,
+    stases INTEGER NOT NULL,
+    would_drop INTEGER NOT NULL,
+    spared INTEGER NOT NULL,
+    answer TEXT NOT NULL,
+    detail TEXT NOT NULL
+)
+"""
+
 
 # ---------------------------------------------------------------------------
 # SkillRegistry — master catalog of skill definitions
@@ -1248,7 +1264,8 @@ class SkillRegistry:
             description=row["description"] or "",
             domain=row["domain"] or "*",
             prerequisites=json.loads(row["prerequisites"] or "[]"),
-            decay_rate_days=row["decay_rate_days"] or 14,
+            # AD-1379 S2: only a missing period reads as 14. A stored 0 stays 0: that skill does not fade.
+            decay_rate_days=14 if row["decay_rate_days"] is None else row["decay_rate_days"],
             origin=row["origin"] or "built_in",
             preferred_tools=prefs,
             composite_skill_ids=json.loads(composite_raw or "[]"),
@@ -1680,6 +1697,58 @@ class AgentSkillService:
                             "reason": "idle_decay",
                         })
         return decayed
+
+    async def decay_candidates(self) -> list[tuple[AgentSkillRecord, int]]:
+        """AD-1379 S2: every record idleness could lower (above FOLLOW, not suspended), with its skill's decay period."""
+        candidates: list[tuple[AgentSkillRecord, int]] = []
+        if not self._db:
+            return candidates
+        async with self._db.execute(
+            "SELECT * FROM agent_skills WHERE proficiency > 1 AND suspended = 0 ORDER BY agent_id, skill_id"
+        ) as cur:
+            async for row in cur:
+                record = self._row_to_record(row)
+                defn = self._registry.get_skill(record.skill_id) if self._registry else None
+                candidates.append((record, defn.decay_rate_days if defn else 14))
+        return candidates
+
+    async def save_decay_shadow(
+        self, *, now: float, examined: int, stases: int, would_drop: int, lines: list[dict[str, Any]],
+    ) -> bool:
+        """AD-1379 S2: store what one full dream found (``skill_decay.idle_report``); True when it is a new row.
+
+        An answer equal to the newest row's adds one to that row's ``cycles``; its day figures stay those of the
+        first dream that gave it. Any other answer is a new row. ``agent_skills`` is not touched.
+        """
+        if not self._db:
+            return False
+        answer = json.dumps([
+            [line[key] for key in ("agent_id", "skill_id", "level", "would_be", "would_be_wall")] for line in lines
+        ])
+        # A connection of its own, so no write of a report is ever on the shared one. There, undoing a report could
+        # undo what another writer has not committed, and another writer's commit could store a failed report.
+        db = await self._connection_factory.connect(self._db_path)
+        try:
+            await db.execute(_DECAY_SHADOW_SCHEMA)
+            async with db.execute("SELECT id, answer FROM skill_decay_shadow ORDER BY id DESC LIMIT 1") as cur:
+                newest = await cur.fetchone()
+            new = newest is None or newest[1] != answer
+            if new:
+                await db.execute(
+                    "INSERT INTO skill_decay_shadow (first_wall, last_wall, cycles, examined, stases, would_drop, "
+                    "spared, answer, detail) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
+                    (now, now, examined, stases, would_drop, len(lines) - would_drop, answer, json.dumps(lines)),
+                )
+            else:
+                await db.execute(
+                    "UPDATE skill_decay_shadow SET last_wall = ?, cycles = cycles + 1, examined = ?, stases = ? "
+                    "WHERE id = ?",
+                    (now, examined, stases, newest[0]),
+                )
+            await db.commit()
+        finally:
+            await db.close()
+        return new
 
     async def get_profile(self, agent_id: str) -> SkillProfile:
         """Build the complete skill profile for an agent."""

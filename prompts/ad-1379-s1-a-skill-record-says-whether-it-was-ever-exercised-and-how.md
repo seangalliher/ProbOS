@@ -1,7 +1,7 @@
 # AD-1379 slice 1: a skill record says whether the skill was ever exercised, and what each exercise was
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 (v1.1, after review round 1; section 16), 2026-12-26 (v1.2, after review round 2; section 17)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 (v1.1, after review round 1; section 16), 2026-12-26 (v1.2, after review round 2; section 17), 2026-12-26 (wording only, after review round 3: R3-1 and R3-2, in sections 2.2 and 17)
 **Status:** v1.2, ready for the rebuild and review round 3. I executed nothing: every line, count and red or green below comes from reading. **Owning issue:** #1945 (AD-1379), which stays with the backlog after this slice for slices 2 and 3. The authored part of each commit body ends with `Refs #1945.`; only the repository's standing attribution trailer follows it.
 **Dependencies:** AD-428 (skill records), AD-596c (skill bridge), AD-618e (bill step bridge), AD-1378 S2 (violin chain), all in the base.
 **Base:** main `3323268ba25fb6c2400aaabb4f0207207a8d3c98`, read at `G:\tmp\pr-main-3323268`. Every SEARCH anchors on text; `base :N` is a reading aid.
@@ -68,11 +68,11 @@ S1 comes first because S2 needs to know which exercises were real, and S3 needs 
 
 Rejected: checks in the properties only (`record_exercise` would still add to a bad tally); checks in both places (two rules to keep in step; `src` builds a record only from a row or with no sources); a repair at start (rewrites rows); keeping the good entries of a bad tally.
 
-**What SQLite can hand over as `exercise_count` (v1.2).** The column has INTEGER affinity, and `src` only ever writes whole numbers to it. No read changes the stored value.
+**What SQLite can hand over as `exercise_count` (v1.2).** The column has INTEGER affinity, and beside a whole number `src` only ever writes a whole number. A REAL that something else put there stays REAL when `record_exercise` adds one to it (R3-2). No read changes the stored value.
 
 | Stored | The record reads | Sources beside it | The next exercise |
 |---|---|---|---|
-| INTEGER, 1 or more | that count, exercised | checked, in whole numbers and so exactly | adds one to the count and to its tally |
+| INTEGER, 1 or more | that count, exercised | checked, in whole numbers and so exactly | adds one to the count and to its tally. At 9223372036854775807, the largest whole number SQLite holds, it raises `OverflowError` and writes nothing, as on the base (R3-1) |
 | INTEGER, 0 or less | that count, latent | any entry is refused: it is above the count | adds one, starts a clean tally; below 0 that tally too is refused until the count allows it |
 | REAL: a fraction, a number beyond 64 bits, plus or minus infinity (SQLite turns any other whole REAL into an INTEGER) | that count; exercised above 0, else latent | **any entry is refused.** A count of exercises is a whole number, and a REAL rounds, so nothing can be added up against it | starts a clean tally each time; it reads as not on record for as long as the counter is REAL |
 | TEXT that is no number, BLOB | that value, latent | any entry is refused | fails when it adds one, as on the base |
@@ -1431,7 +1431,7 @@ Round 2 on tree `832f99ad27f0272fb69d2adc2e078c4c88309d2f` was NOT READY on thre
 | R2-2, P3 | The reading is right, the claim was too wide. An empty text holds no trace that a later write could remove | **Claim narrowed** (2.2, "What is usable"): empty or NULL is no sources, not unusable sources. No product line; T18 pins it; M31 |
 | R2-3, P3 | The reading is right, the claim was inexact | **Claim narrowed** (2.2, "The log"): the quoted form, cut at 200 characters. No product line, no test |
 
-**Why not the reviewer's repair for R2-1** (add the counts up and compare the total with the counter). It stops the case reported and leaves two of the same family. A tally equal to a counter of 1e20 passes; the next exercise makes it one more, while the counter cannot grow, so a tally above the counter is written and returned. And `state_reason` still subtracts from the REAL counter to say how many have no source. With the condition, every sum in both places is over whole numbers, which Python adds exactly. `src` cannot write a REAL counter: the column defaults to 0, `acquire_skill` stores 0 and `record_exercise` adds 1.
+**Why not the reviewer's repair for R2-1** (add the counts up and compare the total with the counter). It stops the case reported and leaves two of the same family. A tally equal to a counter of 1e20 passes; the next exercise makes it one more, while the counter cannot grow, so a tally above the counter is written and returned. And `state_reason` still subtracts from the REAL counter to say how many have no source. With the condition, every sum in both places is over whole numbers, which Python adds exactly, for every ordinary record and for every record as it is read. No ordinary record can get a REAL counter: the column defaults to 0, `acquire_skill` stores 0 and `record_exercise` adds 1. A REAL that something else stored is written back as a REAL by the next exercise, and the record which that call returns still subtracts from it in its reason (R3-2).
 
 **Why no code for R2-2 and R2-3.** For R2-2, reading NULL and empty text as unusable is one word less in the code, but it reports a loss where nothing was lost. For R2-3, a slice before the quoting would need its own guard for a value that is not TEXT, on a path that must never end the read.
 
