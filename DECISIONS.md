@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2066 -- AD-1421 slice 3: the run's own record says whose trace it is (2026-12-27, #2066)
+- **The rule.** An agent is shown a trace in the Ward Room when the thread names the work and the work's result names that agent as the one that ran it.
+- **The assignee is not used.** An operator can change it on finished work.
+- **A trace hash in a post is not used.** Anyone can write one.
+- **A time limit on the wait.** Several agents answer a thread at once, and a reply does not wait long for this list. A store call that cannot be stopped is left behind, and while one is left no new read starts.
+- **A trace that cannot be read leaves the list out.** The reply is then written as if the switch were off, with a warning in the log.
+- **Rejected.** A trace column on Ward Room posts, a store query by thread, and a second switch.
+
 ### BF-1146 -- a work-item change that the vessel does not confirm says so (2026-12-27, #2034 F308)
 - **The rule.** A move, cancellation, retry or reassignment returns its outcome, and the screen that asked for it shows a line with the vessel's own reason. On the Work Board the line stands above the columns; in the Work tab it stands in the item's card and goes with it.
 - **"Did not confirm", not "refused".** The vessel's 404 covers a missing item and a transition that is not allowed, and an error can come after the change was stored.
