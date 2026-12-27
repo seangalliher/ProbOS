@@ -1,12 +1,12 @@
 # BF-1142, BF-1143 and BF-1144 -- the Ward Room shows the thread he opened, and keeps what he types there
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 -- revision 3, the repair of contract review round 3 (one text finding): Limits and section 15 now say what the DM Log does to the list, its form and an open thread. It changes text only: no executable line, case, count or mutation row. Revision 2 repaired round 2 (four findings repaired, the injected-only one recorded in section 9), also in text only, one comment in B-6 included. It corrected how long a closed form stays closed (Limits), where the lines of two messages stand (rule 7 of BF-1143), what stops a second send (section 15) and the length of the short title (sections 0 and 12). Revision 1 repaired round 1 (eleven findings repaired, the injected-only one recorded in section 9): a late line goes under the one that is there (B-4, B-6, P-12), the newest read shown is kept for each thread (A-1, O-12), a form opens for each channel that holds words (B-9, T-8), the network double lists its routes, and section 0 says what changes when a part leaves.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 -- revision 5, the repair of round 2 of BF-1142's code review (one text finding): rule 8 of BF-1143 and its review property 3 say that only the two comment lines of TA-4 change in the `bf812` file, and section 5 says that the `f266` cases it keeps run on a changed fixture. It changes text only: no executable line, case, count or mutation row. Revision 4 repaired round 1 of that review (two findings to fix): a read that starts takes down the line of an earlier failure (A-1, O-13, mutation row 3), and two test comments say what happens after a post now (TA-3, TA-4). The new runs went from 55 to 56; the mutation rows stayed 46. Revision 3 repaired contract review round 3 (one text finding): Limits and section 15 say what the DM Log does to the list, its form and an open thread. It changed text only: no executable line, case, count or mutation row. Revision 2 repaired round 2 (four findings repaired, the injected-only one recorded in section 9), also in text only, one comment in B-6 included. It corrected how long a closed form stays closed (Limits), where the lines of two messages stand (rule 7 of BF-1143), what stops a second send (section 15) and the length of the short title (sections 0 and 12). Revision 1 repaired round 1 (eleven findings repaired, the injected-only one recorded in section 9): a late line goes under the one that is there (B-4, B-6, P-12), the newest read shown is kept for each thread (A-1, O-12), a form opens for each channel that holds words (B-9, T-8), the network double lists its routes, and section 0 says what changes when a part leaves.
 
-**Status:** revision 3, after contract review rounds 1 to 3 (round 1: two P2, seven P3 including one size finding and one injected-only, three P4; round 2: two P3, three P4 including one injected-only; round 3: one P3)
+**Status:** revision 5, after contract review rounds 1 to 4 and rounds 1 and 2 of BF-1142's code review (round 1: two P2, seven P3 including one size finding and one injected-only, three P4; round 2: two P3, three P4 including one injected-only; round 3: one P3; round 4: ready; code review round 1: two P3, two P4, one of each injected-only; code review round 2: one P4)
 **Issue:** #2034 (F278, F279, the swallowed Ward Room reply, thread creation from F277). It stays open.
 **Depends on:** the batch of BF-1140, AD-1202's safe rich content slice and BF-1141, merged
-**Tests:** 55 new runs in 3 new files, 2 ported cases, 4 test files with a changed fixture, none retired
+**Tests:** 56 new runs in 3 new files, 2 ported cases, 4 test files with a changed fixture, none retired
 **Tree of every anchor:** `124c66de0273a7ff5d32ce75423a7bcb8e1c9c9b`, `HEAD:ui` = `ef303e0bd8ea`
 
 ## 0. Scope
@@ -30,11 +30,11 @@ These numbers and texts then replace those of the header and of sections 4, 6, 7
 
 | | BF-1144 left | BF-1143 left | both left |
 |---|---|---|---|
-| New runs | 51 in 2 files | 20 in 2 files | 16 in 1 file |
+| New runs | 52 in 2 files | 21 in 2 files | 17 in 1 file |
 | Ported cases; files with a changed fixture | 2; 4 | 1 (N4); 1 (`f266`) | 1 (N4); 1 (`f266`) |
-| Mutation rows; baseline of the campaign | 41; 65 runs | 20; 34 runs | 15; 30 runs |
-| Whole UI suite | 598 files, 7,321 passed | 598 files, 7,290 passed | 597 files, 7,286 passed |
-| Last milestone before the host is free | M4 | M6, with Runs A, C and D: A 16, C 4, D 96 | M2 |
+| Mutation rows; baseline of the campaign | 41; 66 runs | 20; 35 runs | 15; 31 runs |
+| Whole UI suite | 598 files, 7,322 passed | 598 files, 7,291 passed | 597 files, 7,287 passed |
+| Last milestone before the host is free | M4 | M6, with Runs A, C and D: A 17, C 4, D 96 | M2 |
 | Probe rows | V-3 to V-7 | V-1, V-2, V-3, V-6, V-7 | V-3, V-6, V-7 |
 | Acceptance 5 | the probe only | the minimal page and the probe | the probe only |
 | DECISIONS entries | DC-1, DC-2 | DC-1, DC-3b | DC-1 |
@@ -69,7 +69,7 @@ UI and documents only. Nothing under `src/`, `tests/`, `config/`, `scripts/`, `d
 
 1. **Open and re-read are two actions.** `selectWardRoomThread` opens a thread; its one caller in the app is the click on a row (WL:54). `rereadWardRoomThread` reads the open thread again and opens nothing. (O-4 to O-7)
 2. **A read counts only while its thread is open,** both when it starts and when its answer comes. (O-1, O-4, O-7)
-3. **Two reads of one thread:** an answer older than one that was already shown of that thread is not shown, also when he has read another thread since. Only the newest read says that it failed. (O-8, O-10 to O-12)
+3. **Two reads of one thread:** an answer older than one that was already shown of that thread is not shown, also when he has read another thread since. Only the newest read says that it failed, and every read that starts, a background one too, takes that line down. (O-8, O-10 to O-13)
 4. **The view draws a thread only when it is the open one.** Otherwise it says "Loading the thread…" or "This thread could not be read. Open it again to retry.", with no composer. (O-2, O-3)
 5. **A failed re-read leaves the thread that is on screen.** (O-9)
 6. **An ended DM clears only its own mark.** (O-6)
@@ -85,7 +85,7 @@ UI and documents only. Nothing under `src/`, `tests/`, `config/`, `scripts/`, `d
 5. **Drafts live in the store** (`composerDrafts`): one per thread, one per post's reply box, one per channel's new-thread form. (P-4 to P-6, N-3, N-4, T-4 to T-6)
 6. **A box that holds words is open** when he comes back to its thread or its channel, also from a channel that holds words too. (N-3, N-4, N-6, T-6, T-8)
 7. **An answered DM is never sent twice.** When a copy is not taken, the line carries his words and the answer. His words do not go back, because she has had them. Her copy is posted only after his. He can have two messages of one DM on the way (Limits). Each outcome's line goes beneath whichever line is already there: `lineUnder` (B-4) appends and sorts nothing, so two lines stand in the order in which the outcomes came, which can differ from the order in which he sent. (P-7; P-12, where the first message ends first)
-8. **BF-812 stands:** a 4xx or a policy refusal of the chat is never rerouted. The words and files go back. (P-8, and the `bf812` file unchanged)
+8. **BF-812 stands:** a 4xx or a policy refusal of the chat is never rerouted. The words and files go back. (P-8, and the `bf812` file: its assertions and fixtures do not change; only the two comment lines of TA-4 do, with BF-1142)
 9. **The fallback post carries no files.** The line says so, under one that is already there, and the files stay staged. (P-10, P-12)
 10. **The line** has `role="status"`, wraps, keeps its line breaks, and scrolls in a box at most 96 px high. (P-1)
 
@@ -194,13 +194,14 @@ function _scheduleWardRoomRefresh(store: any) {
   },
 =======
   selectWardRoomThread: async (threadId: string) => {
-    set({ wardRoomActiveThread: threadId, wardRoomThreadReadFailed: false });
+    set({ wardRoomActiveThread: threadId });
     await get().rereadWardRoomThread(threadId);
   },
   // BF-1142 (#2034 F278): reads the open thread again. It opens nothing.
   rereadWardRoomThread: async (threadId: string) => {
     if (get().wardRoomActiveThread !== threadId) return; // he has left it: it is not read
     const read = ++_wardRoomReadsAsked;
+    set({ wardRoomThreadReadFailed: false }); // the newest read is now this one, and it has not failed
     let data: { thread?: WardRoomThread; posts?: WardRoomPost[] } | null = null;
     try {
       const resp = await fetch(`/api/wardroom/threads/${threadId}`);
@@ -1040,7 +1041,7 @@ The next pair is at the DM Log tab:
 | O-7 | 3 | he opens another, he closes: the thread is A again. **He stays: passes** (a guard) |
 | O-8 | 1 | the newer words are gone |
 | O-9 | 1 | **passes** (a guard) |
-| O-10, O-11, O-12 | 3 | no line |
+| O-10 to O-13 | 4 | no line |
 | P-1 to P-12 | 18 | words, files or an answer gone with no line, or on the wrong thread |
 | N-1 to N-6 | 7 | an emptied or closed box, two posts, or no line |
 | T-1 to T-8 | 10 | an emptied or closed form, no token, two posts, or words in the wrong channel |
@@ -1048,11 +1049,11 @@ The next pair is at the DM Log tab:
 | L-3 | 1 | **passes** (a guard) |
 | L-4 | 1 | the thread's composer is still there |
 
-New runs: 16 + 35 + 4 = **55**.
+New runs: 17 + 35 + 4 = **56**.
 
 **The network double lists its routes** by method, path and id. The default answer to a request that is not listed is a 404; planned or not, it is kept in `unexpected` (`answer` in TA-1), and each of the three files requires that list to be empty after every case. Rejecting it would not be enough: the page's own `catch` turns a rejection into an ordinary "no answer" line.
 
-**The seams:** O-4 to O-7 (BF-1142), P-6, P-7, N-6 and T-5 (BF-1143) and L-4 (BF-1144) go through the real panel, its parts and the real store. Only the network is doubled.
+**The seams:** O-4 to O-7 and O-13 (BF-1142), P-6, P-7, N-6 and T-5 (BF-1143) and L-4 (BF-1144) go through the real panel, its parts and the real store. Only the network is doubled.
 
 ### BF-1142 test files
 
@@ -1504,10 +1505,30 @@ describe('BF-1142 the thread on screen is the one he opened', () => {
     expect(notShown()).toBe(UNREADABLE);
     expect(screen.queryByText(WORDS_A)).toBeNull();
   });
+
+  it('O-13 a thread that could not be read says that it is being read while a crew post has it read again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    seedWardRoom('channels', 'maximized');
+    render(<WardRoomPanel />);
+    net.plan(READ(A), 'reject', 'hold');
+    await openThread(A);
+    expect(notShown()).toBe(UNREADABLE);
+
+    crewPostsIn(A);
+    act(() => { vi.advanceTimersByTime(300); });
+    await flush();
+
+    expect(net.of(READ(A))).toHaveLength(2); // the second one is held
+    expect(notShown()).toBe(LOADING);
+
+    await net.settle(READ(A));
+    expect(notShown()).toBeNull();
+    expect(screen.queryByText(WORDS_A)).not.toBeNull();
+  });
 });
 ```
 
-**TA-3.** `ui/src/components/wardroom/__tests__/WardRoomPosts.crewScope.f266.test.tsx` (N4 ported: a thread is read again only while it is open, so the case opens it):
+**TA-3.** `ui/src/components/wardroom/__tests__/WardRoomPosts.crewScope.f266.test.tsx` two pairs (N4 ported: a thread is read again only while it is open, so the case opens it; and a comment that spoke of a reselect):
 
 ```
 <<<<<<< SEARCH
@@ -1515,6 +1536,26 @@ function openNestedReply(): void {
 =======
 function openNestedReply(): void {
   seedChannel(THREAD_A); // BF-1142: a thread is read again after a reply (N4) only while it is the open one
+>>>>>>> REPLACE
+```
+
+```
+<<<<<<< SEARCH
+/** How many times `threadId`'s detail was read (the store's reselect after a post). */
+=======
+/** How many times `threadId`'s detail was read (after a post, the open thread is read again). */
+>>>>>>> REPLACE
+```
+
+**TA-4.** `ui/src/components/wardroom/__tests__/WardRoomThreadDetail.bf812.test.tsx` (these two comment lines only; acceptance 3):
+
+```
+<<<<<<< SEARCH
+    // The send's `finally` reselects the thread, which refetches the detail.
+    // Answering with `{}` would blank the panel and unmount the notice strip.
+=======
+    // The send's `finally` reads the thread again, so it is answered in full.
+    // Before BF-1142, `{}` here blanked the panel and unmounted the notice strip.
 >>>>>>> REPLACE
 ```
 
@@ -2187,8 +2228,8 @@ All searches at `124c66de0` over `ui/src`, by Grep.
 |---|---|---|
 | `f266` C6 | ported (TB-2) | it pinned the defect |
 | `f266` N4 | ported (TA-3) | it expected a re-read of a thread that was not open |
-| `f266` C1 to C5, K1, C7, D1, D2, N1 to N3 | kept | the lines keep their texts and test ids; C5's unread body stays unread |
-| `WardRoomThreadDetail.bf812` (10) | kept, the file untouched | BF-812's rule |
+| `f266` C1 to C5, K1, C7, D1, D2, N1 to N3 | kept, fixture changed | the lines keep their texts and test ids; C5's unread body stays unread |
+| `WardRoomThreadDetail.bf812` (10) | kept; two comment lines change (TA-4), nothing else | BF-812's rule |
 | `WardRoomDmSync` (11), its line 104 included | kept | the fallback stays. An answer `{}` now leaves the thread on screen instead of an empty view |
 | `WardRoomThreadDetail.attach`, `.shareScreen` | kept, fixture changed | a staged file is in the store now |
 | `WardRoomThreadList.multiAgent` | kept, fixture changed | its store double had no drafts |
@@ -2206,13 +2247,13 @@ All searches at `124c66de0` over `ui/src`, by Grep.
 |---|---|---|---|---|---|
 | 1 | 1142 | ST | `if (get().wardRoomActiveThread !== threadId) return; // he has left it: it is not read` | (none) | O-4, O-5, O-6, O-7 [opens another, closes] |
 | 2 | 1142 | ST | `if (get().wardRoomActiveThread !== threadId) return; // he left it while it was read` | (none) | O-1 |
-| 3 | 1142 | ST | `set({ wardRoomActiveThread: threadId, wardRoomThreadReadFailed: false });` | `set({ wardRoomActiveThread: threadId });` | O-2 |
+| 3 | 1142 | ST | `set({ wardRoomThreadReadFailed: false }); // the newest read is now this one, and it has not failed` | (none) | O-2, O-13 |
 | 4 | 1142 | ST | `if (read === _wardRoomReadsAsked) set({ wardRoomThreadReadFailed: true });` | `set({ wardRoomThreadReadFailed: true });` | O-10 |
-| 5 | 1142 | ST | the same line as row 4 | (none) | O-2, O-11, O-12 |
+| 5 | 1142 | ST | the same line as row 4 | (none) | O-2, O-11, O-12, O-13 |
 | 6 | 1142 | ST | `if (read < (_wardRoomReadsShown.get(threadId) ?? 0)) return;` | (none) | O-8, O-12 |
 | 7 | 1142 | ST | the same line as row 6 | `if (read < Math.max(0, ..._wardRoomReadsShown.values())) return;` | O-11 |
 | 8 | 1142 | ST | `if (flags.activeThread) void store.rereadWardRoomThread(flags.activeThread);` | `if (flags.activeThread) void store.selectWardRoomThread(flags.activeThread);` | O-7 [opens another, closes] |
-| 9 | 1142 | ST | the same line as row 8 | (none) | O-7 [stays] |
+| 9 | 1142 | ST | the same line as row 8 | (none) | O-7 [stays], O-13 |
 | 10 | 1142 | WT | `if (!detail \|\| detail.thread?.id !== activeThread) {` | `if (!detail \|\| !detail.thread) {` | O-2, O-3, O-11, O-12 |
 | 11 | 1142 | WT | `if (useStore.getState().wardRoomDmPending === pending) useStore.getState().setWardRoomDmPending(null);` | `useStore.getState().setWardRoomDmPending(null);` | O-6 |
 | 12 | 1142 | WT | `void useStore.getState().rereadWardRoomThread(activeThread); // BF-1142 (#2034 F278): read again, not opened again` | `void useStore.getState().selectWardRoomThread(activeThread);` | O-4 |
@@ -2255,7 +2296,7 @@ All searches at `124c66de0` over `ui/src`, by Grep.
 - The three branches of `postOutcome` that name a line are covered by rows 15 and 16 and by C3 to C5; the 401/403 body rule has no row of its own.
 - The share error's 5 s timer is unchanged and has no row.
 
-The campaign runs once, on the reviewed tree. Its baseline is TA-2, TB-1, TC-1 and `f266`: 16 + 35 + 4 + 14 = 69 runs. Record the base tree and the sha256 of ST, WT, WP, WL, WR, RF, UL, CF and PT.
+The campaign runs once, on the reviewed tree. Its baseline is TA-2, TB-1, TC-1 and `f266`: 17 + 35 + 4 + 14 = 70 runs. Record the base tree and the sha256 of ST, WT, WP, WL, WR, RF, UL, CF and PT.
 
 ## 7. Milestones
 
@@ -2292,14 +2333,14 @@ After each milestone a file's count must equal its base count. At risk are `Ward
 | Step | Do | Oracle |
 |---|---|---|
 | Base | the orchestrator: Runs D, E and F | all pass; D 96, F 80; act lines recorded |
-| M1 | TA-1, TA-2, TA-3; Runs A and D | A: 16 run, 14 fail, and O-7 [stays] and O-9 pass. D: 96 pass, N4 with its new fixture among them |
-| M2 | A-1 to A-3; Runs A, D and E | A 16, D 96, E as its base |
+| M1 | TA-1 to TA-4; Runs A and D | A: 17 run, 15 fail, and O-7 [stays] and O-9 pass. D: 96 pass, N4 with its new fixture among them |
+| M2 | A-1 to A-3; Runs A, D and E | A 17, D 96, E as its base |
 | Review 1, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only) on BF-1142; the orchestrator commits it | |
 | M3 | TB-1 to TB-5; Runs B and D | B: 35 of 35 fail. D: 1 of 96 fails, C6 at its notice |
-| M4 | B-1 to B-9; Runs A, B, D, E and F | A 16, B 35, D 96, E as its base, F 80 |
+| M4 | B-1 to B-9; Runs A, B, D, E and F | A 17, B 35, D 96, E as its base, F 80 |
 | Review 2, commit 2 | the same for BF-1143 | |
 | M5 | TC-1; Run C | 4 run, 3 fail (L-1, L-2 and L-4), and L-3 passes |
-| M6 | C-1; Runs A, B, C and D | A 16, B 35, C 4, D 96 |
+| M6 | C-1; Runs A, B, C and D | A 17, B 35, C 4, D 96 |
 | Review 3, commit 3 | the same for BF-1144 | |
 | Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the probe | exit 0; section 12's counts; 46 rows killed; section 12's rows |
 | M7 | the documents, after merging `origin/main`; commit 4 | the ledger check exits 0 |
@@ -2327,8 +2368,8 @@ If a case is red or green against this table, stop and report the first failing 
 - After a DM, the Channels tab lists the DM's threads and marks no channel (ST:2710, WR:417; P4).
 - One pending mark for all DMs (section 2, Limits; P4).
 - An answer with no text is posted to the thread as `(no response)` in the crew member's name (WT:175; P4).
-- A read's answer is not checked against the thread that was asked for, nor its posts for being a list. Another id would leave "Loading the thread…" on screen, and posts that are not a list could break the view. Injected-only: the vessel answers with the thread it was asked for (`routers/wardroom.py:296-314`). The place to repair it is `rereadWardRoomThread` (A-1), by taking such an answer as a failed read (P3; finding 12 of contract review round 1).
-- The tests' network double gives a request that is not listed the answer a case planned for it, a 200 or a hold too, instead of its 404. The case still fails, because the request is kept in `unexpected`. Injected-only: it needs a case that plans an unlisted key, and all 33 `.plan(` calls of section 4 use listed ones (READ, POST, CHAT and NEW_THREAD of the ship's channel). The place to repair it is `answer` in TA-1 (P4; finding 17 of contract review round 2).
+- A read's answer is not checked against the thread that was asked for, nor its posts for being a list. Another id would leave "Loading the thread…" on screen, and posts that are not a list could break the view. Injected-only: the vessel selects the thread by the id it was asked for and always builds the posts as a list (`routers/wardroom.py:296-314`, `ward_room/threads.py:788-848`). The place to repair it is `rereadWardRoomThread` (A-1), by taking such an answer as a failed read (P3; finding 12 of contract review round 1).
+- The tests' network double gives a request that is not listed the answer a case planned for it, a 200 or a hold too, instead of its 404. The case still fails, because the request is kept in `unexpected`. Injected-only: it needs a case that plans an unlisted key, and all 34 `.plan(` calls of section 4 use listed ones (READ, POST, CHAT and NEW_THREAD of the ship's channel). The place to repair it is `answer` in TA-1 (P4; finding 17 of contract review round 2).
 - F277's endorsement token, F321, F332, F371, F372 and F373 stay as filed.
 
 All are by reading.
@@ -2349,7 +2390,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 
 1. For each of the three composers, every outcome but a 2xx leaves his words on screen: in their own composer, or on its line.
 2. No path posts his message to the thread twice, or sends it to the chat twice. The one-press rule does not depend on a render.
-3. A 4xx or a policy refusal of the chat leads to no post. The `bf812` file is unchanged.
+3. A 4xx or a policy refusal of the chat leads to no post. The assertions and fixtures of the `bf812` file do not change: against the base only the two comment lines of TA-4 differ, and they came with BF-1142 (acceptance 3).
 4. An answer the chat gave is either in the thread's copies or on the line, until he sends again from that composer. No later outcome takes it down.
 5. A draft, a staged file, an upload error and a line show only in the thread, post or channel they belong to.
 6. PT behaves as before: the same texts, at the same places.
@@ -2447,7 +2488,7 @@ For all three: the comments and section 2's Limits say what the code does.
   - A crew answer that the thread did not keep is shown on that line.
   - Each thread keeps its own half-typed reply.
   - A DM thread has a Back button in the wide window, and DM Log shows the log.
-- `npx tsc -b`, and the whole UI suite on the candidate. Against the base (596 files, 7,270 passed, 1 skipped, BF-1140's final files): **599 files, 7,325 passed, 1 skipped**, if main adds none.
+- `npx tsc -b`, and the whole UI suite on the candidate. Against the base (596 files, 7,270 passed, 1 skipped, BF-1140's final files): **599 files, 7,326 passed, 1 skipped**, if main adds none.
 
 **The minimal page, before M1.** BF-1144 turns Back into a button that disappears while it has focus. jsdom's focus after a removal is not proof of a browser's. Save this as a lab file, open it in Chromium, click Back with the mouse, press Escape, and read `window.read()`; once as it is and once with `?restore=1`.
 
@@ -2517,7 +2558,7 @@ These checks are not measured in a browser. The probe does not exercise a real v
 
 1. Every case of section 4 behaves as its table says, on the tree before its change and on the candidate.
 2. All 46 mutation rows are killed. If a part left, section 0's numbers stand here and in 4 and 5.
-3. The `bf812` file is byte-equal to the base's and passes.
+3. The `bf812` file differs from the base's only in the two comment lines of TA-4 (`git diff --numstat` against the base reads 2 and 2). Every other line is byte-equal, and the file passes.
 4. `npx tsc -b` exits 0, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
 5. The minimal page gives one of its first two results, and the probe's seven rows pass with their premises, after a base run that shows the defects.
 6. No file changes but those of sections 3, 4 and 11.
