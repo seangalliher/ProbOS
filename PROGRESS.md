@@ -1,5 +1,10 @@
 # ProbOS Progress
 
+**#1945 (2026-12-27), AD-1379 slice 1 -- a skill record says whether the skill was ever exercised, and what each exercise was.**
+- **Cause.** A crew member holds every core and role skill at FOLLOW from her first day. The record read the same whether she had done the thing forty times or never, and work, a lesson, a qualification probe and a dream all added one to the same count.
+- **Change.** Each exercise is stored with its source: real work, practice or dream. The record states `latent` or `exercised` and why, on the existing skill reads of the API. Records from before the change say that their exercises have no source on record. A restart adds one column to `skills.db` and rewrites no row; no new setting. Tests: `tests/test_ad1379_s1_a_skill_says_whether_it_was_exercised.py`. Contract `prompts/ad-1379-s1-a-skill-record-says-whether-it-was-ever-exercised-and-how.md`.
+- **Unchanged.** Every level, what a level permits, the events, and what the crew read about themselves. No skill reads as proven yet. Idle decay still has no caller: it comes next, in shadow. Slices 2 and 3 stay on #1945.
+
 **#1929 (2026-12-26), AD-1374 slice 3 -- the six Ward Room qualification probes show the session notice and their scenario, labelled as a test.**
 - **Cause.** These probes carried no trial notice, even with the notice switched on. Their scenario never reached the agent either: the sender put it where no Ward Room prompt looks, so a judge scored replies to a title and a name.
 - **Change.** In a session the agent sees the notice, then the scenario. Each speaker is marked as a role in the test, the post comes from the qualification harness and not from the Captain, and an invented memory says that the test supplied it. The title line above the notice says only "Qualification test prompt". The stored row records `given`.
