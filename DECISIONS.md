@@ -10,6 +10,15 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1929 -- AD-1374 slice 3: a trial's invented words are spoken by the test, and shown only under the notice (2026-12-26, #1929)
+- **The rule.** In a qualification session no invented line speaks as the Captain or a crew member. The harness is the author, the names are roles in the test, and an invented memory says that the test supplied it.
+- **One carrier.** The notice and the scenario travel in the intent's `context`, the field that the Ward Room prompts already show as the thread. No prompt builder changes.
+- **The notice comes first.** The single call prints a title line above the thread, so in a session that line is a neutral constant and the scenario's own title is shown under the notice. Keeping the scenario's title there behind a label was rejected: an invented line would still be read before the notice.
+- **Announce the session, not the answers.** The label says who wrote the scenario, not that it is untrue. The notice already says that a prompt may describe events that did not happen.
+- **No notice, no scenario.** Outside a session the invented content stays unshown, as before, although the probe then measures little.
+- **A probe's reply is measured, not acted on.** It does not reach the Ward Room pipeline, with the notice on or off.
+- **Rejected.** The notice without the scenario, a reader in each prompt builder, a stored test channel, and a new setting.
+
 ### #2066 -- AD-1421 slice 1: an agent explains its action from the record, and the record is shown, not guessed for (2026-12-26, #2066)
 - **The rule.** What an agent did comes from its tool trace. A reason that the trace does not support is said as a hypothesis. The trace never claims to hold reasons.
 - **The signal is structural.** The section appears when the agent's own rows in this conversation carry a trace. No classifier decides whether a sentence asks about the agent.

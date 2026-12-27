@@ -1,5 +1,14 @@
 # ProbOS Progress
 
+**#1929 (2026-12-26), AD-1374 slice 3 -- the six Ward Room qualification probes show the session notice and their scenario, labelled as a test.**
+- **Cause.** These probes carried no trial notice, even with the notice switched on. Their scenario never reached the agent either: the sender put it where no Ward Room prompt looks, so a judge scored replies to a title and a name.
+- **Change.** In a session the agent sees the notice, then the scenario. Each speaker is marked as a role in the test, the post comes from the qualification harness and not from the Captain, and an invented memory says that the test supplied it. The title line above the notice says only "Qualification test prompt". The stored row records `given`.
+- **Also with the notice off.** A probe's reply is no longer handed to the Ward Room pipeline, which could send a direct message or write a notebook entry from it before the post failed.
+- **Unchanged.** The switch (`qualification.session_notice_enabled`, off), the scenario texts, the rubrics and the scores. No new setting. A restart brings it in.
+- **Limits.** Earlier rows of these six tests did not measure their scenario, so they are no baseline. Outside a session the scenario is still not shown. The rubrics do not yet say how to read a reply that recognises the test. These probes are answered by the single call: the multi-step chain stops at its first step, because their thread is not stored. If they are given one, the chain's evaluation prompt must first be changed to show the notice before the draft.
+- **Remaining on #1929.** The Captain's measured run and his decisions listed there.
+- **Contract.** `prompts/ad-1374-s3-the-ward-room-probes-carry-the-notice.md`.
+
 **#2066 (2026-12-26), AD-1421 slice 1 -- in a direct conversation an agent can see the ship's record of its own recent tool calls.**
 - **Why.** An agent asked why it did something answered from memory. The ship keeps an exact trace of the calls behind each reply, and no prompt on any path held it.
 - **Change.** With `dm_agentic.own_trace_context_enabled` on, a one-to-one prompt lists the calls behind up to three of the agent's newest traced replies in that conversation: masked, bounded, one outcome word each. The section asks the agent to cite the trace and to call an unsupported reason a hypothesis.
