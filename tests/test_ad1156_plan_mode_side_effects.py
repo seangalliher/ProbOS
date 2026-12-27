@@ -27,8 +27,8 @@ What is proven here:
   control; an artifact outside a held block filed in every mode; each helper
   against the writer it mirrors.
 * H3 and the census: steps 7 and 9 with a real trust network and Hebbian router;
-  every one of the 24 steps in plan mode with every flag on, against collaborators
-  that record their calls -- the thirteen allowed run and call only what they may,
+  every one of the 25 steps in plan mode with every flag on, against collaborators
+  that record their calls -- the fourteen allowed run and call only what they may,
   the eleven others do not run and call nothing.
 * The Low: with no gate the runner never consults plan mode.
 """
@@ -729,6 +729,7 @@ class _CensusRuntime:
         cfg.communications.a2ui_enabled = True
         cfg.communications.room_todos_enabled = True
         cfg.dm_deliberate.enabled = True
+        cfg.dm_agentic.shared_history_check_enabled = True  # AD-1358 S3 (#1750)
         cfg.browser_tool.action_dispatch_enabled = True
         self.config = cfg
         self.chat_thread_store = store
@@ -800,6 +801,7 @@ _CENSUS = {
     "step_4l_extract_todos": ("Plan:\n[TODOS]\n- Draft\n- Review\n[/TODOS]", None, None),
     "step_4j_deliberate_parse": ("Draft. [THINK]", {"llm.complete"}, {"llm.complete"}),
     "step_4n_tool_write_ledger": ("A plan.", set(), set()),
+    "step_4q_shared_history_check": ("A plan.", set(), set()),
     "step_4m_write_claim_guard": ("A note was saved.", set(), set()),
     "step_4o_owned_steps_feedback": ("A plan.", set(), set()),
     "step_4p_plan_mode_notice": ("A plan.", set(), set()),
@@ -900,4 +902,4 @@ async def test_with_no_gate_the_runner_never_consults_plan_mode(store: ChatThrea
                 await pipeline.run()
             counts[label] = calls["n"]
 
-    assert counts == {"run": 0, "escalation": 0, "plan": 24}
+    assert counts == {"run": 0, "escalation": 0, "plan": 25}

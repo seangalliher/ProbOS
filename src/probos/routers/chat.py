@@ -641,6 +641,8 @@ async def chat(
             # the other.
             from probos.dm_reply import DmReply
 
+            from probos.cognitive.trace_analysis import result_trace_ref, trace_ref_metadata
+
             _inline_body = (
                 str(DmReply.from_intent_result(result).render())
                 if result is not None else ""
@@ -657,7 +659,11 @@ async def chat(
                         author_id=resolved["agent_id"],
                         role="agent",
                         body=_inline_body,
-                        metadata={"intent_id": intent.id, "source": "inline_callsign"},
+                        metadata={
+                            "intent_id": intent.id, "source": "inline_callsign",
+                            # AD-1421 S2 (#2066): the trace behind this reply, as the 1:1 route keeps it.
+                            **trace_ref_metadata(result_trace_ref(result)),
+                        },
                     )
                 except Exception:
                     logger.warning(

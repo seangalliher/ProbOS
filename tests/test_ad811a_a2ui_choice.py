@@ -327,6 +327,9 @@ def test_full_steps_order_regression() -> None:
         # AD-1295 (#1087): the tool-loop write channel is a ledger PRODUCER, so
         # it must run before the guard that is its only consumer.
         "step_4n_tool_write_ledger",
+        # AD-1358 S3 (#1750): it can replace one sentence, so it runs before the
+        # guard, the notices and storage.
+        "step_4q_shared_history_check",
         # AD-1285 (#1087): the write-claim guard reads the text the Captain
         # will actually see, so it must land AFTER the 4j deep-tier re-roll
         # and BEFORE the episodic store carries the corrected text.

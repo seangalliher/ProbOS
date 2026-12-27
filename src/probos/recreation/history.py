@@ -212,6 +212,7 @@ async def read_head_to_head(
     reader_id: str,
     reader_department: str,
     current_game_id: str = "",
+    none_recorded_is_zero: bool = False,
 ) -> HeadToHead | None:
     """The recorded ``game_type`` games between ``me`` and ``opponent``, read as one reader.
 
@@ -223,7 +224,9 @@ async def read_head_to_head(
     and not counted (A3). A listing or read that raises gives ``None`` and a
     warning. A file the store's listing itself skips (bytes that are not UTF-8, a frontmatter whose
     constructor raises) and a ``read_entry`` that returns ``None`` are not counted (contract L11).
-    ``None`` when nothing is recorded and above the cap. For a layout that does not change during the
+    ``None`` when nothing is recorded and above the cap. With ``none_recorded_is_zero`` (AD-1358 S3), records that
+    were read and hold no game of these two give a tally of zero, so ``None`` then means only that the
+    count is not known. For a layout that does not change during the
     pass it reads at most 2 × :data:`MAX_GAME_RECORDS` files; for one that does, contract L13 and L14.
     A cancelled caller gets ``CancelledError`` at once; the worker finishes
     its pass and its result is dropped.
@@ -262,7 +265,7 @@ async def read_head_to_head(
             game_type, exc_info=True,
         )
         return None
-    if me_won + opponent_won + drawn == 0:
+    if me_won + opponent_won + drawn == 0 and not none_recorded_is_zero:
         return None
     return HeadToHead(
         game_type=game_type,

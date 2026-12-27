@@ -72,6 +72,32 @@ _SAFE_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*$")
 # no containment check is needed on a mapping that may not welcome one.
 _MISSING = object()
 
+#: AD-1203's reference: the sha256 of a stored trace, as lowercase hex.
+_TRACE_REF = re.compile(r"[0-9a-f]{64}")
+
+
+def _is_trace_ref(value: object) -> bool:
+    return type(value) is str and _TRACE_REF.fullmatch(value) is not None
+
+
+def result_trace_ref(result: Any) -> str:
+    """AD-1421 S2 (#2066): the trace reference an ``IntentResult`` carries, or ``""``. Never raises an ``Exception``.
+
+    A reply is worth more than its reference, so a result whose reference cannot be read has none. Every statement
+    stands inside the guard: the lookup compares keys and can raise too, and so could a diagnostic, so there is none.
+    """
+    try:
+        metadata = getattr(result, "metadata", None)
+        ref = metadata.get("tool_trace_ref") if type(metadata) is dict else None
+        return ref if _is_trace_ref(ref) else ""
+    except Exception:
+        return ""
+
+
+def trace_ref_metadata(value: object) -> dict[str, str]:
+    """AD-1421 S2 (#2066): the row metadata for a trace reference: one key, or none when ``value`` is not one."""
+    return {"tool_trace_ref": value} if _is_trace_ref(value) else {}
+
 
 @dataclass(frozen=True)
 class RepeatedFailure:
