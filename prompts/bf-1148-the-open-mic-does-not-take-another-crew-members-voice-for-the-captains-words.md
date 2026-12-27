@@ -1,12 +1,12 @@
 # BF-1148 -- the open mic does not take another crew member's voice for the Captain's words
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27 -- revision 1, the repair of contract review round 1. SP knows which utterance plays and reads its ceiling from the clock (SP-1, S-8, S-9). Limits says that a boundary is judged when it arrives, and X2 shows it through the real tap (TA-7). S-5 compiles by reading, P12 drives the tap, K-11 is a real group call, and TA-3's network double lists its routes. The minimal page and its gate left. The new runs went from 30 to 33 and the mutation rows from 34 to 37. -- revision 2, the repair of contract review round 2. A `start` after a ceiling whose timer is late reaches a view that opened in the meantime (SP-1, S-8), and Limits says when the listeners can lag behind the clock. P12 fails when the tap's `start` is not marked. The rule names the speech he can break in on wherever it is stated. Limits says what the frame's stamp would mend. Section 7 holds the measured counts. The new runs stay 33, and the mutation rows went from 37 to 38. -- revision 3, the repair of contract review round 3. Limits says what holds after the computer's clock is set back, and no longer says how long a score takes. No block, case or count changes.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27 -- revision 1, the repair of contract review round 1. SP knows which utterance plays and reads its ceiling from the clock (SP-1, S-8, S-9). Limits says that a boundary is judged when it arrives, and X2 shows it through the real tap (TA-7). S-5 compiles by reading, P12 drives the tap, K-11 is a real group call, and TA-3's network double lists its routes. The minimal page and its gate left. The new runs went from 30 to 33 and the mutation rows from 34 to 37. -- revision 2, the repair of contract review round 2. A `start` after a ceiling whose timer is late reaches a view that opened in the meantime (SP-1, S-8), and Limits says when the listeners can lag behind the clock. P12 fails when the tap's `start` is not marked. The rule names the speech he can break in on wherever it is stated. Limits says what the frame's stamp would mend. Section 7 holds the measured counts. The new runs stay 33, and the mutation rows went from 37 to 38. -- revision 3, the repair of contract review round 3. Limits says what holds after the computer's clock is set back, and no longer says how long a score takes. No block, case or count changes. -- revision 4, the repair of code review round 1 of the built candidate. A new dispatch that cancels what plays tells SP so at once (VO-1, S-10). The new runs went from 33 to 34, and the mutation rows from 38 to 39.
 
-**Status:** revision 3, after contract review round 3 (two P3, no size finding)
+**Status:** revision 4, after code review round 1 of the built candidate (one P2, no size finding)
 **Issue:** #2034 (F342). It stays open.
 **Depends on:** the batch of BF-1146 and BF-1147, merged. No code here uses it.
-**Tests:** 33 new runs (31 in 3 new files, 2 in 2 existing files), 1 case rewritten, 1 source scan replaced, none retired
+**Tests:** 34 new runs (32 in 3 new files, 2 in 2 existing files), 1 case rewritten, 1 source scan replaced, none retired
 **Tree of every anchor:** `5885464ace94f06fbbbbeec40472697e58345e5d`, `HEAD:ui` = `55eb601feb4f5523ee7518c022099b1bcccee4a6`
 
 ## 0. Scope
@@ -23,9 +23,9 @@ One change, one code commit. UI and documents only. Nothing under `src/`, `tests
 |---|---|
 | Blocks | PC-9 leaves. PC-6 leaves out the `crewSpeaks` constant and its comment |
 | Cases | K-6, K-7 and K-8 leave. K-4 and K-11 lose their assertions on the line |
-| Mutation rows | 30 to 34 leave; 33 rows stay. Row 28 is then killed by P13, and row 29 by P12. The baseline is 9 + 10 + 9 + 17 = 45 runs |
-| Counts | 30 new runs (28 in the 3 new files, 2 in 2 existing files); the whole suite 7,393 |
-| Oracles | M1: TA-2 10 run, 5 fail; TA-3 9 run, 6 fail (K-1, K-2, both runs of K-4, K-5, K-10). M2, Run A: 9, 10, 9 and 17 passed |
+| Mutation rows | 30 to 34 leave; 34 rows stay. Row 28 is then killed by P13, and row 29 by P12. The baseline is 10 + 10 + 9 + 17 = 46 runs |
+| Counts | 31 new runs (29 in the 3 new files, 2 in 2 existing files); the whole suite 7,394 |
+| Oracles | M1: TA-2 10 run, 5 fail; TA-3 9 run, 6 fail (K-1, K-2, both runs of K-4, K-5, K-10). M2, Run A: 10, 10, 9 and 17 passed |
 | Text | In section 2: the first sentence of rule 5, "the line is there at once" in the table of orders, the paragraph on what a browser must show, "The line said so beforehand", the second Limit, and the clauses "the line shows, and" and "the line stays, and" of later Limits. In section 9: "This prompt says so on the screen" and "after the Captain has used the line". Property 6 of section 10. Probe rows B-1 to B-4. The line's sentence in DECISIONS, the pull request body and the Captain's checks |
 
 The rest is one rule and ships together. Without the status, the call would say Listening while words are not taken.
@@ -44,14 +44,14 @@ The rest is one rule and ships together. Without the status, the call would say 
 
 ### Rules
 
-1. **One reading of the speech for the page.** SP says whether speech plays now, whoever speaks. VO writes it. (S-1 to S-9)
+1. **One reading of the speech for the page.** SP says whether speech plays now, whoever speaks. VO writes it. (S-1 to S-10)
 
    | Event | Effect |
    |---|---|
    | `start` | plays, for at most BF-655's and BF-1091's ceiling |
    | `end` with `final: false` | still plays, for at most BF-918's 5 s |
    | any other `end`: a normal end, an error, or a cancel that the engine reports | over |
-   | a stop (`stopSpeaking`, or `stopSpeakingFor` of the surface that speaks) | over at once, also where no `end` comes |
+   | a stop: `stopSpeaking`, `stopSpeakingFor` of the surface that speaks, or the dispatch of a new utterance, which cancels what plays | over at once, also where no `end` comes |
    | an `end` of another utterance than the one that started last | no effect: it is late |
    | `dropped` | no effect: it never sounded |
    | no further event | over when the ceiling or the 5 s have run by the clock, also when the timer is late |
@@ -224,7 +224,7 @@ export function resetSpeechPlayingForTests(): void {
 }
 ```
 
-**VO-1.** `ui/src/audio/voice.ts`, three pairs:
+**VO-1.** `ui/src/audio/voice.ts`, four pairs:
 
 ```
 <<<<<<< SEARCH
@@ -241,6 +241,19 @@ function _fire(e: SpeechEvent): void {
 =======
 function _fire(e: SpeechEvent): void {
   noteSpeechEvent(e); // BF-1148: first, so every listener reads the new state
+>>>>>>> REPLACE
+```
+
+```
+<<<<<<< SEARCH
+    try { _activeAudio.pause(); } catch { /* ignore */ }
+    _activeAudio = null;
+  }
+=======
+    try { _activeAudio.pause(); } catch { /* ignore */ }
+    _activeAudio = null;
+  }
+  noteSpeechStopped(); // BF-1148: what played is cancelled, also where no 'end' comes
 >>>>>>> REPLACE
 ```
 
@@ -530,7 +543,7 @@ const PTT_SENTENCE_GAP_MS = 5000;
 
 | Case | Sees on the base |
 |---|---|
-| **TA-1** S-1 to S-9 (9 runs) | the file does not load: SP is missing |
+| **TA-1** S-1 to S-10 (10 runs) | the file does not load: SP is missing |
 | **TA-2** C-1 (2 runs) echo of the crew, over or not when it closes | fail: submitted |
 | C-2 words begun before the speech | pass (guard) |
 | C-3 words that go on past the speech | pass (guard) |
@@ -723,6 +736,36 @@ describe('BF-1148 voice.ts writes it', () => {
     noteSpeechEvent({ type: 'start' });
     voice.stopSpeakingFor('another-surface', 'test');
     expect(isSpeechPlaying()).toBe(true);
+  });
+
+  it('S-10 a new dispatch that cancels what plays ends it at once, before any event says so', async () => {
+    const spoken: UtteranceDouble[] = [];
+    vi.stubGlobal('SpeechSynthesisUtterance', UtteranceDouble);
+    vi.stubGlobal('speechSynthesis', {
+      cancel: () => undefined, // it reports nothing yet
+      speak: (utterance: UtteranceDouble) => { spoken.push(utterance); },
+      getVoices: () => [],
+      addEventListener: () => undefined,
+    });
+    vi.stubGlobal('fetch', undefined); // voice.ts then speaks through the browser at once
+    const heard: string[] = [];
+    const off = voice.onSpeechEvent((event) => { heard.push(event.type); });
+    voice.speakResponse('A long report.', undefined, 'peer');
+    voice.speakResponse('The next one.', undefined, 'peer');
+    await vi.advanceTimersByTimeAsync(1_000);
+    spoken[0].onstart?.(); // so its ceiling is 1 s later than the end of the queue's wait
+    await vi.advanceTimersByTimeAsync(43_999);
+    expect(spoken, 'premise: the queue still waits for the first').toHaveLength(1);
+    expect(isSpeechPlaying(), 'premise: the first plays').toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(spoken, 'premise: the next one is dispatched').toHaveLength(2);
+    expect(heard, 'premise: no end has come, and the next one has not started').toEqual(['start']);
+    expect(isSpeechPlaying()).toBe(false);
+    spoken[0].onerror?.(); // the late report of the cancel
+    expect(isSpeechPlaying()).toBe(false);
+    spoken[1].onstart?.();
+    expect(isSpeechPlaying(), 'the next one counts from its own start').toBe(true);
+    off();
   });
 });
 ```
@@ -1495,6 +1538,7 @@ All searches at the anchor tree, by Grep, over `ui/src`.
 |---|---|---|
 | `_fire` (VO:103) | six calls, each with an `utterance_id`: VO:441, 951, 1015, 1186, 1208, 1219 | writes SP first |
 | `_stopActiveUtterance` | VO:1243, 1254 | both stops write SP |
+| `_playNow` (VO:641) | VO:603 | writes SP after it has cancelled what played |
 | `callMicOn`, `setCallMicOn` | PC:544, 1474, 2678, 2687 | renamed, with a kind; no test names them |
 | `ttsWatchdogCeilingMs`, `PTT_SENTENCE_GAP_MS` and their constants | PC:401-423, 840-868; `voice.balancedEnd` | in SP |
 | `ArmOptions` | PC's arm (PC:2623) and tests | one optional member; an arm without it behaves as before |
@@ -1514,7 +1558,7 @@ All searches at the anchor tree, by Grep, over `ui/src`.
 
 ## 6. Mutation table
 
-38 rows. Each `old` is a part of one line and occurs once in its file on the final tree. "(none)" removes it. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test. `\|` stands for `|`.
+39 rows. Each `old` is a part of one line and occurs once in its file on the final tree. "(none)" removes it. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test. `\|` stands for `|`.
 
 | Row | File | `old` | `new` | Killed by |
 |---|---|---|---|---|
@@ -1556,10 +1600,11 @@ All searches at the anchor tree, by Grep, over `ui/src`.
 | 36 | SP | the same as row 5 | `return _told \|\| Date.now() < _overAt + tailMs;` | S-8 |
 | 37 | SP | ` && event.utterance_id === _utterance` | (none) | S-9 |
 | 38 | SP | `if (!isSpeechPlaying()) _set(0);` | (none) | S-8 |
+| 39 | VO | `noteSpeechStopped(); // BF-1148: what played is cancelled, also where no 'end' comes` | (none) | S-10 |
 
 No row covers the kind of `openMicOn` (`'chat'` or `'call'`): a wrong kind shows for one render only, between a call's start and the new arm.
 
-The campaign runs once, on the reviewed tree. Its baseline is TA-1, TA-2, TA-3 and the file of TA-5: 9 + 10 + 12 + 17 = 48 runs. Record the base tree and the sha256 of SP, VO, CC and PC.
+The campaign runs once, on the reviewed tree. Its baseline is TA-1, TA-2, TA-3 and the file of TA-5: 10 + 10 + 12 + 17 = 49 runs. Record the base tree and the sha256 of SP, VO, CC and PC.
 
 ## 7. Milestones
 
@@ -1579,7 +1624,7 @@ One Builder delegation, about 35 tool calls; stop and report at 90. Apply blocks
 - M1: TA-2 10 run, 5 failed; TA-3 12 run, 8 failed. They are the cases that section 4 names.
 - M2: Run A 9, 10, 12 and 17 passed (48). Run B 281 passed, as on the base. Run C 372 passed: the base's 371 and X2. 0 failed, and each file had its base count of act lines.
 
-Revision 2 changes one line of SP, the cases S-8 and P12, and comments. So the base counts and M1 stand, and step 2 repeats the rest. The whole suite, the campaign and the probe have not run.
+Revision 2 changes one line of SP, the cases S-8 and P12, and comments. So the base counts and M1 stand, and step 2 repeats the rest. Revision 4 adds one line of VO and the case S-10. TA-2 and TA-3 are unchanged, so M1 stands; the orchestrator repeats `npx tsc -b` and Runs A, B and C on its blocks. The whole suite, the campaign and the probe have not run.
 
 | Run | Files |
 |---|---|
@@ -1602,9 +1647,9 @@ Count the act lines by the `stderr | <file>` headers of `--reporter=verbose`. Af
 | Step | Do | Oracle |
 |---|---|---|
 | M1 | TA-2 and TA-3 on the base; run both | TA-2: 10 run, 5 fail. TA-3: 12 run, 8 fail. The names as in section 4 |
-| M2 | SP-1, VO-1, CC-1, PC-1 to PC-9, TA-1, TA-4 to TA-7; Runs A, B and C | A: 9, 10, 12 and 17 passed. B and C: the base's test counts, with one more in `conversationController.hangover.bf1025`, 0 failed |
+| M2 | SP-1, VO-1, CC-1, PC-1 to PC-9, TA-1, TA-4 to TA-7; Runs A, B and C | A: 10, 10, 12 and 17 passed. B and C: the base's test counts, with one more in `conversationController.hangover.bf1025`, 0 failed |
 | Review, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only); the orchestrator commits | |
-| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the probe | exit 0; section 12's counts; 38 rows killed; every probe row passes |
+| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the probe | exit 0; section 12's counts; 39 rows killed; every probe row passes |
 | M3 | the documents, after merging `origin/main`; commit 2 | the ledger check exits 0 |
 
 If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit. If `npx tsc -b` rejects a type, report the message.
@@ -1638,7 +1683,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 1. An utterance is dropped by this change only if it began while speech played that neither `ttsActiveRef` nor `speakingAgentIdRef` counted, and he fell silent while speech played or within 0.5 s after it. Both are read when the tap tells the boundary (Limits).
 2. A transcript is judged by its own utterance. The one stated exception is an utterance that closes before the transcript of the one before it arrives.
 3. `isSpeechPlaying()` does not read true later than the ceiling after the last event of the utterance that started last, also when the timer is late.
-4. SP is written before the listeners of a speech event, and each stop of the device writes it.
+4. SP is written before the listeners of a speech event. `_stopActiveUtterance` and `_playNow`, which cancel what plays, write it in the turn in which they do so (the search is in section 15).
 5. Words over this agent's reply and over a group reply go the way they went before.
 6. The line shows only while an open mic of this view is armed.
 7. The tile does not say Listening while SP says that speech plays.
@@ -1689,7 +1734,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
   - While it plays, a line above the composer says "Not listening while the crew is speaking.", and the tile of a 1:1 call does not say Listening.
   - Breaking in on the agent he is talking to, or on a reply in a group call, works as before.
   - What a real microphone hears of a loudspeaker was not measured.
-- `npx tsc -b`, and the whole UI suite on the candidate: **604 files, 7,396 passed, 1 skipped**, if main adds none. The base is 601 files, 7,363 passed, 1 skipped, on the tree of the batch before this one. If the merged main's `ui/` tree differs from that batch's, measure the base again first: three shards of one worker each through the guarded wrapper, added up.
+- `npx tsc -b`, and the whole UI suite on the candidate: **604 files, 7,397 passed, 1 skipped**, if main adds none. The base is 601 files, 7,363 passed, 1 skipped, on the tree of the batch before this one. If the merged main's `ui/` tree differs from that batch's, measure the base again first: three shards of one worker each through the guarded wrapper, added up.
 
 **The probe,** in Chromium, before the pull request. Reuse the last batch's: its stubs, the route on the browser context, the tree identity (here the digests of SP, VO, CC and PC) and the hygiene check. It is reviewed, then run **on the base first**, then on the candidate. The page must reach the modules of `ui/src` (`voice.ts`, `speechMicDevice.ts`, `transformersSttStatus.ts`). If the last probe's build does not allow it, use the Vite dev server on both trees and say so.
 
@@ -1721,7 +1766,7 @@ Whether words are taken is not shown in the browser, because it has no voice to 
 ## 13. Acceptance criteria
 
 1. Every case of section 4 behaves as its table says, on the base and on the candidate.
-2. All 38 mutation rows are killed, or 33 if the line left.
+2. All 39 mutation rows are killed, or 34 if the line left.
 3. `npx tsc -b` exits 0, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
 4. Every probe row passes on both trees.
 5. No file changes but those of sections 3, 4 and 11.
@@ -1794,7 +1839,7 @@ Not in the row:
 
 - **Nothing in the UI says "speech plays now" for the whole page.** RUN: Grep `onSpeechEvent|isSpeaking` over the production files of `ui/src`. FOUND: subscribers in `ttsPlaybackSignal.ts`, `useLipSyncCapture.ts`, `useMeetingVoice.ts`, `wakeWord.ts`, `CrewVRM.tsx`, `ModulationIndicator.tsx`, `ParametricAvatar.tsx`, PC (two) and VO's own wait; `ttsPlaybackSignal.ts` posts to the vessel and keeps no reading. HOLDS.
 - **The new names are free.** RUN: Grep `speechPlaying|isSpeechPlaying|crewSpeaking|openMicOn|crewSpeaks|BF-114[89]` over the `ts`, `tsx`, `md`, `py` and `mjs` files of the tree. FOUND: none. HOLDS.
-- **No other place stops the device.** RUN: Grep `stopSpeaking\(|stopSpeakingFor\(|_stopActiveUtterance` over the production files. FOUND: VO:1241-1259, CC:603, PC:1209, 1847, 1874, 1883, all through `_stopActiveUtterance`. A new dispatch also cancels what plays (VO:653-659); the utterance it cancels sends its own `end`, and between two sentences the 5 s bound applies until the next `start`. HOLDS with that exception.
+- **Only two functions cancel speech that plays, and both write SP.** RUN: Grep `speechSynthesis\??\.(cancel|pause)\(|\.pause\(\)` over the production files of `ui/src`. FOUND, beside two comments: VO:654 and 657 in `_playNow`, VO:1267 and 1274 in `_stopActiveUtterance`, VO:989, and `LessonRecordings.tsx:75`. VO-1 adds a write of SP after the first two and after the next two. VO:989 is the pause of a hold before a first sentence has sounded. It is not a stop: if the sentence has sent its `start`, it goes on counting, as in BF-300's gate. `LessonRecordings.tsx` plays a recording, not speech. RUN: Grep `stopSpeaking\(|stopSpeakingFor\(|_stopActiveUtterance` over the same files. FOUND: VO:1241-1259, CC:603, PC:1209, 1847, 1874, 1883, all through `_stopActiveUtterance`. HOLDS.
 - **One test scans PC for a moved name.** RUN: Grep `ttsWatchdogCeilingMs|PTT_SENTENCE_GAP_MS|TTS_WATCHDOG` over `ui/src`. FOUND: PC, `voice.balancedEnd` and a comment in `ProfileChatTab.bf918`. HOLDS; TA-6 changes the one assertion.
 - **SP's reading and its notifications have one writer.** RUN: Grep `_overAt|_told|_timer|_listeners|_utterance` over SP as revision 1 leaves it. FOUND: `_overAt` and `_told` are written in their declarations and in `_set`, and `_overAt` also in the reset for tests, after its own `_set(0)`. Revision 2's new line calls `_set`. HOLDS.
 - **No statement of the rule leaves out the speech he can break in on.** RUN on revision 1: Grep `not taken|not sent|are lost|is dropped|are dropped|crew speaks|crew spoke|crew's speech|another (crew )?member('s)? (speaks|speech|report)|break in|Breaking in` over this prompt. FOUND without it, and repaired in revision 2: two Limits, PC-5's comment, the first row of section 9, two lines of DECISIONS and two of the pull request body. Each other hit is one of these: "the crew's speech" as section 0 defines it; a text with the exemption beside it (rule 3, PC-6, section 10); a comment or a case on what CC does with the arm's `crewSpeaking`, which holds the exemption (PC-7); one named order or case; a heading, title or follow-up that states no rule. HOLDS after the repair.
