@@ -4,7 +4,7 @@ import { WardRoomThreadList } from './WardRoomThreadList';
 import { WardRoomThreadDetail } from './WardRoomThreadDetail';
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { ArrowRight, ArrowLeft, Close, Dock, Undock, Maximize, Restore } from '../icons/Glyphs';
-import { closedSurfaceProps, useOverlayLifecycle } from '../ui/overlay';
+import { closedSurfaceProps, useFocusReturnOnClose, useOverlayLifecycle } from '../ui/overlay';
 import { IconButton } from '../ui/IconButton';
 import { navFocusTarget } from '../shell/navAnchors';
 import { TOP_BAND_BOTTOM } from '../shell/topBand';
@@ -203,6 +203,12 @@ export function WardRoomPanel() {
     : displayMode === 'floating' ? windowRect.w
     : 420;
   const isWide = effectiveWidth >= 680;
+  // BF-1144 (#2034): only the three panes show a thread beside its list. In every other layout, a wide DM included, the thread
+  // fills the body, and Back is the way out. When the focused control goes with the thread, the panel takes the focus, so Escape
+  // still closes the Ward Room; focus that is elsewhere is left alone.
+  const threePane = isWide && view === 'channels';
+  const threadFills = Boolean(activeThread) && !threePane;
+  useFocusReturnOnClose(threadFills, () => rootRef.current);
 
   const tabStyle = (active: boolean) => ({
     padding: '4px 12px',
@@ -300,10 +306,15 @@ export function WardRoomPanel() {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {activeThread && !isWide && (
-            <span onClick={closeThread} onMouseDown={e => e.stopPropagation()} style={{
-              cursor: 'pointer', color: '#8888a0', fontSize: 14, marginRight: 4,
-            }}><ArrowLeft size={14} /></span>
+          {threadFills && (
+            <IconButton
+              label="Back to the thread list"
+              onClick={closeThread}
+              onMouseDown={e => e.stopPropagation()}
+              style={{
+                cursor: 'pointer', color: '#8888a0', display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}
+            ><ArrowLeft size={14} /></IconButton>
           )}
           <span style={{
             fontSize: 11, letterSpacing: 1.5, fontWeight: 700,
@@ -360,14 +371,15 @@ export function WardRoomPanel() {
           <span style={tabStyle(view === 'channels')} onClick={() => setView('channels')}>
             Channels
           </span>
-          <span style={tabStyle(view === 'dms')} onClick={() => setView('dms')}>
+          {/* BF-1144: an open thread would cover the log. Its draft stays with it (BF-1143). */}
+          <span style={tabStyle(view === 'dms')} onClick={() => { closeThread(); setView('dms'); }}>
             DM Log
           </span>
         </div>
       )}
 
       {/* Body */}
-      {isWide && view === 'channels' ? (
+      {threePane ? (
         /* AD-837a: three-pane reading surface — channel rail | thread list |
            thread detail, all visible simultaneously. */
         <div data-testid="wardroom-three-pane" style={{ display: 'flex', flex: 1, minHeight: 0 }}>

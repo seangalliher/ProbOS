@@ -27,6 +27,7 @@ function setDmView() {
         latest_thread: null, thread_count: 1, target_agent_id: 'agent-a-001-full' },
     ],
     wardRoomDmPending: null,
+    composerDrafts: new Map(), // BF-1143: a staged file is in the store, so one case's file would reach the next
   });
 }
 

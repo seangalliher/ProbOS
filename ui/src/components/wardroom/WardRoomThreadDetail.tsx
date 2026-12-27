@@ -3,12 +3,13 @@ import { AgentMarkdown } from '../ui/AgentMarkdown';
 import { useStore } from '../../store/useStore';
 import type { ChatAttachment, WardRoomPost } from '../../store/types';
 import { EndorsementButtons } from './WardRoomEndorsement';
-import { WardRoomPostItem } from './WardRoomPostItem';
+import { KeptReplies, WardRoomPostItem } from './WardRoomPostItem';
 import { timeAgo } from './timeAgo';
 import { captureScreenShareFrame } from '../../hooks/useScreenShare';
 import { denialNotice, policyDenialOf } from '../../chat/policyDenial';
 import { jsonPost } from '../../utils/crewScopeFetch';
-import { postRefusal, refusalNotice } from './wardRoomRefusal';
+import { UnsentLine } from './UnsentLine';
+import { handBack, lineUnder, postOutcome, refusalNotice, threadDraft } from './wardRoomRefusal';
 
 // AD-730-1: file-picker attachments for WardRoom DM replies. Mirrors the
 // ProfileChatTab pattern (same /api/agent/{id}/chat endpoint).
@@ -58,35 +59,44 @@ function flattenPosts(posts: WardRoomPost[]): WardRoomPost[] {
 export function WardRoomThreadDetail() {
   const detail = useStore(s => s.wardRoomThreadDetail);
   const activeThread = useStore(s => s.wardRoomActiveThread);
+  const readFailed = useStore(s => s.wardRoomThreadReadFailed);
   const view = useStore(s => s.wardRoomView);
   const activeChannel = useStore(s => s.wardRoomActiveChannel);
   const dmChannels = useStore(s => s.wardRoomDmChannels);
   const dmPending = useStore(s => s.wardRoomDmPending);
-  const [replyText, setReplyText] = useState('');
-  // AD-730-1: pending file-picker attachments for DM replies.
-  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
-  const [attachError, setAttachError] = useState<string | null>(null);
+  // BF-1143 (#2034 F279): what he typed and staged here, and the line about a failed send, are this thread's draft in the
+  // store. They stay with the thread when he opens another one or closes this one.
+  const owner = threadDraft(activeThread ?? '');
+  const draft = useStore(s => s.composerDrafts.get(owner));
+  const editDraft = useStore(s => s.updateComposerDraft);
+  const replyText = draft?.text ?? '';
+  const pendingAttachments = draft?.attachments ?? [];
+  // An upload error belongs to the thread the file was picked in.
+  const [attachError, setAttachError] = useState<{ threadId: string; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // AD-744: explicit "Share screen to {agent}" state. ``shareInFlight``
   // blocks double-clicks during the getDisplayMedia + capture round-trip;
   // ``shareError`` surfaces a transient stroke-banner on failure (HXI #4).
   const [shareInFlight, setShareInFlight] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
-  // BF-812: an AD-698 refusal is shown here rather than posted, so nothing the
-  // policy refused reaches the thread by any route.
-  // BF-1109 (#2034 F266): one notice per thread, shown only while that thread is open.
-  const [denials, setDenials] = useState<Readonly<Record<string, string>>>({});
-  const setDenial = (threadId: string, text: string | null) => setDenials((current) => {
-    const next = { ...current };
-    if (text === null) delete next[threadId];
-    else next[threadId] = text;
-    return next;
-  });
 
-  if (!detail || !activeThread) return null;
+
+  if (!activeThread) return null;
+  // BF-1142 (#2034): the stored thread can be the one he left, while this one is read or when its read failed. A composer
+  // under it would post his words to a thread he does not see.
+  if (!detail || detail.thread?.id !== activeThread) {
+    return (
+      <div
+        role="status"
+        data-testid="wardroom-thread-not-shown"
+        style={{ padding: 16, color: '#8888a0', fontSize: 12, textAlign: 'center' as const }}
+      >
+        {readFailed ? 'This thread could not be read. Open it again to retry.' : 'Loading the thread…'}
+      </div>
+    );
+  }
 
   const { thread, posts } = detail;
-  if (!thread) return null;
   const isDm = view === 'dm-detail';
   const flatPosts = isDm ? flattenPosts(posts) : null;
   // BF-721: thread-level target first, channel-level default as fallback.
@@ -94,7 +104,13 @@ export function WardRoomThreadDetail() {
     view, activeChannel, dmChannels, thread.target_agent_id,
   );
   const isThinking = dmPending?.threadId === activeThread;
-  const shownDenial = denials[activeThread] ?? null;
+  // BF-812: an AD-698 refusal is shown on this line rather than posted, so nothing the policy refused reaches the thread by
+  // any route. BF-1109 (#2034 F266): the line shows only while its thread is open.
+  const line = draft?.error ?? null;
+  const attachErrorHere = attachError?.threadId === activeThread ? attachError.text : null;
+  const stageFile = (file: ChatAttachment) => editDraft(owner, current => ({
+    ...current, attachments: [...current.attachments, file],
+  }));
   // BF-1109: the strip's attachment chips and its upload and share errors show only in a DM with a resolvable target.
   const resolvableDm = Boolean(isDm && targetAgentId);
 
@@ -102,10 +118,10 @@ export function WardRoomThreadDetail() {
   // Ward Room. Falls back to async post-only path when not a DM view, when
   // target agent cannot be resolved, or when the chat call fails.
   const submitReply = async () => {
-    const text = replyText.trim();
+    const text = (useStore.getState().composerDrafts.get(owner)?.text ?? '').trim();
     if (!text || isThinking) return;
-    setReplyText('');
-    setDenial(activeThread, null);
+    // BF-1143: the composer empties at once, and what the vessel does not take comes back to it (`handBack`).
+    editDraft(owner, current => ({ ...current, text: '', error: null }));
 
     // BF-1109 (#2034 F266): the page's crew-scope token.
     const postCaptain = () => jsonPost(`/api/wardroom/threads/${activeThread}/posts`, {
@@ -116,26 +132,23 @@ export function WardRoomThreadDetail() {
 
     if (!isDm || !targetAgentId) {
       // Existing async path — proactive cycle responds.
-      try {
-        // BF-1109: a refused post is named on its own thread and does not reselect it; its text returns to the
-        // composer only while that thread is open and the composer is empty.
-        const refused = await postRefusal(await postCaptain());
-        if (refused !== null) {
-          setDenial(activeThread, refused);
-          if (useStore.getState().wardRoomActiveThread === activeThread) setReplyText((current) => current || text);
-          return;
-        }
-      } catch { /* swallow */ }
-      useStore.getState().selectWardRoomThread(activeThread);
+      // BF-1143: a post that was not taken is named on its own thread, whichever thread he is in by then. A file staged in the
+      // DM view stays staged, because a post carries none.
+      const failed = await postOutcome(postCaptain);
+      if (failed !== null) handBack(owner, { text }, failed);
+      void useStore.getState().rereadWardRoomThread(activeThread); // BF-1142 (#2034 F278): read again, not opened again
       return;
     }
 
-    // Synchronous DM path with thinking indicator + dual-write.
-    useStore.getState().setWardRoomDmPending({
+    // Synchronous DM path with thinking indicator + dual-write. The staged files go with this message.
+    const attachments = pendingAttachments;
+    editDraft(owner, current => ({ ...current, attachments: [] }));
+    const pending = {
       threadId: activeThread,
       captainText: text,
       startedAt: Date.now(),
-    });
+    };
+    useStore.getState().setWardRoomDmPending(pending);
     try {
       const history = (flatPosts ?? []).slice(-20).map(p => ({
         role: p.author_id === 'captain' ? 'user' : 'agent',
@@ -146,7 +159,7 @@ export function WardRoomThreadDetail() {
         message: text,
         history,
         // AD-730-1: surface picker-selected attachments to the backend.
-        attachment_ids: pendingAttachments.map(a => a.attachment_id),
+        attachment_ids: attachments.map(a => a.attachment_id),
       });
       // BF-812: read the body BEFORE deciding, so a policy refusal is never
       // mistaken for a transport failure. Falling through to the catch posts
@@ -157,7 +170,7 @@ export function WardRoomThreadDetail() {
       const data = await res.json().catch(() => null);
       const refusal = policyDenialOf(data);
       if (refusal) {
-        setDenial(activeThread, denialNotice(refusal));
+        handBack(owner, { text, attachments }, denialNotice(refusal));
         return;
       }
       if (!res.ok) {
@@ -167,36 +180,51 @@ export function WardRoomThreadDetail() {
         // another intent, so only transport failures and 5xx use the fallback.
         if (res.status >= 400 && res.status < 500) {
           // BF-1102 (#2034 F9): a crew-scope refusal says what to do; any other 4xx keeps BF-812's text.
-          setDenial(activeThread, refusalNotice(res.status, data));
+          handBack(owner, { text, attachments }, refusalNotice(res.status, data));
           return;
         }
         throw new Error(`chat ${res.status}`);
       }
-      const responseText = data?.response || '(no response)';
+      const responseText = typeof data?.response === 'string' && data.response ? data.response : '(no response)';
       // Dual-write: post Captain message, then agent response. Sequential to
       // preserve created_at ordering.
-      await postCaptain();
-      await jsonPost(`/api/wardroom/threads/${activeThread}/posts`, {
-        author_id: targetAgentId,
-        body: responseText,
-      });
+      // BF-1143: she has answered, so his message is not sent again. `postOutcome` never rejects, so a copy that fails does not
+      // reach the catch below. Her answer goes on the line, with his words, when the thread did not take both copies.
+      const lost = await postOutcome(postCaptain)
+        ?? await postOutcome(() => jsonPost(`/api/wardroom/threads/${activeThread}/posts`, {
+          author_id: targetAgentId,
+          body: responseText,
+        }));
+      if (lost !== null) {
+        // Another message of this DM can have been answered too, and its answer can be on the line.
+        const kept = `Your message was answered, but this thread may not have kept the exchange. You said: "${text}" The answer: "${responseText}"`;
+        editDraft(owner, current => ({ ...current, error: lineUnder(current.error, kept) }));
+      }
     } catch {
       // Fallback: ensure the user message lands so the proactive cycle can
       // still respond on the next think tick.
-      try { await postCaptain(); } catch { /* swallow */ }
+      const failed = await postOutcome(postCaptain);
+      if (failed !== null) {
+        handBack(owner, { text, attachments }, failed);
+      } else if (attachments.length > 0) {
+        const noFiles = 'Your message was posted to the thread without its files. They are still attached here.';
+        editDraft(owner, current => ({
+          ...current,
+          attachments: [...attachments, ...current.attachments],
+          error: lineUnder(current.error, noFiles),
+        }));
+      }
     } finally {
-      // AD-730-1: clear picker buffer regardless of outcome so the chip
-      // strip resets between sends (matches ProfileChatTab).
-      setPendingAttachments([]);
-      useStore.getState().setWardRoomDmPending(null);
-      useStore.getState().selectWardRoomThread(activeThread);
+      // BF-1142: only this send's own mark. He may have sent in another thread since.
+      if (useStore.getState().wardRoomDmPending === pending) useStore.getState().setWardRoomDmPending(null);
+      void useStore.getState().rereadWardRoomThread(activeThread); // BF-1142: the copies, if he is still here
     }
   };
 
   // AD-730-1: upload a single file → /api/chat/attachments/multipart.
   async function uploadAttachment(file: File): Promise<void> {
     if (file.size > MAX_ATTACHMENT_BYTES) {
-      setAttachError(`Too large: ${file.name} (${file.size} bytes)`);
+      setAttachError({ threadId: thread.id, text: `Too large: ${file.name} (${file.size} bytes)` });
       return;
     }
     try {
@@ -206,14 +234,14 @@ export function WardRoomThreadDetail() {
       if (!res.ok) {
         let reason = 'unknown';
         try { reason = (await res.json())?.error ?? reason; } catch { /* ignore */ }
-        setAttachError(`Upload failed: ${reason}`);
+        setAttachError({ threadId: thread.id, text: `Upload failed: ${reason}` });
         return;
       }
       const data = await res.json() as ChatAttachment;
-      setPendingAttachments(prev => [...prev, { ...data, filename: file.name }]);
+      stageFile({ ...data, filename: file.name });
       setAttachError(null);
     } catch (err) {
-      setAttachError(`Upload error: ${(err as Error).message}`);
+      setAttachError({ threadId: thread.id, text: `Upload error: ${(err as Error).message}` });
     }
   }
 
@@ -226,7 +254,9 @@ export function WardRoomThreadDetail() {
   }
 
   function removePendingAttachment(id: string) {
-    setPendingAttachments(prev => prev.filter(a => a.attachment_id !== id));
+    editDraft(owner, current => ({
+      ...current, attachments: current.attachments.filter(a => a.attachment_id !== id),
+    }));
   }
 
   // AD-744: Captain-initiated one-shot "Share screen to {agent}". One frame
@@ -253,7 +283,7 @@ export function WardRoomThreadDetail() {
         size_bytes: result.size_bytes,
         filename: 'screen-share.jpg',
       };
-      setPendingAttachments(prev => [...prev, enriched]);
+      stageFile(enriched);
     } finally {
       setShareInFlight(false);
     }
@@ -323,6 +353,8 @@ export function WardRoomThreadDetail() {
             <EndorsementButtons targetId={thread.id} targetType="thread" netScore={thread.net_score} />
           </div>
         )}
+        {/* BF-1143: above the posts, where the older ones were. */}
+        <KeptReplies threadId={activeThread} shown={flatPosts ?? flattenPosts(posts)} />
         {posts.length === 0 && !isThinking && (
           <div style={{ padding: 16, color: '#666680', fontSize: 12, textAlign: 'center' as const }}>
             No replies yet
@@ -350,7 +382,7 @@ export function WardRoomThreadDetail() {
           textarea when the picker has staged at least one file or after a
           failed upload so the operator sees the error.
           BF-1109 (#2034 F266): it also holds the open thread's notice, outside a DM too; its chips and errors stay DM-only. */}
-      {(shownDenial || (resolvableDm && (pendingAttachments.length > 0 || attachError || shareError))) && (
+      {(line || (resolvableDm && (pendingAttachments.length > 0 || attachErrorHere || shareError))) && (
         <div
           data-testid="wardroom-dm-attachment-chips"
           style={{
@@ -383,15 +415,13 @@ export function WardRoomThreadDetail() {
               >×</button>
             </span>
           ))}
-          {resolvableDm && attachError && (
-            <span style={{ color: '#ff8080' }}>{attachError}</span>
+          {resolvableDm && attachErrorHere && (
+            <span style={{ color: '#ff8080' }}>{attachErrorHere}</span>
           )}
           {resolvableDm && shareError && (
             <span data-testid="wardroom-dm-share-error" style={{ color: '#ff8080' }}>{shareError}</span>
           )}
-          {shownDenial && (
-            <span data-testid="wardroom-dm-policy-denial" style={{ color: '#f0b060' }}>{shownDenial}</span>
-          )}
+          {line && <UnsentLine text={line} testId="wardroom-dm-policy-denial" />}
         </div>
       )}
 
@@ -500,7 +530,7 @@ export function WardRoomThreadDetail() {
         )}
         <textarea
           value={replyText}
-          onChange={e => setReplyText(e.target.value)}
+          onChange={e => { const text = e.target.value; editDraft(owner, current => ({ ...current, text })); }}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitReply(); } }}
           onPaste={handlePaste}
           placeholder="Reply..."

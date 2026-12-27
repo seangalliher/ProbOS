@@ -1,6 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '../../store/useStore';
+import { jsonPost } from '../../utils/crewScopeFetch';
+import { UnsentLine } from './UnsentLine';
 import { timeAgo } from './timeAgo';
+import { handBack, newThreadDraft, postOutcome } from './wardRoomRefusal';
 import { ArrowUp, Comment } from '../icons/Glyphs';
 
 export function WardRoomThreadList() {
@@ -11,28 +14,34 @@ export function WardRoomThreadList() {
 
   const channelName = channels.find(c => c.id === activeChannel)?.name || '';
 
+  // BF-1143 (#2034 F277, F279): the form is its channel's draft in the store, so a half-typed thread stays with its channel.
+  const owner = newThreadDraft(activeChannel ?? '');
+  const draft = useStore(s => s.composerDrafts.get(owner));
+  const editDraft = useStore(s => s.updateComposerDraft);
   const [composing, setComposing] = useState(false);
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
+  const held = Boolean(draft?.title || draft?.text || draft?.error);
+  // Keyed on the channel too: two channels can both hold words, and Cancel closes the form without emptying it.
+  useEffect(() => { if (held) setComposing(true); }, [owner, held]);
 
+  // The form empties at once, so a second press posts nothing. What the vessel does not take comes back to it.
   const submitThread = async () => {
-    if (!title.trim() || !activeChannel) return;
-    try {
-      await fetch(`/api/wardroom/channels/${activeChannel}/threads`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          author_id: 'captain',
-          title: title.trim(),
-          body: body.trim(),
-          author_callsign: 'Captain',
-        }),
-      });
-      setTitle('');
-      setBody('');
-      setComposing(false);
-      useStore.getState().refreshWardRoomThreads();
-    } catch { /* swallow */ }
+    const form = useStore.getState().composerDrafts.get(owner);
+    const title = (form?.title ?? '').trim();
+    const body = (form?.text ?? '').trim();
+    if (!title || !activeChannel) return;
+    editDraft(owner, current => ({ ...current, title: '', text: '', error: null }));
+    const failed = await postOutcome(() => jsonPost(`/api/wardroom/channels/${activeChannel}/threads`, {
+      author_id: 'captain',
+      title,
+      body,
+      author_callsign: 'Captain',
+    }));
+    const state = useStore.getState();
+    // The form on screen can be another channel's by now, and it stays open while it holds words.
+    const shown = state.composerDrafts.get(newThreadDraft(state.wardRoomActiveChannel ?? ''));
+    if (failed !== null) handBack(owner, { title, text: body }, failed);
+    else if (!shown?.title && !shown?.text) setComposing(false);
+    state.refreshWardRoomThreads();
   };
 
   return (
@@ -92,6 +101,9 @@ export function WardRoomThreadList() {
       </div>
 
       <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', padding: '8px 12px' }}>
+        {draft?.error && (
+          <div style={{ marginBottom: 6 }}><UnsentLine text={draft.error} testId="wardroom-new-thread-line" /></div>
+        )}
         {!composing ? (
           <div onClick={() => setComposing(true)} style={{
             padding: '8px 12px',
@@ -105,8 +117,8 @@ export function WardRoomThreadList() {
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <input
-              value={title}
-              onChange={e => setTitle(e.target.value)}
+              value={draft?.title ?? ''}
+              onChange={e => { const title = e.target.value; editDraft(owner, current => ({ ...current, title })); }}
               placeholder="Thread title"
               autoFocus
               style={{
@@ -116,8 +128,8 @@ export function WardRoomThreadList() {
               }}
             />
             <textarea
-              value={body}
-              onChange={e => setBody(e.target.value)}
+              value={draft?.text ?? ''}
+              onChange={e => { const text = e.target.value; editDraft(owner, current => ({ ...current, text })); }}
               placeholder="Body (optional)"
               rows={3}
               style={{
