@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1750 -- AD-1358 slice 4: what follows a claim in a room is no record of it (2026-12-27, #1750)
+- **The rule.** Rows are read in time order. After a row that is not the Captain's and in which the check finds a claim on the same subject, only the Captain's rows count in that room, because a later line may only repeat the claim or take it back. The claim is judged by its own words, not by those of its row.
+- **The place decides, not the wording.** A list of take-back words would miss the next one and drop sound lines with "never" in them.
+- **Accepted.** A true statement of hers after an unsupported claim does not count there. A take-back without a claim the search finds before it, in the rows read, still counts.
+- **Rejected.** Leaving out all of her lines: for "I told you ..." her line is the record.
+
 ### #1960 -- BF-1026 slice 2: a call adds its members to a camera binding, and keeps notices inside it (2026-12-27, #1960)
 - **The rule.** Frames are added, notices are narrowed. A thread marked as a live call names its members; the consumer reads it when a described frame's delivery or notice can depend on it, waits at most a second, and keeps no copy. A read that fails or is late counts as no call.
 - **A call is no grant.** A member without ambient vision gets nothing from it, and an explicit share stays with the member the Captain named.
