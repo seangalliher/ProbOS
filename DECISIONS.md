@@ -10,6 +10,21 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1945 -- AD-1379 slice 2: evidence about skill decay is collected before any level moves (2026-12-27, #1945)
+- **The rule.** The report reads levels and never writes one. It starts from the level that is stored, so it cannot compound. Idle time is vessel-active; the wall figure is kept beside it to show what a stasis would have done.
+- **Beside the records.** The report is a table of `skills.db`: it is about that crew and leaves with it at a reset. The event log was refused: it keeps seven days, and its newest rows are shown to the crew.
+- **One row per answer.** A dream that finds the same adds to the row's count. Nothing is deleted, and an empty answer is stored too.
+- **A connection of its own for each report.** The writers of the skill service share one connection without a lock, so undoing a failed report there could undo another writer's change.
+- **A decay period of 0 or less means that the skill does not fade.** Only a missing period reads as 14 days.
+- **The switch is one field of the dreaming section,** because the step is a dream step. Decay that changes anything would get a section of its own.
+- **Rejected.** A store of its own, a row for each dream with a retention time, and wiring `check_decay`.
+
+### BF-1145 -- a second request for a full dream is refused with a reason, not queued (2026-12-27, #1820)
+- **The rule.** Every full dream starts through `DreamScheduler`, and its flag admits one at a time. Code that wants a dream calls `force_dream` and is ready for `DreamInProgressError`; it does not call the engine. Whatever is done after the flag is set stands inside the `try` that sets it back.
+- **Refused, not queued.** A second pass over the same episodes prunes and moves trust twice for one wish. Waiting would hold the Captain's console for minutes.
+- **The Surgeon's dream is an ordinary forced dream.** It emits its completion and becomes the last report.
+- **Rejected.** A lock beside the flag, a guard inside the engine, and a wait for the running dream.
+
 ### #1945 -- AD-1379 slice 1: a skill's state is worked out from evidence, never stored (2026-12-27, #1945)
 - **(a) Derived, not stored.** The state follows from the exercise count, and the reason from a tally per source kept in the same row. A stored state could disagree with its evidence. Old rows are not rewritten and say that no source is on record.
 - **Not proven, and it says so.** A crew qualification does not record the model or profile that passed it, so a pass is mentioned and does not count as proof. Slice 3 adds `proven` together with that evidence.

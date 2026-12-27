@@ -1,5 +1,19 @@
 # ProbOS Progress
 
+**#1945 (2026-12-27), AD-1379 slice 2 -- a full dream can report what idleness would do to skill levels, and it lowers none.**
+- **Why.** Whether an unused skill should fade is the Captain's ruling, and there was no evidence for it. The old code for it counts a stasis as idleness and lowers a level again on every run.
+- **Change.** With `dreaming.skill_decay_shadow_enabled` on, each full dream works out which levels idleness would lower and stores the answer in `skill_decay_shadow` of `skills.db`, with the last kind of exercise and the days. A stasis adds no idle time, and records spared for that reason are listed. Dreams with the same answer share one row that counts them.
+- **Off by default.** Then nothing runs and no table is made. Turning it on is the Captain's word. No level, prompt, event or route changes either way.
+- **Also, with the switch on or off.** A skill whose decay period is 0 (it never fades) keeps the 0 over a restart. Before, it came back as 14 days.
+- **Next on #1945.** About 30 active days of reports, the Captain's ruling, and slice 3: her own view, proof, and a first exercise.
+- **Contract.** `prompts/ad-1379-s2-idleness-is-reported-in-shadow-and-lowers-no-level.md`. Tests: `tests/test_ad1379_s2_idleness_is_reported_in_shadow.py`.
+
+**BF-1145 (2026-12-27), #1820 -- only one full dream runs at a time, and whoever asks for a second one is told so.**
+- **Cause.** A forced dream set the scheduler's flag without reading it, and the Surgeon called the dream engine past the scheduler. Two full dreams could consolidate trust and prune memory over the same episodes at once.
+- **Change.** The flag is now the one admission: it is read and set in one step wherever a full dream starts, and a dream that fails, also before it has begun, releases it. `/dream now` during a dream says that one is running and starts none. The Surgeon asks the scheduler, reports a refusal as a failed action, and its own dream now counts like any other forced dream. A restart brings it in; no new setting.
+- **Unchanged.** When an idle dream runs, the Counselor's check, and what a dream does. Micro-dreams take no part in this.
+- **Contract.** `prompts/bf-1145-only-one-full-dream-runs-at-a-time.md`. Tests: `tests/test_bf1145_only_one_full_dream_runs_at_a_time.py`.
+
 **#1945 (2026-12-27), AD-1379 slice 1 -- a skill record says whether the skill was ever exercised, and what each exercise was.**
 - **Cause.** A crew member holds every core and role skill at FOLLOW from her first day. The record read the same whether she had done the thing forty times or never, and work, a lesson, a qualification probe and a dream all added one to the same count.
 - **Change.** Each exercise is stored with its source: real work, practice or dream. The record states `latent` or `exercised` and why, on the existing skill reads of the API. Records from before the change say that their exercises have no source on record. A restart adds one column to `skills.db` and rewrites no row; no new setting. Tests: `tests/test_ad1379_s1_a_skill_says_whether_it_was_exercised.py`. Contract `prompts/ad-1379-s1-a-skill-record-says-whether-it-was-ever-exercised-and-how.md`.
