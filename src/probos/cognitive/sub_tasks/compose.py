@@ -515,6 +515,11 @@ def _build_user_prompt(
             + _wr_lookup
         )
 
+    # AD-1421 S3 (#2066): the calls of agent work this agent ran and the thread names; the text brings its own header
+    _own_work = context.get("_own_work_trace_context", "")
+    if _own_work:
+        parts.append(_own_work)
+
     # AD-646b: Self-recognition cue
     _self_cue = context.get("_self_recognition_cue", "")
     if _self_cue:

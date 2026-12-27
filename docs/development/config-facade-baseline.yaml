@@ -1534,7 +1534,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: db3e2ae5331eac8cdab4155fa0a925968f55d6aaa8dda55ac2b61d03a2965a2d
+    schema_sha256: ac6e295b8674c0b60a24ba7cb41b7cc1096d7e746af55fb1f06f26f3466eb6c1
     fields:
     - {default: 'False', name: enabled}
     - {default: '5', name: max_iterations}
@@ -3500,7 +3500,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 58f7211c41b59f12c66cc9dad5fc56ca5b5793df5a21a9d3e6cbaab24f4ae065
+    schema_sha256: ce810746af38c26a325fd0427134fbe4aa95adcf09dfc757fadee439434fd94c
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
