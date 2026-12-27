@@ -10,7 +10,7 @@ import {
   useWorkItemScopes, workItemCacheState, type WorkItemBucket, type WorkItemCacheState,
 } from '../../store/workItemReconciliation';
 import { summarizeWorkItems, workItemOrigin } from '../../store/workItemSummary';
-import { workItemChangeNote } from '../../store/workTabForms';
+import { workItemChangeNote, workItemCreateNote } from '../../store/workTabForms';
 import { ChevronDown, ChevronRight, ChevronUp, Warning, Close } from '../icons/Glyphs';
 import { OwnedStepsPanel, OwnedStepsRecoveryPanel } from '../workspace/TodosList';
 import {
@@ -273,6 +273,11 @@ export default function WorkBoard() {
   const [showTemplatePicker, setShowTemplatePicker] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<WorkItemTemplateView | null>(null);
   const [templateVars, setTemplateVars] = useState<Record<string, string>>({});
+  // BF-1147 (#2034 F306): for each create form, whether its create is running and why its last one was not confirmed.
+  const [quickSending, setQuickSending] = useState(false);
+  const [quickNote, setQuickNote] = useState<string | null>(null);
+  const [templateSending, setTemplateSending] = useState(false);
+  const [templateNote, setTemplateNote] = useState<string | null>(null);
   // Per-column widths (null = flex/auto). Drag a column's right edge to resize.
   const [colWidths, setColWidths] = useState<Record<ColKey, number | null>>({
     backlog: null, ready: null, in_progress: null, review: null, done: null,
@@ -486,19 +491,27 @@ export default function WorkBoard() {
 
   // Quick create
   const handleQuickCreate = useCallback(async () => {
-    if (!quickTitle.trim()) return;
-    await createWorkItem({
+    if (!quickTitle.trim() || quickSending) return;
+    setQuickSending(true);
+    setQuickNote(null); // a press that sends takes the last line down
+    const outcome = await createWorkItem({
       title: quickTitle.trim(), priority: quickPriority, work_type: quickWorkType,
       ...(quickValueBand ? { value_band: quickValueBand } : {}),
       ...(quickStakes ? { stakes: quickStakes } : {}),
     });
+    setQuickSending(false);
+    if (!outcome.ok) {
+      setQuickNote(workItemCreateNote('work item', outcome));
+      return;
+    }
     setQuickTitle('');
     setQuickPriority(3);
     setQuickWorkType('card');
     setQuickValueBand('');
     setQuickStakes('');
     setShowQuickCreate(false);
-  }, [quickTitle, quickPriority, quickWorkType, quickValueBand, quickStakes, createWorkItem]);
+  }, [quickTitle, quickPriority, quickWorkType, quickValueBand, quickStakes, quickSending, createWorkItem]);
+  const closeQuickCreate = () => { setShowQuickCreate(false); setQuickNote(null); };
 
   const handleConfirmValue = useCallback(async (itemId: string) => {
     setConfirmError('');
@@ -507,12 +520,25 @@ export default function WorkBoard() {
   }, [confirmValueContext]);
 
   const handleTemplateCreate = useCallback(async () => {
-    if (!selectedTemplate) return;
-    await createFromTemplate(selectedTemplate.template_id, templateVars);
+    if (!selectedTemplate || templateSending) return;
+    setTemplateSending(true);
+    setTemplateNote(null); // the next press takes the last line down
+    const outcome = await createFromTemplate(selectedTemplate.template_id, templateVars);
+    setTemplateSending(false);
+    if (!outcome.ok) {
+      setTemplateNote(workItemCreateNote('work item', outcome));
+      return;
+    }
     setSelectedTemplate(null);
     setTemplateVars({});
     setShowTemplatePicker(false);
-  }, [selectedTemplate, templateVars, createFromTemplate]);
+  }, [selectedTemplate, templateVars, templateSending, createFromTemplate]);
+  const closeTemplatePicker = () => { setShowTemplatePicker(false); setTemplateNote(null); };
+  const leaveTemplate = () => {
+    if (templateSending) return;
+    setSelectedTemplate(null);
+    setTemplateNote(null); // its line goes with it
+  };
 
   // Toggle filter set helpers
   const toggleSet = <T,>(setFn: React.Dispatch<React.SetStateAction<Set<T>>>, val: T) => {
@@ -604,10 +630,10 @@ export default function WorkBoard() {
           <option value="priority">By Priority</option>
           <option value="agent">By Agent</option>
         </select>
-        <button onClick={() => setShowQuickCreate(!showQuickCreate)} style={{ ...toolbarBtn, color: '#50b0a0', borderColor: 'rgba(80,176,160,0.3)' }}>
+        <button onClick={() => (showQuickCreate ? closeQuickCreate() : setShowQuickCreate(true))} style={{ ...toolbarBtn, color: '#50b0a0', borderColor: 'rgba(80,176,160,0.3)' }}>
           + Quick Create
         </button>
-        <button onClick={() => setShowTemplatePicker(!showTemplatePicker)} style={{ ...toolbarBtn, color: '#9070c0', borderColor: 'rgba(144,112,192,0.3)' }}>
+        <button onClick={() => (showTemplatePicker ? closeTemplatePicker() : setShowTemplatePicker(true))} style={{ ...toolbarBtn, color: '#9070c0', borderColor: 'rgba(144,112,192,0.3)' }}>
           From Template
         </button>
       </div>
@@ -692,32 +718,38 @@ export default function WorkBoard() {
       {/* Quick create inline */}
       {showQuickCreate && (
         <div style={{ padding: '6px 16px', borderBottom: '1px solid rgba(255,255,255,0.04)', display: 'flex', gap: 6, alignItems: 'center' }}>
-          <input value={quickTitle} onChange={e => setQuickTitle(e.target.value)}
+          <input value={quickTitle} readOnly={quickSending} onChange={e => setQuickTitle(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && handleQuickCreate()}
             placeholder="Card title..." autoFocus
             style={{ flex: 1, padding: '4px 8px', fontSize: 11, borderRadius: 4, background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', color: '#c8d0e0', outline: 'none' }}
           />
-          <select value={quickWorkType} onChange={e => setQuickWorkType(e.target.value)}
+          <select value={quickWorkType} disabled={quickSending} onChange={e => setQuickWorkType(e.target.value)}
             style={{ fontSize: 10, padding: '3px 4px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', color: '#aaa', borderRadius: 3 }}>
             {['card', 'task', 'work_order', 'duty', 'incident'].map(t => <option key={t} value={t}>{t}</option>)}
           </select>
-          <select value={quickPriority} onChange={e => setQuickPriority(Number(e.target.value))}
+          <select value={quickPriority} disabled={quickSending} onChange={e => setQuickPriority(Number(e.target.value))}
             style={{ fontSize: 10, padding: '3px 4px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', color: '#aaa', borderRadius: 3 }}>
             {[1,2,3,4,5].map(p => <option key={p} value={p}>P{p}</option>)}
           </select>
-          <select aria-label="Value band" value={quickValueBand} onChange={e => setQuickValueBand(e.target.value)}
+          <select aria-label="Value band" value={quickValueBand} disabled={quickSending} onChange={e => setQuickValueBand(e.target.value)}
             style={{ fontSize: 10, padding: '3px 4px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', color: '#aaa', borderRadius: 3 }}>
             <option value="">Value: unset</option>
             {VALUE_BANDS.map(v => <option key={v} value={v}>{v}</option>)}
           </select>
-          <select aria-label="Stakes" value={quickStakes} onChange={e => setQuickStakes(e.target.value)}
+          <select aria-label="Stakes" value={quickStakes} disabled={quickSending} onChange={e => setQuickStakes(e.target.value)}
             style={{ fontSize: 10, padding: '3px 4px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', color: '#aaa', borderRadius: 3 }}>
             <option value="">Stakes: unset</option>
             {STAKES_LEVELS.map(v => <option key={v} value={v}>{v}</option>)}
           </select>
-          <button onClick={handleQuickCreate} style={{ ...toolbarBtn, color: '#50b0a0' }}>Add</button>
-          <button onClick={() => setShowQuickCreate(false)} style={toolbarBtn}>&#10005;</button>
+          <button onClick={handleQuickCreate}
+            aria-disabled={quickSending || undefined} aria-busy={quickSending || undefined}
+            style={{ ...toolbarBtn, color: '#50b0a0' }}>{quickSending ? 'Adding…' : 'Add'}</button>
+          <button onClick={closeQuickCreate} style={toolbarBtn}>&#10005;</button>
         </div>
+      )}
+      {/* BF-1147 (#2034 F306): under the form's place, also while the form is closed. */}
+      {quickNote && (
+        <div role="alert" data-testid="work-board-quick-note" style={createNote}>{quickNote}</div>
       )}
 
       {/* Template picker */}
@@ -755,16 +787,22 @@ export default function WorkBoard() {
               )}
               {selectedTemplate.variables.map(v => (
                 <input key={v} placeholder={v} value={templateVars[v] || ''} onChange={e => setTemplateVars(prev => ({ ...prev, [v]: e.target.value }))}
+                  readOnly={templateSending}
                   onKeyDown={e => e.key === 'Enter' && handleTemplateCreate()}
                   style={{ padding: '3px 6px', fontSize: 11, borderRadius: 3, background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', color: '#c8d0e0', outline: 'none', width: 120 }}
                 />
               ))}
-              <button onClick={handleTemplateCreate} style={{ ...toolbarBtn, color: '#9070c0' }}>Create</button>
-              <button onClick={() => setSelectedTemplate(null)} style={toolbarBtn}>Back</button>
-              <button onClick={() => setShowTemplatePicker(false)} style={toolbarBtn}>&#10005;</button>
+              <button onClick={handleTemplateCreate}
+                aria-disabled={templateSending || undefined} aria-busy={templateSending || undefined}
+                style={{ ...toolbarBtn, color: '#9070c0' }}>{templateSending ? 'Creating…' : 'Create'}</button>
+              <button onClick={leaveTemplate} style={toolbarBtn}>Back</button>
+              <button onClick={closeTemplatePicker} style={toolbarBtn}>&#10005;</button>
             </div>
           )}
         </div>
+      )}
+      {templateNote && (
+        <div role="alert" data-testid="work-board-template-note" style={createNote}>{templateNote}</div>
       )}
 
       {/* Board body */}
@@ -1002,6 +1040,10 @@ const toolbarBtn: React.CSSProperties = {
   padding: '3px 8px', fontSize: 10, borderRadius: 4, cursor: 'pointer',
   background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', color: '#aaa',
   fontFamily: "'JetBrains Mono', monospace",
+};
+
+const createNote: React.CSSProperties = {
+  padding: '4px 16px', fontSize: 10, color: '#f08b8b', overflowWrap: 'anywhere', flexShrink: 0,
 };
 
 const blockedToggle: React.CSSProperties = {

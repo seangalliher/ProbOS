@@ -6,8 +6,9 @@
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27 -- revision 3, the repair of contract review round 3 (four findings). Section 12 says what to do when a drag row gets no drop, and judges a missing drop in V-2 only on the candidate. The text names the buttons that take the Work tab's line down. No block, case, count or mutation row changed.
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27 -- revision 4, the repair of contract review round 4 (two findings). One result table in section 12 replaces the outcome lists of the minimal page and of the probe. The text about the Work tab's line speaks of the item's own buttons, not of those of the managed steps. No block, case, count or mutation row changed.
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27 -- revision 5, the repair of code review round 1 of BF-1146 (one finding). A failure in the Work tab opens the list that holds the item's card if he collapsed it. The fourth pair of A-3 changed. T-6 (2 runs) and the mutation rows 43 to 46 are new, row 15 follows the changed line, and the counts follow.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27 -- revision 6, the repair of code review round 1 of BF-1147 (two findings). Rule 4, a new Limit and a comment in B-2 say that only a press that sends a create takes the note down. The cases of TB-1 check that the request went out before they look at what came of it. Row 22 follows the changed comment. No behaviour, case or count changed.
 
-**Status:** revision 5, after code review round 1 of BF-1146 (one P2, repaired; one injected-only P3 that section 9 already records). Revision 4 came after contract review round 4 (one P3, one P4). Revision 3 came after contract review round 3 (two P3, two P4). Revision 2 came after contract review round 2 (one P2, one P3, three P4). Revision 1 came after contract review round 1 (one P1, four P2, four P3, two injected-only P3, three P4)
+**Status:** revision 6, after code review round 1 of BF-1147 (two P3: one repaired in TB-1, one settled as a Limit; one injected-only P3 that section 9 already records). Revision 5 came after code review round 1 of BF-1146 (one P2, repaired; one injected-only P3 that section 9 already records). Revision 4 came after contract review round 4 (one P3, one P4). Revision 3 came after contract review round 3 (two P3, two P4). Revision 2 came after contract review round 2 (one P2, one P3, three P4). Revision 1 came after contract review round 1 (one P1, four P2, four P3, two injected-only P3, three P4)
 **Issue:** #2034 (F308 with the Work Board's drag, F306). It stays open.
 **Depends on:** the batch of BF-1142, BF-1143 and BF-1144, merged. No code of this prompt uses that batch's helpers.
 **Tests:** 33 new runs in 2 new files, 1 new test double, 2 existing test files with a changed mock, none retired
@@ -103,7 +104,7 @@ The buttons stay. This prompt does not make them work (section 9).
 1. **A form empties and closes only when the vessel confirms.** Otherwise it keeps every field and shows BF-1120's create note (WF:85-90) directly under the form. (Q-1, Q-2, M-1, M-3)
 2. **While a create runs the form is locked:** the fields cannot be edited, the button reads `Adding…` or `Creating…`, and another press or Enter sends nothing. Back does not leave the template. (Q-3, M-2)
 3. **He can close a form while its create runs.** If the create then fails, the note is shown where the form was, and the form holds his words when he opens it. (Q-4, M-2)
-4. **The note goes** when he presses Add or Create again, when he closes the form with its ✕ or its toolbar button, and when he leaves the template with Back. (Q-1, Q-4, Q-5, M-1, M-2, M-4)
+4. **The note goes** when a press of Add, Create or Enter sends the next create, when he closes the form with its ✕ or its toolbar button, and when he leaves the template with Back. (Q-1, Q-4, Q-5, M-1, M-2, M-4)
 
 **Limits**
 
@@ -118,6 +119,7 @@ The buttons stay. This prompt does not make them work (section 9).
 - "Already has" is what the page last read. If that is out of date, a drop there sends nothing.
 - A managed item that he drops where it is no longer opens its details.
 - The board's WIP warning still shows for a drop on a full column, also when nothing is sent.
+- If he empties the title after a create that was not confirmed, a press of Add sends nothing and leaves the note. The note speaks of the last create, which may still have been made. The Work tab's task form does the same (PW:120-121).
 
 ### Rejected
 
@@ -589,7 +591,7 @@ import { workItemCreateNote } from '../../store/workTabForms';
 =======
     if (!quickTitle.trim() || quickSending) return;
     setQuickSending(true);
-    setQuickNote(null); // the next press takes the last line down
+    setQuickNote(null); // a press that sends takes the last line down
     const outcome = await createWorkItem({
       title: quickTitle.trim(), priority: quickPriority, work_type: quickWorkType,
       ...(quickValueBand ? { value_band: quickValueBand } : {}),
@@ -772,7 +774,7 @@ const blockedToggle: React.CSSProperties = {
 
 ## 4. Tests
 
-The cases mount the real screen on the real store, the real reconciler and the real ownership read. Only `fetch` is replaced. The red results were measured on 2026-12-27 with the files of revision 0: 17 of 19 and 10 of 12 fail, as the table says. Revision 1 changes three seeds of TA-2 (S-1, D-4, D-8) and some comments, and no assertion. Revisions 2 to 4 change no block. Revision 5 adds T-6 (2 runs) to TA-2. By reading, both runs fail on that tree, so 19 of 21 fail.
+The cases mount the real screen on the real store, the real reconciler and the real ownership read. Only `fetch` is replaced. The red results were measured on 2026-12-27 with the files of revision 0: 17 of 19 and 10 of 12 fail, as the table says. Revision 1 changes three seeds of TA-2 (S-1, D-4, D-8) and some comments, and no assertion. Revisions 2 to 4 change no block. Revision 5 adds T-6 (2 runs) to TA-2. By reading, both runs fail on that tree, so 19 of 21 fail. Revision 6 changes TB-1: each case checks right after the first press that the request went out, before it looks at what came of it. The tree before BF-1147 sends the same requests, so by reading the same 10 of 12 fail.
 
 | Case | What it asserts | On the tree before its change |
 |---|---|---|
@@ -1357,6 +1359,11 @@ describe('BF-1147 Quick Create', () => {
     expect(screen.getByLabelText('Stakes')).toHaveValue('severe');
   }
 
+  /** The premise: the press sent this one request. The network records it before the press returns. */
+  function expectSent(): void {
+    expect(net.posts).toEqual([['/api/work-items', BODY]]);
+  }
+
   function expectClosed(): void {
     expect(screen.queryByPlaceholderText('Card title...')).toBeNull();
   }
@@ -1370,6 +1377,7 @@ describe('BF-1147 Quick Create', () => {
     net.plan(answer);
     typeCard();
     press('Add');
+    expectSent();
 
     const note = await screen.findByTestId(NOTE);
     expect(note.textContent).toBe(text);
@@ -1378,7 +1386,6 @@ describe('BF-1147 Quick Create', () => {
     expect(isBefore(note, screen.getByText('BACKLOG'))).toBe(true);
     expectTyped();
     expect(screen.getByText('Add')).not.toHaveAttribute('aria-busy');
-    expect(net.posts).toEqual([['/api/work-items', BODY]]);
 
     press(CLOSE);
     expectClosed();
@@ -1391,6 +1398,7 @@ describe('BF-1147 Quick Create', () => {
     net.plan(created);
     typeCard();
     press('Add');
+    expectSent();
     await waitFor(expectClosed);
     expect(screen.queryByTestId(NOTE)).toBeNull();
     press('+ Quick Create');
@@ -1427,6 +1435,7 @@ describe('BF-1147 Quick Create', () => {
     const answer = net.hold();
     typeCard();
     press('Add');
+    expectSent();
     press(CLOSE);
     expectClosed();
     answer(UNAVAILABLE());
@@ -1445,6 +1454,7 @@ describe('BF-1147 Quick Create', () => {
     net.plan(UNAVAILABLE);
     typeCard();
     press('Add');
+    expectSent();
     await screen.findByTestId(NOTE);
     const answer = net.hold();
     press('Add');
@@ -1467,6 +1477,11 @@ describe('BF-1147 From Template', () => {
     type(topic(), 'Q3');
   }
 
+  /** The premise: the press sent this one request. The network records it before the press returns. */
+  function expectSent(): void {
+    expect(net.posts).toEqual([['/api/work-items/from-template/tpl-weekly', { variables: { topic: 'Q3' }, overrides: {} }]]);
+  }
+
   function expectLeft(): void {
     expect(screen.queryByPlaceholderText('topic')).toBeNull();
   }
@@ -1478,6 +1493,7 @@ describe('BF-1147 From Template', () => {
     net.plan(answer);
     typeTopic();
     press('Create');
+    expectSent();
 
     const note = await screen.findByTestId(NOTE);
     expect(note.textContent).toBe(text);
@@ -1486,7 +1502,6 @@ describe('BF-1147 From Template', () => {
     expect(isBefore(note, screen.getByText('BACKLOG'))).toBe(true);
     expect(topic()).toHaveValue('Q3');
     expect(screen.getByText('Create')).not.toHaveAttribute('aria-busy');
-    expect(net.posts).toEqual([['/api/work-items/from-template/tpl-weekly', { variables: { topic: 'Q3' }, overrides: {} }]]);
 
     press(leave);
     expectLeft();
@@ -1525,6 +1540,7 @@ describe('BF-1147 From Template', () => {
     net.plan(created);
     typeTopic();
     press('Create');
+    expectSent();
     await waitFor(expectLeft);
     expect(screen.queryByTestId(NOTE)).toBeNull();
     press('From Template');
@@ -1536,6 +1552,7 @@ describe('BF-1147 From Template', () => {
     net.plan(GONE);
     typeTopic();
     press('Create');
+    expectSent();
     await screen.findByTestId(NOTE);
     const answer = net.hold();
     press('Create');
@@ -1610,7 +1627,7 @@ All searches at the anchor tree, by Grep, over `ui` without `node_modules` and `
 | 19 | 1147 | WB | `if (!quickTitle.trim() \|\| quickSending) return;` | `if (!quickTitle.trim()) return;` | Q-3 |
 | 20 | 1147 | WB | `setQuickSending(true);` | (none) | Q-3 |
 | 21 | 1147 | WB | `setQuickSending(false);` | (none) | Q-1, Q-5 |
-| 22 | 1147 | WB | `setQuickNote(null); // the next press takes the last line down` | (none) | Q-5 |
+| 22 | 1147 | WB | `setQuickNote(null); // a press that sends takes the last line down` | (none) | Q-5 |
 | 23 | 1147 | WB | `setQuickNote(workItemCreateNote('work item', outcome));` | (none) | Q-1, Q-4, Q-5 |
 | 24 | 1147 | WB | `const closeQuickCreate = () => { setShowQuickCreate(false); setQuickNote(null); };` | `const closeQuickCreate = () => { setShowQuickCreate(false); };` | Q-1, Q-4 |
 | 25 | 1147 | WB | `readOnly={quickSending}` | (none) | Q-3 |
@@ -1678,13 +1695,14 @@ Both were measured on 2026-12-27 at `4874f1fc9`, with one worker and `--reporter
 | Review 1, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only) on BF-1146; the orchestrator commits it | |
 | M3 | TB-1 and TB-2; Runs B and C | B: 12 run, 10 fail, and Q-2 and M-3 pass. C 69 |
 | M4 | B-1 to B-5; Runs A, B, C and D | A 21, B 12, C 69, D 214 |
+| Repair, only where M3 and M4 were built from revision 5 | the comment in B-2 and TB-1 as they are now; Runs B and C | B 12, C 69 |
 | Review 2, commit 2 | the same for BF-1147 | |
 | Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the minimal page if it has not run with section 12's last movement and premises, the probe | exit 0; section 12's counts; 46 rows killed; each run of the page and the probe ends on "go on" in section 12's result table |
 | M5 | the documents, after merging `origin/main`; commit 3 | the ledger check exits 0 |
 
 While the host is shared, the Builder runs one guarded Vitest process at a time. `npx tsc -b` runs before commit 1 if the host allows it, and before the push in any case.
 
-If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit. If `npx tsc -b` rejects a type, report the message: the files of revision 0 compiled on 2026-12-27 (exit 0), and revisions 1 to 4 change no type. Revision 5 adds a ref and a callback in PW and a case in TA-2, which were read against `strict` and not compiled.
+If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit. If `npx tsc -b` rejects a type, report the message: the files of revision 0 compiled on 2026-12-27 (exit 0), and revisions 1 to 4 change no type. Revision 5 adds a ref and a callback in PW and a case in TA-2, which were read against `strict` and not compiled. Revision 6 adds two helper functions in TB-1, read in the same way.
 
 **If the batch swells:** a part that is not READY after its third round leaves with its tests, and the other goes on under section 0's table. At a review brake BF-1147 leaves first.
 
@@ -1735,7 +1753,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 
 1. While the board is mounted, no outcome but a 2xx clears a field, closes a form or drops a typed variable.
 2. One press sends one request. While it runs, a further press or Enter on that form sends nothing. Section 9 records the one order that this does not cover.
-3. A note belongs to the last create of its form.
+3. A note belongs to the last create of its form. A press that sends nothing leaves it (section 2, Limits).
 
 For both: the comments and section 2's Limits say what the code does.
 
@@ -1970,7 +1988,7 @@ What this costs: `workItemChangeNote` repeats two sentence forms of `unconfirmed
 
 ## 15. Verified Against Codebase (2026-12-26, tree `4874f1fc9`)
 
-Checked again for revision 1 at `5ed5f35a2` (the waiting batch merged with `origin/main` `d4dca6bc8`): `HEAD:ui` is the same tree, and `git diff --stat 4874f1fc9 HEAD` over PY and RT is empty. Revisions 2 to 4 were written at the same commit. Revision 5 was written at `4d55aae5e` with BF-1146 staged; `git diff --stat 4874f1fc9 HEAD` over PW and PY is empty.
+Checked again for revision 1 at `5ed5f35a2` (the waiting batch merged with `origin/main` `d4dca6bc8`): `HEAD:ui` is the same tree, and `git diff --stat 4874f1fc9 HEAD` over PY and RT is empty. Revisions 2 to 4 were written at the same commit. Revision 5 was written at `4d55aae5e` with BF-1146 staged; `git diff --stat 4874f1fc9 HEAD` over PW and PY is empty. Revision 6 was written at `b19c22dfe` with BF-1147 staged. The lines in its two new rows are those of the anchor tree.
 
 | Claim | Where |
 |---|---|
@@ -1985,6 +2003,8 @@ Checked again for revision 1 at `5ed5f35a2` (the waiting batch merged with `orig
 | the drag's state is cleared by the drop and by `dragend` | WB:418-421, 451-454, 578 |
 | the order toolbar, WIP warning, state line, filters, quick form, template form, columns | WB:579-601, 603-608, 610-620, 623-666, 668-697, 699-744, 746 |
 | both board forms clear and close whatever the outcome | WB:476-503 |
+| the Work tab's task form takes its note down only after its check for an empty title | PW:120-121 |
+| a press on Add or Create calls `fetch` before anything is awaited, so the request is recorded when the press returns | WB:476-478, 497-499; ST:3087, 3109; WF:67-69 |
 | a new item is a `card` by default | WB:264, 485 |
 | the 404 covers two cases; assign answers 400 | RT:359-360, 387-388 |
 | a crew session answers 409 to both | PY:10804-10805, 11413-11414; RT:39-41 |
