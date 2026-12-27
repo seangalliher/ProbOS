@@ -5952,6 +5952,10 @@ async def finalize_startup(
         from probos.knowledge.continuous_promotion import wire_continuous_promotion
 
         wire_continuous_promotion(runtime, engine)
+        # AD-1379 S2 (#1945): the skill decay report, a dream step; off unless dreaming.skill_decay_shadow_enabled
+        from probos.skill_decay import wire_decay_shadow
+
+        wire_decay_shadow(runtime, engine)
 
     # --- BF-100: Wire EmergentDetector to DreamScheduler for dream suppression ---
     if runtime.dream_scheduler and getattr(runtime, '_emergent_detector', None):

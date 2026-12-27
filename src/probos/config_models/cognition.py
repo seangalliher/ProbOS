@@ -158,6 +158,15 @@ class DreamingConfig(BaseModel):
             "default, emits none of them."
         ),
     )
+    # AD-1379 S2 (#1945): evidence for the Captain's ruling on skill decay. It writes no level.
+    skill_decay_shadow_enabled: bool = Field(
+        default=False,
+        description=(
+            "AD-1379: once per full dream, work out which skill levels idleness would lower and store the answer in "
+            "the skill_decay_shadow table of skills.db. Idle time is vessel-active, so a stasis adds none. No level is "
+            "changed and nothing is shown to the crew. False, the default, runs nothing and makes no table."
+        ),
+    )
     # AD-593: Aggressive pruning tier — targets old, low-activation episodes
     aggressive_prune_enabled: bool = True
     aggressive_prune_min_age_hours: int = 168  # 7 days

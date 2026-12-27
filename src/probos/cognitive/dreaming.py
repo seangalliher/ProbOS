@@ -110,6 +110,7 @@ class DreamingEngine:
     _quality_trigger: Any = None
     _quality_router: Any = None
     _continuous_promotion: Any = None  # AD-1341 S5: the Ship's Archive dream step; None, the default, runs none
+    _skill_decay_shadow: Any = None  # AD-1379 S2: the skill decay report; None, the default, runs none
     _belief_shadow: BeliefShadowRecorder | None = None  # AD-1426 S2: an engine built with __new__ (tests) has it too
 
     def __init__(
@@ -250,6 +251,11 @@ class DreamingEngine:
         """AD-1341 S5: late-bind the Ship's Archive continuous promotion (an async callable), run once per full dream
         cycle; None runs none. Wired only when the Captain enables ``archive_promotion``."""
         self._continuous_promotion = step
+
+    def set_skill_decay_shadow(self, step: Any) -> None:
+        """AD-1379 S2 (#1945): late-bind the skill decay report (an async callable), run once per full dream cycle.
+        Wired only when ``dreaming.skill_decay_shadow_enabled`` is on. It lowers no level."""
+        self._skill_decay_shadow = step
 
     @property
     def last_clusters(self) -> list[Any]:
@@ -508,6 +514,14 @@ class DreamingEngine:
                 await self._continuous_promotion()
             except Exception:
                 logger.warning("AD-1341 S5: continuous promotion failed; the dream goes on", exc_info=True)
+
+        # Step 0c: what idleness would do to skill levels (AD-1379 S2), in shadow, default off. Before the no-episode
+        # return, because it reads skill records, and before Step 3, where a dream may count as an exercise.
+        if self._skill_decay_shadow is not None:
+            try:
+                await self._skill_decay_shadow()
+            except Exception:
+                logger.warning("AD-1379: the skill decay report failed; the dream goes on", exc_info=True)
 
         episodes = await self.episodic_memory.recent(k=self.config.replay_episode_count)
 
