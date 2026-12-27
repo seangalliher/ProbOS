@@ -1,5 +1,19 @@
 # ProbOS Progress
 
+**#1750 (2026-12-27), AD-1358 slice 3 -- a shared past nobody raised can be checked against the record before it is sent.**
+- **Why.** Greeted with "Hello Ezri", she answered "Last time you beat me twice", and nothing stored supports it. Such a line is then kept as her memory.
+- **Change.** With `dm_agentic.shared_history_check_enabled` on, a one-to-one reply that claims a past event with the Captain that he did not raise is held against the game records, her rooms and her episodes. Without a record she rewrites that one sentence, when the reply passes the plain-text tests; if not, or if that does not work out, her words stay and the reply says that no stored record was found. Her own lines in the listed wordings do not count as evidence.
+- **Off by default.** Then nothing is read and the reply is unchanged. Turning it on is the Captain's word.
+- **Kept apart.** `recall_confidence_gating_enabled` stays false until the baseline of #1859 is measured.
+- **Contract.** `prompts/ad-1358-s3-a-shared-past-nobody-raised-is-checked-before-it-is-sent.md`. Tests: `tests/test_ad1358_s3_shared_history_check.py`.
+
+**#2066 (2026-12-27), AD-1421 slice 2 -- three more kinds of reply keep the reference to their tool trace.**
+- **Why.** An agent asked why it did something is shown the ship's record of its calls, but an inline `@callsign` reply, a held turn's answer and a work item's acknowledgement lost the link to that record.
+- **Change.** Each of the three rows now keeps `tool_trace_ref` when its run had one. A held turn's notes never do. Old rows are unchanged, and no stored format changes.
+- **Without a switch.** The profile shows the consulted evidence for these replies too, and the earlier-lookup check counts them. The own-trace section stays off by default.
+- **Next on #2066.** Slices 3 and 4.
+- **Contract.** `prompts/ad-1421-s2-three-more-kinds-of-reply-keep-their-tool-trace.md`. Tests: `tests/test_ad1421_s2_three_more_replies_keep_their_trace.py`.
+
 **#1945 (2026-12-27), AD-1379 slice 2 -- a full dream can report what idleness would do to skill levels, and it lowers none.**
 - **Why.** Whether an unused skill should fade is the Captain's ruling, and there was no evidence for it. The old code for it counts a stasis as idleness and lowers a level again on every run.
 - **Change.** With `dreaming.skill_decay_shadow_enabled` on, each full dream works out which levels idleness would lower and stores the answer in `skill_decay_shadow` of `skills.db`, with the last kind of exercise and the days. A stasis adds no idle time, and records spared for that reason are listed. Dreams with the same answer share one row that counts them.

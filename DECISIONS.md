@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1750 -- AD-1358 slice 3: wording selects a claim about a shared past, stored evidence decides (2026-12-27, #1750)
+- **The rule.** The ship tells a missing record as a missing record, not as a false claim, and does not take a rewrite that denies the event in a listed form. When the evidence is not known, that claim stays.
+- **Her words stay hers.** She rewrites one sentence herself, once. The ship deletes nothing; at most it adds a plain note.
+- **A failed test replaces nothing.** A sentence is rewritten when the reply passes the plain-text tests.
+- **A claim does not support itself.** Her own lines in the listed wordings, the ship's note, and what an episode keeps of her words are left out of the evidence.
+- **Its own step before the write guard,** because the guard promises never to rewrite.
+- **Rejected.** A model call on every reply to look for claims, a rewrite of the whole reply, and a stronger prompt line alone.
+
+### #2066 -- AD-1421 slice 2: a trace reference travels with the text it explains (2026-12-27, #2066)
+- **The rule.** A row that shows a run's reply keeps that run's trace reference, valid or not at all. Text the ship writes itself, such as a held turn's note, never carries one.
+- **The held turn returns both together** (`HeldAnswer`), so a reference cannot reach another turn's row. A caller that returns plain text still works.
+- **No format change.** The key existed on direct replies; three more rows use it.
+- **Rejected.** A side table between the replay and the post, and copying the value unchecked.
+
 ### #1945 -- AD-1379 slice 2: evidence about skill decay is collected before any level moves (2026-12-27, #1945)
 - **The rule.** The report reads levels and never writes one. It starts from the level that is stored, so it cannot compound. Idle time is vessel-active; the wall figure is kept beside it to show what a stasis would have done.
 - **Beside the records.** The report is a table of `skills.db`: it is about that crew and leaves with it at a reset. The event log was refused: it keeps seven days, and its newest rows are shown to the crew.
