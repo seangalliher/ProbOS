@@ -780,3 +780,82 @@ async def test_a_tag_or_a_link_of_a_sentence_that_is_not_replaced_reaches_the_la
 
     assert ctx.response_text == strip_intent_self_tag(draft + _note(claim))
     assert ship.runtime.llm_client.requests == []
+
+
+# -- slice 4: what follows her claim in a room is no evidence for it, unless the Captain said it ------------------
+# Contract: prompts/ad-1358-s4-her-own-take-back-is-no-support-for-her-claim.md
+
+
+PLAIN = "The opera sounded dull to me."
+OTHER = "You told me last week that the warp coil hums."
+
+#: Rows of one room, oldest first. Without the claim before it, each last line would support ``TALK``.
+ECHOES = {
+    "topic-only": [("agent", TALK), ("agent", "I was wrong about the opera, Captain.")],
+    "never-told": [("agent", TALK), ("agent", "Sorry, I was wrong: you never told me the opera bored you.")],
+    "take-it-back": [("agent", TALK), ("agent", "I take that back, the opera did not come up.")],
+    "made-it-up": [("agent", TALK), ("agent", "I made that up. The opera bored you is something I invented.")],
+    "mistake": [("agent", TALK), ("agent", "That was my mistake about the opera.")],
+    "correction": [("agent", TALK), ("agent", "Correction: the opera was never discussed between us.")],
+    "reworded": [("agent", "We talked about the opera yesterday."), ("agent", PLAIN)],
+    "one-row": [("agent", f"{TALK}\nI was wrong about the opera, Captain.")],
+}
+
+STILL_EVIDENCE = {
+    "captain-after": [("agent", TALK), ("captain", "The opera was dull.")],
+    "plain-before": [("agent", PLAIN), ("agent", TALK)],
+    "other-topic": [("agent", OTHER), ("agent", f"{OTHER}\n{PLAIN}")],
+}
+
+
+def _heard(ship: Any, rows: list[tuple[str, str]], *, room: str = "") -> None:
+    """Stores ``rows`` in a room one second apart: the store orders the rows of a room by their time alone."""
+    room = room or ship.thread
+    start = ship.threads.get_thread(room).last_active_at
+    for index, (role, body) in enumerate(rows, 1):
+        stored = ship.threads.append_message_once(
+            room, message_id=f"{room}:{index}", author_id="captain" if role == "captain" else AGENT_ID,
+            role=role, body=body, created_at=start + index,
+        )
+        assert stored is not None and stored.body == body
+
+
+@pytest.mark.parametrize("case", list(ECHOES))
+async def test_what_follows_her_own_claim_in_a_room_is_no_evidence_for_it(ship: Any, case: str) -> None:
+    _heard(ship, ECHOES[case])
+
+    assert await _check(ship.runtime, TALK) == REVISED
+    assert len(ship.runtime.llm_client.requests) == 1
+
+
+async def test_a_claim_whose_word_has_another_form_in_its_row_still_counts_as_one(ship: Any) -> None:
+    star = "\u03a32398"  # a double star of the Struve catalogue: a capital sigma and its number
+    draft = f"You told me last week about {star}."
+    row = f"Good morning, Captain.{star} is the double star you told me about last week."
+    [claim] = _built("find_shared_history_claims")(row)
+    words = _built("_words")
+    # premise: ``lower()`` writes a final sigma in the row, so the draft shares its word with the claim alone
+    assert words(draft) & words(claim.text) and not words(draft) & words(row)
+    _heard(ship, [("agent", row), ("agent", f"I was wrong about {star}, Captain.")])
+
+    assert await _check(ship.runtime, draft) == REVISED
+    assert len(ship.runtime.llm_client.requests) == 1
+
+
+@pytest.mark.parametrize("case", list(STILL_EVIDENCE))
+async def test_a_room_still_supports_a_claim_through_other_rows(ship: Any, case: str) -> None:
+    _heard(ship, STILL_EVIDENCE[case])
+
+    assert await _check(ship.runtime, TALK) == TALK
+    assert ship.runtime.llm_client.requests == []
+
+
+async def test_a_claim_in_one_room_leaves_her_words_in_another_as_evidence(ship: Any) -> None:
+    second = ship.threads.create_thread(title="Ezri, later", participants=[AGENT_ID]).id
+    _heard(ship, [("agent", PLAIN)])
+    _heard(ship, ECHOES["topic-only"], room=second)
+    order = [thread.id for thread in ship.threads.threads_for_participant({AGENT_ID})]
+    assert order == [second, ship.thread]  # premise: the room with the claim is read first
+
+    assert await _check(ship.runtime, TALK) == TALK
+    assert ship.runtime.llm_client.requests == []

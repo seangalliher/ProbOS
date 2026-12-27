@@ -7,7 +7,8 @@ only selects a sentence; stored evidence decides. ``check_shared_history`` is th
    Quotes, questions and uncertain wording are passed over, and so is what the Captain's own message raised.
 2. A claimed result is held against the AD-526a game records. Any other claim is held against the agent's own rooms,
    where her lines about a past or an uncertain event do not count (``_told_by_her``), and against the Captain's words
-   in her episodes. Without a verdict that claim stays as it is.
+   in her episodes. In a room, once a claim on the same subject is found in a row that is not his, only his rows after
+   it count. Without a verdict the claim under check stays as it is.
 3. The first unsupported sentence is rewritten by the agent in one bounded model call, and only that sentence, if
    ``_replaceable`` finds it plain. If it does not, if the call does not work out, and for every further claim, her
    words stay and ``honest_note`` says that no record was found.
@@ -363,6 +364,10 @@ def _texts_support(store: Any, own_ids: set[str], episodes: Sequence[Any], words
 
     Of an episode only the Captain's words count. Several writers cut the agent's own words there, at several lengths,
     and a cut claim can no longer be told from other text. The rows of her rooms hold her replies uncut.
+
+    The rows of a room are read in time order. Once ``find_shared_history_claims`` finds a claim that shares enough
+    content words in a row that is not the Captain's, only his rows after it count there: a later line may only repeat
+    that claim, or take it back. The row with the claim is left out whole.
     """
     need = 2 if len(words) >= 3 else 1
 
@@ -374,8 +379,15 @@ def _texts_support(store: Any, own_ids: set[str], episodes: Sequence[Any], words
         if said is not None and holds(episode.user_input[said.end() :]):
             return True
     for thread in store.threads_for_participant(own_ids, limit=_ROOMS):
+        claimed = False
         for row in store.list_messages(thread.id, limit=_ROWS, newest=True):
-            if holds(row.body if row.role == "captain" else _told_by_her(row.body)):
+            if row.role == "captain":
+                if holds(row.body):
+                    return True
+                continue
+            # Not after a test of the whole row: ``lower()`` can give a word another form there than in the claim.
+            claimed = claimed or any(holds(claim.text) for claim in find_shared_history_claims(row.body))
+            if not claimed and holds(_told_by_her(row.body)):
                 return True
     return False
 
