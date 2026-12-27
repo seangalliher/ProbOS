@@ -37,6 +37,7 @@ from probos.cognitive.dm.lookup_claim import (  # AD-1358 S2 (#1750)
     LOOKUP_DISCLOSURE,
     assess_lookup_claim,
 )
+from probos.cognitive.dm.shared_history import check_shared_history  # AD-1358 S3 (#1750)
 from probos.cognitive.dm.write_ledger import (  # AD-1285 (#1087)
     WRITE_CHANNEL_ARTIFACT,
     WRITE_CHANNEL_FINDING,
@@ -422,6 +423,7 @@ _PLAN_MODE_ALLOWED_STEPS: frozenset[str] = frozenset({
     "step_4k_extract_a2ui",  # a choice card for the Captain, in this thread
     "step_4j_deliberate_parse",
     "step_4n_tool_write_ledger",
+    "step_4q_shared_history_check",  # AD-1358 S3: reads, and one model call about her own sentence
     "step_4m_write_claim_guard",
     "step_4o_owned_steps_feedback",
     "step_4p_plan_mode_notice",
@@ -477,7 +479,7 @@ class DmReplyPipeline:
 
     def _full_steps(self) -> tuple[Callable, ...]:
         """AD-933: the full DM one-shot chain in load-bearing order, the single
-        source of truth executed by :meth:`run`. **24 steps** (BF-796: this said
+        source of truth executed by :meth:`run`. **25 steps** (BF-796: this said
         18 while the tuple returned 20 -- a reader trusts this line when judging
         whether an insertion is in scope, so it is now guarded by a test rather
         than maintained by hand) after AD-934 inserted
@@ -495,12 +497,16 @@ class DmReplyPipeline:
         AD-1156 adds ``step_4p_plan_mode_notice`` after that feedback step and
         before episodic storage, for the same reason: the notice of what plan
         mode held back is on the text the Captain sees and the episode stores.
+        AD-1358 S3 adds ``step_4q_shared_history_check`` between the ledger step
+        and the guard: it can replace one sentence, which the guard never does,
+        so it runs after the re-roll and before everything that adds to or
+        stores the text.
         Ordering is
         invariant (sanity gate before challenge/move parsers, self-check before
         episodic store, deliberate re-roll before episodic store, write-claim
         guard after the re-roll, tool-ledger before the guard, divergence before
         ``mark_reply_emitted``, emotion after divergence) and MUST stay
-        byte-identical apart from those five insertions."""
+        byte-identical apart from those six insertions."""
         return (
             self.step_1_sanity_gate_retry,
             self.step_2_challenge_parse,
@@ -518,6 +524,7 @@ class DmReplyPipeline:
             self.step_4l_extract_todos,  # AD-1081 room-Todo validation loop
             self.step_4j_deliberate_parse,  # AD-934
             self.step_4n_tool_write_ledger,  # AD-1295 (#1087)
+            self.step_4q_shared_history_check,  # AD-1358 S3 (#1750)
             self.step_4m_write_claim_guard,  # AD-1285 (#1087)
             self.step_4o_owned_steps_feedback,
             self.step_4p_plan_mode_notice,  # AD-1156
@@ -2438,6 +2445,52 @@ class DmReplyPipeline:
             logger.warning(
                 "AD-1295: tool write-ledger step raised for agent=%s; the "
                 "channel goes undeclared and the guard abstains for it",
+                self.ctx.agent_id, exc_info=True,
+            )
+
+    # --- step 4q: AD-1358 S3 (#1750) shared-history check ---
+    async def step_4q_shared_history_check(self) -> None:
+        """AD-1358 S3 (#1750): a shared past nobody raised needs a stored record.
+
+        Off unless ``dm_agentic.shared_history_check_enabled`` is the literal
+        ``True``; then nothing is read and no call is made. When the reply
+        claims a past event between the agent and the Captain that his message
+        did not raise, and stored evidence is known not to support it, the
+        agent rewrites that one sentence, or her words stay and one honest
+        sentence is added (``shared_history.py``). 1:1 only: the evidence is
+        what this agent shares with the Captain.
+
+        Tier-2 honest-degrade: never raises; a failed read leaves the reply.
+        """
+        try:
+            config = getattr(getattr(self.ctx.runtime, "config", None), "dm_agentic", None)
+            if getattr(config, "shared_history_check_enabled", False) is not True:
+                return
+            if not self.ctx.response_text:
+                return
+            outcome = await check_shared_history(
+                self.ctx.response_text,
+                self.ctx.req_message or self.ctx.message_text or "",
+                runtime=self.ctx.runtime,
+                agent=self.ctx.agent,
+                agent_id=self.ctx.agent_id,
+                callsign=self.ctx.callsign or "",
+            )
+            if outcome is None:
+                return
+            self.ctx.response_text = outcome.text
+            logger.warning(
+                "AD-1358: shared-history check agent=%s thread=%s: no stored record "
+                "for revised=%r noted=%r",
+                self.ctx.agent_id,
+                self.ctx.chat_thread_id,
+                list(outcome.revised),
+                list(outcome.noted),
+            )
+        except Exception:
+            logger.warning(
+                "AD-1358: shared-history check raised for agent=%s; the reply goes "
+                "out unchecked",
                 self.ctx.agent_id, exc_info=True,
             )
 

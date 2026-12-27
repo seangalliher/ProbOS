@@ -427,7 +427,8 @@ def test_every_reply_step_is_classified_for_plan_mode() -> None:
     assert allowed == {
         "step_1_sanity_gate_retry", "step_4_self_check_parse", "step_4h_mesh_read_parse",
         "step_4f_extract_artifacts", "step_4k_extract_a2ui", "step_4j_deliberate_parse",
-        "step_4n_tool_write_ledger", "step_4m_write_claim_guard", "step_4o_owned_steps_feedback",
+        "step_4n_tool_write_ledger", "step_4q_shared_history_check",  # AD-1358 S3 (#1750)
+        "step_4m_write_claim_guard", "step_4o_owned_steps_feedback",
         "step_4p_plan_mode_notice", "step_5_episodic_store", "step_6_working_memory_record",
         "step_8_mark_emitted",
     }

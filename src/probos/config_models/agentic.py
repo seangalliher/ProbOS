@@ -791,6 +791,20 @@ class DmAgenticConfig(BaseModel):  # AD-1065
             "Off by default: nothing is read and the prompt is unchanged."
         ),
     )
+    shared_history_check_enabled: bool = Field(
+        default=False,
+        strict=True,
+        description=(
+            "AD-1358: checks a one-to-one reply that brings up a shared past "
+            "the Captain did not raise, such as an earlier game or talk. When "
+            "true, a claim that neither the game records nor the agent's own "
+            "conversations and episodes support is rewritten by the agent in "
+            "one sentence, or her words stay and the reply says that no stored "
+            "record was found. Adds a few reads when a reply holds such a claim "
+            "and at most one short model call when nothing supports it. Off by "
+            "default: nothing is read and the reply is unchanged."
+        ),
+    )
     budget_awareness_enabled: bool = Field(
         default=False,
         description=(
