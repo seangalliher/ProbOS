@@ -1,12 +1,12 @@
 # BF-1142, BF-1143 and BF-1144 -- the Ward Room shows the thread he opened, and keeps what he types there
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 -- revision 5, the repair of round 2 of BF-1142's code review (one text finding): rule 8 of BF-1143 and its review property 3 say that only the two comment lines of TA-4 change in the `bf812` file, and section 5 says that the `f266` cases it keeps run on a changed fixture. It changes text only: no executable line, case, count or mutation row. Revision 4 repaired round 1 of that review (two findings to fix): a read that starts takes down the line of an earlier failure (A-1, O-13, mutation row 3), and two test comments say what happens after a post now (TA-3, TA-4). The new runs went from 55 to 56; the mutation rows stayed 46. Revision 3 repaired contract review round 3 (one text finding): Limits and section 15 say what the DM Log does to the list, its form and an open thread. It changed text only: no executable line, case, count or mutation row. Revision 2 repaired round 2 (four findings repaired, the injected-only one recorded in section 9), also in text only, one comment in B-6 included. It corrected how long a closed form stays closed (Limits), where the lines of two messages stand (rule 7 of BF-1143), what stops a second send (section 15) and the length of the short title (sections 0 and 12). Revision 1 repaired round 1 (eleven findings repaired, the injected-only one recorded in section 9): a late line goes under the one that is there (B-4, B-6, P-12), the newest read shown is kept for each thread (A-1, O-12), a form opens for each channel that holds words (B-9, T-8), the network double lists its routes, and section 0 says what changes when a part leaves.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 -- revision 9, the repair of round 1 of BF-1144's code review (one test finding): L-2 asserts that A is open before it presses Back (TC-1). It added one assertion: no product line, case, count or mutation row changed. Revision 8 repaired round 3 of BF-1143's code review (one text finding): Limits says that a thread's draft is out of sight while the thread is neither open nor in the list. It changed text only: no executable line, case, count or mutation row. Revision 7 repaired round 2 of that review (one text finding): Limits says which threads the list holds and that a thread that left it may not come back, and section 15 has the evidence. It changed text only: no executable line, case, count or mutation row. Revision 6 repaired round 1 of that review (two findings to fix): a reply whose post is no longer among those shown keeps its box and its line above the posts (B-7, B-8, N-7 to N-9), and a chat answer that is not text cannot have his message posted twice (B-6, P-13). The new runs went from 56 to 60 and the mutation rows from 46 to 52. Revision 5 repaired round 2 of BF-1142's code review (one text finding): rule 8 of BF-1143 and its review property 3 say that only the two comment lines of TA-4 change in the `bf812` file, and section 5 says that the `f266` cases it keeps run on a changed fixture. It changed text only: no executable line, case, count or mutation row. Revision 4 repaired round 1 of that review (two findings to fix): a read that starts takes down the line of an earlier failure (A-1, O-13, mutation row 3), and two test comments say what happens after a post now (TA-3, TA-4). The new runs went from 55 to 56; the mutation rows stayed 46. Revision 3 repaired contract review round 3 (one text finding): Limits and section 15 say what the DM Log does to the list, its form and an open thread. It changed text only: no executable line, case, count or mutation row. Revision 2 repaired round 2 (four findings repaired, the injected-only one recorded in section 9), also in text only, one comment in B-6 included. It corrected how long a closed form stays closed (Limits), where the lines of two messages stand (rule 7 of BF-1143), what stops a second send (section 15) and the length of the short title (sections 0 and 12). Revision 1 repaired round 1 (eleven findings repaired, the injected-only one recorded in section 9): a late line goes under the one that is there (B-4, B-6, P-12), the newest read shown is kept for each thread (A-1, O-12), a form opens for each channel that holds words (B-9, T-8), the network double lists its routes, and section 0 says what changes when a part leaves.
 
-**Status:** revision 5, after contract review rounds 1 to 4 and rounds 1 and 2 of BF-1142's code review (round 1: two P2, seven P3 including one size finding and one injected-only, three P4; round 2: two P3, three P4 including one injected-only; round 3: one P3; round 4: ready; code review round 1: two P3, two P4, one of each injected-only; code review round 2: one P4)
+**Status:** revision 9, after contract review rounds 1 to 4, rounds 1 and 2 of BF-1142's code review, rounds 1 to 3 of BF-1143's and round 1 of BF-1144's (round 1: two P2, seven P3 including one size finding and one injected-only, three P4; round 2: two P3, three P4 including one injected-only; round 3: one P3; round 4: ready; code review round 1: two P3, two P4, one of each injected-only; code review round 2: one P4; BF-1143's code review round 1: two P2, one of them injected-only; BF-1143's code review round 2: one P4; BF-1143's code review round 3: one P4; BF-1144's code review round 1: one P4)
 **Issue:** #2034 (F278, F279, the swallowed Ward Room reply, thread creation from F277). It stays open.
 **Depends on:** the batch of BF-1140, AD-1202's safe rich content slice and BF-1141, merged
-**Tests:** 56 new runs in 3 new files, 2 ported cases, 4 test files with a changed fixture, none retired
+**Tests:** 60 new runs in 3 new files, 2 ported cases, 4 test files with a changed fixture, none retired
 **Tree of every anchor:** `124c66de0273a7ff5d32ce75423a7bcb8e1c9c9b`, `HEAD:ui` = `ef303e0bd8ea`
 
 ## 0. Scope
@@ -22,7 +22,7 @@ One prompt, three changes, three code commits in this order.
 | Dropped | What stays | What changes |
 |---|---|---|
 | BF-1144 | the other two | leave out C-1, TC-1, mutation rows 38 to 42, V-1, V-2, DC-3, the minimal page, M5, M6, review 3 and commit 3 |
-| BF-1143 | BF-1142 and BF-1144 | leave out B-1 to B-9, TB-1 to TB-5, mutation rows 15 to 37 and 44 to 46, V-4, V-5, DC-2, M3, M4, review 2 and commit 2; use DC-3b in place of DC-3; change the texts named below |
+| BF-1143 | BF-1142 and BF-1144 | leave out B-1 to B-9, TB-1 to TB-5, mutation rows 15 to 37 and 44 to 52, V-4, V-5, DC-2, M3, M4, review 2 and commit 2; use DC-3b in place of DC-3; change the texts named below |
 | both | BF-1142 | leave out all that the two rows above leave out, and DC-3b too |
 | BF-1142 | nothing | BF-1143 calls its re-read and rests on its rule, so the batch goes back to the Architect |
 
@@ -30,10 +30,10 @@ These numbers and texts then replace those of the header and of sections 4, 6, 7
 
 | | BF-1144 left | BF-1143 left | both left |
 |---|---|---|---|
-| New runs | 52 in 2 files | 21 in 2 files | 17 in 1 file |
+| New runs | 56 in 2 files | 21 in 2 files | 17 in 1 file |
 | Ported cases; files with a changed fixture | 2; 4 | 1 (N4); 1 (`f266`) | 1 (N4); 1 (`f266`) |
-| Mutation rows; baseline of the campaign | 41; 66 runs | 20; 35 runs | 15; 31 runs |
-| Whole UI suite | 598 files, 7,322 passed | 598 files, 7,291 passed | 597 files, 7,287 passed |
+| Mutation rows; baseline of the campaign | 47; 70 runs | 20; 35 runs | 15; 31 runs |
+| Whole UI suite | 598 files, 7,326 passed | 598 files, 7,291 passed | 597 files, 7,287 passed |
 | Last milestone before the host is free | M4 | M6, with Runs A, C and D: A 17, C 4, D 96 | M2 |
 | Probe rows | V-3 to V-7 | V-1, V-2, V-3, V-6, V-7 | V-3, V-6, V-7 |
 | Acceptance 5 | the probe only | the minimal page and the probe | the probe only |
@@ -83,8 +83,8 @@ UI and documents only. Nothing under `src/`, `tests/`, `config/`, `scripts/`, `d
 3. **What was not taken comes back** to its own composer when that is empty: words, title and files. Otherwise the line repeats the words and names the files, and what he typed since is left alone. Each new line, whatever it says, goes under one that is already there. (P-1 to P-3, P-6, P-8, P-9, P-11, P-12, T-3)
 4. **No answer also gives the words back.** BF-1137 does not do this, because his row stays in the chat. The Ward Room has no such row, so the box is the only place left. The thread is read again, so he can see whether they arrived. (P-1)
 5. **Drafts live in the store** (`composerDrafts`): one per thread, one per post's reply box, one per channel's new-thread form. (P-4 to P-6, N-3, N-4, T-4 to T-6)
-6. **A box that holds words is open** when he comes back to its thread or its channel, also from a channel that holds words too. (N-3, N-4, N-6, T-6, T-8)
-7. **An answered DM is never sent twice.** When a copy is not taken, the line carries his words and the answer. His words do not go back, because she has had them. Her copy is posted only after his. He can have two messages of one DM on the way (Limits). Each outcome's line goes beneath whichever line is already there: `lineUnder` (B-4) appends and sorts nothing, so two lines stand in the order in which the outcomes came, which can differ from the order in which he sent. (P-7; P-12, where the first message ends first)
+6. **A box that holds words is open** when he comes back to its thread or its channel, also from a channel that holds words too. A reply whose post is no longer among the posts shown keeps its box and its line above the posts, and still goes to that post. (N-3, N-4, N-6 to N-9, T-6, T-8)
+7. **An answered DM is never sent twice.** When a copy is not taken, the line carries his words and the answer. His words do not go back, because she has had them. An answer that is not text is written as `(no response)`, so nothing after an answer can fail and lead to a second post. (P-13) Her copy is posted only after his. He can have two messages of one DM on the way (Limits). Each outcome's line goes beneath whichever line is already there: `lineUnder` (B-4) appends and sorts nothing, so two lines stand in the order in which the outcomes came, which can differ from the order in which he sent. (P-7; P-12, where the first message ends first)
 8. **BF-812 stands:** a 4xx or a policy refusal of the chat is never rerouted. The words and files go back. (P-8, and the `bf812` file: its assertions and fixtures do not change; only the two comment lines of TA-4 do, with BF-1142)
 9. **The fallback post carries no files.** The line says so, under one that is already there, and the files stay staged. (P-10, P-12)
 10. **The line** has `role="status"`, wraps, keeps its line breaks, and scrolls in a box at most 96 px high. (P-1)
@@ -102,6 +102,8 @@ UI and documents only. Nothing under `src/`, `tests/`, `config/`, `scripts/`, `d
 - Starting a send takes down the line of that composer, also when the line repeats earlier words or carries her answer. The chat does the same.
 - There is one "thinking" mark. After he sends in a second DM, the first one's Send button works again while its answer is pending.
 - "May not have arrived" is literal. If he sends the words again and the first post did arrive, the thread holds them twice.
+- The vessel sends the newest 100 posts of a thread. When a reply's post is no longer among them, its box moves above the posts, and a box he was typing in loses the focus. There the box cannot name the post's author. It goes when it holds no words and no line: when he empties it, and while a send is on its way.
+- The vessel lists up to 50 unarchived threads of a channel, pinned ones first, then by most recent activity. While a thread is neither open nor in the list, he cannot open it, and its draft is out of sight. It may never come back to the list: a DM thread is archived about a day after it was made, and an old thread can be removed.
 - A share-screen error fades after 5 s and can show in another thread until then.
 - A reply box or a new-thread form that he closes with words in it stays closed only while it stays mounted and he does not open it himself; its line is still shown. It opens again when he comes back to its thread or its channel, and when the panel mounts it anew, because B-8 and B-9 read the draft at each mount. A change between the one-column layout and the three panes mounts anew what the new layout shows (WR:370-432). The DM Log shows no list and no thread: going there unmounts them, and an open thread is closed (rule 3 of BF-1144). Going back to Channels mounts the list anew, and a form that holds words opens; a reply box that holds words opens when he opens its thread again. Neither the change of layout nor the tabs change the channel (ST:2684, 2710, 2713-2716).
 
@@ -116,6 +118,8 @@ UI and documents only. Nothing under `src/`, `tests/`, `config/`, `scripts/`, `d
 | a mark for a send in flight, per composer | an emptied box already stops a second press |
 | repeating the server's words for every 4xx | BF-1109 decided not to read that body, and C5 pins it |
 | a copy of BF-1137's two texts | two places to keep equal |
+| moving a reply whose post is no longer shown to the thread's composer | it would go to the thread, or in a DM to the chat, and not to the post |
+| only a line for such a reply, without its box | he would have to copy his words, and could not answer the post |
 | posting her copy when his was refused | an answer without its question |
 | the tabs in a wide DM instead of Back | they do not lead back to that DM's threads |
 | closing the thread inside `setWardRoomView` | the store action would gain a side effect that one tab needs |
@@ -622,7 +626,7 @@ import { handBack, lineUnder, postOutcome, refusalNotice, threadDraft } from './
       // strip resets between sends (matches ProfileChatTab).
       setPendingAttachments([]);
 =======
-      const responseText = data?.response || '(no response)';
+      const responseText = typeof data?.response === 'string' && data.response ? data.response : '(no response)';
       // Dual-write: post Captain message, then agent response. Sequential to
       // preserve created_at ordering.
       // BF-1143: she has answered, so his message is not sent again. `postOutcome` never rejects, so a copy that fails does not
@@ -723,7 +727,7 @@ import { handBack, lineUnder, postOutcome, refusalNotice, threadDraft } from './
 >>>>>>> REPLACE
 ```
 
-**B-7.** The same file, two more pairs:
+**B-7.** The same file, four more pairs:
 
 ```
 <<<<<<< SEARCH
@@ -743,7 +747,25 @@ import { handBack, lineUnder, postOutcome, refusalNotice, threadDraft } from './
 >>>>>>> REPLACE
 ```
 
-**B-8.** `ui/src/components/wardroom/WardRoomPostItem.tsx`, seven pairs:
+```
+<<<<<<< SEARCH
+import { WardRoomPostItem } from './WardRoomPostItem';
+=======
+import { KeptReplies, WardRoomPostItem } from './WardRoomPostItem';
+>>>>>>> REPLACE
+```
+
+```
+<<<<<<< SEARCH
+        {posts.length === 0 && !isThinking && (
+=======
+        {/* BF-1143: above the posts, where the older ones were. */}
+        <KeptReplies threadId={activeThread} shown={flatPosts ?? flattenPosts(posts)} />
+        {posts.length === 0 && !isThinking && (
+>>>>>>> REPLACE
+```
+
+**B-8.** `ui/src/components/wardroom/WardRoomPostItem.tsx`, eight pairs:
 
 ```
 <<<<<<< SEARCH
@@ -855,6 +877,38 @@ import { handBack, postOutcome, replyDraft } from './wardRoomRefusal';
       {draft?.error && (
         <div style={{ marginTop: 4 }}><UnsentLine text={draft.error} testId="wardroom-reply-refusal" /></div>
       )}
+>>>>>>> REPLACE
+```
+
+```
+<<<<<<< SEARCH
+export function WardRoomPostItem({ post, threadId, depth = 0, flat = false, allPosts, parentCallsign }: {
+=======
+/** BF-1143 (#2034 F279): the replies that hold words or a line and whose post is not among those shown. The vessel sends only a
+ *  thread's newest posts, so an older one can leave while he answers it. Each keeps its box here and still goes to its post. */
+export function KeptReplies({ threadId, shown }: { threadId: string; shown: WardRoomPost[] }) {
+  const drafts = useStore(s => s.composerDrafts);
+  const prefix = replyDraft(threadId, '');
+  const kept = Array.from(drafts)
+    .filter(([owner, draft]) => owner.startsWith(prefix) && (draft.text || draft.error))
+    .map(([owner, draft]) => ({ postId: owner.slice(prefix.length), error: draft.error }))
+    .filter(({ postId }) => !shown.some(post => post.id === postId));
+  return (
+    <>
+      {kept.map(({ postId, error }) => (
+        <div key={postId} style={{ padding: '8px 0' }}>
+          <div style={{ fontSize: 12, color: '#8888a0' }}>Your reply to an earlier post, which is not shown here</div>
+          <ReplyInput threadId={threadId} parentId={postId} onDone={() => { /* an empty draft is not shown */ }} />
+          {error && (
+            <div style={{ marginTop: 4 }}><UnsentLine text={error} testId="wardroom-reply-refusal" /></div>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
+export function WardRoomPostItem({ post, threadId, depth = 0, flat = false, allPosts, parentCallsign }: {
 >>>>>>> REPLACE
 ```
 
@@ -1042,14 +1096,16 @@ The next pair is at the DM Log tab:
 | O-8 | 1 | the newer words are gone |
 | O-9 | 1 | **passes** (a guard) |
 | O-10 to O-13 | 4 | no line |
-| P-1 to P-12 | 18 | words, files or an answer gone with no line, or on the wrong thread |
-| N-1 to N-6 | 7 | an emptied or closed box, two posts, or no line |
+| P-1 to P-13 | 19 | words, files or an answer gone with no line, or on the wrong thread |
+| N-1 to N-9 | 10 | an emptied or closed box, two posts, no line, or no read after a refusal (N-7) |
 | T-1 to T-8 | 10 | an emptied or closed form, no token, two posts, or words in the wrong channel |
 | L-1, L-2 | 2 | no button named "Back to the thread list" |
 | L-3 | 1 | **passes** (a guard) |
 | L-4 | 1 | the thread's composer is still there |
 
-New runs: 17 + 35 + 4 = **56**.
+New runs: 17 + 39 + 4 = **60**.
+
+Revision 6 added N-7, N-8, N-9 and P-13. On the build of revision 5, N-7 and N-8 find no reply box, P-13 finds three posts, two of them his, and N-9 **passes** (a guard against a second box under a nested post).
 
 **The network double lists its routes** by method, path and id. The default answer to a request that is not listed is a 404; planned or not, it is kept in `unexpected` (`answer` in TA-1), and each of the three files requires that list to be empty after every case. Rejecting it would not be enough: the page's own `catch` turns a rejection into an ordinary "no answer" line.
 
@@ -1573,8 +1629,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { useStore } from '../../../store/useStore';
 import { WardRoomPanel } from '../WardRoomPanel';
 import {
-  A, AGENT, ANSWER, B, CHAT, NEW_THREAD, POST, READ, SHIP, WardRoomNetwork, composer, enter, flush, openThread, replyBox,
-  resetWardRoom, seedWardRoom, send, typeInto, type Answer, type Plan,
+  A, AGENT, ANSWER, B, CHAT, NEW_THREAD, POST, READ, SHIP, WardRoomNetwork, composer, enter, flush, openThread, postOf, replyBox,
+  resetWardRoom, seedWardRoom, send, threadOf, typeInto, type Answer, type Plan,
 } from './wardRoomNetwork';
 
 const TEXT = 'Status of the reactor drill?';
@@ -1817,6 +1873,18 @@ describe('BF-1143 a DM', () => {
 
     expect(line(THREAD_LINE)).toBe(`${kept('First', 'One.')}\n${said}`);
   });
+
+  it('P-13 an answer that is not text is written as "(no response)", and his message is posted once, also when her copy is refused', async () => {
+    await showDm();
+    net.plan(CHAT, { status: 200, body: { response: { toString: 1 } } }); // it cannot be made into text
+    net.plan(POST(A), TAKEN, { status: 422, body: null });
+
+    await send(TEXT);
+
+    expect(authors(A)).toEqual(['captain', AGENT]);
+    expect(net.of(POST(A))[1].body?.body).toBe('(no response)');
+    expect(line(THREAD_LINE)).toBe(kept(TEXT, '(no response)'));
+  });
 });
 
 describe('BF-1143 a reply to a post', () => {
@@ -1905,6 +1973,64 @@ describe('BF-1143 a reply to a post', () => {
 
     expect(replyBox()?.value).toBe(TEXT);
     expect(line(REPLY_LINE)).toBe(NO_ANSWER);
+  });
+
+  /** The thread as the vessel sends it when newer posts have taken the place of the one he answers. */
+  const LATER: Plan = { status: 200, body: { thread: threadOf(A), posts: [postOf(A, 'wr-a-later', 'Later words')] } };
+
+  it('N-7 a reply that was not taken keeps its box and its line when its post is no longer shown, and still goes to that post', async () => {
+    await openReply();
+    net.plan(POST(A), 'reject');
+    net.plan(READ(A), LATER, LATER, LATER);
+    typeInto(replyBox(), TEXT);
+    enter(replyBox());
+    await flush();
+
+    expect(screen.queryByText(`Words of ${A}`)).toBeNull();
+    expect(replyBox()?.value).toBe(TEXT);
+    expect(line(REPLY_LINE)).toBe(NO_ANSWER);
+
+    await openThread(B);
+    expect(replyBox()).toBeNull();
+    await openThread(A);
+    expect(replyBox()?.value).toBe(TEXT);
+    expect(line(REPLY_LINE)).toBe(NO_ANSWER);
+
+    enter(replyBox());
+    await flush();
+    expect(net.of(POST(A)).map((post) => post.body?.parent_id)).toEqual([`${A}-post`, `${A}-post`]);
+    expect(replyBox()).toBeNull();
+    expect(line(REPLY_LINE)).toBeNull();
+  });
+
+  it('N-8 a half-typed reply is there when he comes back and its post is no longer shown', async () => {
+    await openReply();
+    typeInto(replyBox(), 'Half a reply');
+    await openThread(B);
+    net.plan(READ(A), LATER);
+
+    await openThread(A);
+
+    expect(screen.queryByText(`Words of ${A}`)).toBeNull();
+    expect(replyBox()?.value).toBe('Half a reply');
+    expect(line(REPLY_LINE)).toBeNull();
+  });
+
+  it('N-9 a reply to a post under another one has one box and one line', async () => {
+    const nested: Plan = {
+      status: 200, body: { thread: threadOf(A), posts: [{ ...postOf(A, 'wr-a-first', 'First words'), children: [postOf(A)] }] },
+    };
+    net.plan(READ(A), nested, nested);
+    net.plan(POST(A), 'reject');
+    await showThreePanes();
+    fireEvent.click(screen.getAllByText('Reply')[1]);
+    typeInto(replyBox(), TEXT);
+    enter(replyBox());
+    await flush();
+
+    expect(net.of(POST(A))[0].body?.parent_id).toBe(`${A}-post`);
+    expect(document.querySelectorAll('input[placeholder="Reply..."]')).toHaveLength(1);
+    expect(screen.getAllByTestId(REPLY_LINE)).toHaveLength(1);
   });
 });
 
@@ -2162,6 +2288,7 @@ describe('BF-1144 the way out of a thread', () => {
     seedWardRoom('channels', 'docked');
     render(<WardRoomPanel />);
     await openThread(A);
+    expect(useStore.getState().wardRoomActiveThread).toBe(A);
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to the thread list' }));
 
@@ -2216,7 +2343,7 @@ All searches at `124c66de0` over `ui/src`, by Grep.
 
 **The refresh scheduler** (`_scheduleWardRoomRefresh`): scheduled at ST:4238, 4249, 4256 and 4261. Only ST:4244 marks the open thread.
 
-**Drafts** (`composerDrafts|updateComposerDraft`): app code is ST:825-826, 1961-1972 and 2428-2435, and PT. ST:2428-2435 moves only `agent:` and `thread:` keys. No app code walks all the keys, so new keys disturb nothing.
+**Drafts** (`composerDrafts|updateComposerDraft`): app code is ST:825-826, 1961-1972 and 2428-2435, and PT. ST:2428-2435 moves only `agent:` and `thread:` keys. No app code walked all the keys, so new keys disturb nothing. `KeptReplies` (B-8) now does, and takes only the reply keys of the open thread.
 
 **Refusal helpers:** `postRefusal` WT:122, WP:31; `refusalNotice` WT:170 and inside RF. `errorAnswerLine` and `NO_ANSWER` were PT's own (PT:481, 485, 2361, 2415, 2549). `errorCode` and `errorMessage` are used in PT only at 486.
 
@@ -2241,7 +2368,7 @@ All searches at `124c66de0` over `ui/src`, by Grep.
 
 ## 6. Mutation table
 
-46 rows; rows 43 to 46 came with revision 1. Each `old` is one line and occurs once in its file on the final tree, ignoring leading spaces. "(none)" removes the line. Killers are by reading. A named case fails with its row applied, and others may fail too. A case with several runs is named without a label only when all its runs fail. Report a survivor to the Architect and do not weaken a test. A red that comes from a transform error is not a kill. `\|` stands for `|`.
+52 rows; rows 43 to 46 came with revision 1 and rows 47 to 52 with revision 6. Each `old` is one line and occurs once in its file on the final tree, ignoring leading spaces. "(none)" removes the line. Killers are by reading. A named case fails with its row applied, and others may fail too. A case with several runs is named without a label only when all its runs fail. Report a survivor to the Architect and do not weaken a test. A red that comes from a transform error is not a kill. `\|` stands for `|`.
 
 | Row | Part | File | `old` | `new` | Killed by |
 |---|---|---|---|---|---|
@@ -2291,12 +2418,18 @@ All searches at `124c66de0` over `ui/src`, by Grep.
 | 44 | 1143 | WT | `editDraft(owner, current => ({ ...current, error: lineUnder(current.error, kept) }));` | `editDraft(owner, current => ({ ...current, error: kept }));` | P-12 [answered too] |
 | 45 | 1143 | WT | `error: lineUnder(current.error, noFiles),` | `error: noFiles,` | P-12 [without its files] |
 | 46 | 1143 | WL | the same line as row 34 | `useEffect(() => { if (held) setComposing(true); }, [held]);` | T-8 |
+| 47 | 1143 | WT | `<KeptReplies threadId={activeThread} shown={flatPosts ?? flattenPosts(posts)} />` | (none) | N-7, N-8 |
+| 48 | 1143 | WT | the same line as row 47 | `<KeptReplies threadId={activeThread} shown={posts} />` | N-9 |
+| 49 | 1143 | WP | `.filter(({ postId }) => !shown.some(post => post.id === postId));` | `.filter(() => true);` | N-1, N-3, N-6, N-9 |
+| 50 | 1143 | WP | `.filter(([owner, draft]) => owner.startsWith(prefix) && (draft.text \|\| draft.error))` | `.filter(([, draft]) => draft.text \|\| draft.error)` | N-4, N-7 |
+| 51 | 1143 | WP | the same line as row 50 | `.filter(([owner, draft]) => owner.startsWith(prefix) && draft.error)` | N-8 |
+| 52 | 1143 | WT | `const responseText = typeof data?.response === 'string' && data.response ? data.response : '(no response)';` | `const responseText = data?.response \|\| '(no response)';` | P-13 |
 
 - Row 26 must also leave the `bf812` file green: its refusals are 401 and 403, and the mutant keeps both. No other row names a control that must stay green.
 - The three branches of `postOutcome` that name a line are covered by rows 15 and 16 and by C3 to C5; the 401/403 body rule has no row of its own.
 - The share error's 5 s timer is unchanged and has no row.
 
-The campaign runs once, on the reviewed tree. Its baseline is TA-2, TB-1, TC-1 and `f266`: 17 + 35 + 4 + 14 = 70 runs. Record the base tree and the sha256 of ST, WT, WP, WL, WR, RF, UL, CF and PT.
+The campaign runs once, on the reviewed tree. Its baseline is TA-2, TB-1, TC-1 and `f266`: 17 + 39 + 4 + 14 = 74 runs. Record the base tree and the sha256 of ST, WT, WP, WL, WR, RF, UL, CF and PT.
 
 ## 7. Milestones
 
@@ -2336,13 +2469,13 @@ After each milestone a file's count must equal its base count. At risk are `Ward
 | M1 | TA-1 to TA-4; Runs A and D | A: 17 run, 15 fail, and O-7 [stays] and O-9 pass. D: 96 pass, N4 with its new fixture among them |
 | M2 | A-1 to A-3; Runs A, D and E | A 17, D 96, E as its base |
 | Review 1, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only) on BF-1142; the orchestrator commits it | |
-| M3 | TB-1 to TB-5; Runs B and D | B: 35 of 35 fail. D: 1 of 96 fails, C6 at its notice |
-| M4 | B-1 to B-9; Runs A, B, D, E and F | A 17, B 35, D 96, E as its base, F 80 |
+| M3 | TB-1 to TB-5; Runs B and D | B: 39 of 39 fail. D: 1 of 96 fails, C6 at its notice |
+| M4 | B-1 to B-9; Runs A, B, D, E and F | A 17, B 39, D 96, E as its base, F 80. The repair of revision 6 on the build of revision 5: TB-1 first (39 run, 3 fail: N-7, N-8 and P-13), then B-6, B-7 and B-8 |
 | Review 2, commit 2 | the same for BF-1143 | |
 | M5 | TC-1; Run C | 4 run, 3 fail (L-1, L-2 and L-4), and L-3 passes |
-| M6 | C-1; Runs A, B, C and D | A 17, B 35, C 4, D 96 |
+| M6 | C-1; Runs A, B, C and D | A 17, B 39, C 4, D 96 |
 | Review 3, commit 3 | the same for BF-1144 | |
-| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the probe | exit 0; section 12's counts; 46 rows killed; section 12's rows |
+| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the probe | exit 0; section 12's counts; 52 rows killed; section 12's rows |
 | M7 | the documents, after merging `origin/main`; commit 4 | the ledger check exits 0 |
 
 While the host is shared, the Builder runs one guarded Vitest process at a time, and M1 to M6 need nothing else. `npx tsc -b` runs before commit 1 if the host allows it, and before the push in any case.
@@ -2367,9 +2500,9 @@ If a case is red or green against this table, stop and report the first failing 
 - A failed read of a channel's threads reads "No threads yet", or shows the previous channel's list (ST:2661-2672, WL:48; P3; F321 is the same class for DMs).
 - After a DM, the Channels tab lists the DM's threads and marks no channel (ST:2710, WR:417; P4).
 - One pending mark for all DMs (section 2, Limits; P4).
-- An answer with no text is posted to the thread as `(no response)` in the crew member's name (WT:175; P4).
+- An answer with no text, or one that is not text, is posted to the thread as `(no response)` in the crew member's name (WT:175; P4).
 - A read's answer is not checked against the thread that was asked for, nor its posts for being a list. Another id would leave "Loading the thread…" on screen, and posts that are not a list could break the view. Injected-only: the vessel selects the thread by the id it was asked for and always builds the posts as a list (`routers/wardroom.py:296-314`, `ward_room/threads.py:788-848`). The place to repair it is `rereadWardRoomThread` (A-1), by taking such an answer as a failed read (P3; finding 12 of contract review round 1).
-- The tests' network double gives a request that is not listed the answer a case planned for it, a 200 or a hold too, instead of its 404. The case still fails, because the request is kept in `unexpected`. Injected-only: it needs a case that plans an unlisted key, and all 34 `.plan(` calls of section 4 use listed ones (READ, POST, CHAT and NEW_THREAD of the ship's channel). The place to repair it is `answer` in TA-1 (P4; finding 17 of contract review round 2).
+- The tests' network double gives a request that is not listed the answer a case planned for it, a 200 or a hold too, instead of its 404. The case still fails, because the request is kept in `unexpected`. Injected-only: it needs a case that plans an unlisted key, and all 41 `.plan(` calls of section 4 use listed ones (READ, POST, CHAT and NEW_THREAD of the ship's channel). The place to repair it is `answer` in TA-1 (P4; finding 17 of contract review round 2).
 - F277's endorsement token, F321, F332, F371, F372 and F373 stay as filed.
 
 All are by reading.
@@ -2388,8 +2521,8 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 
 **BF-1143**
 
-1. For each of the three composers, every outcome but a 2xx leaves his words on screen: in their own composer, or on its line.
-2. No path posts his message to the thread twice, or sends it to the chat twice. The one-press rule does not depend on a render.
+1. For each of the three composers, every outcome but a 2xx leaves his words on screen when their thread or channel is: in their own composer, or on its line. This holds for a reply whose post is no longer among the posts shown, and such a reply has one box, not two.
+2. No path posts his message to the thread twice, or sends it to the chat twice, whatever the shape of the chat's answer. The one-press rule does not depend on a render.
 3. A 4xx or a policy refusal of the chat leads to no post. The assertions and fixtures of the `bf812` file do not change: against the base only the two comment lines of TA-4 differ, and they came with BF-1142 (acceptance 3).
 4. An answer the chat gave is either in the thread's copies or on the line, until he sends again from that composer. No later outcome takes it down.
 5. A draft, a staged file, an upload error and a line show only in the thread, post or channel they belong to.
@@ -2435,7 +2568,7 @@ For all three: the comments and section 2's Limits say what the code does.
 - **The rule.** A composer empties when he sends. What the vessel does not take goes back to that composer if it holds no words; otherwise the line there repeats it.
 - **Not as in the chat.** BF-1137 does not put a message back when there was no answer, because his row stays in the chat. The Ward Room has no such row, so the words go back, and the thread is read again so that he can see whether they arrived.
 - **An answered DM is never sent twice.** When the thread does not take the copies, the line carries his words and the answer, under any line that is already there.
-- **One draft per place.** A thread, the reply box of a post and the new-thread form of a channel each have a draft in the store.
+- **One draft per place.** A thread, the reply box of a post and the new-thread form of a channel each have a draft in the store. A reply whose post is no longer among the posts shown keeps its box above them, because the vessel sends only a thread's newest posts.
 - **Rejected.** A second store map; a mark for a send in flight; posting her answer without his question.
 >>>>>>> REPLACE
 ```
@@ -2488,7 +2621,7 @@ For all three: the comments and section 2's Limits say what the code does.
   - A crew answer that the thread did not keep is shown on that line.
   - Each thread keeps its own half-typed reply.
   - A DM thread has a Back button in the wide window, and DM Log shows the log.
-- `npx tsc -b`, and the whole UI suite on the candidate. Against the base (596 files, 7,270 passed, 1 skipped, BF-1140's final files): **599 files, 7,326 passed, 1 skipped**, if main adds none.
+- `npx tsc -b`, and the whole UI suite on the candidate. Against the base (596 files, 7,270 passed, 1 skipped, BF-1140's final files): **599 files, 7,330 passed, 1 skipped**, if main adds none.
 
 **The minimal page, before M1.** BF-1144 turns Back into a button that disappears while it has focus. jsdom's focus after a removal is not proof of a browser's. Save this as a lab file, open it in Chromium, click Back with the mouse, press Escape, and read `window.read()`; once as it is and once with `?restore=1`.
 
@@ -2557,7 +2690,7 @@ These checks are not measured in a browser. The probe does not exercise a real v
 ## 13. Acceptance criteria
 
 1. Every case of section 4 behaves as its table says, on the tree before its change and on the candidate.
-2. All 46 mutation rows are killed. If a part left, section 0's numbers stand here and in 4 and 5.
+2. All 52 mutation rows are killed. If a part left, section 0's numbers stand here and in 4 and 5.
 3. The `bf812` file differs from the base's only in the two comment lines of TA-4 (`git diff --numstat` against the base reads 2 and 2). Every other line is byte-equal, and the file passes.
 4. `npx tsc -b` exits 0, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
 5. The minimal page gives one of its first two results, and the probe's seven rows pass with their premises, after a base run that shows the defects.
@@ -2596,7 +2729,11 @@ These checks are not measured in a browser. The probe does not exercise a real v
 | the box is cleared first; a 5xx is taken for success; a rejection is swallowed | WT:107, 122, 128; `wardRoomRefusal.ts:12-15` |
 | the two copies are not checked, and the catch posts again | WT:178-187 |
 | a post to a locked thread answers 400; no Ward Room answers 503 | `src/probos/ward_room/messages.py:186`; `src/probos/routers/wardroom.py:334, 362-363` |
+| a thread's read holds its newest 100 posts, and a post whose parent is not among them becomes a root; the route passes no other limit | `src/probos/ward_room/threads.py:788, 819-846`; `src/probos/routers/wardroom.py:300` |
+| a reply's parent is stored and not checked, so a reply to a post that is not shown is taken | `src/probos/ward_room/messages.py:178-198, 243-251`; `src/probos/routers/wardroom.py:355-360` |
+| a post's body must be a string | `src/probos/api_models.py:233-237` |
 | thread creation answers 400 or 503 | `src/probos/routers/wardroom.py:277-293` |
+| a channel's list holds up to 50 unarchived threads, pinned first, then by most recent activity; an hourly loop archives a DM thread made more than 24 hours ago; pruning deletes old threads that are not pinned, but by default not the Captain's | ST:2662, 2689; `src/probos/routers/wardroom.py:269-274`; `src/probos/ward_room/threads.py:246-275, 905-928, 955, 970-974, 1047-1050`; `src/probos/startup/communication.py:596-600` |
 | a thread's read carries its id | `src/probos/routers/wardroom.py:296-314, 127-139` |
 | the form ignores its answer and sends no token | WL:18-36 |
 | the draft type, its store and its only move | ST:586-591, 1961-1972, 2428-2435 |
@@ -2618,6 +2755,8 @@ These checks are not measured in a browser. The probe does not exercise a real v
 - **No other caller of `selectWardRoomThread` in the app.** RUN: Grep `selectWardRoomThread` over `ui/src`. FOUND: ST:988, 1152 and 2674, WL:10, WT:129 and 192, WP:38, and one test file. HOLDS.
 - **No test file replaces `crewScopeFetch` or `wardRoomRefusal`.** RUN: Grep `vi\.mock\([^)]*(crewScopeFetch|store/useStore|wardRoomRefusal)` over `ui/src`. FOUND: ten files, all replacing `useStore`; the only one that mounts a changed component is `WardRoomThreadList.multiAgent`. HOLDS.
 - **No code removes a draft's record.** RUN: Grep `composerDrafts?\.(delete|clear)|drafts\.(delete|clear)` over `ui/src`. FOUND: none; the writes are ST:1969, 2433 and 2434, all `set`. HOLDS.
+- **Nothing brings an archived Ward Room thread back.** RUN: Grep `UPDATE threads|INSERT INTO threads` over `src/probos`. FOUND: `ward_room/messages.py:256` (the reply count and the last activity), `ward_room/threads.py:580` (a new thread), 761 (only the four fields of line 753, `archived` not among them) and 921 (sets `archived = 1`). HOLDS.
+- **The name of revision 6 is free.** RUN: `grep -rnE "KeptReplies" ui/src ui/e2e` on the build of revision 5. FOUND: none. HOLDS.
 - **The names of revision 1 are free.** RUN: `grep -rnE "_wardRoomReads|lineUnder" ui/src ui/e2e`. FOUND: none. HOLDS.
 - **The new names are free.** RUN: Grep `UnsentLine|handBack|postOutcome|rereadWardRoomThread|wardRoomThreadReadFailed|threadDraft|replyDraft|newThreadDraft|wardRoomNetwork` over `ui/src` and `ui/e2e`. FOUND: none. HOLDS.
 - **No Ward Room file, store file or fetch helper is read as source text by a test.** RUN: Grep `(ProfileChatTab|useStore|WardRoom\w*|wardRoomRefusal|crewScopeFetch)\.tsx?\?raw` over `ui/src`. FOUND: seven files, all reading `ProfileChatTab.tsx`. HOLDS. That none of them pins the import line or the two moved texts is by a second search of `ui/src/components/profile/__tests__` for `crewScopeFetch'|NO_ANSWER|errorAnswerLine`, which found only `openMicSend.bf1135`, with its own constant.
