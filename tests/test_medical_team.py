@@ -244,10 +244,9 @@ class TestDiagnostician:
 class TestSurgeon:
     @pytest.mark.asyncio
     async def test_surgeon_force_dream(self):
-        """Surgeon calls force_dream via dream_cycle."""
-        mock_engine = MagicMock()
-        mock_engine.dream_cycle = AsyncMock(return_value={"replayed": 5})
-        mock_scheduler = MagicMock(engine=mock_engine)
+        """The Surgeon asks the scheduler, which admits one full dream at a time (BF-1145)."""
+        mock_scheduler = MagicMock()
+        mock_scheduler.force_dream = AsyncMock(return_value={"replayed": 5})
 
         rt = _MockRuntime()
         rt.dream_scheduler = mock_scheduler
@@ -264,7 +263,7 @@ class TestSurgeon:
         result = await agent.handle_intent(intent)
         assert result is not None
         assert result.success
-        mock_engine.dream_cycle.assert_awaited_once()
+        mock_scheduler.force_dream.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_surgeon_surge_pool(self):
@@ -308,10 +307,8 @@ class TestSurgeon:
     @pytest.mark.asyncio
     async def test_surgeon_logs_remediation(self):
         """Surgeon logs remediation to event log."""
-        mock_engine = MagicMock()
-        mock_engine.dream_cycle = AsyncMock(return_value={"replayed": 3})
         rt = _MockRuntime()
-        rt.dream_scheduler = MagicMock(engine=mock_engine)
+        rt.dream_scheduler = MagicMock(force_dream=AsyncMock(return_value={"replayed": 3}))
 
         agent = SurgeonAgent(
             pool="medical",
@@ -323,6 +320,7 @@ class TestSurgeon:
         )
         intent = IntentMessage(intent="medical_remediate", params={})
         await agent.handle_intent(intent)
+        rt.dream_scheduler.force_dream.assert_awaited_once()
         rt.event_log.log.assert_awaited()
         call_kwargs = rt.event_log.log.call_args
         assert call_kwargs[1]["category"] == "medical"

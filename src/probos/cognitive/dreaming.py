@@ -3259,6 +3259,13 @@ def _full_dream_complete_payload(report: DreamReport) -> dict[str, Any]:
     }
 
 
+class DreamInProgressError(RuntimeError):
+    """BF-1145 (#1820): a full dream was asked for while one is running. Nothing was started."""
+
+    def __init__(self) -> None:
+        super().__init__("a full dream is already running, so no second one was started")
+
+
 class DreamScheduler:
     """Background scheduler that triggers dream cycles during idle periods."""
 
@@ -3383,16 +3390,23 @@ class DreamScheduler:
             raise
 
     async def force_dream(self) -> DreamReport:
-        """Force an immediate dream cycle (for /dream now command)."""
+        """Run one full dream now: ``/dream now``, the Surgeon and the Counselor.
+
+        BF-1145 (#1820): here and in the monitor loop the flag is read and set with no await between, so one full
+        dream runs at a time. A second request raises ``DreamInProgressError`` and starts nothing. In both places the
+        ``try`` that releases the flag starts right after it is set, so a dream that fails to start releases it too.
+        """
+        if self._is_dreaming:
+            raise DreamInProgressError()
         self._is_dreaming = True
-        if self._emergent_detector:
-            self._emergent_detector.set_dreaming(True)
-        if self._pre_dream_fn:
-            try:
-                self._pre_dream_fn()
-            except Exception as e:
-                logger.debug("Pre-dream callback failed: %s", e)
         try:
+            if self._emergent_detector:
+                self._emergent_detector.set_dreaming(True)
+            if self._pre_dream_fn:
+                try:
+                    self._pre_dream_fn()
+                except Exception as e:
+                    logger.debug("Pre-dream callback failed: %s", e)
             report = await self.engine.dream_cycle()
             self._last_dream_report = report
             self._last_dream_time = time.monotonic()
@@ -3479,14 +3493,14 @@ class DreamScheduler:
                     logger.info("BF-930: idle full dream starting idle_s=%.0f", idle_time)
                     idle_dream_started_at = time.monotonic()
                     self._is_dreaming = True
-                    if self._emergent_detector:
-                        self._emergent_detector.set_dreaming(True)
-                    if self._pre_dream_fn:
-                        try:
-                            self._pre_dream_fn()
-                        except Exception as e:
-                            logger.debug("Pre-dream callback failed: %s", e)
                     try:
+                        if self._emergent_detector:
+                            self._emergent_detector.set_dreaming(True)
+                        if self._pre_dream_fn:
+                            try:
+                                self._pre_dream_fn()
+                            except Exception as e:
+                                logger.debug("Pre-dream callback failed: %s", e)
                         report = await self.engine.dream_cycle()
                         self._last_dream_report = report
                         self._last_dream_time = time.monotonic()
