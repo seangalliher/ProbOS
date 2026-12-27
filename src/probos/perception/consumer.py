@@ -51,6 +51,10 @@ _FORCE_DESCRIBE_SOURCE = "force_describe"
 _UNUSABLE_RUN_FOR_ALERT = 3
 
 
+#: BF-1026 S2 (#1960): the longest a described frame waits to learn who is in a live call, in seconds.
+_CALL_READ_LIMIT_S = 1.0
+
+
 def parse_bound_agent_ids(raw: Any) -> frozenset[str] | None:
     """AD-742c: the uploader's ``bound_agent_ids`` intent param as a set, or ``None`` for no restriction.
 
@@ -842,6 +846,12 @@ class VisionConsumer:
         # observers). When the params key is absent, fall back to legacy
         # fan-out-to-all behavior (AD-733a default).
         _bound = parse_bound_agent_ids(msg.params.get("bound_agent_ids"))
+        # BF-1026 S2 (#1960): who is in a live call. Asked for an ambient bound frame (delivery and notice) and for an
+        # unbound one with a session id (notice). Not asked for an explicit share (AD-744: forced and bound), nor for an
+        # unbound frame without a session id, which no notice follows.
+        call_members: frozenset[str] | None = None
+        if (_bound is not None and not is_forced) or (_bound is None and session_id):
+            call_members = await self._live_call_members()
         obs = VisionObservation(
             timestamp=time.time(),
             attachment_ref=sha,
@@ -859,8 +869,11 @@ class VisionConsumer:
         # shared copy is checked with ``shared_observation_admits``.
         self._last_observation = obs
         if _bound is not None:
+            admitted = _bound
+            if call_members is not None and sources_list == ["camera"]:
+                admitted = _bound | call_members  # BF-1026 S2: whatever the camera binding says
             fan_out_targets = [
-                aid for aid in self._observer_agent_ids if aid in _bound
+                aid for aid in self._observer_agent_ids if aid in admitted
             ]
         else:
             fan_out_targets = list(self._observer_agent_ids)
@@ -904,6 +917,8 @@ class VisionConsumer:
             if first_for_session:
                 self._sessions_with_observations.add(session_id)
             for agent_id in fan_out_targets:  # BF-1026 (#1960): only the members this frame was delivered to
+                if call_members is not None and agent_id not in call_members:
+                    continue  # BF-1026 S2: and, while a call runs, only those in it
                 try:
                     await self._observer.maybe_emit(
                         session_id=session_id,
@@ -1400,6 +1415,33 @@ class VisionConsumer:
                 "working memory but not in long-term store",
                 sha[:8], exc_info=True,
             )
+
+    async def _live_call_members(self) -> frozenset[str] | None:
+        """BF-1026 S2 (#1960): the members in a live call, or None: no call, a failed read, or a late one.
+
+        A failed or late read is logged at WARNING. A late one goes on in its worker thread, and its result is not used.
+        """
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(self._call_member_ids), timeout=_CALL_READ_LIMIT_S)
+        except Exception:  # BF-1026 S2: as without a call
+            logger.warning(
+                "BF-1026: the live calls could not be read within %.1fs; this frame is handled as if none ran",
+                _CALL_READ_LIMIT_S, exc_info=True,
+            )
+            return None
+
+    def _call_member_ids(self) -> frozenset[str] | None:
+        """BF-1026 S2: the participants of the threads in a live call (``is_live_call``), or None without one.
+
+        Reads what ``ChatThreadStore.list_threads`` returns by default. Synchronous: it runs in a worker thread.
+        """
+        store = getattr(self._runtime, "chat_thread_store", None)
+        if store is None:
+            return None
+        from probos.cognitive.live_call import is_live_call
+
+        calls = [thread for thread in store.list_threads() if is_live_call(thread)]
+        return frozenset(aid for thread in calls for aid in thread.participants) if calls else None
 
     def _filter_by_bound_sources(
         self, agent_ids: list[str], sources_list: list[str],
