@@ -1,5 +1,19 @@
 # ProbOS Progress
 
+**#1960 (2026-12-27), BF-1026 slice 2 -- in a live call, camera frames and proactive notices reach the member in the call.**
+- **Why.** In a video call with Ezri the camera was bound to another member, so the frames passed her by, and Reed was told that the camera had come on.
+- **Change.** While a call runs, a camera frame also goes to the members in it who have ambient vision, whatever the camera binding says. A proactive notice goes only to members in the call who got the frame. The other observers get the frames they got before. When the calls cannot be read within a second, the frame is handled as without a call.
+- **As before.** An explicit share, a screen frame, a member's own source binding and the vision grant. A forced describe still goes to each observer whose source binding admits it.
+- **On main for #1960.** A grant or a revoke works at once (slice 1), the two rules above, and a reply that does not wait for a slow describe but uses the last description, up to 120 seconds old. Each of the four cases the issue lists has a test.
+- **Contract.** `prompts/bf-1026-s2-frames-and-notices-follow-the-call.md`. Tests: `tests/test_bf1026_ambient_vision_live.py` (the grant) and `tests/test_bf1026_s2_frames_and_notices_follow_the_call.py` (the other three).
+
+**#1963 (2026-12-27), BF-1028 slice 3 -- a vision model that keeps failing is reported to the Bridge.**
+- **Why.** When the local vision model answered with junk, the ship discarded it and told nobody, so the crew had no new sight and the Captain did not know why.
+- **Change.** Three unusable answers in a row post one advisory in the ship's channel, with an info notification to the Captain. It is raised at most once for each run of failures; the alert cooldown and the Captain's mute apply (key `vision_health`).
+- **Also.** An ambient frame that arrives while the model is at work is dropped, and the supervisor's baseline and last admission time stay as they were. The next frame it may admit is compared with that baseline; the minimum interval applies as before.
+- **Not built.** A reload of the model.
+- **Contract.** `prompts/bf-1028-s3-a-failing-vision-model-is-reported-to-the-bridge.md`. Tests: `tests/test_bf1028_s3_a_failing_vision_model_is_reported.py`.
+
 **#2066 (2026-12-27), AD-1421 slice 3 -- asked in the Ward Room about its agent work, an agent can see the calls it made.**
 - **Why.** The report of agent work names the tools and the trace, but the agent that ran it was asked "why" with no list of its calls.
 - **Change.** With `dm_agentic.own_trace_context_enabled` on, a Ward Room prompt lists the recorded calls of agent work that the thread names and this agent ran, masked and bounded as in slice 1. The runner now stores who ran the work beside the result; an older result gives no list.

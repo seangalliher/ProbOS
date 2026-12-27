@@ -10,6 +10,19 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1960 -- BF-1026 slice 2: a call adds its members to a camera binding, and keeps notices inside it (2026-12-27, #1960)
+- **The rule.** Frames are added, notices are narrowed. A thread marked as a live call names its members; the consumer reads it when a described frame's delivery or notice can depend on it, waits at most a second, and keeps no copy. A read that fails or is late counts as no call.
+- **A call is no grant.** A member without ambient vision gets nothing from it, and an explicit share stays with the member the Captain named.
+- **A forced describe keeps its reach.** A group round describes once for the whole room; holding that frame to a camera binding would take sight from the members beside the bound one.
+- **Accepted.** A call that was never ended keeps notices to its members until it is ended.
+- **Rejected.** Frames only for the call, the thread id on each upload, and a copy of the call's state in the consumer.
+
+### #1963 -- BF-1028 slice 3: a run of failures is one alert (2026-12-27, #1963)
+- **The rule.** Three unusable vision answers in a row make a run, and a usable answer ends it. A run is told at most once; if the alert service holds it back or the post fails, the next unusable answer of that run asks again. A post that fails after its run ended changes nothing in a later run.
+- **An advisory, not an alert.** The model server can recover by itself, and the ship does not restart it.
+- **An ambient frame that arrives during a describe is not shown to the supervisor.** Its baseline and minimum interval stay as they were. Forgetting the baseline instead would score the next admitted frame 1.0, above the notice threshold, whatever it shows.
+- **Rejected.** The count since start as a trigger, the cooldown as the only limit, a new event type.
+
 ### #2066 -- AD-1421 slice 3: the run's own record says whose trace it is (2026-12-27, #2066)
 - **The rule.** An agent is shown a trace in the Ward Room when the thread names the work and the work's result names that agent as the one that ran it.
 - **The assignee is not used.** An operator can change it on finished work.
