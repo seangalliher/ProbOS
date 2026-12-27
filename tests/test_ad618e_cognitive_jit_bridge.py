@@ -163,7 +163,7 @@ class TestEventHandlingHappyPath:
         )
         await bridge.on_step_completed(_envelope(action="cognitive_skill"))
         skill_bridge.record_skill_exercise.assert_not_awaited()
-        skill_service.record_exercise.assert_awaited_once_with("agent_1", "duty_execution")
+        skill_service.record_exercise.assert_awaited_once_with("agent_1", "duty_execution", source="duty")
 
     @pytest.mark.asyncio
     async def test_on_step_completed_auto_acquires(self):

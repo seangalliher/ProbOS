@@ -1023,7 +1023,7 @@ async def test_chain_round_completed_that_fails_is_one_warning_and_not_retried(
     class Counting(AgentSkillService):
         calls = 0
 
-        async def record_exercise(self, agent_id: str, skill_id: str) -> Any:
+        async def record_exercise(self, agent_id: str, skill_id: str, *, source: Any = None) -> Any:
             Counting.calls += 1
             raise RuntimeError(SENTINEL)
 

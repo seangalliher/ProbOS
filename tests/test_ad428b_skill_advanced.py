@@ -362,7 +362,7 @@ class _FakeSkillService:
     async def get_profile(self, agent_id: str) -> SkillProfile | None:
         return self._profiles.get(agent_id)
 
-    async def record_exercise(self, agent_id: str, skill_id: str) -> None:
+    async def record_exercise(self, agent_id: str, skill_id: str, *, source: Any = None) -> None:
         self.exercises.append((agent_id, skill_id))
 
 

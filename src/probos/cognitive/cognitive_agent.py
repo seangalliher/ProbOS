@@ -8101,6 +8101,9 @@ class CognitiveAgent(BaseAgent):
             except Exception:
                 logger.debug("AD-589: Counselor introspective update failed", exc_info=True)
 
+        # AD-1379 S1: a skill used while answering a qualification probe is practice, not real work.
+        _practice = bool(intent.params.get("_qualification_test"))
+
         # AD-596c: Record cognitive skill exercise (fire-and-forget)
         if cognitive_skill_instructions and skill_entries:
             _bridge = getattr(self, '_skill_bridge', None)
@@ -8108,7 +8111,7 @@ class CognitiveAgent(BaseAgent):
                 try:
                     import asyncio
                     asyncio.create_task(
-                        _bridge.record_skill_exercise(self.id, skill_entries[0])
+                        _bridge.record_skill_exercise(self.id, skill_entries[0], practice=_practice)
                     )
                 except Exception:
                     logger.debug("AD-596c: Exercise recording task creation failed", exc_info=True)
@@ -8122,7 +8125,7 @@ class CognitiveAgent(BaseAgent):
                     try:
                         import asyncio
                         asyncio.create_task(
-                            _bridge.record_skill_exercise(self.id, _aug_entry)
+                            _bridge.record_skill_exercise(self.id, _aug_entry, practice=_practice)
                         )
                     except Exception:
                         logger.debug("AD-626: Aug skill exercise recording failed", exc_info=True)

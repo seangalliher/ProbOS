@@ -604,6 +604,48 @@ class ProficiencyLevel(int, _Enum):
     SHAPE = 7     # Expert+: sets direction for the domain
 
 
+class ExerciseSource(str, _Enum):
+    """AD-1379 S1 (#1945): what an exercise of a skill was. All count; they are not the same evidence."""
+    DUTY = "duty"           # Real work: a post, a bill step, a skill used in an ordinary turn
+    PRACTICE = "practice"   # A lesson, a drill, a qualification probe or a holodeck run
+    DREAM = "dream"         # Replayed while dreaming
+
+
+_EXERCISE_LABELS: dict[ExerciseSource, str] = {
+    ExerciseSource.DUTY: "in real work",
+    ExerciseSource.PRACTICE: "in practice",
+    ExerciseSource.DREAM: "replayed in dreams",
+}
+
+
+def _day(at: float) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(at))
+
+
+def _usable_sources(stored: Any, exercise_count: Any) -> dict[str, dict[str, Any]] | None:
+    """AD-1379 S1: a row's ``exercise_sources``, or None when they cannot be true of a record with this count.
+
+    One bad entry refuses them all: when they disagree with the count, nothing says which one is wrong.
+    """
+    try:
+        sources = json.loads(stored or "{}")
+        left = exercise_count
+        for name, tally in sources.items():
+            ExerciseSource(name)
+            count, last = tally["count"], tally["last"]
+            left -= count
+            if (
+                type(exercise_count) is not int  # a REAL counter rounds, so no tally can be checked against it
+                or len(tally) != 2 or type(count) is not int or count < 1 or left < 0
+                or type(last) not in (int, float) or last < 0
+            ):
+                return None
+            _day(last)
+        return sources
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError):
+        return None  # not JSON, not the expected shape, an unknown source, or a time that no date can show
+
+
 # ---------------------------------------------------------------------------
 # Data classes
 # ---------------------------------------------------------------------------
@@ -642,6 +684,8 @@ class AgentSkillRecord:
     suspended: bool = False     # True if model lacks required capabilities
     assessment_history: list[dict] = field(default_factory=list)
         # [{timestamp, level, source, notes}]
+    # AD-1379 S1: {ExerciseSource value: {"count", "last"}}. An exercise with no stated source is only in exercise_count.
+    exercise_sources: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for API/persistence."""
@@ -655,7 +699,46 @@ class AgentSkillRecord:
             "exercise_count": self.exercise_count,
             "acquisition_source": self.acquisition_source,
             "suspended": self.suspended,
+            "state": self.state,
+            "state_reason": self.state_reason,
+            "exercise_sources": self.exercise_sources,
         }
+
+    @property
+    def state(self) -> str:
+        """AD-1379 S1: ``"latent"`` (no exercise on record) or ``"exercised"``. Derived on read, never stored.
+
+        There is no ``"proven"``: nothing stored ties a passed qualification to the model and execution
+        profile that passed it, so a pass must not read as proof.
+        """
+        return "exercised" if isinstance(self.exercise_count, (int, float)) and self.exercise_count > 0 else "latent"
+
+    @property
+    def state_reason(self) -> str:
+        """AD-1379 S1: why the record is in its ``state``, from what is stored and nothing else."""
+        if self.state == "latent":
+            reason = (
+                "No exercise is on record: the model may be able to do this, and nothing shows that the agent has done it yet."
+            )
+        else:
+            parts: list[str] = []
+            unstated = self.exercise_count
+            for source, label in _EXERCISE_LABELS.items():
+                tally = self.exercise_sources.get(source.value)
+                if tally:
+                    parts.append(f"{tally['count']} {label} (last {_day(tally['last'])})")
+                    unstated -= tally["count"]
+            if unstated > 0:
+                parts.append(f"{unstated} with no source on record")
+            reason = f"Exercises on record: {', '.join(parts)}."
+        if isinstance(self.assessment_history, list) and any(
+            isinstance(entry, dict) and entry.get("source") == "qualification" for entry in self.assessment_history
+        ):
+            reason += (
+                " A qualification is noted in its history, but not the model and profile that passed it, "
+                "so the skill does not read as proven."
+            )
+        return reason
 
 
 @dataclass
@@ -1330,6 +1413,8 @@ class AgentSkillService:
             self._connection_factory = default_factory
         # AD-628a: skill telemetry emitter slot (registered via set_event_emitter)
         self._event_emitter: Callable[[Any, dict[str, Any]], None] | None = None
+        # AD-1379 S1: (agent, skill) pairs already warned about, so that a console that reads often logs once
+        self._unusable_sources: set[tuple[str, str]] = set()
 
     def set_event_emitter(self, emitter: "Callable[[Any, dict[str, Any]], None] | None") -> None:
         """Register an event emitter for skill telemetry (AD-628a).
@@ -1360,6 +1445,12 @@ class AgentSkillService:
             self._db.row_factory = aiosqlite.Row
             await self._db.executescript(_SCHEMA)
             await self._db.commit()
+            # AD-1379 S1: added once to a table from before it. No stored row is rewritten; each reads '{}'.
+            async with self._db.execute("PRAGMA table_info(agent_skills)") as cur:
+                columns = {row["name"] async for row in cur}
+            if "exercise_sources" not in columns:
+                await self._db.execute("ALTER TABLE agent_skills ADD COLUMN exercise_sources TEXT DEFAULT '{}'")
+                await self._db.commit()
 
     async def stop(self) -> None:
         if self._db:
@@ -1367,6 +1458,17 @@ class AgentSkillService:
             self._db = None
 
     def _row_to_record(self, row) -> AgentSkillRecord:
+        sources = _usable_sources(row["exercise_sources"], row["exercise_count"] or 0)
+        if sources is None:
+            sources = {}  # AD-1379 S1: the count stands, and its sources read as not on record
+            key = (row["agent_id"], row["skill_id"])
+            if key not in self._unusable_sources:
+                self._unusable_sources.add(key)
+                logger.warning(
+                    "AD-1379: the stored exercise sources of agent %s for skill %s are not usable and read as not on "
+                    "record. The exercise count stands, and the next write of the record replaces them. Stored: %.200r",
+                    *key, row["exercise_sources"],
+                )
         return AgentSkillRecord(
             agent_id=row["agent_id"],
             skill_id=row["skill_id"],
@@ -1377,6 +1479,7 @@ class AgentSkillService:
             acquisition_source=row["acquisition_source"] or "commissioning",
             suspended=bool(row["suspended"]),
             assessment_history=json.loads(row["assessment_history"] or "[]"),
+            exercise_sources=sources,
         )
 
     async def acquire_skill(
@@ -1499,13 +1602,24 @@ class AgentSkillService:
         })
         return record
 
-    async def record_exercise(self, agent_id: str, skill_id: str) -> AgentSkillRecord | None:
-        """Record that an agent exercised a skill (resets decay timer)."""
+    async def record_exercise(
+        self, agent_id: str, skill_id: str, *, source: ExerciseSource | str | None = None,
+    ) -> AgentSkillRecord | None:
+        """Record that an agent exercised a skill (resets decay timer).
+
+        AD-1379 S1: ``source`` says what the exercise was. A caller that cannot say leaves it out, and the
+        record then reads "with no source on record". An unknown source raises ``ValueError`` and counts nothing.
+        """
+        stated = None if source is None else ExerciseSource(source).value
         record = await self._get_record(agent_id, skill_id)
         if not record:
             return None
         record.last_exercised = time.time()
         record.exercise_count += 1
+        if stated is not None:
+            tally = record.exercise_sources.setdefault(stated, {"count": 0})
+            tally["count"] += 1
+            tally["last"] = record.last_exercised
         await self._upsert_record(record)
         # AD-628a: SKILL_EXERCISED telemetry
         from probos.events import EventType as _ET
@@ -1765,12 +1879,12 @@ class AgentSkillService:
         await self._db.execute(
             "INSERT OR REPLACE INTO agent_skills "
             "(agent_id, skill_id, proficiency, acquired_at, last_exercised, "
-            "exercise_count, acquisition_source, suspended, assessment_history) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "exercise_count, acquisition_source, suspended, assessment_history, exercise_sources) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (record.agent_id, record.skill_id, record.proficiency.value,
              record.acquired_at, record.last_exercised, record.exercise_count,
              record.acquisition_source, int(record.suspended),
-             json.dumps(record.assessment_history)),
+             json.dumps(record.assessment_history), json.dumps(record.exercise_sources)),
         )
         await self._db.commit()
 

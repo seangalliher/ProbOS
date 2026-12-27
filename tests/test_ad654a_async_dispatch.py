@@ -824,7 +824,7 @@ class TestWardRoomPostPipeline:
             thread_id="t1", event_type="ward_room_post_created",
         )
         mock_runtime.skill_service.record_exercise.assert_awaited_once_with(
-            "agent-001", "communication",
+            "agent-001", "communication", source="duty",
         )
 
     @pytest.mark.asyncio

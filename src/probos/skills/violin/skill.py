@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from probos.skill_framework import AgentSkillService, ProficiencyLevel, SkillCategory, SkillDefinition
+from probos.skill_framework import AgentSkillService, ExerciseSource, ProficiencyLevel, SkillCategory, SkillDefinition
 from probos.skills.nature import NatureRow, new_row_id
 from probos.skills.violin.lesson import normalise_timeline
 from probos.skills.violin.qualification import NAME, LessonAtClose, grade
@@ -110,7 +110,7 @@ class ViolinSkillChain:
             logger.warning("AD-1378 S2: lesson %s: no agent could be read from the record, so no exercise was recorded", lesson_id)
             return
         try:
-            exercised = await self._skills.record_exercise(agent_id, VIOLIN_BY_EAR.skill_id)
+            exercised = await self._skills.record_exercise(agent_id, VIOLIN_BY_EAR.skill_id, source=ExerciseSource.PRACTICE)
         except Exception:
             logger.warning(
                 "AD-1378 S2: lesson %s: an exercise of the %s skill could not be recorded", lesson_id, VIOLIN_BY_EAR.skill_id, exc_info=True

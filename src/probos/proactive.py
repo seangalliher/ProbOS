@@ -3305,7 +3305,9 @@ class ProactiveCognitiveLoop:
                 # AD-428: Record exercise of Communication PCC
                 if hasattr(rt, 'skill_service') and rt.skill_service:
                     try:
-                        await rt.skill_service.record_exercise(agent.id, "communication")
+                        from probos.skill_framework import ExerciseSource
+
+                        await rt.skill_service.record_exercise(agent.id, "communication", source=ExerciseSource.DUTY)
                     except Exception:
                         logger.debug("Skill exercise recording failed", exc_info=True)
 
