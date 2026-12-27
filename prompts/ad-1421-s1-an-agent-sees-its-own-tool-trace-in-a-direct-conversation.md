@@ -1,13 +1,13 @@
 # AD-1421 slice 1: in a direct conversation, an agent sees the ship's tool trace of its own recent replies
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 (v1.1, after review round 1; section 15), 2026-12-26 (v1.2, after review round 2; section 16)
-**Status:** v1.2, ready for build and review round 3. I executed nothing: every line number, count and red or green below comes from reading. **Owning issue:** #2066 (AD-1421), which stays on the board after this slice for slices 2 to 4. Each commit body ends with `Refs #2066.`; only the repository's standing attribution trailer follows it.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 (v1.1, after review round 1; section 15), 2026-12-26 (v1.2, after review round 2; section 16), 2026-12-27 (v1.3, after the failed broad gate `ad1362b1421`; section 17)
+**Status:** v1.3, built and reviewed at v1.2; one repair to make, Q-S, which changes no source and no test; then the census test and a new broad gate. I executed nothing: every line number, count and red or green below comes from reading. **Owning issue:** #2066 (AD-1421), which stays on the board after this slice for slices 2 to 4. Each commit body ends with `Refs #2066.`; only the repository's standing attribution trailer follows it.
 **Dependencies:** AD-1151 (the trace), AD-1203 (the reference on a reply row), AD-1171 (`load_trace`), AD-1243 (`build_consulted_receipt`), AD-1028 (prompt sections), BF-1013 S2 (the read pattern). All are in the base.
 **Base:** `46604f0b59c14ae18c56be4911671078c467fd33` (main `1462b367a` and the three commits of AD-1362, #1859), read at `G:\tmp\pr-main-46604f0`. v1 stood on `f12477fd2`. Every SEARCH anchors on text; `base :N` is a reading aid.
 **Number:** AD-1421, existing. No new AD, BF or issue. (Ceiling today: AD-1435, `scripts/ad_ceiling.py`, from `git log --all`; not used.)
-**Kind:** one slice, three commits (contract, change, trackers): one review, one gate, one PR.
-**Size:** one new product module, two product files changed by one block each, one hand-kept config document, three existing test files changed by one block each, one new test file with 35 nodes. One setting, off by default. All counts stand once, in section 11.
+**Kind:** one slice, four commits (contract, change, trackers, census row): one gate, one PR, shared with its batch.
+**Size:** one new product module, two product files changed by one block each, one hand-kept config document, one row in the stasis census (v1.3), three existing test files changed by one block each, one new test file with 35 nodes. One setting, off by default. All counts stand once, in section 11.
 **Text:** all new text is ASCII and holds none of the three word stems the request names, with one exception: the three test lines that hand the attachment store's own shutdown method to `addfinalizer`. Tracker and commit text hold none of the status words of `_STATUS_PATTERNS` (`scripts/gen_ad_ledger.py:137`). Commit subjects carry no `AD-` or `BF-` token.
 
 **Captain's standing rules (2026-12-22), for every Builder, orchestrator and reviewer command in this item:**
@@ -126,7 +126,9 @@ The agent is told: these are recorded calls and not its memory; results are not 
 | C1 | Q-M, Q-A, Q-C, Q-P1, Q-P2, Q-X1, Q-X2, Q-X3, Q-T, then the two generators of section 6. Subject: `cognition: show an agent its own recent tool trace in a direct conversation, off by default` |
 | F1 | The focused commands of section 8, then the mutation table |
 | C2 | Q-K1, Q-K2, then `PY scripts/gen_ad_ledger.py`. Subject: `docs(trackers): record the own-trace section of #2066 and regenerate the ledger pair` |
-| Gate | Once, after review: `PY scripts/run_test_gate.py --label ad1421-s1 --receipt logs/gates/ad1421-s1.receipt.json` |
+| C3 (v1.3) | F1-E red first; then Q-S and this contract at v1.3, on top of the batch head; then F1-E green. Subject: `docs(census): class the age label of the own-trace section (#2066)` |
+| Merge (v1.3) | `origin/main` into the batch, then `PY scripts/gen_ad_ledger.py` and `--check`; then F1-E and F2 on the merged tree |
+| Gate | Once for the batch, on that merged head, with a new label: `PY scripts/run_test_gate.py --label <batch> --receipt logs/gates/<batch>.receipt.json`. Gate `ad1362b1421` was red and is no evidence for a push |
 
 Each commit body ends with `Refs #2066.` The PR body ends the same way and uses no keyword that would end the issue. Put the date of C2 in its two placeholders.
 
@@ -168,6 +170,8 @@ T13's new line and T1 to T12, T14 and T15 are green there.
 
 **Existing tests that pin what changes:** `tests/test_ad1270e1_config_facade.py` (field count), `tests/test_ad1152_agentic_correlation.py` (default-config observation), `tests/test_ad1270e2i_agentic_models.py` (the `DmAgenticConfig` dump). The other files that call `_build_user_message` stay as they are, because the switch is off and must be the literal `True`.
 
+**One existing test reads the new source text (v1.3; v1 to v1.2 missed it):** `tests/test_ad1375_s1a_conclusions_and_census.py` counts wall-age lines in every module under `src/probos` and wants one row for each in `docs/development/stasis-census.md`. The test does not change; the document gets the row (Q-S).
+
 ## 6. Generated and checked files
 
 | File | Moves | Command |
@@ -176,6 +180,7 @@ T13's new line and T1 to T12, T14 and T15 are green there.
 | `docs/development/config-facade-baseline.yaml` | generated, six lines: `canonical_dump_leaves` 1926 to 1927, `field_definitions` 1928 to 1929, `canonical_dump_sha256`, one new field line (before base `:1555`), and `schema_sha256` of `DmAgenticConfig` (expected `97ea5f2e...`, as in v1, because that model is the same) and of `SystemConfig`. v1 named only two of the six | `PY -P scripts/check_config_facade.py --update-baseline`, then `--check` |
 | `docs/development/config-profiles.yaml` | by hand: Q-P1 (counts), Q-P2 (row) | `PY -P scripts/check_config_profiles.py --check`. Do NOT run its `--update-baseline`: a classified flag gets a row in `flags` |
 | `docs/development/open-ads-report.md`, `docs/development/ad-ledger-snapshot.json` | generated, in C2: the git snapshot line (time, head, subject count) and the two `PROGRESS.md` line numbers, 3511 to 3519 and 3517 to 3525 (Q-K1 adds 8 lines) | `PY scripts/gen_ad_ledger.py`, then `--check` |
+| `docs/development/stasis-census.md` (v1.3, C3) | by hand: Q-S, one row; the tripwire table goes from 45 rows to 46 | `PY -m pytest tests/test_ad1375_s1a_conclusions_and_census.py -q -n 0` |
 
 `config/system.yaml` does not change.
 
@@ -225,7 +230,7 @@ T13's new line and T1 to T12, T14 and T15 are green there.
 
 Changed since v1.1: M5 (file, text, count), M14 and M18 (count); M26 to M36 are new. The other counts stand. Each Old text stands once in its file.
 
-**Campaign of record:** one run of this table (36 mutants and one control) on C1, with the C1 tree id and the sha256 of the three product files and the test file. If one differs later, rerun all: the run is short.
+**Campaign of record:** one run of this table (36 mutants and one control) on C1, with the C1 tree id and the sha256 of the three product files and the test file. If one differs later, rerun all: the run is short. v1.3 changes none of the four, so the campaign stands.
 
 ## 8. Focused commands and review brief
 
@@ -233,6 +238,7 @@ Changed since v1.1: M5 (file, text, count), M14 and M18 (count); M26 to M36 are 
 - **F1-B:** `PY -m pytest tests/test_ad1270e1_config_facade.py tests/test_ad1270e2i_agentic_models.py tests/test_ad1152_agentic_correlation.py tests/test_ad1185_config_profiles.py -q -n 0`.
 - **F1-C, neighbours:** `PY -m pytest tests/test_ad1357_context_manifest.py tests/test_bf1013_s2_earlier_turn_lookup.py tests/test_ad1243_consulted_evidence.py tests/test_ad1156_plan_execute_mode.py tests/test_ad1203_turn_provenance.py tests/test_conftest_attachment_store_cache_isolation.py -q -n 0`, and the AD-1028 golden tests. (v1.1 adds the last file: T15 leaves one entry in the store cache, which the autouse cleaner in `tests/conftest.py:267` removes.)
 - **F1-D:** the three `--check` commands of section 6.
+- **F1-E, global scans (v1.3):** `PY -m pytest tests/test_ad1375_s1a_conclusions_and_census.py -q -n 0` (4 nodes). Before Q-S: 1 failed, 3 passed, and the failure names `src/probos/cognitive/own_trace.py` alone. After Q-S: 4 passed. The other tests that read all of `src/probos` passed in gate `ad1362b1421` on the same source, so this repair does not run them again.
 - **F2 (C2):** `PY scripts/gen_ad_ledger.py --check`, then `PY -m pytest tests/test_ad1184_ad_ledger.py -q -n 0`.
 - `git diff --check` before each commit.
 
@@ -300,8 +306,9 @@ How a trace is written, stored, removed or keyed; who may read one through a rou
 3. The three `--check` commands and the ledger check pass.
 4. The step 1 table is posted on #2066, and the state providers are a checklist item on #2073. The orchestrator does both.
 5. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+6. F1-E is red before Q-S and green after it, and C3 holds exactly two paths (v1.3).
 
-**Counts for the build script:** 11 blocks: 2 new files (Q-M, Q-T) and 9 SEARCH/REPLACE (Q-A, Q-C, Q-P1, Q-P2, Q-X1, Q-X2, Q-X3 in C1; Q-K1, Q-K2 in C2). One SEARCH/REPLACE per file, except two in `config-profiles.yaml`. Fields 1928 to 1929. Booleans 461 to 462; default false 241 to 242; default true 220; armed 86; never armed 155 to 156. New test functions: 18; new nodes: 35. Red before: 35 on the unchanged base, 5 on v1.1's product. Mutants: 36 and one control. Changed since v1.1: Q-M, Q-A, Q-T. Unchanged since v1.1: Q-C, Q-P1, Q-P2, Q-X1, Q-X2, Q-X3, Q-K1, Q-K2.
+**Counts for the build script:** 12 blocks: 2 new files (Q-M, Q-T) and 10 SEARCH/REPLACE (Q-A, Q-C, Q-P1, Q-P2, Q-X1, Q-X2, Q-X3 in C1; Q-K1, Q-K2 in C2; Q-S in C3). One SEARCH/REPLACE per file, except two in `config-profiles.yaml`. Paths per commit: C0 1, C1 10, C2 4, C3 2 (this contract again, and the census); 16 different paths in all. Fields 1928 to 1929. Booleans 461 to 462; default false 241 to 242; default true 220; armed 86; never armed 155 to 156. New test functions: 18; new nodes: 35. Red before: 35 on the unchanged base, 5 on v1.1's product. Mutants: 36 and one control. Changed since v1.1: Q-M, Q-A, Q-T. Unchanged since v1.1: Q-C, Q-P1, Q-P2, Q-X1, Q-X2, Q-X3, Q-K1, Q-K2. New in v1.3: Q-S; every other block is as in v1.2.
 
 ## 12. Implementation blocks
 
@@ -1288,6 +1295,24 @@ Civilization (Phases 31-36)
 
 ```
 
+### Census row (C3, v1.3)
+
+### Q-S: `docs/development/stasis-census.md` (base `:55-56`, the tripwire table)
+
+The table is in file-path order: the new row stands after `orientation.py` and before `peer_observation_monitor.py`. The file has CRLF line ends in the checkout I read; keep them.
+
+SEARCH:
+```markdown
+| `src/probos/cognitive/orientation.py` | `time.time() - birth_ts` | `build_orientation`, the agent's age (#2116 B7) | W | `proactive.py` overwrites it for the only reader, `render_proactive_orientation`. |
+| `src/probos/cognitive/peer_observation_monitor.py` | `now - o.timestamp` | not classified here | S2 | |
+```
+REPLACE:
+```markdown
+| `src/probos/cognitive/orientation.py` | `time.time() - birth_ts` | `build_orientation`, the agent's age (#2116 B7) | W | `proactive.py` overwrites it for the only reader, `render_proactive_orientation`. |
+| `src/probos/cognitive/own_trace.py` | `now - row.created_at` | `_reply_lines`, the "N ago" label of a traced reply (AD-1421) | W | Display; a stored reply survives a restart, so a stop may lie between the two times. Which replies are shown goes by row order, not by age. |
+| `src/probos/cognitive/peer_observation_monitor.py` | `now - o.timestamp` | not classified here | S2 | |
+```
+
 ## 13. Verified Against Codebase and Absence Verified (2026-12-26)
 
 Read with Grep and Read at `G:\tmp\pr-main-f12477f` for v1. The readings that moved on the new base are in section 15; `cognitive_agent.py`, `config_models/agentic.py`, `routers/chat.py`, `attachments/`, `trace_analysis.py`, `trace_evidence.py` and `tests/test_ad1270e2i_agentic_models.py` are the same on both. Line numbers are readings; the orchestrator runs them.
@@ -1340,6 +1365,21 @@ HOLDS: for the files searched. A turn with a conversation id and a traced own ro
 **A6. CLAIM:** the names are new.
 RUN: Grep `own_trace` over the base.
 FOUND: none.
+HOLDS: yes.
+
+**A7 (v1.3). CLAIM:** one census row is missing for this slice, and no other.
+RUN: the three patterns of `tests/test_ad1375_s1a_conclusions_and_census.py:28-32`, joined, by Grep in count mode over `src/probos` of the gated head `ea7665e2b`; and the rows of the tripwire table (`stasis-census.md:29-73`).
+FOUND: 46 lines in 26 files; 45 rows in 25 files. The one file without a row is `cognitive/own_trace.py`, one line (`:110`).
+HOLDS: yes. v1 to v1.2 named the tests that pin the changed names and searched for no test that reads source text; section 5's list was short by this one.
+
+**A8 (v1.3). CLAIM:** the age in that line decides nothing.
+RUN: Grep `\bage\b|created_at` over `own_trace.py` at `ea7665e2b`.
+FOUND: two lines: `:110` computes it, `:111` prints it.
+HOLDS: yes. The replies are chosen at `:154-168`: newest rows, valid ref, first three.
+
+**A9 (v1.3). CLAIM:** the census document has one reader in code.
+RUN: Grep `stasis-census` over the base (`py`, `md`, `yml`, `yaml`, `json`).
+FOUND: in code, that one test (`:5`, `:26`, `:137`); the other hits are `DECISIONS.md`, `PROGRESS.md` and contracts.
 HOLDS: yes.
 
 ## 14. Prior Art and Blind Spots
@@ -1419,3 +1459,29 @@ Review round 2 was NOT READY: N1 (P2, injected only, a regression against the ba
 **Which errors warn, exactly:** one warning for each `Exception` that reaches a guard. None for an `AttributeError` from the seven reads in Declared 7. An `AttributeError` from any other read (`params.get`, `observation.get`, a row) does warn. A cancellation passes through.
 
 **What to run again:** F0, F0-v1.1, F1-A, F1-B, F1-C and the whole mutation table, because both product files and the test file changed. F1-D and F2 cover files that v1.2 does not change; they are short, so run them on the final tree. Commit subjects do not change. In the PR paragraph only the node count moves: 35.
+
+## 17. Revision 3 (v1.3, 2026-12-27, after the failed broad gate `ad1362b1421`)
+
+**What failed.** One node of the gate on `ea7665e2b`: `test_every_wall_age_line_under_src_probos_has_a_census_row_and_every_row_a_line` in `tests/test_ad1375_s1a_conclusions_and_census.py`; 64,571 passed. The new line `age = format_duration(now - row.created_at)` (`own_trace.py:110`) had no row in the census of AD-1375. The code is right; the record of it was missing.
+
+**The class is W.** The census gives W to "a label of when something happened" and says that BF-1018 keeps display on wall time. This line is such a label: "Reply N ago" tells the agent when the reply was written. The row survives a restart, so a stasis can lie between the two times; for a label that changes nothing, because the reply was written that long ago in the world where the Captain asks. The same test file pins this for a conclusion restored after three days: its label reads "72.1h ago" while its thirty-minute window runs on the vessel clock (`:90`).
+
+| Class | Would be right if | Here |
+|---|---|---|
+| **W, chosen** | the age is shown | yes, and only shown (A8) |
+| A or F | the age decided what is kept, shown or ranked, so that a stasis could wrongly age it | no: the replies are chosen by row order |
+| R | both times were always taken in one run | no: the rows are stored |
+
+If a later slice drops or ranks replies by age, that new line needs its own row and the vessel clock.
+
+**Options for the repair:**
+
+| Rank | Option | Judgment |
+|---|---|---|
+| **1, chosen** | One row (Q-S) | What the test asks for; source and tests stay as reviewed |
+| 2 | Rename the variable so that no pattern matches | Hides a wall-age reader from the census |
+| 3 | Use `active_age` | A wrong label after a stasis, and a source change to reviewed code |
+
+**Review.** C3 changes no source, no test, no public name and no generated file. The order to review applies to a commit that changes source, and a repair after a failed gate counts as a round only when it needs a re-review; this one does not. In its place stand F1-E red before and green after, the two-path check of C3, and the new gate. The test counts rows and does not judge the class; the reason for W is above. If C3 holds any other path, it needs a review.
+
+**What to run:** F1-E before and after Q-S; F1-E and F2 on the merged tree; the gate. Not again: F0, F1-A to F1-C and the mutation table, because no file they read has changed. The PR paragraph gains one sentence: the census of wall-age lines holds a row for the new label.
