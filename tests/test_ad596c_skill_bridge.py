@@ -218,7 +218,7 @@ async def test_record_exercise_happy_path():
     bridge._service.record_exercise.return_value = MagicMock()
     entry = make_entry(skill_id="skill_a")
     await bridge.record_skill_exercise("agent_1", entry)
-    bridge._service.record_exercise.assert_called_once_with("agent_1", "skill_a")
+    bridge._service.record_exercise.assert_called_once_with("agent_1", "skill_a", source="duty")
 
 
 @pytest.mark.asyncio

@@ -256,5 +256,5 @@ class TestSkillReinforcement:
         await loop._extract_and_execute_actions(agent, "Text [ENDORSE abc UP]")
 
         runtime.skill_service.record_exercise.assert_called_once_with(
-            "agent-123", "communication"
+            "agent-123", "communication", source="duty"
         )
