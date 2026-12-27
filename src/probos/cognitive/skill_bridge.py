@@ -187,8 +187,12 @@ class SkillBridge:
         self,
         agent_id: str,
         entry: CognitiveSkillEntry,
+        *,
+        practice: bool = False,
     ) -> None:
         """Record that an agent activated a cognitive skill.
+
+        AD-1379 S1: it counts as real work, or as practice with ``practice`` (a qualification probe).
 
         If entry.skill_id is empty: no-op (ungoverned skill, no proficiency tracking).
         If agent has no record for skill_id: auto-acquire at FOLLOW (1).
@@ -200,7 +204,10 @@ class SkillBridge:
 
         try:
             # Check if agent has this skill; auto-acquire if not
-            record = await self._service.record_exercise(agent_id, entry.skill_id)
+            from probos.skill_framework import ExerciseSource
+
+            source = ExerciseSource.PRACTICE if practice else ExerciseSource.DUTY
+            record = await self._service.record_exercise(agent_id, entry.skill_id, source=source)
             if record is None:
                 # Agent doesn't have this skill yet — auto-acquire at FOLLOW
                 from probos.skill_framework import ProficiencyLevel
@@ -210,7 +217,7 @@ class SkillBridge:
                     source="cognitive_skill_activation",
                     proficiency=ProficiencyLevel.FOLLOW,
                 )
-                await self._service.record_exercise(agent_id, entry.skill_id)
+                await self._service.record_exercise(agent_id, entry.skill_id, source=source)
                 logger.info(
                     "AD-596c: Auto-acquired skill '%s' for %s via cognitive activation",
                     entry.skill_id, agent_id,

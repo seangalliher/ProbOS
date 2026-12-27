@@ -25,6 +25,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 ### BF-1144 -- a thread that fills the Ward Room has a way out (2026-12-26, #2034)
 - **The rule.** Back shows in every layout but the three panes, a wide DM included. When the focused control goes with the thread, the focus goes to the panel. The DM Log tab closes the open thread; its draft stays.
 
+### #1945 -- AD-1379 slice 1: a skill's state is worked out from evidence, never stored (2026-12-27, #1945)
+- **(a) Derived, not stored.** The state follows from the exercise count, and the reason from a tally per source kept in the same row. A stored state could disagree with its evidence. Old rows are not rewritten and say that no source is on record.
+- **Not proven, and it says so.** A crew qualification does not record the model or profile that passed it, so a pass is mentioned and does not count as proof. Slice 3 adds `proven` together with that evidence.
+- **(b) One clock.** Idle time will be measured with the vessel clock's `active_age`, so a stasis adds none. Stored times stay wall-clock.
+- **(c) Decay in shadow first.** `check_decay` is not wired: run daily it would lower a level again each day for the same idle time. Slice 2 reports what idleness would change, behind a switch that is off by default. The Captain rules on that evidence.
+- **(d) The caller says what an exercise was.** Work, practice or dream. A caller that says nothing is recorded as not stated, so forgetting can only understate. `acquisition_source` keeps its meaning: how the skill was first given.
+- **Rejected.** A stored state field; real work as the default source; wiring decay live.
+
 ### #1929 -- AD-1374 slice 3: a trial's invented words are spoken by the test, and shown only under the notice (2026-12-26, #1929)
 - **The rule.** In a qualification session no invented line speaks as the Captain or a crew member. The harness is the author, the names are roles in the test, and an invented memory says that the test supplied it.
 - **One carrier.** The notice and the scenario travel in the intent's `context`, the field that the Ward Room prompts already show as the thread. No prompt builder changes.

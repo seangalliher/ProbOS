@@ -2710,6 +2710,8 @@ class DreamingEngine:
             self, "_intent_skill_map", None
         ):
             return 0
+        from probos.skill_framework import ExerciseSource
+
         seen: set[tuple[str, str]] = set()
         reinforced = 0
         for ep in episodes:
@@ -2735,7 +2737,7 @@ class DreamingEngine:
                     continue
                 seen.add(key)
                 try:
-                    await self._skill_service.record_exercise(aid, skill_id)
+                    await self._skill_service.record_exercise(aid, skill_id, source=ExerciseSource.DREAM)
                     reinforced += 1
                 except Exception:
                     logger.debug(

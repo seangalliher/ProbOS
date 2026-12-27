@@ -13,7 +13,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from probos.skill_framework import ProficiencyLevel
+from probos.skill_framework import ExerciseSource, ProficiencyLevel
 
 if TYPE_CHECKING:
     from probos.cognitive.skill_bridge import SkillBridge
@@ -221,7 +221,7 @@ class BillJITBridge:
         proficiency level.
         """
         try:
-            record = await self._skill_service.record_exercise(agent_id, mapping.skill_id)
+            record = await self._skill_service.record_exercise(agent_id, mapping.skill_id, source=ExerciseSource.DUTY)
             if record is None:
                 # Auto-acquire at mapping's proficiency level
                 await self._skill_service.acquire_skill(
@@ -230,7 +230,7 @@ class BillJITBridge:
                     source="bill_step_completion",
                     proficiency=mapping.min_proficiency_to_acquire,
                 )
-                await self._skill_service.record_exercise(agent_id, mapping.skill_id)
+                await self._skill_service.record_exercise(agent_id, mapping.skill_id, source=ExerciseSource.DUTY)
                 logger.info(
                     "AD-618e: Auto-acquired skill '%s' for %s via bill step completion",
                     mapping.skill_id, agent_id,

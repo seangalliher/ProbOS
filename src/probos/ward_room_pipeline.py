@@ -420,7 +420,9 @@ class WardRoomPostPipeline:
         _rt = self._runtime
         if _rt and hasattr(_rt, 'skill_service') and _rt.skill_service:
             try:
-                await _rt.skill_service.record_exercise(agent.id, "communication")
+                from probos.skill_framework import ExerciseSource
+
+                await _rt.skill_service.record_exercise(agent.id, "communication", source=ExerciseSource.DUTY)
             except Exception:
                 logger.debug("AD-654a: Skill exercise recording failed for %s", agent.id, exc_info=True)
 
