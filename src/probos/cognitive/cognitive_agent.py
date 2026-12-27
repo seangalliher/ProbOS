@@ -7873,6 +7873,11 @@ class CognitiveAgent(BaseAgent):
         if not thread_id:
             return
 
+        # AD-1374 S3 (#1929): a probe's reply is read by its test. Its thread is not stored, so the post would raise,
+        # but the pipeline carries out the reply's actions first: a direct message about an invented event is real.
+        if intent.params.get("_qualification_test"):
+            return  # AD-1374 S3
+
         # Use runtime-stored pipeline (created in _apply_finalization)
         pipeline = getattr(_rt, "ward_room_post_pipeline", None)
         if not pipeline:

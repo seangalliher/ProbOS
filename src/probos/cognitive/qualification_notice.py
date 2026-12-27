@@ -15,7 +15,14 @@ Conditions, stated once (the trackers and the PR point here):
 - A probe sent through ``qualification_tests._probe_intent_result`` in a session carries the notice in
   ``NOTICE_PARAM``; ``CognitiveAgent._build_user_message`` shows it before the message on the direct-message path when
   the intent also carries ``_qualification_test``. A probe sent through ``communication_benchmarks._send_chain_probe``
-  carries none (its Ward Room path does not show it) and, in a session, is counted as sent without it.
+  in a session carries it in the intent's ``context`` (AD-1374 S3), ahead of the test's labelled scenario. The single
+  call and the chain's ANALYZE and COMPOSE show that field before any other scenario text; the title the single call
+  prints above it holds none. EVALUATE shows it after the draft and the analysis, which can repeat the scenario; a
+  probe does not reach that step today, because its thread is not stored and the chain's QUERY step fails. An
+  attention budget can leave the thread, notice and scenario together, out of the single-call prompt; no scenario text
+  is shown then.
+- A probe's reply is read by its test: ``CognitiveAgent._self_post_ward_room_response`` neither posts it nor carries
+  out its actions, in a session or not (AD-1374 S3).
 - A result row records ``given`` (each probe the test sent carried the notice), ``partial`` (some did), ``absent``
   (none did), ``no_probe`` (the test sent none), or "" (no session ran). A probe counted in an inherited session that
   ended before the test returned is still classified (BF-1101, #2200). ``run_test`` keeps a test's own value only
@@ -221,7 +228,10 @@ def probe_notice() -> str | None:
 
 
 def note_probe_without_notice() -> None:
-    """Count a probe sent now without the notice; nothing outside a session."""
+    """Count a probe sent now without the notice; nothing outside a session.
+
+    For a probe path that cannot show the notice. Since AD-1374 S3 no sender under ``src`` is one.
+    """
     state = current_session()
     if state is None:
         return

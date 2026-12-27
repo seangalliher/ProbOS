@@ -238,9 +238,10 @@ async def test_each_row_records_what_its_probes_carried(tmp_path: Path) -> None:
     try:
         results = await harness.run_all("agent-1", _Runtime(_Agent()))
         assert {r.test_name: r.notice_state for r in results} == {
-            "dm": "given", "wr": "absent", "both": "partial", "none": "no_probe",
+            # AD-1374 S3: the Ward Room path carries the notice too (S1 pinned "absent" and "partial" here)
+            "dm": "given", "wr": "given", "both": "given", "none": "no_probe",
         }
-        assert (await store.get_latest("agent-1", "both")).notice_state == "partial"
+        assert (await store.get_latest("agent-1", "both")).notice_state == "given"
     finally:
         await store.stop()
 
