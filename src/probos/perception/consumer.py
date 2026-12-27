@@ -47,6 +47,9 @@ _LatestFrameCandidate = tuple[str, float]
 #: BF-1085 (#1876 E2): the source a forced describe's synthetic intent carries; the frame's capture source is unknown.
 _FORCE_DESCRIBE_SOURCE = "force_describe"
 
+#: BF-1028 S3 (#1963): this many unusable answers one after another are raised as a Bridge alert.
+_UNUSABLE_RUN_FOR_ALERT = 3
+
 
 def parse_bound_agent_ids(raw: Any) -> frozenset[str] | None:
     """AD-742c: the uploader's ``bound_agent_ids`` intent param as a set, or ``None`` for no restriction.
@@ -298,6 +301,10 @@ class VisionConsumer:
         self._recent_decisions: _deque[tuple[float, str, str, float]] = _deque(maxlen=32)
         # BF-1028 (#1963): descriptions discarded since start (``is_usable_description``).
         self._unusable_descriptions: int = 0
+        # BF-1028 S3: the unusable answers since the last usable one, the number of that run, whether it was raised.
+        self._unusable_in_a_row: int = 0
+        self._unusable_run: int = 0
+        self._unusable_run_raised: bool = False
         # Set of agent_ids that should receive observations. For v1 this
         # is "every crew agent with vision_capable=True". The consumer
         # writes to each such agent's WorkingMemory on every flagged frame.
@@ -763,6 +770,10 @@ class VisionConsumer:
             logger.info("AD-733a: forced describe sha=%s (supervisor bypassed)", sha[:8])
             novelty_score = 1.0  # forced frames are "maximally novel" by operator decree
             self._recent_decisions.append((time.time(), "forced", sha[:8], 1.0))
+        elif self._describe_lock.locked():
+            # BF-1028 S3 (#1963): this frame is dropped below. The supervisor does not see it, so its baseline and its
+            # last admission time stay as they were.
+            novelty_score = 0.0  # not scored
         else:
             decision = self._supervisor.admit(frame_bytes)
             self._recent_decisions.append(
@@ -811,7 +822,11 @@ class VisionConsumer:
             )
             if not is_forced:
                 self._supervisor.forget_baseline()  # an unchanged scene is still undescribed
+            await self._note_unusable_answer()
             return None
+        self._unusable_in_a_row = 0  # a usable answer ends the run
+        self._unusable_run += 1
+        self._unusable_run_raised = False  # and the next run is raised again
 
         # 4) Write to every registered observer's WorkingMemory.
         # AD-733b: identity hook — once per session, ask the vision LLM
@@ -1119,6 +1134,35 @@ class VisionConsumer:
         plus the global slot. No-op on empty sha.
         """
         self._record_latest_frame(sha, session_id, captured_at)
+
+    async def _note_unusable_answer(self) -> None:
+        """BF-1028 S3 (#1963): count one more unusable answer, and raise the run as a Bridge alert when it is due.
+
+        Due: the run holds ``_UNUSABLE_RUN_FOR_ALERT`` answers and was not raised. ``check_vision_health`` applies the
+        cooldown and the Captain's marks (AD-580). When it gives no alert, or the post fails, the next unusable answer
+        of the same run asks again. A post that fails after its run ended changes nothing in a later run.
+        """
+        self._unusable_in_a_row += 1
+        if self._unusable_in_a_row < _UNUSABLE_RUN_FOR_ALERT or self._unusable_run_raised:
+            return
+        alerts = getattr(self._runtime, "bridge_alerts", None)
+        router = getattr(self._runtime, "ward_room_router", None)
+        if not alerts or not router:
+            return
+        posted = False
+        run = self._unusable_run
+        self._unusable_run_raised = True  # before the post: a usable answer during it starts a new run
+        try:
+            for alert in alerts.check_vision_health(self._unusable_in_a_row):
+                posted = await router.deliver_bridge_alert(alert)
+        except Exception:  # BF-1028 S3: the frame handling goes on
+            logger.warning(
+                "BF-1028: the vision-health alert was not posted; if this run of failures goes on, the next unusable "
+                "answer asks again", exc_info=True,
+            )
+        finally:
+            if not posted and run == self._unusable_run:  # a later run keeps its own mark
+                self._unusable_run_raised = False
 
     async def _describe(self, sha: str) -> str:
         """Call the vision LLM on a single frame. Returns description or empty string."""
