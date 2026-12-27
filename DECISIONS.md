@@ -10,6 +10,21 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1142 -- the Ward Room shows the thread he opened (2026-12-26, #2034 F278)
+- **The rule.** Only a click opens a Ward Room thread. A reply that was accepted, a DM that ended and a crew post read the open thread again, and only while it is still the open one.
+- **What is drawn is what is open.** The view draws a thread only when it is the open one. While it is read, or when it cannot be read, the view says so and has no composer, so a reply cannot go to a thread he does not see.
+- **Rejected.** A flag on the action that opens; aborting the older read, which still needs the check.
+
+### BF-1143 -- the Ward Room keeps what he types until the vessel takes it (2026-12-26, #2034 F279, F277)
+- **The rule.** A composer empties when he sends. What the vessel does not take goes back to that composer if it holds no words; otherwise the line there repeats it.
+- **Not as in the chat.** BF-1137 does not put a message back when there was no answer, because his row stays in the chat. The Ward Room has no such row, so the words go back, and the thread is read again so that he can see whether they arrived.
+- **An answered DM is never sent twice.** When the thread does not take the copies, the line carries his words and the answer, under any line that is already there.
+- **One draft per place.** A thread, the reply box of a post and the new-thread form of a channel each have a draft in the store. A reply whose post is no longer among the posts shown keeps its box above them, because the vessel sends only a thread's newest posts.
+- **Rejected.** A second store map; a mark for a send in flight; posting her answer without his question.
+
+### BF-1144 -- a thread that fills the Ward Room has a way out (2026-12-26, #2034)
+- **The rule.** Back shows in every layout but the three panes, a wide DM included. When the focused control goes with the thread, the focus goes to the panel. The DM Log tab closes the open thread; its draft stays.
+
 ### #1929 -- AD-1374 slice 3: a trial's invented words are spoken by the test, and shown only under the notice (2026-12-26, #1929)
 - **The rule.** In a qualification session no invented line speaks as the Captain or a crew member. The harness is the author, the names are roles in the test, and an invented memory says that the test supplied it.
 - **One carrier.** The notice and the scenario travel in the intent's `context`, the field that the Ward Room prompts already show as the thread. No prompt builder changes.
