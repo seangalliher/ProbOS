@@ -10,6 +10,17 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1146 -- a work-item change that the vessel does not confirm says so (2026-12-27, #2034 F308)
+- **The rule.** A move, cancellation, retry or reassignment returns its outcome, and the screen that asked for it shows a line with the vessel's own reason. On the Work Board the line stands above the columns; in the Work tab it stands in the item's card and goes with it.
+- **"Did not confirm", not "refused".** The vessel's 404 covers a missing item and a transition that is not allowed, and an error can come after the change was stored.
+- **The buttons stay.** The vessel's rules decide what is allowed, so the page hides nothing and shows the answer.
+- **A drop that asks for no change sends nothing.** Putting a card back where it lies is how he gives a drag up.
+- **Rejected.** Moving the card first and back on a refusal; asking for the valid targets before each drop; a line that fades.
+
+### BF-1147 -- the Work Board's create forms keep what he typed until the vessel confirms (2026-12-27, #2034 F306)
+- **The rule.** A form empties and closes only on a confirmed create. While it runs the form is locked, so one press sends one request.
+- **In the board, not in the store.** BF-1120 keeps the Work tab's forms per agent because that tab changes agents. The board is one place, and leaving it loses a half-typed form, as before.
+
 ### #1750 -- AD-1358 slice 3: wording selects a claim about a shared past, stored evidence decides (2026-12-27, #1750)
 - **The rule.** The ship tells a missing record as a missing record, not as a false claim, and does not take a rewrite that denies the event in a listed form. When the evidence is not known, that claim stays.
 - **Her words stay hers.** She rewrites one sentence herself, once. The ship deletes nothing; at most it adds a plain note.

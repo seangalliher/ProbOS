@@ -8,7 +8,8 @@ import {
   workItemCacheState,
 } from '../../store/workItemReconciliation';
 import {
-  EMPTY_TASK_FORM, EMPTY_TEMPLATE_FORM, EMPTY_WORK_TAB_FORMS, withoutUntouchedForms, workItemCreateNote, type WorkTabForms,
+  EMPTY_TASK_FORM, EMPTY_TEMPLATE_FORM, EMPTY_WORK_TAB_FORMS, withoutUntouchedForms, workItemChangeNote, workItemCreateNote,
+  type WorkItemOutcome, type WorkTabForms,
 } from '../../store/workTabForms';
 import { ChevronDown, ChevronRight } from '../icons/Glyphs';
 import { WorkspaceFolder } from './WorkspaceFolder';
@@ -81,6 +82,8 @@ export function ProfileWorkTab({ agentId }: Props) {
   const [managedItem, setManagedItem] = useState<WorkItemView | null>(null);
   const [managedView, setManagedView] = useState<ManagedOwnedStepsView | null>(null);
   const [ownershipError, setOwnershipError] = useState('');
+  // BF-1146 (#2034 F308): for each item, the line about its last change that the vessel did not confirm.
+  const [changeNotes, setChangeNotes] = useState<Record<string, string | null>>({});
 
   // AD-1308 S3a (S3a-D6): a closed layer hands focus back to the button that opened it. "+ Create Task" is replaced while its
   // form is open, so each ref is read when the layer closes, not when it opens.
@@ -173,6 +176,7 @@ export function ProfileWorkTab({ agentId }: Props) {
     unmanagedMutation: () => Promise<void>,
   ): Promise<void> => {
     setOwnershipError('');
+    setChangeNotes(notes => ({ ...notes, [item.id]: null }));
     try {
       const ownership = await fetchOwnedSteps(item.id);
       if (ownership.mode === 'unmanaged') {
@@ -190,6 +194,32 @@ export function ProfileWorkTab({ agentId }: Props) {
         : 'Step ownership could not be determined. Generic work actions are blocked.');
     }
   }, []);
+
+  // BF-1146: the two lists that draw cards, as they are now. An answer comes later than its press, and the item can have
+  // moved to the other list meanwhile.
+  const drawnLists = useRef({ active: activeItems, blocked: blockedItems });
+  drawnLists.current = { active: activeItems, blocked: blockedItems };
+
+  // BF-1146: sends one change of a work item. When the vessel does not confirm it, the item's card says so.
+  const sendChange = (
+    item: WorkItemView, change: string, send: () => Promise<WorkItemOutcome>, onConfirmed?: () => void,
+  ): void => {
+    void routeMutation(item, async () => {
+      const outcome = await send();
+      if (outcome.ok) onConfirmed?.();
+      else {
+        setChangeNotes(notes => ({ ...notes, [item.id]: workItemChangeNote(change, outcome) }));
+        // The line is in the card, so the list that holds the card is opened if he collapsed it.
+        const { active, blocked } = drawnLists.current;
+        const isItem = (w: WorkItemView): boolean => w.id === item.id;
+        setSectionsOpen(open => ({
+          ...open,
+          active: open.active || active.some(isItem),
+          blocked: open.blocked || blocked.some(isItem),
+        }));
+      }
+    });
+  };
 
   const cardStyle = {
     marginBottom: 6, padding: '7px 9px',
@@ -254,10 +284,10 @@ export function ProfileWorkTab({ agentId }: Props) {
               });
             }} style={actionBtnStyle}>Reassign</button>
             <button onClick={() => {
-              void routeMutation(item, () => moveWorkItem(item.id, 'cancelled'));
+              sendChange(item, 'the cancellation', () => moveWorkItem(item.id, 'cancelled'));
             }} style={actionBtnStyle}>Cancel</button>
             {item.status === 'failed' && <button onClick={() => {
-              void routeMutation(item, () => moveWorkItem(item.id, 'open'));
+              sendChange(item, 'the retry', () => moveWorkItem(item.id, 'open'));
             }} style={actionBtnStyle}>Retry</button>}
           </div>
         )}
@@ -265,15 +295,22 @@ export function ProfileWorkTab({ agentId }: Props) {
           <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 3 }}>
             {availableAgents.filter(a => a.resource_id !== agentUuid).map(a => (
               <button key={a.resource_id} onClick={() => {
-                void routeMutation(item, async () => {
-                  await assignWorkItem(item.id, a.resource_id);
-                  setReassignItem(null);
-                });
+                sendChange(
+                  item, `the reassignment to ${a.callsign || a.agent_type}`,
+                  () => assignWorkItem(item.id, a.resource_id),
+                  () => setReassignItem(null),
+                );
               }}
                 style={{ ...actionBtnStyle, fontSize: 9 }}>
                 {a.callsign || a.agent_type}
               </button>
             ))}
+          </div>
+        )}
+        {/* BF-1146: under the buttons and, when it is open, the picker. */}
+        {changeNotes[item.id] && (
+          <div role="alert" data-testid={`work-change-note-${item.id}`} style={{ ...createNoteStyle, margin: '4px 0 0' }}>
+            {changeNotes[item.id]}
           </div>
         )}
         {managedItem?.id === item.id && managedView && (

@@ -58,7 +58,7 @@ function makeItem(overrides: any = {}) {
 beforeEach(() => {
   state.workItems = [];
   state.workTemplates = [];
-  state.createWorkItem.mockReset();
+  state.createWorkItem.mockReset().mockResolvedValue({ ok: true });
   state.confirmWorkItemValueContext.mockReset();
   (global as any).fetch = vi.fn(() =>
     Promise.resolve({ ok: true, json: () => Promise.resolve({ work_items: [], count: 0 }) }),
