@@ -40,8 +40,8 @@ function installFetch(): void {
         json: () => Promise.resolve(chatReply.body),
       } as Response);
     }
-    // The send's `finally` reselects the thread, which refetches the detail.
-    // Answering with `{}` would blank the panel and unmount the notice strip.
+    // The send's `finally` reads the thread again, so it is answered in full.
+    // Before BF-1142, `{}` here blanked the panel and unmounted the notice strip.
     if (method === 'GET' && url.includes('/api/wardroom/threads/')) {
       return Promise.resolve({
         ok: true, status: 200,

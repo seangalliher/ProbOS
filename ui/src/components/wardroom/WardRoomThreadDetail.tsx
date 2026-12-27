@@ -58,6 +58,7 @@ function flattenPosts(posts: WardRoomPost[]): WardRoomPost[] {
 export function WardRoomThreadDetail() {
   const detail = useStore(s => s.wardRoomThreadDetail);
   const activeThread = useStore(s => s.wardRoomActiveThread);
+  const readFailed = useStore(s => s.wardRoomThreadReadFailed);
   const view = useStore(s => s.wardRoomView);
   const activeChannel = useStore(s => s.wardRoomActiveChannel);
   const dmChannels = useStore(s => s.wardRoomDmChannels);
@@ -83,10 +84,22 @@ export function WardRoomThreadDetail() {
     return next;
   });
 
-  if (!detail || !activeThread) return null;
+  if (!activeThread) return null;
+  // BF-1142 (#2034): the stored thread can be the one he left, while this one is read or when its read failed. A composer
+  // under it would post his words to a thread he does not see.
+  if (!detail || detail.thread?.id !== activeThread) {
+    return (
+      <div
+        role="status"
+        data-testid="wardroom-thread-not-shown"
+        style={{ padding: 16, color: '#8888a0', fontSize: 12, textAlign: 'center' as const }}
+      >
+        {readFailed ? 'This thread could not be read. Open it again to retry.' : 'Loading the thread…'}
+      </div>
+    );
+  }
 
   const { thread, posts } = detail;
-  if (!thread) return null;
   const isDm = view === 'dm-detail';
   const flatPosts = isDm ? flattenPosts(posts) : null;
   // BF-721: thread-level target first, channel-level default as fallback.
@@ -126,16 +139,17 @@ export function WardRoomThreadDetail() {
           return;
         }
       } catch { /* swallow */ }
-      useStore.getState().selectWardRoomThread(activeThread);
+      void useStore.getState().rereadWardRoomThread(activeThread); // BF-1142 (#2034 F278): read again, not opened again
       return;
     }
 
     // Synchronous DM path with thinking indicator + dual-write.
-    useStore.getState().setWardRoomDmPending({
+    const pending = {
       threadId: activeThread,
       captainText: text,
       startedAt: Date.now(),
-    });
+    };
+    useStore.getState().setWardRoomDmPending(pending);
     try {
       const history = (flatPosts ?? []).slice(-20).map(p => ({
         role: p.author_id === 'captain' ? 'user' : 'agent',
@@ -188,8 +202,9 @@ export function WardRoomThreadDetail() {
       // AD-730-1: clear picker buffer regardless of outcome so the chip
       // strip resets between sends (matches ProfileChatTab).
       setPendingAttachments([]);
-      useStore.getState().setWardRoomDmPending(null);
-      useStore.getState().selectWardRoomThread(activeThread);
+      // BF-1142: only this send's own mark. He may have sent in another thread since.
+      if (useStore.getState().wardRoomDmPending === pending) useStore.getState().setWardRoomDmPending(null);
+      void useStore.getState().rereadWardRoomThread(activeThread); // BF-1142: the copies, if he is still here
     }
   };
 

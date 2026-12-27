@@ -35,7 +35,7 @@ function ReplyInput({ threadId, parentId, onDone }: {
       }
       setText('');
       onDone();
-      useStore.getState().selectWardRoomThread(threadId);
+      void useStore.getState().rereadWardRoomThread(threadId); // BF-1142 (#2034 F278): read again, not opened again
     } catch { /* swallow */ }
   };
 

@@ -743,6 +743,8 @@ export interface HXIState {
   wardRoomThreads: WardRoomThread[];
   wardRoomActiveThread: string | null;
   wardRoomThreadDetail: { thread: WardRoomThread; posts: WardRoomPost[] } | null;
+  // BF-1142 (#2034): the newest read of the open thread failed. The thread view uses it while it has no thread to show.
+  wardRoomThreadReadFailed: boolean;
   wardRoomUnread: Record<string, number>;
   wardRoomView: 'channels' | 'dms' | 'dm-detail';
   // AD-837: Ward Room window display mode + floating geometry (frontend-only).
@@ -985,7 +987,9 @@ export interface HXIState {
   openWardRoom: (channelId?: string) => void;
   closeWardRoom: () => void;
   selectWardRoomChannel: (channelId: string) => void;
+  // BF-1142 (#2034 F278): opens a thread, for a click of the Captain's. Everything else reads the open one again.
   selectWardRoomThread: (threadId: string) => void;
+  rereadWardRoomThread: (threadId: string) => Promise<void>;
   closeWardRoomThread: () => void;
   refreshWardRoomThreads: () => void;
   refreshWardRoomUnread: () => void;
@@ -1138,6 +1142,11 @@ function buildQueueToTasks(items: BuildQueueItem[]): MissionControlTask[] {
 let _wardRoomRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 const _wardRoomRefreshFlags = { threads: false, unread: false, dms: false, activeThread: null as string | null };
 
+// BF-1142 (#2034): the reads of Ward Room threads, numbered in the order they were asked for, and for each thread the newest
+// read that was shown.
+let _wardRoomReadsAsked = 0;
+const _wardRoomReadsShown = new Map<string, number>();
+
 function _scheduleWardRoomRefresh(store: any) {
   if (_wardRoomRefreshTimer) return; // already scheduled
   _wardRoomRefreshTimer = setTimeout(() => {
@@ -1149,7 +1158,7 @@ function _scheduleWardRoomRefresh(store: any) {
     _wardRoomRefreshFlags.activeThread = null;
     _wardRoomRefreshTimer = null;
 
-    if (flags.activeThread) store.selectWardRoomThread(flags.activeThread);
+    if (flags.activeThread) void store.rereadWardRoomThread(flags.activeThread);
     if (flags.threads) store.refreshWardRoomThreads();
     if (flags.unread) store.refreshWardRoomUnread();
     if (flags.dms) store.refreshWardRoomDmChannels();
@@ -1881,6 +1890,7 @@ export const useStore = create<HXIState>((set, get) => ({
   wardRoomThreads: [],
   wardRoomActiveThread: null,
   wardRoomThreadDetail: null,
+  wardRoomThreadReadFailed: false,
   wardRoomUnread: {},
   wardRoomView: 'channels' as const,
   wardRoomDmPending: null,
@@ -2673,13 +2683,30 @@ export const useStore = create<HXIState>((set, get) => ({
   },
   selectWardRoomThread: async (threadId: string) => {
     set({ wardRoomActiveThread: threadId });
+    await get().rereadWardRoomThread(threadId);
+  },
+  // BF-1142 (#2034 F278): reads the open thread again. It opens nothing.
+  rereadWardRoomThread: async (threadId: string) => {
+    if (get().wardRoomActiveThread !== threadId) return; // he has left it: it is not read
+    const read = ++_wardRoomReadsAsked;
+    set({ wardRoomThreadReadFailed: false }); // the newest read is now this one, and it has not failed
+    let data: { thread?: WardRoomThread; posts?: WardRoomPost[] } | null = null;
     try {
       const resp = await fetch(`/api/wardroom/threads/${threadId}`);
-      if (resp.ok) {
-        const data = await resp.json();
-        set({ wardRoomThreadDetail: { thread: data.thread, posts: data.posts || [] } });
-      }
-    } catch { /* swallow */ }
+      if (resp.ok) data = await resp.json();
+    } catch { /* the thread view says that it could not be read */ }
+    if (get().wardRoomActiveThread !== threadId) return; // he left it while it was read
+    const thread = data?.thread;
+    if (!thread) {
+      // An older read can answer after this one, so only the newest says that it failed.
+      if (read === _wardRoomReadsAsked) set({ wardRoomThreadReadFailed: true });
+      return;
+    }
+    // Two reads of one thread can answer out of order: an answer older than one he was shown is dropped, also when another
+    // thread was on screen since.
+    if (read < (_wardRoomReadsShown.get(threadId) ?? 0)) return;
+    _wardRoomReadsShown.set(threadId, read);
+    set({ wardRoomThreadDetail: { thread, posts: data?.posts ?? [] }, wardRoomThreadReadFailed: false });
   },
   closeWardRoomThread: () => set({ wardRoomActiveThread: null, wardRoomThreadDetail: null }),
   refreshWardRoomThreads: async () => {

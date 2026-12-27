@@ -61,7 +61,7 @@ function posts(threadId: string): Array<{ body: JsonValue; headers: Headers }> {
     .map(([, init]) => ({ body: JSON.parse(String(init?.body)) as JsonValue, headers: new Headers(init?.headers) }));
 }
 
-/** How many times `threadId`'s detail was read (the store's reselect after a post). */
+/** How many times `threadId`'s detail was read (after a post, the open thread is read again). */
 function detailReads(threadId: string): number {
   return vi.mocked(globalThis.fetch).mock.calls
     .filter(([input, init]) => String(input) === `/api/wardroom/threads/${threadId}` && (init?.method ?? 'GET') === 'GET')
@@ -109,6 +109,7 @@ function typeAndEnter(text: string): void {
 }
 
 function openNestedReply(): void {
+  seedChannel(THREAD_A); // BF-1142: a thread is read again after a reply (N4) only while it is the open one
   render(<WardRoomPostItem post={POST} threadId={THREAD_A} depth={0} />);
   fireEvent.click(screen.getByText('Reply'));
 }
