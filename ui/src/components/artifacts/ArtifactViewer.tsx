@@ -12,7 +12,7 @@
  * NO Monaco / NO Prism in v1 — both are forward markers.
  */
 import { useEffect, useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { AgentMarkdown } from '../ui/AgentMarkdown';
 import DOMPurify from 'dompurify';
 import type { ArtifactView } from '../../store/useStore';
 import { useStore } from '../../store/useStore';
@@ -218,7 +218,7 @@ export function ArtifactViewer(props: ArtifactViewerProps) {
     if (m === 'text/markdown') {
       return (
         <div data-testid="artifact-markdown" style={{ fontSize: 12 }}>
-          <ReactMarkdown>{content.text}</ReactMarkdown>
+          <AgentMarkdown text={content.text} asDocument />
         </div>
       );
     }

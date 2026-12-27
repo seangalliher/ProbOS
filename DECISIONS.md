@@ -24,6 +24,19 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **No rate without its data.** If the store did not take the seeds, or a question stays unanswered after one retry, the run is inconclusive.
 - **Seeds are erased by id, at the start and at the end.** The start covers a run that was killed. The ids carry the agent, because the crew shares one collection.
 
+### BF-1141 -- the transcript stays at its end when the chat gets shorter (2026-12-26, #2034 F360)
+- **The rule.** When the transcript's box changes size, a view that was at its end goes to the new end, and a view the Captain has scrolled up is left alone.
+- **A late scroll event.** A browser can deliver the scroll event of our own move after the box has changed again. That event is recognised by the position the move reached and does not end the following. Every other event is judged by the box as it is, so a scroll of the Captain's is never read as ours because of an older size.
+- **Why the box.** Lines and strips above and below the chat come and go. Watching the box covers them all; naming each one would miss the next.
+
+### BF-1140 -- an agent's Markdown loads nothing by itself (2026-12-26, #2034 F370)
+- **The rule.** One shared component (`ui/src/components/ui/AgentMarkdown.tsx`) renders an agent's Markdown. An image becomes a link with its alt text, links open in a new tab, a refused address leaves its text alone, and raw HTML stays text.
+- **Why.** A model can be led to write an address that carries what it knows, and a browser asks for an image as soon as it is shown. A click is the Captain's decision.
+- **Host names too.** The page asks the browser not to look up the hosts of its links before a click.
+- **Line breaks.** A message keeps a single line break; an artifact is a document, where it flows.
+- **Rejected.** An allowlist of image hosts; `rehype-raw`; a new dependency for line breaks.
+- **Whose text (AD-1202's safe rich content slice, #1142, F3).** In crew rooms and quarters an agent's rows are rendered, while the Captain's and system rows stay as written. In the Ward Room every post is rendered, his included, as a thread's first post already was. The lines between cards are rendered; the cards are found line by line, as before.
+
 ### #1982 -- AD-1400 item A3: stored text is made encodable where it is read (2026-12-26, #1982)
 - **The rule.** Text from an EventLog row passes one step, `_bounded_redacted_text`, before it is measured or handed on. That step replaces what UTF-8 cannot encode with `?`, then redacts. A reader of the governed query can encode, hash and store every text it gets.
 - **On read, not by rewriting.** Any writer may have stored such a character, and the hash chain covers the stored text, so a stored row is never changed.

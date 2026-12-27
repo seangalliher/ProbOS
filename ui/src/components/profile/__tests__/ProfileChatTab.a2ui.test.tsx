@@ -87,8 +87,9 @@ describe('AD-811a ProfileChatTab A2UI wiring (source contract)', () => {
 
   it('passes (opt) => sendText(opt) into renderMessageBodyWithArtifacts at the call site', () => {
     // Explicit artifact opening adds a fourth argument; resolved-thread and A2UI send routing stay intact.
+    // AD-1202 (#2034 F3) adds a fifth: only an agent's row is rendered as Markdown.
     expect(profileChatSource).toContain(
-      'renderMessageBodyWithArtifacts(item.msg.text, activeThreadId, (opt) => sendText(opt), onArtifactOpen)',
+      "renderMessageBodyWithArtifacts(item.msg.text, activeThreadId, (opt) => sendText(opt), onArtifactOpen, item.msg.role === 'agent')",
     );
   });
 
