@@ -25,6 +25,21 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **The Surgeon's dream is an ordinary forced dream.** It emits its completion and becomes the last report.
 - **Rejected.** A lock beside the flag, a guard inside the engine, and a wait for the running dream.
 
+### BF-1142 -- the Ward Room shows the thread he opened (2026-12-26, #2034 F278)
+- **The rule.** Only a click opens a Ward Room thread. A reply that was accepted, a DM that ended and a crew post read the open thread again, and only while it is still the open one.
+- **What is drawn is what is open.** The view draws a thread only when it is the open one. While it is read, or when it cannot be read, the view says so and has no composer, so a reply cannot go to a thread he does not see.
+- **Rejected.** A flag on the action that opens; aborting the older read, which still needs the check.
+
+### BF-1143 -- the Ward Room keeps what he types until the vessel takes it (2026-12-26, #2034 F279, F277)
+- **The rule.** A composer empties when he sends. What the vessel does not take goes back to that composer if it holds no words; otherwise the line there repeats it.
+- **Not as in the chat.** BF-1137 does not put a message back when there was no answer, because his row stays in the chat. The Ward Room has no such row, so the words go back, and the thread is read again so that he can see whether they arrived.
+- **An answered DM is never sent twice.** When the thread does not take the copies, the line carries his words and the answer, under any line that is already there.
+- **One draft per place.** A thread, the reply box of a post and the new-thread form of a channel each have a draft in the store. A reply whose post is no longer among the posts shown keeps its box above them, because the vessel sends only a thread's newest posts.
+- **Rejected.** A second store map; a mark for a send in flight; posting her answer without his question.
+
+### BF-1144 -- a thread that fills the Ward Room has a way out (2026-12-26, #2034)
+- **The rule.** Back shows in every layout but the three panes, a wide DM included. When the focused control goes with the thread, the focus goes to the panel. The DM Log tab closes the open thread; its draft stays.
+
 ### #1945 -- AD-1379 slice 1: a skill's state is worked out from evidence, never stored (2026-12-27, #1945)
 - **(a) Derived, not stored.** The state follows from the exercise count, and the reason from a tally per source kept in the same row. A stored state could disagree with its evidence. Old rows are not rewritten and say that no source is on record.
 - **Not proven, and it says so.** A crew qualification does not record the model or profile that passed it, so a pass is mentioned and does not count as proof. Slice 3 adds `proven` together with that evidence.

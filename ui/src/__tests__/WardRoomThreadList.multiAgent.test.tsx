@@ -9,6 +9,8 @@ vi.mock('../store/useStore', () => {
     wardRoomChannels: [{ id: 'ch1', name: 'ship' }],
     selectWardRoomThread: vi.fn(),
     refreshWardRoomThreads: vi.fn(),
+    composerDrafts: new Map(), // BF-1143: the new-thread form is a draft in the store
+    updateComposerDraft: vi.fn(),
   };
   const useStore = (selector?: any) =>
     selector ? selector(state) : state;

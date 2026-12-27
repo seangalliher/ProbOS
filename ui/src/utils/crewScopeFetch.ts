@@ -77,3 +77,12 @@ export function crewScopeRefusal(status: number, body: unknown): string | null {
   if (status === 403 && code === 'crew_scope_token_unavailable') return CREW_SCOPE_TOKEN_UNAVAILABLE;
   return null;
 }
+
+// BF-1137 (#2034): what the line by a composer says about a send that got no reply. BF-1143: the Ward Room says the same.
+export const NO_ANSWER = 'No answer from the vessel. Your message may not have arrived.';
+
+/** An answer that is not OK, with the vessel's own words when it gave some. */
+export function errorAnswerLine(status: number, body: unknown): string {
+  const words = errorMessage(body) ?? errorCode(body);
+  return `The vessel answered with an error (status ${status})${words ? `: ${words}` : '. Your message may not have been handled.'}`;
+}
