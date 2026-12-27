@@ -778,6 +778,19 @@ class DmAgenticConfig(BaseModel):  # AD-1065
             "ordinary message text and every turn runs exactly as before."
         ),
     )
+    own_trace_context_enabled: bool = Field(
+        default=False,
+        description=(
+            "AD-1421: shows an agent the ship's tool trace of its own recent "
+            "replies in a one-to-one conversation. When true, the prompt lists "
+            "the recorded calls behind up to three of the agent's newest traced "
+            "replies there, masked and bounded, with one outcome word each, and "
+            "asks the agent to cite them and to call an unsupported reason a "
+            "hypothesis. No tool output and no other agent's trace is shown. "
+            "Adds one history query, up to three trace reads and no model call. "
+            "Off by default: nothing is read and the prompt is unchanged."
+        ),
+    )
     budget_awareness_enabled: bool = Field(
         default=False,
         description=(

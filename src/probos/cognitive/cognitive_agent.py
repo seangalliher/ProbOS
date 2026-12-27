@@ -7873,6 +7873,11 @@ class CognitiveAgent(BaseAgent):
         if not thread_id:
             return
 
+        # AD-1374 S3 (#1929): a probe's reply is read by its test. Its thread is not stored, so the post would raise,
+        # but the pipeline carries out the reply's actions first: a direct message about an invented event is real.
+        if intent.params.get("_qualification_test"):
+            return  # AD-1374 S3
+
         # Use runtime-stored pipeline (created in _apply_finalization)
         pipeline = getattr(_rt, "ward_room_post_pipeline", None)
         if not pipeline:
@@ -11406,6 +11411,15 @@ class CognitiveAgent(BaseAgent):
                     _sh_segments.append(f"  {role}: {text}")
                 _sh_segments.append("")
                 _emit("session_history", _sh_segments)
+
+            # AD-1421 S1 (#2066): the ship's record of the calls behind this agent's own recent replies in this
+            # conversation. Switch off, a group turn, no conversation id or no traced reply: nothing is added. Read
+            # nothing here: each read belongs inside own_trace_for_prompt's guard, so that none can end this prompt.
+            from probos.cognitive.own_trace import own_trace_for_prompt
+
+            _own_trace = await own_trace_for_prompt(self, params, observation)
+            if _own_trace:
+                _emit("own_trace", _own_trace)
 
             # AD-572: Active game state awareness in DM path
             active_game_ctx = self._build_active_game_context()

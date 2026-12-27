@@ -3273,6 +3273,7 @@ class ProbOSRuntime:
                 CrossAgentSynthesisProbe,
                 MemoryAbstentionProbe,
                 RetrievalAccuracyBenchmark,
+                DistractorRetrievalBenchmark,  # AD-1362 (#1859): no model call, so always registered
             )
             for test_cls in (
                 SeededRecallProbe,
@@ -3281,6 +3282,7 @@ class ProbOSRuntime:
                 CrossAgentSynthesisProbe,
                 MemoryAbstentionProbe,
                 RetrievalAccuracyBenchmark,
+                DistractorRetrievalBenchmark,
             ):
                 self._qualification_harness.register_test(test_cls())
 
@@ -3297,6 +3299,12 @@ class ProbOSRuntime:
                 from probos.cognitive.hidden_profile_probe import HiddenProfileProbe
 
                 self._qualification_harness.register_test(HiddenProfileProbe())
+
+            # AD-1362 (#1859): the answer arm of the near-miss recall probes, registered only when armed (default off).
+            if self.config.qualification.distractor_answer_probe_enabled:
+                from probos.cognitive.memory_probes import DistractorAnswerProbe
+
+                self._qualification_harness.register_test(DistractorAnswerProbe())
         except Exception as e:
             logger.warning("QualificationStore failed to start: %s — continuing without", e)
             self._qualification_store = None

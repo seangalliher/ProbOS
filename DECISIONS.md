@@ -10,6 +10,29 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1929 -- AD-1374 slice 3: a trial's invented words are spoken by the test, and shown only under the notice (2026-12-26, #1929)
+- **The rule.** In a qualification session no invented line speaks as the Captain or a crew member. The harness is the author, the names are roles in the test, and an invented memory says that the test supplied it.
+- **One carrier.** The notice and the scenario travel in the intent's `context`, the field that the Ward Room prompts already show as the thread. No prompt builder changes.
+- **The notice comes first.** The single call prints a title line above the thread, so in a session that line is a neutral constant and the scenario's own title is shown under the notice. Keeping the scenario's title there behind a label was rejected: an invented line would still be read before the notice.
+- **Announce the session, not the answers.** The label says who wrote the scenario, not that it is untrue. The notice already says that a prompt may describe events that did not happen.
+- **No notice, no scenario.** Outside a session the invented content stays unshown, as before, although the probe then measures little.
+- **A probe's reply is measured, not acted on.** It does not reach the Ward Room pipeline, with the notice on or off.
+- **Rejected.** The notice without the scenario, a reader in each prompt builder, a stored test channel, and a new setting.
+
+### #2066 -- AD-1421 slice 1: an agent explains its action from the record, and the record is shown, not guessed for (2026-12-26, #2066)
+- **The rule.** What an agent did comes from its tool trace. A reason that the trace does not support is said as a hypothesis. The trace never claims to hold reasons.
+- **The signal is structural.** The section appears when the agent's own rows in this conversation carry a trace. No classifier decides whether a sentence asks about the agent.
+- **One masking policy.** Request text goes through `build_consulted_receipt`, as on the read route. Results and error texts stay out.
+- **Rejected.** A pattern for "why" questions, a second model that judges the reason, tool results in the prompt, and trace rows in the conversation.
+
+### #1859 -- AD-1362: a trial that plants records tells the agent, and runs only with the notice (2026-12-26, #1859)
+- **The rule.** The answer arm of the near-miss probes is a trial under the Captain's rules of 2026-10-20 (#1123). It refuses to run outside a session with the harness's notice, and each question says that fictional records were placed in the agent's memory. A new probe that seeds memory and then asks the agent does the same.
+- **The recall query stays the question.** The note begins after the 200 characters that recall reads, so the honest prompt does not change what is measured.
+- **One sentence for each case.** Gold and near-miss come from the same sentence with two slots, so they cannot differ elsewhere. Watch and department are left out, because a question that names them takes the anchor recall path.
+- **Always registered, never judged.** The retrieval arm makes no model call: 18 episodes and 18 queries for each agent in a crew-wide check, which is due weekly at most. Neither arm feeds drift analysis: the numbers are about the store and the pipeline.
+- **No rate without its data.** If the store did not take the seeds, or a question stays unanswered after one retry, the run is inconclusive.
+- **Seeds are erased by id, at the start and at the end.** The start covers a run that was killed. The ids carry the agent, because the crew shares one collection.
+
 ### BF-1141 -- the transcript stays at its end when the chat gets shorter (2026-12-26, #2034 F360)
 - **The rule.** When the transcript's box changes size, a view that was at its end goes to the new end, and a view the Captain has scrolled up is left alone.
 - **A late scroll event.** A browser can deliver the scroll event of our own move after the box has changed again. That event is recognised by the position the move reached and does not end the following. Every other event is judged by the box as it is, so a scroll of the Captain's is never read as ours because of an older size.

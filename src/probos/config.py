@@ -3674,6 +3674,11 @@ class QualificationConfig(BaseModel):
     # session_notice_enabled. Conditions: the module docstring of probos.cognitive.hidden_profile_probe. Arming it
     # sends trial prompts to three crew members: the Captain's call.
     hidden_profile_probe_enabled: bool = False
+    # AD-1362 (#1859): when true, the runtime registers the answer arm of the near-miss recall probes (tier 2): about
+    # 18 prompts to an agent in each run. It sends them only inside a qualification session, so it also needs
+    # session_notice_enabled. Conditions: the docstring of probos.cognitive.memory_probes.DistractorAnswerProbe.
+    # Arming it sends trial prompts to the crew: the Captain's call.
+    distractor_answer_probe_enabled: bool = False
 
     # AD-729b: peer-observation conduct training module path + gate.
     peer_observation_module_path: str = Field(

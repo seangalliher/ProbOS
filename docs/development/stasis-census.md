@@ -53,6 +53,7 @@ Limit: the first pattern sees a subtraction from `time.time()`, `now` or `_now` 
 | `src/probos/cognitive/memory_transparency.py` | `time.time() - timestamp` | AD-678 provenance age and its one-hour STALE tag | W | Display. |
 | `src/probos/cognitive/oracle_service.py` | `time.time() - timestamp` | `_format_age` | W | Display. |
 | `src/probos/cognitive/orientation.py` | `time.time() - birth_ts` | `build_orientation`, the agent's age (#2116 B7) | W | `proactive.py` overwrites it for the only reader, `render_proactive_orientation`. |
+| `src/probos/cognitive/own_trace.py` | `now - row.created_at` | `_reply_lines`, the "N ago" label of a traced reply (AD-1421) | W | Display; a stored reply survives a restart, so a stop may lie between the two times. Which replies are shown goes by row order, not by age. |
 | `src/probos/cognitive/peer_observation_monitor.py` | `now - o.timestamp` | not classified here | S2 | |
 | `src/probos/cognitive/peer_observation_monitor.py` | `now - obs.timestamp` | not classified here | S2 | |
 | `src/probos/cognitive/provenance.py` | `time.time() - self.content_timestamp` | BF-950 content age and its STALE marker | W | Freshness against a world that changes during a stasis. |
