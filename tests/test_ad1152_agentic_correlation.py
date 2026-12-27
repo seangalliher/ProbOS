@@ -303,6 +303,8 @@ async def _off_observation(
     assert config["federation"]["a2a"].pop("exposed_intents") == []
     # AD-1156's inert plan/execute-mode flag was added after this capture too.
     assert config["dm_agentic"].pop("agent_modes_enabled") is False
+    # AD-1421 S1's inert own-trace switch was added after this capture too.
+    assert config["dm_agentic"].pop("own_trace_context_enabled") is False
     # AD-1194's inert unified-ladder flag was added after this capture too.
     assert config["capability_triage"].pop("unified_ladder_enabled") is False
     # AD-1196's three inert identity-key fields were added after this capture too.
@@ -425,6 +427,9 @@ async def _off_observation(
     # AD-1428 S4 (#2076) adds the hidden-profile probe's switch after this capture. Off, the runtime does not register
     # the probe; this observation runs no qualification test.
     assert config["qualification"].pop("hidden_profile_probe_enabled") is False
+    # AD-1362 (#1859) adds the switch of the near-miss answer arm after this capture. Off, the runtime does not register
+    # it; this observation runs no qualification test.
+    assert config["qualification"].pop("distractor_answer_probe_enabled") is False
     # #2116 G1 (BF-1051) adds the dream engine's event flag after this capture. Off, startup hands the dream engine no
     # emitter; this observation builds no dream engine.
     assert config["dreaming"].pop("dream_events_enabled") is False

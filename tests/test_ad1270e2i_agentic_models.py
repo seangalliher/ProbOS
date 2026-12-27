@@ -292,6 +292,8 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {   'AgenticDispatchConfig': {   
                            'max_total_iterations': 100,
                            # AD-1156: default-OFF plan/execute modes (a bool, no bound).
                            'agent_modes_enabled': False,
+                           # AD-1421 S1: default-OFF own-trace section (a bool, no bound).
+                           'own_trace_context_enabled': False,
                            # AD-1320: default-OFF live budget awareness.
                            'budget_awareness_enabled': False,
                            'budget_awareness_thresholds': [0.5, 0.8],

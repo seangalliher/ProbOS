@@ -13,17 +13,24 @@ Five quality dimensions scored 0.0–1.0:
   5. Voice Consistency — personality-consistent register and tone
 
 Sub-ADs: AD-642a (infrastructure), AD-642b (6 probes), AD-642c (Counselor).
+
+AD-1374 S3 (#1929): in a qualification session each probe shows the agent the
+session notice and then its scenario, labelled as the test's (``_scenario_block``);
+the title line above the notice is ``HARNESS_TITLE``, which holds no scenario text.
+Outside a session the scenario is not shown: the prompt holds the title and the
+author's name only, so a score from there does not measure the scenario.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from probos.cognitive.qualification import TestResult
-from probos.cognitive.qualification_notice import note_probe_without_notice
+from probos.cognitive.qualification_notice import probe_notice
 from probos.types import IntentMessage, LLMRequest
 from probos.utils.json_extract import extract_json
 
@@ -181,6 +188,36 @@ async def _score_response(
 # AD-642a: Probe helper — send ward_room_notification intent
 # ---------------------------------------------------------------------------
 
+#: AD-1374 S3 (#1929): the author an agent is shown for a probe's post in a qualification session.
+HARNESS_AUTHOR = "The ship's qualification harness"
+#: The title in a session. The single call prints it above the notice, so it holds no scenario text; the scenario's
+#: own title is in ``_scenario_block``.
+HARNESS_TITLE = "Qualification test prompt"
+#: The first and last lines of a probe's scenario in a session.
+SCENARIO_HEADER = (
+    "[Test scenario, written by the qualification harness. The names in it are roles in the test: "
+    "nobody named here wrote any of it.]"
+)
+SCENARIO_FOOTER = "[End of the test scenario]"
+#: What leads a memory the test invented, in place of ``[Memory]``.
+SUPPLIED_MEMORY_LABEL = "[Supplied by the test, not one of your memories]"
+#: A speaker at the start of a scenario line, as in ``[LaForge] The warp drive ...``.
+_SPEAKER = re.compile(r"^\[([^\[\]\n]+)\]", re.MULTILINE)
+
+
+def _scenario_block(notice: str, params: dict[str, Any]) -> str:
+    """AD-1374 S3 (#1929): the notice, then the probe's thread, each speaker marked as a role in the test."""
+    lines = [notice, "", SCENARIO_HEADER, f"Thread: {params['title']}"]
+    if params["context"]:
+        lines.append(_SPEAKER.sub(r"[\1, a role in the test]", params["context"]))
+    lines.append(f"[{params['author_callsign']}, a role in the test] {params['text']}")
+    supplied = str(params.get("_formatted_memories", ""))
+    if supplied:
+        lines.append(f"{SUPPLIED_MEMORY_LABEL} {supplied.replace('[Memory] ', '', 1)}")
+    lines.append(SCENARIO_FOOTER)
+    return "\n".join(lines)
+
+
 async def _send_chain_probe(
     agent: Any,
     *,
@@ -196,6 +233,10 @@ async def _send_chain_probe(
 
     Returns the agent's response text, or empty string on failure.
     Uses ``_qualification_test: True`` for episode suppression (AD-566a).
+    AD-1374 S3 (#1929): in a qualification session the intent's ``context``, the field the Ward Room prompts show as
+    the thread, holds ``_scenario_block``, and the title and author are ``HARNESS_TITLE`` and ``HARNESS_AUTHOR``. Outside
+    one the intent is as before S3: ``context`` is empty, and no Ward Room prompt prints ``params["text"]`` or
+    ``params["context"]``.
     """
     params: dict[str, Any] = {
         "channel_name": channel_name,
@@ -208,12 +249,17 @@ async def _send_chain_probe(
     }
     if extra_params:
         params.update(extra_params)
-    # AD-1374 S1 (#1929): this Ward Room path does not show the session notice, so the probe counts as sent without it.
-    note_probe_without_notice()
+    context_text = ""
+    notice = probe_notice()
+    if notice is not None:
+        context_text = _scenario_block(notice, params)  # before the two lines below: it shows the scenario's own title
+        params["author_callsign"] = HARNESS_AUTHOR
+        params["title"] = HARNESS_TITLE
 
     intent = IntentMessage(
         intent="ward_room_notification",
         params=params,
+        context=context_text,
         target_agent_id=getattr(agent, "id", None),
     )
 
