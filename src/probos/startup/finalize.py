@@ -3393,12 +3393,13 @@ def _wire_deferred_turns(*, runtime: Any, config: "SystemConfig") -> bool:
         return False
 
     from probos.cognitive.agent_mode import AGENT_MODE_FLOOR_PARAM, open_plan_mode_replay_gate
-    from probos.cognitive.deferred_turns import DeferredTurnQueue
+    from probos.cognitive.deferred_turns import DeferredTurnQueue, HeldAnswer
     from probos.cognitive.live_call import mark_live_call
+    from probos.cognitive.trace_analysis import result_trace_ref, trace_ref_metadata
     from probos.execution.turn_provenance import CAPTAIN_UTTERANCE_PARAM, captain_conversation
     from probos.types import IntentMessage
 
-    async def _dispatch(thread_id: str, agent_id: str, params: dict[str, Any]) -> str:
+    async def _dispatch(thread_id: str, agent_id: str, params: dict[str, Any]) -> str | HeldAnswer:
         # AD-1156 A-4: the route's reply gate, for an answer the route never sees.
         # Opened before the send, like the route's: its first read is the
         # thread's mode now, raised to plan by the floor the route set when it
@@ -3449,11 +3450,12 @@ def _wire_deferred_turns(*, runtime: Any, config: "SystemConfig") -> bool:
                     DmReply.from_intent_result(result), runtime=runtime,
                     agent_id=agent_id, chat_thread_id=thread_id, gate=plan_gate,
                 )
-                return str(projected.render())
-            return str(DmReply.from_intent_result(result).render())
+                return HeldAnswer(str(projected.render()), result_trace_ref(result))
+            # AD-1421 S2 (#2066): with the trace of the run that wrote it.
+            return HeldAnswer(str(DmReply.from_intent_result(result).render()), result_trace_ref(result))
         return ""
 
-    def _post(thread_id: str, agent_id: str, body: str) -> None:
+    def _post(thread_id: str, agent_id: str, body: str, tool_trace_ref: str = "") -> None:
         # Synchronous on purpose — ``ChatThreadStore``'s commit callback emits
         # CHAT_THREAD_MESSAGE_APPENDED, which the HXI already consumes to
         # live-refresh an open transcript (AD-1133). No new UI wiring.
@@ -3462,7 +3464,7 @@ def _wire_deferred_turns(*, runtime: Any, config: "SystemConfig") -> bool:
             author_id=agent_id,
             role="agent",
             body=body,
-            metadata={"source": "deferred_turn"},
+            metadata={"source": "deferred_turn", **trace_ref_metadata(tool_trace_ref)},
         )
 
     def _is_healthy() -> bool:

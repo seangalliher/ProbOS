@@ -19,7 +19,7 @@ import re
 
 from probos.dm_reply import ToolInvocations
 
-__all__ = ["LOOKUP_DISCLOSURE", "assess_lookup_claim", "find_lookup_claim"]
+__all__ = ["LOOKUP_DISCLOSURE", "assess_lookup_claim", "find_lookup_claim", "mask_quoted"]
 
 #: Appended once to the reply. It states a fact of the record, not of the wording, and holds no phrase of
 #: ``decomposer._CAPABILITY_GAP_RE`` (a match would misclassify the turn as a capability gap; a test holds it).
@@ -156,6 +156,10 @@ def _mask_quoted(text: str) -> str:
             if chars[index] not in ("\r", "\n"):
                 chars[index] = " "
     return "".join(chars)
+
+
+#: AD-1358 S3 (#1750): the public name; ``shared_history.py`` passes over quoted text by the same rule.
+mask_quoted = _mask_quoted
 
 
 #: A word directly before the match that makes it conditional, a question or a negation, or a time word that puts

@@ -238,7 +238,8 @@ def test_full_steps_orders_4j_between_4g_and_5() -> None:
     # 4m write-claim guard. 4n is the PRODUCER, so it precedes its consumer.
     # The old count omitted the admitted feedback step after the write guard.
     # AD-1156 adds the plan-mode notice after that feedback step (23 -> 24).
-    assert len(names) == 24
+    # AD-1358 S3 adds the shared-history check before the write guard (24 -> 25).
+    assert len(names) == 25
     assert (
         names.index("step_4g_create_task_parse")
         < names.index("step_4j_deliberate_parse")

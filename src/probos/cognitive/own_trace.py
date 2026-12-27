@@ -73,7 +73,9 @@ def own_trace_enabled(runtime: Any) -> bool:
     """True only when ``dm_agentic.own_trace_context_enabled`` is the literal ``True``.
 
     An absent attribute counts as off, quietly, and so does an ``AttributeError`` from an accessor. Any other
-    ``Exception`` counts as off, with one warning for each prompt. Never raises an ``Exception``.
+    ``Exception`` counts as off, with one warning for each prompt. The handler reads the error's type name and writes
+    that warning unguarded: an ``Exception`` from either leaves this helper, and :func:`own_trace_for_prompt`, its
+    caller, catches it.
     """
     try:
         config = getattr(getattr(runtime, "config", None), "dm_agentic", None)

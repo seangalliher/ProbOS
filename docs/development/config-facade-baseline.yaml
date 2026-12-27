@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1928
-  field_definitions: 1930
+  canonical_dump_leaves: 1929
+  field_definitions: 1931
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: 71a24718fdc0636c0eb4cdc4c7406b4646d947a88f3fe1a278d10e129df07989
+canonical_dump_sha256: 137e6ccb28e2a6b5fd12b98a69423c5fc07dafd89914c7b76ac52bec177aa0d4
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -1534,7 +1534,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 97ea5f2eba7330c74814e4103a8117afed029a844a3253ec13d42eb0255ce127
+    schema_sha256: db3e2ae5331eac8cdab4155fa0a925968f55d6aaa8dda55ac2b61d03a2965a2d
     fields:
     - {default: 'False', name: enabled}
     - {default: '5', name: max_iterations}
@@ -1553,6 +1553,7 @@ models:
     - {default: '100', name: max_total_iterations}
     - {default: 'False', name: agent_modes_enabled}
     - {default: 'False', name: own_trace_context_enabled}
+    - {default: 'False', name: shared_history_check_enabled}
     - {default: 'False', name: budget_awareness_enabled}
     - {default: <required>, has_default_factory: true, name: budget_awareness_thresholds}
     - {default: <required>, has_default_factory: true, name: economic_judgment}
@@ -3499,7 +3500,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 750d685eb1cdb4534154924aea28b30d481c70d6a8aec8a11df462047f2cfdcf
+    schema_sha256: 58f7211c41b59f12c66cc9dad5fc56ca5b5793df5a21a9d3e6cbaab24f4ae065
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

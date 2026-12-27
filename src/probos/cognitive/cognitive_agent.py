@@ -2488,6 +2488,8 @@ class CognitiveAgent(BaseAgent):
         # dependencies are wired, execute the work item through the AgenticLoop
         # so the agent can call tools across iterations. Otherwise fall back to
         # the single-shot direct-message lifecycle (AD-839 behaviour).
+        from probos.cognitive.trace_analysis import result_trace_ref, trace_ref_metadata
+
         _dispatch_failures: dict = {}
         # AD-1328 S2c (#1530): when this run began. A command escalation settled since then
         # still parks the item below (BF-878 resolves it); one settled before never does.
@@ -2520,6 +2522,7 @@ class CognitiveAgent(BaseAgent):
                     from probos.dm_reply import DmReply
 
                     _reply = DmReply.from_intent_result(result)
+                    _dispatch_failures["tool_trace_ref"] = result_trace_ref(result)  # AD-1421 S2
                     reply_text = _reply.body
         finally:
             DISPATCHED_WORK_ITEM_RUN.reset(_run_marker)
@@ -2543,7 +2546,11 @@ class CognitiveAgent(BaseAgent):
                     author_id=self.id,
                     role="agent",
                     body=_body,
-                    metadata={"intent_id": intent.id, "work_item_id": work_item_id},
+                    metadata={
+                        "intent_id": intent.id, "work_item_id": work_item_id,
+                        # AD-1421 S2 (#2066): the trace of whichever path wrote this reply.
+                        **trace_ref_metadata(_dispatch_failures.get("tool_trace_ref")),
+                    },
                 )
             except Exception:
                 logger.warning(
@@ -2708,6 +2715,12 @@ class CognitiveAgent(BaseAgent):
         )
         if failures_sink is not None:
             failures_sink["tool_failures"] = getattr(outcome, "tool_failures", None)
+            # AD-1421 S2 (#2066): and the run's trace reference, for the row that shows its reply. One that cannot be
+            # read costs the row its reference, never the reply.
+            try:
+                failures_sink["tool_trace_ref"] = getattr(outcome, "tool_trace_ref", None)
+            except Exception:
+                failures_sink["tool_trace_ref"] = None
 
         for denied_tool in outcome.denied_tools:
             try:

@@ -1609,7 +1609,8 @@ def test_committed_baseline_records_the_measured_surface(
     # AD-1362 (#1859) adds QualificationConfig.distractor_answer_probe_enabled (1927 -> 1928).
     # AD-1421 S1 (#2066) adds DmAgenticConfig.own_trace_context_enabled (1928 -> 1929).
     # AD-1379 S2 (#1945) adds DreamingConfig.skill_decay_shadow_enabled (1929 -> 1930).
-    assert counts["field_definitions"] == 1930  # AD-1379 S2 (#1945): 1929 -> 1930; AD-1206 intentionally adds github_repository.
+    # AD-1358 S3 (#1750) adds DmAgenticConfig.shared_history_check_enabled (1930 -> 1931).
+    assert counts["field_definitions"] == 1931  # AD-1358 S3 (#1750): 1930 -> 1931; AD-1206 intentionally adds github_repository.
     assert counts["aliased_fields"] == 1
     # AD-1270 (#1324) slice 4c removes the BootCampPhaseConfig model (names 310 -> 309, models 230 -> 229).
     # AD-1346 M3c (#1604) adds AdmissionConfig (309 -> 310, 229 -> 230).

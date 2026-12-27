@@ -294,6 +294,8 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {   'AgenticDispatchConfig': {   
                            'agent_modes_enabled': False,
                            # AD-1421 S1: default-OFF own-trace section (a bool, no bound).
                            'own_trace_context_enabled': False,
+                           # AD-1358 S3: default-OFF shared-history check (a bool, no bound).
+                           'shared_history_check_enabled': False,
                            # AD-1320: default-OFF live budget awareness.
                            'budget_awareness_enabled': False,
                            'budget_awareness_thresholds': [0.5, 0.8],
