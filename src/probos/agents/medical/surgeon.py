@@ -79,7 +79,9 @@ class SurgeonAgent(CognitiveAgent):
         try:
             if remediation_action == "force_dream":
                 if rt.dream_scheduler and hasattr(rt.dream_scheduler, "engine"):
-                    report = await rt.dream_scheduler.engine.dream_cycle()
+                    # BF-1145 (#1820): through the scheduler, which admits one full dream at a time; its refusal is
+                    # reported below like any other failed action.
+                    report = await rt.dream_scheduler.force_dream()
                     await self._log_remediation(rt, remediation_action, target, True)
                     return {"success": True, "result": f"Dream cycle completed: {report}"}
                 return {"success": False, "error": "Dream scheduler not available"}

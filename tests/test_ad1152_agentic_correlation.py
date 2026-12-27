@@ -433,6 +433,9 @@ async def _off_observation(
     # #2116 G1 (BF-1051) adds the dream engine's event flag after this capture. Off, startup hands the dream engine no
     # emitter; this observation builds no dream engine.
     assert config["dreaming"].pop("dream_events_enabled") is False
+    # AD-1379 S2 (#1945) adds the skill decay shadow's switch after this capture. Off, startup wires no dream step; this
+    # observation builds no dream engine.
+    assert config["dreaming"].pop("skill_decay_shadow_enabled") is False
     # AD-1393 S3a (#1973) adds the shadow attention policy's switch to the cognitive journal section after this capture.
     # It is off by default, and this observation does not call the startup wiring that reads it.
     assert config["cognitive_journal"].pop("crew_attention_shadow") is False
