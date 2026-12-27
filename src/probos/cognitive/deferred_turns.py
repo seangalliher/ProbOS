@@ -55,7 +55,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, NamedTuple
 
 from probos.cognitive.dm.bypass_egress import compose_bypass_reply
 
@@ -124,15 +124,25 @@ class DeferredTurn:
     attempts: int = 0
 
 
+class HeldAnswer(NamedTuple):
+    """AD-1421 S2 (#2066): a replayed turn's text with the reference of the tool trace behind it, ``""`` for none."""
+
+    text: str
+    tool_trace_ref: str = ""
+
+
 class DeferredTurnQueue:
     """Holds degraded Captain turns and replays them once the model recovers.
 
     Collaborators are injected rather than reached for, so the queue is testable
     without a runtime and so the delivery surface stays swappable:
 
-    ``dispatch`` -- ``async (thread_id, agent_id, params) -> str``; re-runs the
-    turn and returns the reply text (empty string means it failed again).
+    ``dispatch`` -- ``async (thread_id, agent_id, params) -> str | HeldAnswer``;
+    re-runs the turn and returns the reply text (empty string means it failed
+    again), with its trace reference when it has one.
     ``post`` -- ``(thread_id, agent_id, body) -> None``; appends into the thread.
+    An answer with a trace reference passes it as a fourth argument; a note
+    never does (AD-1421 S2).
     ``is_healthy`` -- ``() -> bool``; True when the model is worth trying.
     ``read_history`` -- ``(thread_id, since_wall) -> list[{role, text}]``;
     AD-1232, optional. What the Captain said AFTER the turn was held.
@@ -141,8 +151,8 @@ class DeferredTurnQueue:
     def __init__(
         self,
         *,
-        dispatch: Callable[[str, str, dict[str, Any]], Awaitable[str]],
-        post: Callable[[str, str, str], None],
+        dispatch: Callable[[str, str, dict[str, Any]], Awaitable[str | HeldAnswer]],
+        post: Callable[..., None],
         is_healthy: Callable[[], bool],
         read_history: Callable[[str, float], list[dict[str, str]]] | None = None,
         ttl_seconds: float = 900.0,
@@ -277,7 +287,7 @@ class DeferredTurnQueue:
                 continue  # expired or flushed while we awaited an earlier turn
             entry.attempts += 1
             try:
-                reply = await self._dispatch(
+                answer = await self._dispatch(
                     entry.thread_id, entry.agent_id, self._replay_params(entry)
                 )
             except asyncio.CancelledError:
@@ -288,17 +298,18 @@ class DeferredTurnQueue:
                     "keeps its place until attempts run out",
                     entry.thread_id, exc_info=True,
                 )
-                reply = ""
+                answer = ""
             if self._held.get(entry.thread_id) is not entry:
                 continue  # expired or flushed mid-dispatch; its answer is stale
             # BF-791/792: the replay returns the model's text without the DM
             # reply pipeline, so the emotion self-tag and any A2UI block would
             # reach the Captain raw. An all-marker reply composes to "" and is
             # correctly treated as no answer rather than posted bare.
-            reply = compose_bypass_reply(reply)
+            text, trace_ref = answer if isinstance(answer, HeldAnswer) else (answer, "")
+            reply = compose_bypass_reply(text)
             if reply:
                 ago = format_ago(max(0.0, self._now() - entry.queued_at))
-                self._deliver(entry, _ANSWER_PREFIX.format(ago=ago) + reply)
+                self._deliver(entry, _ANSWER_PREFIX.format(ago=ago) + reply, tool_trace_ref=trace_ref)
                 self._held.pop(entry.thread_id, None)
                 answered += 1
             elif entry.attempts >= _MAX_ATTEMPTS:
@@ -370,9 +381,12 @@ class DeferredTurnQueue:
         ago = format_ago(max(0.0, self._now() - entry.queued_at))
         self._deliver(entry, template.format(ago=ago))
 
-    def _deliver(self, entry: DeferredTurn, body: str) -> None:
+    def _deliver(self, entry: DeferredTurn, body: str, *, tool_trace_ref: str = "") -> None:
         try:
-            self._post(entry.thread_id, entry.agent_id, body)
+            if tool_trace_ref:
+                self._post(entry.thread_id, entry.agent_id, body, tool_trace_ref)
+            else:
+                self._post(entry.thread_id, entry.agent_id, body)
         except Exception:
             logger.warning(
                 "AD-1230: could not post into thread %s; the text is recorded "
