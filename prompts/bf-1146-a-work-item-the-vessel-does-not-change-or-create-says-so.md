@@ -5,11 +5,12 @@
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-26 -- revision 2, the repair of contract review round 2 (five findings). The browser checks judge a missing drop only after the target column accepted a `dragover` of the last movement. The text about F307 says what holds when BF-1146 leaves. One sentence about the Active list is gone, and two records are corrected. No block, case, count or mutation row changed.
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27 -- revision 3, the repair of contract review round 3 (four findings). Section 12 says what to do when a drag row gets no drop, and judges a missing drop in V-2 only on the candidate. The text names the buttons that take the Work tab's line down. No block, case, count or mutation row changed.
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27 -- revision 4, the repair of contract review round 4 (two findings). One result table in section 12 replaces the outcome lists of the minimal page and of the probe. The text about the Work tab's line speaks of the item's own buttons, not of those of the managed steps. No block, case, count or mutation row changed.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27 -- revision 5, the repair of code review round 1 of BF-1146 (one finding). A failure in the Work tab opens the list that holds the item's card if he collapsed it. The fourth pair of A-3 changed. T-6 (2 runs) and the mutation rows 43 to 46 are new, row 15 follows the changed line, and the counts follow.
 
-**Status:** revision 4, after contract review round 4 (one P3, one P4). Revision 3 came after contract review round 3 (two P3, two P4). Revision 2 came after contract review round 2 (one P2, one P3, three P4). Revision 1 came after contract review round 1 (one P1, four P2, four P3, two injected-only P3, three P4)
+**Status:** revision 5, after code review round 1 of BF-1146 (one P2, repaired; one injected-only P3 that section 9 already records). Revision 4 came after contract review round 4 (one P3, one P4). Revision 3 came after contract review round 3 (two P3, two P4). Revision 2 came after contract review round 2 (one P2, one P3, three P4). Revision 1 came after contract review round 1 (one P1, four P2, four P3, two injected-only P3, three P4)
 **Issue:** #2034 (F308 with the Work Board's drag, F306). It stays open.
 **Depends on:** the batch of BF-1142, BF-1143 and BF-1144, merged. No code of this prompt uses that batch's helpers.
-**Tests:** 31 new runs in 2 new files, 1 new test double, 2 existing test files with a changed mock, none retired
+**Tests:** 33 new runs in 2 new files, 1 new test double, 2 existing test files with a changed mock, none retired
 **Tree of every anchor:** `4874f1fc9ea92393d42dda093b369d27f6ebad44`, `HEAD:ui` = `55eb601feb4f5523ee7518c022099b1bcccee4a6`
 
 ## 0. Scope
@@ -28,8 +29,8 @@ One prompt, two changes, two code commits in this order.
 | Before M1 | as written | steps 1 and 3, before M3; no minimal page |
 | Milestones | M1, M2, review 1, commit 1; no M3, M4, review 2 or commit 2 | M3, M4, review 2, commit 2; no M1, M2, review 1 or commit 1 |
 | M3 | none | TA-1, TB-1 and TB-2; Runs B and C. B: 12 run, 10 fail, and Q-2 and M-3 pass. C 69 |
-| Last milestone before the host is free | M2, with Runs A, C and D: A 19, C 69, D 214 | M4, with B-1b and B-2 to B-5; Runs B, C and D: B 12, C 69, D 214 |
-| Campaign | rows 1 to 18; baseline file TA-2; hashes of ST, WF, WB and PW | rows 19 to 42; baseline file TB-1; hash of WB |
+| Last milestone before the host is free | M2, with Runs A, C and D: A 21, C 69, D 214 | M4, with B-1b and B-2 to B-5; Runs B, C and D: B 12, C 69, D 214 |
+| Campaign | rows 1 to 18 and 43 to 46; baseline file TA-2; hashes of ST, WF, WB and PW | rows 19 to 42; baseline file TB-1; hash of WB |
 | Probe rows | V-1 to V-4, V-6, V-7 | V-5 |
 | Lines of the pull request's body | all but the one about a create on the Work Board | the one about `ui/dist` and the one about a create on the Work Board |
 | The Captain's checks | both | none |
@@ -39,9 +40,9 @@ One prompt, two changes, two code commits in this order.
 
 | | both ship | BF-1147 left | BF-1146 left |
 |---|---|---|---|
-| New runs | 31 in 2 files | 19 in 1 file | 12 in 1 file |
-| Mutation rows; baseline | 42; 31 runs | 18; 19 runs | 24; 12 runs |
-| Whole UI suite | 601 files, 7,361 passed | 600 files, 7,349 passed | 600 files, 7,342 passed |
+| New runs | 33 in 2 files | 21 in 1 file | 12 in 1 file |
+| Mutation rows; baseline | 46; 33 runs | 22; 21 runs | 24; 12 runs |
+| Whole UI suite | 601 files, 7,363 passed | 600 files, 7,351 passed | 600 files, 7,342 passed |
 | Pull request title | section 12 | `HXI: a work item the vessel does not change says so` | `HXI: the Work Board's create forms keep what he typed` |
 
 UI and documents only. Nothing under `src/`, `tests/`, `config/`, `scripts/`, `desktop/`, `ui/dist` or `ui/e2e/` changes.
@@ -76,7 +77,7 @@ UI and documents only. Nothing under `src/`, `tests/`, `config/`, `scripts/`, `d
    `<change>` is `the move of "<title>" to <COLUMN>` on the board, with the title cut after 30 characters. In the Work tab it is `the cancellation`, `the retry` or `the reassignment to <name>`.
 3. **On the board the lines stand between the toolbar and the columns.** A new drop takes them down, except a drop that sends nothing (rule 4). An answer that comes after that adds its line under the ones already there. A Dismiss button removes them all. (D-1 to D-5)
 4. **A drop on the status the card already has sends nothing** and leaves the lines alone. Any other drop first reads who owns the item, as before, and asks for the change only when that read says that the item is unmanaged. "Already has" is judged when he drops, not when he starts to drag. A draft dropped on Backlog still becomes `open`. (D-6 to D-8)
-5. **In the Work tab the line stands in the item's own card,** under its buttons and, when the picker is open, under the picker. Pressing one of the item's own buttons (Reassign, Cancel, Retry) or a name in their picker takes it down. The line goes with the card when the item leaves the Active and the Blocked / Failed list (Limits). (T-1, T-2, T-4, T-5)
+5. **In the Work tab the line stands in the item's own card,** under its buttons and, when the picker is open, under the picker. Pressing one of the item's own buttons (Reassign, Cancel, Retry) or a name in their picker takes it down. The line goes with the card when the item leaves the Active and the Blocked / Failed list (Limits). When a failure comes and he has collapsed the list that holds the card, that list opens. The other list stays as he left it. (T-1, T-2, T-4 to T-6)
 6. **Reassign keeps its picker** until the vessel confirms. (T-2, T-3)
 
 **What he sees until the vessel changes,** for an unmanaged item:
@@ -111,6 +112,7 @@ The buttons stay. This prompt does not make them work (section 9).
 - A card in the Work tab shows one line: that of the last change of the item that was not confirmed. If he presses two buttons quickly and both fail, he sees the later answer.
 - The line in the Work tab is part of the item's card. It stays, also when the item changes meanwhile, until he presses one of the buttons or names of rule 5, the card goes or the tab goes. The controls of the managed steps can stand in the same card and have a Reassign of their own. They do not take the line down.
 - The card goes when the item is completed, cancelled or given to someone else: the Completed list draws its rows without the line (PW:433-445), and the tab does not list the other two (PW:104-107). A refused change changes nothing on the item. So the card goes only after a change that was stored, his own whose answer was lost or another writer's, and that change is then the news. If the item comes back to these lists while the tab is there, so does the line.
+- A failure opens the list that holds the card at that moment, and nothing when the item is in neither list. If he collapses that list again, or the item moves later to a list that is collapsed, the line shows when he opens the list.
 - A card in the Active list has no Reassign, Cancel or Retry of its own (PW:419).
 - If he drops one card twice, the first drop's late refusal is shown although the second drop succeeded. The line names the column it speaks of.
 - "Already has" is what the page last read. If that is out of date, a drop there sends nothing.
@@ -130,6 +132,8 @@ The buttons stay. This prompt does not make them work (section 9).
 | keeping the names `sendWorkItemCreate` and `WorkItemCreateOutcome` | they would describe a move, and the log line would say "create" |
 | the board's forms in the store, as BF-1120 did for the Work tab | the row asks for a refusal that keeps the words; leaving the board loses them today as well (section 9) |
 | a line outside the card, for an item whose card has gone | a refused change does not move the card (Limits), and the tab would need a second place for lines |
+| opening both lists of the Work tab on a failure | the Active list stands above the other. Its cards could push the line out of the window |
+| opening only the Blocked / Failed list, where the buttons are | a blocked item can go on to In Progress during the wait (PY:199), and its card is then in the Active list |
 | `sendWrite` and `unconfirmedNote` of the Bridge (`ui/src/components/bridge/bridgeWrites.ts:21, 87`) for the changes, as two store modules use them | the four requests would have two senders, or BF-1120's creates would change too, which is F307's work (section 14) |
 
 **Reuse after the merge.** The waiting batch adds `postOutcome`, `handBack`, `UnsentLine` and drafts in `composerDrafts`. None should replace code here. `postOutcome`'s texts speak of a message that may not have arrived. `UnsentLine` holds words that lost their box, while these forms keep theirs. `composerDrafts` holds text, a title and files, not priorities and templates. If the board's forms should later outlive the board, BF-1120's store entry is the nearer pattern.
@@ -354,6 +358,11 @@ function invalidateWorkItemFrame(data: Record<string, unknown>): void {
 <<<<<<< SEARCH
   const cardStyle = {
 =======
+  // BF-1146: the two lists that draw cards, as they are now. An answer comes later than its press, and the item can have
+  // moved to the other list meanwhile.
+  const drawnLists = useRef({ active: activeItems, blocked: blockedItems });
+  drawnLists.current = { active: activeItems, blocked: blockedItems };
+
   // BF-1146: sends one change of a work item. When the vessel does not confirm it, the item's card says so.
   const sendChange = (
     item: WorkItemView, change: string, send: () => Promise<WorkItemOutcome>, onConfirmed?: () => void,
@@ -361,7 +370,17 @@ function invalidateWorkItemFrame(data: Record<string, unknown>): void {
     void routeMutation(item, async () => {
       const outcome = await send();
       if (outcome.ok) onConfirmed?.();
-      else setChangeNotes(notes => ({ ...notes, [item.id]: workItemChangeNote(change, outcome) }));
+      else {
+        setChangeNotes(notes => ({ ...notes, [item.id]: workItemChangeNote(change, outcome) }));
+        // The line is in the card, so the list that holds the card is opened if he collapsed it.
+        const { active, blocked } = drawnLists.current;
+        const isItem = (w: WorkItemView): boolean => w.id === item.id;
+        setSectionsOpen(open => ({
+          ...open,
+          active: open.active || active.some(isItem),
+          blocked: open.blocked || blocked.some(isItem),
+        }));
+      }
     });
   };
 
@@ -753,7 +772,7 @@ const blockedToggle: React.CSSProperties = {
 
 ## 4. Tests
 
-The cases mount the real screen on the real store, the real reconciler and the real ownership read. Only `fetch` is replaced. The red results were measured on 2026-12-27 with the files of revision 0: 17 of 19 and 10 of 12 fail, as the table says. Revision 1 changes three seeds of TA-2 (S-1, D-4, D-8) and some comments, and no assertion. Revisions 2 to 4 change no block.
+The cases mount the real screen on the real store, the real reconciler and the real ownership read. Only `fetch` is replaced. The red results were measured on 2026-12-27 with the files of revision 0: 17 of 19 and 10 of 12 fail, as the table says. Revision 1 changes three seeds of TA-2 (S-1, D-4, D-8) and some comments, and no assertion. Revisions 2 to 4 change no block. Revision 5 adds T-6 (2 runs) to TA-2. By reading, both runs fail on that tree, so 19 of 21 fail.
 
 | Case | What it asserts | On the tree before its change |
 |---|---|---|
@@ -771,6 +790,7 @@ The cases mount the real screen on the real store, the real reconciler and the r
 | T-3 (guard) | a confirmed Reassign closes the picker | passes |
 | T-4 | two cards: each keeps its own line, whatever the order | fails: no line |
 | T-5 | the next press takes the line down; its own failure brings a new one | fails: no line |
+| T-6 (2) | both lists collapsed during the wait: the failure opens the list that holds the card now, with the line, and not the other | fails: the list stays closed and there is no line |
 | Q-1 (3) | a quick create not confirmed keeps all five fields; the note's text and place; ✕ takes the note down | fails: no note |
 | Q-2 (guard) | a confirmed one empties and closes | passes |
 | Q-3 | locked; a second press and Enter send nothing | fails: not locked |
@@ -1227,6 +1247,33 @@ describe("BF-1146 the Work tab's Cancel, Retry and Reassign", () => {
     await within(cardOf('Alpha')).findByRole('alert');
     expect(lineOf('Alpha')).toBe('The vessel did not confirm the retry (500). It may still have been made.');
   });
+
+  it.each([
+    ['is still in Blocked / Failed', null, 'Bravo', 'Charlie'],
+    ['went on to Active meanwhile', 'in_progress', 'Charlie', 'Bravo'],
+  ] as Array<[string, string | null, string, string]>)('T-6 a failure opens the collapsed list that holds the card, and no other: the item %s', async (_name, movedTo, beside, hidden) => {
+    const alpha = workItem('alpha', 'Alpha', { status: 'blocked', assigned_to: 'worf' });
+    await mountTab(alpha, failed('bravo', 'Bravo'), workItem('charlie', 'Charlie', { assigned_to: 'worf' }));
+    const answer = net.hold();
+    press('Alpha', 'Cancel');
+    await waitFor(() => expect(net.posts).toHaveLength(1));
+    fireEvent.click(screen.getByText(/^Active Work/));
+    fireEvent.click(screen.getByText(/^Blocked \/ Failed/));
+    if (movedTo !== null) {
+      act(() => {
+        const moved = { ...alpha, status: movedTo, updated_at: 2 };
+        net.items.set('alpha', moved);
+        useStore.getState().applyWorkItemRecords([moved]);
+      });
+    }
+    for (const title of ['Alpha', 'Bravo', 'Charlie']) expect(screen.queryByText(title)).toBeNull();
+
+    answer(serverError());
+    await screen.findByText('Alpha');
+    expect(lineOf('Alpha')).toBe('The vessel did not confirm the cancellation (500). It may still have been made.');
+    expect(screen.getByText(beside)).toBeInTheDocument();
+    expect(screen.queryByText(hidden)).toBeNull();
+  });
 });
 ```
 
@@ -1538,7 +1585,7 @@ All searches at the anchor tree, by Grep, over `ui` without `node_modules` and `
 
 ## 6. Mutation table
 
-42 rows. Each `old` is one line, or a part of one, and occurs once in its file on the final tree. "(none)" removes the line or the part. Killers are by reading. A named case fails with its row applied, and others may fail too. A case with several runs is named without a label only when all its runs fail. Report a survivor to the Architect and do not weaken a test. A red that comes from a transform error is not a kill. Each row was read against `strict` (`ui/tsconfig.json:14`) and keeps the types. If one does not, that is a fault of the row: report it. `\|` stands for `|`.
+46 rows. Rows 43 to 46 came with revision 5 and belong to BF-1146. Each `old` is one line, or a part of one, and occurs once in its file on the final tree. "(none)" removes the line or the part. Killers are by reading. A named case fails with its row applied, and others may fail too. A case with several runs is named without a label only when all its runs fail. Report a survivor to the Architect and do not weaken a test. A red that comes from a transform error is not a kill. Each row was read against `strict` (`ui/tsconfig.json:14`) and keeps the types. If one does not, that is a fault of the row: report it. `\|` stands for `|`.
 
 | Row | Part | File | `old` | `new` | Killed by |
 |---|---|---|---|---|---|
@@ -1556,7 +1603,7 @@ All searches at the anchor tree, by Grep, over `ui` without `node_modules` and `
 | 12 | 1146 | WB | `onClick={() => setMoveNotes([])}` | `onClick={() => {}}` | D-5 |
 | 13 | 1146 | PW | `setChangeNotes(notes => ({ ...notes, [item.id]: null }));` | (none) | T-4, T-5 |
 | 14 | 1146 | PW | the same line as row 13 | `setChangeNotes({});` | T-4 |
-| 15 | 1146 | PW | `else setChangeNotes(notes => ({ ...notes, [item.id]: workItemChangeNote(change, outcome) }));` | `else setChangeNotes({ [item.id]: workItemChangeNote(change, outcome) });` | T-4 |
+| 15 | 1146 | PW | `setChangeNotes(notes => ({ ...notes, [item.id]: workItemChangeNote(change, outcome) }));` | `setChangeNotes({ [item.id]: workItemChangeNote(change, outcome) });` | T-4 |
 | 16 | 1146 | PW | `if (outcome.ok) onConfirmed?.();` | `if (outcome.ok) void 0;` | T-3 |
 | 17 | 1146 | PW | `() => assignWorkItem(item.id, a.resource_id),` | `() => { setReassignItem(null); return assignWorkItem(item.id, a.resource_id); },` | T-2 |
 | 18 | 1146 | PW | `{changeNotes[item.id] && (` | `{changeNotes[myItems[0].id] && (` | T-4 |
@@ -1584,8 +1631,12 @@ All searches at the anchor tree, by Grep, over `ui` without `node_modules` and `
 | 40 | 1147 | WB | `onClick={() => (showTemplatePicker ? closeTemplatePicker() : setShowTemplatePicker(true))}` | `onClick={() => setShowTemplatePicker(!showTemplatePicker)}` | M-2 |
 | 41 | 1147 | WB | `onClick={closeQuickCreate}` | `onClick={() => setShowQuickCreate(false)}` | Q-1 |
 | 42 | 1147 | WB | `onClick={closeTemplatePicker}` | `onClick={() => setShowTemplatePicker(false)}` | M-1 [no answer] |
+| 43 | 1146 | PW | `active: open.active \|\| active.some(isItem),` | (none) | T-6 [went on to Active] |
+| 44 | 1146 | PW | `blocked: open.blocked \|\| blocked.some(isItem),` | (none) | T-6 [still in Blocked / Failed] |
+| 45 | 1146 | PW | `const isItem = (w: WorkItemView): boolean => w.id === item.id;` | `const isItem = (w: WorkItemView): boolean => true;` | T-6 |
+| 46 | 1146 | PW | `drawnLists.current = { active: activeItems, blocked: blockedItems };` | (none) | T-6 [went on to Active] |
 
-The campaign runs once, on the reviewed tree. Its baseline is TA-2 and TB-1: 19 + 12 = 31 runs. If a part left, section 0 names the rows, the baseline file and the hashes. Record the base tree and the sha256 of ST, WF, WB and PW. The comment of the last pair of A-4 and the styles have no row.
+The campaign runs once, on the reviewed tree. Its baseline is TA-2 and TB-1: 21 + 12 = 33 runs. If a part left, section 0 names the rows, the baseline file and the hashes. Record the base tree and the sha256 of ST, WF, WB and PW. The comment of the last pair of A-4 and the styles have no row.
 
 ## 7. Milestones
 
@@ -1621,18 +1672,19 @@ Both were measured on 2026-12-27 at `4874f1fc9`, with one worker and `--reporter
 | Step | Do | Oracle |
 |---|---|---|
 | Base | the orchestrator: Runs C and D | done: C 69, D 214; act lines 8 and 6 |
-| M1 | TA-1 to TA-3; Runs A and C | A: 19 run, 17 fail, and D-7 and T-3 pass. C 69 |
-| M2 | A-1 to A-4; Runs A, C and D | A 19, C 69, D 214 |
+| M1 | TA-1 to TA-3; Runs A and C | A: 21 run, 19 fail, and D-7 and T-3 pass. C 69 |
+| M2 | A-1 to A-4; Runs A, C and D | A 21, C 69, D 214 |
+| Repair, only where M1 and M2 were built from revision 4 | T-6, then Run A; the fourth pair of A-3 as it is now, then Runs A, C and D | before the pair A: 21 run, 2 fail, both T-6. After it A 21, C 69, D 214 |
 | Review 1, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only) on BF-1146; the orchestrator commits it | |
 | M3 | TB-1 and TB-2; Runs B and C | B: 12 run, 10 fail, and Q-2 and M-3 pass. C 69 |
-| M4 | B-1 to B-5; Runs A, B, C and D | A 19, B 12, C 69, D 214 |
+| M4 | B-1 to B-5; Runs A, B, C and D | A 21, B 12, C 69, D 214 |
 | Review 2, commit 2 | the same for BF-1147 | |
-| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the minimal page if it has not run with section 12's last movement and premises, the probe | exit 0; section 12's counts; 42 rows killed; each run of the page and the probe ends on "go on" in section 12's result table |
+| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the minimal page if it has not run with section 12's last movement and premises, the probe | exit 0; section 12's counts; 46 rows killed; each run of the page and the probe ends on "go on" in section 12's result table |
 | M5 | the documents, after merging `origin/main`; commit 3 | the ledger check exits 0 |
 
 While the host is shared, the Builder runs one guarded Vitest process at a time. `npx tsc -b` runs before commit 1 if the host allows it, and before the push in any case.
 
-If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit. If `npx tsc -b` rejects a type, report the message: the files of revision 0 compiled on 2026-12-27 (exit 0), and revisions 1 to 4 change no type.
+If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit. If `npx tsc -b` rejects a type, report the message: the files of revision 0 compiled on 2026-12-27 (exit 0), and revisions 1 to 4 change no type. Revision 5 adds a ref and a callback in PW and a case in TA-2, which were read against `strict` and not compiled.
 
 **If the batch swells:** a part that is not READY after its third round leaves with its tests, and the other goes on under section 0's table. At a review brake BF-1147 leaves first.
 
@@ -1672,7 +1724,7 @@ Verify these properties, and class each finding as ordinary reach or injected-on
 
 **BF-1146**
 
-1. Each outcome that is not a 2xx leads to a line on the screen that asked: on the board while it is mounted, in the Work tab while the item's card is in the Active or the Blocked / Failed list.
+1. Each outcome that is not a 2xx leads to a line on the screen that asked: on the board while it is mounted, in the Work tab if the item is in the Active or the Blocked / Failed list when the answer comes, also when he had collapsed that list. The failure opens no other list.
 2. No line says which of "not found" and "invalid transition" happened, that the vessel refused, or that a change was made or not made when the vessel gave no reason.
 3. A late answer never removes or changes the line of another card's change.
 4. A drop on the card's current status sends nothing at all. Any other drop asks the vessel for a change exactly when the ownership read says that the item is unmanaged.
@@ -1758,7 +1810,7 @@ For both: the comments and section 2's Limits say what the code does.
   - The vessel still refuses a retry of a failed item of a built-in work type, and it refuses a reassignment while an assignment is set on the item. The page now says so.
   - A create on the Work Board that does not go through keeps the form and its words. Additional presses while its request is running are ignored.
 - If a part left, section 0 says which of these lines go.
-- `npx tsc -b`, and the whole UI suite on the candidate: **601 files, 7,361 passed, 1 skipped**, if main adds none. The base is 599 files, 7,330 passed, 1 skipped, measured on the waiting batch's candidate. Measure the base again if the re-anchoring shows a change under `ui/`. Run the suite in three shards of one worker each through the guarded wrapper and add them up.
+- `npx tsc -b`, and the whole UI suite on the candidate: **601 files, 7,363 passed, 1 skipped**, if main adds none. The base is 599 files, 7,330 passed, 1 skipped, measured on the waiting batch's candidate. Measure the base again if the re-anchoring shows a change under `ui/`. Run the suite in three shards of one worker each through the guarded wrapper and add them up.
 
 **The minimal page,** before M1 or at "Host free" (section 7, step 2 before M1). Two orders need a browser: a line that appears during a drag shifts the columns, and a card that moves during its drag is removed and drawn elsewhere. Save this as a lab file and open it in Chromium. Do these steps first as it is, then with `?move=1`:
 
@@ -1879,7 +1931,7 @@ In V-2 the base has no line to wait for, so it waits 500 ms after the answer ins
 ## 13. Acceptance criteria
 
 1. Every case of section 4 behaves as its table says, on the tree before its change and on the candidate.
-2. All 42 mutation rows are killed. If a part left, section 0's numbers stand here.
+2. All 46 mutation rows are killed. If a part left, section 0's numbers stand here.
 3. `npx tsc -b` exits 0, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
 4. Every run of the minimal page and of the probe, in the order of section 12's result table, ends on a line that says "go on". So a missing drop with `?move=1`, or in V-4 on the candidate, is accepted only after the page as it is delivered its drop. If `?move=1` got no drop, section 2's table is corrected.
 5. No file changes but those of sections 3, 4 and 11.
@@ -1918,7 +1970,7 @@ What this costs: `workItemChangeNote` repeats two sentence forms of `unconfirmed
 
 ## 15. Verified Against Codebase (2026-12-26, tree `4874f1fc9`)
 
-Checked again for revision 1 at `5ed5f35a2` (the waiting batch merged with `origin/main` `d4dca6bc8`): `HEAD:ui` is the same tree, and `git diff --stat 4874f1fc9 HEAD` over PY and RT is empty. Revisions 2 to 4 were written at the same commit.
+Checked again for revision 1 at `5ed5f35a2` (the waiting batch merged with `origin/main` `d4dca6bc8`): `HEAD:ui` is the same tree, and `git diff --stat 4874f1fc9 HEAD` over PY and RT is empty. Revisions 2 to 4 were written at the same commit. Revision 5 was written at `4d55aae5e` with BF-1146 staged; `git diff --stat 4874f1fc9 HEAD` over PW and PY is empty.
 
 | Claim | Where |
 |---|---|
@@ -1943,6 +1995,9 @@ Checked again for revision 1 at `5ed5f35a2` (the waiting batch merged with `orig
 | a configured work type brings its own transitions; a type that the vessel does not know is not checked | PY:2826-2831, 327-328; `src/probos/startup/communication.py:442-447` |
 | another writer can take an assignment away, and the item is then `open` | PY:11600-11628; `src/probos/agents/quartermaster.py:410`; `src/probos/agent_work_runner.py:621, 658, 667` |
 | the Active and the Blocked / Failed list use `renderCard`; the Completed list has its own markup; a cancelled item is in no list | PW:104-107, 418-446 |
+| the Active and the Blocked / Failed list draw their cards only while they are open, and a click on the header opens or closes a list | PW:77, 117, 201-203, 417-427 |
+| a blocked item can go on to In Progress in each built-in type that has a blocked status | PY:199, 227, 247, 268, 292 |
+| a ref that takes the newest value while the component draws is in use already | `ui/src/components/capability/CapabilityRequestCard.tsx:50-51` |
 | a drop on a managed item, or a failed ownership read, sends no transition | WB:432-448 |
 | the Bridge's two helpers, and the store modules that use them | `ui/src/components/bridge/bridgeWrites.ts:21-29, 87-95`; `ui/src/store/buildQueueApprove.ts:7`; `ui/src/store/communicationsSettings.ts:4` |
 | an error's reason is its text or its code | `ui/src/utils/crewScopeFetch.ts:36-59` |
@@ -1956,7 +2011,7 @@ Checked again for revision 1 at `5ed5f35a2` (the waiting batch merged with `orig
 - **No test names the renamed exports or the old log texts.** RUN: Grep `Failed to create a work item|Failed to move work item|Failed to assign work item|sendWorkItemCreate|WorkItemCreateOutcome|WorkItemCreateFailure` over the repository's `ts`, `tsx`, `mjs`, `md` and `py` files. FOUND: WF, ST and two contracts under `prompts/`. HOLDS.
 - **No built-in transition leaves `failed`.** RUN: a reading of PY:169-302, every `WorkTypeTransition` of the six built-in types. FOUND: none with `failed` as its first status. HOLDS for the built-in types only.
 - **One test reads ST, WF, WB and PW as source text, and no assertion of it depends on a line that a block changes.** RUN, by name: Grep `(WorkBoard|ProfileWorkTab|workTabForms|useStore)\.tsx?(\?raw|['"])` over `ui`. FOUND: only `useStore`: two e2e specs that import it, `vite.approval-ui.config.ts`, and the list of `singleEntry.guard.ad1308`. RUN, by glob and by file system: Grep `import\.meta\.glob|readFileSync|readFile\(|readdirSync|\?raw` over `ui/src`. FOUND: one `import.meta.glob`, in `singleEntry.guard.ad1308.test.ts:9-12`, which reads each production source under `/src`, these four included; `readFileSync` in two tests, of the mesh files only; `?raw` imports of named files, none of them these four. The guard looks for three opener names that no block writes, and it is in Run D. The e2e specs' `readdirSync` over `src` lists file names and reads no source. HOLDS.
-- **The new names are free.** RUN: Grep `workItemNetwork|workItemChangeNote|postWorkItem|WorkItemOutcome|shortTitle|moveNotes|sendChange|changeNotes|quickSending|quickNote|WorkItemFailure` over the `ts` and `tsx` files of `ui`. FOUND: none. HOLDS. `workItem` is a local helper in two other test files, which do not import TA-1.
+- **The new names are free.** RUN: Grep `workItemNetwork|workItemChangeNote|postWorkItem|WorkItemOutcome|shortTitle|moveNotes|sendChange|changeNotes|drawnLists|quickSending|quickNote|WorkItemFailure` over the `ts` and `tsx` files of `ui`. FOUND: none. HOLDS. `workItem` is a local helper in two other test files, which do not import TA-1.
 - **BF-1146 and BF-1147 were free when they were claimed** (by the orchestrator, 2026-12-27 05:41Z, claim `8113081696` on #2173). RUN, five sources, with the highest number of each:
   1. `git log --all --reflog`, subjects and bodies: BF-1145 (commit `7cbc60de8`, local and never pushed).
   2. `prompts/bf-*.md` in all 761 registered work trees: BF-1145, in eight trees of the other lane (`bf-1145-only-one-full-dream-runs-at-a-time.md`, #1820).

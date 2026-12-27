@@ -151,8 +151,8 @@ const unmanaged = {
   finalization: 'none' as const,
 };
 
-const moveWorkItem = vi.fn(async () => {});
-const assignWorkItem = vi.fn(async () => {});
+const moveWorkItem = vi.fn(async () => ({ ok: true as const }));
+const assignWorkItem = vi.fn(async () => ({ ok: true as const }));
 
 beforeEach(() => {
   localStorage.clear();

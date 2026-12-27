@@ -46,7 +46,7 @@ import {
   NO_RANK_CHANGES, readCommunicationsSettings, sendRankChange,
   type CommunicationsSettings, type RankChange, type RankSetting,
 } from './communicationsSettings';
-import { EMPTY_WORK_TAB_FORMS, sendWorkItemCreate, type WorkItemCreateOutcome, type WorkTabForms } from './workTabForms';
+import { EMPTY_WORK_TAB_FORMS, postWorkItem, type WorkItemOutcome, type WorkTabForms } from './workTabForms';
 
 // AD-562: Knowledge Browser types
 import type {
@@ -1078,15 +1078,15 @@ export interface HXIState {
   applyWorkItemRecords: (records: readonly WorkItemView[]) => void;
   removeWorkItems: (ids: readonly string[]) => void;
   setWorkItemReadState: (key: string, state: WorkItemReadState | null) => void;
-  moveWorkItem: (itemId: string, newStatus: string) => Promise<void>;
-  assignWorkItem: (itemId: string, resourceId: string) => Promise<void>;
-  createWorkItem: (item: { title: string; priority?: number; work_type?: string; assigned_to?: string; description?: string; metadata?: Record<string, unknown>; value_band?: string; stakes?: string }) => Promise<WorkItemCreateOutcome>;
+  moveWorkItem: (itemId: string, newStatus: string) => Promise<WorkItemOutcome>;
+  assignWorkItem: (itemId: string, resourceId: string) => Promise<WorkItemOutcome>;
+  createWorkItem: (item: { title: string; priority?: number; work_type?: string; assigned_to?: string; description?: string; metadata?: Record<string, unknown>; value_band?: string; stakes?: string }) => Promise<WorkItemOutcome>;
   // AD-1321: Captain confirmation of a declared value/stakes; resolves with the API error text on refusal
   confirmWorkItemValueContext: (itemId: string) => Promise<{ ok: boolean; error?: string }>;
   // AD-498: Template actions
   fetchWorkTypes: () => Promise<void>;
   fetchWorkTemplates: () => Promise<void>;
-  createFromTemplate: (templateId: string, variables?: Record<string, string>, overrides?: Record<string, any>) => Promise<WorkItemCreateOutcome>;
+  createFromTemplate: (templateId: string, variables?: Record<string, string>, overrides?: Record<string, any>) => Promise<WorkItemOutcome>;
   // AD-526b: Recreation Game (Captain vs Crew)
   activeGame: GameState | null;
   gamePending: 'challenge' | 'move' | 'retry' | 'forfeit' | null;
@@ -3038,32 +3038,8 @@ export const useStore = create<HXIState>((set, get) => ({
       set({ workItemReadStates: boundedMapSet(current, key, state) });
     }
   },
-  moveWorkItem: async (itemId: string, newStatus: string) => {
-    try {
-      const resp = await fetch(`/api/work-items/${itemId}/transition`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: newStatus }),
-      });
-      if (!resp.ok) throw new Error(await resp.text());
-      workItemReconciler.invalidate(itemId);
-    } catch (e) {
-      console.error('Failed to move work item:', e);
-    }
-  },
-  assignWorkItem: async (itemId: string, resourceId: string) => {
-    try {
-      const resp = await fetch(`/api/work-items/${itemId}/assign`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ resource_id: resourceId }),
-      });
-      if (!resp.ok) throw new Error(await resp.text());
-      workItemReconciler.invalidate(itemId);
-    } catch (e) {
-      console.error('Failed to assign work item:', e);
-    }
-  },
+  moveWorkItem: (itemId, newStatus) => changeWorkItem(itemId, 'transition', { status: newStatus }),
+  assignWorkItem: (itemId, resourceId) => changeWorkItem(itemId, 'assign', { resource_id: resourceId }),
   confirmWorkItemValueContext: async (itemId: string) => {
     try {
       const resp = await fetch(`/api/work-items/${encodeURIComponent(itemId)}/value-context/confirm`, { method: 'POST' });
@@ -3084,7 +3060,7 @@ export const useStore = create<HXIState>((set, get) => ({
       return { ok: false, error: 'Confirmation request failed' };
     }
   },
-  createWorkItem: (item) => sendWorkItemCreate('/api/work-items', item),
+  createWorkItem: (item) => postWorkItem('/api/work-items', item),
   // AD-498: Work type and template actions
   fetchWorkTypes: async () => {
     try {
@@ -3106,7 +3082,7 @@ export const useStore = create<HXIState>((set, get) => ({
       console.error('Failed to fetch templates:', e);
     }
   },
-  createFromTemplate: (templateId, variables, overrides) => sendWorkItemCreate(
+  createFromTemplate: (templateId, variables, overrides) => postWorkItem(
     `/api/work-items/from-template/${templateId}`, { variables: variables || {}, overrides: overrides || {} },
   ),
   setShowIntro: (v) => set({ showIntro: v }),
@@ -4372,6 +4348,13 @@ export const workItemReconciler = bindWorkItemReconciler(new WorkItemReconciler(
   setMeta: (key, state) => useStore.getState().setWorkItemReadState(key, state),
   cached: () => useStore.getState().workItems ?? [],
 }));
+
+/** BF-1146 (#2034 F308): one change of a work item. The item is read again only when the vessel has taken the change. */
+async function changeWorkItem(itemId: string, action: 'transition' | 'assign', body: unknown): Promise<WorkItemOutcome> {
+  const outcome = await postWorkItem(`/api/work-items/${itemId}/${action}`, body);
+  if (outcome.ok) workItemReconciler.invalidate(itemId);
+  return outcome;
+}
 
 function invalidateWorkItemFrame(data: Record<string, unknown>): void {
   const item = data.work_item;

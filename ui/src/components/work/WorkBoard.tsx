@@ -10,6 +10,7 @@ import {
   useWorkItemScopes, workItemCacheState, type WorkItemBucket, type WorkItemCacheState,
 } from '../../store/workItemReconciliation';
 import { summarizeWorkItems, workItemOrigin } from '../../store/workItemSummary';
+import { workItemChangeNote } from '../../store/workTabForms';
 import { ChevronDown, ChevronRight, ChevronUp, Warning, Close } from '../icons/Glyphs';
 import { OwnedStepsPanel, OwnedStepsRecoveryPanel } from '../workspace/TodosList';
 import {
@@ -93,6 +94,8 @@ function formatTokens(n: number): string {
   if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K`;
   return `${n}`;
 }
+
+const shortTitle = (title: string): string => (title.length > 30 ? title.slice(0, 30) + '\u2026' : title);
 
 function relTime(ts: number): string {
   const diff = ts - Date.now() / 1000;
@@ -260,6 +263,8 @@ export default function WorkBoard() {
   const [quickTitle, setQuickTitle] = useState('');
   const [quickPriority, setQuickPriority] = useState(3);
   const [wipWarning, setWipWarning] = useState<string | null>(null);
+  // BF-1146 (#2034 F308): the moves that the vessel did not confirm, in the order their answers came. A new drop clears them.
+  const [moveNotes, setMoveNotes] = useState<string[]>([]);
   const [showBlocked, setShowBlocked] = useState(false);
   const [quickWorkType, setQuickWorkType] = useState('card');
   const [quickValueBand, setQuickValueBand] = useState('');
@@ -428,6 +433,9 @@ export default function WorkBoard() {
 
     const item = allItems.find(candidate => candidate.id === itemId);
     if (!item) return;
+    // BF-1146: the card has this status already, so the drop asks for no change.
+    if (item.status === col.targetStatus) return;
+    setMoveNotes([]);
     try {
       const ownership = await fetchOwnedSteps(itemId);
       if (ownership.mode !== 'unmanaged') {
@@ -437,7 +445,10 @@ export default function WorkBoard() {
         setOwnershipActions([]);
         return;
       }
-      await moveWorkItem(itemId, col.targetStatus);
+      const outcome = await moveWorkItem(itemId, col.targetStatus);
+      if (outcome.ok) return;
+      const note = workItemChangeNote(`the move of "${shortTitle(item.title)}" to ${col.label}`, outcome);
+      setMoveNotes(notes => [...notes, note]);
     } catch (error) {
       setDetailItemId(item.id);
       setDetailOwnedView(null);
@@ -448,6 +459,7 @@ export default function WorkBoard() {
     }
   }, [moveWorkItem, colItems, allItems]);
 
+  // A card that moved to another column during the drag was drawn anew, so its `dragend` may not reach the board; the drop clears.
   const handleDragEnd = useCallback(() => {
     setDragId(null);
     setDropTarget(null);
@@ -604,6 +616,18 @@ export default function WorkBoard() {
       {wipWarning && (
         <div style={{ padding: '4px 16px', fontSize: 10, color: '#d0b050', background: 'rgba(208,176,80,0.08)' }}>
           <Warning size={10} /> {wipWarning}
+        </div>
+      )}
+
+      {/* BF-1146 (#2034 F308): moves that the vessel did not confirm, between the toolbar and the columns. */}
+      {moveNotes.length > 0 && (
+        <div style={{ padding: '4px 16px', fontSize: 10, color: '#f08b8b', display: 'flex', gap: 8, alignItems: 'flex-start', flexShrink: 0 }}>
+          <div role="alert" data-testid="work-board-move-notes" style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+            {moveNotes.map((note, i) => <div key={i}>{note}</div>)}
+          </div>
+          <button type="button" aria-label="Dismiss" onClick={() => setMoveNotes([])} style={toolbarBtn}>
+            <Close size={10} />
+          </button>
         </div>
       )}
 
@@ -795,7 +819,7 @@ export default function WorkBoard() {
                       maxWidth: 200, cursor: 'pointer', textAlign: 'left', color: 'inherit', fontFamily: 'inherit',
                     }}>
                     <span style={{ display: 'block', fontWeight: 600, color: '#c8d0e0' }}>
-                      {item.title.length > 30 ? item.title.slice(0, 30) + '\u2026' : item.title}
+                      {shortTitle(item.title)}
                     </span>
                     <span style={{ display: 'block', color: '#d07050', fontSize: 9 }}>{item.status}</span>
                     {continuation && <ContinuationBadge />}
