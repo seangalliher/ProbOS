@@ -619,9 +619,10 @@ flags:
   kind: consent-gate
   profiles: []
   evidence_to_promote: Not promotable by a test. Arming it changes what a crew member is shown in a one-to-one
-    conversation (the tool trace of its own recent replies, AD-1421, issue 2066) and how it explains itself; arming
-    it is the Captain's decision. tests/test_ad1421_s1_own_trace.py proves the calls of a real past run reach the
-    next prompt when it is on, and that no store is read and the prompt is the base's when it is off.
+    conversation (the tool trace of its own recent replies, AD-1421, issue 2066) and in a Ward Room thread that names
+    agent work it ran (the trace of that work), and how it explains itself; arming it is the Captain's decision.
+    tests/test_ad1421_s1_own_trace.py and tests/test_ad1421_s3_own_work_trace.py prove the calls of a real past run
+    reach the next prompt when it is on, and that no store is read when it is off.
   external_dependency: null
   requires:
   - dm_agentic.enabled

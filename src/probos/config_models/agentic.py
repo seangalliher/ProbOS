@@ -786,9 +786,11 @@ class DmAgenticConfig(BaseModel):  # AD-1065
             "the recorded calls behind up to three of the agent's newest traced "
             "replies there, masked and bounded, with one outcome word each, and "
             "asks the agent to cite them and to call an unsupported reason a "
-            "hypothesis. No tool output and no other agent's trace is shown. "
-            "Adds one history query, up to three trace reads and no model call. "
-            "Off by default: nothing is read and the prompt is unchanged."
+            "hypothesis. In a Ward Room thread that names agent work this agent "
+            "ran, the prompt lists the calls of that work the same way. No tool "
+            "output and no other agent's trace is shown. Adds one history query "
+            "or up to six work-item reads, up to three trace reads and no model "
+            "call. Off by default: nothing is read and the prompt is unchanged."
         ),
     )
     shared_history_check_enabled: bool = Field(

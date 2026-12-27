@@ -6512,6 +6512,13 @@ class CognitiveAgent(BaseAgent):
         else:
             observation["_formatted_memories"] = ""
 
+        # AD-1421 S3 (#2066): for COMPOSE, during this execution; the ``finally`` below takes it out again.
+        from probos.cognitive.own_trace import own_work_trace_for_prompt
+
+        _own_work = await own_work_trace_for_prompt(self, observation)
+        if _own_work:
+            observation["_own_work_trace_context"] = "\n".join(_own_work)
+
         # BF-1016 (#1907): the keyword goes only with seeds, so an unseeded call is the base call
         # and an injected executor whose execute() predates seed_results still runs it.
         seed_kwargs = {"seed_results": seeds} if seeds else {}
@@ -6540,6 +6547,9 @@ class CognitiveAgent(BaseAgent):
                     exc, exc_info=True,
                 )
             return None
+        finally:
+            # AD-1421 S3 (#2066): a later run on this observation does not find this run's section.
+            observation.pop("_own_work_trace_context", None)
 
         # BF-206: Defense-in-depth — check Evaluate suppress before extracting output
         from probos.cognitive.sub_task import SubTaskType as _SubTaskType
@@ -11736,6 +11746,13 @@ class CognitiveAgent(BaseAgent):
                     f"<source_awareness>Your response draws on: {', '.join(_sources_present)}. "
                     f"Primary basis: {_attr.primary_source.value}.</source_awareness>",
                 ])
+
+            # AD-1421 S3 (#2066): before the conversation, so "posted the above" below still means the last post.
+            from probos.cognitive.own_trace import own_work_trace_for_prompt
+
+            _own_work = await own_work_trace_for_prompt(self, observation)
+            if _own_work:
+                _emit("own_work_trace", ["", *_own_work])
 
             # AD-626/AD-631: Generic task-framed skill injection (with proficiency context)
             _aug_skill = observation.get("_augmentation_skill_instructions")
