@@ -10,7 +10,6 @@ vi.mock('../store/useStore', () => {
     workTemplates: [],
     moveWorkItem: vi.fn(),
     createWorkItem: vi.fn(),
-    assignWorkItem: vi.fn(),
     createFromTemplate: vi.fn(),
     fetchWorkTemplates: vi.fn(),
     confirmWorkItemValueContext: vi.fn(),

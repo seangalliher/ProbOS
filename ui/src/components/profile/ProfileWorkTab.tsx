@@ -7,6 +7,7 @@ import {
   ASSIGNEE_DONE_LIMIT, assigneeScopeKey, isScaffoldWorkItem, useWorkItemInterest, useWorkItemScopes,
   workItemCacheState,
 } from '../../store/workItemReconciliation';
+import { workItemMoves } from '../../store/workItemMoves';
 import {
   EMPTY_TASK_FORM, EMPTY_TEMPLATE_FORM, EMPTY_WORK_TAB_FORMS, withoutUntouchedForms, workItemChangeNote, workItemCreateNote,
   type WorkItemOutcome, type WorkTabForms,
@@ -53,7 +54,9 @@ export function ProfileWorkTab({ agentId }: Props) {
   const agents = useStore(s => s.agents);
   const scheduledTasks = useStore(s => s.scheduledTasks);
   const moveWorkItem = useStore(s => s.moveWorkItem);
-  const assignWorkItem = useStore(s => s.assignWorkItem);
+  const workTypes = useStore(s => s.workTypeDefinitions);
+  const fetchWorkTypes = useStore(s => s.fetchWorkTypes);
+  const connected = useStore(s => s.connected);
   const createWorkItem = useStore(s => s.createWorkItem);
   const workTemplates = useStore(s => s.workTemplates);
   const createFromTemplate = useStore(s => s.createFromTemplate);
@@ -78,7 +81,6 @@ export function ProfileWorkTab({ agentId }: Props) {
   const [sectionsOpen, setSectionsOpen] = useState<Record<string, boolean>>({
     active: true, blocked: true, completed: false, duty: true,
   });
-  const [reassignItem, setReassignItem] = useState<string | null>(null);
   const [managedItem, setManagedItem] = useState<WorkItemView | null>(null);
   const [managedView, setManagedView] = useState<ManagedOwnedStepsView | null>(null);
   const [ownershipError, setOwnershipError] = useState('');
@@ -145,6 +147,13 @@ export function ProfileWorkTab({ agentId }: Props) {
     if (!workTemplates) fetchWorkTemplates();
   }, []);
 
+  // BF-1149 (#2034 F394): a blocked or failed card offers what its work type allows. The types are read when the list gets its
+  // first card, and again when the event connection changes: the vessel can have restarted with another configuration.
+  const hasBlocked = blockedItems.length > 0;
+  useEffect(() => {
+    if (hasBlocked) void fetchWorkTypes();
+  }, [hasBlocked, connected, fetchWorkTypes]);
+
   const getBooking = (itemId: string): BookingView | undefined =>
     myBookings.find(b => b.work_item_id === itemId && b.status === 'active');
 
@@ -153,8 +162,6 @@ export function ProfileWorkTab({ agentId }: Props) {
     // Filter by agent if the task has an associated channel or agent
     return true; // Show all duties for now — agent filtering can be refined
   });
-
-  const availableAgents = (bookableResources ?? []).filter(r => r.active && r.display_on_board);
 
   const refreshManaged = useCallback(async (
     item: WorkItemView,
@@ -185,7 +192,6 @@ export function ProfileWorkTab({ agentId }: Props) {
       }
       setManagedItem(item);
       setManagedView(ownership);
-      setReassignItem(null);
     } catch (error) {
       setManagedItem(null);
       setManagedView(null);
@@ -201,13 +207,10 @@ export function ProfileWorkTab({ agentId }: Props) {
   drawnLists.current = { active: activeItems, blocked: blockedItems };
 
   // BF-1146: sends one change of a work item. When the vessel does not confirm it, the item's card says so.
-  const sendChange = (
-    item: WorkItemView, change: string, send: () => Promise<WorkItemOutcome>, onConfirmed?: () => void,
-  ): void => {
+  const sendChange = (item: WorkItemView, change: string, send: () => Promise<WorkItemOutcome>): void => {
     void routeMutation(item, async () => {
       const outcome = await send();
-      if (outcome.ok) onConfirmed?.();
-      else {
+      if (!outcome.ok) {
         setChangeNotes(notes => ({ ...notes, [item.id]: workItemChangeNote(change, outcome) }));
         // The line is in the card, so the list that holds the card is opened if he collapsed it.
         const { active, blocked } = drawnLists.current;
@@ -245,6 +248,7 @@ export function ProfileWorkTab({ agentId }: Props) {
   const renderCard = (item: WorkItemView, showActions = false) => {
     const booking = getBooking(item.id);
     const stepsComplete = countCompletedWorkItemSteps(item.steps);
+    const moves = showActions ? workItemMoves(workTypes, item) : null;
     return (
       <div key={item.id} style={cardStyle}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
@@ -276,38 +280,22 @@ export function ProfileWorkTab({ agentId }: Props) {
             }} />
           </div>
         )}
-        {showActions && (
+        {moves && (moves.cancel || moves.retry) && (
           <div style={{ marginTop: 5, display: 'flex', gap: 4 }}>
-            <button onClick={() => {
-              void routeMutation(item, async () => {
-                setReassignItem(reassignItem === item.id ? null : item.id);
-              });
-            }} style={actionBtnStyle}>Reassign</button>
-            <button onClick={() => {
+            {moves.cancel && <button onClick={() => {
               sendChange(item, 'the cancellation', () => moveWorkItem(item.id, 'cancelled'));
-            }} style={actionBtnStyle}>Cancel</button>
-            {item.status === 'failed' && <button onClick={() => {
+            }} style={actionBtnStyle}>Cancel</button>}
+            {moves.retry && <button onClick={() => {
               sendChange(item, 'the retry', () => moveWorkItem(item.id, 'open'));
             }} style={actionBtnStyle}>Retry</button>}
           </div>
         )}
-        {reassignItem === item.id && (
-          <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 3 }}>
-            {availableAgents.filter(a => a.resource_id !== agentUuid).map(a => (
-              <button key={a.resource_id} onClick={() => {
-                sendChange(
-                  item, `the reassignment to ${a.callsign || a.agent_type}`,
-                  () => assignWorkItem(item.id, a.resource_id),
-                  () => setReassignItem(null),
-                );
-              }}
-                style={{ ...actionBtnStyle, fontSize: 9 }}>
-                {a.callsign || a.agent_type}
-              </button>
-            ))}
+        {moves?.note && (
+          <div data-testid={`work-no-action-${item.id}`} style={{ marginTop: 5, fontSize: 10, color: '#8888a0' }}>
+            {moves.note}
           </div>
         )}
-        {/* BF-1146: under the buttons and, when it is open, the picker. */}
+        {/* BF-1146: under the buttons, or under the line in their place. */}
         {changeNotes[item.id] && (
           <div role="alert" data-testid={`work-change-note-${item.id}`} style={{ ...createNoteStyle, margin: '4px 0 0' }}>
             {changeNotes[item.id]}

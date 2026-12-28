@@ -152,7 +152,6 @@ const unmanaged = {
 };
 
 const moveWorkItem = vi.fn(async () => ({ ok: true as const }));
-const assignWorkItem = vi.fn(async () => ({ ok: true as const }));
 
 beforeEach(() => {
   localStorage.clear();
@@ -185,7 +184,6 @@ beforeEach(() => {
     workTemplates: [],
     scheduledTasks: [],
     moveWorkItem,
-    assignWorkItem,
     liveArtifactRefresh: null,
     liveTodoRefresh: null,
     liveRepairEpoch: 0,
@@ -195,7 +193,6 @@ beforeEach(() => {
     liveRailOwner: null,
   });
   moveWorkItem.mockClear();
-  assignWorkItem.mockClear();
 });
 
 afterEach(() => {
@@ -261,6 +258,7 @@ describe('AD-1192 owned work surfaces', () => {
   });
 
   it('Profile blocks generic Cancel for managed and unknown ownership', async () => {
+    useStore.setState({ workItems: [item({ status: 'blocked' })] }); // BF-1149: a failed task has no Cancel
     vi.mocked(fetchOwnedSteps).mockResolvedValueOnce(managedView());
     render(<ProfileWorkTab agentId="worker-1" />);
     fireEvent.click(screen.getByText('Cancel'));

@@ -1430,17 +1430,17 @@ describe('useStore work-item wiring (issue #1375)', () => {
     expect(useStore.getState().workItems?.map(item => item.status)).toEqual(['failed']);
   });
 
-  it.each(['moveWorkItem', 'assignWorkItem'] as const)('a successful %s reads the item back', async (action) => {
+  it('a successful moveWorkItem reads the item back', async () => {
     const urls = answer((url) => (url.endsWith('/x') ? reply(503, {}) : reply(200, {})));
-    await useStore.getState()[action]('x', 'in_progress');
+    await useStore.getState().moveWorkItem('x', 'in_progress');
     await workItemReconciler.whenIdle();
     expect(urls.filter(url => url === '/api/work-items/x')).toHaveLength(1);
   });
 
-  it.each(['moveWorkItem', 'assignWorkItem'] as const)('a refused %s reads nothing back', async (action) => {
+  it('a refused moveWorkItem reads nothing back', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const urls = answer(() => reply(409, { detail: 'refused' }));
-    await useStore.getState()[action]('x', 'in_progress');
+    await useStore.getState().moveWorkItem('x', 'in_progress');
     await workItemReconciler.whenIdle();
     expect(urls.filter(url => url === '/api/work-items/x')).toEqual([]);
     expect(error).toHaveBeenCalled();
