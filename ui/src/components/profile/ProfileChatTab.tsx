@@ -3596,7 +3596,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                 same corner, so it takes precedence while open. */}
             {/* BF-1022 (#1955): a microphone that will not open (or a missing chosen one) is said in the
                 same corner, in place of the model error: one status region. */}
-            {micStatusText !== null && !micMenuOpen ? (
+            {/* BF-1148 (#2034 F342): this corner lies over the line "Not listening while the crew is speaking.". While that
+                line stands, only a failure is said here: nothing is heard then, whoever speaks. */}
+            {micStatusText !== null && !micMenuOpen && !(crewSpeaks && micStatus.state === 'open') ? (
               <div
                 data-testid="bf1022-mic-status"
                 role="status"
@@ -3638,7 +3640,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
               >
                 {sttFailureText(sttStatus)}
               </div>
-            ) : sttNoticeLine !== null && !micMenuOpen && (
+            ) : sttNoticeLine !== null && !micMenuOpen && !crewSpeaks && (
               <div
                 data-testid="bf1029-stt-notice"
                 role="status"

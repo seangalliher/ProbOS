@@ -51,6 +51,8 @@ import type { Agent } from '../../../store/types';
 import * as voice from '../../../audio/voice';
 import { getConversationState, _resetConversationControllerForTests } from '../../../audio/conversationController';
 import { _resetForTests as resetMicArbiter } from '../../../audio/speechRecognitionArbiter';
+import { publishSpeechMicStatus } from '../../../audio/speechMicDevice';
+import { _resetTransformersSttStatus, setTransformersSttStatus } from '../../../audio/transformersSttStatus';
 
 const HOST = 'a1';
 const PEER = 'a2';
@@ -188,6 +190,8 @@ afterEach(() => {
   voice.stopSpeaking();
   _resetConversationControllerForTests();
   resetMicArbiter();
+  _resetTransformersSttStatus();
+  publishSpeechMicStatus({ state: 'off' });
   vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -352,5 +356,31 @@ describe('BF-1148 the open mic while the crew speaks', () => {
     await advance(100);
     await soundCloses('Wait.');
     expect(saidInCall()).toEqual(['Wait.']);
+  });
+
+  it.each<[string, string, () => void]>([
+    ['speech model', 'bf1029-stt-notice',
+      () => setTransformersSttStatus({ state: 'loading', model: 'Xenova/whisper-small.en', fraction: null })],
+    ['microphone', 'bf1022-mic-status',
+      () => publishSpeechMicStatus({ state: 'open', label: 'Microphone A', missingChoice: 'Microphone B' })],
+  ])('K-12 the corner over the line waits while the line stands [%s]', async (_name, corner, says) => {
+    await open();
+    await settle(says);
+    const before = shown(corner);
+    expect(before, 'premise: the corner says it').not.toBeNull();
+    await speaks(PEER);
+    expect(notListening(), 'premise: the line stands').toBe(LINE);
+    expect(shown(corner), 'the corner waits').toBeNull();
+    await speechEnds();
+    expect(notListening()).toBeNull();
+    expect(shown(corner), 'and says it again').toBe(before);
+  });
+
+  it('K-13 a microphone that failed is still said while the line stands', async () => {
+    await open();
+    await settle(() => publishSpeechMicStatus({ state: 'failed', kind: 'no_device', detail: '', stopped: false }));
+    await speaks(PEER);
+    expect(notListening(), 'premise: the line stands').toBe(LINE);
+    expect(shown('bf1022-mic-status')).toContain('No microphone found.');
   });
 });
