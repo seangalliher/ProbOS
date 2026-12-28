@@ -3,8 +3,8 @@
 Reads the configuration only and sends no request (``llm_tiers`` probes the
 verifier tier when ``cognitive.llm_model_verifier`` is set). With the crew
 orchestrator off the verifier never runs, so the result is OK and says so. With
-it on: OK when the judge model is of a different family from every crew tier's
-model; WARN for the same model, the same family, or a family not known. Never
+it on: OK when the judge model is of a different family from every model the crew
+runs on; WARN for the same model, the same family, or a family not known. Never
 FAIL: a shared judge weakens verification, it does not break the installation.
 Each configured key's forms are redacted from the message, as in ``llm_tiers``.
 """
@@ -34,7 +34,7 @@ class _VerifierIndependenceCheck:
                 message="Crew verifier independence: skipped (config unavailable)",
             )
         cognitive = ctx.config.cognitive
-        independence, detail = verifier_independence_report(VerifierJudgePolicy.from_cognitive(cognitive))
+        independence, detail = verifier_independence_report(VerifierJudgePolicy.from_config(ctx.config))
         detail = ps.redact_keys(detail, ps.configured_api_keys(cognitive))
         if not ctx.config.agentic_dispatch.orchestrator_enabled:
             return CheckResult(

@@ -48,7 +48,8 @@ The conditions, stated here once:
   reads it; an author whose department cannot be read has none. *Anchors*: an author is an anchored voice when at
   least one of its counted episodes has no ``source_origin_id`` (AD-662) or one that no counted episode of an
   earlier author in window order has. *Model family*: the families (``model_registry.model_family``) of the models
-  behind the crew text tiers, read once at boot: ``single_family``, ``several_families``, or ``unknown`` (a tier
+  behind the crew text tiers and the crew model profiles (AD-1351), read once at boot: ``single_family``,
+  ``several_families``, or ``unknown`` (a tier
   with no model, a family not known, or no tier). No reply records the model that wrote it, so no reply can be given
   a family: this signal is recorded and never counts toward independence. While one family sits behind every tier
   there is no model diversity, and with several there is none a reply can be shown to have.
@@ -345,7 +346,7 @@ def build_independent_convergence(
             logger.debug("AD-1428: the sovereign id of %s could not be read", agent_id, exc_info=True)
             return frozenset({agent_id})
 
-    model_state, families = model_diversity(VerifierJudgePolicy.from_cognitive(config.cognitive).crew_models)
+    model_state, families = model_diversity(VerifierJudgePolicy.from_config(config).crew_models)
     logger.info(
         "AD-1428: independent convergence runs in %s mode (model signal %s); enforce changes when a chat ends",
         mode, model_state,

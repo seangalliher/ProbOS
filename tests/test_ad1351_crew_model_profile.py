@@ -485,4 +485,5 @@ def test_only_these_files_name_the_setting() -> None:
     }
     assert named == {
         "config_models/operations.py", "cognitive/model_router.py", "startup/finalize.py", "routers/config.py",
+        "cognitive/verifier_independence.py",  # slice 2: reads the names a judge is compared with, writes nothing
     }

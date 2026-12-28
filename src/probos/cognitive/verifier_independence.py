@@ -4,8 +4,8 @@
 (arXiv:2610.12176; docs/research/mass-self-supervision-absorption.md, finding 3)
 names the risk of a judge that shares the worker's model: a flawed judgement is
 accepted, then reinforced. This module decides the tier the verifier requests and
-classifies the judge's model against the models of the text tiers crew workers
-run on (``llm_client.TEXT_TIERS``):
+classifies the judge's model against the models crew workers run on: the text
+tiers' (``llm_client.TEXT_TIERS``) and those of the crew model profiles (AD-1351):
 
 - ``cognitive.llm_model_verifier`` unset: the verifier requests ``standard``, the
   request it sent before AD-1327, and judges with the standard tier's model.
@@ -23,7 +23,7 @@ does not know makes the outcome ``unknown``.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from probos.cognitive.crew_verdict import (
@@ -35,22 +35,22 @@ from probos.cognitive.llm_client import TEXT_TIERS, VERIFIER_TIER
 from probos.cognitive.model_registry import model_family, normalise_model_id
 
 if TYPE_CHECKING:
-    from probos.config import CognitiveConfig
+    from probos.config import CognitiveConfig, SystemConfig
 
 _STANDARD_TIER = "standard"
 
 VERIFIER_REMEDIATION = (
-    "Set cognitive.llm_model_verifier to a model of a different family from the fast, "
-    "standard and deep tiers' models (with llm_base_url_verifier and llm_api_key_verifier "
+    "Set cognitive.llm_model_verifier to a model of a different family from every model the crew runs on: the fast, "
+    "standard and deep tiers' and the crew model profiles' (with llm_base_url_verifier and llm_api_key_verifier "
     "when another endpoint serves it). Until then each verdict records that its judge "
     "is not independent."
 )
 
 _OUTCOME_TEXT: dict[str, str] = {
-    "same_model": "the same model as a crew tier, so its verdicts are not independent",
-    "same_family": "a model of the same family as a crew tier, so its verdicts are not independent",
+    "same_model": "a model the crew runs on, so its verdicts are not independent",
+    "same_family": "a model of the same family as a model the crew runs on, so its verdicts are not independent",
     "unknown": "a model whose family is not known, so its independence is not established",
-    "independent": "a model of a different family from every crew tier",
+    "independent": "a model of a different family from every model the crew runs on",
 }
 
 
@@ -92,7 +92,7 @@ def classify_independence(judge_model: str, crew_models: Iterable[str]) -> Judge
 class VerifierJudgePolicy:
     """AD-1327: the tier the crew verifier requests and the crew models it is compared with.
 
-    Built once from ``CognitiveConfig`` when the crew orchestrator is wired and
+    Built once from the config when the crew orchestrator is wired and
     injected into ``SubtaskVerifier``, so each verdict's judge record, the startup
     line and ``probos doctor`` read one decision.
     """
@@ -111,6 +111,18 @@ class VerifierJudgePolicy:
         if is_verifier_tier_configured(cognitive):
             return cls(VERIFIER_TIER, cognitive.llm_model_verifier, crew)
         return cls(_STANDARD_TIER, cognitive.tier_config(_STANDARD_TIER)["model"] or "", crew)
+
+    @classmethod
+    def from_config(cls, config: SystemConfig) -> VerifierJudgePolicy:
+        """AD-1351: the policy for a judge of crew work, compared with every model a crew member can run on.
+
+        ``from_cognitive`` names the ship's tier models alone. This adds each model of a crew model profile, whoever
+        did the work, so no caller has to say whose work is judged.
+        """
+        policy = cls.from_cognitive(config.cognitive)
+        profiles = config.model_routing.crew_model_profiles.values()
+        named = dict.fromkeys(name for models in profiles for name in models.values())
+        return replace(policy, crew_models=(*policy.crew_models, *named))
 
     @property
     def dedicated(self) -> bool:

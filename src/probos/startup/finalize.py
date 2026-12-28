@@ -2679,7 +2679,7 @@ def _wire_crew_orchestrator(*, runtime: Any, config: "SystemConfig") -> bool:
     )
     # AD-1327: the judge tier and model, decided once from the config. The log line is
     # the runtime's record of whether the verifier shares a crew tier's model.
-    judge_policy = VerifierJudgePolicy.from_cognitive(config.cognitive)
+    judge_policy = VerifierJudgePolicy.from_config(config)
     independence, judge_report = verifier_independence_report(judge_policy)
     if independence == "independent":
         logger.info("AD-1327: crew verifier: %s", judge_report)
