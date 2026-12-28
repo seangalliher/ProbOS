@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**#1531 (2026-12-28), AD-1329 -- one stored run reads as one graph.**
+- **Why.** What a run did was spread over tool rows, trace blobs and work items, and nothing joined them.
+- **Change.** `probos trace reduce RUN` and `GET /api/traces/runs/{run}` give model requests, tool calls, what the model sent and received, and delegated children with their retries. RUN is a run id, a trace ref or a work item id. Every node names its raw record.
+- **Links.** Tool rows now carry the model's call id, and in a delegated run the parent's run and call. Nothing else is written differently.
+- **Gaps.** What was never recorded is listed as a gap: prompts and other model input, the final model request, compaction. Runs from before this change have no link to their trace.
+- **Contract.** `prompts/ad-1329-run-reducer.md`. Tests: `tests/test_ad1329_run_reducer.py`, `tests/test_ad1329_run_evidence.py`.
+
 **#1750 (2026-12-27), AD-1358 slice 4 -- in a room, what an agent says after a claim the check finds there no longer supports it.**
 - **Why.** She claimed a talk, took it back in the next message and claimed it again. "I was wrong about the opera" names the topic, so the check of slice 3 took it for a record of the talk and let the claim through.
 - **Change.** Once the check finds a claim on the same subject in a row that is not the Captain's, only the Captain's rows after it count in that room as a record of it. What she said before that row, his words, her other rooms and the episodes count as before.
