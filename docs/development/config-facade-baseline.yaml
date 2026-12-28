@@ -48,7 +48,7 @@ pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
   canonical_dump_leaves: 1929
-  field_definitions: 1931
+  field_definitions: 1932
   incidental: 13
   own_models: 233
   owned: 302
@@ -2549,10 +2549,11 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: e94dd5e90673a27c21c706cd7e8ecbdf85532d5968cc9caff3f5f69110922749
+    schema_sha256: c0419284267deeee8951d101737e428ddf6ae58c49936aab818861916c08aeb7
     fields:
     - {default: 'True', name: enabled}
     - {default: None, name: cost_ceiling_per_million_output_tokens}
+    - {default: <required>, has_default_factory: true, name: crew_model_profiles}
   MusicConfig:
     qualname: MusicConfig
     bases:
@@ -3500,7 +3501,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: ce810746af38c26a325fd0427134fbe4aa95adcf09dfc757fadee439434fd94c
+    schema_sha256: 02032c3698e4b78311976173841e2715529421da5a1ba40f453b3b320dfcaf86
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

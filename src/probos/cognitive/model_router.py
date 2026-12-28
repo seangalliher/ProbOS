@@ -26,6 +26,11 @@ logging or events, so a connectivity probe -- itself a generation request --
 obeys the policy a completion does. ``build_model_routing`` builds the router
 the same way for the boot factory, startup wiring and ``probos doctor``.
 
+AD-1351: a crew member can have a model profile (tier -> model id, keyed by
+agent type). ``CrewModelProfiles.decide`` says which model her call asks first,
+under the same ceiling; ``ModelRouter`` does not know profiles and stays the
+ship's table. It only holds them, as ``profiles``.
+
 HebbianRouter integration is **deferred wholesale to AD-463d**. Pass-1
 review caught that the original draft consulted HebbianRouter via an
 ``agent_id`` parameter that LLMRequest does not carry today; the integration
@@ -37,16 +42,19 @@ is established.
 
 from __future__ import annotations
 
+import hashlib
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from probos.cognitive.model_registry import ModelDescriptor, ModelRegistry, catalog
+from probos.cognitive.model_registry import ModelDescriptor, ModelRegistry, catalog, normalise_model_id
 from probos.events import EventType
+from probos.substrate.identity import parse_agent_id
 
 if TYPE_CHECKING:
     from probos.config import SystemConfig
+    from probos.types import LLMResponse
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +63,8 @@ logger = logging.getLogger(__name__)
 _REPORTED_LIMIT = 256
 # BF-886 A-1: what follows a decision that leaves the tier without a model.
 _SKIPPED = "the tier attempt is skipped and the caller's tier fallback chain continues"
+# AD-1351: the most characters of a provider's own model name that an event or a log line carries.
+_ANSWERED_CHARS = 200
 
 
 @dataclass(frozen=True)
@@ -119,6 +129,176 @@ def _priced(descriptors: Iterable[ModelDescriptor]) -> str:
     )
 
 
+def _is_new(reported: set[tuple[str, str, str]], key: tuple[str, str, str]) -> bool:
+    """Whether ``key`` is not in ``reported`` yet; it is then added. The memory is bounded (BF-886)."""
+    if key in reported:
+        return False
+    if len(reported) >= _REPORTED_LIMIT:
+        reported.clear()
+    reported.add(key)
+    return True
+
+
+def _name_digest(name: str) -> str:
+    """A short key for a name of any length. JSON text can hold half a surrogate pair, which plain UTF-8 refuses."""
+    return hashlib.sha256(name.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _emit(
+    emit_event: Any | None, kind: EventType, decision: RoutingDecision, extra: dict[str, Any] | None,
+) -> None:
+    """One routing event. A sink that raises is logged and never reaches the call."""
+    if not emit_event:
+        return
+    try:
+        emit_event(
+            kind,
+            {
+                "chosen_model": decision.chosen_model,
+                "tier": decision.requested_tier,
+                "reason": decision.reason,
+                **(extra or {}),
+            },
+        )
+    except Exception:
+        logger.warning(
+            "AD-463: %s emit failed (model=%s, tier=%s)",
+            kind.name, decision.chosen_model, decision.requested_tier, exc_info=True,
+        )
+
+
+class CrewModelProfiles:
+    """AD-1351: the models of single crew members, and the record of which model answered for one.
+
+    ``ModelRouter`` builds it and holds it as ``profiles``. Its models are priced as the registry prices a tier model
+    but are in no registry: an entry there is a candidate for the whole crew.
+    """
+
+    def __init__(
+        self, profiles: Mapping[str, Mapping[str, str]], *, emit_event: Any | None = None,
+        cost_ceiling: float | None = None,
+    ) -> None:
+        # Agent type -> tier -> model.
+        self._profiles: dict[str, dict[str, ModelDescriptor]] = {
+            agent_type: {d.tier: d for d in ModelRegistry.from_tier_models(models).all()}
+            for agent_type, models in profiles.items()
+        }
+        self._emit_event = emit_event
+        self._cost_ceiling = cost_ceiling
+        self._reported: set[tuple[str, str, str]] = set()
+
+    def _models_of(self, agent_id: str) -> Mapping[str, ModelDescriptor]:
+        """The models of the member with this id, by tier; empty when she has no profile.
+
+        An id that does not parse is read as an agent type: the build pipeline's reviewer is ``code_reviewer``.
+        """
+        if not self._profiles or type(agent_id) is not str:
+            return {}
+        parsed = parse_agent_id(agent_id)
+        return self._profiles.get(parsed["agent_type"] if parsed else agent_id, {})
+
+    def has_profile(self, agent_id: str) -> bool:
+        """Whether this member has a model profile."""
+        return bool(self._models_of(agent_id))
+
+    def decide(self, *, agent_id: str, tier: str) -> RoutingDecision | None:
+        """What her profile says for ``tier``; None when she has no profile.
+
+        A decision without a model means that the ship's models serve the call: her profile leaves the tier out, or
+        the ceiling does not admit her model (flagged ``excluded_by_cost_ceiling``).
+        Logs nothing and emits no event: ``report_answer`` does, once a model has answered.
+        """
+        models = self._models_of(agent_id)
+        if not models:
+            return None
+        descriptor = models.get(tier)
+        if descriptor is None:
+            return RoutingDecision(
+                chosen_model="", requested_tier=tier, reason=f"the crew model profile names no model for tier {tier}",
+            )
+        if not _within_ceiling(descriptor, self._cost_ceiling):
+            return RoutingDecision(
+                chosen_model="",
+                requested_tier=tier,
+                reason=(
+                    f"cost ceiling {self._cost_ceiling:.2f} USD per million output tokens excludes the crew model "
+                    f"profile's {_priced([descriptor])}"
+                ),
+                fallback=True,
+                excluded_by_cost_ceiling=True,
+            )
+        return RoutingDecision(
+            chosen_model=descriptor.name, requested_tier=tier, reason="crew model profile", chosen_tier=tier,
+        )
+
+    def report_answer(
+        self, profile: RoutingDecision, *, own: bool, correlation: dict[str, Any] | None, min_tier: str | None,
+        sent_model: str, answered_tier: str, answered_model: str | None, cached: bool = False,
+    ) -> None:
+        """Records which model answered a text-tier call of a member with a profile.
+
+        ``own`` is True when her profile's model was the one that answered. ``answered_model`` is the name the
+        provider's reply gave. A name other than the one sent, and a ship's model in place of hers, are each a
+        WARNING once per pair of models; every call has its INFO line and its event. The ship's model at a tier her
+        profile leaves out is what the profile says: MODEL_ROUTED, and no WARNING.
+
+        The provider's name can have any length: it is compared whole, remembered as a digest, and shown cut,
+        with half a surrogate pair as its escape.
+        """
+        name = answered_model or ""
+        answered = name.encode("utf-8", "backslashreplace").decode("utf-8")[:_ANSWERED_CHARS]
+        if own:
+            decision = profile
+            if name and normalise_model_id(name) != normalise_model_id(sent_model) and _is_new(
+                self._reported, (answered_tier, sent_model, f"answered as {_name_digest(name)}"),
+            ):
+                logger.warning(
+                    "AD-1351: a crew model profile asked for %s and the reply names %s: another model, or a dated "
+                    "name of the same one; the call's record carries the name in the reply",
+                    sent_model, answered,
+                )
+        else:
+            decision = RoutingDecision(
+                chosen_model=sent_model,
+                requested_tier=profile.requested_tier,
+                reason=(
+                    f"the crew model profile's {profile.chosen_model} did not answer" if profile.chosen_model
+                    else profile.reason
+                ),
+                fallback=profile.fallback or bool(profile.chosen_model),
+                chosen_tier=answered_tier,
+            )
+            if decision.fallback and _is_new(
+                self._reported, (decision.requested_tier, sent_model, decision.reason),
+            ):
+                logger.warning(
+                    "AD-1351: tier %s of a crew model profile: %s; the ship's %s answered in its place",
+                    decision.requested_tier, decision.reason, sent_model,
+                )
+        extra = {
+            **_correlation_payload(correlation, decision, min_tier), "answered_model": answered, "cached": cached,
+        }
+        _emit(
+            self._emit_event, EventType.MODEL_FALLBACK if decision.fallback else EventType.MODEL_ROUTED, decision, extra,
+        )
+        logger.info(
+            "AD-1351: crew model call agent=%s request=%s tier=%s sent=%s answered=%s own=%s cached=%s",
+            extra.get("agent_id", ""), extra.get("request_id", ""), answered_tier, sent_model,
+            answered or "not named", own, cached,
+        )
+
+    def report_cached(
+        self, profile: RoutingDecision, reply: LLMResponse, *, correlation: dict[str, Any] | None,
+        min_tier: str | None,
+    ) -> None:
+        """``report_answer`` for a reply from the cache: hers when the model asked for it is the one her profile names."""
+        own = bool(profile.chosen_model) and reply.model == profile.chosen_model
+        self.report_answer(
+            profile, own=own, correlation=correlation, min_tier=min_tier, sent_model=reply.model,
+            answered_tier=reply.answered_tier or "", answered_model=reply.answered_model, cached=True,
+        )
+
+
 class ModelRouter:
     """Composes ModelRegistry into selection.
 
@@ -137,11 +317,14 @@ class ModelRouter:
         registry: "ModelRegistry",
         emit_event: Any | None = None,
         cost_ceiling: float | None = None,
+        crew_model_profiles: Mapping[str, Mapping[str, str]] | None = None,
     ) -> None:
         self._registry = registry
         self._emit_event = emit_event
         self._cost_ceiling = cost_ceiling
         self._reported: set[tuple[str, str, str]] = set()
+        # AD-1351: built here, so a profile obeys this router's ceiling and reports to this router's event sink.
+        self.profiles = CrewModelProfiles(crew_model_profiles or {}, emit_event=emit_event, cost_ceiling=cost_ceiling)
 
     @property
     def cost_ceiling(self) -> float | None:
@@ -360,12 +543,8 @@ class ModelRouter:
         fallback and INFO otherwise; repeats log at DEBUG.
         """
         key = (decision.requested_tier, decision.chosen_model, decision.reason)
-        if key in self._reported:
-            level = logging.DEBUG
-        else:
-            if len(self._reported) >= _REPORTED_LIMIT:
-                self._reported.clear()
-            self._reported.add(key)
+        level = logging.DEBUG
+        if _is_new(self._reported, key):
             level = logging.WARNING if decision.fallback else logging.INFO
         logger.log(
             level,
@@ -377,42 +556,10 @@ class ModelRouter:
         )
 
     def _emit_routed(self, decision: RoutingDecision, extra: dict[str, Any] | None = None) -> None:
-        if not self._emit_event:
-            return
-        try:
-            self._emit_event(
-                EventType.MODEL_ROUTED,
-                {
-                    "chosen_model": decision.chosen_model,
-                    "tier": decision.requested_tier,
-                    "reason": decision.reason,
-                    **(extra or {}),
-                },
-            )
-        except Exception:
-            logger.warning(
-                "AD-463: MODEL_ROUTED emit failed (model=%s, tier=%s)",
-                decision.chosen_model, decision.requested_tier, exc_info=True,
-            )
+        _emit(self._emit_event, EventType.MODEL_ROUTED, decision, extra)
 
     def _emit_fallback(self, decision: RoutingDecision, extra: dict[str, Any] | None = None) -> None:
-        if not self._emit_event:
-            return
-        try:
-            self._emit_event(
-                EventType.MODEL_FALLBACK,
-                {
-                    "chosen_model": decision.chosen_model,
-                    "tier": decision.requested_tier,
-                    "reason": decision.reason,
-                    **(extra or {}),
-                },
-            )
-        except Exception:
-            logger.warning(
-                "AD-463: MODEL_FALLBACK emit failed (model=%s, tier=%s)",
-                decision.chosen_model, decision.requested_tier, exc_info=True,
-            )
+        _emit(self._emit_event, EventType.MODEL_FALLBACK, decision, extra)
 
 
 # AD-1324: the additive, armed-only keys a routing event may carry.
@@ -473,6 +620,7 @@ def build_model_routing(
         registry=registry,
         emit_event=emit_event,
         cost_ceiling=config.model_routing.cost_ceiling_per_million_output_tokens,
+        crew_model_profiles=config.model_routing.crew_model_profiles,
     )
 
 

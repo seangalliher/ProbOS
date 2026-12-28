@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from probos.cognitive.cognitive_agent import CognitiveAgent
+from probos.cognitive.crew_client import crew_client  # AD-1351
 from probos.cognitive.standing_orders import compose_instructions
 
 logger = logging.getLogger(__name__)
@@ -122,7 +123,7 @@ RULES:
         )
 
         try:
-            response = await llm_client.complete(request)
+            response = await crew_client(llm_client, self.id).complete(request)
             return self._parse_review(response.content)
         except Exception as exc:
             logger.warning("CodeReviewAgent: review failed: %s", exc)

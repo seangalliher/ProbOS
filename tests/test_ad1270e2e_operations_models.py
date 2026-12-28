@@ -187,6 +187,7 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {
     "ModelRoutingConfig": {
         "enabled": True,
         "cost_ceiling_per_million_output_tokens": None,
+        "crew_model_profiles": {},  # AD-1351
     },
     "OperationalStatusConfig": {
         "sample_window_size": 50,

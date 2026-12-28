@@ -629,10 +629,43 @@ class OperationsConfig(BaseModel):
 
 
 class ModelRoutingConfig(BaseModel):
-    """Model routing configuration (AD-463)."""
+    """Model routing configuration (AD-463).
+
+    AD-1351, a model profile per crew member; the ship's tier models serve every tier it does not name::
+
+        model_routing:
+          crew_model_profiles:
+            code_reviewer:
+              standard: gpt-6.1-sol
+    """
 
     enabled: bool = True
     cost_ceiling_per_million_output_tokens: float | None = None  # USD; None disables
+    crew_model_profiles: dict[str, dict[Literal["fast", "standard", "deep"], str]] = Field(
+        default_factory=dict,
+        description=(
+            "Models for single crew members: agent type, then tier (fast, standard, deep), then model id, for example "
+            "{code_reviewer: {standard: gpt-6.1-sol}}. Empty: every crew member uses the ship's tier models. Her model "
+            "is asked on that tier's endpoint, within the cost ceiling (a model without a known price fits none); if "
+            "it does not answer, the ship's models are asked as before. Set in this file only; read at start. "
+            "Dispatched and delegated work, chain steps and the second passes of a direct message do not follow it yet."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _check_crew_model_profiles(self) -> ModelRoutingConfig:
+        """AD-1351: a profile that could not take effect as written is refused when the file is read."""
+        for agent_type, models in self.crew_model_profiles.items():
+            if not agent_type or agent_type != agent_type.strip():
+                raise ValueError(f"model_routing.crew_model_profiles: {agent_type!r} is not an agent type")
+            if not models or any(not name or name != name.strip() for name in models.values()):
+                raise ValueError(
+                    f"model_routing.crew_model_profiles: {agent_type!r} needs at least one tier, each with a model id "
+                    "without spaces around it"
+                )
+        if self.crew_model_profiles and not self.enabled:
+            raise ValueError("model_routing.crew_model_profiles needs model_routing.enabled: true")
+        return self
 
 
 class ThresholdAlertConfig(BaseModel):

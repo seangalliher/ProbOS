@@ -451,6 +451,9 @@ async def _off_observation(
     # AD-1302 S1 (#1355) adds the claim currency switch to the Records section after this capture. It is off by default,
     # and it is read in ProbOSRuntime.start, which this observation never calls.
     assert config["records"].pop("claim_currency_shadow_enabled") is False
+    # AD-1351 (#1650) adds the crew model profiles to the model routing section after this capture. The map is empty by
+    # default, and while it is empty no request, event or cache key changes; this observation names no profile.
+    assert config["model_routing"].pop("crew_model_profiles") == {}
     # Deleted fields and changed defaults (BF-983, #1676). Each one moved the digest, which was refreshed by measurement
     # (_DEFAULT_CONFIG_RULE); the line names what the pinned digest no longer contains, or now contains.
     # BF-924 (#1654) removed the Counselor's four unread fields.

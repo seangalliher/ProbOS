@@ -137,6 +137,8 @@ CREW_MODEL_CALLS: dict[tuple[str, str], str] = {
     ("src/probos/cognitive/crew_synth.py", "CrewSynthesizer.synthesize_for_session"):
         "facilitator: SEAM_AGENTIC_RUN at the entry, unless the owned resume claimed it after its own check (I18)",
     ("src/probos/cognitive/crew_synth.py", "CrewSynthesizer._synthesize_output"): "ship: the generic _SYSTEM_PROMPT, no crew identity or instructions",
+    # AD-1351: it passes a caller's call on with her id. Each caller is itself a ``complete`` call that the census sees.
+    ("src/probos/cognitive/crew_client.py", "CrewModelClient.complete"): "forward: starts no call; its only await is the ship client's complete",
 }
 # A3 (R1): the verifier's stop question, and every place that asks it.
 VERIFIER_STOP_SITES: frozenset[tuple[str, str]] = frozenset({

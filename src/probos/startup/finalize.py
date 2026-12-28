@@ -4435,6 +4435,20 @@ def _wire_model_routing(*, runtime: Any, config: "SystemConfig") -> bool:
         ),
         "unset" if ceiling is None else f"{ceiling:.2f} USD per million output tokens",
     )
+    profiles = config.model_routing.crew_model_profiles
+    if profiles:
+        logger.info("AD-1351: crew model profiles: %s", "; ".join(
+            f"{agent_type} ({', '.join(f'{tier}={name}' for tier, name in models.items())})"
+            for agent_type, models in profiles.items()
+        ))
+        templates = getattr(getattr(runtime, "spawner", None), "list_templates", None)
+        # The build pipeline makes its reviewer by hand (builder.py), so its type is in no template list.
+        unknown = sorted(set(profiles) - set(templates()) - {"code_reviewer"}) if templates is not None else []
+        if unknown:
+            logger.warning(
+                "AD-1351: model_routing.crew_model_profiles names %s, and no agent type of that name is registered yet; "
+                "the entry has no effect until one is", ", ".join(unknown),
+            )
     return True
 
 

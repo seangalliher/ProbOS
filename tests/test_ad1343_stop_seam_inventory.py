@@ -192,6 +192,13 @@ def test_each_attributed_crew_model_call_is_checked_with_no_await_between() -> N
         if how.startswith("ship:"):
             continue
         fn = _function(rel, qualname)
+        if how.startswith("forward:"):
+            # AD-1351: its name is the callee the census reads, so each caller is a call site of its own; and its one model
+            # call is its only await, so nothing can run between a caller's stop question and the ship's client.
+            sent = [n for n in ast.walk(fn) if _calls("complete")(n)]
+            assert fn.name == "complete" and [ast.unparse(n.func) for n in sent] == ["self.ship.complete"], qualname
+            assert [n.value for n in ast.walk(fn) if isinstance(n, ast.Await)] == sent, qualname
+            continue
         model = _first_line(fn, _calls("complete"))
         check = "_stopped" if how.startswith("verifier:") else "active_stop"
         checks = [n.lineno for n in ast.walk(fn) if _calls(check)(n) and n.lineno < model]

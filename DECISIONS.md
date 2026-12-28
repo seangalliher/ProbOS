@@ -10,6 +10,17 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1650 -- AD-1351: a model profile per crew member over the ship's tier table (2026-12-27, #1650)
+- **The rule.** A profile's model is one attempt in front of the ship's fallback chain, at the first tier the stakes floor admits, and only within the cost ceiling. A model without a known price fits no ceiling.
+- **Keyed by agent type.** Crew members pick their own callsigns, so a callsign key would let a member pick her model.
+- **A client wrapper carries the identity**, and only for a member with a profile. Without one she holds the ship's client object itself.
+- **Not in the registry.** A profile model registered there would be a candidate for the whole crew.
+- **Her model is not the tier.** Its failures and answers stay out of the tier's health. An empty reply of hers is no answer, on a native endpoint too.
+- **The stop table knows a forwarder.** The wrapper passes a caller's model call on, so its row in the AD-1343 table is `forward:`. The test holds that it makes one call and awaits nothing else. It stays a `BaseLLMClient`, so the AD-1346 list of model clients names it too.
+- **The config file is the only way in.** The settings route refuses the map.
+- **Judges.** A judge is compared with every model the crew uses. Slice 2 adds the profile models to that set before judged work runs on them.
+- **Accepted.** A slow model costs its timeout before the ship's model is asked; the spend record has no price for a model that is not also a ship tier model.
+
 ### BF-1148 -- another crew member's voice is not sent as the Captain's words (2026-12-27, #2034 F342)
 - **The rule.** Words that he begins while another member speaks are not taken, unless he goes on until 0.5 s after her speech has ended. The same holds for speech that was already playing when he opened the chat or moved to it. Speech that he can break in on is exempt: the reply of the agent he talks to, and a reply in a group call. Words he began before the speech are taken.
 - **Judged when they are spoken.** A transcript normally arrives after the end-of-speech pause (a device reopen closes an utterance without one), when the speech is usually over. A gate that looks then misses the echo and drops words he began earlier.
