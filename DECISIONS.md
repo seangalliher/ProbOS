@@ -18,6 +18,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **Not changed.** Breaking in on the agent he talks to and on a reply in a group call, push-to-talk, and the echo gate for that agent's own voice.
 - **Rejected.** Reading anyone's speech in the gate at the transcript; stopping another member's report when he speaks.
 
+### #1531 -- AD-1329: a run is reduced from the evidence it already leaves (2026-12-28, #1531)
+- **The rule.** Records are joined on equal recorded ids only. A missing link is a gap in the graph, never a guess and never an error.
+- **Whose trace.** A trace belongs to a run only when it holds all the run's recorded calls and no other recorded run or stored trace makes the same claim. All recorded runs are asked, whatever id the reader was given. A search that was cut, or that met a trace it could not read, links nothing.
+- **The attachment index is a hint.** After damage it starts empty and is saved again as a short, valid file. A reader that must see every blob also asks the store for the blobs its index does not hold.
+- **Model-visible.** An item is what the model sent or received as the trace kept it. Lengths, delivery records and summaries are runtime facts.
+- **No store.** The graph is computed on request; the same evidence gives the same bytes.
+- **Two links were missing.** The model's call id on a tool row, and a delegated run's parent call. They travel in a context variable, because the invocation context is pinned byte for byte.
+- **Retry** means a failed call made again in a later request with byte-equal arguments. Other wording is a new call.
+- **Prompts stay unstored.** The graph reports them as unrecorded model input.
+
 ### #1750 -- AD-1358 slice 4: what follows a claim in a room is no record of it (2026-12-27, #1750)
 - **The rule.** Rows are read in time order. After a row that is not the Captain's and in which the check finds a claim on the same subject, only the Captain's rows count in that room, because a later line may only repeat the claim or take it back. The claim is judged by its own words, not by those of its row.
 - **The place decides, not the wording.** A list of take-back words would miss the next one and drop sound lines with "never" in them.

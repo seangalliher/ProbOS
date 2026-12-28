@@ -526,6 +526,36 @@ class FilesystemAttachmentStore:
             rows.sort(key=lambda r: r[1])
             return rows
 
+    async def list_unindexed(self, mime: str) -> list[tuple[str, float]]:
+        """AD-1329 (#1531): ``[(sha, modified_at)]`` of the stored blobs of this type that the index does not hold.
+
+        The index is a hint. One that could not be loaded starts empty, and the next write saves that short index as a
+        valid file, so ``list_by_origin`` alone never shows that it is whole. Oldest first. Raises ``OSError`` when the
+        folder cannot be listed. Held under the lock, so a blob this store is writing is not seen before its entry.
+        """
+        wanted = f".{_MIME_TO_EXT[mime]}"
+
+        def _scan(known: set[str]) -> list[tuple[str, float]]:
+            rows: list[tuple[str, float]] = []
+            with os.scandir(self._root) as entries:
+                for entry in entries:
+                    sha, ext = os.path.splitext(entry.name)
+                    if ext != wanted or len(sha) != 64 or sha in known:
+                        continue
+                    try:
+                        rows.append((sha, entry.stat().st_mtime))
+                    except FileNotFoundError:
+                        continue  # removed while the folder was read
+            return sorted(rows, key=lambda row: (row[1], row[0]))
+
+        async with self._lock:
+            self._lock_holder = "list_unindexed"  # BF-930: log-only
+            known = {
+                sha for sha, entry in self._index.items()
+                if type(entry.get("written_at")) in (int, float)  # without a time, list_by_origin does not place it
+            }
+            return await self._run(_scan, known)
+
     async def total_size_bytes(self) -> int:
         """AD-733-1: total bytes occupied. Falls back to a disk scan when
         the index is empty (cold-boot before any write).
