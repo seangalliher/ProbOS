@@ -137,6 +137,11 @@ export interface ArmOptions {
    *  timer (room activity keeps the session alive). When omitted, all
    *  transcripts are accepted. */
   canListen?: () => boolean;
+  /** BF-1148 (#2034 F342): whether the crew speaks in a way that no barge-in can stop (``'start'``, asked when an
+   *  utterance begins), and whether any speech plays or has just ended (``'end'``, asked when he falls silent). An
+   *  utterance for which both were true is dropped: it is the echo of that speech, or cannot be told from it. It is
+   *  asked then because a transcript arrives only after the end-of-speech pause, when the speech is usually over. */
+  crewSpeaking?: (at: 'start' | 'end') => boolean;
   /** BF-1025 S1 (#1959): the "the agent's turn is not over" signal (a reply is pending or speech is
    *  playing). When given, the release timer counts only quiet time: it disarms after
    *  ``silenceTimeoutMs`` with this false, and trusts it for at most REPLY_HOLD_MAX_MS from
@@ -195,6 +200,9 @@ let _silenceTimer: ReturnType<typeof setTimeout> | null = null;
 let _replyHoldSince = 0; // BF-1025 S1: Date.now() of the Captain's last submitted turn (call path)
 let _idleSince = 0; // BF-1025 S1: Date.now() when the call last had a pending reply or speech
 let _heldTranscript: string | null = null; // BF-1088: the Captain's call speech waiting for the agent's turn to end
+let _begunUnderCrew = false; // BF-1148: the utterance in progress began while the crew spoke
+let _quietUnderCrew: boolean | null = null; // BF-1148: its last pause began while speech played; null: no pause runs
+let _heardOnlyCrew = false; // BF-1148: both were true for the utterance that closed last, so its transcript is dropped
 let _opts: ArmOptions | null = null;
 let _bargeInDisarm: (() => void) | null = null;
 let _agentPlaying: boolean | 'group' | 'chat' = false; // BF-1025 S2b-2: the view reports the agent's reply playing (agentSpeaking); S2b-4: 'group'; BF-1135: 'chat'
@@ -503,6 +511,20 @@ function _forwardPause(owner: ControllerOwner, pausing: boolean): void {
   if (_owns(owner)) owner.opts.onPause?.(pausing);
 }
 
+/** BF-1148 (#2034 F342): notes when an utterance begins, falls silent, goes on and closes (``ArmOptions.crewSpeaking``).
+ *  The verdict stands until the next utterance closes, because one utterance can bring more than one transcript event.
+ *  An utterance can close without a pause: a device reopen ends it (BF-1032). */
+function _markCrewSpeech(owner: ControllerOwner, at: 'start' | 'pause' | 'resume' | 'close'): void {
+  const crewSpeaking = owner.opts.crewSpeaking;
+  if (!_owns(owner) || crewSpeaking === undefined) return;
+  if (at === 'close') {
+    _heardOnlyCrew = _begunUnderCrew && (_quietUnderCrew ?? crewSpeaking('end'));
+    return;
+  }
+  if (at === 'start') _begunUnderCrew = crewSpeaking('start');
+  _quietUnderCrew = at === 'pause' ? crewSpeaking('end') : null;
+}
+
 function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
   if (!_owns(owner)) return;
   // STT.
@@ -521,7 +543,7 @@ function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
     // The controller doesn't need the raw PCM stream — whisperStt
     // already taps it. We only care about VAD events.
     onFrame: () => undefined,
-    onSpeechStart: () => _onVadSpeechStart(owner),
+    onSpeechStart: () => { _markCrewSpeech(owner, 'start'); _onVadSpeechStart(owner); },
     // BF-1025 S1: conversation mode waits for the Captain's pause before ending his turn. S2b-1: the tap reads
     // this at each silent frame of a pause after the first, so a pause picked while armed applies at the next one.
     get speechEndHangoverMs(): number {
@@ -529,8 +551,8 @@ function _wireSubscriptionsAndListen(owner: ControllerOwner): void {
     },
     // BF-1025 S2b-1 (#1959): ``ArmOptions.onPause``; the end of speech and a stopped loop end a pause too. The
     // transcript itself still comes from whisperStt's pipeline when the utterance closes.
-    onPauseChange: (pausing: boolean) => _forwardPause(owner, pausing),
-    onSpeechEnd: () => _forwardPause(owner, false),
+    onPauseChange: (pausing: boolean) => { _markCrewSpeech(owner, pausing ? 'pause' : 'resume'); _forwardPause(owner, pausing); },
+    onSpeechEnd: () => { _markCrewSpeech(owner, 'close'); _forwardPause(owner, false); },
     onLoopStopped: () => _forwardPause(owner, false),
   };
   _vadUnsub = _subscribePcm(vadHandler);
@@ -618,6 +640,11 @@ async function _onTranscript(owner: ControllerOwner, text: string, fromHold = fa
   const trimmed = (text || '').trim();
   if (!trimmed) return;
   if (!_owns(owner) || _state === 'inactive') return;
+  // BF-1148 (#2034 F342): spoken wholly while the crew spoke. Held speech was judged when it was heard.
+  if (_heardOnlyCrew && !fromHold) {
+    _refreshSilenceTimer(owner); // BF-1148: room activity, as for the echo gate below
+    return;
+  }
   // AD-985: meeting-wide echo gate. When a crew member is mid-TTS the mic must
   // not transcribe their speech, so drop the transcript. A dropped echo is
   // ROOM ACTIVITY, so refresh the silence timer to keep the session alive
@@ -944,6 +971,7 @@ function _teardownInvalidatedOwner(options: {
   _agentId = null;
   _lease = null;
   _heldTranscript = null; // BF-1088: a held utterance belongs to the arm that heard it
+  _heardOnlyCrew = false; // BF-1148: and so does the verdict on the last one
   _agentPlaying = false; // BF-1025 S2b-2: a reported reply belongs to the arm that was told
   _state = 'inactive';
   if (options.releaseLease && oldLease !== null) {
