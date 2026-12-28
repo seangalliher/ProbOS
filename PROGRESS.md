@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**#1750 (2026-12-27), AD-1358 slice 4 -- in a room, what an agent says after a claim the check finds there no longer supports it.**
+- **Why.** She claimed a talk, took it back in the next message and claimed it again. "I was wrong about the opera" names the topic, so the check of slice 3 took it for a record of the talk and let the claim through.
+- **Change.** Once the check finds a claim on the same subject in a row that is not the Captain's, only the Captain's rows after it count in that room as a record of it. What she said before that row, his words, her other rooms and the episodes count as before.
+- **Cost.** After a claim without a record, a later true statement of hers on that subject does not count in that room: she rewrites one sentence, or the reply gets the note.
+- **As before.** A take-back still counts as a record when the check finds no claim before it in the rows it reads. The check stays off until the Captain turns it on. Game records alone decide a claimed result.
+- **Contract.** `prompts/ad-1358-s4-her-own-take-back-is-no-support-for-her-claim.md`. Tests: `tests/test_ad1358_s3_shared_history_check.py`.
+
 **#1960 (2026-12-27), BF-1026 slice 2 -- in a live call, camera frames and proactive notices reach the member in the call.**
 - **Why.** In a video call with Ezri the camera was bound to another member, so the frames passed her by, and Reed was told that the camera had come on.
 - **Change.** While a call runs, a camera frame also goes to the members in it who have ambient vision, whatever the camera binding says. A proactive notice goes only to members in the call who got the frame. The other observers get the frames they got before. When the calls cannot be read within a second, the frame is handled as without a call.
