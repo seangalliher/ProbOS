@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1016 S3 (2026-12-28), #1907 -- open until the live recount: the chain's compose step carries the decision.**
+- **Why.** After slices 1 and 2, 26 of 32 chain thinks still dropped a decided action (the single call: 1 of 20). COMPOSE was told the decision only for a proposal; REFLECT's rewrite replaced the draft unchecked; a reply to a short thread id never found its thread (`since=None` in a `created_at > ?` query).
+- **Change.** `compose_billet` gives COMPOSE the decision, the notebook and reply formats and the withdrawal line, from the lines the single call uses. A REFLECT rewrite that loses a decided block is discarded for the draft. A draft that withdraws the decision and carries no block stands as written. The short-id lookup passes 0.0.
+- **Record.** One INFO line per decided chain think says which blocks the draft and the output carried.
+- **Next.** After a restart on the merged main: the recount in Section 8 of the contract, against 26 of 32; it also answers #1673's acceptance 5 for notebooks, replies and DMs.
+- **Contract.** `prompts/bf-1016-s3-the-chain-compose-carries-the-decision.md`. Tests: `tests/test_bf1016_s3_the_chain_compose_carries_the_decision.py`.
+
 **#1537 (2026-12-28), AD-1333 slice 1 -- a script can call the ship's read-only tools.**
 - **Why.** A question that needs many reads cost one model turn per read, and every result went through the conversation.
 - **Change.** In `run_python`, `ship.call(tool_id, params)` runs one of the agent's own read-only tools and `ship.tools()` lists them. Each call goes through the agent's own executor and offer, so it is refused wherever a direct call is. One script has caps on calls, result bytes and time.

@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1907 S3 -- BF-1016: a decided block outlives the chain's self-critique (2026-12-28, #1907)
+- **REFLECT may silence a draft, not quietly drop part of it.** On a proactive think, a rewrite that loses a decided block is discarded and the draft kept, as BF-934 already does for the re-reflect. The cost is REFLECT's other edits.
+- **A withdrawal is decided once, from COMPOSE's draft.** On a decided proactive think, a draft that withdraws and carries no block posts nothing, so a suppress verdict or a rewrite could only erase or change its reason; neither replaces it. REFLECT's text is not compared with it. The two deterministic checks still apply.
+- **One source for the decision's text.** COMPOSE and the single call share the lines in `action_billets.py`; the proposal paragraph stays where AD-651a put it.
+
 ### #1537 -- AD-1333 slice 1: a script calls read-only tools as its agent (2026-12-28, #1537)
 
 **Decision.** `ship.call` uses the calling agent's own executor object, offer and identity. The loop builds that capability at the `run_python` call; nothing else can supply it. The default tools are `ROUTINE_TOOL_IDS` less the two that act on the conversation, because READ permission does not tell a read tool from a write tool: every direct call is checked at READ.
