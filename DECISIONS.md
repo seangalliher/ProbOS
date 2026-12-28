@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1148 -- another crew member's voice is not sent as the Captain's words (2026-12-27, #2034 F342)
+- **The rule.** Words that he begins while another member speaks are not taken, unless he goes on until 0.5 s after her speech has ended. The same holds for speech that was already playing when he opened the chat or moved to it. Speech that he can break in on is exempt: the reply of the agent he talks to, and a reply in a group call. Words he began before the speech are taken.
+- **Judged when they are spoken.** A transcript normally arrives after the end-of-speech pause (a device reopen closes an utterance without one), when the speech is usually over. A gate that looks then misses the echo and drops words he began earlier.
+- **One reading for the page.** `speechPlaying.ts` says whether speech plays, whoever speaks, so a chat that opens in the middle of it, or a move to another agent, does not lose it.
+- **What he sees.** A line says that the mic is not listening before he speaks. Dropped words are not shown, because they may be her echo. This replaces AD-1434's rule that Listening stays during another member's speech.
+- **Not changed.** Breaking in on the agent he talks to and on a reply in a group call, push-to-talk, and the echo gate for that agent's own voice.
+- **Rejected.** Reading anyone's speech in the gate at the transcript; stopping another member's report when he speaks.
+
 ### #1531 -- AD-1329: a run is reduced from the evidence it already leaves (2026-12-28, #1531)
 - **The rule.** Records are joined on equal recorded ids only. A missing link is a gap in the graph, never a guess and never an error.
 - **Whose trace.** A trace belongs to a run only when it holds all the run's recorded calls and no other recorded run or stored trace makes the same claim. All recorded runs are asked, whatever id the reader was given. A search that was cut, or that met a trace it could not read, links nothing.

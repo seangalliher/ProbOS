@@ -18,6 +18,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
 import profileChatSource from '../../components/profile/ProfileChatTab.tsx?raw';
+import { ttsWatchdogCeilingMs } from '../speechPlaying';
 
 interface CapturedEvent {
   type: string;
@@ -392,8 +393,9 @@ describe('BF-655 PTT watchdog (mirror)', () => {
 });
 
 describe('BF-655 PTT watchdog (production wiring, source-level)', () => {
-  it('defines the PTT_TTS_WATCHDOG_MS ceiling as a module const', () => {
-    expect(profileChatSource).toMatch(/const PTT_TTS_WATCHDOG_MS = 45000/);
+  it('gives a start without a duration the PTT_TTS_WATCHDOG_MS ceiling', () => {
+    // BF-1148 moved the const to speechPlaying.ts; this used to look for it in the view's source.
+    expect(ttsWatchdogCeilingMs(undefined)).toBe(PTT_TTS_WATCHDOG_MS);
   });
 
   it('arms the watchdog on start and clears it on end and on cleanup', () => {

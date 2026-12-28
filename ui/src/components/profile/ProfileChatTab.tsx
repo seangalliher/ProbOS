@@ -48,6 +48,9 @@ import {
 } from '../../audio/conversationTuning';
 import { onSpeechEvent } from '../../audio/voice';
 import {
+  PTT_SENTENCE_GAP_MS, SPEECH_ECHO_TAIL_MS, isSpeechPlaying, onSpeechPlayingChange, ttsWatchdogCeilingMs,
+} from '../../audio/speechPlaying';
+import {
   armTransformersStt as armWhisperStt,
   onTransformersTranscript as onWhisperTranscript,
   onTransformersTranscribing as onWhisperTranscribing,
@@ -393,34 +396,8 @@ const CALL_OPEN_TRIGGER =
   'hear each other now. Open with a brief, warm greeting, the way you naturally ' +
   'would at the start of a call. Keep it to a sentence or two.)';
 
-// BF-655: bounded ceiling for the PTT TTS-gate self-heal watchdog. This is a
-// safety net, not a precise timer: it is meant to outlast a legitimate utterance (so
-// it does not cut a real one) but stay bounded (so a stranded gate
-// self-heals). It is re-armed on every fresh 'start'. A 'start' without a duration
-// (every browser-spoken chunk, and a server chunk of unknown length) gets this one.
-const PTT_TTS_WATCHDOG_MS = 45000;
-
-// BF-1091 (#2034 F251): a server-path 'start' carries `expected_ms` (AD-1378 S2-H, voice.ts), the synthesizer's
-// duration at the profile's rate. Emotional modulation at play time can slow the rate to 0.92 of that (the blocked
-// rule, modulation_manifest.json), and the first sound can lag the 'start', so such a chunk's ceiling is its expected
-// time plus a quarter plus 5 s. It is never shorter than BF-655's 45 s, and never longer than 5 min, so a bad value
-// cannot keep the gate closed for long. Above an expected 236 s the cap, not the margin, sets the ceiling, so a
-// legitimate chunk that plays longer than 5 min (an 80 s recording at the slowest playback rate, 0.25, expects 320 s)
-// frees the gate before it ends. A value that is missing or not a finite number keeps 45 s; zero or a negative one
-// gets 45 s through the floor.
-const PTT_TTS_WATCHDOG_MAX_MS = 300000;
-function ttsWatchdogCeilingMs(expectedMs: number | undefined): number {
-  if (typeof expectedMs !== 'number' || !Number.isFinite(expectedMs)) return PTT_TTS_WATCHDOG_MS;
-  return Math.min(PTT_TTS_WATCHDOG_MAX_MS, Math.max(PTT_TTS_WATCHDOG_MS, Math.round(expectedMs * 1.25) + 5000));
-}
-
-// BF-918 M7 (#1626, R25): under AD-1071 pipelining the PTT gate stays closed between
-// two sentences of one reply, for at most this long after a sentence's 'end' with
-// `final: false`. A stop between two sentences emits no further event, so without a
-// bound the gate would stay closed until BF-655's ceiling. Longer than an ordinary
-// gap (the next sentence is synthesized while this one plays); a gap that outlasts
-// it opens the gate, as every gap did before M7.
-const PTT_SENTENCE_GAP_MS = 5000;
+// BF-1148: the ceilings of speech that gets no 'end' (BF-655, BF-1091, BF-918 M7) are in audio/speechPlaying.ts. This
+// view's BF-300 gate and the page's reading of the speech use the same ones.
 
 // BF-1025 S2a (#1959): a press that stopped speech presses again once an 'end' comes after the stop, or this long
 // after the press when none comes (a stop between two sentences fires none).
@@ -541,7 +518,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const ttsActiveRef = useRef(false);
   const [ttsActive, setTtsActive] = useState(false);
   const [ttsOwn, setTtsOwn] = useState(false); // AD-1434: the speech named this agent (ttsActive also counts unnamed speech)
-  const [callMicOn, setCallMicOn] = useState(false); // AD-1434: the call's open mic is armed
+  // AD-1434: the call's open mic is armed; BF-1148: or the chat's. The arm names its kind, so a chat's mic is never taken
+  // for the call's in the render between a call's start and the new arm.
+  const [openMicOn, setOpenMicOn] = useState<false | 'chat' | 'call'>(false);
+  const [speechPlays, setSpeechPlays] = useState(false); // BF-1148: speech plays on this page, whoever speaks
   // BF-655 — bounded self-heal for the BF-300 PTT gate. If a terminal 'end' is
   // ever missed (superseded audio, browser cancel/interrupt, or a future
   // producer regression), this timer clears the gate so the mic cannot lock
@@ -893,6 +873,13 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       setTtsActive(false); // the MicIndicator's 'muted' ring reads this
     };
   }, [agentId]);
+
+  // BF-1148 (#2034 F342): not tied to the agent, so speech goes on counting when he moves to another one. A 'start' of
+  // this agent writes this state and ``ttsActive`` in one turn, so one render shows both.
+  useEffect(() => {
+    setSpeechPlays(isSpeechPlaying()); // BF-1148: it may have begun before this view opened
+    return onSpeechPlayingChange(setSpeechPlays);
+  }, []);
 
   // AD-760: dismiss the mic popover on outside click or Escape.
   useEffect(() => {
@@ -1462,18 +1449,22 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   }, [callSpeech]);
   // AD-1434 (#2261): the one status of a 1:1 call's crew member; MeetingView draws it and hands it to the avatar.
   // Listening is the open mic only: armed, its microphone open, and a speech model to hear it ('idle' and 'error' are
-  // the states in which the controller's capture is lost). ``ttsActive`` also closes its echo gate (``canListen``);
-  // speech that names another member does not, and words said then are taken, so Listening stays. A press-to-talk is
-  // not claimed: nothing says when it hears.
+  // the states in which the controller's capture is lost), and no speech: ``ttsActive`` closes its echo gate
+  // (``canListen``), and words that begin and end during speech that ``ttsActive`` does not count are not taken (BF-1148,
+  // ``crewSpeaking``). A press-to-talk is not claimed: nothing says when it hears.
   const oneToOneCall = meetingActive && meetingParticipantIds.length < 2;
   const captureLive = micStatus.state === 'open' && sttStatus.state !== 'idle' && sttStatus.state !== 'error';
   const { status: callStatus, beginTurn, settleTurn } = useCallStatus({
     inCall: oneToOneCall,
     threadId: activeThreadId ?? null,
     speaking: ttsActive && ttsOwn,
-    micHears: callMicOn && captureLive && !ttsActive,
+    micHears: openMicOn === 'call' && captureLive && !ttsActive && !speechPlays,
     sending,
   });
+  // BF-1148 (#2034 F342): an utterance that the armed open mic hears begin now is not taken, unless he goes on until
+  // SPEECH_ECHO_TAIL_MS after the speech. This agent's speech and a group reply are not meant: he can break in on them.
+  // The arm's ``crewSpeaking`` asks the same of the refs.
+  const crewSpeaks = openMicOn !== false && speechPlays && !ttsActive && speakingAgentId == null;
   // AD-1058: Teams-style call control. The CallMenu (top of a 1:1 crew chat)
   // starts a call straight from a fresh chat — no message needed.
   // ``handleStartCall`` ensures the canonical 1:1 thread (get-or-create: the SAME
@@ -2633,8 +2624,14 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       // BF-1025 S1 (#1959): a 1:1 reply is spoken by speakResponse, which never sets speakingAgentId, so this agent's own
       // TTS (ttsActiveRef, BF-300) is echo too.
       canListen: () => speakingAgentIdRef.current == null && !ttsActiveRef.current,
-      // BF-1025 S1: the release timer counts only quiet after the turn: a pending reply or speech holds it.
-      replyActive: () => sendingRef.current || ttsActiveRef.current || speakingAgentIdRef.current != null,
+      // BF-1148 (#2034 F342): speech that the two refs do not count: another member's, or one that began before this view
+      // opened or before he moved to this agent. Words over the speech they do count can be a barge-in, so they are exempt.
+      crewSpeaking: (at) => (at === 'start'
+        ? isSpeechPlaying() && !ttsActiveRef.current && speakingAgentIdRef.current == null
+        : isSpeechPlaying(SPEECH_ECHO_TAIL_MS)),
+      // BF-1025 S1: the release timer counts only quiet after the turn: a pending reply or speech holds it. BF-1148:
+      // anyone's speech.
+      replyActive: () => sendingRef.current || ttsActiveRef.current || isSpeechPlaying() || speakingAgentIdRef.current != null,
       // Fire-and-forget: the controller only awaits the submit's start, then goes to silence_pending (mic stays live).
       submitTranscript: async (text: string) => {
         const heldThreads = heldIn.splice(0);
@@ -2675,7 +2672,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         // BF-1025 S2a: the controller released the open mic, or it listens again.
         if (state === 'inactive' && !ending) setOpenMicReleased(true);
         if (state !== 'inactive') setOpenMicReleased(false);
-        setCallMicOn(meetingActive && state !== 'inactive'); // AD-1434: the call's open mic only
+        setOpenMicOn(state !== 'inactive' && (meetingActive ? 'call' : 'chat')); // AD-1434, BF-1148
       },
     };
     const disposeConversation = armConversationMode(armOpts);
@@ -2684,7 +2681,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       openMicRef.current = null;
       returnHeldWords(); // BF-1088, BF-1138: also when the controller's 'inactive' was coalesced (BF-918's R21)
       notePause(false); // BF-1025 S2b-1: the cue ends with the arm, also when its 'inactive' was coalesced
-      setCallMicOn(false); // AD-1434: and so does the live-mic flag
+      setOpenMicOn(false); // AD-1434: and so does the live-mic flag
       disposeConversation();
     };
   }, [agentId, micMode, meetingActive, callAudioEnabled, callPlaysElsewhere, openMicEpoch, endPressCapture, notePause, stopSpeechForBargeIn, openThreadNow]);
@@ -2980,9 +2977,15 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         </div>
       )}
       {/* BF-1025 S2b-1 (#1959): a pause in conversation mode has run STILL_LISTENING_AFTER_MS; the open mic waits for the rest of the turn. Not shown while speech plays. */}
-      {stillListening && !ttsActive && speakingAgentId == null && (
+      {stillListening && !ttsActive && !crewSpeaks && speakingAgentId == null && (
         <div data-testid="bf1025-still-listening" role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>
           Still listening...
+        </div>
+      )}
+      {/* BF-1148 (#2034 F342): said before he speaks, because words said wholly during that speech are dropped. */}
+      {crewSpeaks && (
+        <div data-testid="bf1148-not-listening" role="status" style={{ padding: '6px 12px', color: '#bbb', fontSize: 11 }}>
+          Not listening while the crew is speaking.
         </div>
       )}
       {/* BF-1025 S2a (#1959): the controller ended the open mic; this view did not. A mic press arms it again. */}
@@ -3593,7 +3596,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
                 same corner, so it takes precedence while open. */}
             {/* BF-1022 (#1955): a microphone that will not open (or a missing chosen one) is said in the
                 same corner, in place of the model error: one status region. */}
-            {micStatusText !== null && !micMenuOpen ? (
+            {/* BF-1148 (#2034 F342): this corner lies over the line "Not listening while the crew is speaking.". While that
+                line stands, only a failure is said here: nothing is heard then, whoever speaks. */}
+            {micStatusText !== null && !micMenuOpen && !(crewSpeaks && micStatus.state === 'open') ? (
               <div
                 data-testid="bf1022-mic-status"
                 role="status"
@@ -3635,7 +3640,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
               >
                 {sttFailureText(sttStatus)}
               </div>
-            ) : sttNoticeLine !== null && !micMenuOpen && (
+            ) : sttNoticeLine !== null && !micMenuOpen && !crewSpeaks && (
               <div
                 data-testid="bf1029-stt-notice"
                 role="status"

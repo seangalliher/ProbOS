@@ -162,6 +162,37 @@ describe('BF-1025 S1: the conversation controller and the PCM tap, together', ()
   });
 });
 
+describe('BF-1148: the arm is asked about the crew\'s speech, through the real tap', () => {
+  it('X2 when a boundary arrives, which is one score after its frame', async () => {
+    let scored!: (score: number) => void;
+    let plays = false;
+    const asked: Array<[string, boolean]> = [];
+    vi.spyOn(silero, 'createVadSession').mockImplementation(async () => ({
+      score: () => new Promise<number>((resolve) => { scored = resolve; }),
+      destroy: vi.fn(),
+    }));
+    await expect(startVoiceActivity()).resolves.toBe(true);
+    armConversationMode({
+      agentId: 'seam-agent',
+      submitTranscript: async () => undefined,
+      crewSpeaking: (at) => { asked.push([at, plays]); return plays; },
+    });
+    expect(getConversationState()).toBe('listening');
+    /** One frame; the speech changes while its score is pending. */
+    const frame = async (score: number, playsThen: boolean): Promise<void> => {
+      const done = _processFrame(new Float32Array(480), clock);
+      clock += FRAME_MS;
+      plays = playsThen;
+      scored(score);
+      await done;
+    };
+    await frame(SPEECH, true);
+    expect(asked).toEqual([['start', true]]);
+    await frame(SILENCE, false);
+    expect(asked).toEqual([['start', true], ['end', false]]);
+  });
+});
+
 /** Arm the call path with this browser's pause, the way ProfileChatTab's arms pass it. */
 function armWithPause(onPause?: (pausing: boolean) => void): void {
   armConversationMode({
