@@ -36,8 +36,9 @@ replaced by a canned answer, and the real run entry with a scripted body in plac
        statement right after the
        shadow statement and right before ``if stopped is not None:``, at the gateway the first statement after the
        docstring.
-- SK8  in ``src``, the classes whose base is named ``BaseLLMClient`` are ``OpenAICompatibleClient`` and
-       ``MockLLMClient``, no class's base is named ``OpenAICompatibleClient``, ``_complete_inner`` is called only in
+- SK8  in ``src``, the classes whose base is named ``BaseLLMClient`` are ``OpenAICompatibleClient``,
+       ``MockLLMClient`` and, from AD-1351, ``CrewModelClient``, which sends only through the ship client's ``complete``;
+       no class's base is named ``OpenAICompatibleClient``, ``_complete_inner`` is called only in
        ``OpenAICompatibleClient.complete``, and ``_call_openai`` and ``_call_ollama_native`` only inside
        ``OpenAICompatibleClient``.
 - SK9  the wiring: on a boot whose LLM client is an ``OpenAICompatibleClient``, the runtime builds the service with its
@@ -533,7 +534,12 @@ def test_in_src_the_gateway_alone_calls_the_completion_internals_and_the_model_c
     """SK8: the facts that make the gateway's first statement a check of every completion an ``OpenAICompatibleClient``
     sends through ``complete``."""
     bases, found = _src_classes_and_calls(frozenset({"_complete_inner", "_call_openai", "_call_ollama_native"}))
-    assert bases == {(_LLM, "OpenAICompatibleClient", "BaseLLMClient"), (_LLM, "MockLLMClient", "BaseLLMClient")}, sorted(bases)
+    # AD-1351: the third class has no transport. Its one model call is the ship client's ``complete``: the ``forward:`` row
+    # of the AD-1343 seam registry holds it to that, so a call through it meets the gateway's first statement as any other.
+    assert bases == {
+        (_LLM, "OpenAICompatibleClient", "BaseLLMClient"), (_LLM, "MockLLMClient", "BaseLLMClient"),
+        ("src/probos/cognitive/crew_client.py", "CrewModelClient", "BaseLLMClient"),
+    }, sorted(bases)
     inner = {(rel, fn, callee) for rel, fn, callee in found if callee == "_complete_inner"}
     assert inner == {(_LLM, "OpenAICompatibleClient.complete", "_complete_inner")}, sorted(inner)
     transports = {(rel, fn.split(".")[0], callee) for rel, fn, callee in found if callee != "_complete_inner"}

@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import httpx
 
@@ -26,6 +26,9 @@ from probos.admission import AdmissionService
 from probos.admission.seam import check_at
 from probos.admission.taxonomy import SEAM_MODEL_CALL
 from probos.knowledge.claim_currency import mark_shown  # AD-1302 S1
+
+if TYPE_CHECKING:
+    from probos.cognitive.model_router import CrewModelProfiles, RoutingDecision
 
 logger = logging.getLogger(__name__)
 
@@ -1069,6 +1072,35 @@ class OpenAICompatibleClient(BaseLLMClient):
             raise CostCeilingExclusion(f"model routing: {decision.reason}")
         return RouteResult(chosen, served_tier)
 
+    def _crew_route(
+        self, request: LLMRequest, tier: str, floor: str | None, exact: bool,
+    ) -> tuple[CrewModelProfiles, RoutingDecision] | None:
+        """AD-1351: what the model profile of the request's agent says for this request, and the profiles it is from.
+
+        None when the request names no agent or no text tier, no router is wired, she has no profile, or the stakes
+        floor admits no tier. The profile is asked for the first tier the floor admits. That is the chain's first tier,
+        so her model never stands in for a higher one. A decision without a model leaves the call to the ship's chain.
+        """
+        if not request.agent_id or tier not in TEXT_TIERS:
+            return None
+        from probos.cognitive.model_router import ModelRouter  # at use: that module reads this one's tiers
+
+        router = getattr(self, "model_router", None)
+        if not isinstance(router, ModelRouter):
+            return None
+        order = (tier,) if exact else (tier, *TEXT_TIERS)
+        first = next((t for t in order if _floor_ok(t, floor)), None)
+        decision = None if first is None else router.profiles.decide(agent_id=request.agent_id, tier=first)
+        return None if decision is None else (router.profiles, decision)
+
+    def _count_tier_failure(self, tier: str, *, own: bool) -> None:
+        """One failed attempt in the tier's health. AD-1351: a crew profile's model is not the tier's own, so not hers."""
+        if own:
+            return
+        self._consecutive_failures[tier] += 1
+        self._consecutive_successes[tier] = 0  # BF-240: Reset dwell counter
+        self._last_failure[tier] = time.monotonic()
+
     def _probe_model(self, tier: str) -> str | None:
         """BF-886 A-1: the model a connectivity probe of ``tier`` sends.
 
@@ -1107,12 +1139,15 @@ class OpenAICompatibleClient(BaseLLMClient):
         return chosen
 
     def _cache_key(
-        self, tier: str, prompt: str, system_prompt: str | None = None,
+        self, tier: str, prompt: str, system_prompt: str | None = None, model: str = "",
     ) -> str:
+        """The reply cache's key. ``model`` (AD-1351) is the crew profile's model the request asks first, or ""."""
         if not system_prompt:
-            return f"{tier}:{hash(prompt)}"
-        material = json.dumps([prompt, system_prompt], separators=(",", ":"))
-        return f"{tier}:system-v1:{hashlib.sha256(material.encode('utf-8')).hexdigest()}"
+            key = f"{tier}:{hash(prompt)}"
+        else:
+            material = json.dumps([prompt, system_prompt], separators=(",", ":"))
+            key = f"{tier}:system-v1:{hashlib.sha256(material.encode('utf-8')).hexdigest()}"
+        return f"{key}:model={model}" if model else key
 
     async def _wait_for_rate_limit(self, tier: str, rpm_limits: dict[str, int], max_wait: float = 30.0) -> bool:
         """AD-617: Token bucket rate limiter. Returns True if allowed, False if budget exhausted.
@@ -1514,6 +1549,8 @@ class OpenAICompatibleClient(BaseLLMClient):
                 "work_item_id": request.work_item_id,
                 "tier_reason": request.tier_choice_reason,
             }
+        crew = self._crew_route(request, tier, floor, exact)  # AD-1351: None without a model profile
+        own_model = crew[1].chosen_model if crew is not None else ""
 
         # AD-617: Rate limit check before dispatch
         if hasattr(self, '_rate_config') and self._rate_config:
@@ -1526,9 +1563,11 @@ class OpenAICompatibleClient(BaseLLMClient):
                 # Budget exhausted — try cache (text-only), then return error.
                 # BF-272: multimodal requests bypass the cache (degenerate key).
                 if request.messages is None:
-                    cache_key = self._cache_key(tier, request.prompt, request.system_prompt)
+                    cache_key = self._cache_key(tier, request.prompt, request.system_prompt, own_model)
                     cached = _cache_get(self, cache_key, floor=floor, exact=exact_tier)
                     if cached is not None:
+                        if crew is not None:
+                            crew[0].report_cached(crew[1], cached, correlation=correlation, min_tier=floor)
                         return LLMResponse(
                             content=cached.content, model=cached.model, tier=tier,
                             answered_tier=cached.answered_tier, answered_model=cached.answered_model,
@@ -1596,7 +1635,11 @@ class OpenAICompatibleClient(BaseLLMClient):
         floor_refusals = 0
         exact_refusals = 0
         route_faults = 0
-        for attempt_tier in fallback_tiers:
+        # AD-1351: a crew profile's model is one attempt in front of the chain; what follows is the ship's own chain.
+        attempts = [(t, False) for t in fallback_tiers]
+        if crew is not None and own_model:
+            attempts.insert(0, (crew[1].requested_tier, True))
+        for attempt_tier, own in attempts:
             tc = self._tier_configs.get(attempt_tier, self._tier_configs["standard"])
             endpoint_key = self._client_key(attempt_tier)
             if endpoint_key in stopped_endpoint_keys:
@@ -1604,7 +1647,9 @@ class OpenAICompatibleClient(BaseLLMClient):
             # AD-463: ModelRouter override (caller-optional; absent = existing path)
             try:
                 # AD-1324 amendment 2: the served tier is a local read with the route, before any await.
-                if exact:
+                if own:
+                    _override, _served = own_model, attempt_tier
+                elif exact:
                     _override, _served = self._resolve_route_for_tier(
                         attempt_tier, min_tier=floor, correlation=correlation, exact_tier=True,
                     )
@@ -1779,22 +1824,20 @@ class OpenAICompatibleClient(BaseLLMClient):
                             not response.content
                             and not response.content_blocks
                             and not response.error
-                            and api_format != "ollama"
+                            and (own or api_format != "ollama")  # AD-1351: an empty reply of hers is no answer
                         ):
                             stop_endpoint_fallback = (
                                 await self._record_endpoint_failure(
                                     attempt_tier,
                                     endpoint_admission,
-                                    count_when_closed=True,
+                                    count_when_closed=not own,
                                 )
                             )
                             last_error = (
                                 "Persistent empty LLM response for "
                                 f"tier={attempt_tier} model={model}"
                             )
-                            self._consecutive_failures[attempt_tier] += 1
-                            self._consecutive_successes[attempt_tier] = 0
-                            self._last_failure[attempt_tier] = time.monotonic()
+                            self._count_tier_failure(attempt_tier, own=own)
                             logger.warning(
                                 "%s (consecutive_failures=%d/%d); "
                                 "attempting the existing fallback chain",
@@ -1816,9 +1859,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                                     count_when_closed=False,
                                 )
                             )
-                            self._consecutive_failures[attempt_tier] += 1
-                            self._consecutive_successes[attempt_tier] = 0
-                            self._last_failure[attempt_tier] = time.monotonic()
+                            self._count_tier_failure(attempt_tier, own=own)
                             logger.warning(
                                 "LLM response error (tier=%s, model=%s, consecutive_failures=%d/%d); attempting "
                                 "the existing fallback chain",
@@ -1839,7 +1880,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                         # returned response and the cached entry, so a replay still says who answered.
                         response = replace(response, answered_tier=attempt_tier)
                         if request.messages is None and response.content:
-                            cache_key = self._cache_key(tier, request.prompt, request.system_prompt)
+                            cache_key = self._cache_key(tier, request.prompt, request.system_prompt, own_model)
                             # Provenance is the tier whose model SERVED THIS request, read with its
                             # route (never shared client state); None when a wired router did not say.
                             _cache_put(self, cache_key, response, _served)
@@ -1848,6 +1889,15 @@ class OpenAICompatibleClient(BaseLLMClient):
                             attempt_tier,
                             endpoint_admission,
                         )
+                        if crew is not None:
+                            crew[0].report_answer(
+                                crew[1], own=own, correlation=correlation, min_tier=floor, sent_model=model,
+                                answered_tier=attempt_tier, answered_model=response.answered_model,
+                            )
+                        if own:
+                            # AD-1351: her model's answer does not show that the tier's own model is well.
+                            self._consecutive_429s[attempt_tier] = 0
+                            return response
                         prev_failures = self._consecutive_failures[attempt_tier]
                         self._consecutive_successes[attempt_tier] += 1
                         self._last_success[attempt_tier] = time.monotonic()
@@ -1885,9 +1935,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                                 count_when_closed=False,
                             )
                         )
-                        self._consecutive_failures[attempt_tier] += 1
-                        self._consecutive_successes[attempt_tier] = 0  # BF-240: Reset dwell counter
-                        self._last_failure[attempt_tier] = time.monotonic()
+                        self._count_tier_failure(attempt_tier, own=own)
                         logger.warning(
                             "%s (tier=%s, model=%s, consecutive_failures=%d/%d)",
                             last_error, attempt_tier, model,
@@ -1904,9 +1952,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                                 count_when_closed=False,
                             )
                         )
-                        self._consecutive_failures[attempt_tier] += 1
-                        self._consecutive_successes[attempt_tier] = 0  # BF-240: Reset dwell counter
-                        self._last_failure[attempt_tier] = time.monotonic()
+                        self._count_tier_failure(attempt_tier, own=own)
                         logger.warning(
                             "%s (tier=%s, model=%s, consecutive_failures=%d/%d)",
                             last_error, attempt_tier, model,
@@ -1959,9 +2005,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                                     count_when_closed=False,
                                 )
                             )
-                            self._consecutive_failures[attempt_tier] += 1
-                            self._consecutive_successes[attempt_tier] = 0  # BF-240: Reset dwell counter
-                            self._last_failure[attempt_tier] = time.monotonic()
+                            self._count_tier_failure(attempt_tier, own=own)
                             logger.warning(
                                 "%s (tier=%s, model=%s, consecutive_failures=%d/%d); "
                                 "attempting the existing fallback chain",
@@ -1979,9 +2023,7 @@ class OpenAICompatibleClient(BaseLLMClient):
                                 count_when_closed=False,
                             )
                         )
-                        self._consecutive_failures[attempt_tier] += 1
-                        self._consecutive_successes[attempt_tier] = 0  # BF-240: Reset dwell counter
-                        self._last_failure[attempt_tier] = time.monotonic()
+                        self._count_tier_failure(attempt_tier, own=own)
                         logger.warning(
                             "LLM call failed (tier=%s, model=%s, consecutive_failures=%d/%d, exception_type=%s); "
                             "attempting the existing fallback chain",
@@ -2001,9 +2043,11 @@ class OpenAICompatibleClient(BaseLLMClient):
         # degenerate ('vision:hash("")') and collisions cause cross-image
         # response poisoning.
         if request.messages is None:
-            cache_key = self._cache_key(tier, request.prompt, request.system_prompt)
+            cache_key = self._cache_key(tier, request.prompt, request.system_prompt, own_model)
             cached = _cache_get(self, cache_key, floor=floor, exact=exact_tier)
             if cached is not None:
+                if crew is not None:
+                    crew[0].report_cached(crew[1], cached, correlation=correlation, min_tier=floor)
                 logger.debug("Using cached LLM response for request %s", request.id[:8])
                 return LLMResponse(
                     content=cached.content,
@@ -2083,7 +2127,7 @@ class OpenAICompatibleClient(BaseLLMClient):
             self._report_breaker_suppressed_exhaustion(
                 breaker_refused_keys, request.id[:8], last_error,
             )
-        elif ceiling_refusals == len(fallback_tiers):
+        elif ceiling_refusals == len(fallback_tiers) and not attempted_transport:
             # BF-886 A-1: the cost ceiling refused every tier this call could
             # use, so nothing was sent and no endpoint failed. The router
             # reported each refusal (the first at WARNING) and wiring logged

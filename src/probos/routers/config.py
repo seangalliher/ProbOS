@@ -272,6 +272,14 @@ async def post_config(req: Request, runtime: Any = Depends(get_runtime)) -> Any:
     if not isinstance(patch, dict):
         return JSONResponse(status_code=400, content={"error": "patch_required"})
 
+    # AD-1351: which model a crew member runs on is set in the config file, which no agent tool may write (BF-911).
+    routing = patch.get("model_routing")
+    if isinstance(routing, dict) and "crew_model_profiles" in routing:
+        logger.warning("AD-1351 rejected a patch of model_routing.crew_model_profiles; it is set in the config file only.")
+        return JSONResponse(
+            status_code=400, content={"error": "file_only_field", "blocked": ["model_routing.crew_model_profiles"]},
+        )
+
     # Defense in depth: reject any patch that targets a secret-flagged path.
     patch_paths = _flatten_dot_paths(patch)
     blocked = [p for p in patch_paths if is_secret_field_id(p)]

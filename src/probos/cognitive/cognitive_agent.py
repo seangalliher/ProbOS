@@ -29,6 +29,7 @@ from probos.cycle_trace import (  # AD-1360
 from probos.events import EventType, SensoriumBudgetExceededEvent
 from probos.cognitive.agentic_disposition import AGENTIC_DISPOSITION  # AD-1180
 from probos.cognitive.concurrency_manager import ConcurrencyManager
+from probos.cognitive.crew_client import crew_client  # AD-1351
 from probos.cognitive.attention import AttentionBid, ContextAssembler, estimate_tokens
 from probos.cognitive import context_manifest  # AD-1357
 from probos.cognitive.live_call import LIVE_CALL_PARAM, VISUAL_FOLLOW_THROUGH_PARAM, live_call_block  # AD-1436
@@ -1555,7 +1556,7 @@ class CognitiveAgent(BaseAgent):
         super().__init__(**kwargs)
 
         # LLM client from kwargs (same pattern as designed agents)
-        self._llm_client = kwargs.get("llm_client")
+        self._llm_client = crew_client(kwargs.get("llm_client"), self.id)  # AD-1351: hers when she has a model profile
 
         # Runtime reference for mesh sub-intent dispatch
         self._runtime = kwargs.get("runtime")
