@@ -120,7 +120,10 @@ async def test_writer_failure_never_reaches_the_caller() -> None:
     await sink.drain()
 
 @pytest.mark.asyncio
-async def test_floor_unmet_terminal_carries_work_item_and_effective_tier_in_a_real_event_log(tmp_path: Any) -> None:
+async def test_floor_unmet_terminal_carries_work_item_and_effective_tier_in_a_real_event_log(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tier_audit, "AUDIT_DRAIN_TIMEOUT_S", 30.0)  # BF-1152: the row is the property here, not the bound
     from probos.substrate.event_log import EventLog
 
     log = EventLog(tmp_path / "e.db")

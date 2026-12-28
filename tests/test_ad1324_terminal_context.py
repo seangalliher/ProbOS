@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from probos.capability_request import CapabilityRequestStore
+from probos.cognitive import tier_audit
 from probos.cognitive.swe_harness.agentic_loop import AgenticLoop, AgenticResult
 from probos.cognitive.tier_audit import TierAuditSink
 from probos.substrate.event_log import EventLog
@@ -28,7 +29,8 @@ async def _records(log: EventLog) -> list[dict[str, Any]]:
 
 
 @pytest.fixture
-async def event_log(tmp_path: Any):
+async def event_log(tmp_path: Any, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(tier_audit, "AUDIT_DRAIN_TIMEOUT_S", 30.0)  # BF-1152: the tests read rows, so a drain waits for them
     log = EventLog(tmp_path / "e.db")
     await log.start()
     try:

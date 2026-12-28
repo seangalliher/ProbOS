@@ -10,6 +10,10 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1152 -- a test that reads audit rows waits for them; the product's drain bound stays short (2026-12-28, #2294)
+- **The rule.** The tier-audit drain is a courtesy wait: the records are evidence, not control. A test that needs the rows patches the bound above the event log's own write budget. A test about the bound keeps the real value.
+- **Rejected.** A longer bound in the product (it would lengthen real turns), an autouse patch, and a poll in each test.
+
 ### #1650 -- AD-1351: a model profile per crew member over the ship's tier table (2026-12-27, #1650)
 - **The rule.** A profile's model is one attempt in front of the ship's fallback chain, at the first tier the stakes floor admits, and only within the cost ceiling. A model without a known price fits no ceiling.
 - **Keyed by agent type.** Crew members pick their own callsigns, so a callsign key would let a member pick her model.

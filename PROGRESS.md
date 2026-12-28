@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1152 (2026-12-28), #2294 -- ten tier-audit tests wait for the event log's writes, not for 0.25 s.**
+- **Cause.** The audit sink's drain gives up after 0.25 s by design. Ten test nodes need rows from a real event log right after it. In the night of 2026-12-28 the writes of one of them had not finished when its bounded drains returned; that turned the night red and froze both lanes' merges.
+- **Change.** The bound is 30 s for those ten nodes, and for six more that share their log set-up and need no row. The product keeps 0.25 s, and the test of the bound itself keeps the real value. The flake record holds the pair as class A.
+- **Residual.** A write that waits longer than the log's own 5 s budget can still drop a row.
+- **Contract.** `prompts/bf-1152-ten-tier-audit-tests-wait-on-a-real-event-log.md`.
+
 **#1650 (2026-12-27), AD-1351 slice 1 -- a crew member can have her own model.**
 - **Why.** The router picked a model by tier alone, so a crew reviewer and a crew builder always shared one, and a model could not be tried on one member.
 - **Change.** `model_routing.crew_model_profiles` maps an agent type to a model per tier (fast, standard, deep). Her model is asked first on that tier's endpoint; if it does not answer, the ship's chain runs as before. The cost ceiling and the stakes floor hold, and a model without a known price fits no ceiling.

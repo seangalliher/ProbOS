@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "last_reviewed": "2026-12-26",
+  "last_reviewed": "2026-12-28",
   "schema_notes": [
     "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
     "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
@@ -465,6 +465,37 @@
             "started_at": "2026-12-14T04:05:07.417695+00:00",
             "head": "af5fe39161bde8cc8a029c8a9dd2b60d5e673f29",
             "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1324_audit_terminal.py::test_floor_unmet_terminal_carries_work_item_and_effective_tier_in_a_real_event_log",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "BF-1152"
+      ],
+      "issue": 2294,
+      "mechanism": "The test reads a real EventLog after two drains (tests/test_ad1324_audit_terminal.py:39 and :131 at 627fc77d), and each drain waits at most AUDIT_DRAIN_TIMEOUT_S = 0.25 s and then returns with the writes still running (src/probos/cognitive/tier_audit.py:22, 128-139), so its premise at :135 held only if both SQLite writes ended within about 0.5 s. In nightly-20261228-010004 (3 workers) both drains timed out with 2 writes unfinished, the query found no terminal row, and log.stop() at :139 then shut the connection under the running writes, which gave the rollback error in the captured log. The sink behaved as designed (tier_audit.py:7-9); why the writes were slow that night is not proven. BF-1152 gives the tests that read a real log a 30 s drain bound; the product constant stays at 0.25 s. Residual: a write that waits longer than the log's own 5.0 s budget (src/probos/substrate/event_log.py:71) can still drop a row.",
+      "evidence": [
+        {
+          "tree": "5afb12b29eed37acf8b689d98990a9699e1aff52",
+          "failed": {
+            "manifest": "20261228T084804.961511Z-nightly-20261228-010004-627fc77d70ce-p61796-3b00731b.json",
+            "label": "nightly-20261228-010004",
+            "started_at": "2026-12-28T08:48:04.986181+00:00",
+            "head": "627fc77d70ce6d514e9213179d167823f9388170",
+            "workers": 3,
+            "message": "AssertionError: premise: one terminal record reached the real log\nassert 0 == 1\n +  where 0 = len([])"
+          },
+          "passed": {
+            "manifest": "20261228T004528.180392Z-ad1358s4-3ade30a5aacc-p54896-5b1439ae.json",
+            "label": "ad1358s4",
+            "started_at": "2026-12-28T00:45:28.211518+00:00",
+            "head": "3ade30a5aaccc853ec18e22504b2b976e1728246",
+            "workers": 4
           }
         }
       ]
