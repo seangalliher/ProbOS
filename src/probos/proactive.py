@@ -4210,7 +4210,8 @@ class ProactiveCognitiveLoop:
             channels = await rt.ward_room.list_channels()
             for ch in channels:
                 try:
-                    activity = await rt.ward_room.get_recent_activity(ch.id, limit=20, since=None)
+                    # BF-1016 (#1907): 0.0, not None. The query is "created_at > since", which matches no row when since is NULL.
+                    activity = await rt.ward_room.get_recent_activity(ch.id, limit=20, since=0.0)
                     for item in activity:
                         tid = item.get("thread_id", "") or item.get("id", "")
                         if tid and tid.startswith(thread_id):
