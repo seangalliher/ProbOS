@@ -691,6 +691,9 @@ class ToolCallResult:
     #: doubles, so this field changes nothing that does not set it.
     source_chars: int | None = None
     effect_correlation: ClassVar[Any | None] = None
+    #: AD-1333 (#1537): the ship's own line about this call, shown to the model after the message bound. The loop sets
+    #: it on the instance. No field, as ``effect_correlation`` is none: the result's pinned shape does not change.
+    ship_line: ClassVar[str] = ""
 
     @classmethod
     def from_tool_result(

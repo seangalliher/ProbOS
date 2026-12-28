@@ -61,10 +61,14 @@ from probos.tools.protocol import ToolResult, ToolType, refuse_undeclared_params
 from probos.tools.ship_call import (
     SHIP_CALL_CLAUSE,
     SHIP_CALL_HELPER_SOURCE,
+    SHIP_GRANT_CLAUSE,
+    SHIP_TOOLS_PARAM,
     ShipBroker,
     ShipCallLimits,
     ShipCalls,
     armed_ship_calls,
+    named_ship_tools,
+    ship_grants_on,
 )
 
 logger = logging.getLogger(__name__)
@@ -473,6 +477,7 @@ class CodeExecutionTool:
             + limits
             + network
             + (SHIP_CALL_CLAUSE if getattr(self._cfg(), "ship_call_enabled", False) is True else "")  # AD-1333
+            + (SHIP_GRANT_CLAUSE if ship_grants_on(self._cfg()) else "")
         )
 
     def _network_clause(self) -> str:
@@ -554,6 +559,13 @@ class CodeExecutionTool:
             },
             "required": ["code"],
         }
+        if ship_grants_on(self._cfg()):
+            # AD-1333: with a switch off the parameter is not declared, so naming it is refused as unknown (AD-1179).
+            schema["properties"][SHIP_TOOLS_PARAM] = {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional. Names of your other tools that this script may call with ship.call.",
+            }
         reach = _long_reach_seconds(self._cfg())
         if reach is not None:
             # AD-1246: armed only; the unarmed literal above is golden-pinned.
@@ -707,6 +719,9 @@ class CodeExecutionTool:
         code = str((params or {}).get("code") or "")
         if not code.strip():
             return ToolResult(error="No code provided.")
+        granted = named_ship_tools(params)
+        if granted is None:
+            return ToolResult(error="ship_tools is a list of tool names.")
 
         ctx = context or {}
         thread_id = str(ctx.get("thread_id") or "")
@@ -813,7 +828,7 @@ class CodeExecutionTool:
             # AD-1221: stand up a loopback fetch relay for THIS run only, so the
             # script can fetch and extract in one process. Returns ({}, None)
             # when the capability is off, which is the byte-identical old path.
-            broker_env, broker = await self._start_fetch_broker(cfg, workdir, *armed_ship_calls(cfg, ctx))
+            broker_env, broker = await self._start_fetch_broker(cfg, workdir, *armed_ship_calls(cfg, ctx, granted))
             fetch_relay = bool(broker_env) and getattr(broker, "fetches", True)
             # AD-1247: from here a worker may exist, so the launch question is
             # real. Before this point nothing was submitted and no script can

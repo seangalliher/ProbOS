@@ -2256,8 +2256,12 @@ class AgenticLoop:
                     tail_chars=self._tool_result_tail_chars,
                 )
                 # BF-1136: framed after the AD-1148 bound, so no cut can take a part of the frame.
+                # AD-1333 (#1537): the ship's line about a script's granted calls comes after the bound as well.
                 shown_messages = [
-                    {**message, "content": web_frames.frame(use, tool_result, message["content"])}
+                    {
+                        **message,
+                        "content": web_frames.frame(use, tool_result, message["content"]) + tool_result.ship_line,
+                    }
                     for use, tool_result, message in zip(
                         executed_uses, outcomes, result_messages, strict=True,
                     )
@@ -2297,6 +2301,7 @@ class AgenticLoop:
                         or result_delivery(trb.result) is not None
                         else self._bound_tool_output(trb.result.output)
                     ))
+                    + trb.result.ship_line
                     for use, trb in zip(executed_uses, tool_result_blocks, strict=True)
                 )
                 result_message = {"role": "user", "content": tool_result_text}
@@ -2733,6 +2738,7 @@ class AgenticLoop:
         # ``from_tool_result`` site the armed loop replaces. Unarmed: always ``None``.
         delivery_source: ToolResult | None = None
         diff_call: tuple[str, ...] | None = None  # AD-1332 S2 (#1535): a tracked call's keys, until its outcome
+        script_calls: ShipCalls | None = None  # AD-1333 (#1537): what a run_python call's script may call
         try:
             invocation_context = {**context, "iteration": iteration}
             if read_context is not None:
@@ -2785,7 +2791,6 @@ class AgenticLoop:
             diff_call = await asyncio.to_thread(self.turn_diff.note_call, use.tool_call.name, use.tool_call.arguments) if tracked else None
             # AD-1333 (#1537): what a script may call is what this agent may: this executor, this offer, this identity.
             # Inert unless the operator armed ``execution.ship_call_enabled``.
-            script_calls: ShipCalls | None = None
             if use.tool_call.name == SCRIPT_TOOL_ID and not strict:
                 script_calls = invocation_context[SHIP_CALLS_KEY] = ShipCalls(
                     self._executor, offered, agent_id=str(context.get("agent_id", "")),
@@ -3028,6 +3033,9 @@ class AgenticLoop:
         tcr = await render.final(
             tcr, emit_fn=self._emit, tool_name=use.tool_call.name, strict=strict, correlation=trace_correlation,
         )
+        # AD-1333 (#1537): the model is told which granted calls a script made, whatever it printed and however it ended.
+        if script_calls is not None:
+            object.__setattr__(tcr, "ship_line", script_calls.told())
         if trace_correlation is not None:
             if strict and tcr.is_error:
                 tcr = replace(
