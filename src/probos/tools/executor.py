@@ -413,6 +413,50 @@ def tool_recording_scope() -> Iterator[None]:
         _RUN_RECORD_COUNTER.reset(token)
 
 
+@dataclass(frozen=True)
+class _ToolCallOrigin:
+    """AD-1329: which model tool call is executing, and the call that started its run when that is a delegation."""
+
+    run_id: str | None
+    tool_call_id: str | None
+    parent: _ToolCallOrigin | None = None
+
+
+_TOOL_CALL_ORIGIN: ContextVar[_ToolCallOrigin | None] = ContextVar("probos_tool_call_origin", default=None)
+
+
+@contextmanager
+def tool_call_scope(run_id: str | None, tool_call_id: str | None, *, delegated: bool) -> Iterator[None]:
+    """AD-1329 (#1531): name the model tool call whose rows are about to be written.
+
+    A delegated run executes inside its parent's call, so the surrounding scope is that call. ``delegated`` guards it: a
+    background task inherits the context it was started in, and its own run must not name that call as its parent.
+    """
+    outer = _TOOL_CALL_ORIGIN.get()
+    token = _TOOL_CALL_ORIGIN.set(_ToolCallOrigin(
+        recording_identity(run_id), recording_identity(tool_call_id), outer if delegated else None,
+    ))
+    try:
+        yield
+    finally:
+        _TOOL_CALL_ORIGIN.reset(token)
+
+
+def _tool_call_links(run_id: str | None) -> dict[str, str]:
+    """AD-1329: the correlation ids this row can state. Absent keys mean the link is unknown."""
+    origin = _TOOL_CALL_ORIGIN.get()
+    if origin is None or origin.run_id is None or origin.run_id != run_id:
+        return {}
+    links: dict[str, str] = {}
+    if origin.tool_call_id is not None:
+        links["tool_call_id"] = origin.tool_call_id
+    parent = origin.parent
+    if parent is not None and parent.run_id is not None and parent.tool_call_id is not None:
+        links["parent_run_id"] = parent.run_id
+        links["parent_tool_call_id"] = parent.tool_call_id
+    return links
+
+
 class ToolRecordBudget:
     """Spend once per pair within a run scope, with a finite standalone fallback.
 
@@ -1075,6 +1119,7 @@ def _retained_metadata(
             "run_id": _bounded_text(call_context.get("_agentic_run_id")),
             "iteration": _bounded_int(call_context.get("iteration")),
         }
+        metadata.update(_tool_call_links(metadata["run_id"]))  # AD-1329
     work_item_id = sample_recording_identity(work_item_id_provider)
     if work_item_id is not None:
         if metadata["work_item_id"] is None:

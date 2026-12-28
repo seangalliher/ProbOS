@@ -76,7 +76,7 @@ from probos.repository_instructions import (
     merge_instruction_observations,
 )
 from probos.tools.delegation_evidence import MESSAGE_OMISSION_MARKER, evidence_frame
-from probos.tools.executor import recording_identity, tool_record_identity, tool_recording_scope
+from probos.tools.executor import recording_identity, tool_call_scope, tool_record_identity, tool_recording_scope
 from probos.tools.protocol import ToolResult, ToolResultPresentation
 from probos.tools.self_query_tool import SELF_QUERY_OPTIONAL_DOMAINS
 from probos.types import LLMRequest
@@ -2781,33 +2781,38 @@ class AgenticLoop:
             # it tracks goes to the worker: the set test runs here, so every other call costs no thread.
             tracked = self.turn_diff is not None and self.turn_diff.tracks(use.tool_call.name)
             diff_call = await asyncio.to_thread(self.turn_diff.note_call, use.tool_call.name, use.tool_call.arguments) if tracked else None
-            raw_result = await self._executor.invoke(
-                agent_id=str(context.get("agent_id", "")),
-                tool_id=use.tool_call.name,
-                params=use.tool_call.arguments,
-                **(
-                    {
-                        "protected_logical_key": uuid.uuid4().hex,
-                        "protected_provider_call_id": use.tool_call.id,
-                        "protected_operation_handle": (
-                            await self._executor.match_operation_handle(
-                                agent_id=str(context.get("agent_id", "")),
-                                tool_id=use.tool_call.name,
-                                params=use.tool_call.arguments,
-                                context=invocation_context,
-                                handles=tuple(self._effect_handles.values()),
-                            )
-                        ),
-                    }
-                    if getattr(
-                        self._executor, "protected_effects_enabled", False
-                    )
-                    else {}
-                ),
-                agent_department=context.get("department", "engineering"),
-                agent_rank=context.get("rank", "ensign"),
-                context=invocation_context,
-            )
+            # AD-1329 (#1531): the durable rows of this call name it, and a run delegated inside it names it as parent.
+            with tool_call_scope(
+                context.get("_agentic_run_id"), use.tool_call.id,
+                delegated=bool(context.get("_delegation_depth")),
+            ):
+                raw_result = await self._executor.invoke(
+                    agent_id=str(context.get("agent_id", "")),
+                    tool_id=use.tool_call.name,
+                    params=use.tool_call.arguments,
+                    **(
+                        {
+                            "protected_logical_key": uuid.uuid4().hex,
+                            "protected_provider_call_id": use.tool_call.id,
+                            "protected_operation_handle": (
+                                await self._executor.match_operation_handle(
+                                    agent_id=str(context.get("agent_id", "")),
+                                    tool_id=use.tool_call.name,
+                                    params=use.tool_call.arguments,
+                                    context=invocation_context,
+                                    handles=tuple(self._effect_handles.values()),
+                                )
+                            ),
+                        }
+                        if getattr(
+                            self._executor, "protected_effects_enabled", False
+                        )
+                        else {}
+                    ),
+                    agent_department=context.get("department", "engineering"),
+                    agent_rank=context.get("rank", "ensign"),
+                    context=invocation_context,
+                )
             if diff_call is not None:  # AD-1332 S2 (#1535): the tracker records whether the call succeeded
                 self.turn_diff.note_outcome(diff_call, raw_result)
             if getattr(self._executor, "protected_effects_enabled", False):
