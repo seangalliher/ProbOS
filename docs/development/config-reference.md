@@ -1552,7 +1552,7 @@ Model routing configuration (AD-463).
 |---|---|---|---|---|
 | `enabled` | `bool` | `True` | — |  |
 | `cost_ceiling_per_million_output_tokens` | `float | None` | `None` | — |  |
-| `crew_model_profiles` | `dict[str, dict[Literal['fast', 'standard', 'deep'], str]]` | `{}` | — | Models for single crew members: agent type, then tier (fast, standard, deep), then model id, for example {code_reviewer: {standard: gpt-6.1-sol}}. Empty: every crew member uses the ship's tier models. Her model is asked on that tier's endpoint, within the cost ceiling (a model without a known price fits none); if it does not answer, the ship's models are asked as before. Set in this file only; read at start. Dispatched and delegated work, chain steps and the second passes of a direct message do not follow it yet. |
+| `crew_model_profiles` | `dict[str, dict[Literal['fast', 'standard', 'deep'], str]]` | `{}` | — | Models for single crew members: agent type, then tier (fast, standard, deep), then model id, for example {code_reviewer: {standard: gpt-6.1-sol}}. Empty: every crew member uses the ship's tier models. Her model is asked on that tier's endpoint, within the cost ceiling (a model without a known price fits none); if it does not answer, the ship's models are asked as before. Set in this file only; read at start. Judges of crew work are compared with these models too. |
 
 ## `ready_room`
 

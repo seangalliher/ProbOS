@@ -2549,7 +2549,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: c0419284267deeee8951d101737e428ddf6ae58c49936aab818861916c08aeb7
+    schema_sha256: 7739d50384f39e14fc52c60228890ec02a75fb5f6800d8cb00773925f9e66056
     fields:
     - {default: 'True', name: enabled}
     - {default: None, name: cost_ceiling_per_million_output_tokens}
@@ -3501,7 +3501,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 02032c3698e4b78311976173841e2715529421da5a1ba40f453b3b320dfcaf86
+    schema_sha256: 9d3204e8669a638a14990ea88ba6311f9e9660bd004f45552a677632159d9dcc
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

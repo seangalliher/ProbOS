@@ -648,7 +648,7 @@ class ModelRoutingConfig(BaseModel):
             "{code_reviewer: {standard: gpt-6.1-sol}}. Empty: every crew member uses the ship's tier models. Her model "
             "is asked on that tier's endpoint, within the cost ceiling (a model without a known price fits none); if "
             "it does not answer, the ship's models are asked as before. Set in this file only; read at start. "
-            "Dispatched and delegated work, chain steps and the second passes of a direct message do not follow it yet."
+            "Judges of crew work are compared with these models too."
         ),
     )
 
