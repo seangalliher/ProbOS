@@ -391,6 +391,7 @@ async def _record_outcome(store: Any, item: WorkItem, executor: str, outcome: An
     invocations = getattr(outcome, "tool_invocations", None)
     result: dict[str, Any] = {
         "executor": executor,
+        "executor_id": item.assigned_to,  # AD-1421 S3 (#2066): the slot that ran it, read by ``cognitive/own_trace.py``
         "answer": answer or "(no answer text)",
         "tools": sorted(getattr(invocations, "succeeded", ()) or ()),
         "trace": outcome.tool_trace_ref or "",

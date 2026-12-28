@@ -1220,6 +1220,32 @@ class BridgeAlertService:
         self._record(a)
         return [a]
 
+    def check_vision_health(self, unusable_in_a_row: int) -> list[BridgeAlert]:
+        """BF-1028 S3 (#1963): the vision model's last ``unusable_in_a_row`` answers held no usable description.
+
+        ``VisionConsumer._note_unusable_answer`` decides when that is worth an alert; ``_should_emit`` applies AD-580 and
+        the cooldown.
+        """
+        if not self._should_emit("vision_health"):
+            return []
+        a = BridgeAlert(
+            id=str(uuid.uuid4()),
+            severity=AlertSeverity.ADVISORY,  # an info notification to the Captain
+            source="vision_consumer",
+            alert_type="vision_model_unusable",
+            title="Vision Model Gives No Usable Description",
+            detail=(
+                f"The vision model's last {unusable_in_a_row} answers held no usable description; a call that failed or "
+                "timed out counts as one. Nothing was stored from them, so crew who use the camera get no new scene from "
+                "these frames. Check the server that runs the model; ProbOS does not restart it. "
+                "GET /api/perception/recent lists recent frames, these with the reason unusable_description."
+            ),
+            department=None,
+            dedup_key="vision_health",
+        )
+        self._record(a)
+        return [a]
+
     def get_recent_alerts(self, limit: int = 50) -> list[BridgeAlert]:
         """Return recent alerts for status/API exposure."""
         return self._alert_log[-limit:]

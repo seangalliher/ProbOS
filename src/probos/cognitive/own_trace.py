@@ -23,8 +23,11 @@ warning. A trace that cannot be loaded is named in the section as unreadable. A 
 No row and no file is written. The attachment store is obtained only once a traced reply is found: a runtime that has
 not built its store yet builds it then, which creates the configured directory when it is absent.
 
-Layer: COGNITIVE. Imports the stdlib, ``probos.cognitive.trace_analysis``, ``probos.cognitive.trace_evidence`` and
-``probos.utils``.
+S3 (#2066), :func:`own_work_trace_for_prompt`: the same record for agent work, in a Ward Room prompt, when the thread
+names work that this agent ran. There, a trace that cannot be loaded leaves the section out.
+
+Layer: COGNITIVE. Imports the stdlib, ``probos.cognitive.trace_analysis``, ``probos.cognitive.trace_evidence``,
+``probos.utils`` and, at use, ``probos.agent_work_runner``.
 """
 
 from __future__ import annotations
@@ -39,7 +42,9 @@ from probos.cognitive.trace_analysis import load_trace, quote_for_prose
 from probos.cognitive.trace_evidence import build_consulted_receipt
 from probos.utils import format_duration
 
-__all__ = ["OWN_REPLIES", "own_trace_enabled", "own_trace_for_prompt", "own_trace_segments"]
+__all__ = [
+    "OWN_REPLIES", "own_trace_enabled", "own_trace_for_prompt", "own_trace_segments", "own_work_trace_for_prompt",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -68,14 +73,32 @@ _EMPTY = "    This trace holds zero calls."
 _UNREAD = "    This trace could not be read, so its calls are unknown."
 _STRICT = "    This trace keeps no names and no arguments."
 
+#: S3: how many distinct work item ids are looked up for one prompt, the one named last first.
+_WORK_ITEMS_READ = 6
+#: S3: seconds that a turn waits for the reads of its section.
+_WORK_READ_SECONDS = 3.0
+#: S3: reads that were told to stop and have not ended. While one is here, a new section starts no read.
+_LEFT_BEHIND: set[asyncio.Task[list[str]]] = set()
+#: S3: a ``WorkItem`` id (12 hex characters) that is not part of a longer id.
+_WORK_ITEM_ID = re.compile(r"(?<![0-9A-Za-z-])[0-9a-f]{12}(?![0-9A-Za-z-])")
+_WORK_HEADER = "=== YOUR TOOL TRACE FOR AGENT WORK NAMED IN THIS THREAD ==="
+_WORK_INTRO = (
+    "The ship recorded these calls as you made them; this is the record, not your memory. Values are masked or "
+    "shortened, and results are not shown. Each trace holds the last run of its work item."
+)
+_WORK_RULE = (
+    "Asked what you did in this work, or why, answer from these lines and cite the work item, the trace and the call "
+    "number. They record calls, not reasons: when no line supports a reason you give, call it your hypothesis. When "
+    "the work you are asked about is not listed, say that its trace is not shown to you."
+)
+
 
 def own_trace_enabled(runtime: Any) -> bool:
     """True only when ``dm_agentic.own_trace_context_enabled`` is the literal ``True``.
 
     An absent attribute counts as off, quietly, and so does an ``AttributeError`` from an accessor. Any other
     ``Exception`` counts as off, with one warning for each prompt. The handler reads the error's type name and writes
-    that warning unguarded: an ``Exception`` from either leaves this helper, and :func:`own_trace_for_prompt`, its
-    caller, catches it.
+    that warning unguarded: an ``Exception`` from either leaves this helper, and its two callers catch it.
     """
     try:
         config = getattr(getattr(runtime, "config", None), "dm_agentic", None)
@@ -111,6 +134,13 @@ def _reply_lines(row: Any, ref: str, entries: list[Any] | None, *, now: float, b
     excerpt = " ".join(str(row.body).split())[:_EXCERPT_MAX]
     age = format_duration(now - row.created_at)
     heading = f"  Reply {age} ago, beginning {quote_for_prose(excerpt)} (trace {ref[:_REF_SHOWN]}):"
+    return _call_lines(heading, ref, entries, budget=budget, what="reply")
+
+
+def _call_lines(
+    heading: str, ref: str, entries: list[Any] | None, *, budget: int, what: str,
+) -> tuple[list[str], int]:
+    """``heading`` and the lines for one trace, and the characters of call lines they used."""
     if entries is None:
         return [heading, _UNREAD], 0
     if not entries:
@@ -131,7 +161,7 @@ def _reply_lines(row: Any, ref: str, entries: list[Any] | None, *, now: float, b
         shown += 1
     hidden = receipt["requests_total"] - shown
     if hidden > 0:
-        lines.append(f"    {hidden} more calls of this reply are not shown here.")
+        lines.append(f"    {hidden} more calls of this {what} are not shown here.")
     if receipt["invalid_entries"]:
         lines.append(f"    {receipt['invalid_entries']} entries of this trace could not be read.")
     return lines, used
@@ -198,4 +228,90 @@ async def own_trace_for_prompt(agent: Any, params: Any, observation: Any) -> lis
         return await own_trace_segments(runtime, thread_id=thread_id, agent_id=getattr(agent, "id", ""))
     except Exception:  # the one guard
         logger.warning("AD-1421: the own-trace section is left out of this prompt: a read failed", exc_info=True)
+        return []
+
+
+def _own_work_ref(item: Any, agent_id: str) -> str | None:
+    """The trace ref of this work item's result when the result names ``agent_id`` as the one that ran it, or None."""
+    from probos.agent_work_runner import RESULT_METADATA_KEY
+
+    metadata = item.metadata if type(item.metadata) is dict else {}
+    result = metadata.get(RESULT_METADATA_KEY)
+    if type(result) is not dict or result.get("executor_id") != agent_id:
+        return None
+    ref = result.get("trace")
+    return ref if type(ref) is str and _TRACE_REF.fullmatch(ref) is not None else None
+
+
+async def _own_work_segments(runtime: Any, *, text: Any, agent_id: Any) -> list[str]:
+    """The prompt lines for the work items that ``text`` names and ``agent_id`` ran, or ``[]``.
+
+    A store that raises, and a trace that :func:`load_trace` cannot read, leave as an ``Exception``.
+    """
+    if type(text) is not str or type(agent_id) is not str or not agent_id:
+        return []
+    named = list(dict.fromkeys(reversed(_WORK_ITEM_ID.findall(text))))[:_WORK_ITEMS_READ]
+    work_store = getattr(runtime, "work_item_store", None)
+    if not named or work_store is None:
+        return []
+    if _LEFT_BEHIND:
+        raise TimeoutError("an earlier read for such a section has not ended")
+    traced: list[tuple[Any, str]] = []
+    for work_item_id in named:
+        item = await work_store.get_work_item(work_item_id)
+        ref = None if item is None else _own_work_ref(item, agent_id)
+        if ref is not None:
+            traced.append((item, ref))
+    attachment_store = getattr(runtime, "attachment_store", None) if traced else None
+    if attachment_store is None:
+        return []
+    blocks: list[str] = []
+    budget = _CALL_TEXT_MAX
+    for item, ref in traced[:OWN_REPLIES]:
+        entries = await load_trace(attachment_store, ref)
+        if entries is None:
+            raise RuntimeError(f"trace {ref[:_REF_SHOWN]} of work item {item.id} could not be read")
+        title = " ".join(str(item.title).split())[:_EXCERPT_MAX]
+        heading = f"  Work item {item.id}, {quote_for_prose(title)}, {item.status} (trace {ref[:_REF_SHOWN]}):"
+        lines, used = _call_lines(heading, ref, entries, budget=budget, what="run")
+        blocks.extend(lines)
+        budget -= used
+    return [_WORK_HEADER, _WORK_INTRO, *blocks, _WORK_RULE, _END]
+
+
+def _read_ended(task: asyncio.Task[list[str]]) -> None:
+    """Let the read go, and take its error, so that asyncio does not report one that nobody read."""
+    _LEFT_BEHIND.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        logger.debug("AD-1421: a read for an agent-work trace section ended with an error", exc_info=task.exception())
+
+
+async def own_work_trace_for_prompt(agent: Any, observation: Any) -> list[str]:
+    """The section for the agent work that ``agent`` ran and a Ward Room notice names, or ``[]``.
+
+    Behind :func:`own_trace_enabled`. When a read fails, or the reads have not ended after a wait of
+    ``_WORK_READ_SECONDS``, there is no section and one warning from here. A cancellation passes through.
+
+    The attachment store ends a cancelled call only once its thread has ended (BF-918 M4). So the reads run in a task
+    of their own: one that has not ended when this call returns is told to stop and kept in ``_LEFT_BEHIND``.
+    """
+    try:
+        runtime = getattr(agent, "_runtime", None)
+        if not own_trace_enabled(runtime) or observation.get("intent") != "ward_room_notification":
+            return []
+        reading = asyncio.create_task(
+            _own_work_segments(runtime, text=observation.get("context"), agent_id=getattr(agent, "id", "")),
+        )
+        try:
+            await asyncio.wait({reading}, timeout=_WORK_READ_SECONDS)
+            if not reading.done():
+                raise TimeoutError(f"the reads have not ended after {_WORK_READ_SECONDS} s")
+            return reading.result()
+        finally:
+            if not reading.done():
+                _LEFT_BEHIND.add(reading)
+                reading.cancel()
+            reading.add_done_callback(_read_ended)
+    except Exception:  # the one guard of slice 3
+        logger.warning("AD-1421: the agent-work trace section is left out of this prompt: a read failed", exc_info=True)
         return []
