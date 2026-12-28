@@ -330,6 +330,15 @@ class ExecutionConfig(BaseModel):
     # here. 8 MB is chosen to cover the documents this is for — package
     # indexes, API listings, large HTML pages — while still bounding one fetch.
     fetch_broker_max_body_bytes: int = 8 * 1024 * 1024
+    # AD-1333: a script run by run_python may call the ship's read-only tools (`import ship; ship.call(...)`), each
+    # through the calling agent's own executor and offer. Default OFF: a capability increase is the operator's choice.
+    ship_call_enabled: bool = False
+    # AD-1333: what one script may spend. A reached cap refuses the script's later calls; it never waits.
+    ship_call_max_calls: int = Field(default=100, ge=1, le=1000)
+    ship_call_max_result_bytes: int = Field(default=8 * 1024 * 1024, ge=1024, le=64 * 1024 * 1024)
+    # AD-1333: one call's clock, and the clock of all of one script's calls together.
+    ship_call_timeout_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
+    ship_call_max_seconds: float = Field(default=120.0, gt=0.0, le=3600.0)
     # AD-1021b: governed write-through to the per-agent workspace folder (the
     # Monaco workstation Save path). Default OFF — a separate master switch from
     # ``enabled`` so editing a workspace text file (consensus-gated) does not
@@ -648,7 +657,7 @@ class ModelRoutingConfig(BaseModel):
             "{code_reviewer: {standard: gpt-6.1-sol}}. Empty: every crew member uses the ship's tier models. Her model "
             "is asked on that tier's endpoint, within the cost ceiling (a model without a known price fits none); if "
             "it does not answer, the ship's models are asked as before. Set in this file only; read at start. "
-            "Dispatched and delegated work, chain steps and the second passes of a direct message do not follow it yet."
+            "Judges of crew work are compared with these models too."
         ),
     )
 

@@ -688,6 +688,9 @@ def build_procedure_challenger(
             "handling until it is"
         )
         return None
+    # AD-1351: the ship's tiers alone, on purpose. The dream services write procedures on the ship's client, never on a
+    # crew member's own model. A profile of the judge's family in this set would end the rule below that only
+    # independent judgements count.
     policy = VerifierJudgePolicy.from_cognitive(config.cognitive)
     judge = ProcedureJudge(llm_client, policy, rng=rng or random.Random())
     logger.info(

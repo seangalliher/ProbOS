@@ -33,6 +33,7 @@ from probos.admission.seam import hold_at, shadow_at  # AD-1346 M3c; hold_at: AD
 from probos.agent_stop import SEAM_AGENTIC_RUN, AgentStopped, refuse_new_run  # AD-1343 A2
 from probos.artifacts.refs import validate_artifact_ref
 from probos.cognitive.agentic_disposition import AGENTIC_DISPOSITION  # AD-1180
+from probos.cognitive.crew_client import crew_client  # AD-1351
 from probos.cognitive.swe_harness.agentic_loop import (
     AGENTIC_DEFAULT_TIER,
     UNOFFERED_TOOL_REFUSAL,
@@ -4440,7 +4441,7 @@ class WorkItemAgenticExecutor:
         elif owned_steps_initial_view is not None:
             raise owned_steps.OwnedStepsError("owned_steps_actual_context_invalid")
         loop = AgenticLoop(
-            llm_client=self._llm,
+            llm_client=crew_client(self._llm, agent_id),  # AD-1351: the runner's, not the client of who delegated
             tool_executor=executor,
             event_emit_fn=getattr(runtime, "emit_event", None),
             structured_tool_messages=bool(

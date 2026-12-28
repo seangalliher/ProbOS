@@ -16,6 +16,7 @@ import logging
 import time
 from typing import Any
 
+from probos.cognitive.crew_client import crew_client  # AD-1351
 from probos.cognitive.standing_orders import get_step_instructions
 from probos.cognitive.sub_task import (
     SubTaskResult,
@@ -702,7 +703,7 @@ class ComposeHandler:
         )
 
         try:
-            response = await self._llm_client.complete(
+            response = await crew_client(self._llm_client, context.get("_agent_id") or "").complete(  # AD-1351
                 request, priority=resolve_chain_priority(context),  # BF-688
             )
         except Exception as exc:

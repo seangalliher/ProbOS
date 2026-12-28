@@ -109,7 +109,7 @@ def test_the_handler_list_matches_reality() -> None:
     callers = {
         path.name
         for path in _HANDLER_DIR.glob("*.py")
-        if "_llm_client.complete(" in path.read_text(encoding="utf-8")
+        if ".complete(" in path.read_text(encoding="utf-8")  # AD-1351: whichever client the step asks
     }
     assert callers == set(_LLM_HANDLERS)
 

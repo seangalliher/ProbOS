@@ -45,6 +45,7 @@ from probos.cognitive.swe_harness.result_offload import (
     seal_workspace_results,
 )
 from probos.cognitive.swe_harness.render_masking import RenderMask, SecretMaskerSlot
+from probos.cognitive.swe_harness.tools import InstructionToolResult
 from probos.cognitive.swe_harness.turn_diff import TurnDiffSlot
 from probos.cognitive.swe_harness.web_result_frame import WebResultFrames
 from probos.crew_execution_usage import (
@@ -79,6 +80,7 @@ from probos.tools.delegation_evidence import MESSAGE_OMISSION_MARKER, evidence_f
 from probos.tools.executor import recording_identity, tool_call_scope, tool_record_identity, tool_recording_scope
 from probos.tools.protocol import ToolResult, ToolResultPresentation
 from probos.tools.self_query_tool import SELF_QUERY_OPTIONAL_DOMAINS
+from probos.tools.ship_call import SCRIPT_TOOL_ID, SHIP_CALLS_KEY, ShipCalls
 from probos.types import LLMRequest
 from probos.execution.effect_types import (
     EffectCorrelation,
@@ -2781,6 +2783,15 @@ class AgenticLoop:
             # it tracks goes to the worker: the set test runs here, so every other call costs no thread.
             tracked = self.turn_diff is not None and self.turn_diff.tracks(use.tool_call.name)
             diff_call = await asyncio.to_thread(self.turn_diff.note_call, use.tool_call.name, use.tool_call.arguments) if tracked else None
+            # AD-1333 (#1537): what a script may call is what this agent may: this executor, this offer, this identity.
+            # Inert unless the operator armed ``execution.ship_call_enabled``.
+            script_calls: ShipCalls | None = None
+            if use.tool_call.name == SCRIPT_TOOL_ID and not strict:
+                script_calls = invocation_context[SHIP_CALLS_KEY] = ShipCalls(
+                    self._executor, offered, agent_id=str(context.get("agent_id", "")),
+                    department=context.get("department", "engineering"), rank=context.get("rank", "ensign"),
+                    context=invocation_context,
+                )
             # AD-1329 (#1531): the durable rows of this call name it, and a run delegated inside it names it as parent.
             with tool_call_scope(
                 context.get("_agentic_run_id"), use.tool_call.id,
@@ -2812,6 +2823,12 @@ class AgenticLoop:
                     agent_department=context.get("department", "engineering"),
                     agent_rank=context.get("rank", "ensign"),
                     context=invocation_context,
+                )
+            # AD-1333 (#1537): the guidance of the files a script read goes with its result, as with a direct read's.
+            if script_calls is not None and script_calls.instructions is not None and type(raw_result) is ToolResult:
+                raw_result = InstructionToolResult(
+                    output=raw_result.output, error=raw_result.error, duration_ms=raw_result.duration_ms,
+                    metadata=raw_result.metadata, repository_instructions=script_calls.instructions,
                 )
             if diff_call is not None:  # AD-1332 S2 (#1535): the tracker records whether the call succeeded
                 self.turn_diff.note_outcome(diff_call, raw_result)
