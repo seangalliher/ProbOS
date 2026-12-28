@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { AgentMarkdown } from './ui/AgentMarkdown';
 import { useStore } from '../store/useStore';
 import { navigate } from '../navigation/navigate';
-import type { SelfModProposal, BuildProposal, BuildFailureReport, ArchitectProposalView, Agent, ChatAttachment } from '../store/types';
+import type { SelfModProposal, BuildProposal, BuildFailureReport, Agent, ChatAttachment } from '../store/types';
 import { speakResponse, stripMarkdownForSpeech } from '../audio/voice';
 import { startListening, stopListening, isSpeechRecognitionSupported } from '../audio/speechInput';
 import {
@@ -40,6 +40,7 @@ import { AgentAvatarBadge } from './AgentAvatarBadge';
 import { denialNotice, policyDenialOf } from '../chat/policyDenial';
 import { BuildReviewButtons } from './bridge/BuildReviewButtons';
 import { BuildReviewLists } from './chat/BuildReviewLists';
+import { agentDesign, buildResolution, designApproval, sendFromCard, useLockedCards } from '../store/chatCardRequests';
 
 /** BF-1095 (#2034 F249): the holder the main chat's hands-free capture yields to, or null. The rule is the wake-word
  *  loop's (BF-318, `wakeWord.ts` `_startContinuousRecognition`): a holder above PRIORITY_WAKE_WORD has the microphone. */
@@ -113,6 +114,7 @@ export function IntentSurface() {
   const chatHistory = useStore((s) => s.chatHistory);
   const activeDag = useStore((s) => s.activeDag);
   const addChatMessage = useStore((s) => s.addChatMessage);
+  const lockedCards = useLockedCards();
   const processing = useStore((s) => s.processing);
   const pendingRequests = useStore((s) => s.pendingRequests);
   const incPendingRequests = useStore((s) => s.incPendingRequests);
@@ -941,29 +943,6 @@ export function IntentSurface() {
     }
   }
 
-  /* ── approve self-mod proposal ── */
-  const approveSelfMod = useCallback(async (proposal: SelfModProposal) => {
-    addChatMessage('system', 'Starting agent design...');
-
-    try {
-      await fetch('/api/selfmod/approve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          intent_name: proposal.intent_name,
-          intent_description: proposal.intent_description,
-          parameters: proposal.parameters || {},
-          original_message: proposal.original_message || '',
-          // AD-1194 A-2: names the build request the click approves; JSON drops it when absent.
-          capability_request_id: proposal.capability_request_id,
-        }),
-      });
-      // Progress and results come via WebSocket events
-    } catch {
-      addChatMessage('system', '(Self-mod request failed)');
-    }
-  }, [addChatMessage]);
-
   /* ── skip self-mod proposal ── */
   const skipSelfMod = useCallback(() => {
     addChatMessage('system', 'Skipped \u2014 no agent created.');
@@ -992,22 +971,6 @@ export function IntentSurface() {
   /* ── reject build proposal ── */
   const rejectBuild = useCallback(() => {
     addChatMessage('system', 'Build rejected by Captain.');
-  }, [addChatMessage]);
-
-  /* ── approve architect proposal → forward to builder ── */
-  const approveDesign = useCallback(async (proposal: ArchitectProposalView) => {
-    addChatMessage('system', `Forwarding "${proposal.title}" to Scotty...`);
-    try {
-      await fetch('/api/design/approve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          design_id: proposal.design_id,
-        }),
-      });
-    } catch {
-      addChatMessage('system', '(Design approval request failed)');
-    }
   }, [addChatMessage]);
 
   /* ── reject architect proposal ── */
@@ -1190,8 +1153,10 @@ export function IntentSurface() {
                       <div style={{ marginTop: 8 }}>
                         <div style={{ display: 'flex', gap: 8 }}>
                           <button
-                            onClick={() => approveSelfMod(msg.selfModProposal!)}
+                            onClick={() => void sendFromCard(msg.id, agentDesign(msg.selfModProposal!))}
+                            aria-disabled={lockedCards[msg.id] || undefined}
                             style={{
+                              opacity: lockedCards[msg.id] ? 0.5 : 1,
                               background: 'rgba(102, 255, 136, 0.1)',
                               border: '1px solid rgba(102, 255, 136, 0.35)',
                               borderRadius: 8, padding: '6px 16px',
@@ -1330,15 +1295,18 @@ export function IntentSurface() {
                             <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
                               <button
                                 onClick={() => {
-                                  approveSelfMod({
+                                  if (useLockedCards.getState()[msg.id]) return; // BF-1150: nothing is sent, so the spec stays
+                                  void sendFromCard(msg.id, agentDesign({
                                     ...msg.selfModProposal!,
                                     intent_description: enrichedSpec[msg.id]!,
-                                  });
+                                  }));
                                   setVibeMode(prev => ({ ...prev, [msg.id]: false }));
                                   setEnrichedSpec(prev => ({ ...prev, [msg.id]: null }));
                                   setVibeInput(prev => ({ ...prev, [msg.id]: '' }));
                                 }}
+                                aria-disabled={lockedCards[msg.id] || undefined}
                                 style={{
+                                  opacity: lockedCards[msg.id] ? 0.5 : 1,
                                   background: 'rgba(102, 255, 136, 0.1)',
                                   border: '1px solid rgba(102, 255, 136, 0.35)',
                                   borderRadius: 8, padding: '6px 16px',
@@ -1606,25 +1574,13 @@ export function IntentSurface() {
 
                         {/* Resolution buttons */}
                         {msg.buildFailureReport.resolution_options.length > 0 && (
-                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', opacity: lockedCards[msg.id] ? 0.5 : 1 }}>
                             {msg.buildFailureReport.resolution_options.map((opt) => (
                               <button
                                 key={opt.id}
                                 title={opt.description}
-                                onClick={async () => {
-                                  try {
-                                    await fetch('/api/build/resolve', {
-                                      method: 'POST',
-                                      headers: { 'Content-Type': 'application/json' },
-                                      body: JSON.stringify({
-                                        build_id: msg.buildFailureReport!.build_id,
-                                        resolution: opt.id,
-                                      }),
-                                    });
-                                  } catch (e) {
-                                    console.error('Resolution failed:', e);
-                                  }
-                                }}
+                                onClick={() => void sendFromCard(msg.id, buildResolution(msg.buildFailureReport!, opt))}
+                                aria-disabled={lockedCards[msg.id] || undefined}
                                 style={{
                                   background: opt.id === 'abort'
                                     ? 'rgba(128, 128, 160, 0.1)'
@@ -1764,8 +1720,10 @@ export function IntentSurface() {
                         {/* Action buttons */}
                         <div style={{ display: 'flex', gap: 8 }}>
                           <button
-                            onClick={() => approveDesign(msg.architectProposal!)}
+                            onClick={() => void sendFromCard(msg.id, designApproval(msg.architectProposal!))}
+                            aria-disabled={lockedCards[msg.id] || undefined}
                             style={{
+                              opacity: lockedCards[msg.id] ? 0.5 : 1,
                               background: 'rgba(80, 160, 176, 0.1)',
                               border: '1px solid rgba(80, 160, 176, 0.35)',
                               borderRadius: 8, padding: '6px 16px',
