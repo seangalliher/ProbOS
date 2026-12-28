@@ -1,12 +1,12 @@
 # BF-1151 -- a Ward Room list that could not be read says so
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28 -- revision 1, the repair of contract review round 1. LL holds every list whose Retry runs until that read ends, also when he comes back to its channel and when the read throws (LL-1, W-16, W-17). An empty id is a malformed entry (RL-1, L-1, D-1). The network double rejects what is still held when a case ends (NW-1, TB-1). W-14 also looks at a failed read after an empty list. The rules, Limits and the texts of sections 11 and 12 name the denied answer, the availability envelope and the fresh list of a DM. Section 9 has two more rows and two corrected ones. P-5 scrolls a real DM feed. The new runs went from 40 to 45 and the mutation rows from 35 to 38. Revision 2, the repair of contract review round 2, changes texts and four comments (two in LL-1, two in ST-1) and no code. The PR text on an opened DM names the channel he is already in. Rule 1 says which availability envelope the model accepts. The Limits, DC-1 and the PR text say that a later failure does not bring back what a denied answer dropped. Two more injected-only conditions are recorded: two presses of Retry before the next render, and an empty id in the channel list. The Limit on changing words names only a failure line, and the Captain's second step allows for a list that was read again before he pressed. The runs, the mutation rows and the pairs stay at 45, 38 and 36.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28 -- revision 1, the repair of contract review round 1. LL holds every list whose Retry runs until that read ends, also when he comes back to its channel and when the read throws (LL-1, W-16, W-17). An empty id is a malformed entry (RL-1, L-1, D-1). The network double rejects what is still held when a case ends (NW-1, TB-1). W-14 also looks at a failed read after an empty list. The rules, Limits and the texts of sections 11 and 12 name the denied answer, the availability envelope and the fresh list of a DM. Section 9 has two more rows and two corrected ones. P-5 scrolls a real DM feed. The new runs went from 40 to 45 and the mutation rows from 35 to 38. Revision 2, the repair of contract review round 2, changes texts and four comments (two in LL-1, two in ST-1) and no code. The PR text on an opened DM names the channel he is already in. Rule 1 says which availability envelope the model accepts. The Limits, DC-1 and the PR text say that a later failure does not bring back what a denied answer dropped. Two more injected-only conditions are recorded: two presses of Retry before the next render, and an empty id in the channel list. The Limit on changing words names only a failure line, and the Captain's second step allows for a list that was read again before he pressed. The runs, the mutation rows and the pairs stay at 45, 38 and 36. Revision 3, the repair of code review round 1 (one P2, a regression), changes LL-1 and adds D-4 and D-5 to TA-1 and rows 39 and 40 to the mutation table. A line's region takes the focus only when that line's own Retry had it. The runs go from 45 to 47 and the mutation rows from 38 to 40; the pairs stay at 36.
 
-**Status:** revision 2, after contract review round 2 (five P3, two P4, no size finding)
+**Status:** revision 3, after code review round 1 (one P2, no size finding)
 **Issue:** #2034 (F311, F321, F388). It stays open.
 **Depends on:** BF-1148, BF-1149 and BF-1150 are built before this change, so the base is main after them. Of the three, only BF-1149 changes a file of this one: `ui/src/store/useStore.ts`, in other places (section 7). All of them change `DECISIONS.md` and `PROGRESS.md` and regenerate `docs/development/open-ads-report.md` and `docs/development/ad-ledger-snapshot.json`. The orchestrator merges `origin/main` into the branch before the gate, keeps all entries and regenerates the ledger.
-**Tests:** 45 new runs in 2 new files. Two existing test files change: the network double gets a route and the end of held requests, the store mock three lines. None is retired.
+**Tests:** 47 new runs in 2 new files. Two existing test files change: the network double gets a route and the end of held requests, the store mock three lines. None is retired.
 **Tree of every anchor:** `9ad98d9eb54397b85a44de993900e0c9cf1b9bcf`, `HEAD:ui` = `28823d0ec75bf028728c99068febb0b48360a9b7`. Line numbers are those of this tree; they move in the built file.
 
 ## 0. Scope
@@ -29,8 +29,8 @@ Four lists of the HXI show a failed read as an empty list, or as another channel
 | | Without part B | Without part A |
 |---|---|---|
 | Left out | ST, BC, WR, WL, NW, MA, the second test file, the D-cases; in RL `WardRoomDmChannel`, `isDmChannelList`, `readDmChannels` and `ReadOrder` | TH, BS, FS, the L-cases |
-| Runs | 19 (L-1 14, L-2 2, L-3 2, L-4 1), 3 pass on the base (L-2 twice, L-4) | 26 (D-cases 6, W-cases 20), 3 pass on the base (D-3, W-4, W-8) |
-| Mutation rows that stay | 6, 8, 9, 11, 12, 16 to 20, 38 (11; 27 leave) | all but 6 and 16 to 20 (32; 6 leave) |
+| Runs | 19 (L-1 14, L-2 2, L-3 2, L-4 1), 3 pass on the base (L-2 twice, L-4) | 28 (D-cases 8, W-cases 20), 3 pass on the base (D-3, W-4, W-8) |
+| Mutation rows that stay | 6, 8, 9, 11, 12, 16 to 20, 38 (11; 29 leave) | all but 6 and 16 to 20 (34; 6 leave) |
 | Stays unrepaired | F321 and F388 | F311 |
 | Probe rows left out | P-2, P-4, P-5, P-6 | P-1, P-3 |
 
@@ -98,7 +98,7 @@ The HXI already has a model for a resource that is not ready: `ResourceState` wi
 5. **Another channel's rows go** when he chooses a channel, before the read. They are not an earlier reading of this channel's list, so S1a-D4 does not ask to keep them. Until the answer the list says `Threads: Loading.` A list of that channel that was read less than 30 s ago is still used without a read, as before (AD-613). Choosing the channel he is already in keeps its rows and its line.
 6. **While a read runs.** A list without a finished read says `Loading.` A list that was read shows nothing during an ordinary refresh. A failure stays on screen until a read ends, so the DM log's read every 15 s does not hide it. This follows `fetchPresence` (ST:2132-2133).
 7. **Read again.** Retry reads the list once more. From the next render on, a second press on the same line and list sends nothing while that read runs, also when he went to another channel and came back. Without a held good read the line says `Loading.` and Retry is gone. With one, also an empty one, Retry stays, and the line adds `Refreshing last successful result.` The hold ends when that read ends or throws. It belongs to the line on screen: a line that is mounted again starts without it. The lists of the Ward Room are also read by its events and by the DM log's 15 s timer, and those take the line down when they succeed. The Bridge's and the System view's thread lists are read when they mount and on Retry.
-8. **Focus.** When Retry leaves while it has the focus, the line's region takes the focus, so Escape still reaches the surface around it.
+8. **Focus.** When Retry leaves while it has the focus, the line's region takes the focus, so Escape still reaches the surface around it. A line whose Retry did not have the focus does not move it. This also holds when two lines lose their Retry at once: the Communications settings and the DM Log show the same list and can be open together.
 9. **Which answer counts.** In the store, the end of a read for a channel he has left is dropped. A list counts unless a newer list was taken. A failure counts unless a newer read has ended.
 10. **A DM pressed in the log opens at once.** If its list has to be read, the list says `Loading.` A list that is still fresh is shown without a read, and the channel he is already in keeps its rows and its line (rule 5).
 11. **The token.** The reads stay plain, as today. Whether these routes should ask for a token is F324.
@@ -273,7 +273,10 @@ export function ListReadLine({ label, read, onRetry }: {
   const running = retried.includes(read.identity);
   // Without a held good read the failure would stand there unchanged while his Retry runs.
   const shown = running && read.retryable && read.data === null ? loadingResource(read, read.identity) : read;
-  useFocusReturnOnClose(shown.retryable, () => region.current);
+  // Read in the render: a Retry that this render takes off is still on the page then. Once it is gone the focus is on the body,
+  // and nothing tells whose Retry had it when several lines lose theirs together.
+  const focusHere = region.current?.contains(document.activeElement) ?? false;
+  useFocusReturnOnClose(shown.retryable, () => (focusHere ? region.current : null));
 
   const retry = async (): Promise<void> => {
     if (running) return;
@@ -926,6 +929,8 @@ Two new files. Both mount the real components on the real store. Only `fetch` is
 | D-1 (4) | Communications: a 500, no answer, an entry without a channel, a channel with an empty id: the line, no count, not the empty words; Retry brings the list | fails: no line |
 | D-2 | a failed second read keeps the rows and marks them old; a good one takes the line down | fails: no line |
 | D-3 (guard) | an empty DM list: "(0)" and the empty words, no line | passes |
+| D-4 | a good read that he did not ask for takes the line and its Retry away while the focus is on the page's body: the focus stays there | fails: no line |
+| D-5 | Communications and the Ward Room's DM log together, one failed list, the focus on the log's Retry: a good read takes both lines away and the focus is in the log's region | fails: no line |
 | W-1 (3) | he chooses a channel whose read is an error, unanswered, or without the list: the line, no rows, not the empty words; Retry brings its list and the focus stays in the panel | fails: no line |
 | W-2 | between the choice and the answer: no rows, "Loading.", not the empty words | fails: the old channel's rows |
 | W-3 (2) | the list, or the failure, of a channel he left does not reach the one he chose after it | fails: the old channel's rows |
@@ -944,7 +949,7 @@ Two new files. Both mount the real components on the real store. Only `fetch` is
 | W-16 | after a Retry in two channels, back in the first, whose Retry still runs: "Loading." without Retry; when that read ends, the failure and a Retry that works | fails: no line |
 | W-17 | a Retry whose read throws lets go of the line, and the next press reads the list | fails: no line |
 
-45 runs: 25 in TA-1, 20 in TB-1. On the base 39 fail and 6 pass (L-2 twice, L-4, D-3, W-4, W-8).
+47 runs: 27 in TA-1, 20 in TB-1. On the base 41 fail and 6 pass (L-2 twice, L-4, D-3, W-4, W-8).
 
 **TA-1.** New file `ui/src/components/bridge/__tests__/threadLists.readFailed.bf1151.test.tsx`:
 
@@ -959,6 +964,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { BridgeCommunications } from '../BridgeCommunications';
 import { BridgeThreads } from '../BridgeSystem';
 import { FullSystem } from '../FullSystem';
+import { WardRoomPanel } from '../../wardroom/WardRoomPanel';
 import { useStore } from '../../../store/useStore';
 import type { WardRoomThread } from '../../../store/types';
 import { RESOURCE_TIMEOUT_MS } from '../../../utils/resourceState';
@@ -1161,6 +1167,37 @@ describe('BF-1151 the DM channels of the Communications settings', () => {
     expect(page()).toContain('DM Channels (0)');
     expect(page()).toContain('No DM activity yet.');
     expect(line('DM channels')).toBeNull();
+  });
+
+  it('D-4 a line that goes while its Retry does not have the focus does not take the focus', async () => {
+    replies.push(plain(500), answer([DM_ENTRY]));
+    await show(<BridgeCommunications />);
+    expect(line('DM channels')).toBe(`DM channels: ${FAILED}`);
+    expect(screen.getByRole('button', { name: 'Retry DM channels' })).toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
+
+    await readDms();
+    expect(line('DM channels')).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('D-5 beside the DM log, the focus stays with the line whose Retry had it', async () => {
+    useStore.setState({ wardRoomOpen: true, wardRoomView: 'dms' });
+    replies.push(plain(500), plain(500), answer([DM_ENTRY])); // each surface reads the list when it mounts
+    await show(<><BridgeCommunications /><WardRoomPanel /></>); // in the order of the page
+    expect(line('DM channels')).toBe(`DM channels: ${FAILED}`);
+    expect(line('DM log')).toBe(`DM log: ${FAILED}`);
+    expect(screen.getByRole('button', { name: 'Retry DM channels' })).toBeInTheDocument();
+    const retry = screen.getByRole('button', { name: 'Retry DM log' });
+    const region = retry.closest('[tabindex="-1"]');
+    act(() => { retry.focus(); });
+    expect(document.activeElement).toBe(retry);
+
+    await readDms();
+    expect(line('DM channels')).toBeNull();
+    expect(line('DM log')).toBeNull();
+    expect(document.activeElement).toBe(region);
+    expect(asked).toEqual([DMS, DMS, DMS]);
   });
 });
 ```
@@ -1562,7 +1599,7 @@ Searches over `ui/src` and `ui/e2e`, on the tree of the header.
 
 ## 6. Mutation table
 
-38 rows. Each `old` is a part of one line and occurs once in its file on the final tree. "(none)" removes it. A case named without a bracket means every run of that case. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
+40 rows. Each `old` is a part of one line and occurs once in its file on the final tree. "(none)" removes it. A case named without a bracket means every run of that case. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
 
 | Row | File | `old` | `new` | Killed by |
 |---|---|---|---|---|
@@ -1574,7 +1611,7 @@ Searches over `ui/src` and `ui/e2e`, on the tree of the header.
 | 6 | RL | `&& body.threads.every((thread) => isObject(thread) && isId(thread.id))` | (none) | L-1 [Bridge, null thread], L-1 [System, null thread] |
 | 7 | RL | `isObject(entry) && isObject(entry.channel) && isId(entry.channel.id) && typeof entry.channel.name === 'string'` | `isObject(entry)` | D-1 [an entry without a channel] |
 | 8 | RL | `rows.length === 0 ? 'empty' : 'ready'` | `'ready'` | L-2 [Bridge], D-3, W-8 |
-| 9 | LL | `useFocusReturnOnClose(shown.retryable, () => region.current);` | (none) | L-1, W-1, W-11 |
+| 9 | LL | `useFocusReturnOnClose(shown.retryable, () => (focusHere ? region.current : null));` | (none) | L-1, W-1, W-11 |
 | 10 | LL | `if (running) return;` | (none) | W-11 |
 | 11 | LL | `{shown.status !== 'empty' && <ResourceStatus` | `{<ResourceStatus` | L-2, D-3, W-8 |
 | 12 | LL | `running && read.retryable && read.data === null ? loadingResource(read, read.identity) : read` | `read` | L-3, W-15 |
@@ -1604,11 +1641,13 @@ Searches over `ui/src` and `ui/e2e`, on the tree of the header.
 | 36 | LL | `setRetried((now) => [...now, read.identity]);` | `setRetried([read.identity]);` | W-16 |
 | 37 | LL | `console.warn('BF-1151: the read after Retry threw:', label, error);` | `return void error;` | W-17 |
 | 38 | RL | `typeof value === 'string' && value !== ''` | `typeof value === 'string'` | L-1 [Bridge, empty id], L-1 [System, empty id], D-1 [a channel with an empty id] |
+| 39 | LL | `(focusHere ? region.current : null)` | `region.current` | D-4, D-5 |
+| 40 | LL | `region.current?.contains(document.activeElement) ?? false` | `document.activeElement !== document.body` | D-5 |
 
 - Row 29 leaves the comment behind it in place.
 - The time that a stale line shows, and that the System view hides its header row, have no row. The page of section 12 looks at the second.
 
-The campaign runs once, on the reviewed tree. Its baseline is the two new files, 45 runs, and for row 17 also `BridgeSystemComms.ad1202` and `FullSystem.test` with their measured counts. Record the base tree and the sha256 of the nine production files.
+The campaign runs once, on the reviewed tree. Its baseline is the two new files, 47 runs, and for row 17 also `BridgeSystemComms.ad1202` and `FullSystem.test` with their measured counts. Record the base tree and the sha256 of the nine production files.
 
 ## 7. Milestones
 
@@ -1640,7 +1679,7 @@ Each run is guarded: one worker, the lane's memory cap and time limit.
 
 | Run | Base | After M2 |
 |---|---|---|
-| A | the files are new | 45: 25 and 20 |
+| A | the files are new | 47: 27 and 20 |
 | B | 156: 14, 10, 2, 6, 15, 17, 39, 4, then 11, 6, 6, 4, 12, 7, 3, in the order above | the measured base count |
 | C | 151 without the guard file: 74, 41, 27, 9. The guard file was not counted | the measured base count |
 | D | 89 in all | the measured base count |
@@ -1650,10 +1689,10 @@ Count the act lines by the `stderr | <file>` headers of `--reporter=verbose`. Re
 
 | Step | Do | Oracle |
 |---|---|---|
-| M1 | TA-1, TB-1, NW-1 on the base; Run A | 45 run, 39 fail, 6 pass: L-2 twice, L-4, D-3, W-4, W-8. By file: 21 of 25 and 18 of 20 fail |
-| M2 | RL-1, LL-1, TH-1, BS-1, FS-1, BC-1, WR-1, WL-1, ST-1, MA-1; Runs A to E | A 45, the others their base counts, 0 failed |
+| M1 | TA-1, TB-1, NW-1 on the base; Run A | 47 run, 41 fail, 6 pass: L-2 twice, L-4, D-3, W-4, W-8. By file: 23 of 27 and 18 of 20 fail |
+| M2 | RL-1, LL-1, TH-1, BS-1, FS-1, BC-1, WR-1, WL-1, ST-1, MA-1; Runs A to E | A 47, the others their base counts, 0 failed |
 | Review, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only); the orchestrator commits | |
-| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the page's rows on the candidate | exit 0; section 12's counts; 38 rows killed; section 12's result table |
+| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the page's rows on the candidate | exit 0; section 12's counts; 40 rows killed; section 12's result table |
 | M3 | the documents, after merging `origin/main`; commit 2 | the ledger check exits 0 |
 
 If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit.
@@ -1701,7 +1740,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 6. `ReadOrder.counts` does what rule 9 says, also when reads of two channels share it.
 7. A dropped end of a read leaves no state that says a read runs when none does, and a list that waits has a read that will end.
 8. From the next render on, a second press sends nothing while his Retry runs, also back in its channel (Limits). The end of a Retry in one channel does not touch the Retry of another, and a read that throws releases the line.
-9. Each way that takes Retry off the page while it has the focus moves the focus to the region, except when the surface itself closes.
+9. Each way that takes Retry off the page while it has the focus moves the focus to the region, except when the surface itself closes. A line whose Retry did not have the focus does not move it, also when another line loses its Retry in the same commit.
 10. The lock control of the two thread lists behaves as after BF-1121.
 11. The comments, section 2's Limits and the texts of sections 11 and 12 say what the code does.
 
@@ -1744,14 +1783,14 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
   - Rows that the same list showed before stay and are marked as old. An answer that denied access is the exception: a channel's threads and the DM channels then stay without the mark, and the threads on the Bridge and in the System view go. This lasts, also when a later read fails, until the list holds a good result again. When he chooses another channel, the previous channel's threads go at once.
   - A direct message pressed in the DM Log opens at once. When it was not the chosen channel and its list has to be read, the list says that it is loading. A list that was read less than 30 seconds ago is shown as it is. When it was the chosen channel already, its rows and its line stay, also while the list is read again.
   - While the Ward Room is not running, the vessel still answers with an empty list, and the HXI shows it as empty.
-- `npx tsc -b`, and the whole UI suite on the candidate. This change adds 2 files and 45 runs:
+- `npx tsc -b`, and the whole UI suite on the candidate. This change adds 2 files and 47 runs:
 
   | Base | Files | Passed | Skipped | With this change |
   |---|---|---|---|---|
-  | `9ad98d9eb` | 601 | 7,363 | 1 | 603 / 7,408 / 1 |
-  | with BF-1148 | 604 | 7,400 | 1 | 606 / 7,445 / 1 |
-  | with BF-1148 and BF-1149 | 605 | 7,423 | 1 | 607 / 7,468 / 1 |
-  | with all three | 606 | 7,451 | 1 | **608 / 7,496 / 1** |
+  | `9ad98d9eb` | 601 | 7,363 | 1 | 603 / 7,410 / 1 |
+  | with BF-1148 | 604 | 7,400 | 1 | 606 / 7,447 / 1 |
+  | with BF-1148 and BF-1149 | 605 | 7,423 | 1 | 607 / 7,470 / 1 |
+  | with all three | 606 | 7,451 | 1 | **608 / 7,498 / 1** |
 
   The first two base rows were measured. The figures with BF-1149 and BF-1150 rest on their contracts. Before M1 the orchestrator takes the base from their recorded runs, or measures it on the merged main: three shards of one worker each through the guarded wrapper, added up.
 
@@ -1788,7 +1827,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 ## 13. Acceptance criteria
 
 1. Every case of section 4 behaves as its table says, on the base and on the candidate.
-2. All 38 mutation rows are killed.
+2. All 40 mutation rows are killed.
 3. `npx tsc -b` exits 0, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
 4. The page's rows end on "go on" in section 12's result table.
 5. No file changes but those of sections 3, 4 and 11.
@@ -1836,6 +1875,8 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 | `failedResource` keeps the data and marks it stale, except for `unauthorized` | `resourceState.ts:39-48` |
 | `readResource` returns the data or throws its kind | `resourceState.ts:141-153` |
 | the line's words, its role and the name of Retry | `ui/src/components/ui/ResourceStatus.tsx:20-45` |
+| from a window width of 800 px on, opening the Ward Room does not close the Bridge | `ui/src/navigation/host.ts:31, 107-119` |
+| the Bridge stands before the Ward Room in the page | `ui/src/App.tsx:131, 138`; `ui/src/components/IntentSurface.tsx:1081` |
 | the focus goes to the fallback only when it fell to the page's body | `ui/src/components/ui/overlay.ts:145-164` |
 | `WardRoomThread` has every field that the two thread lists draw | `ui/src/store/types.ts:591-611` |
 | S1a-D4 | `prompts/ad-1312-s1-find-a-collaborator-and-tell-unknown-from-none.md:70`, with F167 at `:659` |
@@ -1852,6 +1893,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 | the new names are free | `ListReadLine\|useThreadActivity\|wardRoomLists\|wardRoomThreadsRead\|wardRoomDmRead\|ReadOrder\|DmFeed` over `ui/src`, `ui/e2e` and `prompts` | 0 |
 | nothing else sets the active channel | `wardRoomActiveChannel` in ST | the type (`:744`), the default (`:1891`), one read each at `:2657` and `:2715`, and one write, `:2665` |
 | no test or e2e spec reads the changed texts | `No threads\b\|No DM activity\|WARD ROOM THREADS\|Loading threads\|DM Channels` over `ui/src` and `ui/e2e` | the components of section 1, the sidebar and the sidebar's test |
+| no update of the app is marked as a transition | `startTransition\|useTransition\|useDeferredValue` over `ui/src` | 0 |
 | the app does not run its effects twice | `StrictMode` over the `.tsx` files of `ui/src` | tests only |
 | no answer of the Ward Room's router carries an availability envelope | `availability` in `src/probos/routers/wardroom.py` | 0 |
 | the anchor of the DECISIONS block occurs once | `grep -c` for the heading | 1 |
