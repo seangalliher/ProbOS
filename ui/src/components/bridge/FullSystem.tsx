@@ -1,26 +1,15 @@
 /* Full System — full-width system management panel for main viewer (AD-436) */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
 import { Lock, Unlock, Pin } from '../icons/Glyphs';
 import DesktopConsole from '../desktop/DesktopConsole';
 import ConnectPhoneCard from './ConnectPhoneCard';
 import { ServiceReadiness } from './BridgeSystem';
 import { sendWrite, shutdownNote } from './bridgeWrites';
-import { useThreadLocks } from './useThreadLocks';
+import { useThreadActivity } from './useThreadActivity';
+import { ListReadLine } from '../ui/ListReadLine';
 import { useServiceStatus } from '../../hooks/useServiceStatus';
 import type { ServiceStatus } from '../../hooks/useServiceStatus';
-
-interface ThreadSummary {
-  id: string;
-  title: string;
-  author_callsign: string;
-  locked: boolean;
-  pinned: boolean;
-  reply_count: number;
-  channel_name: string;
-  thread_mode: string;
-  created_at: number;
-}
 
 const STATUS_COLORS: Record<string, string> = {
   online: '#50d070',
@@ -78,34 +67,7 @@ function ServicesGrid() {
 }
 
 function ThreadTable() {
-  const [threads, setThreads] = useState<ThreadSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const fetchThreads = useCallback(async () => {
-    try {
-      const res = await fetch('/api/wardroom/activity?limit=25&sort=recent');
-      const data = await res.json();
-      setThreads((data.threads || []).map((t: any) => ({
-        id: t.id,
-        title: t.title,
-        author_callsign: t.author_callsign || t.author_id,
-        locked: t.locked,
-        pinned: t.pinned || false,
-        reply_count: t.reply_count || 0,
-        channel_name: t.channel_name || '',
-        thread_mode: t.thread_mode || 'discuss',
-        created_at: t.created_at || 0,
-      })));
-    } catch { /* swallow */ }
-    setLoading(false);
-  }, []);
-
-  useEffect(() => { fetchThreads(); }, [fetchThreads]);
-
-  // BF-1121 (#2034 F39): the row changes when the vessel's answer says so; any other answer shows under the row.
-  const { lockOf, toggleLock } = useThreadLocks((threadId, locked) => {
-    setThreads(prev => prev.map(t => (t.id === threadId ? { ...t, locked } : t)));
-  });
+  const { list, threads, readAgain, lockOf, toggleLock } = useThreadActivity(25);
 
   const modeColor = (mode: string) => {
     switch (mode) {
@@ -126,17 +88,16 @@ function ThreadTable() {
     return `${Math.floor(secs / 86400)}d`;
   };
 
-  if (loading) return <div style={{ fontSize: 10, color: '#555' }}>Loading threads...</div>;
-
   return (
     <div>
       <div style={{
         fontSize: 10, color: '#666', marginBottom: 8, fontWeight: 600, letterSpacing: 1,
       }}>
-        WARD ROOM THREADS ({threads.length})
+        WARD ROOM THREADS{list.data !== null && ` (${threads.length})`}
       </div>
+      <ListReadLine label="Ward Room threads" read={list} onRetry={readAgain} />
       <div style={{
-        display: 'grid',
+        display: list.data !== null ? 'grid' : 'none',
         gridTemplateColumns: '32px 60px 1fr 80px 50px 40px 32px',
         gap: '0',
         fontSize: 10,
@@ -177,7 +138,7 @@ function ThreadTable() {
             <div key={`${t.id}-author`} style={{
               padding: '6px', color: '#888',
               borderBottom: '1px solid rgba(255,255,255,0.04)',
-            }}>{t.author_callsign}</div>
+            }}>{t.author_callsign || t.author_id}</div>
             <div key={`${t.id}-age`} style={{
               padding: '6px', color: '#666',
               borderBottom: '1px solid rgba(255,255,255,0.04)',

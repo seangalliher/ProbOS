@@ -76,6 +76,7 @@ const ROUTES: ReadonlyMap<string, () => unknown> = new Map<string, () => unknown
   [NEW_THREAD(SHIP), unread],
   [`GET /api/wardroom/channels/${SHIP}/threads`, usualList],
   [`GET /api/wardroom/channels/${LAB}/threads`, usualList],
+  [`GET /api/wardroom/channels/${DM}/threads`, usualList],
   ['GET /api/wardroom/dms', dmChannels],
   ['GET /api/wardroom/notifications', () => ({ unread: {} })],
   ['GET /api/recreation/active', () => ({ game: null })], // the store asks for it after a snapshot
@@ -118,6 +119,18 @@ export class WardRoomNetwork {
     if (index < 0) throw new Error(`no held request: ${key}`);
     const [entry] = this.held.splice(index, 1);
     entry.settle(outcome ?? usualAnswer(key));
+    await flush();
+  }
+
+  /** How many requests are still held. */
+  get holding(): number {
+    return this.held.length;
+  }
+
+  /** The end of a case: rejects every request that is still held, so that no read of it ends in a later case. */
+  async dispose(): Promise<void> {
+    this.plans.clear(); // nothing that is asked from here on is held
+    for (const entry of this.held.splice(0)) entry.settle('reject');
     await flush();
   }
 
