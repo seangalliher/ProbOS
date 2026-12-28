@@ -58,6 +58,14 @@ from probos.execution.long_runs import (
     track_inline_run,
 )
 from probos.tools.protocol import ToolResult, ToolType, refuse_undeclared_params
+from probos.tools.ship_call import (
+    SHIP_CALL_CLAUSE,
+    SHIP_CALL_HELPER_SOURCE,
+    ShipBroker,
+    ShipCallLimits,
+    ShipCalls,
+    armed_ship_calls,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -464,6 +472,7 @@ class CodeExecutionTool:
             # and is deliberately NOT settled here.
             + limits
             + network
+            + (SHIP_CALL_CLAUSE if getattr(self._cfg(), "ship_call_enabled", False) is True else "")  # AD-1333
         )
 
     def _network_clause(self) -> str:
@@ -619,7 +628,7 @@ class CodeExecutionTool:
         return None
 
     async def _start_fetch_broker(
-        self, cfg: Any, workdir: Path,
+        self, cfg: Any, workdir: Path, calls: ShipCalls | None = None,
     ) -> tuple[dict[str, str], SandboxFetchBroker | None]:
         """AD-1221: mint a per-run loopback fetch relay and the helper the
         script imports to use it.
@@ -629,29 +638,37 @@ class CodeExecutionTool:
         "no relay this run" rather than failing the execution: the script can
         still do everything it could yesterday.
         """
-        if not getattr(cfg, "fetch_broker_enabled", False):
+        fetch_on = bool(getattr(cfg, "fetch_broker_enabled", False))
+        if not fetch_on and calls is None:
             return {}, None
 
-        fetcher = self._governed_fetcher()
-        if fetcher is None:
+        fetcher = self._governed_fetcher() if fetch_on else None
+        if fetch_on and fetcher is None:
             logger.warning(
                 "AD-1221: execution.fetch_broker_enabled is on but no registered "
                 "agent exposes fetch_governed; this run gets no fetch relay and "
                 "probos.fetch() will report it is unavailable"
             )
-            return {}, None
+            if calls is None:
+                return {}, None
 
         cap = int(getattr(cfg, "fetch_broker_max_body_bytes", 8 * 1024 * 1024))
 
         async def _fetch(url: str, method: str) -> dict[str, Any]:
             return await fetcher.fetch_governed(url, method, max_body_bytes=cap)
 
-        broker = SandboxFetchBroker(fetch=_fetch)
+        broker: SandboxFetchBroker
+        helper = SANDBOX_HELPER_SOURCE
+        if calls is None:
+            broker = SandboxFetchBroker(fetch=_fetch)
+        else:  # AD-1333: the same relay also answers this script's tool calls
+            broker = ShipBroker(calls, fetch=None if fetcher is None else _fetch)
+            helper += SHIP_CALL_HELPER_SOURCE
         try:
             host, port, token = await broker.start()
-            (workdir / SANDBOX_HELPER_FILENAME).write_text(
-                SANDBOX_HELPER_SOURCE, encoding="utf-8"
-            )
+            if calls is not None:
+                calls.start_serving(ShipCallLimits.from_config(cfg), getattr(self._runtime, "tool_registry", None))
+            (workdir / SANDBOX_HELPER_FILENAME).write_text(helper, encoding="utf-8")
         except Exception:  # noqa: BLE001 — degrade, do not fail the run
             logger.warning(
                 "AD-1221: could not start the sandbox fetch relay; this run "
@@ -718,6 +735,7 @@ class CodeExecutionTool:
         workdir_created = False
         audit_attempted = False
         broker_env: dict[str, str] = {}
+        fetch_relay = False  # AD-1333: whether the script had a fetch relay, which is what the audit field says
         res: Any = None
         artifact_count: int | None = None
         execution_id = uuid.uuid4().hex
@@ -795,7 +813,8 @@ class CodeExecutionTool:
             # AD-1221: stand up a loopback fetch relay for THIS run only, so the
             # script can fetch and extract in one process. Returns ({}, None)
             # when the capability is off, which is the byte-identical old path.
-            broker_env, broker = await self._start_fetch_broker(cfg, workdir)
+            broker_env, broker = await self._start_fetch_broker(cfg, workdir, *armed_ship_calls(cfg, ctx))
+            fetch_relay = bool(broker_env) and getattr(broker, "fetches", True)
             # AD-1247: from here a worker may exist, so the launch question is
             # real. Before this point nothing was submitted and no script can
             # have run -- waiting on the outcome would stall the loop for the
@@ -837,7 +856,7 @@ class CodeExecutionTool:
                 duration_ms=(time.monotonic() - t0) * 1000.0,
                 result=res,
                 artifact_count=artifact_count,
-                fetch_broker=bool(broker_env),
+                fetch_broker=fetch_relay,
                 error_type=(
                     "stopped_at_shutdown" if res.error == "stopped: shutdown"
                     else "sandbox_error" if res.error else None
@@ -903,7 +922,7 @@ class CodeExecutionTool:
                     duration_ms=(time.monotonic() - t0) * 1000.0,
                     result=res,
                     artifact_count=artifact_count,
-                    fetch_broker=bool(broker_env),
+                    fetch_broker=fetch_relay,
                     error_type=type(exc).__name__,
                     launch_state="launched",
                 )
@@ -956,7 +975,7 @@ class CodeExecutionTool:
                         duration_ms=(time.monotonic() - t0) * 1000.0,
                         result=res,
                         artifact_count=artifact_count,
-                        fetch_broker=bool(broker_env),
+                        fetch_broker=fetch_relay,
                         # Named for what is known here. Cancellation is the
                         # reachable case; anything else arriving as a
                         # BaseException is recorded as such rather than

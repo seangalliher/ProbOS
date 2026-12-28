@@ -138,6 +138,12 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {
         "workspace_root": "data/execution/workspaces",
         "fetch_broker_enabled": False,
         "fetch_broker_max_body_bytes": 8388608,
+        # AD-1333: a script's calls to the ship's read-only tools (off), and what one script may spend.
+        "ship_call_enabled": False,
+        "ship_call_max_calls": 100,
+        "ship_call_max_result_bytes": 8388608,
+        "ship_call_timeout_seconds": 30.0,
+        "ship_call_max_seconds": 120.0,
         "workspace_write_enabled": False,
         "timeout_seconds": 30.0,
         # AD-1246: the long run_python reach (0 = off) and its ship-wide slot limit.

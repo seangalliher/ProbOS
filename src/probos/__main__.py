@@ -364,7 +364,7 @@ async def _create_llm_client(config, console: Console):
     # AD-1327: while the crew orchestrator is on (the crew verifier is built only then),
     # say whether the verifier judges with a model the crew also runs on.
     if config.agentic_dispatch.orchestrator_enabled:
-        independence, detail = verifier_independence_report(VerifierJudgePolicy.from_cognitive(cog))
+        independence, detail = verifier_independence_report(VerifierJudgePolicy.from_config(config))
         shown = escape(provider_setup.redact_keys(f"Crew verifier: {detail}", keys))
         mark = "[green]\u2713[/green]" if independence == "independent" else "[yellow]\u26a0[/yellow]"
         console.print(f"  {mark} {shown}")

@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from probos import work_item_steps as owned_steps
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.callsign_grammar import CHALLENGE_TAG_PATTERN  # BF-1073 (#2143 F12)
+from probos.cognitive.crew_client import crew_client  # AD-1351
 from probos.cognitive.dm.earlier_lookup import (  # BF-1013 S2 (#1900)
     EARLIER_TURNS,
     earlier_turn_lookup,
@@ -1620,7 +1621,7 @@ class DmReplyPipeline:
         cfg = getattr(getattr(self.ctx.runtime, "config", None), "dm_mesh_synthesis", None)
         if not bool(getattr(cfg, "enabled", False)):
             return rendered
-        client = getattr(self.ctx.runtime, "llm_client", None)
+        client = crew_client(getattr(self.ctx.runtime, "llm_client", None), self.ctx.agent_id)  # AD-1351
         if client is None or not rendered.strip():
             return rendered
         try:
@@ -2349,7 +2350,7 @@ class DmReplyPipeline:
                 self.ctx.response_text = self.ctx.sanity_gate.strip_deliberate(self.ctx.response_text)
             return
         draft = self.ctx.sanity_gate.strip_deliberate(self.ctx.response_text)
-        client = getattr(self.ctx.runtime, "llm_client", None)
+        client = crew_client(getattr(self.ctx.runtime, "llm_client", None), self.ctx.agent_id)  # AD-1351
         if client is None:
             self.ctx.response_text = draft
             return

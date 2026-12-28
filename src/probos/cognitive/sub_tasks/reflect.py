@@ -14,6 +14,7 @@ import logging
 import time
 from typing import Any
 
+from probos.cognitive.crew_client import crew_client  # AD-1351
 from probos.cognitive.sub_task import (
     SubTaskResult,
     SubTaskSpec,
@@ -518,7 +519,7 @@ class ReflectHandler:
                 temperature=0.1,
                 max_tokens=2048,
             )
-            response = await self._llm_client.complete(
+            response = await crew_client(self._llm_client, context.get("_agent_id") or "").complete(  # AD-1351
                 request, priority=resolve_chain_priority(context),  # BF-688
             )
         except Exception as exc:

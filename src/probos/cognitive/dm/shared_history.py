@@ -32,6 +32,7 @@ from collections.abc import Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from probos.cognitive.crew_client import crew_client  # AD-1351
 from probos.cognitive.dm.lookup_claim import mask_quoted
 from probos.types import LLMRequest
 
@@ -466,9 +467,11 @@ async def _in_time(call: Coroutine[Any, Any, Any], seconds: float) -> Any:
             task.cancel()
 
 
-async def _revise(runtime: Any, *, callsign: str, message: str, draft: str, claim: str) -> str | None:
+async def _revise(
+    runtime: Any, *, agent_id: str, callsign: str, message: str, draft: str, claim: str,
+) -> str | None:
     """One model call for one sentence; None when it fails, takes too long or gives no usable sentence."""
-    client = getattr(runtime, "llm_client", None)
+    client = crew_client(getattr(runtime, "llm_client", None), agent_id)  # AD-1351
     if client is None:
         return None
     request = LLMRequest(
@@ -527,7 +530,9 @@ async def check_shared_history(
     first, kept = unsupported[0], unsupported
     revised: str | None = None
     if _replaceable(text, first):
-        revised = await _revise(runtime, callsign=callsign or agent_id, message=message, draft=text, claim=first.text)
+        revised = await _revise(
+            runtime, agent_id=agent_id, callsign=callsign or agent_id, message=message, draft=text, claim=first.text,
+        )
     if revised is not None:
         text = text[: first.start] + revised + text[first.end :]
         kept = unsupported[1:]
