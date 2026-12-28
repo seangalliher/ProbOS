@@ -20,6 +20,8 @@ import { resetSharedSpeechLedger } from '../components/profile/speechLedgerStore
 // here would evaluate its static imports ahead of a test file's
 // `vi.mock('.../audio/voice')`.
 import { resetSpeechArbiterForTests } from '../audio/speechQueueStore';
+// BF-1148: whether speech plays now is module-scoped and importless for the same reason.
+import { resetSpeechPlayingForTests } from '../audio/speechPlaying';
 // Issue #1375: the live-read fence is module-scoped and importless for the same reason.
 import { resetLiveReadFenceForTests } from '../store/liveReadFence';
 // BF-1027: the call player election is module-scoped and importless for the same reason; a seat held in
@@ -32,6 +34,7 @@ import { resetCallLiveFenceForTests } from '../store/callLiveFence';
 beforeEach(() => {
   resetSharedSpeechLedger();
   resetSpeechArbiterForTests();
+  resetSpeechPlayingForTests();
   resetLiveReadFenceForTests();
   resetCallSpeakerForTests();
   resetCallLiveChannelForTests();

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const hardware = vi.hoisted(() => ({
   transcripts: new Set<(text: string) => void>(),
   speech: new Set<(event: any) => void>(),
+  taps: new Set<any>(), // BF-1148: the voice-activity handlers
 }));
 
 vi.mock('../../../audio/voice', () => ({
@@ -34,7 +35,12 @@ vi.mock('../../../audio/transformersStt', () => ({
   onTransformersTranscribing: () => () => {},
   onTransformersProgress: () => () => {},
 }));
-vi.mock('../../../audio/voiceActivity', () => ({ subscribePcm: () => () => {} }));
+vi.mock('../../../audio/voiceActivity', () => ({
+  subscribePcm: (tap: any) => {
+    hardware.taps.add(tap);
+    return () => { hardware.taps.delete(tap); };
+  },
+}));
 vi.mock('../../../audio/useMeetingVoice', () => ({
   useMeetingVoice: () => ({ speakReplies: vi.fn(), speakingAgentId: null }),
 }));
@@ -62,6 +68,7 @@ import type { Agent } from '../../../store/types';
 import { getConversationState, _resetConversationControllerForTests } from '../../../audio/conversationController';
 import { startListening } from '../../../audio/speechInput';
 import { publishSpeechMicStatus } from '../../../audio/speechMicDevice';
+import { noteSpeechEvent } from '../../../audio/speechPlaying';
 import {
   setTransformersSttStatus, _resetTransformersSttStatus, type TransformersSttStatus,
 } from '../../../audio/transformersSttStatus';
@@ -155,6 +162,7 @@ async function answer(index: number, value: Response): Promise<void> {
 }
 async function speech(type: 'start' | 'end', agentId?: string): Promise<void> {
   await settleUp(() => {
+    noteSpeechEvent({ type }); // BF-1148: as the real voice.ts does, before its listeners
     for (const listener of [...hardware.speech]) listener({ type, agent_id: agentId, utterance: { text: 'x', rate: 1 } });
   });
 }
@@ -203,6 +211,7 @@ beforeEach(() => {
   unmatched = [];
   hardware.transcripts.clear();
   hardware.speech.clear();
+  hardware.taps.clear();
   resetMicArbiter();
   _resetConversationControllerForTests();
   localStorage.clear();
@@ -380,18 +389,47 @@ describe('AD-1434 the call status in a 1:1 call', () => {
     }, 'ptt');
   });
 
-  it('P12 listening means the open mic takes words, also while speech names another member', async () => {
+  it('P12 it does not say listening while any speech plays; words begun before a peer\'s speech are sent after it, words within it are not', async () => {
     await inCall(ONE_TO_ONE, async () => {
       await speech('start');
       expectStatus('idle', '');
       await captainSays('dropped');
       expect(said(), 'unnamed speech closes the echo gate').toEqual([]);
       await speech('end');
-      await speech('start', PEER);
       expectStatus('listening', 'Listening');
+      const mic = (tell: (tap: any) => void): Promise<void> => (
+        settleUp(() => { for (const tap of [...hardware.taps]) tell(tap); }));
+      // BF-1148 (#2034 F342): this case said Listening here, when words said then were taken.
+      await speech('start', PEER);
+      expectStatus('idle', '');
+      await mic((tap) => tap.onSpeechStart?.()); // an utterance wholly inside her speech
+      await mic((tap) => tap.onPauseChange?.(true));
+      await mic((tap) => tap.onSpeechEnd?.());
+      await captainSays('echo');
+      expect(screen.queryByTestId('bf1088-held-utterance'), 'it is dropped, not held').toBeNull();
+      await speech('end', PEER);
+      expectStatus('listening', 'Listening');
+      await mic((tap) => tap.onSpeechStart?.()); // he begins, and then she speaks
+      await speech('start', PEER);
+      expectStatus('idle', '');
+      await mic((tap) => tap.onPauseChange?.(true));
+      await mic((tap) => tap.onSpeechEnd?.());
       await captainSays('one');
-      expect(said(), 'the peer\'s speech leaves it open').toEqual(['one']);
+      expect(said(), 'they wait for the end of her speech').toEqual([]);
+      await speech('end', PEER);
+      expectStatus('listening', 'Listening');
+      for (let i = 0; i < 40 && said().length < 1; i += 1) await advance(250);
+      expect(said()).toEqual(['one']);
       expectStatus('heard', '\u201cone\u201d');
+    });
+  });
+
+  it('P13 (BF-1148) speech that began before the call\'s view opened counts too', async () => {
+    noteSpeechEvent({ type: 'start' });
+    await inCall(ONE_TO_ONE, async () => {
+      expectStatus('idle', '');
+      await speech('end', HOST);
+      expectStatus('listening', 'Listening');
     });
   });
 });

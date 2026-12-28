@@ -13,6 +13,7 @@ import {
   type SpeechQueueState,
 } from './speechQueueStore';
 import { isSpeechPlaybackHeld, onSpeechHoldTaken, speechHoldReleased } from './speechHold';
+import { noteSpeechEvent, noteSpeechStopped } from './speechPlaying';
 
 export type { SpeechClass } from './speechQueueStore';
 // AD-1378 S2-H: the hold lives in speechHold.ts (no imports, so hearingLink needs nothing from here).
@@ -101,6 +102,7 @@ export function onSpeechEvent(fn: SpeechListener): () => void {
 }
 
 function _fire(e: SpeechEvent): void {
+  noteSpeechEvent(e); // BF-1148: first, so every listener reads the new state
   // Tier-2 log-and-degrade: a buggy listener must not break TTS.
   for (const fn of _speechListeners) {
     try { fn(e); } catch (err) { console.warn('[voice] listener error', err); }
@@ -657,6 +659,7 @@ function _playNow(entry: SpeechQueueEntry, endWait: () => void): boolean {
     try { _activeAudio.pause(); } catch { /* ignore */ }
     _activeAudio = null;
   }
+  noteSpeechStopped(); // BF-1148: what played is cancelled, also where no 'end' comes
 
   // AD-1071 / AD-1291: the pipelining predicate asks "do I still own the
   // device", not "is my id the newest". Under the arbiter `_speakGeneration`
@@ -1274,6 +1277,7 @@ function _stopActiveUtterance(): void {
     try { _activeAudio.pause(); } catch { /* BF-918: barge-in silences server audio too */ }
     _activeAudio = null;
   }
+  noteSpeechStopped(); // BF-1148: nothing plays now, also where no 'end' comes
   // BF-918 M5 (#1626, R12): a sentence queue stopped between two sentences fires no
   // 'end' (nothing is playing) and can still be awaiting the next sentence's
   // synthesis; end the arbiter's wait for it now. After a pause above, that sentence's
