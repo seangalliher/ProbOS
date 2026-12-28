@@ -3,8 +3,9 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27 -- revision 1, the repair of contract review round 1. CR writes the request's body before it locks the card, and each call of `setLock` keeps only the locked cards that are still in the chat, so the entry of a card that left goes with the next call (CR-1, A-13). Blank words count as none (A-3). The teardown settles held answers. P-4 puts the focus into the input and checks that the chat collapsed. The texts about an error's wording, a failure without a report and the focus carry their conditions. The new runs went from 26 to 28 and the mutation rows from 27 to 29.
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-27 -- revision 2, the repair of contract review round 2 (two findings). The header and the first Limit say when the entry of a card that left the chat goes. Property 7 of section 10 speaks only of a press that the lock ignores. No block, case, count or mutation row changed.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28 -- revision 3, after code review round 1 (one finding, declined as a code repair). Section 4 now says that a case that passes can leave a lock too, why no later case reads it, and when a reset would be needed. The three built files, the runs, the counts and the mutation rows are those of revision 2.
 
-**Status:** revision 2, after contract review round 2 (one P3, and one more P3 that is injected-only)
+**Status:** revision 3, after code review round 1 (one P3, declined: no case can read the state it names)
 **Issue:** #2034 (F316). It stays open. The build-resolve half of F-122 on #1523 is repaired with it.
 **Depends on:** nothing that is not merged. BF-1148 and BF-1149 share no source or test file with this change and may merge before or after it. All three change `DECISIONS.md` and `PROGRESS.md` and regenerate `docs/development/open-ads-report.md` and `docs/development/ad-ledger-snapshot.json`. The orchestrator merges `origin/main` into the branch before the gate, keeps all entries and regenerates the ledger.
 **Tests:** 28 new runs in 1 new file. No existing test is changed or retired.
@@ -905,7 +906,7 @@ describe('BF-1150: a card of the main chat shows the answer of the vessel', () =
 });
 ```
 
-The hooks settle every held answer and reset `useStore`. They do not reset `useLockedCards`, so M1 needs no CR. Its keys are the ids of chat messages, which carry the time and a random part (ST:3296), so a lock that a failed case leaves does not reach a card of a later case.
+The hooks settle every held answer and reset `useStore`. They do not reset `useLockedCards`, so M1 needs no CR. A case can leave a lock there, also when it passes: a design or a resolution that was taken stays locked. No later case reads it. IS and `sendFromCard` look a lock up only by the id of a chat message, and these ids carry the time and a random part (ST:3296). The next call of `setLock` drops the entry, because its message is no longer in the chat. A new case that gives a card a fixed id would need a reset of `useLockedCards` after the held answers are settled.
 
 `IntentSurface.selfModApprove.test.tsx` stays as it is. Its double answers `{}`, so the chat now adds one "could not be read" line there. The test asserts only the request's body, which is unchanged.
 
