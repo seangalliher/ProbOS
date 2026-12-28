@@ -4,10 +4,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 
 import { ProfileWorkTab } from '../components/profile/ProfileWorkTab';
 import WorkBoard from '../components/work/WorkBoard';
-import type { BookableResourceView, WorkItemView } from '../store/types';
+import type { WorkItemView } from '../store/types';
 import { useStore } from '../store/useStore';
 import {
-  installWorkItemNetwork, isBefore, noAnswer, refusal, serverError, settled, workItem,
+  installWorkItemNetwork, isBefore, noAnswer, refusal, serverError, settled, typesSettled, workItem,
   type PlannedAnswer, type WorkItemNetwork,
 } from './helpers/workItemNetwork';
 
@@ -25,20 +25,17 @@ afterEach(async () => {
 });
 
 describe('BF-1146 the store says how a change went', () => {
-  it.each([
-    ['moveWorkItem', '/api/work-items/alpha/transition', { status: 'done' }, 'done'],
-    ['assignWorkItem', '/api/work-items/alpha/assign', { resource_id: 'laforge' }, 'laforge'],
-  ] as const)('S-1 %s returns its outcome, and reads the item back only when it was taken', async (action, url, body, argument) => {
+  it('S-1 moveWorkItem returns its outcome, and reads the item back only when it was taken', async () => {
     net = installWorkItemNetwork([workItem('alpha', 'Alpha', { work_type: 'card' })]); // an open card can go to done
     net.plan(refusal(404, REASON), serverError, noAnswer, net.take('alpha', {}));
-    const change = () => useStore.getState()[action]('alpha', argument);
+    const change = () => useStore.getState().moveWorkItem('alpha', 'done');
 
     await expect(change()).resolves.toEqual({ ok: false, status: 404, detail: REASON });
     await expect(change()).resolves.toEqual({ ok: false, status: 500, detail: null });
     await expect(change()).resolves.toEqual({ ok: false, status: null, detail: null });
     await expect(change()).resolves.toEqual({ ok: true });
 
-    expect(net.posts).toEqual(Array.from({ length: 4 }, () => [url, body]));
+    expect(net.posts).toEqual(Array.from({ length: 4 }, () => ['/api/work-items/alpha/transition', { status: 'done' }]));
     await settled();
     expect(net.reads).toEqual(['/api/work-items/alpha']);
   });
@@ -204,19 +201,16 @@ describe('BF-1146 a card dropped on the Work Board', () => {
   });
 });
 
-describe("BF-1146 the Work tab's Cancel, Retry and Reassign", () => {
-  const WORF: BookableResourceView = {
-    resource_id: 'worf', resource_type: 'crew', agent_type: 'SecurityAgent', callsign: 'Worf', capacity: 1, calendar_id: null,
-    department: 'Security', characteristics: [], display_on_board: true, active: true,
-  };
-  const LAFORGE: BookableResourceView = { ...WORF, resource_id: 'laforge', agent_type: 'EngineeringAgent', callsign: 'LaForge' };
-  const failed = (id: string, title: string): WorkItemView => workItem(id, title, { status: 'failed', assigned_to: 'worf' });
+describe("BF-1146 the Work tab's Cancel and Retry", () => {
+  // BF-1149: a configured type that allows both moves out of `failed`. No built-in type does.
+  const failed = (id: string, title: string): WorkItemView =>
+    workItem(id, title, { status: 'failed', work_type: 'field_repair', assigned_to: 'worf' });
 
   async function mountTab(...items: WorkItemView[]): Promise<void> {
     net = installWorkItemNetwork(items);
-    useStore.setState({ bookableResources: [WORF, LAFORGE] });
     render(<ProfileWorkTab agentId="worf" />);
     await settled();
+    await typesSettled();
   }
 
   // Title, its group, the header row, the card.
@@ -240,32 +234,6 @@ describe("BF-1146 the Work tab's Cancel, Retry and Reassign", () => {
     expect(line.textContent).toBe(text);
     expect(isBefore(button('Alpha', 'Retry'), line)).toBe(true);
     expect(net.posts).toEqual([['/api/work-items/alpha/transition', { status }]]);
-  });
-
-  it('T-2 a reassignment that is not confirmed keeps the picker and says so under it', async () => {
-    await mountTab(failed('alpha', 'Alpha'));
-    press('Alpha', 'Reassign');
-    fireEvent.click(await within(cardOf('Alpha')).findByRole('button', { name: 'LaForge' }));
-    // Nothing was planned before the press, so the plan follows the ownership read that comes first.
-    net.plan(refusal(400, 'Assignment failed (ineligible or no capacity)'));
-
-    const line = await within(cardOf('Alpha')).findByRole('alert');
-    expect(line.textContent)
-      .toBe('The vessel did not confirm the reassignment to LaForge (400: Assignment failed (ineligible or no capacity)).');
-    expect(isBefore(button('Alpha', 'LaForge'), line)).toBe(true);
-    expect(net.posts).toEqual([['/api/work-items/alpha/assign', { resource_id: 'laforge' }]]);
-  });
-
-  it('T-3 a confirmed reassignment closes the picker', async () => {
-    await mountTab(failed('alpha', 'Alpha'));
-    press('Alpha', 'Reassign');
-    const pick = await within(cardOf('Alpha')).findByRole('button', { name: 'LaForge' });
-    // The vessel can take it only when it no longer holds the assignment that the page last read.
-    net.plan(() => Response.json({ booking: {} }));
-    fireEvent.click(pick);
-    await waitFor(() => expect(within(cardOf('Alpha')).queryByRole('button', { name: 'LaForge' })).toBeNull());
-    expect(net.posts).toHaveLength(1);
-    expect(lineOf('Alpha')).toBeNull();
   });
 
   it('T-4 each card keeps its own line, whatever the order of the answers', async () => {

@@ -114,8 +114,8 @@ async function mountProfileWorkItem(page: Page, workItem: Record<string, unknown
     });
   }, workItem);
   await page.getByRole('button', { name: 'Work', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Reassign', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Reassign', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByTestId(`profile-owned-controls-${workItem.id}`)).toBeVisible();
 }
 

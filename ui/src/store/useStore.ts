@@ -1079,7 +1079,6 @@ export interface HXIState {
   removeWorkItems: (ids: readonly string[]) => void;
   setWorkItemReadState: (key: string, state: WorkItemReadState | null) => void;
   moveWorkItem: (itemId: string, newStatus: string) => Promise<WorkItemOutcome>;
-  assignWorkItem: (itemId: string, resourceId: string) => Promise<WorkItemOutcome>;
   createWorkItem: (item: { title: string; priority?: number; work_type?: string; assigned_to?: string; description?: string; metadata?: Record<string, unknown>; value_band?: string; stakes?: string }) => Promise<WorkItemOutcome>;
   // AD-1321: Captain confirmation of a declared value/stakes; resolves with the API error text on refusal
   confirmWorkItemValueContext: (itemId: string) => Promise<{ ok: boolean; error?: string }>;
@@ -1148,6 +1147,11 @@ const _wardRoomRefreshFlags = { threads: false, unread: false, dms: false, activ
 // read that was shown.
 let _wardRoomReadsAsked = 0;
 const _wardRoomReadsShown = new Map<string, number>();
+
+// BF-1149 (#2034): the reads of the work types, numbered in the order they were asked for, and the newest one whose list was
+// taken.
+let _workTypeReadsAsked = 0;
+let _workTypeReadTaken = 0;
 
 function _scheduleWardRoomRefresh(store: any) {
   if (_wardRoomRefreshTimer) return; // already scheduled
@@ -3038,8 +3042,7 @@ export const useStore = create<HXIState>((set, get) => ({
       set({ workItemReadStates: boundedMapSet(current, key, state) });
     }
   },
-  moveWorkItem: (itemId, newStatus) => changeWorkItem(itemId, 'transition', { status: newStatus }),
-  assignWorkItem: (itemId, resourceId) => changeWorkItem(itemId, 'assign', { resource_id: resourceId }),
+  moveWorkItem: (itemId, newStatus) => changeWorkItem(itemId, newStatus),
   confirmWorkItemValueContext: async (itemId: string) => {
     try {
       const resp = await fetch(`/api/work-items/${encodeURIComponent(itemId)}/value-context/confirm`, { method: 'POST' });
@@ -3063,11 +3066,16 @@ export const useStore = create<HXIState>((set, get) => ({
   createWorkItem: (item) => postWorkItem('/api/work-items', item),
   // AD-498: Work type and template actions
   fetchWorkTypes: async () => {
+    const read = ++_workTypeReadsAsked;
     try {
       const resp = await fetch('/api/work-types');
       if (!resp.ok) return;
       const data = await resp.json();
-      set({ workTypeDefinitions: data.work_types || [] });
+      // BF-1149: an answer without a list is a failed read, not a vessel that knows no type. Two reads can answer out of
+      // order: an answer older than the one last taken is dropped.
+      if (!Array.isArray(data.work_types) || read < _workTypeReadTaken) return;
+      _workTypeReadTaken = read;
+      set({ workTypeDefinitions: data.work_types });
     } catch (e) {
       console.error('Failed to fetch work types:', e);
     }
@@ -3519,7 +3527,9 @@ export const useStore = create<HXIState>((set, get) => ({
           set({
             workBookings: wf.bookings?.length ? wf.bookings : null,
             bookableResources: wf.resources?.length ? wf.resources : null,
-            workTypeDefinitions: wf.work_types?.length ? wf.work_types : null,
+            // BF-1149: the event stream's snapshot carries no work types, so the list that was read stays. A snapshot that
+            // carries a list, also an empty one, replaces it.
+            ...(Array.isArray(wf.work_types) ? { workTypeDefinitions: wf.work_types } : {}),
             workTemplates: wf.templates?.length ? wf.templates : null,
           });
           workItemReconciler.applySnapshotRows(wf.work_items);
@@ -4350,8 +4360,8 @@ export const workItemReconciler = bindWorkItemReconciler(new WorkItemReconciler(
 }));
 
 /** BF-1146 (#2034 F308): one change of a work item. The item is read again only when the vessel has taken the change. */
-async function changeWorkItem(itemId: string, action: 'transition' | 'assign', body: unknown): Promise<WorkItemOutcome> {
-  const outcome = await postWorkItem(`/api/work-items/${itemId}/${action}`, body);
+async function changeWorkItem(itemId: string, status: string): Promise<WorkItemOutcome> {
+  const outcome = await postWorkItem(`/api/work-items/${itemId}/transition`, { status });
   if (outcome.ok) workItemReconciler.invalidate(itemId);
   return outcome;
 }

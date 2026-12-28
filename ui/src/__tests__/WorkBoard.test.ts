@@ -163,16 +163,6 @@ describe('WorkBoard store (AD-497)', () => {
     }));
   });
 
-  it('assignWorkItem calls correct endpoint', async () => {
-    const mockFetch = vi.fn().mockResolvedValue({ ok: true });
-    global.fetch = mockFetch as any;
-    await useStore.getState().assignWorkItem('w1', 'res-1');
-    expect(mockFetch).toHaveBeenCalledWith('/api/work-items/w1/assign', expect.objectContaining({
-      method: 'POST',
-      body: JSON.stringify({ resource_id: 'res-1' }),
-    }));
-  });
-
   it('createWorkItem calls correct endpoint', async () => {
     const mockFetch = vi.fn().mockResolvedValue({ ok: true });
     global.fetch = mockFetch as any;
