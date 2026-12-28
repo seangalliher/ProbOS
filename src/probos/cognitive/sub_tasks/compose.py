@@ -16,6 +16,7 @@ import logging
 import time
 from typing import Any
 
+from probos.cognitive.action_billets import compose_billet  # BF-1016
 from probos.cognitive.crew_client import crew_client  # AD-1351
 from probos.cognitive.standing_orders import get_step_instructions
 from probos.cognitive.sub_task import (
@@ -291,6 +292,7 @@ def _build_proactive_compose_prompt(
 
     # AD-651a: Billet instruction — inject proposal format when analyze requests it
     intended = decided_actions(prior_results)  # BF-1016: the list the routing records
+    system_prompt += compose_billet(intended, may_withdraw=not _active_duty)
     if "proposal" in intended:
         system_prompt += (
             "\n\n**You decided to file an improvement proposal.** Use this exact format "
