@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '../ui/Button';
 import { FIELD_SELECT_STYLE } from '../ui/Field';
 import { Input } from '../ui/Input';
+import { ListReadLine } from '../ui/ListReadLine';
 import { Select } from '../ui/Select';
 import { useField } from '../ui/useField';
 import {
@@ -59,6 +60,7 @@ export function BridgeCommunications() {
   const refreshSettings = useStore(s => s.refreshCommunicationsSettings);
   const dmChannels = useStore(s => s.wardRoomDmChannels);
   const refreshDms = useStore(s => s.refreshWardRoomDmChannels);
+  const dmRead = useStore(s => s.wardRoomDmRead);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [found, setFound] = useState<SearchOutcome>(NO_SEARCH);
@@ -161,10 +163,11 @@ export function BridgeCommunications() {
 
       {/* DM Activity Summary */}
       <div style={sectionStyle}>
-        <span style={labelStyle}>DM Channels ({dmChannels.length})</span>
-        {dmChannels.length === 0 ? (
-          <div style={{ color: '#6a6a7a', fontSize: 11 }}>No DM activity yet.</div>
-        ) : (
+        <span style={labelStyle}>DM Channels{dmRead.data !== null && ` (${dmChannels.length})`}</span>
+        {/* BF-1151 (#2034 F321): a list that could not be read says so. */}
+        <ListReadLine label="DM channels" read={dmRead} onRetry={refreshDms} />
+        {dmRead.status === 'empty' && <div style={{ color: '#6a6a7a', fontSize: 11 }}>No DM activity yet.</div>}
+        {dmChannels.length > 0 && (
           <div style={{ maxHeight: 150, overflowY: 'auto' }}>
             {dmChannels.map(dm => (
               <div key={dm.channel.id} style={{

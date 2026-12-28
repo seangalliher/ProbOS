@@ -58,6 +58,8 @@ import { KNOWLEDGE_SEARCH_SCOPE, knowledgeScope } from '../components/knowledge/
 import { trustFromWire } from '../components/crew/crewTruth';
 import { idleResource, loadingResource, requestResource, nextResourcePoll } from '../utils/resourceState';
 import type { ResourceState, ResourcePoll } from '../utils/resourceState';
+import { ReadOrder, readDmChannels, readThreads, readingList, settledList, takenList } from './wardRoomLists';
+import type { ListRead, WardRoomDmChannel } from './wardRoomLists';
 import { BRIDGE_PINNED, onPresentationReset, readPresentation, writePresentation } from '../layout/presentationState';
 import {
   approvalKey, applyCapabilityDecision, isActionableCapabilityPayload, reconcileCapabilityRead,
@@ -743,6 +745,9 @@ export interface HXIState {
   activeWorkspace: Workspace | null;  // AD-1023
   wardRoomActiveChannel: string | null;
   wardRoomThreads: WardRoomThread[];
+  // BF-1151 (#2034): how the read of the active channel's list stands. A failed read leaves the rows and marks them old. A
+  // denied one leaves them without the mark, also when a later read fails, until a good list is held again (F167).
+  wardRoomThreadsRead: ListRead<WardRoomThread>;
   wardRoomActiveThread: string | null;
   wardRoomThreadDetail: { thread: WardRoomThread; posts: WardRoomPost[] } | null;
   // BF-1142 (#2034): the newest read of the open thread failed. The thread view uses it while it has no thread to show.
@@ -755,7 +760,8 @@ export interface HXIState {
   // AD-574b: target_agent_id added to per-channel entry; null when participant
   // cannot be resolved by backend (deleted/renamed agent → UI falls back to
   // existing async post-only path).
-  wardRoomDmChannels: { channel: { id: string; name: string; description: string; created_at: number }; latest_thread: any; thread_count: number; target_agent_id: string | null }[];
+  wardRoomDmChannels: WardRoomDmChannel[];
+  wardRoomDmRead: ListRead<WardRoomDmChannel>; // BF-1151 (#2034): the same for the DM channels
   // AD-574b: in-flight indicator for synchronous DM chat. null when idle.
   wardRoomDmPending: import('./types').WardRoomDmPending | null;
   _wardRoomThreadCache: Map<string, { threads: any[]; fetchedAt: number }>;
@@ -993,7 +999,7 @@ export interface HXIState {
   selectWardRoomThread: (threadId: string) => void;
   rereadWardRoomThread: (threadId: string) => Promise<void>;
   closeWardRoomThread: () => void;
-  refreshWardRoomThreads: () => void;
+  refreshWardRoomThreads: () => void | Promise<void>;
   refreshWardRoomUnread: () => void;
   setWardRoomView: (view: 'channels' | 'dms' | 'dm-detail') => void;
   setWardRoomDmPending: (pending: import('./types').WardRoomDmPending | null) => void;
@@ -1007,7 +1013,7 @@ export interface HXIState {
   setPersonnelDisplayMode: (mode: WardRoomDisplayMode) => void;
   setPersonnelWindowRect: (rect: WardRoomWindowRect) => void;
   selectDmChannel: (channelId: string) => void;
-  refreshWardRoomDmChannels: () => void;
+  refreshWardRoomDmChannels: () => void | Promise<void>;
   // AD-1201: pending approvals across both queues (capability + skill). Filled
   // by the shared approval polling owner; read by the Bridge APPROVALS section
   // and the BRIDGE badge in IntentSurface.
@@ -1148,6 +1154,10 @@ const _wardRoomRefreshFlags = { threads: false, unread: false, dms: false, activ
 // read that was shown.
 let _wardRoomReadsAsked = 0;
 const _wardRoomReadsShown = new Map<string, number>();
+
+// BF-1151 (#2034): the order of the reads of the active channel's thread list, and of the DM channels.
+const _threadListReads = new ReadOrder();
+const _dmListReads = new ReadOrder();
 
 function _scheduleWardRoomRefresh(store: any) {
   if (_wardRoomRefreshTimer) return; // already scheduled
@@ -1890,6 +1900,7 @@ export const useStore = create<HXIState>((set, get) => ({
   activeWorkspace: null,  // AD-1023
   wardRoomActiveChannel: null,
   wardRoomThreads: [],
+  wardRoomThreadsRead: idleResource(),
   wardRoomActiveThread: null,
   wardRoomThreadDetail: null,
   wardRoomThreadReadFailed: false,
@@ -1897,6 +1908,7 @@ export const useStore = create<HXIState>((set, get) => ({
   wardRoomView: 'channels' as const,
   wardRoomDmPending: null,
   wardRoomDmChannels: [],
+  wardRoomDmRead: idleResource(),
   pendingApprovals: [],  // AD-1201
   approvalResources: { capability: idleResource('capability'), skill: idleResource('skill') },
   approvalPoll: {
@@ -2662,26 +2674,20 @@ export const useStore = create<HXIState>((set, get) => ({
   },
   closeWardRoom: () => set({ wardRoomOpen: false }),
   selectWardRoomChannel: async (channelId: string) => {
-    set({ wardRoomActiveChannel: channelId, wardRoomActiveThread: null, wardRoomThreadDetail: null });
-    // AD-613: Check cache first — use cached data if fresh (<30s)
+    // AD-613: a list read less than 30 s ago is used as it is.
     const cached = get()._wardRoomThreadCache.get(channelId);
-    const now = Date.now();
-    if (cached && (now - cached.fetchedAt) < 30_000) {
-      set({ wardRoomThreads: cached.threads });
-      return;
-    }
-    try {
-      const resp = await fetch(`/api/wardroom/channels/${channelId}/threads?limit=50&sort=recent`);
-      if (resp.ok) {
-        const data = await resp.json();
-        const threads = data.threads || [];
-        set({ wardRoomThreads: threads });
-        // AD-613: Update cache
-        const cache = new Map(get()._wardRoomThreadCache);
-        cache.set(channelId, { threads, fetchedAt: now });
-        set({ _wardRoomThreadCache: cache });
-      }
-    } catch { /* swallow */ }
+    const fresh = cached && Date.now() - cached.fetchedAt < 30_000 ? cached : null;
+    const moved = get().wardRoomActiveChannel !== channelId;
+    set({
+      wardRoomActiveChannel: channelId, wardRoomActiveThread: null, wardRoomThreadDetail: null,
+      // BF-1151 (#2034 F388): the list on screen belongs to the channel he leaves. In the channel he is already in, the rows
+      // and a line about a failed read stay.
+      ...(moved ? {
+        wardRoomThreads: fresh?.threads ?? [],
+        wardRoomThreadsRead: fresh ? takenList(channelId, fresh.threads, fresh.fetchedAt) : idleResource<WardRoomThread[]>(channelId),
+      } : {}),
+    });
+    if (!fresh) await get().refreshWardRoomThreads();
   },
   selectWardRoomThread: async (threadId: string) => {
     set({ wardRoomActiveThread: threadId });
@@ -2714,18 +2720,20 @@ export const useStore = create<HXIState>((set, get) => ({
   refreshWardRoomThreads: async () => {
     const channelId = get().wardRoomActiveChannel;
     if (!channelId) return;
-    try {
-      const resp = await fetch(`/api/wardroom/channels/${channelId}/threads?limit=50&sort=recent`);
-      if (resp.ok) {
-        const data = await resp.json();
-        const threads = data.threads || [];
-        set({ wardRoomThreads: threads });
-        // AD-613: Update cache for current channel
-        const cache = new Map(get()._wardRoomThreadCache);
-        cache.set(channelId, { threads, fetchedAt: Date.now() });
-        set({ _wardRoomThreadCache: cache });
-      }
-    } catch { /* swallow */ }
+    const read = _threadListReads.next();
+    set({ wardRoomThreadsRead: readingList(get().wardRoomThreadsRead, channelId) });
+    const outcome = await readThreads(`/api/wardroom/channels/${channelId}/threads?limit=50&sort=recent`);
+    if (get().wardRoomActiveChannel !== channelId) return; // BF-1151: he left it while it was read
+    if (!_threadListReads.counts(read, typeof outcome === 'string')) return;
+    const wardRoomThreadsRead = settledList(get().wardRoomThreadsRead, outcome);
+    if (typeof outcome === 'string') {
+      set({ wardRoomThreadsRead }); // the rows read before stay (S1a-D4)
+      return;
+    }
+    // AD-613: Update cache for current channel
+    const cache = new Map(get()._wardRoomThreadCache);
+    cache.set(channelId, { threads: outcome, fetchedAt: Date.now() });
+    set({ wardRoomThreads: outcome, wardRoomThreadsRead, _wardRoomThreadCache: cache });
   },
   refreshWardRoomUnread: async () => {
     try {
@@ -2763,17 +2771,19 @@ export const useStore = create<HXIState>((set, get) => ({
     set({ personnelWindowRect: rect });
   },
   selectDmChannel: async (channelId: string) => {
-    await get().selectWardRoomChannel(channelId);
-    set({ wardRoomView: 'dm-detail' as const });
+    const read = get().selectWardRoomChannel(channelId);
+    set({ wardRoomView: 'dm-detail' as const }); // BF-1151: at once, not after the read
+    await read;
   },
   refreshWardRoomDmChannels: async () => {
-    try {
-      const resp = await fetch('/api/wardroom/dms');
-      if (resp.ok) {
-        const data = await resp.json();
-        set({ wardRoomDmChannels: data || [] });
-      }
-    } catch { /* swallow */ }
+    const read = _dmListReads.next();
+    set({ wardRoomDmRead: readingList(get().wardRoomDmRead, 'dms') });
+    const outcome = await readDmChannels();
+    if (!_dmListReads.counts(read, typeof outcome === 'string')) return;
+    set({
+      wardRoomDmRead: settledList(get().wardRoomDmRead, outcome),
+      ...(typeof outcome === 'string' ? {} : { wardRoomDmChannels: outcome }),
+    });
   },
   /* Shared approval reads settle independently so a hung queue cannot block
    * its peer. approvalPolling owns scheduling; the store owns per-queue generations,

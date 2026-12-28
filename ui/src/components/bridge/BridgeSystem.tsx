@@ -1,6 +1,6 @@
 /* Bridge System Panel — service status, shutdown, thread management (AD-436) */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
 import { Lock, Unlock, StatusInProgress } from '../icons/Glyphs';
 import { useServiceStatus } from '../../hooks/useServiceStatus';
 import type { ServiceStatusResult } from '../../hooks/useServiceStatus';
@@ -8,17 +8,9 @@ import { Button } from '../ui/Button';
 import { Field } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
 import { Input } from '../ui/Input';
+import { ListReadLine } from '../ui/ListReadLine';
 import { sendWrite, shutdownNote } from './bridgeWrites';
-import { useThreadLocks } from './useThreadLocks';
-
-interface ThreadSummary {
-  id: string;
-  title: string;
-  author_callsign: string;
-  locked: boolean;
-  reply_count: number;
-  channel_name: string;
-}
+import { useThreadActivity } from './useThreadActivity';
 
 /* ── Service Status List ── */
 function ServiceStatusList() {
@@ -174,37 +166,12 @@ function ShutdownControl() {
 
 /* ── Thread Management ── */
 function ThreadManagement() {
-  const [threads, setThreads] = useState<ThreadSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const fetchThreads = useCallback(async () => {
-    try {
-      const res = await fetch('/api/wardroom/activity?limit=10&sort=recent');
-      const data = await res.json();
-      setThreads((data.threads || []).map((t: any) => ({
-        id: t.id,
-        title: t.title,
-        author_callsign: t.author_callsign || t.author_id,
-        locked: t.locked,
-        reply_count: t.reply_count,
-        channel_name: t.channel_name || '',
-      })));
-    } catch { /* swallow */ }
-    setLoading(false);
-  }, []);
-
-  useEffect(() => { fetchThreads(); }, [fetchThreads]);
-
-  // BF-1121 (#2034 F39): the row changes when the vessel's answer says so; any other answer shows under the row.
-  const { lockOf, toggleLock } = useThreadLocks((threadId, locked) => {
-    setThreads(prev => prev.map(t => (t.id === threadId ? { ...t, locked } : t)));
-  });
-
-  if (loading) return <div style={{ fontSize: 9, color: '#555' }}>Loading...</div>;
-  if (threads.length === 0) return <div style={{ fontSize: 9, color: '#555', fontStyle: 'italic' }}>No threads</div>;
+  const { list, threads, readAgain, lockOf, toggleLock } = useThreadActivity(10);
 
   return (
     <div>
+      <ListReadLine label="Ward Room threads" read={list} onRetry={readAgain} />
+      {list.status === 'empty' && <div style={{ fontSize: 9, color: '#555', fontStyle: 'italic' }}>No threads</div>}
       {threads.map(t => (
         <div key={t.id} style={{
           display: 'flex', flexWrap: lockOf(t.id).text ? 'wrap' : undefined, alignItems: 'center', gap: 6,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../../store/useStore';
 import { jsonPost } from '../../utils/crewScopeFetch';
+import { ListReadLine } from '../ui/ListReadLine';
 import { UnsentLine } from './UnsentLine';
 import { timeAgo } from './timeAgo';
 import { handBack, newThreadDraft, postOutcome } from './wardRoomRefusal';
@@ -8,6 +9,8 @@ import { ArrowUp, Comment } from '../icons/Glyphs';
 
 export function WardRoomThreadList() {
   const threads = useStore(s => s.wardRoomThreads);
+  const read = useStore(s => s.wardRoomThreadsRead);
+  const readAgain = useStore(s => s.refreshWardRoomThreads);
   const activeChannel = useStore(s => s.wardRoomActiveChannel);
   const channels = useStore(s => s.wardRoomChannels);
   const selectThread = useStore(s => s.selectWardRoomThread);
@@ -53,8 +56,10 @@ export function WardRoomThreadList() {
         # {channelName}
       </div>
 
+      {/* BF-1151 (#2034 F388): above the scrolled rows, so scrolling them does not move it away. */}
+      <ListReadLine label="Threads" read={read} onRetry={readAgain} />
       <div style={{ flex: 1, overflowY: 'auto' }}>
-        {threads.length === 0 && (
+        {read.status === 'empty' && (
           <div style={{ padding: 16, color: '#666680', fontSize: 12, textAlign: 'center' as const }}>
             No threads yet
           </div>
