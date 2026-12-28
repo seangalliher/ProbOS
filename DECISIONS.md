@@ -10,6 +10,17 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1650 -- AD-1351: a model profile per crew member over the ship's tier table (2026-12-27, #1650)
+- **The rule.** A profile's model is one attempt in front of the ship's fallback chain, at the first tier the stakes floor admits, and only within the cost ceiling. A model without a known price fits no ceiling.
+- **Keyed by agent type.** Crew members pick their own callsigns, so a callsign key would let a member pick her model.
+- **A client wrapper carries the identity**, and only for a member with a profile. Without one she holds the ship's client object itself.
+- **Not in the registry.** A profile model registered there would be a candidate for the whole crew.
+- **Her model is not the tier.** Its failures and answers stay out of the tier's health. An empty reply of hers is no answer, on a native endpoint too.
+- **The stop table knows a forwarder.** The wrapper passes a caller's model call on, so its row in the AD-1343 table is `forward:`. The test holds that it makes one call and awaits nothing else. It stays a `BaseLLMClient`, so the AD-1346 list of model clients names it too.
+- **The config file is the only way in.** The settings route refuses the map.
+- **Judges.** A judge is compared with every model the crew uses. Slice 2 adds the profile models to that set before judged work runs on them.
+- **Accepted.** A slow model costs its timeout before the ship's model is asked; the spend record has no price for a model that is not also a ship tier model.
+
 ### #1531 -- AD-1329: a run is reduced from the evidence it already leaves (2026-12-28, #1531)
 - **The rule.** Records are joined on equal recorded ids only. A missing link is a gap in the graph, never a guess and never an error.
 - **Whose trace.** A trace belongs to a run only when it holds all the run's recorded calls and no other recorded run or stored trace makes the same claim. All recorded runs are asked, whatever id the reader was given. A search that was cut, or that met a trace it could not read, links nothing.

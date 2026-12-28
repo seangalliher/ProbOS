@@ -1,5 +1,13 @@
 # ProbOS Progress
 
+**#1650 (2026-12-27), AD-1351 slice 1 -- a crew member can have her own model.**
+- **Why.** The router picked a model by tier alone, so a crew reviewer and a crew builder always shared one, and a model could not be tried on one member.
+- **Change.** `model_routing.crew_model_profiles` maps an agent type to a model per tier (fast, standard, deep). Her model is asked first on that tier's endpoint; if it does not answer, the ship's chain runs as before. The cost ceiling and the stakes floor hold, and a model without a known price fits no ceiling.
+- **Record.** Each text-tier call of a member with a profile logs and reports which model answered, a cached reply too. The reply cache keeps models apart. Her model's failures do not count in the tier's health.
+- **Off by default.** No profile ships. With none, requests, events and cache keys are what they were. The map is set in the config file only; the settings route refuses it.
+- **Still to come, slice 2.** Dispatched and delegated work, chain steps and the second passes of a direct message do not follow a profile yet, and the judges' list of crew models does not name one. Set no profile before that slice; it ends #1650.
+- **Contract.** `prompts/ad-1351-per-crew-model-profile.md`. Tests: `tests/test_ad1351_crew_model_profile.py`, `tests/test_ad1351_no_profile_golden.py`.
+
 **#1531 (2026-12-28), AD-1329 -- one stored run reads as one graph.**
 - **Why.** What a run did was spread over tool rows, trace blobs and work items, and nothing joined them.
 - **Change.** `probos trace reduce RUN` and `GET /api/traces/runs/{run}` give model requests, tool calls, what the model sent and received, and delegated children with their retries. RUN is a run id, a trace ref or a work item id. Every node names its raw record.
