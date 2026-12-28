@@ -1,10 +1,14 @@
 /* BF-1146 and BF-1147 (#2034): the vessel's work-item routes, for cases that mount a screen on the real store, the real
  * reconciler and the real ownership read. It knows these requests:
- *   POST /api/work-items, /api/work-items/{id}/transition, /api/work-items/{id}/assign, /api/work-items/from-template/{id}
+ *   POST /api/work-items, /api/work-items/{id}/transition, /api/work-items/from-template/{id}
  *        the answers a case planned, in the order of the requests. An answer is not bound to the change it answers, so a
  *        case plans a confirmation only for a change that the vessel can take
  *   GET  /api/work-items?..., /api/work-items/{id}, /api/work-items/{id}/owned-steps
  *        from `items`; every item is unmanaged
+ *   GET  /api/work-types
+ *        the answers a case planned, one each; after them the built-in types and `field_repair` (BF-1149)
+ *   GET  /api/recreation/active
+ *        no game; a state snapshot asks for it
  *   GET  /api/agent/{id}/workspace
  *        code execution is off
  * Any other request, and a POST for which nothing is planned, gets a 404 and is kept in `unexpected`. */
@@ -12,6 +16,7 @@ import { act } from '@testing-library/react';
 import { vi } from 'vitest';
 import type { WorkItemView } from '../../store/types';
 import { useStore, workItemReconciler } from '../../store/useStore';
+import { BUILTIN_TYPES, FIELD_REPAIR, typesAnswer } from './workTypes';
 
 export type PlannedAnswer = () => Response | Promise<Response>;
 
@@ -22,13 +27,15 @@ export interface WorkItemNetwork {
   readonly unexpected: string[];
   /** Answers for the next POSTs, one each. */
   plan(...answers: PlannedAnswer[]): void;
+  /** Answers for the next reads of the work types, one each. */
+  planTypes(...answers: PlannedAnswer[]): void;
   /** The next POST stays unanswered until the returned function is called. */
   hold(): (response: Response) => void;
   /** The vessel takes the change: the item is patched and served. */
   take(id: string, patch: Partial<WorkItemView>): () => Response;
 }
 
-const POST_ROUTE = /^\/api\/work-items(\/from-template\/[^/]+|\/[^/]+\/(transition|assign))?$/;
+const POST_ROUTE = /^\/api\/work-items(\/from-template\/[^/]+|\/[^/]+\/transition)?$/;
 const OWNED_ROUTE = /^\/api\/work-items\/([^/?]+)\/owned-steps$/;
 const ITEM_ROUTE = /^\/api\/work-items\/([^/?]+)$/;
 const LIST_ROUTE = /^\/api\/work-items\?/;
@@ -56,9 +63,20 @@ export async function settled(): Promise<void> {
   await act(async () => { await workItemReconciler.whenIdle(); });
 }
 
+/** Waits until a list of work types is in the store, for at most 20 turns. It does not fail by itself, so that a case fails
+ *  on what the card shows. */
+export async function typesSettled(): Promise<void> {
+  await act(async () => {
+    for (let turn = 0; turn < 20 && useStore.getState().workTypeDefinitions === null; turn += 1) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  });
+}
+
 export function installWorkItemNetwork(seed: readonly WorkItemView[]): WorkItemNetwork {
   const items = new Map(seed.map(item => [item.id, item]));
   const planned: PlannedAnswer[] = [];
+  const plannedTypes: PlannedAnswer[] = [];
   const posts: Array<[string, unknown]> = [];
   const reads: string[] = [];
   const unexpected: string[] = [];
@@ -75,9 +93,11 @@ export function installWorkItemNetwork(seed: readonly WorkItemView[]): WorkItemN
     return answer ? answer() : missing(`POST ${url}`);
   };
 
-  const answerGet = (url: string): Response => {
+  const answerGet = (url: string): Response | Promise<Response> => {
     reads.push(url);
     if (WORKSPACE_ROUTE.test(url)) return Response.json({ enabled: false });
+    if (url === '/api/work-types') return (plannedTypes.shift() ?? typesAnswer([...BUILTIN_TYPES, FIELD_REPAIR]))();
+    if (url === '/api/recreation/active') return Response.json({ game: null });
     if (LIST_ROUTE.test(url)) {
       const query = new URLSearchParams(url.slice(url.indexOf('?')));
       const rows = [...items.values()].filter(item => (
@@ -102,10 +122,10 @@ export function installWorkItemNetwork(seed: readonly WorkItemView[]): WorkItemN
       ? answerPost(String(input), JSON.parse(String(init.body)))
       : answerGet(String(input))
   )));
-  // The store logs each request that failed. Only that log is taken away; any other error is printed.
+  // The store logs each request that failed. Only those logs are taken away; any other error is printed.
   const print = console.error;
   vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-    if (!String(args[0]).startsWith('Work item request failed')) print(...args);
+    if (!/^(Work item request failed|Failed to fetch work types)/.test(String(args[0]))) print(...args);
   });
   useStore.setState({
     workItems: [...items.values()], workBookings: [], bookableResources: [], workTemplates: [], scheduledTasks: [],
@@ -115,6 +135,7 @@ export function installWorkItemNetwork(seed: readonly WorkItemView[]): WorkItemN
   return {
     items, posts, reads, unexpected,
     plan: (...answers) => { planned.push(...answers); },
+    planTypes: (...answers) => { plannedTypes.push(...answers); },
     hold: () => {
       let release!: (response: Response) => void;
       const answer = new Promise<Response>((resolve) => { release = resolve; });

@@ -6,6 +6,9 @@ vi.mock('../store/useStore', () => {
   const state: any = {
     wardRoomThreads: [],
     wardRoomActiveChannel: 'ch1',
+    wardRoomThreadsRead: { // BF-1151: how the read of the list stands
+      identity: 'ch1', status: 'ready', data: [], refreshing: false, stale: false, observedAt: 0, lastSuccess: 'ready', retryable: false,
+    },
     wardRoomChannels: [{ id: 'ch1', name: 'ship' }],
     selectWardRoomThread: vi.fn(),
     refreshWardRoomThreads: vi.fn(),

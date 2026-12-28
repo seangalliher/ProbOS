@@ -247,7 +247,6 @@ export default function WorkBoard() {
   const moveWorkItem = useStore(s => s.moveWorkItem);
   const createWorkItem = useStore(s => s.createWorkItem);
   const confirmValueContext = useStore(s => s.confirmWorkItemValueContext);
-  const assignWorkItem = useStore(s => s.assignWorkItem);
   const createFromTemplate = useStore(s => s.createFromTemplate);
   const fetchWorkTemplates = useStore(s => s.fetchWorkTemplates);
 

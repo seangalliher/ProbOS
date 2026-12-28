@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useStore } from '../store/useStore';
-import type { WorkItemView, BookableResourceView, BookingView, Agent } from '../store/types';
+import type { WorkItemView, BookingView, Agent } from '../store/types';
 
 const makeItem = (overrides: Partial<WorkItemView> = {}): WorkItemView => ({
   id: 'wi-1', title: 'Test task', description: '', work_type: 'task',
@@ -88,16 +88,6 @@ describe('ProfileWorkTab store (AD-497)', () => {
     useStore.setState({ workItems: [] });
     const mine = useStore.getState().workItems!.filter(w => w.assigned_to === 'res-1');
     expect(mine).toHaveLength(0);
-  });
-
-  it('bookableResources provides agent list for reassign', () => {
-    const resources: BookableResourceView[] = [
-      { resource_id: 'res-1', resource_type: 'crew', agent_type: 'SecurityAgent', callsign: 'Worf', capacity: 1, calendar_id: null, department: 'Security', characteristics: [], display_on_board: true, active: true },
-      { resource_id: 'res-2', resource_type: 'crew', agent_type: 'EngineeringAgent', callsign: 'LaForge', capacity: 1, calendar_id: null, department: 'Engineering', characteristics: [], display_on_board: true, active: true },
-    ];
-    useStore.setState({ bookableResources: resources });
-    const available = useStore.getState().bookableResources!.filter(r => r.active && r.display_on_board);
-    expect(available).toHaveLength(2);
   });
 });
 

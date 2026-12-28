@@ -6,14 +6,17 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { ArrowRight, ArrowLeft, Close, Dock, Undock, Maximize, Restore } from '../icons/Glyphs';
 import { closedSurfaceProps, useFocusReturnOnClose, useOverlayLifecycle } from '../ui/overlay';
 import { IconButton } from '../ui/IconButton';
+import { ListReadLine } from '../ui/ListReadLine';
+import type { WardRoomDmChannel } from '../../store/wardRoomLists';
 import { navFocusTarget } from '../shell/navAnchors';
 import { TOP_BAND_BOTTOM } from '../shell/topBand';
 
-/** AD-485/BF-054/BF-080: DM Activity Log — chronological feed with navigation */
+/** AD-485/BF-054/BF-080: DM Activity Log — chronological feed with navigation. BF-1151 (#2034 F321): above it, the line of a
+ *  list that is read for the first time or could not be read. */
 function DmActivityLog() {
   const dmChannels = useStore(s => s.wardRoomDmChannels);
+  const read = useStore(s => s.wardRoomDmRead);
   const refresh = useStore(s => s.refreshWardRoomDmChannels);
-  const selectDm = useStore(s => s.selectDmChannel);
   const isOpen = useStore(s => s.wardRoomOpen);
 
   // BF-054 / AD-613: auto-refresh only when DM tab is visible AND panel is open
@@ -24,13 +27,21 @@ function DmActivityLog() {
     return () => clearInterval(interval);
   }, [refresh, isOpen]);
 
-  if (dmChannels.length === 0) {
-    return (
-      <div style={{ padding: '16px', color: '#8888a0', fontSize: 11, textAlign: 'center' }}>
-        No DM activity yet. Crew members can initiate direct messages with each other.
-      </div>
-    );
-  }
+  return (
+    <>
+      <ListReadLine label="DM log" read={read} onRetry={refresh} />
+      {read.status === 'empty' && (
+        <div style={{ padding: '16px', color: '#8888a0', fontSize: 11, textAlign: 'center' }}>
+          No DM activity yet. Crew members can initiate direct messages with each other.
+        </div>
+      )}
+      {dmChannels.length > 0 && <DmFeed dmChannels={dmChannels} />}
+    </>
+  );
+}
+
+function DmFeed({ dmChannels }: { dmChannels: WardRoomDmChannel[] }) {
+  const selectDm = useStore(s => s.selectDmChannel);
 
   // Flatten all threads from all DM channels into a chronological feed
   const allEntries: { channel: any; thread: any }[] = [];
