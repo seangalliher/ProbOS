@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1650 -- AD-1351 slice 2: whose model speaks, and which models a judge is compared with (2026-12-28, #1650)
+- **The one who runs, not the one who asked.** Each path takes the client of the member it speaks for at the place of the call, so a delegate never speaks with the delegator's model.
+- **A judge of crew work is compared with every model the crew runs on**, whoever did the work: the ship's text tiers and all profile models.
+- **The procedure judge is the exception.** The dream services write procedures on the ship's client. A wider set would switch off the rule that only independent judgements count as soon as one member runs on the judge's family.
+- **Accepted.** A profile on the judge's family, or on a family the ship does not know, takes the word independent from every crew verdict.
+
 ### BF-1152 -- a test that reads audit rows waits for them; the product's drain bound stays short (2026-12-28, #2294)
 - **The rule.** The tier-audit drain is a courtesy wait: the records are evidence, not control. A test that needs the rows patches the bound above the event log's own write budget. A test about the bound keeps the real value.
 - **Rejected.** A longer bound in the product (it would lengthen real turns), an autouse patch, and a poll in each test.

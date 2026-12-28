@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**#1650 (2026-12-28), AD-1351 slice 2 -- a crew member's model speaks for her on every text path.**
+- **Why.** After slice 1 a profile held on a member's own client only. Dispatched and delegated work, chain steps and the second passes of a direct message still used the ship's model or the delegator's.
+- **Change.** The tool loop, the four chain steps, the answer over search results, the second look at a draft and the one-sentence revision ask the model of the member they speak for. Delegated work runs on the delegate's model.
+- **Judges.** The crew verifier, its two reports and the group chat's model signal compare with every model a profile names. The procedure judge keeps the ship's tiers, so a profile cannot loosen its gate.
+- **Off by default.** No profile ships, and with none nothing changes. The issue ends here; vision tiers, elastic workers (#1335) and model trials (#1889) are not part of it.
+- **Contract.** `prompts/ad-1351-s2-the-paths-that-use-the-ships-client-for-a-member.md`. Tests: `tests/test_ad1351_s2_judges_crew_set.py`, `tests/test_ad1351_s2_paths_of_a_member.py`, `tests/test_ad1351_s2_shared_history_model.py`.
+
 **BF-1152 (2026-12-28), #2294 -- ten tier-audit tests wait for the event log's writes, not for 0.25 s.**
 - **Cause.** The audit sink's drain gives up after 0.25 s by design. Ten test nodes need rows from a real event log right after it. In the night of 2026-12-28 the writes of one of them had not finished when its bounded drains returned; that turned the night red and froze both lanes' merges.
 - **Change.** The bound is 30 s for those ten nodes, and for six more that share their log set-up and need no row. The product keeps 0.25 s, and the test of the bound itself keeps the real value. The flake record holds the pair as class A.
