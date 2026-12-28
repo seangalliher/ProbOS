@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1907 S3 -- BF-1016: a decided block outlives the chain's self-critique (2026-12-28, #1907)
+- **REFLECT may silence a draft, not quietly drop part of it.** On a proactive think, a rewrite that loses a decided block is discarded and the draft kept, as BF-934 already does for the re-reflect. The cost is REFLECT's other edits.
+- **A withdrawal is decided once, from COMPOSE's draft.** On a decided proactive think, a draft that withdraws and carries no block posts nothing, so a suppress verdict or a rewrite could only erase or change its reason; neither replaces it. REFLECT's text is not compared with it. The two deterministic checks still apply.
+- **One source for the decision's text.** COMPOSE and the single call share the lines in `action_billets.py`; the proposal paragraph stays where AD-651a put it.
+
 ### BF-1151 -- a Ward Room list that could not be read says so (2026-12-28, #2034 F311, F321, F388)
 - **The rule.** The thread lists of the Bridge and of the System view, the DM channels and a channel's threads use the shared resource model of AD-1312 (`readResource`, `ResourceStatus`). An error answer, a body that is not the list, and no answer within 15 s are failures, and the list says so in its own place, with Retry unless the answer denied access or said in an availability envelope that the shared model accepts that the resource is disabled. The words for an empty list appear only after a read that answered with an empty list. While the Ward Room is not running the vessel still answers with an empty list, and the page cannot tell the difference.
 - **What stays on screen.** S1a-D4 holds: a failed read keeps the same list's earlier rows and marks them old. After a denied answer the shared model drops what it held (F167): the Ward Room's two lists then keep their rows without the mark, and the thread lists of the Bridge and of the System view lose theirs. A later failure does not bring back what was held. A good read does, or a return to a channel whose list is still fresh. Another channel's rows are not an earlier reading of this list, so they go when the Captain chooses a channel, before the read.

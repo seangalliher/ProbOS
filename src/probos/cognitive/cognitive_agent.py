@@ -34,7 +34,7 @@ from probos.cognitive.attention import AttentionBid, ContextAssembler, estimate_
 from probos.cognitive import context_manifest  # AD-1357
 from probos.cognitive.live_call import LIVE_CALL_PARAM, VISUAL_FOLLOW_THROUGH_PARAM, live_call_block  # AD-1436
 from probos.cognitive.action_accounting import CATEGORY as INTENDED_ACTIONS_CATEGORY, intended_tags, record_declared  # BF-934
-from probos.cognitive.action_billets import decision_billet  # BF-934
+from probos.cognitive.action_billets import WITHDRAWN_MARKER, decision_billet  # BF-934; the marker: BF-1016
 from probos.cognitive.proposal_block import parse_proposal_block  # BF-934
 from probos.cognitive.cycle_cause import OUTCOME_ERROR, classify_cause, cycle_outcome, record_cycle_cause  # AD-1393 S1a
 from probos.cognitive.tiered_knowledge import TieredKnowledgeLoader
@@ -490,6 +490,23 @@ def _actions_lost(original: str, rewrite: str) -> list[str]:
     kept = _action_markers_in(rewrite)
     unfileable = parse_proposal_block(original).valid and not parse_proposal_block(rewrite).valid
     return [tag for tag in _action_markers_in(original) if tag not in kept or (tag == "proposal" and unfileable)]
+
+
+def _withdraws(text: object) -> bool:
+    """BF-1016: *text* carries BF-976's withdrawal line and no action block."""
+    return isinstance(text, str) and WITHDRAWN_MARKER in text and not _action_markers_in(text)
+
+
+def _decision_lost(draft: object, rewrite: object, decided: Sequence[str]) -> list[str]:
+    """BF-1016 (#1907): the *decided* actions whose block COMPOSE's *draft* carries and REFLECT's *rewrite* loses (``_actions_lost``), or [].
+
+    A rewrite that is silence loses nothing here: REFLECT may silence a draft, and the ledger records ``no_response``."""
+    if not isinstance(draft, str):
+        return []
+    text = rewrite if isinstance(rewrite, str) else ""  # REFLECT's "output" is whatever its JSON holds
+    if "[NO_RESPONSE]" in text and not _action_markers_in(text):
+        return []
+    return [tag for tag in _actions_lost(draft, text) if tag in decided]
 
 
 # BF-922 (#1639): set on the observation while a single call answers for a chain
@@ -6558,8 +6575,16 @@ class CognitiveAgent(BaseAgent):
             r for r in results
             if r.sub_task_type == _SubTaskType.EVALUATE and r.success and r.result
         ]
+        # BF-1016 (#1907): the triage's decision and COMPOSE's draft. The decision is empty for any other intent and for an unseeded chain.
+        decided = decided_actions(seeds) if observation.get("intent") == "proactive_think" else []
+        draft = next(
+            (r.result.get("output", "") for r in reversed(results) if r.sub_task_type == _SubTaskType.COMPOSE and r.success and r.result), "",
+        )
+        # A draft that withdraws the decision posts nothing and carries nothing out, so it stands as written: a model's suppress verdict and REFLECT do not replace it.
+        withdrawn = bool(decided) and _withdraws(draft)
         for eval_r in evaluate_results:
-            if eval_r.result.get("recommendation") == "suppress":
+            # BF-191 and BF-204 (``rejection_reason``) stop a withdrawal as they stop any output.
+            if eval_r.result.get("recommendation") == "suppress" and not (withdrawn and "rejection_reason" not in eval_r.result):
                 rejection = eval_r.result.get("rejection_reason", "quality_gate")
                 # BF-922 (#1639): name the agent, so a suppression can be attributed from the log.
                 logger.info(
@@ -6590,9 +6615,16 @@ class CognitiveAgent(BaseAgent):
             r for r in results
             if r.sub_task_type == SubTaskType.COMPOSE and r.success
         ]
-        if reflect_results:
+        if reflect_results and not withdrawn:  # BF-1016: a withdrawal is COMPOSE's own text, the next branch
             llm_output = reflect_results[-1].result.get("output", "")
             tier_used = reflect_results[-1].tier_used
+            lost = _decision_lost(draft, llm_output, decided)
+            if lost:
+                logger.warning(
+                    "BF-1016: REFLECT for %s %s left out %s of the decision; the draft is kept",
+                    self.agent_type, getattr(self, "callsign", "") or self.agent_type, lost,
+                )
+                llm_output, tier_used = draft, compose_results[-1].tier_used
         elif compose_results:
             llm_output = compose_results[-1].result.get("output", "")
             tier_used = compose_results[-1].tier_used
@@ -6604,6 +6636,13 @@ class CognitiveAgent(BaseAgent):
             ]
             llm_output = "\n".join(parts)
             tier_used = results[-1].tier_used if results else ""
+
+        if decided:  # BF-1016: tells a block that was never written from one that was lost later or refused by the extractor
+            logger.info(
+                "BF-1016: think %s of %s decided %s; the draft carries %s; the output carries %s",
+                observation.get("intent_id", ""), self.agent_type, intended_tags(decided),
+                _action_markers_in(str(draft)), _action_markers_in(str(llm_output)),
+            )
 
         # AD-645 Phase 3: Extract composition brief for metacognitive storage
         _composition_brief = None
