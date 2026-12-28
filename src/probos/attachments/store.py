@@ -99,6 +99,15 @@ class AttachmentStore(Protocol):
         """
         ...
 
+    async def list_unindexed(self, mime: str) -> list[tuple[str, float]]:
+        """AD-1329 (#1531): return ``[(content_hash, modified_at)]`` for the
+        stored blobs of this MIME type that the origin index does not hold,
+        oldest first; empty when the index is whole. A reader that must see
+        every blob of an origin asks this before ``list_by_origin``. Raises
+        when the store cannot tell.
+        """
+        ...
+
     async def total_size_bytes(self) -> int:
         """AD-733-1: return the total bytes occupied by the store."""
         ...

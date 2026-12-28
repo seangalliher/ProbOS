@@ -23,6 +23,9 @@ the per-turn link AD-1203 asks for. That link needs the ref to travel from
 across the mesh and is deliberately not attempted here; the crew path already
 records the ref (``fault_report.tool_trace_ref``), the 1:1 DM path drops it.
 
+AD-1329 (#1531) added ``/runs/{run}``, which joins a run's tool rows, its trace
+and its delegated children into one graph.
+
 Strictly read-only: these routes decode and summarise what is already stored
 and mutate nothing.
 """
@@ -36,8 +39,9 @@ from dataclasses import asdict
 from typing import Any, Protocol
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
+from probos.cognitive.run_evidence import InvalidRunIdentity, reduce_stored_run
 from probos.cognitive.trace_analysis import (
     analyse_trace,
     load_trace,
@@ -187,6 +191,43 @@ async def list_traces(
             record["summary"] = _summary_dict(decoded, max_requests=_LIST_REQUESTS_MAX)
         out.append(record)
     return {"traces": out, "total": len(entries or [])}
+
+
+@router.get("/runs/{run}")
+async def get_run_graph(
+    run: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+    runtime: Any = Depends(get_runtime),
+) -> Response:
+    """AD-1329 (#1531): one run as a graph of model requests, tool calls, items and delegations.
+
+    ``run`` is a run id, a trace ref or a work item id. The body is the reducer's own bytes, the same as
+    ``probos trace reduce`` writes. 404 carries a graph too: its gaps say what was looked for. Authorization comes
+    before any storage access, as on ``/{ref}/consulted``.
+    """
+    no_store = {"Cache-Control": "no-store"}
+    try:
+        await require_crew_scope(request, authorization, runtime)
+    except HTTPException as exc:
+        return JSONResponse(
+            status_code=exc.status_code, content={"detail": "Crew authorization required"}, headers=no_store,
+        )
+    try:
+        graph = await reduce_stored_run(
+            run, data_dir=runtime.data_dir, attachments=getattr(runtime, "attachment_store", None),
+        )
+        body = graph.to_bytes()
+    except InvalidRunIdentity:
+        return JSONResponse(status_code=400, content={"detail": "Invalid run identity"}, headers=no_store)
+    except Exception as exc:
+        logger.warning(
+            "AD-1329: a run could not be reduced (%s); returning a sanitised 500", type(exc).__name__,
+        )
+        return JSONResponse(status_code=500, content={"detail": "Could not reduce the run"}, headers=no_store)
+    return Response(
+        content=body, status_code=200 if graph.found else 404, media_type="application/json", headers=no_store,
+    )
 
 
 @router.get("/{ref}")

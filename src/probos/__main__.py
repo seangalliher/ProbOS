@@ -68,6 +68,7 @@ if TYPE_CHECKING:
 
     import httpx
 
+    from probos.cognitive.run_reducer import RunGraph
     from probos.config import SystemConfig
     from probos.knowledge.records_git_reading import RecordsGitReading  # BF-1009
     from datetime import datetime
@@ -4053,6 +4054,45 @@ def _show_promotion_plan(
     return 0
 
 
+def _cmd_trace(args: argparse.Namespace) -> int:
+    """Handle ``probos trace reduce RUN`` (AD-1329, #1531): print one run's graph. Read-only.
+
+    0 printed; 1 nothing was found (the graph still names its gaps); 2 a bad id. The vessel keeps attachments in the
+    configured folder whatever its data directory is, so a copy's own folder is used only when ``--data-dir`` has one.
+    """
+    from probos.attachments.store import _resolve_attachments_dir
+    from probos.cognitive.run_evidence import InvalidRunIdentity
+
+    config, _ = _load_config_with_fallback(getattr(args, "config", None))
+    chosen = getattr(args, "data_dir", None)
+    data_dir = (chosen or _default_data_dir()).resolve()
+    root = data_dir / "attachments"
+    if chosen is None or not root.is_dir():
+        root = _resolve_attachments_dir(config.attachments.attachments_dir)
+    try:
+        graph = asyncio.run(_reduce_run(args.run, data_dir, root))
+    except InvalidRunIdentity:
+        print("RUN is a run id, a trace ref or a work item id.", file=sys.stderr)
+        return 2
+    sys.stdout.flush()
+    sys.stdout.buffer.write(graph.to_bytes())  # the route's exact bytes: text mode would translate a line end
+    sys.stdout.buffer.flush()
+    return 0 if graph.found else 1
+
+
+async def _reduce_run(run: str, data_dir: Path, attachments_root: Path) -> RunGraph:
+    """AD-1329: the attachment store makes its folder when built, so it is built only over one that exists."""
+    from probos.attachments.filesystem_store import FilesystemAttachmentStore
+    from probos.cognitive.run_evidence import reduce_stored_run
+
+    store = FilesystemAttachmentStore(attachments_root) if attachments_root.is_dir() else None
+    try:
+        return await reduce_stored_run(run, data_dir=data_dir, attachments=store)
+    finally:
+        if store is not None:
+            store.close()
+
+
 def _cmd_archive(args: argparse.Namespace) -> int:
     """Handle ``probos archive erase ENTRY_ID --reason TEXT`` (AD-1341 S1): the Captain's erasure.
 
@@ -4927,6 +4967,16 @@ def main() -> None:
         "--config", "-c", type=Path, default=argparse.SUPPRESS, help="Path to config YAML",
     )
 
+    # --- probos trace (AD-1329): what one stored run did ---
+    trace_parser = subparsers.add_parser("trace", help="Read stored run evidence (AD-1329)")
+    trace_sub = trace_parser.add_subparsers(dest="trace_cmd", required=True)
+    trace_reduce = trace_sub.add_parser(
+        "reduce", help="Print one run as a graph of model requests, tool calls and delegations",
+    )
+    trace_reduce.add_argument("run", type=str, help="A run id, a trace ref or a work item id")
+    trace_reduce.add_argument("--config", "-c", type=Path, default=argparse.SUPPRESS, help="Path to config YAML")
+    trace_reduce.add_argument("--data-dir", type=Path, default=argparse.SUPPRESS, help="Data directory")
+
     args = parser.parse_args()
 
     if args.command in ("setup", "model"):
@@ -4989,6 +5039,10 @@ def main() -> None:
     if args.command == "reset":
         import sys
         sys.exit(_cmd_reset(args))  # AD-1341 S1: 1 refused, 2 a bad --skip-promotion
+
+    if args.command == "trace":  # AD-1329
+        import sys
+        sys.exit(_cmd_trace(args))
 
     if args.command == "archive":  # AD-1341 S1: the Captain's erasure
         import sys
