@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1537 -- AD-1333 slice 1: a script calls read-only tools as its agent (2026-12-28, #1537)
+
+**Decision.** `ship.call` uses the calling agent's own executor object, offer and identity. The loop builds that capability at the `run_python` call; nothing else can supply it. The default tools are `ROUTINE_TOOL_IDS` less the two that act on the conversation, because READ permission does not tell a read tool from a write tool: every direct call is checked at READ.
+
+**Record.** A script's calls are a run of their own whose parent is the `run_python` call. With the agent's run id they would unlink the agent's trace, since a run claims a trace only if the trace holds all its calls.
+
+**Limit.** This governs `ship.call`. A Tier-1 script keeps the host account's file access and sockets.
+
 ### #1650 -- AD-1351 slice 2: whose model speaks, and which models a judge is compared with (2026-12-28, #1650)
 - **The one who runs, not the one who asked.** Each path takes the client of the member it speaks for at the place of the call, so a delegate never speaks with the delegator's model.
 - **A judge of crew work is compared with every model the crew runs on**, whoever did the work: the ship's text tiers and all profile models.

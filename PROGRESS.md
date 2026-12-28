@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**#1537 (2026-12-28), AD-1333 slice 1 -- a script can call the ship's read-only tools.**
+- **Why.** A question that needs many reads cost one model turn per read, and every result went through the conversation.
+- **Change.** In `run_python`, `ship.call(tool_id, params)` runs one of the agent's own read-only tools and `ship.tools()` lists them. Each call goes through the agent's own executor and offer, so it is refused wherever a direct call is. One script has caps on calls, result bytes and time.
+- **Record.** The nested calls are their own run, and the run graph shows them under the script.
+- **Off by default** (`execution.ship_call_enabled`). A script's own file and network access is outside this.
+- **Next.** Slice 2: a per-run grant for write, shell and delegation tools. #1537 stays open.
+
 **#1650 (2026-12-28), AD-1351 slice 2 -- a crew member's model speaks for her on every text path.**
 - **Why.** After slice 1 a profile held on a member's own client only. Dispatched and delegated work, chain steps and the second passes of a direct message still used the ship's model or the delegator's.
 - **Change.** The tool loop, the four chain steps, the answer over search results, the second look at a draft and the one-sentence revision ask the model of the member they speak for. Delegated work runs on the delegate's model.
