@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1149 -- the Work tab offers only the moves a work item's type allows (2026-12-28, #2034 F394 and F395)
+- **The rule.** On a blocked or failed card of the Work tab, Cancel and Retry follow the item's work type as the vessel applies it. A status that the type lists as terminal allows neither. Otherwise Cancel needs a transition to `cancelled`, and Retry needs a failed item and a transition to `open`. A type that is not in the vessel's list keeps Cancel, and Retry on a failed card. Where the list leaves neither, the card says so. This replaces BF-1146's "the buttons stay" for the Work tab; the vessel still decides each move that is sent.
+- **A failed item of a built-in type is final, and the tab does not move an assigned item to another agent.** Decided by the Architect on 2026-12-27, with no change in the vessel. Trying again, or giving the work to someone else, means a new task. A configured type can allow a move out of `failed`. The generic Reassign left the tab; managed steps keep their own.
+- **Until the types are read,** a blocked card keeps Cancel, and a failed one shows neither a button nor a claim. A failed read does not change a list that is held.
+- **A snapshot without work types does not clear them.** The event stream's snapshot carries none, so the list that was read stays. It is read again when the connection changes while the tab shows a blocked or failed card, and an older answer does not replace a list taken from a newer read.
+- **Rejected.** Disabled buttons, one request per card, and a Retry that needs a new transition in the vessel.
+
 ### #1537 -- AD-1333 slice 1: a script calls read-only tools as its agent (2026-12-28, #1537)
 
 **Decision.** `ship.call` uses the calling agent's own executor object, offer and identity. The loop builds that capability at the `run_python` call; nothing else can supply it. The default tools are `ROUTINE_TOOL_IDS` less the two that act on the conversation, because READ permission does not tell a read tool from a write tool: every direct call is checked at READ.
