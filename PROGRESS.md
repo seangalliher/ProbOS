@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**#1537 (2026-12-28), AD-1333 slice 2 -- a `run_python` call can grant its script more of the agent's tools. #1537 is done.**
+- **Why.** A script could read but not act, so work that ends in a write, a command or a delegation still took one model turn per call.
+- **Change.** `ship_tools` names the agent's other tools a script may call. Each call takes the direct call's route: offer, permissions, vote, command policy. An escalated command gives the script its reference and does not wait.
+- **Honest endings.** An answer that hides how a granted call ended says that what it did stands, and the model is told which granted calls a script made.
+- **Off by default** (`execution.ship_call_grants_enabled`, which also needs `ship_call_enabled`).
+- **Open elsewhere.** Repository guidance is still not masked: #1820.
+
 **BF-1016 S3 (2026-12-28), #1907 -- open until the live recount: the chain's compose step carries the decision.**
 - **Why.** After slices 1 and 2, 26 of 32 chain thinks still dropped a decided action (the single call: 1 of 20). COMPOSE was told the decision only for a proposal; REFLECT's rewrite replaced the draft unchecked; a reply to a short thread id never found its thread (`since=None` in a `created_at > ?` query).
 - **Change.** `compose_billet` gives COMPOSE the decision, the notebook and reply formats and the withdrawal line, from the lines the single call uses. A REFLECT rewrite that loses a decided block is discarded for the draft. A draft that withdraws the decision and carries no block stands as written. The short-id lookup passes 0.0.
