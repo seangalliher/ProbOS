@@ -142,8 +142,9 @@ class SandboxFetchBroker:
             token = payload.get("token")
             # Constant-time: the token is the only thing standing between a
             # local process and the ship's fetch capability.
+            # Compared as bytes: compare_digest raises for text that is not ASCII.
             if not isinstance(token, str) or not secrets.compare_digest(
-                token, self._token
+                token.encode("utf-8", "surrogatepass"), self._token.encode("utf-8")
             ):
                 logger.warning(
                     "AD-1221: sandbox fetch broker refused a request with an "
@@ -152,16 +153,9 @@ class SandboxFetchBroker:
                 await self._respond(writer, {"error": "unauthorized"})
                 return
 
-            url = payload.get("url")
-            if not isinstance(url, str) or not url:
-                await self._respond(writer, {"error": "no url"})
-                return
-            method = payload.get("method")
-            method = method if isinstance(method, str) and method else "GET"
-
-            result = await self._fetch(url, method)
-            self._served += 1
-            await self._respond(writer, result)
+            reply, fetched = await self._answer(payload)
+            self._served += fetched
+            await self._respond(writer, reply)
         except Exception:  # noqa: BLE001 — a broker fault must not kill the run
             logger.warning(
                 "AD-1221: sandbox fetch broker failed to serve a request; the "
@@ -176,6 +170,15 @@ class SandboxFetchBroker:
                 writer.close()
             except Exception:  # noqa: BLE001
                 pass
+
+    async def _answer(self, payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        """The reply to a request whose token was right, and how many fetches it was. AD-1333 answers more kinds."""
+        url = payload.get("url")
+        if not isinstance(url, str) or not url:
+            return {"error": "no url"}, 0
+        method = payload.get("method")
+        method = method if isinstance(method, str) and method else "GET"
+        return await self._fetch(url, method), 1
 
     async def _read_request(
         self, reader: asyncio.StreamReader

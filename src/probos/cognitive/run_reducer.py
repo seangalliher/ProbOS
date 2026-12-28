@@ -27,6 +27,8 @@ STARTED = "tool_started"
 FINISHED = "tool_invoked"
 BUDGET_SPENT = "tool_record_budget_exhausted"
 DELEGATE_TOOL = "delegate_task"
+#: AD-1333: a script's own tool calls are a run whose parent is this tool's call. No model asked for them.
+SCRIPT_TOOL = "run_python"
 #: The most characters of a delegation's output that are parsed for its outcome.
 _OUTCOME_MAX_CHARS = 65_536
 
@@ -237,7 +239,10 @@ def reduce_run(evidence: RunEvidence) -> RunGraph:
         calls.extend(call for call in ordered if id(call) not in known)
         _retries(graph, ordered)
     first = _inferences(graph, rows.calls)
+    scripts = _script_runs(rows.parents, by_id)
     for run in rows.runs:
+        if run in scripts:
+            continue
         for code in ("model_input_unrecorded", "final_inference_unrecorded", "compaction_unrecorded"):
             graph.gaps.add((code, run))
     for call in calls:
@@ -247,7 +252,11 @@ def reduce_run(evidence: RunEvidence) -> RunGraph:
             duration_ms=call.duration_ms, runtime_output_chars=call.runtime_output_chars,
             inference=None if call.run is None or call.iteration is None else _inference_id(call.run, call.iteration),
         )
-    _delegations(graph, calls, _children(graph, rows.parents, by_id), first)
+        if call.run in scripts:
+            graph.edge("spawn", scripts[call.run], call.node_id)
+            graph.gaps.discard(("iteration_unrecorded", call.node_id))
+    delegated = {run: parent for run, parent in rows.parents.items() if run not in scripts}
+    _delegations(graph, calls, _children(graph, delegated, by_id), first)
     _crew(graph, evidence.items, rows, first)
     return graph.finish(evidence.identity)
 
@@ -443,6 +452,18 @@ def _inferences(graph: _Graph, calls: Iterable[_Call]) -> dict[str, str]:
         )
         first.setdefault(run, node_id)
     return first
+
+
+def _script_runs(
+    parents: Mapping[str, tuple[str, str]], by_id: Mapping[tuple[str | None, str | None], list[_Call]],
+) -> dict[str, str]:
+    """AD-1333: each script's own run, with the node of the call that ran the script."""
+    found: dict[str, str] = {}
+    for run, parent in parents.items():
+        matches = by_id.get(parent, [])
+        if len(matches) == 1 and matches[0].tool == SCRIPT_TOOL:
+            found[run] = matches[0].node_id
+    return found
 
 
 def _children(

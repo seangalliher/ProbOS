@@ -673,6 +673,9 @@ ROUTES: dict[tuple[str, str, str, str], str] = {
         "which RouteTextMask masks (AD-1337 S5, test_ad1337_reflect_route.py)",
     ("src/probos/cognitive/swe_harness/agentic_loop.py", "AgenticLoop._execute_one_tool", "invoke", "self._executor"):
         "the loop's executor: the producer seam, then the render seam (N14)",
+    ("src/probos/tools/ship_call.py", "ShipCalls._run", "invoke", "self._executor"):
+        "AD-1333: a script's call, through the executor of the loop that ran the script: the producer seam, then "
+        "RouteTextMask over the text the script is sent (test_ad1333_ship_call.py)",
     ("src/probos/cognitive/agentic_dispatch.py", "DispatchToolExecutor.invoke", "invoke", "super()"):
         "the executor itself (ToolExecutor.invoke): the producer seam masks what it returns",
     ("src/probos/execution/effect_broker.py", "_EffectDispatchMixin.dispatch", "invoke", ""):

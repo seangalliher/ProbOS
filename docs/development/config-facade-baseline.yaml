@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1929
-  field_definitions: 1932
+  canonical_dump_leaves: 1934
+  field_definitions: 1937
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: 137e6ccb28e2a6b5fd12b98a69423c5fc07dafd89914c7b76ac52bec177aa0d4
+canonical_dump_sha256: 00bc5c0d221f016fc83a37480ab50040a1d3bba4bfec9b0fcc5cf5dea96a5fad
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -1860,7 +1860,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 8c54c5560cf2ae1ef504230148492ea968b12d9dd682072e49ccee08e4dcfcfb
+    schema_sha256: f11a15f3342bfc53fd81bf8228efda888ad90c5f7300b99d38190278b18ebcfc
     fields:
     - {default: 'False', name: enabled}
     - {default: '1', name: default_tier}
@@ -1869,6 +1869,11 @@ models:
     - {default: '''data/execution/workspaces''', name: workspace_root}
     - {default: 'False', name: fetch_broker_enabled}
     - {default: '8388608', name: fetch_broker_max_body_bytes}
+    - {default: 'False', name: ship_call_enabled}
+    - {default: '100', name: ship_call_max_calls}
+    - {default: '8388608', name: ship_call_max_result_bytes}
+    - {default: '30.0', name: ship_call_timeout_seconds}
+    - {default: '120.0', name: ship_call_max_seconds}
     - {default: 'False', name: workspace_write_enabled}
     - {default: '30.0', name: timeout_seconds}
     - {default: '0.0', name: max_runtime_seconds}
@@ -3501,7 +3506,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 9d3204e8669a638a14990ea88ba6311f9e9660bd004f45552a677632159d9dcc
+    schema_sha256: 2464efe40c7f85f2438cb7106a4834d763c3a5e1c74ee923e3dc32254f3327bb
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
