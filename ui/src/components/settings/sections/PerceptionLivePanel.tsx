@@ -19,7 +19,8 @@ import {
   usePerceptionModeStore,
   type PerceptionMode,
 } from '../../../store/usePerceptionModeStore';
-import { startCameraStream, stopCameraStream } from '../../../hooks/useCameraStream';
+import { getCameraStream, startCameraStream, stopCameraStream } from '../../../hooks/useCameraStream';
+import { bindingNotes, liveCamera, missingCameraOption, readAmbientVision, type AmbientVision } from './cameraBindingNotes';
 import { startScreenStream, stopScreenStream } from '../../../hooks/useScreenStream';
 import { useScreenStore } from '../../../store/useScreenStore';
 import { Select } from '../../ui/Select';
@@ -70,6 +71,17 @@ export default function PerceptionLivePanel() {
       void refreshSourceBindings();
     }
   }, [bindingsExpanded, refreshBindings, refreshSourceBindings]);
+  // BF-1153 (#2034 F404): who has ambient vision, for the lines under a bound member. A new read ends the one before it.
+  const [vision, setVision] = useState<AmbientVision>(undefined);
+  const [visionReads, setVisionReads] = useState(0);
+  useEffect(() => {
+    if (!bindingsExpanded) return;
+    const controller = new AbortController();
+    void readAmbientVision(controller.signal).then((answer) => {
+      if (!controller.signal.aborted) setVision(answer);
+    });
+    return () => controller.abort();
+  }, [bindingsExpanded, visionReads]);
 
   if (!snapshot) return null;
 
@@ -85,6 +97,8 @@ export default function PerceptionLivePanel() {
     window.location.protocol !== 'https:' &&
     window.location.hostname !== 'localhost' &&
     window.location.hostname !== '127.0.0.1';
+
+  const live = cameraActive ? liveCamera(getCameraStream()) : null; // BF-1153
 
   // BF-298: status badge — compute from live snapshot + camera-store state.
   const perceptionEnabled = Boolean(
@@ -372,7 +386,7 @@ export default function PerceptionLivePanel() {
           >
             <button
               data-testid="perception-camera-bindings-refresh"
-              onClick={() => { void refreshBindings(); }}
+              onClick={() => { void refreshBindings(); setVisionReads((n) => n + 1); }}
               style={{
                 fontSize: 9,
                 fontWeight: 700,
@@ -402,6 +416,8 @@ export default function PerceptionLivePanel() {
               // AD-746 Layer 2: per-agent source bindings. Default
               // (absent key) = both sources; matches backend default.
               const agentSources = sourceBindings[agentId] ?? [...ALL_SOURCES];
+              const missing = bound ? missingCameraOption(deviceId, devices) : null;
+              const notes = bound ? bindingNotes(agentId, deviceId, vision, live) : [];
               return (
                 <div
                   key={agentId}
@@ -446,6 +462,8 @@ export default function PerceptionLivePanel() {
                         {d.label || d.deviceId.slice(0, 8)}
                       </option>
                     ))}
+                    {/* BF-1153: without it the select shows "(unbound)" for a camera that is bound. */}
+                    {missing !== null && <option value={deviceId}>{missing}</option>}
                   </Select>
                   {bound && (
                     <button
@@ -480,6 +498,15 @@ export default function PerceptionLivePanel() {
                     </button>
                   )}
                   </div>
+                  {notes.map((note) => (
+                    <div
+                      key={note}
+                      data-testid={`perception-binding-note-${agentId}`}
+                      style={{ color: STROKE_ENGINEERING, lineHeight: 1.4 }}
+                    >
+                      {note}
+                    </div>
+                  ))}
                   {/* AD-746 Layer 2: SOURCE BINDINGS pills (camera/screen). */}
                   <div
                     data-testid={`perception-source-bindings-row-${agentId}`}

@@ -23,6 +23,7 @@ import { resolveProfileThreadId } from './components/profile/profileThreadResolu
 import { stopCameraStream } from './hooks/useCameraStream';
 import { startVoiceActivity, stopVoiceActivity } from './audio/voiceActivity';
 import { speechMicGuard } from './audio/speechMicGuard';
+import CameraLiveIndicator from './components/perception/CameraLiveIndicator';
 import HearingStatus from './components/perception/HearingStatus';
 import { useSettingsStore } from './store/useSettingsStore';
 import { NewChatModal } from './components/chats/NewChatModal';
@@ -224,6 +225,10 @@ export default function CompactApp(): ReactElement {
           FULL HXI
         </button>
       </div>
+
+      {/* BF-1153 (#2034 F359): a live camera or screen, with REVOKE. A video call here starts the camera, and it stays on
+          when he opens another thread, where no call view shows it. */}
+      <CameraLiveIndicator placement="flow" />
 
       {/* BF-1133 (#1990): the hearing block, as a strip above the chat. It has no condition here, so it shows before
           Yeo is online, and the hearing lifecycle it runs is there whenever this root arms the speech mic. */}
