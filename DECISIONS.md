@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1158 -- a chain's journal rows take the cycle's id from the observation (2026-12-29, #2305)
+
+**Decision.** The chain executor reads `correlation_id` from the context it is given, which is the observation `perceive` built, as the single-call rows do. No signature changes.
+
+**Rejected.** A parameter of `execute` (four signatures and five callers for a value that is already there), and the context variable of AD-1360 (a second source for the same row).
+
+**The rows already written** are not rewritten, and the token-share query gets no second join: they age out after 14 days.
+
 ### AD-1399 -- a station is a ship that commands nobody: words travel, minds do not (2026-12-29, #1980)
 
 **Decision.** A starbase is a ProbOS instance that hosts rooms and keeps a log. In the first milestone it has no crew and makes no model call, and it commands nobody. A crew member never travels: signed items cross, the home ship signs each item for its crew member, and the home ship alone decides who goes ashore, when, and what reaches them (as free time, framed as data, never as an order).

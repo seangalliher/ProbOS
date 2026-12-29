@@ -339,7 +339,7 @@ class SubTaskExecutor:
         2. No episodic memory storage
         3. No trust attribution
         4. No circuit breaker events
-        5. Journal recording with dag_node_id
+        5. Journal recording with dag_node_id and the context's AD-492 ``correlation_id`` ("" when it has none; BF-1158)
         6. No nesting (handlers don't receive executor)
 
         BF-1016 (#1907): ``seed_results`` are results an earlier execution produced
@@ -647,6 +647,7 @@ class SubTaskExecutor:
                             intent_id=intent_id,
                             success=False,
                             dag_node_id=timeout_dag_id,
+                            correlation_id=context.get("correlation_id") or "",  # BF-1158: the lost attempt's cycle
                         )
                     except Exception:
                         logger.debug("BF-183: Journal recording failed for timeout step", exc_info=True)
@@ -723,6 +724,8 @@ class SubTaskExecutor:
                     intent_id=intent_id,
                     success=result.success,
                     dag_node_id=dag_node_id,
+                    # The whole context, not step_context: a step that declares context_keys is not shown the id.
+                    correlation_id=context.get("correlation_id") or "",  # BF-1158: the step's cycle
                     cached=getattr(result, "cached", False) is True,  # BF-901: a replay stays out of spend
                     token_source=getattr(result, "token_source", ""),  # BF-901: as the handler charged it
                 )
