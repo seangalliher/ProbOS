@@ -183,8 +183,9 @@ export function installSnapshot(sequence = 0, generation = GENERATION): void {
   }, sequence, generation));
 }
 
-/** The one read a `state_snapshot` makes (useStore refreshes the active game): spread it into a route
+/** The reads a `state_snapshot` makes (useStore refreshes the active game and the build queue): spread them into a route
  *  table whose test calls `installSnapshot`. */
 export const SNAPSHOT_ROUTES: Record<string, RouteHandler> = {
   'GET /api/recreation/active': { body: { game: null } },
+  'GET /api/build/queue': { body: { status: 'ok', items: [], active_count: 0 } },
 };

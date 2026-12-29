@@ -379,12 +379,14 @@ test('baseline: fresh desktop Alpha conversation preserves usable chat and Send'
     expect(sends).toHaveLength(1);
     // The baseline answers only the reads chat and Send need. Every other read is denied and pinned
     // here as an exact list, so a read the app starts making fails this test until it is classified.
-    // Denied: the Bridge's polls (approvals, faults, config, voice, extensions, recreation,
+    // Denied: the store's read of the build queue after a snapshot (BF-1155), which this test does not
+    // exercise, the Bridge's polls (approvals, faults, config, voice, extensions, recreation,
     // perception budget, DMs), which this test does not exercise, and the thread read ProfileChatTab
     // makes to bind live tool progress (AD-1174), which the DM tests answer and assert.
     // Re-pinned for #1414 item 8: 4b7dfb3b moved the capability poll to /actionable, b4378fb4
     // (AD-1207) added the faults poll and 5c362508 (AD-1174) added the thread read.
     expect([...new Set(deniedHttp)].sort()).toEqual([
+      'GET /api/build/queue',
       'GET /api/capability-requests/actionable',
       'GET /api/config',
       'GET /api/faults?limit=50&offset=0',

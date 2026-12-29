@@ -171,6 +171,7 @@ function fixtures(): Map<string, (request: Request) => unknown> {
     ['GET /api/config/avatars-enabled', answer({ enabled: false })],
     ['GET /api/hearing/state', answer(emptyHearing)],
     ['GET /api/recreation/active', answer({ game: null })],
+    ['GET /api/build/queue', answer({ status: 'ok', items: [], active_count: 0 })],
     [QUEUE, answer({ view: 'actionable', requests: [] })],
     ['GET /api/skill-requests?status=pending', answer({ requests: [] })],
     [LIST, () => ({ faults: rows, total: rows.length, limit: 50, offset: 0 })],
