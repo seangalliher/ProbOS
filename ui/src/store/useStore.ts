@@ -60,6 +60,7 @@ import { idleResource, loadingResource, requestResource, nextResourcePoll } from
 import type { ResourceState, ResourcePoll } from '../utils/resourceState';
 import { ReadOrder, readDmChannels, readThreads, readingList, settledList, takenList } from './wardRoomLists';
 import type { ListRead, WardRoomDmChannel } from './wardRoomLists';
+import { noteQueueItem, noteQueueList, readBuildQueue } from './buildQueueRead';
 import { BRIDGE_PINNED, onPresentationReset, readPresentation, writePresentation } from '../layout/presentationState';
 import {
   approvalKey, applyCapabilityDecision, isActionableCapabilityPayload, reconcileCapabilityRead,
@@ -1104,6 +1105,8 @@ export interface HXIState {
   gameTombstones: Set<string>;
   gameChallengeAgentId: string | null;
   refreshActiveGame: () => Promise<void>;
+  /** BF-1155: asks the vessel for its build queue. It never rejects. */
+  refreshBuildQueue: () => Promise<void>;
   retryGame: () => Promise<void>;
   gamePanelPos: { x: number; y: number };
   challengeAgent: (agentId: string) => Promise<void>;
@@ -1143,6 +1146,14 @@ function buildQueueToTasks(items: BuildQueueItem[]): MissionControlTask[] {
     error: b.error,
     metadata: { file_footprint: b.file_footprint, commit_hash: b.commit_hash, worktree_path: b.worktree_path },
   }));
+}
+
+/** What the store holds for a build queue: null for an empty one. */
+function buildQueueShown(items: BuildQueueItem[]): Pick<HXIState, 'buildQueue' | 'missionControlTasks'> {
+  return {
+    buildQueue: items.length > 0 ? items : null,
+    missionControlTasks: items.length > 0 ? buildQueueToTasks(items) : null,
+  };
 }
 
 // AD-613: Coalesce rapid Ward Room WebSocket events into batched refreshes
@@ -3256,6 +3267,11 @@ export const useStore = create<HXIState>((set, get) => ({
     }
   },
 
+  refreshBuildQueue: async () => {
+    const items = await readBuildQueue();
+    if (items !== null) set(buildQueueShown(items));
+  },
+
   closeGame: () => {
     if (get().activeGame?.status === 'in_progress') return;
     set(state => ({ activeGame: null, gameError: null, gamePending: null,
@@ -3398,6 +3414,7 @@ export const useStore = create<HXIState>((set, get) => ({
         });
         workItemReconciler.observeItemEpoch();
         void get().refreshActiveGame();
+        void get().refreshBuildQueue(); // BF-1155: a queue event can be among the lost ones
         return;
       }
       if (sequence <= authority.liveSequence) {
@@ -3549,6 +3566,7 @@ export const useStore = create<HXIState>((set, get) => ({
           gameRequestGeneration: state.gameRequestGeneration + 1,
           gamePending: null, gameChallengeAgentId: null }));
         void get().refreshActiveGame();
+        void get().refreshBuildQueue(); // BF-1155: the snapshot carries no build queue
         break;
       }
 
@@ -3968,10 +3986,8 @@ export const useStore = create<HXIState>((set, get) => ({
       case 'build_queue_update': {
         // Full queue snapshot
         const items = (data.items || []) as BuildQueueItem[];
-        set({
-          buildQueue: items.length > 0 ? items : null,
-          missionControlTasks: items.length > 0 ? buildQueueToTasks(items) : null,
-        });
+        noteQueueList();
+        set(buildQueueShown(items));
         break;
       }
 
@@ -3979,6 +3995,7 @@ export const useStore = create<HXIState>((set, get) => ({
         // Single item update — upsert into existing queue
         const item = data.item as BuildQueueItem;
         if (!item) break;
+        noteQueueItem(item);
         const current = get().buildQueue || [];
         const idx = current.findIndex(b => b.id === item.id);
         const updated = [...current];
@@ -3994,11 +4011,7 @@ export const useStore = create<HXIState>((set, get) => ({
         const terminal = updated.filter(
           b => ['merged', 'failed'].includes(b.status)
         );
-        set({ buildQueue: [...active, ...terminal].length > 0
-          ? [...active, ...terminal] : null,
-          missionControlTasks: [...active, ...terminal].length > 0
-          ? buildQueueToTasks([...active, ...terminal]) : null,
-        });
+        set(buildQueueShown([...active, ...terminal]));
 
         // Log status transitions to chat
         if (item.status === 'building') {

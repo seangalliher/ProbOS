@@ -227,6 +227,7 @@ function fixtures(): Map<string, (request: Request) => unknown> {
     [`GET /api/agent/${EZRI.id}/chat/history`, answer({ memories: [] })],
     ['GET /api/hearing/state', answer(emptyHearing)],
     ['GET /api/recreation/active', answer({ game: null })],
+    ['GET /api/build/queue', answer({ status: 'ok', items: [], active_count: 0 })],
     ['GET /api/capability-requests/actionable', answer({ view: 'actionable', requests: [] })],
     ['GET /api/skill-requests?status=pending', answer({ requests: [] })],
     [`GET /api/threads/${THREAD}/messages?limit=200`, () => ({ thread_id: THREAD, messages: transcript })],

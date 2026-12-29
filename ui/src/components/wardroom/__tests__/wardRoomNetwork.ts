@@ -80,6 +80,7 @@ const ROUTES: ReadonlyMap<string, () => unknown> = new Map<string, () => unknown
   ['GET /api/wardroom/dms', dmChannels],
   ['GET /api/wardroom/notifications', () => ({ unread: {} })],
   ['GET /api/recreation/active', () => ({ game: null })], // the store asks for it after a snapshot
+  ['GET /api/build/queue', () => ({ status: 'ok', items: [], active_count: 0 })], // and for this one (BF-1155)
 ]);
 
 function usualAnswer(key: string): Answer {

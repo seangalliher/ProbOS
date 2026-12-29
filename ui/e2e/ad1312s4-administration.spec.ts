@@ -301,6 +301,7 @@ function fixtures(): Map<string, () => unknown> {
     [`GET /api/agent/${EZRI.id}/chat/history`, answer({ memories: [] })],
     ['GET /api/hearing/state', answer(emptyHearing)],
     ['GET /api/recreation/active', answer({ game: null })],
+    ['GET /api/build/queue', answer({ status: 'ok', items: [], active_count: 0 })],
     ['GET /api/capability-requests/actionable', answer({ view: 'actionable', requests: [ezriRequest] })],
     ['GET /api/skill-requests?status=pending', answer({ requests: [] })],
     ['GET /api/faults?limit=50&offset=0', answer({ faults: [], total: 0, limit: 50, offset: 0 })],
