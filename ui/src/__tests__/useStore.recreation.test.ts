@@ -627,13 +627,13 @@ describe('recreation reconciliation', () => {
     const hydrated = recreationState();
     emit('game_update', snapshot({ revision: 500 }));
     expect(recreationState()).toEqual(hydrated);
-    expect(fetchMock).toHaveBeenCalledTimes(GAME_TOMBSTONE_LIMIT + 4);
+    expect(fetchMock).toHaveBeenCalledTimes(GAME_TOMBSTONE_LIMIT + 5); // one is the build queue after the snapshot (BF-1155)
     const confirmation = deferred();
     fetchMock.mockReturnValueOnce(confirmation.promise);
     for (let index = 0; index < 5; index += 1) {
       emit('game_update', snapshot({ game_id: 'confirmed-game', revision: 3 }), 'b'.repeat(32));
     }
-    expect(fetchMock).toHaveBeenCalledTimes(GAME_TOMBSTONE_LIMIT + 5);
+    expect(fetchMock).toHaveBeenCalledTimes(GAME_TOMBSTONE_LIMIT + 6);
     expect(useStore.getState().activeGame).toBe(retired);
     expect(useStore.getState().gamePending).toBeNull();
     expect(useStore.getState().gameRequestGeneration).toBe(hydrated.gameRequestGeneration);

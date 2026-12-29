@@ -307,6 +307,7 @@ function fixtures(): Map<string, () => unknown> {
     [`GET /api/agent/${EZRI.id}/chat/history`, answer({ memories: [] })],
     ['GET /api/hearing/state', answer(emptyHearing)],
     ['GET /api/recreation/active', answer({ game: null })],
+    ['GET /api/build/queue', answer({ status: 'ok', items: [], active_count: 0 })],
     [QUEUE, queueAnswer],
     [DECIDE_EZRI, decisionAnswer(ezriRequest)],
     [DECIDE_CONTINUE, decisionAnswer(continueRequest)],

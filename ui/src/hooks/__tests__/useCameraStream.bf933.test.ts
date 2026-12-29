@@ -25,6 +25,7 @@ import {
   stopCameraStream,
   _testReset,
 } from '../useCameraStream';
+import { useCameraMultiplexerStore } from '../../store/useCameraMultiplexerStore';
 import { useCameraStore } from '../../store/useCameraStore';
 
 const built = it;
@@ -124,10 +125,13 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'));
   useCameraStore.setState({ active: false, sessionId: null, error: null, framesSent: 0, fps: 1 });
+  // BF-1154: a stream reads the bindings before its first upload (cameraBindings.bf1154.test.tsx). Here every fetch is an upload.
+  useCameraMultiplexerStore.setState({ readBindings: async () => true });
 });
 
 afterEach(() => {
   _testReset();
+  useCameraMultiplexerStore.setState(useCameraMultiplexerStore.getInitialState(), true);
   vi.useRealTimers();
   vi.restoreAllMocks();
   delete (navigator as { mediaDevices?: unknown }).mediaDevices;

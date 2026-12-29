@@ -9,6 +9,8 @@
  *        the answers a case planned, one each; after them the built-in types and `field_repair` (BF-1149)
  *   GET  /api/recreation/active
  *        no game; a state snapshot asks for it
+ *   GET  /api/build/queue
+ *        no build; a state snapshot asks for it (BF-1155)
  *   GET  /api/agent/{id}/workspace
  *        code execution is off
  * Any other request, and a POST for which nothing is planned, gets a 404 and is kept in `unexpected`. */
@@ -98,6 +100,7 @@ export function installWorkItemNetwork(seed: readonly WorkItemView[]): WorkItemN
     if (WORKSPACE_ROUTE.test(url)) return Response.json({ enabled: false });
     if (url === '/api/work-types') return (plannedTypes.shift() ?? typesAnswer([...BUILTIN_TYPES, FIELD_REPAIR]))();
     if (url === '/api/recreation/active') return Response.json({ game: null });
+    if (url === '/api/build/queue') return Response.json({ status: 'ok', items: [], active_count: 0 });
     if (LIST_ROUTE.test(url)) {
       const query = new URLSearchParams(url.slice(url.indexOf('?')));
       const rows = [...items.values()].filter(item => (

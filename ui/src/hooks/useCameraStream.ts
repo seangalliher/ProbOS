@@ -9,6 +9,8 @@
  *     ticks inside the pause return without capturing (BF-933).
  *   - a start that overlaps a pending start shares it; a stop cancels a pending start (BF-933).
  *   - 413 from server: log + continue (current frame dropped).
+ *   - the bindings: each stream reads them before its first upload; no frame goes out until that read
+ *     succeeded (BF-1154).
  *
  * AD-731: frames POSTed as multipart JPEG; server returns a SHA — client
  * never sees nor cares about the byte-level address.
@@ -44,6 +46,10 @@ let _epoch = 0;
 let _uploading = false;
 let _resumeAtMs = 0;
 let _rateLimited = 0;
+// BF-1154: true once this stream has read the bindings. Without them a frame carries no agent_ids, and the vessel then
+// takes every observer as a candidate.
+let _bindingsRead = false;
+const BINDINGS_UNREAD = 'The camera bindings could not be read. No frame is sent until they are.';
 // AD-742c-6: future-proofing for true multi-stream capture. v1 keeps the
 // single-video / single-canvas loop; the map currently holds at most one
 // stream keyed by deviceId (or "default" when no deviceId is bound).
@@ -88,6 +94,7 @@ function _stopTracks() {
   _uploading = false;
   _resumeAtMs = 0;
   _rateLimited = 0;
+  _bindingsRead = false; // the next stream reads for itself (BF-1154)
 }
 
 /**
@@ -125,6 +132,21 @@ function _parseRetryAfterMs(raw: string | null): number | null {
   return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
 }
 
+/** BF-1154: reads the bindings for the stream of `epoch`. False when they could not be read, or when a stop came
+ *  meanwhile; the answer then says nothing to the stream that runs now. The limit is that of an upload. */
+async function _readBindings(epoch: number): Promise<boolean> {
+  const controller = new AbortController();
+  const deadline = window.setTimeout(() => controller.abort(), FRAME_UPLOAD_TIMEOUT_MS);
+  const read = await useCameraMultiplexerStore.getState().readBindings(controller.signal);
+  window.clearTimeout(deadline);
+  if (epoch !== _epoch) return false;
+  _bindingsRead = read;
+  const camera = useCameraStore.getState();
+  if (!read) camera.setError(BINDINGS_UNREAD);
+  else if (camera.error === BINDINGS_UNREAD) camera.setError(null);
+  return read;
+}
+
 /** BF-933: one capture-and-upload at a time. A tick that finds the previous upload still in flight, or the loop
  *  paused by a 429, returns at once. The flag belongs to the epoch that set it: an upload that settles after a
  *  stop (and perhaps a new start) does not release a newer loop's guard. */
@@ -133,6 +155,7 @@ async function _captureAndUpload() {
   const epoch = _epoch;
   _uploading = true;
   try {
+    if (!_bindingsRead && !(await _readBindings(epoch))) return;
     await _captureAndUploadFrame();
   } finally {
     if (epoch === _epoch) _uploading = false;
@@ -162,7 +185,8 @@ async function _captureAndUploadFrame() {
   const blob: Blob | null = await new Promise((resolve) =>
     _canvas!.toBlob(resolve, 'image/jpeg', _jpegQuality),
   );
-  if (!blob) return;
+  // BF-1154: after a stop the picture is dropped. `_sessionId` is then empty, or that of a later stream.
+  if (!blob || epoch !== _epoch) return;
 
   const form = new FormData();
   form.append('file', blob, 'frame.jpg');
