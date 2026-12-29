@@ -4,6 +4,8 @@
 # disposition: wire, retire or staged (owner: an issue or AD), or false-positive (note: why).
 # One row per class and nothing more: no description, status or test data. It is not a capability registry.
 classes:
+  admission/tickets.py::TestTicket:
+    disposition: unreviewed
   agents/corrupted.py::CorruptedFileReaderAgent:
     disposition: false-positive
     note: a deliberately corrupted file reader kept in src for the consensus tests (its docstring); no production user by design
@@ -185,9 +187,6 @@ classes:
     disposition: wire
     owner: '#1324'
   crew_development/discovery/strength_map.py::StrengthRecord:
-    disposition: wire
-    owner: '#1324'
-  earned_agency.py::UncertaintyContext:
     disposition: wire
     owner: '#1324'
   events.py::AgentCapacityApproachingEvent:
@@ -406,15 +405,6 @@ classes:
   security/contagion.py::ContagionScanner:
     disposition: wire
     owner: '#1324'
-  security/container_sandbox.py::CommandOutcome:
-    disposition: staged
-    owner: AD-1335 (#1557)
-  security/container_sandbox.py::ContainerExec:
-    disposition: staged
-    owner: AD-1335 (#1557)
-  security/container_sandbox.py::DockerContainerSandbox:
-    disposition: staged
-    owner: AD-1335 (#1557)
   security/container_sandbox.py::InProcessContainerSandbox:
     disposition: staged
     owner: AD-1335 (#1557)

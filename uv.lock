@@ -2994,7 +2994,7 @@ requires-dist = [
     { name = "discord-py", marker = "extra == 'discord'", specifier = ">=2.7.1" },
     { name = "facenet-pytorch", specifier = ">=2.5" },
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "github-copilot-sdk", marker = "extra == 'copilot'", specifier = ">=0.1.30" },
+    { name = "github-copilot-sdk", marker = "extra == 'copilot'", specifier = ">=0.1.30,<0.2" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "importlib-metadata", marker = "python_full_version >= '3.12'", specifier = "<8" },
     { name = "jinja2", marker = "extra == 'crew-tools'", specifier = ">=3.1" },

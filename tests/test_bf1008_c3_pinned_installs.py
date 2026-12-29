@@ -43,6 +43,7 @@ COWORK_INSTALL = "RUN pip install --no-cache-dir -r /opt/probos-cowork/requireme
 COWORK_NAMES = frozenset({
     "python-docx", "openpyxl", "python-pptx", "xlsxwriter", "weasyprint", "reportlab", "pillow", "pandas",
     "markdown", "beautifulsoup4", "lxml", "pyyaml", "jinja2", "httpx", "requests", "playwright",
+    "pytest", "pytest-asyncio",  # AD-1335
 })
 
 _CONTINUATION = re.compile(r"\\\r?\n")

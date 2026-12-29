@@ -145,6 +145,12 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {
         "ship_call_max_result_bytes": 8388608,
         "ship_call_timeout_seconds": 30.0,
         "ship_call_max_seconds": 120.0,
+        # AD-1335: a build session's commands in a container (off), and what one session may spend.
+        "build_sandbox_enabled": False,
+        "build_sandbox_max_commands": 20,
+        "build_sandbox_command_timeout_seconds": 60.0,
+        "build_sandbox_max_seconds": 180.0,
+        "build_sandbox_max_output_bytes": 1048576,
         "workspace_write_enabled": False,
         "timeout_seconds": 30.0,
         # AD-1246: the long run_python reach (0 = off) and its ship-wide slot limit.

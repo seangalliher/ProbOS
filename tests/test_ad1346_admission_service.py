@@ -675,6 +675,7 @@ def test_only_the_wiring_the_shadowed_seams_and_the_sinks_name_the_service_or_im
         "probos/capability_request.py",  # AD-1346 M3e4d6
         "probos/artifacts/__init__.py",  # AD-1346 M3e4d7
         "probos/workforce.py",  # AD-1346 M3e4d8
+        "probos/security/container_sandbox.py",  # AD-1335
     }, sorted(importers)
     routes = {rel for rel in named | importers if rel.startswith("probos/routers/") or rel == "probos/api.py"}
     assert routes == {

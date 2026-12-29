@@ -54,6 +54,7 @@ from probos.execution.command_policy import (
     CanonicalCommand,
     CommandEvaluation,
     CommandPolicy,
+    CommandPolicySelfTestError,
     Dialect,
     ProgramResolver,
     SelfTestReport,
@@ -64,7 +65,9 @@ from probos.execution.command_policy import (
 
 logger = logging.getLogger(__name__)
 
-CallSite = Literal["run_command_tool", "shell_command_agent"]
+#: AD-1335: ``build_sandbox`` is a visiting build session's container. It is not in ``CALL_SITES``: the gate tests every
+#: rule in each dialect of those at startup. ``CommandPolicyGate.prepare`` tests them for this one, when it is needed.
+CallSite = Literal["run_command_tool", "shell_command_agent", "build_sandbox"]
 #: The shells a run_command executes in, by call site; ``shell_command_agent`` also
 #: names the red team's re-run, which starts the same shell.
 CALL_SITES: Final[tuple[CallSite, ...]] = ("run_command_tool", "shell_command_agent")
@@ -138,6 +141,8 @@ def call_site_dialect(site: CallSite, platform: str | None = None) -> Dialect:
         return run_command_tool_dialect(platform)
     if site == "shell_command_agent":
         return shell_command_agent_dialect(platform)
+    if site == "build_sandbox":
+        return "posix"  # AD-1335: /bin/sh in a Linux container, whatever the host is
     raise ValueError("command_policy_call_site_invalid")
 
 
@@ -598,6 +603,8 @@ class CommandPolicyGate:
 
     Construction raises ``CommandPolicySelfTestError`` naming the dialect, each failing
     rule and example; ``ProbOSRuntime.__init__`` builds it, so that stops startup.
+    AD-1335: ``prepare`` loads it for a site outside ``CALL_SITES``, and a failure there
+    is an answer, not an error.
     ``which`` (``shutil.which``, the posix lookup) and ``is_file`` (``os.path.isfile``, the
     cmd lookup) are the program lookup's probes; tests inject them.
     """
@@ -656,6 +663,25 @@ class CommandPolicyGate:
 
     def dialect_for(self, site: CallSite) -> Dialect:
         return call_site_dialect(site, self._platform)
+
+    def prepare(self, site: CallSite) -> bool:
+        """AD-1335: load the policy for ``site``, one outside ``CALL_SITES``, before its first ``judge``.
+
+        True when ``judge`` can answer for it: there are no rules, or the policy is loaded under its dialect, now or
+        before. False when a rule fails the self-test there: a warning names it, nothing is stored, and the caller
+        refuses the site's commands. The policies of the other dialects stay as they are. No lock: this adds one finished
+        entry, and ``judge`` only looks up its own.
+        """
+        dialect = self.dialect_for(site)
+        if not self._config.rules or dialect in self._policies:
+            return True
+        try:
+            policy = CommandPolicy(self._config, dialect=dialect)
+        except CommandPolicySelfTestError as exc:
+            logger.warning("AD-1335: every command of %s is refused: %s", site, exc)
+            return False  # nothing is stored
+        self._policies[dialect] = policy
+        return True
 
     def judge(
         self,

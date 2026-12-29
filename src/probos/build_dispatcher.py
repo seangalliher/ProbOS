@@ -87,6 +87,15 @@ class BuildDispatcher:
         """AD-1346 M3e2b: late-bind the service the targeted tests of the builds this dispatcher runs are checked with, in shadow; it blocks nothing."""
         self._admission = service
 
+    _secret_masker: Any = None  # AD-1335 (set_visiting_session): None masks nothing
+    _sandboxes: Any = None  # AD-1335: a BuildSandboxes; None gives a session no command
+
+    def set_visiting_session(self, *, secret_masker: Any, sandboxes: Any) -> None:
+        """AD-1335: late-bind the masker (ad-1337 R33) and the sandboxes of the sessions this dispatcher runs. Finalize
+        calls it: the masker does not exist when the dispatcher is built."""
+        self._secret_masker = secret_masker
+        self._sandboxes = sandboxes
+
     # -- lifecycle -----------------------------------------------------------
 
     async def start(self) -> None:
@@ -173,6 +182,7 @@ class BuildDispatcher:
         """
         worktree_info = None
         session_dir: str | None = None
+        sandbox: Any = None  # AD-1335
         # BF-896: once the executor returns, its result (and the commit it made on
         # its own branch) must survive any later exit: an error or a cancellation.
         build_result: BuildResult | None = None
@@ -205,10 +215,16 @@ class BuildDispatcher:
             session_dir = tempfile.mkdtemp(prefix="probos_visiting_")
             file_contents = seed_session_directory(session_dir, file_contents)
 
+            if self._sandboxes is not None:  # AD-1335: the session's commands, in a container that mounts session_dir
+                sandbox = self._sandboxes.open(
+                    build_id=build.id, session_dir=session_dir, records=build.sandbox_commands,
+                )
             adapter = CopilotBuilderAdapter(
                 model=self._builder_model,
                 cwd=session_dir,
                 instruction_work_dir=worktree_info.path,
+                secret_masker=self._secret_masker,
+                sandbox=sandbox,
             )
             if not CopilotBuilderAdapter.is_available():
                 raise RuntimeError("Copilot SDK not available")
@@ -357,7 +373,15 @@ class BuildDispatcher:
                 # retries (BF-844); its failure must not change the recorded outcome,
                 # and a cancellation still escapes.
                 try:
-                    await remove_workdir_off_loop(Path(session_dir))
+                    try:
+                        # AD-1335: after a timeout or a cancellation a container can still have the directory mounted.
+                        if sandbox is not None and not await sandbox.close():
+                            logger.warning(
+                                "build-dispatcher: a container of build %s is not confirmed gone; look for a "
+                                "container named probos-sandbox-*", build.id,
+                            )
+                    finally:
+                        await remove_workdir_off_loop(Path(session_dir))
                 except asyncio.CancelledError:
                     raise
                 except Exception as cleanup_exc:

@@ -186,8 +186,7 @@ def test_each_unreached_row_is_reached_from_no_other_src_code() -> None:
     rows = [(path, scope, cover) for (path, scope), (_n, cover) in SUBPROCESS_SITES.items() if isinstance(cover, Unreached)]
     assert sorted((path, scope) for path, scope, _cover in rows) == [
         ("src/probos/cognitive/builder.py", "_run_tests._sync_run"),
-        ("src/probos/security/container_sandbox.py", "DockerContainerSandbox.run"),
-        ("src/probos/security/container_sandbox.py", "InProcessContainerSandbox.run"),
+        ("src/probos/security/container_sandbox.py", "InProcessContainerSandbox.run"),  # AD-1335: Docker's is a sink
     ]
     for path, scope, cover in rows:
         assert scope.split(".")[0] in cover.names, (path, scope, cover.names)

@@ -51,6 +51,8 @@ class QueuedBuild:
     result: BuildResult | None = None
     error: str = ""
     file_footprint: list[str] = field(default_factory=list)
+    # AD-1335: one record for each command the build's session had judged (build_sandbox.BuildSandbox._record).
+    sandbox_commands: list[dict[str, Any]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

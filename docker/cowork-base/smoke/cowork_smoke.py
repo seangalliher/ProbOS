@@ -42,7 +42,7 @@ BROWSERS_PATH = Path("/ms-playwright")
 # One module per pin in requirements.txt, in its order.
 IMPORTS = (
     "docx", "openpyxl", "pptx", "xlsxwriter", "weasyprint", "reportlab", "PIL", "pandas",
-    "markdown", "bs4", "lxml", "yaml", "jinja2", "httpx", "requests", "playwright",
+    "markdown", "bs4", "lxml", "yaml", "jinja2", "httpx", "requests", "playwright", "pytest", "pytest_asyncio",
 )
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")

@@ -536,6 +536,11 @@ AD-993/994: sandboxed code execution (tiered isolation).
 | `ship_call_max_result_bytes` | `int` | `8388608` | ≥ 1024, ≤ 67108864 |  |
 | `ship_call_timeout_seconds` | `float` | `30.0` | > 0.0, ≤ 300.0 |  |
 | `ship_call_max_seconds` | `float` | `120.0` | > 0.0, ≤ 3600.0 |  |
+| `build_sandbox_enabled` | `bool` | `False` | — |  |
+| `build_sandbox_max_commands` | `int` | `20` | ≥ 1, ≤ 200 |  |
+| `build_sandbox_command_timeout_seconds` | `float` | `60.0` | > 0.0, ≤ 600.0 |  |
+| `build_sandbox_max_seconds` | `float` | `180.0` | > 0.0, ≤ 3600.0 |  |
+| `build_sandbox_max_output_bytes` | `int` | `1048576` | ≥ 1024, ≤ 16777216 |  |
 | `workspace_write_enabled` | `bool` | `False` | — |  |
 | `timeout_seconds` | `float` | `30.0` | — |  |
 | `max_runtime_seconds` | `float` | `0.0` | ≥ 0.0, ≤ 86400.0 |  |

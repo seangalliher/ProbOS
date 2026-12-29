@@ -102,7 +102,8 @@ TRUSTED_ENV_SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("src/probos/knowledge/records_git_reading.py", "_git_read_sync"): (1, "git status/log on the records repo, GIT_OPTIONAL_LOCKS=0 (BF-957; moved by BF-1009)"),
     ("src/probos/knowledge/records_store.py", "RecordsStore._git_sync"): (1, "git on the records repo"),
     ("src/probos/knowledge/store.py", "KnowledgeStore._git_run"): (1, "git on the knowledge repo"),
-    ("src/probos/security/container_sandbox.py", "DockerContainerSandbox.run"): (1, "docker CLI on the host; the container gets only -e"),
+    ("src/probos/security/container_sandbox.py", "DockerContainerSandbox._ask"): (1, "docker CLI on the host: create and rm of one named container, which gets only -e (AD-1335)"),
+    ("src/probos/security/container_sandbox.py", "DockerContainerSandbox._run_sync"): (1, "docker CLI on the host; the container gets only -e"),
     ("src/probos/worktree_manager.py", "WorktreeManager._run_git"): (1, "git worktree verbs"),
 }
 INDIRECT_ENV_SITES: dict[tuple[str, str], tuple[int, str]] = {

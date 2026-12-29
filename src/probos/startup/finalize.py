@@ -994,6 +994,24 @@ def _configured_api_key_pairs(cognitive: CognitiveConfig) -> tuple[tuple[str, st
     return tuple(pairs)
 
 
+def _wire_visiting_sessions(*, runtime: Any, secret_masker: Any) -> None:
+    """AD-1335 (#1557): hand the build dispatcher the masker (ad-1337 R33) and, with the flag on, the sandboxes."""
+    if getattr(runtime, "build_dispatcher", None) is None:
+        return
+    from probos.security.build_sandbox import make_build_sandboxes
+
+    runtime.build_dispatcher.set_visiting_session(
+        secret_masker=secret_masker,
+        sandboxes=make_build_sandboxes(
+            runtime.config.execution,
+            gate=getattr(runtime, "command_policy_gate", None),  # AD-1335: the runtime's one gate
+            masker=secret_masker,
+            audit_log=lambda: getattr(runtime, "audit_log", None),
+            admission=getattr(runtime, "admission_service", None),
+        ),
+    )
+
+
 def _wire_secret_masker(*, runtime: Any) -> Any:
     """AD-1337 S2 (#1560): build the runtime's secret masker and start priming the GitHub value.
 
@@ -6257,6 +6275,7 @@ async def finalize_startup(
     secret_masker = _wire_secret_masker(runtime=runtime)
     # AD-1337 S5: a decomposed DAG's reflect prompt is masked with it too; the runtime built the decomposer before it.
     runtime.decomposer.secret_masker = secret_masker
+    _wire_visiting_sessions(runtime=runtime, secret_masker=secret_masker)
 
     # AD-423c: Wire tool registry into onboarding service
     if runtime.tool_registry:
