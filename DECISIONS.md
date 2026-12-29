@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1155 -- a page that connects reads the vessel's build queue (2026-12-29, #2034 F315)
+- **The rule.** The queue's events tell a page only what happens after it connected. So the store reads `GET /api/build/queue` after each accepted state snapshot and after each resync, next to the read of the active game. The read stands after the snapshot because until then the page drops every event.
+- **Which answer counts.** An event that comes during a read wins over that read's answer, and only the newest read counts. A later change has an event of its own, which follows if the vessel emits it and the stream delivers it. The moves to `dispatched` and `building` have none, and the stream drops a queue event over its limits without a resync. So the page can show an older state of a build until a later event or read that holds it, as before.
+- **A failed read** changes nothing on screen. One that is still the newest logs one warning; one that a newer read replaced is silent. A later read that succeeds, or an event with the whole list, restores the list; an event for one build restores that build only. The surfaces that show builds say nothing without a list; the Operations counts read 0, as before.
+- **What it means.** Once its read succeeds, a reloaded page also shows the failed and rejected builds since the vessel started, because no build leaves the queue. A vessel restart forgets the queue (F-97 of #1523). The page then shows none once a read after the reconnect succeeds; a failed read keeps what it showed.
+- **Rejected.** A read when a surface mounts, because the KANBAN tab only shows when a list is held; a read when the socket opens; a periodic read; and the queue in the vessel's snapshot.
+
 ### BF-1154 -- the camera's bindings are read before its first upload (2026-12-29, #2034 F432)
 - **The rule.** Each camera stream reads the bindings before its first upload and sends no frame until a read has succeeded. After a failed read it asks again at a later tick, and Settings says so. Frames without a binding would make every member with ambient vision a candidate, against what the Captain set. The read and the upload go to the same vessel with the same scope, so a vessel outage or a missing token stops both; a failure of the bindings route alone can withhold frames indefinitely. A picture that is ready only after a stop is dropped, because its upload would carry a later stream's session.
 - **What an answer may change.** A failed read changes no known binding. An answer that was on its way while the bindings changed is asked for again.
