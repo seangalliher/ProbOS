@@ -82,6 +82,7 @@ _WITHHELD = frozenset({
     "run_python", "browser", "delegate_task", "publish_finding",
     "claim_work_item", "standing_interest", "find_mcp_tool",
     "belief_conflicts",  # AD-1427 S2b1: settling changes the caller's working memory
+    "flag_order",  # AD-1382: it records a flag and posts it
 })
 
 

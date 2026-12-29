@@ -19,6 +19,10 @@ async def cmd_orders(runtime: ProbOSRuntime, console: Console, args: str) -> Non
     """Show Standing Orders hierarchy and file summaries."""
     from probos.cognitive.standing_orders import _DEFAULT_ORDERS_DIR, _load_file
 
+    if args.strip():  # AD-1382: review, why, settle
+        await cmd_order_reviews(runtime, console, args.strip())
+        return
+
     orders_dir = Path(_DEFAULT_ORDERS_DIR)
 
     # Check if directory exists
@@ -96,6 +100,42 @@ async def cmd_orders(runtime: ProbOSRuntime, console: Console, args: str) -> Non
     console.print(table)
 
 
+_ORDER_REVIEW_USAGE = (
+    "Usage: /orders review | /orders why <directive id> <YYYY-MM-DD or permanent> <reason> | /orders settle <order>"
+)
+
+
+async def cmd_order_reviews(runtime: ProbOSRuntime, console: Console, args: str) -> None:
+    """AD-1382 (#1948): list the orders to look at, give a directive its reason, or settle the flags of an order."""
+    from rich.markup import escape
+
+    from probos.directive_store import is_review
+    from probos.order_reviews import review_lines
+
+    reviews = getattr(runtime, "order_reviews", None)
+    if reviews is None:
+        console.print("[red]The order reviews are off: the ship has no directive store[/red]")
+        return
+    action, _, rest = args.partition(" ")
+    rest = rest.strip()
+    if action == "review" and not rest:
+        for line in review_lines(reviews.findings()):
+            console.print(escape(line))
+        return
+    parts = rest.split(maxsplit=2)
+    if action == "why" and len(parts) == 3 and is_review(parts[1]):
+        directive = reviews.store.explain(parts[0].split(":")[-1], parts[2], parts[1])
+        if directive is None:
+            console.print(f"[red]Not the id of one active directive: {escape(parts[0])}[/red]")
+        else:
+            console.print(f"[green]Recorded for {directive.id[:8]}; next review: {directive.review}[/green]")
+        return
+    if action == "settle" and rest:
+        console.print(f"[green]Flags settled: {reviews.store.settle_flags(rest)}[/green]")
+        return
+    console.print(escape(_ORDER_REVIEW_USAGE))
+
+
 async def cmd_order(runtime: ProbOSRuntime, console: Console, args: str) -> None:
     """Issue a Captain's order to an agent type."""
     if not args:
@@ -137,6 +177,7 @@ async def cmd_order(runtime: ProbOSRuntime, console: Console, args: str) -> None
         console.print(f"  [green]Priority:[/green]  {directive.priority}/5 (highest)")
         console.print(f"  [green]Status:[/green]    Active — composing into next LLM call")
         console.print(f"  [dim]ID: {directive.id} | /directives to verify[/dim]")
+        console.print(f"  [dim]Say why: /orders why {directive.id[:8]} <YYYY-MM-DD or permanent> <reason>[/dim]")
         # Crew acknowledgment — naval chain of command pattern
         console.print()
         if target == "*":

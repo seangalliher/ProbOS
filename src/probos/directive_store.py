@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from enum import Enum
 from typing import Any
 
@@ -46,6 +48,8 @@ class RuntimeDirective:
     expires_at: float | None = None      # None = permanent until revoked
     revoked_by: str | None = None
     revoked_at: float | None = None
+    reason: str = ""                     # AD-1382: why it was issued; "" = nobody has said
+    review: str = ""                     # AD-1382: YYYY-MM-DD or "permanent"; "" = nobody has said
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -63,6 +67,8 @@ class RuntimeDirective:
             "expires_at": self.expires_at,
             "revoked_by": self.revoked_by,
             "revoked_at": self.revoked_at,
+            "reason": self.reason,
+            "review": self.review,
         }
 
     @classmethod
@@ -82,7 +88,42 @@ class RuntimeDirective:
             expires_at=d.get("expires_at"),
             revoked_by=d.get("revoked_by"),
             revoked_at=d.get("revoked_at"),
+            reason=d.get("reason", ""),
+            review=d.get("review", ""),
         )
+
+
+#: AD-1382 (#1948): the review value of an order that somebody chose to keep without a date.
+PERMANENT = "permanent"
+
+_DIRECTIVE_ID = re.compile(r"[0-9a-fA-F-]{8,36}")  # AD-1382: a directive's id, or at least its first eight characters
+
+
+def is_review(value: object) -> bool:
+    """AD-1382: whether ``value`` is ``PERMANENT`` or a date written YYYY-MM-DD."""
+    if type(value) is not str:
+        return False
+    if value == PERMANENT:
+        return True
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def review_after(days: int) -> str:
+    """AD-1382: the review date ``days`` from today, for a directive that code issues."""
+    return (date.today() + timedelta(days=days)).isoformat()
+
+
+@dataclass(frozen=True)
+class OrderFlag:
+    """AD-1382: an agent says that an order's premise seems gone. It has no effect on the order."""
+
+    order_key: str
+    agent_type: str
+    why: str
+    created_at: float
 
 
 def authorize_directive(
@@ -155,6 +196,16 @@ class DirectiveStore:
             "  created_at REAL"
             ")"
         )
+        self._conn.execute(  # AD-1382: one flag for each order and agent type
+            "CREATE TABLE IF NOT EXISTS order_flags ("
+            "  order_key TEXT NOT NULL,"
+            "  agent_type TEXT NOT NULL,"
+            "  why TEXT NOT NULL,"
+            "  created_at REAL NOT NULL,"
+            "  settled_at REAL,"
+            "  PRIMARY KEY (order_key, agent_type)"
+            ")"
+        )
         self._conn.commit()
 
     def close(self) -> None:
@@ -218,6 +269,57 @@ class DirectiveStore:
         if not row:
             return None
         return RuntimeDirective.from_dict(json.loads(row[0]))
+
+    def explain(self, directive_id: str, reason: str, review: str) -> RuntimeDirective | None:
+        """AD-1382: record why a directive exists and when it is next reviewed. Its content and status stay.
+
+        ``ValueError`` for an empty ``reason`` or a ``review`` that ``is_review`` refuses. None, and nothing written,
+        when ``directive_id`` is not the id of one directive or its first eight characters or more, or when that
+        directive is neither active nor pending.
+        """
+        if not reason.strip() or not is_review(review):
+            raise ValueError("directive_reason_invalid")
+        if not _DIRECTIVE_ID.fullmatch(directive_id):
+            return None
+        rows = self._conn.execute(
+            "SELECT data FROM directives WHERE substr(id, 1, ?) = ? LIMIT 2", (len(directive_id), directive_id),
+        ).fetchall()
+        if len(rows) != 1:
+            return None
+        directive = RuntimeDirective.from_dict(json.loads(rows[0][0]))
+        if directive.status not in (DirectiveStatus.ACTIVE, DirectiveStatus.PENDING_APPROVAL):
+            return None
+        directive.reason = reason.strip()
+        directive.review = review
+        self.add(directive)
+        return directive
+
+    def add_flag(self, order_key: str, agent_type: str, why: str) -> None:
+        """AD-1382: record that ``agent_type`` questions an order. While its flag is open, another one replaces the words
+        and keeps the time. After the flag was settled, the next one is a new flag."""
+        self._conn.execute(
+            "INSERT INTO order_flags (order_key, agent_type, why, created_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (order_key, agent_type) DO UPDATE SET why = excluded.why, settled_at = NULL, "
+            "created_at = CASE WHEN settled_at IS NULL THEN created_at ELSE excluded.created_at END",
+            (order_key, agent_type, why, time.time()),
+        )
+        self._conn.commit()
+
+    def open_flags(self) -> list[OrderFlag]:
+        """AD-1382: the flags that nobody has settled, oldest first."""
+        rows = self._conn.execute(
+            "SELECT order_key, agent_type, why, created_at FROM order_flags WHERE settled_at IS NULL ORDER BY created_at"
+        ).fetchall()
+        return [OrderFlag(*row) for row in rows]
+
+    def settle_flags(self, order_key: str) -> int:
+        """AD-1382: mark an order's open flags as looked at, and return how many there were. The rows stay."""
+        settled = self._conn.execute(
+            "UPDATE order_flags SET settled_at = ? WHERE order_key = ? AND settled_at IS NULL",
+            (time.time(), order_key),
+        )
+        self._conn.commit()
+        return settled.rowcount
 
     def approve(self, directive_id: str) -> bool:
         """Approve a pending directive. Returns True if found and approved."""
@@ -309,6 +411,8 @@ class DirectiveStore:
         authority: float = 1.0,
         priority: int = 3,
         expires_at: float | None = None,
+        reason: str = "",
+        review: str = "",
     ) -> tuple[RuntimeDirective | None, str]:
         """Authorize and create a directive in one step.
 
@@ -316,6 +420,7 @@ class DirectiveStore:
         For learned_lesson from ENSIGN rank: creates with PENDING_APPROVAL status.
         For peer_suggestion: creates with PENDING_APPROVAL status.
         """
+        why = reason  # AD-1382: the caller's; the name below is the answer of the authorization
         authorized, reason = authorize_directive(
             issuer_type, issuer_department, issuer_rank,
             target_agent_type, target_department, directive_type,
@@ -354,6 +459,8 @@ class DirectiveStore:
             priority=priority,
             status=status,
             expires_at=expires_at,
+            reason=why,
+            review=review,
         )
         self.add(directive)
         return directive, reason

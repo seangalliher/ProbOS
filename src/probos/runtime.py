@@ -178,6 +178,7 @@ if TYPE_CHECKING:
     from probos.cognitive.elastic_team_store import ElasticTeamStore  # AD-1286
     from probos.assignment import AssignmentService
     from probos.bridge_alerts import BridgeAlertService
+    from probos.order_reviews import OrderReviews  # AD-1382
     from probos.records_history_watch import RecordsHistoryWatch  # BF-1009
     from probos.substrate.vessel_clock import StasisInterval  # BF-1033
     from probos.capability_request import CapabilityRequestStore
@@ -517,6 +518,8 @@ class ProbOSRuntime:
     assignment_service: AssignmentService | None
     bridge_alerts: BridgeAlertService | None
     records_history_watch: RecordsHistoryWatch | None  # BF-1009
+    order_reviews: OrderReviews | None  # AD-1382
+    order_reviews_listener: Callable[..., Any] | None  # AD-1382
     clearance_grant_store: ClearanceGrantStore | None
     clinical_notes_store: ClinicalNotesStore | None
     capability_request_store: CapabilityRequestStore | None
@@ -1129,6 +1132,8 @@ class ProbOSRuntime:
 
         # --- BF-1009: the Ship's Records history watch (started in start(), stopped in shutdown) ---
         self.records_history_watch: RecordsHistoryWatch | None = None
+        self.order_reviews: OrderReviews | None = None  # AD-1382
+        self.order_reviews_listener: Callable[..., Any] | None = None  # AD-1382: the object shutdown() removes
 
         # --- Clearance Grants (AD-622) ---
         self.clearance_grant_store: ClearanceGrantStore | None = None
@@ -3936,6 +3941,29 @@ class ProbOSRuntime:
             checker=self.drill_due_checker,
             clock=self.vessel_clock,
         )
+
+        # AD-1382 (#1948): which orders somebody should look at again, checked after each full dream and at each read,
+        # and the crew's way to flag one. Here, once finalization has built the Ward Room router that both post through.
+        if self.directive_store is not None:
+            from probos.order_reviews import OrderReviews
+            from probos.tools.flag_order_tool import register_flag_order_tool
+
+            self.order_reviews = OrderReviews(
+                store=self.directive_store,
+                config=self.config,
+                agent_types=lambda: self.spawner.available_templates,
+                alerts=self.bridge_alerts,
+                deliver=self.ward_room_router.deliver_bridge_alert if self.ward_room_router is not None else None,
+            )
+            self.order_reviews_listener = self.order_reviews.on_event
+            self.add_event_listener(self.order_reviews_listener, [EventType.DREAM_COMPLETE])
+            register_flag_order_tool(
+                self.tool_registry,
+                reviews=self.order_reviews,
+                agents=self.registry,
+                callsigns=self.callsign_registry,
+                router=self.ward_room_router,
+            )
 
         # BF-906: every crew member must now hold an ACM lifecycle record and a
         # commissioning; a breach is an ERROR naming the agents, never silent.
