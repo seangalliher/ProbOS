@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**#1980 (2026-12-29), AD-1399 -- a design note for starbases, a neutral station where several ships dock. #1980 is done.**
+- **Why.** Federation today is ship to ship, and no place belongs to none of the ships. The issue asked for a design first, then slices.
+- **Change.** `docs/design/starbases.md` covers the station, docking, shore leave, the commons, law, joint missions, outside guests, credentials, records, commerce and people; the first milestone (two of the Captain's ships and one station, twelve acceptance lines); the risks; and fourteen build slices, none filed.
+- **What it found.** Seven facts about today's code shape the design, for example an ordinary peer receives a ship's intents, a federated DM skips the attention budget, and a stranger's DID passes the visiting-officer guard. Each existing piece is marked built, built but not wired, or absent, with the search that shows it.
+- **Next.** The Captain admits slices; nine open choices are listed in section 7 of the note, and none blocks slices 1 and 2.
+
 **#1557 (2026-12-29), AD-1335 -- the queued Copilot build session can run its tests in an isolated container. #1557 is done. The Copilot half of `ad-1337 R29` and R33 are done on #1820, which stays open.**
 - **Why.** The SDK runs an approved shell request on the host, so BF-896 denies them all and the session wrote code it could not test.
 - **Change.** With `execution.build_sandbox_enabled` (default off) the session gets one tool, `run_in_sandbox`. Each command passes the command policy and then runs in Docker without network, with only the session's directory mounted, or it is refused. Time, output and count are capped, and a container that is not confirmed gone fails the build. The build prompt and the replies of the session's tools are masked on both build routes.
