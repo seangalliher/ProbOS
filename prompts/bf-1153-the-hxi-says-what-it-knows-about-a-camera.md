@@ -1,12 +1,12 @@
 # BF-1153 -- the HXI says what it knows about a camera
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28 -- revision 1, the repair of contract review round 1. The summary tells a forced frame that found the model busy by the score of its `busy` entry, not by the frame's id (CP-1, A-4). The preview holds the newest failure and the newest description, also when an older answer arrives late (CP-1, CP-3, A-6, A-7). Its default place stands above what is fixed at the bottom there (CP-6, A-8), and CP-5 replaces the old comment on the drag. TB-1 holds the assertion that kills row 12. Sections 1, 9, 14 and 15 name whom a frame can reach and whose modes exist. Section 0 counts each reduced variant. Section 12 says how the lab opens the browser's fake camera, which requests are answered and what each row proves first. The new runs went from 24 to 27, the mutation rows from 30 to 34 and the pairs from 30 to 32. Revision 2, the repair of contract review round 2. In its default place the preview's height is bounded, so its header stays in a low window too: the description area scrolls (CP-6, A-5, A-8, rows 35 to 37, a third run of P-1). The held reads of TA-1 are settled on every path, and A-6 and A-7 assert that the older read was held and then arrived. The variant table names its column "New test files". The runs stay 27, the mutation rows went from 34 to 37 and the pairs from 32 to 34.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28 -- revision 1, the repair of contract review round 1. The summary tells a forced frame that found the model busy by the score of its `busy` entry, not by the frame's id (CP-1, A-4). The preview holds the newest failure and the newest description, also when an older answer arrives late (CP-1, CP-3, A-6, A-7). Its default place stands above what is fixed at the bottom there (CP-6, A-8), and CP-5 replaces the old comment on the drag. TB-1 holds the assertion that kills row 12. Sections 1, 9, 14 and 15 name whom a frame can reach and whose modes exist. Section 0 counts each reduced variant. Section 12 says how the lab opens the browser's fake camera, which requests are answered and what each row proves first. The new runs went from 24 to 27, the mutation rows from 30 to 34 and the pairs from 30 to 32. Revision 2, the repair of contract review round 2. In its default place the preview's height is bounded, so its header stays in a low window too: the description area scrolls (CP-6, A-5, A-8, rows 35 to 37, a third run of P-1). The held reads of TA-1 are settled on every path, and A-6 and A-7 assert that the older read was held and then arrived. The variant table names its column "New test files". The runs stay 27, the mutation rows went from 34 to 37 and the pairs from 32 to 34. Revision 3, the redesign of rule 5 after contract review round 3 and the round-three brake. The new line takes no height: it stands over the lower edge of the picture, so the panel keeps the base's default place and drag. The new place of revision 1, its bound of revision 2 and the measured start of a drag are gone (the old CP-5 and CP-6, A-5, A-8 and the old rows 10, 11 and 33 to 37). CP-7 and CP-8 became CP-5 and CP-6, and the rows 31 and 32 became 11 and 31; the sentences on revisions 1 and 2 keep the old numbers. TB-1 settles its held answers in the teardown, as TA-1 does, and A-2 and B-4 end with one still held. P-1 is one run. The new runs went from 27 to 25, the mutation rows from 37 to 31 and the pairs from 34 to 29.
 
-**Status:** revision 2, after contract review round 2 (two P3, one P4; no size finding)
+**Status:** revision 3, after contract review round 3 and the round-three brake: redesign of rule 5 (two P3, two P4)
 **Issue:** #2034 (F403, F404, F359). It stays open.
 **Depends on:** the batch of BF-1149, BF-1150 and BF-1151. This change shares no source or test file with it. All four change `DECISIONS.md` and `PROGRESS.md` and regenerate the ledger files.
-**Tests:** 27 new runs in 3 new files. No existing test is changed or retired.
+**Tests:** 25 new runs in 3 new files. No existing test is changed or retired.
 **Tree of every anchor:** `c4fd2a73d5ce6235bbed2bed684c5efc070d60a9`, `HEAD:ui` = `55125cd55687b7fbce3356ff1a9f2822918bd9c0`. Line numbers are those of this tree; they move in the built files.
 
 ## 0. Scope
@@ -19,9 +19,9 @@ Three places of the HXI are silent or wrong about a camera. UI only.
 
 | | A: the preview (F403) | B: the bindings table (F404) | C: Compact (F359) |
 |---|---|---|---|
-| Blocks | CP-1 to CP-8, TA-1 | BN-1, PL-1 to PL-7, TB-1 | FS-1, HS-1, HS-2, CI-1 to CI-10, CA-1, CA-2, TC-1 |
-| Runs | 11, all fail on the base | 12, 10 fail and 2 pass on the base | 4, all fail on the base |
-| Mutation rows | 1 to 11, 31 to 37 | 12 to 24 | 25 to 30 |
+| Blocks | CP-1 to CP-6, TA-1 | BN-1, PL-1 to PL-7, TB-1 | FS-1, HS-1, HS-2, CI-1 to CI-10, CA-1, CA-2, TC-1 |
+| Runs | 9, all fail on the base | 12, 10 fail and 2 pass on the base | 4, all fail on the base |
+| Mutation rows | 1 to 11, 31 | 12 to 24 | 25 to 30 |
 | Page rows | P-1 | P-2 | P-3 |
 | Stays unrepaired without it | F403 | F404 | F359 |
 
@@ -29,10 +29,10 @@ The counts of each variant. One test is skipped in each whole suite:
 
 | Parts that land | New test files | Runs | On the base | Mutation rows | Page rows | Whole suite |
 |---|---|---|---|---|---|---|
-| A, B and C | 3 | 27 | 25 fail, 2 pass | 1 to 37: 37 | P-1, P-2, P-3 | 611 files, 7,525 passed |
+| A, B and C | 3 | 25 | 23 fail, 2 pass | 1 to 31: 31 | P-1, P-2, P-3 | 611 files, 7,523 passed |
 | B and C | 2 (no TA-1) | 16 | 14 fail, 2 pass | 12 to 30: 19 | P-2, P-3 | 610 files, 7,514 passed |
-| A and C | 2 (no TB-1) | 15 | 15 fail, 0 pass | 1 to 11, 25 to 37: 24 | P-1, P-3 | 610 files, 7,513 passed |
-| A and B | 2 (no TC-1) | 23 | 21 fail, 2 pass | 1 to 24, 31 to 37: 31 | P-1, P-2 | 610 files, 7,521 passed |
+| A and C | 2 (no TB-1) | 13 | 13 fail, 0 pass | 1 to 11, 25 to 31: 18 | P-1, P-3 | 610 files, 7,511 passed |
+| A and B | 2 (no TC-1) | 21 | 19 fail, 2 pass | 1 to 24, 31: 25 | P-1, P-2 | 610 files, 7,519 passed |
 
 The orchestrator asks the Architect for the reduced prompt before a Builder starts. In it these change to the parts that land: the case table of section 4, the rows, baseline and file list of section 6, the runs, counts and oracles of section 7, the texts of sections 11 and 12, and the criteria of section 13.
 
@@ -66,11 +66,11 @@ The orchestrator asks the Architect for the reduced prompt before a Builder star
 
 **A. The preview**
 
-1. While the newest `unusable_description` that the page has seen is newer than the last description, the description area starts with one line: `MODEL: NO USABLE DESCRIPTION · 12s ago`. The last real text stays below it with its own age, or the "Waiting" text when there is none. The line goes when a newer description arrives.
+1. While the newest `unusable_description` that the page has seen is newer than the last description, one line stands over the lower edge of the picture, directly above the description area: `MODEL: NO USABLE DESCRIPTION · 12s ago`. It takes no height. The last real text stays in the area with its own age, or the "Waiting" text when there is none. The line goes when a newer description arrives.
 2. The page holds the newest such entry after it has left the list, because the list has 16 entries and a dropped frame takes one too. It also holds the newest description. An older answer that arrives late replaces neither, so it cannot bring back a line that a newer description ended.
 3. The summary reads `supervisor: 2 admitted · 1 unusable · 0 dropped`. "Admitted" replaces "described", because the list does not say that a description came. The word `unusable` shows only when there is one. An unusable answer is no drop, so it is never the "last drop".
 4. A forced frame that found the model busy counts as one drop and not as admitted. `always_strategy` counts as admitted.
-5. In its default place the panel stands on its lower edge, 8 px from the bottom, so a longer text grows upward, above FORCE DESCRIBE. Where the indicators or the hearing block are fixed at the bottom over the panel's width, it stands 8 px above them. Its height is bounded there: it ends 8 px below the window's upper edge, or 8 px below what is fixed at the top over its width when at least 120 px are left for it. A text that does not fit scrolls in the description area, so the header and FORCE DESCRIBE stay in the window. Where the other parts do not fit either, the whole panel scrolls from its header, and FORCE DESCRIBE is reached by scrolling. Dragging starts where the browser put the panel. A place that he chose is kept as before, without the bound.
+5. The panel's default place, its drag and a place that he chose are those of the base.
 
 **B. The table SOURCE BINDINGS in Settings.** For a member who has a camera, up to two lines stand between the camera's select and the SOURCES buttons, and the select names the camera:
 
@@ -90,9 +90,7 @@ The roster is read when the table opens and with REFRESH DEVICES. Until an answe
 
 | New | Also drawn there | How they coexist |
 |---|---|---|
-| the preview's line | the description area only | it is the area's first line, in the page flow |
-| the preview's default place | the indicators and the hearing block in the corner `bl`, z-index 999 above the panel's 998 | the panel stands 8 px above them. In a place that he chose they can lie over it, as before |
-| the bound of the preview's default place | the ship's navigation at the top left, z-index 25; the indicators and the hearing block in the corner `tl`, z-index 999 | the panel ends 8 px below them when at least 120 px are left for it |
+| the preview's line | the picture | it lies over the picture's lower edge, inside the panel, and covers no text. It moves with the description area |
 | the lines of the bindings table | the indicator in its corner can lie over Settings, as before | they are in the table's flow, and P-2 checks them with a live camera |
 | Compact's strip | the title bar above, the hearing strip below | all three are rows of one column; the chat gets less height while the strip shows |
 
@@ -115,7 +113,7 @@ The roster is read when the table opens and with REFRESH DEVICES. Until an answe
 | "camera not connected" | the page knows the browser's list, not the hardware |
 | one read of `/api/crew/{id}/record` per member | one roster read has them all |
 | the indicator in a corner of Compact | it would cover the FULL HXI button, the thread list or the composer |
-| a larger `PANEL_HEIGHT_ESTIMATE` | a long description would still push the button out |
+| a new default place for the panel | the line takes no height, so none is needed |
 
 ## 3. The change
 
@@ -247,92 +245,18 @@ function _newer<T extends { timestamp: number }>(held: T | null, next: T): T {
 >>>>>>> REPLACE
 ```
 
-**CP-5.** The start of a drag:
+**CP-5.** The line, two pairs:
 
 ```
-<<<<<<< SEARCH
-    // BF-305: anchor the drag at the current rendered position (which is
-    // exactly the store position). We use the store value directly rather
-    // than getBoundingClientRect() so the math is deterministic regardless
-    // of layout engine state (real browsers + jsdom in tests both work).
-    dragStateRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      panelX: pos.x,
-      panelY: pos.y,
-    };
-=======
-    // BF-305, BF-1153: the drag starts where the panel stands. A place that he chose is the store's value. In the default place
-    // the panel stands on its lower edge, so its top is measured; without a layout (jsdom) the estimate serves.
-    const rect = panelRef.current?.getBoundingClientRect();
-    dragStateRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      panelX: pos.x,
-      panelY: previewPosition === null && rect && rect.height > 0 ? rect.top : pos.y,
-    };
->>>>>>> REPLACE
-```
-
-**CP-6.** The place, five pairs:
-
-```
-<<<<<<< SEARCH
-import { forceNextFrame, getCameraStream } from '../../hooks/useCameraStream';
-=======
-import { forceNextFrame, getCameraStream } from '../../hooks/useCameraStream';
-import { clearanceAboveAll, clearanceBelowAll, edgeRects, INSET_PRODUCERS, useInsets } from '../ui/indicatorInset';
->>>>>>> REPLACE
-
-<<<<<<< SEARCH
-  const [now, setNow] = useState(() => Date.now() / 1000);
-=======
-  const [now, setNow] = useState(() => Date.now() / 1000);
-  // BF-1153: in its default place the panel stands above what is fixed at the bottom there (the indicators, the hearing block)
-  // and ends below what is fixed at the top (the ship's navigation too), unless less than MIN_CLEARED_HEIGHT would be left.
-  const insets = useInsets();
-  const span = { left: 8, right: 8 + PANEL_WIDTH };
-  const lift = clearanceAboveAll(edgeRects(insets, 'bottom', INSET_PRODUCERS), span, window.innerHeight - 8);
-  const drop = clearanceBelowAll(
-    edgeRects(insets, 'top', INSET_PRODUCERS), { ...span, bottom: window.innerHeight - 8 - lift }, 8,
-  );
->>>>>>> REPLACE
-
-<<<<<<< SEARCH
-        top: pos.y,
-        left: pos.x,
-=======
-        // BF-1153: in the default place a longer text grows upward, above FORCE DESCRIBE. The height is bounded there, so that the
-        // header stays in the window: the description area gives way first and scrolls, then the whole panel scrolls.
-        ...(previewPosition === null ? { bottom: 8 + lift, left: 8 } : { top: pos.y, left: pos.x }),
-        maxHeight: previewPosition === null ? `calc(100% - ${16 + lift + drop}px)` : undefined,
-        overflowY: 'auto',
-        display: 'flex',
-        flexDirection: 'column',
->>>>>>> REPLACE
-
-<<<<<<< SEARCH
-          objectFit: 'cover',
-          transform: 'scaleX(-1)',
-=======
-          objectFit: 'cover',
-          transform: 'scaleX(-1)',
-          flexShrink: 0, // BF-1153: the description area gives way, not the picture.
->>>>>>> REPLACE
-
 <<<<<<< SEARCH
           minHeight: 48,
           fontSize: 10,
 =======
           minHeight: 48,
-          overflowY: 'auto', // BF-1153
+          position: 'relative', // BF-1153: the line stands on its upper edge
           fontSize: 10,
 >>>>>>> REPLACE
-```
 
-**CP-7.** The line:
-
-```
 <<<<<<< SEARCH
         {latest ? (
           <>
@@ -340,7 +264,10 @@ import { clearanceAboveAll, clearanceBelowAll, edgeRects, INSET_PRODUCERS, useIn
         {note && (
           <div
             data-testid="camera-preview-unusable"
-            style={{ fontSize: 8, color: '#e08040', marginBottom: 3, letterSpacing: 1 }}
+            style={{
+              position: 'absolute', left: 0, right: 0, bottom: '100%', padding: '2px 8px', background: 'rgba(10,10,18,0.92)',
+              fontSize: 8, color: '#e08040', letterSpacing: 1,
+            }}
           >
             MODEL: NO USABLE DESCRIPTION · {_formatAge(Math.max(0, now - note.timestamp))}
           </div>
@@ -350,7 +277,7 @@ import { clearanceAboveAll, clearanceBelowAll, edgeRects, INSET_PRODUCERS, useIn
 >>>>>>> REPLACE
 ```
 
-**CP-8.** The summary:
+**CP-6.** The summary:
 
 ```
 <<<<<<< SEARCH
@@ -738,18 +665,16 @@ Three new files. They mount the real component on the real stores. The first two
 
 | Case | What it asserts | On the tree before this change |
 |---|---|---|
-| A-1 | an unusable answer after a description: the line comes first with its age, the old text stays, the counts, and no "last drop" | fails: no line |
-| A-2 | without any description: the line, and the "Waiting" text | fails: no line |
+| A-1 | an unusable answer after a description: the line with its age, positioned on the description area and out of its flow, the old text stays, the counts, and no "last drop" | fails: no line |
+| A-2 | without any description: the line, and the "Waiting" text; it ends with a read still held, for the teardown | fails: no line |
 | A-3 | the line stays after its entry left the list, and goes with a newer description | fails: no line |
 | A-4 (4) | the summary: a forced frame that found the model busy; a forced frame, and then an ordinary capture of the same picture that found the model busy; the strategy that admits all; a drop after an unusable answer | fails: "described" |
-| A-5 | the default place is 8 px from the bottom and its height is bounded; a drag starts at the measured top, and the chosen place has no bound | fails: `bottom` is empty |
 | A-6 | an older list that was held and then arrives late does not replace a newer failure; its counts show that it arrived | fails: no line |
 | A-7 | an older list that was held and then arrives late does not bring back a line that a newer description ended; its counts show that it arrived | fails: no line |
-| A-8 | the default place stands 8 px above an indicator that is fixed below it, and not above one that is beside it; the bound follows what is fixed below it and above it | fails: `bottom` is empty |
 | B-1 | the line for a bound member without ambient vision, between the select and the SOURCES buttons; none for a bound member with it, none for an unbound member | fails: no line |
 | B-2 (2) | the roster fails; the roster has no value for the member: nothing before the answer, then "could not be read" | fails: no line |
 | B-3 | REFRESH DEVICES reads again; the old line stays until the answer | fails: no line |
-| B-4 | a second read while the first runs: the first says nothing | fails: no line |
+| B-4 | a second read while the first runs: the first says nothing; it is still held at the end, for the teardown | fails: no line |
 | B-5 (4) | the select's text for a camera that is listed, not listed, and with a list without ids or without cameras; the bound id has one option | [listed] passes; the others show "(unbound)" |
 | B-6 (2) | a real camera start: the frame carries both members, the line names the live camera, only under the member bound to another one, and goes with the stop; without a label | fails: no line |
 | B-7 (guard) | the browser does not name the live device: no line | passes |
@@ -758,7 +683,9 @@ Three new files. They mount the real component on the real stores. The first two
 | C-3 | a live screen shows in the strip | fails: no strip |
 | C-4 | the strip publishes no inset | fails: no strip |
 
-27 runs. On the base 25 fail and 2 pass (B-5 [listed] and B-7).
+25 runs. On the base 23 fail and 2 pass (B-5 [listed] and B-7). There is no A-5: the other cases keep the names of revision 2.
+
+**Held reads in TA-1 and TB-1.** Each is `planned` until the component asks for it, then `held`, then `answered`. The teardown unmounts first, settles every one, also after a failed assertion or after the component ended the read, and then asserts that none is `held`. A read that the component never asked for stays `planned`, and a second settle does nothing.
 
 **TA-1.** New file `ui/src/components/perception/__tests__/CameraPreviewPanel.unusable.bf1153.test.tsx`:
 
@@ -766,9 +693,8 @@ Three new files. They mount the real component on the real stores. The first two
 /** BF-1153 (#2034 F403): the camera preview says that the model gave no usable description, and counts only what the
  * vessel's list says. The component and the store are real; `fetch` answers one route, and any other request fails the case. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import CameraPreviewPanel from '../CameraPreviewPanel';
-import { publishInset } from '../../ui/indicatorInset';
 import { useCameraStore } from '../../../store/useCameraStore';
 
 interface Entry { timestamp: number; reason: string; sha: string; novelty_score: number }
@@ -871,8 +797,6 @@ afterEach(async () => {
   // Also after a failed assertion: no held read stays open. The panel is gone, so the answer changes nothing.
   for (const read of heldReads) read.settle({ observations: [], recent_decisions: [] });
   await pass(0);
-  publishInset('camera', null);
-  publishInset('band', null);
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -887,7 +811,9 @@ describe('BF-1153: the camera preview and an answer that is no description', () 
     await mount(FAILED);
 
     expect(line()).toBe('MODEL: NO USABLE DESCRIPTION · 12s ago');
-    expect(area().firstElementChild).toBe(screen.getByTestId('camera-preview-unusable'));
+    const note = screen.getByTestId('camera-preview-unusable');
+    expect(area().firstElementChild).toBe(note);
+    expect([area().style.position, note.style.position], 'the line takes no height').toEqual(['relative', 'absolute']);
     expect(area()).toHaveTextContent('LAST DESCRIBED · 58s ago');
     expect(area()).toHaveTextContent('A person in a blue shirt.');
     expect(summary()).toEqual(['supervisor: 2 admitted · 1 unusable · 0 dropped', 'no drops yet']);
@@ -898,6 +824,11 @@ describe('BF-1153: the camera preview and an answer that is no description', () 
 
     expect(line()).toBe('MODEL: NO USABLE DESCRIPTION · 12s ago');
     expect(area()).toHaveTextContent('Waiting for first description');
+
+    // Left to the teardown, which must settle it.
+    const last = holdNextRead();
+    await pass(2000);
+    expect(last.state).toBe('held');
   });
 
   it('A-3 the line outlives its entry in the list and goes with a newer description', async () => {
@@ -935,22 +866,6 @@ describe('BF-1153: the camera preview and an answer that is no description', () 
     expect(summary()).toEqual([left, right]);
   });
 
-  it('A-5 the default place is the lower edge, and a drag starts where the panel stands', async () => {
-    await mount({ observations: [], recent_decisions: [] });
-    const panel = screen.getByTestId('camera-preview-panel');
-    expect([panel.style.bottom, panel.style.left, panel.style.top]).toEqual(['8px', '8px', '']);
-    expect(panel.style.maxHeight).toBe('calc(100% - 16px)');
-
-    vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue({ top: 300, left: 8, width: 300, height: 460 } as DOMRect);
-    fireEvent.pointerDown(screen.getByTestId('camera-preview-header'), { clientX: 0, clientY: 0 });
-    fireEvent.pointerMove(window, { clientX: 10, clientY: -20 });
-    fireEvent.pointerUp(window, { clientX: 10, clientY: -20 });
-
-    expect(useCameraStore.getState().previewPosition).toEqual({ x: 18, y: 280 });
-    expect([panel.style.bottom, panel.style.left, panel.style.top]).toEqual(['', '18px', '280px']);
-    expect(panel.style.maxHeight).toBe('');
-  });
-
   it('A-6 an older list that arrives late does not replace a newer failure', async () => {
     await mount({ observations: [], recent_decisions: [] });
     const older = holdNextRead();
@@ -983,29 +898,6 @@ describe('BF-1153: the camera preview and an answer that is no description', () 
     expect(summary()[0], 'the older list arrived').toBe('supervisor: 2 admitted · 1 unusable · 0 dropped');
     expect(line()).toBeNull();
     expect(area()).toHaveTextContent('A mug.');
-  });
-
-  it('A-8 the default place stands above an indicator that is fixed below it, and ends below what is fixed above it', async () => {
-    await mount({ observations: [], recent_decisions: [] });
-    const panel = screen.getByTestId('camera-preview-panel');
-    const indicatorAt = (left: number): void => {
-      act(() => {
-        publishInset('camera', {
-          edge: 'bottom', rect: { top: window.innerHeight - 34, bottom: window.innerHeight - 8, left, right: left + 240 },
-        });
-      });
-    };
-
-    indicatorAt(8);
-    expect(panel.style.bottom).toBe('42px');
-    expect(panel.style.maxHeight).toBe('calc(100% - 50px)');
-    indicatorAt(700);
-    expect(panel.style.bottom).toBe('8px');
-    expect(panel.style.maxHeight).toBe('calc(100% - 16px)');
-
-    act(() => { publishInset('band', { edge: 'top', rect: { top: 12, bottom: 40, left: 12, right: 700 } }); });
-    expect(panel.style.bottom).toBe('8px');
-    expect(panel.style.maxHeight).toBe('calc(100% - 56px)');
   });
 });
 ```
@@ -1043,6 +935,14 @@ const SIDE = camera('side-cam-0002', 'Side Cam');
 let bindings: Record<string, string> = {};
 let devices: MediaDeviceInfo[] = [];
 let roster: Reply[] = [];
+/** A roster answer that waits until `settle` is called. */
+interface HeldReply {
+  state: 'planned' | 'held' | 'answered';
+  reply: Reply;
+  settle: (response: Response) => void;
+}
+/** Every such answer of the case. The teardown settles them all. */
+let heldReplies: HeldReply[] = [];
 let frames: FormData[] = [];
 let unexpected: string[] = [];
 
@@ -1069,10 +969,21 @@ async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   throw new TypeError(`no reply planned for ${key}`);
 }
 
-function hold(): { reply: Reply; settle: (response: Response) => void } {
+function hold(): HeldReply {
   let settle: (response: Response) => void = () => {};
-  const held = new Promise<Response>((resolve) => { settle = resolve; });
-  return { reply: () => held, settle: (response) => settle(response) };
+  const answer = new Promise<Response>((resolve) => { settle = resolve; });
+  const held: HeldReply = {
+    state: 'planned',
+    reply: async () => {
+      held.state = 'held';
+      const response = await answer;
+      held.state = 'answered';
+      return response;
+    },
+    settle,
+  };
+  heldReplies.push(held);
+  return held;
 }
 
 async function pass(ms = 0): Promise<void> {
@@ -1123,6 +1034,7 @@ beforeEach(() => {
   bindings = { 'yeo-1': SIDE.deviceId };
   devices = [FRONT, SIDE];
   roster = [];
+  heldReplies = [];
   frames = [];
   unexpected = [];
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { enumerateDevices: async () => devices } });
@@ -1134,8 +1046,11 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(network));
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // Also after a failed assertion: no held answer stays open. The panel is gone, so the answer changes nothing.
+  for (const held of heldReplies) held.settle(crew({}));
+  await pass();
   _testReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -1146,6 +1061,7 @@ afterEach(() => {
   useSourceBindingsStore.setState(useSourceBindingsStore.getInitialState(), true);
   useCameraStore.setState(useCameraStore.getInitialState(), true);
   expect(unexpected).toEqual([]);
+  expect(heldReplies.map((held) => held.state)).not.toContain('held');
 });
 
 describe('BF-1153: what the bindings table says about a bound member', () => {
@@ -1386,7 +1302,6 @@ Searches over `ui/src` and `ui/e2e`:
 | the words "described", "last drop" and "no drops yet" of the preview | no test and no e2e spec reads them |
 | `PerceptionLivePanel` | `SettingsMain.tsx:305`, and six test files (search `<PerceptionLivePanel` over `ui/src`): the five of Run B3 and `CameraLiveIndicator.perAgent.test.tsx:121`. Three of them press the table's toggle (search `perception-camera-bindings-toggle`): `cameraBindings`, `sourceBindings` and `SettingsFields` |
 | `FLOW_STYLE` | HS only; now also CI |
-| `useInsets`, `edgeRects`, `clearanceAboveAll`, `clearanceBelowAll` and `INSET_PRODUCERS` of `ui/src/components/ui/indicatorInset.ts` | not changed; CP is a new reader and publishes nothing. No test replaces that module |
 | `getCameraStream` | not changed; PL is a new caller. No test that replaces the hook opens the table: `App.unload.bf1126` replaces it, and there the camera is not live |
 | `isRosterPayload`, `ROSTER_URL` of `crewReads.ts`, `readResource` | not changed; BN is a new caller |
 
@@ -1398,7 +1313,7 @@ Searches over `ui/src` and `ui/e2e`:
 
 ## 6. Mutation table
 
-37 rows. Each `old` is a part of one line and occurs once in its file on the final tree. "(none)" removes it. A case named without a bracket means every run of that case. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
+31 rows. Each `old` is a part of one line and occurs once in its file on the final tree. "(none)" removes it. A case named without a bracket means every run of that case. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
 
 | Row | File | `old` | `new` | Killed by |
 |---|---|---|---|---|
@@ -1411,8 +1326,8 @@ Searches over `ui/src` and `ui/e2e`:
 | 7 | CP | the same as row 6 | `latest === null` | A-1 |
 | 8 | CP | `now - note.timestamp` | `0` | A-1, A-2 |
 | 9 | CP | `summary.unusable > 0` | `summary.unusable >= 0` | A-4 [admit all] |
-| 10 | CP | `previewPosition === null ? { bottom: 8 + lift, left: 8 }` | `false ? { bottom: 8 + lift, left: 8 }` | A-5 |
-| 11 | CP | `rect.height > 0` | `rect.height < 0` | A-5 |
+| 10 | CP | `position: 'absolute'` | `position: 'static'` | A-1 |
+| 11 | CP | `setUnusable((held) => _newer(held, failed))` | `setUnusable(failed)` | A-6 |
 | 12 | BN | `if (devices.some((d) => d.deviceId === deviceId)) return null;` | (none) | B-5 [listed] |
 | 13 | BN | `devices.some((d) => d.deviceId !== '')` | `devices.length > 0` | B-5 [a list without ids] |
 | 14 | BN | `if (vision !== undefined) {` | `if (true) {` | B-2, B-4 |
@@ -1432,21 +1347,14 @@ Searches over `ui/src` and `ui/e2e`:
 | 28 | CI | `return flow ?` | `return false ?` | C-1, C-3 |
 | 29 | CI | `flow ? undefined : corner` | `corner` | C-1 |
 | 30 | CA | `<CameraLiveIndicator placement="flow" />` | `<CameraLiveIndicator />` | C-1 |
-| 31 | CP | `setUnusable((held) => _newer(held, failed))` | `setUnusable(failed)` | A-6 |
-| 32 | CP | `setLatest((held) => _newer(held, obs))` | `setLatest(obs)` | A-7 |
-| 33 | CP | `8 + lift` | `8` | A-8 |
-| 34 | CP | `{ left: 8, right: 8 + PANEL_WIDTH }` | `{ left: 8, right: 100_000 }` | A-8 |
-| 35 | CP | `${16 + lift + drop}` | `${16 + drop}` | A-8 |
-| 36 | CP | the same as row 35 | `${16 + lift}` | A-8 |
-| 37 | CP | `maxHeight: previewPosition === null` | `maxHeight: true` | A-5 |
+| 31 | CP | `setLatest((held) => _newer(held, obs))` | `setLatest(obs)` | A-7 |
 
 - In rows 6 and 7 the two characters `\|\|` stand for the operator "or"; the backslashes belong to this table.
 - Row 12: with the line gone, the listed camera gets a second option while the select still shows "Side Cam". The last assertion of B-5, which counts the options with the bound id, kills it.
 - That the camera is asked only while it is live (`cameraActive ? liveCamera(...)`, PL) has no row: after a stop the hook has no stream, so the result is the same.
 - The colours and the wrap of the strip have no row. The page of section 12 looks at the layout.
-- That the description area scrolls before the panel does (CP-6) has no row, because jsdom has no layout. The third run of P-1 looks at it.
 
-The campaign runs once, on the reviewed tree. Its baseline is TA-1, TB-1 and TC-1, 27 runs. Record the base tree and the sha256 of CP, BN, PL, FS, HS, CI and CA.
+The campaign runs once, on the reviewed tree. Its baseline is TA-1, TB-1 and TC-1, 25 runs. Record the base tree and the sha256 of CP, BN, PL, FS, HS, CI and CA.
 
 ## 7. Milestones
 
@@ -1456,10 +1364,10 @@ One Builder delegation, about 25 tool calls; stop and report at 60. Apply blocks
 
 **Before M1,** the orchestrator:
 
-1. **Re-anchors.** The base is `origin/main` after the batch has merged, with `HEAD:ui` = `55125cd55687`. Run `git diff --stat c4fd2a73d origin/main --` over CP, PL, HS, CI, CA, UC, MS, CO, RP, `src/probos/routers/crew.py`, `src/probos/routers/agents.py`, `src/probos/perception/supervisor.py`, `ui/src/components/personnel/crewReads.ts`, `ui/src/utils/resourceState.ts`, `ui/src/components/ui/indicatorInset.ts` and the files of Run B. Empty: repeat the searches of section 5 and of Absence Verified; a new hit goes to the Architect. Not empty: the hunks go to the Architect.
+1. **Re-anchors.** The base is `origin/main` after the batch has merged, with `HEAD:ui` = `55125cd55687`. Run `git diff --stat c4fd2a73d origin/main --` over CP, PL, HS, CI, CA, UC, MS, CO, RP, `src/probos/routers/crew.py`, `src/probos/routers/agents.py`, `src/probos/perception/supervisor.py`, `ui/src/components/personnel/crewReads.ts`, `ui/src/utils/resourceState.ts` and the files of Run B. Empty: repeat the searches of section 5 and of Absence Verified; a new hit goes to the Architect. Not empty: the hunks go to the Architect.
 2. **Records** the sha256 of each file that the blocks produce.
 3. **Runs the page of section 12 on the base.**
-4. **Applies all blocks** in a scratch tree and runs `npx tsc -b` (tests included, `strict`), the red table (M1) and the green table (M2). A type message or a count that differs goes to the Architect before the Builder starts.
+4. **Applies all blocks** in a scratch tree and runs `npx tsc -b` (tests included, `strict`), the red table (M1) and the green table (M2). On the green tree it also runs A-2 and B-4 once each with the `for` line of the teardown removed: both must fail. A type message or a count that differs goes to the Architect before the Builder starts.
 5. **Measures the base counts** and the `not wrapped in act` lines of each file of Run B.
 
 | Run | Files |
@@ -1476,7 +1384,7 @@ Each run is guarded: one worker, the lane's memory cap and time limit.
 
 | Run | `it` lines on the base | After M2 |
 |---|---|---|
-| A | new files | 27 (11, 12, 4) |
+| A | new files | 25 (9, 12, 4) |
 | B1 | 8, 7, 3, 5, 3, 3, 1 | as measured on the base |
 | B2 | 64, 2, 4, 4 | as measured on the base |
 | B3 | 4, 3, 10, 6, 4 | as measured on the base |
@@ -1486,10 +1394,10 @@ Count the act lines by the `stderr | <file>` headers of `--reporter=verbose`. Th
 
 | Step | Do | Oracle |
 |---|---|---|
-| M1 | TA-1, TB-1, TC-1 on the base; Run A | 27 run, 25 fail, 2 pass: B-5 [listed] and B-7 |
-| M2 | all other blocks; Runs A and B1 to B4 | A 27, B1 to B4 as on the base, 0 failed |
+| M1 | TA-1, TB-1, TC-1 on the base; Run A | 25 run, 23 fail, 2 pass: B-5 [listed] and B-7 |
+| M2 | all other blocks; Runs A and B1 to B4 | A 25, B1 to B4 as on the base, 0 failed |
 | Review, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only); the orchestrator commits | |
-| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the page's rows on the candidate | exit 0; section 12's counts; 37 rows killed; section 12's result table |
+| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the page's rows on the candidate | exit 0; section 12's counts; 31 rows killed; section 12's result table |
 | M3 | the documents, after merging `origin/main`; commit 2 | the ledger check exits 0 |
 
 If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit.
@@ -1500,7 +1408,7 @@ If a case is red or green against this table, stop and report the first failing 
 - The camera and screen streams, the rate of frames, and the ids that go with a frame (UC, MS).
 - The indicator in the full HXI: its corner, its buttons, its badges with `CAMS:N`, its inset.
 - The hearing block, in both shells.
-- The preview's reads, its place when he has moved it, and FORCE DESCRIBE.
+- The preview's reads, its place and its drag, in the default place and in one that he chose, and FORCE DESCRIBE.
 - The bindings themselves, and what the source buttons do.
 
 ## 9. Follow-ups (not here)
@@ -1509,9 +1417,13 @@ All by reading. Search for duplicates before filing.
 
 **Closed by this change,** after the merge: F403, F404 and F359 on #2034.
 
-**New rows for #2034:**
+**Already filed on #2034, as F432:**
 
 - **A camera binding does nothing until SOURCE BINDINGS was opened** (P2, ordinary reach). The page loads the bindings only when that table is expanded or refreshed (PL:67-72, 375), and the vessel itself only stores them (RP:684, 713). After a reload the frames carry no ids, so every member with ambient vision is a candidate for them, also those that he had left out; only the source filter still takes a member off (CO:878-889). A failed read has the same effect: it empties the bindings (MS:38, 55), and the table then says "No crew agents configured for camera binding." The repair loads them when the camera starts and decides what is sent while they are unread. Recommended as the next contract.
+
+**New rows for #2034:**
+
+- **In the preview's default place a longer description pushes FORCE DESCRIBE below the window** (P3, ordinary reach; not a regression). The place assumes a height of 360 px (CP:21, 64), and the description area has no bound (CP:280-293). The repair bounds the description area; it does not anchor the panel to the indicators.
 - **The bound camera is never opened** (P3, ordinary reach). No start of the camera names a device (section 1), so the choice in the select changes only whose ids are sent. Part B says so beside the binding; whether the choice should open that camera is open.
 - **The MODE badge and the per-member modes never load** (P3, ordinary reach). Nothing calls `refresh` of `usePerceptionModeStore`, so the badge, the per-member badges and table and the transitions stay empty; only a press on a mode button shows a mode.
 - **The mobile shell shows no live camera** (P3, ordinary reach). It mounts the same chat (`ui/src/MobileShell.tsx:261`), where a video call starts the camera, and mounts neither the indicator nor the hearing block.
@@ -1532,6 +1444,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 7. In the full HXI the indicator's position, buttons and inset are those of the base.
 8. In Compact the strip is there whenever a camera or a screen is live, also before a crew member is online, and it covers nothing.
 9. The comments, section 2's Limits and the texts of sections 11 and 12 say what the code does.
+10. The preview's line takes no height and lies inside the panel. For the same answer, the panel's height differs from the base's only as far as the text of the summary does.
 
 ## 11. Tracking
 
@@ -1556,7 +1469,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 - **PROGRESS.md:** one top entry directly under `# ProbOS Progress`, in the form of the entries there (Cause, Change, Tests, Reach, Remaining, Contract), with the measured numbers.
   - Heading: `**BF-1153 (<date>), #2034 -- the HXI says what it knows about a camera.**`
   - The ledger reads a status word in the first 120 characters of a heading (`scripts/gen_ad_ledger.py:137-150`). Neither heading holds one, by reading; the orchestrator runs the word search on both before the commit.
-  - Remaining: the five new rows of section 9 and the row for the main lane.
+  - Remaining: F432, the five new rows of section 9 and the row for the main lane.
 - `scripts/gen_ad_ledger.py` without `--online`, then with `--check`, which must exit 0.
 - The roadmap gets no row.
 
@@ -1576,9 +1489,9 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 
   | Parts that land | Files | Passed | Skipped |
   |---|---|---|---|
-  | A, B and C | **611** | **7,525** | 1 |
-  | A and B | 610 | 7,521 | 1 |
-  | A and C | 610 | 7,513 | 1 |
+  | A, B and C | **611** | **7,523** | 1 |
+  | A and B | 610 | 7,519 | 1 |
+  | A and C | 610 | 7,511 | 1 |
   | B and C | 610 | 7,514 | 1 |
 
   If the merged main's `ui/` tree is not `55125cd55687`, measure the base again first.
@@ -1593,7 +1506,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 
 Everything else of the helper stays: the refusal of `getDisplayMedia`, of the old `navigator.getUserMedia` names, of `Worker`, `SharedWorker`, `AudioContext` and `RTCPeerConnection`, of speech and of the service worker, and its rules for requests and sockets.
 
-- **GETs to answer, every row:** those of the BF-1150 probe with their bodies, and `/api/perception/recent?limit=16`, `/api/perception/cameras`, `/api/perception/sources` and `/api/crew/roster`. `/api/config` holds a `perception` section, so that Settings lists it. In P-1 and P-3 `/api/hearing/state` answers with the body of `ui/src/__tests__/fixtures/ad1378/hearing-state.json` (one member, hearing on), so that the hearing block is drawn.
+- **GETs to answer, every row:** those of the BF-1150 probe with their bodies, and `/api/perception/recent?limit=16`, `/api/perception/cameras`, `/api/perception/sources` and `/api/crew/roster`. `/api/config` holds a `perception` section, so that Settings lists it. In P-3 `/api/hearing/state` answers with the body of `ui/src/__tests__/fixtures/ad1378/hearing-state.json` (one member, hearing on), so that the hearing block is drawn.
 - **GETs of Compact (P-3):** its thread list asks for both of these when it mounts (`ThreadSidebar.tsx:584-587`, `threadApi.ts:126`, `projectApi.ts:28`):
   - `GET /api/threads?include_archived=false&limit=100`, answered with `{"threads": [<Yeo's chat>]}`;
   - `GET /api/projects?include_archived=false&limit=100`, answered with `{"projects": []}`.
@@ -1605,13 +1518,13 @@ Everything else of the helper stays: the refusal of `getDisplayMedia`, of the ol
 - **"In view"** means that the element's box lies inside the window, and that `document.elementFromPoint` at its centre gives the element or a child of it.
 - **Premises of every row, asserted before its verdict:** the browser's list has a camera with an id and a label that names the fake device; the live track's own settings name that id; the camera store is active; at least one `POST /api/perception/camera/frame` reached its stub; and the row's GETs were answered.
 - **Premises of one row:**
-  - P-1: `/api/perception/recent` was answered; the preview's video is not paused and its `videoWidth` is above 0; the indicator's `data-corner` is the corner of the run; the hearing block is drawn. In the third run, on the candidate, the description area's `scrollHeight` is above its `clientHeight`.
+  - P-1: `/api/perception/recent` was answered; the preview's video is not paused and its `videoWidth` is above 0; the indicator's `data-corner` is `tr`; no place is stored for the preview. The answer is the same on the base and on the candidate.
   - P-2: `/api/perception/cameras` and `/api/perception/sources` were answered, and on the candidate `/api/crew/roster` too; the bound id is not in the browser's list.
   - P-3: `/api/hearing/state`, the thread list and the projects were answered; the composer (`input[placeholder="Message..."]`) and the region "Hearing" each have a box of some size inside the window.
 
 | Row | Do | On the base | On the candidate |
 |---|---|---|---|
-| P-1 | 1280 x 800, the preview in its default place, a description of 400 characters and a newer unusable answer. Three runs: the indicator in its first corner `tr`; in `bl` (`probos.camera.indicator_corner` is set before the page loads); and in `bl` with a window of 1280 x 600 | in all three runs: the lower edge of FORCE DESCRIBE is below the window; no line | in all three runs: the header, the line and FORCE DESCRIBE are in view; the panel's box meets neither the indicator's, the hearing block's nor the ship navigation's. In the first two: a drag of 40 px up moves the panel by 40 px, within 1 px. In the third: a real wheel over the description area scrolls it to the end of the text |
+| P-1 | 1280 x 800, the indicator in its first corner `tr`, the preview in its default place, the description `A person in a blue shirt.` and a newer unusable answer | FORCE DESCRIBE is in view; no line. Record the panel's top and that of FORCE DESCRIBE | the header, the line and FORCE DESCRIBE are in view. The line lies inside the panel's box, and its lower edge is within 2 px of the description area's upper edge. The panel's top is that of the base within 1 px, and FORCE DESCRIBE is at most 1 px lower than on the base |
 | P-2 | 1280 x 800, Settings, Perception, open SOURCE BINDINGS with the camera live. One member is bound to an id that the browser does not list and has no ambient vision | the select shows "(unbound)"; no line | after scrolling to the row: the option for the unlisted camera is shown; the line about ambient vision and the line about the other camera are in view |
 | P-3 | 480 x 800, `#compact`, Yeo's chat open and one member in the hearing strip, the camera started | nothing on the page says that it is live | the strip is in view; its box meets neither the title bar, the hearing strip nor the composer; FULL HXI is in view; a real press on REVOKE stops the camera, and the strip goes |
 
@@ -1620,7 +1533,7 @@ Everything else of the helper stays: the refusal of `getDisplayMedia`, of the ol
 | | Result | Then |
 |---|---|---|
 | 1 | a premise fails, or an unlisted request was denied | the page is wrong. Repair it and run the row again |
-| 2 | P-1 on the base: FORCE DESCRIBE is in view | the premise of rule 5 goes back to the Architect |
+| 2 | P-1 on the base: FORCE DESCRIBE is not in view | the premise goes back to the Architect |
 | 3 | another row on the base differs from its column | stop. The premise goes back to the Architect |
 | 4 | a row on the candidate differs from its column | stop. The finding goes to the Architect |
 | 5 | the row reads as its column says | go on |
@@ -1634,7 +1547,7 @@ Everything else of the helper stays: the refusal of `getDisplayMedia`, of the ol
 ## 13. Acceptance criteria
 
 1. Every case of section 4 behaves as its table says, on the base and on the candidate.
-2. All 37 mutation rows are killed.
+2. All 31 mutation rows are killed.
 3. `npx tsc -b` exits 0, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
 4. The page's rows end on "go on" in section 12's result table.
 5. No file changes but those of sections 3, 4 and 11.
@@ -1655,7 +1568,7 @@ Everything else of the helper stays: the refusal of `getDisplayMedia`, of the ol
 **Blind spots that the rows do not name**
 
 - A forced frame that finds the model busy was counted twice as well, and a direct message during a video call forces frames.
-- A longer description already pushed FORCE DESCRIBE out of the window in the default place; one more line would have made that ordinary.
+- A longer description already pushes FORCE DESCRIBE below the window in the default place (the first new row of section 9). The new line takes no height, so it does not add to that.
 - After a reload a binding goes with the frames only once its table was opened, and the bound camera is never opened. The first is the most important follow-up (section 9). A binding names candidates: ambient vision and the source filter still decide.
 - Considered, deferred: whether the camera should stop when he leaves the call's thread. The strip makes it visible; stopping it changes the call.
 
@@ -1668,9 +1581,8 @@ Everything else of the helper stays: the refusal of `getDisplayMedia`, of the ol
 | `... "busy", sha[:8], novelty_score))` | CO:807 |
 | the score of a `busy` entry is 1.0 for a forced frame and 0.0 for any other; there is no `await` between the two entries of a forced frame | CO:772-780, 801-808 |
 | the indicator's first corner is `tr`, stored as `probos.camera.indicator_corner` | `ui/src/store/useCameraStore.ts:7, 21` |
-| the indicators and the hearing block publish their rects, in a bottom corner under the edge `bottom` | CI:110; `ui/src/components/ui/indicatorInset.ts:53, 58, 103` |
-| the ship's navigation is fixed 12 px from the top and the left, publishes its rect under the edge `top`, and has the z-index 25 while its list is closed | `ui/src/components/shell/ShipNav.tsx:57, 155-157`; `ui/src/components/ui/tokens.ts:30` |
-| what is at the top is cleared only when at least 120 px are left | `ui/src/components/ui/indicatorInset.ts:11, 68-78, 94-101` |
+| the default place assumes a height of 360 px and is at least 8 px from the top (read again on 2026-12-28 for revision 3) | CP:21, 60-65 |
+| neither the panel nor the description area sets an `overflow`, the area sets no `position`, and the video before it has a `transform`; so the line is not cut off, and it is painted above the picture (read again on 2026-12-28 for revision 3; P-1 looks at it) | CP:229-241, 271-278, 282-292 |
 | `... "unusable_description", sha[:8], novelty_score))` | CO:821 |
 | the list is newest first, at most 32 | CO:305, 409-422 |
 | `/recent` gives `observations` and `recent_decisions` with the same limit | RP:280-319 |
@@ -1685,7 +1597,6 @@ Everything else of the helper stays: the refusal of `getDisplayMedia`, of the ol
 | the three starts of the camera, none with a device | PL:152; `ProfileChatTab.tsx:1566`; `MeetingView.tsx:318` |
 | the call's camera is stopped by End, or when the call that is shown ends | `ProfileChatTab.tsx:1489-1494, 1580` |
 | `readResource` rejects after an abort | `ui/src/utils/resourceState.ts:141-153` |
-| `* { ... box-sizing: border-box; }` | `ui/index.html:16` |
 | `strict`, tests included | `ui/tsconfig.json:14, 21` |
 
 **The rows' premises.** F403 and F359 hold; the lines have moved (`ProfileChatTab.tsx:1542` is now `:1566`). F404 holds in its first half; its second half does not (section 1).
