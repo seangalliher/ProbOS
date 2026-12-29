@@ -2,8 +2,9 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28. After the first code review (the orchestrator, 2026-12-29): section 5's line on `?raw` guards and section 15's row on them now name the glob guard `singleEntry.guard.ad1308.test.ts`, which allowlists ST and scans BQ. No block, case, row or count changed.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-29. After the host checks: section 7 counted act lines by the `stderr` headers, which count every console line. It now counts the two apart and adds Run B3. Section 5 records the 167 new warnings, and section 9 says why they stay. Text only: no block, case or mutation row changed, and no emitted file.
 
-**Status:** revision 1, after contract review round 1 (two P2, five P3, three P4). Repaired: the e2e spec that the census missed (EF-1), the statements on recovery, warnings, restarts, lost events and reconnects, two counts, and the paths of Runs B1 and B2. Recorded, not repaired, both injected-only: what the check of an entry does not look at, and a late answer after a store reset.
+**Status:** revision 3, text only. Revision 1 came after contract review round 1 (two P2, five P3, three P4). Repaired: the e2e spec that the census missed (EF-1), the statements on recovery, warnings, restarts, lost events and reconnects, two counts, and the paths of Runs B1 and B2. Recorded, not repaired, both injected-only: what the check of an entry does not look at, and a late answer after a store reset.
 **Issue:** #2034 (F315). It stays open.
 **Depends on:** nothing. BF-1153 and BF-1154 may merge before it; no block touches a file of theirs.
 **Tests:** 15 new runs in 1 new file. One count in an existing suite changes, three shared test helpers get a route, and six e2e specs list the new request. None is retired.
@@ -876,7 +877,9 @@ In Q-1 `connect()` opens the socket a second time; the hook's `onopen` only sets
 | `useStore.recreation` | rejects it; one case counts all requests | RC-1 |
 | `BuildQueueApprove.bf937`, `BuildReview.bf978`, `GamePanel`, `IntentSurface.wakeWordLoop.bf1103`, `WardRoomPanel`, `WorkStateReconciliation.issue1375`, `liveToolProgress.shells`, `useStore.test`, `BridgeNotifications`, `ChatsPanel`, `LiveToolProgress`, `ProfileChatTab` (`.bf720`, `.crewSession`, `.groupReplyIdentity`), `useWebSocket.test`, `useWebSocket.identity`, `navigationPaths.ad1308`, and in `ui/src/store/__tests__/`: `bf703LiveRefreshShells`, `bf720LiveDropInstrumentation`, `crewSessionLiveRefresh`, `liveToolProgress`, `workItemReconciliation` | rejects it, throws, or answers an error or another body; no assertion counts it | none |
 
-In the last row the read mostly fails, which changes no state and, if it is still the newest read, prints one `console.warn` line.
+In the last row the read mostly fails, which changes no state and, if it is still the newest read, prints one `console.warn` line. The same holds for `useStore.recreation`, and for the suites that have no double for `fetch`.
+
+**Measured by the orchestrator, 2026-12-29:** Runs B1 and B2 print 49 `stderr` headers on the base and 216 on the candidate. All 167 new ones are this warning, in 12 suites: `useStore.recreation` 59, `GamePanel` 31, `liveToolProgress.shells` 18, `useStore.test` 18, `BuildReview.bf978` 8, `workItemReconciliation` 8, `useWebSocket.test` 7, `WorkStateReconciliation.issue1375` 7, `IntentSurface.wakeWordLoop.bf1103` 4, `useWebSocket.identity` 4, `BuildQueueApprove.bf937` 2, `BridgeNotifications` 1. The act lines are 192 on both sides, and no count of passed cases moved. The suites get no route: section 9 says why.
 
 **E2e census.** No spec names `/api/build`. CI does not run Playwright. Method: Grep over the 38 specs of `ui/e2e` for `installIssue1369Isolation`, `routeWebSocket`, `state_snapshot`, `mockChatApi` and `api/recreation/active`, then for each list of denied, aborted, blocked or unexpected requests and the assertions over it. Each spec stands in one row.
 
@@ -951,7 +954,14 @@ Each run is guarded: one worker, the lane's memory cap and time limit.
 | B1 | 36, 10, 8; 13, 9, 13, 64, 4, 4, 8, 5, 2, 78, 56, 29 | as measured on the base |
 | B2 | 7, 2, 5, 20, 52, 8, 4, 30, 91, 20, 9, 4 | as measured on the base |
 
-Count the act lines by the `stderr | <file>` headers of `--reporter=verbose`. TA is expected to read 0. B1 and B2 must equal their measured base counts. A rise goes to the Architect. Silence nothing.
+**Run B3 (11),** once on the base and once on the candidate, for the console lines of the other suites that send a snapshot or a resync: in `ui/src/__tests__/`: `WardRoomPanel.test`; in `ui/src/components/chats/__tests__/`: `ChatsPanel.test`; in `ui/src/components/profile/__tests__/`: `LiveToolProgress.test`, `ProfileChatTab.bf720`, `ProfileChatTab.crewSession`, `ProfileChatTab.groupReplyIdentity`; in `ui/src/store/__tests__/`: `bf703LiveRefreshShells`, `bf720LiveDropInstrumentation`, `crewSessionLiveRefresh`, `liveToolProgress`; in `ui/src/navigation/__tests__/`: `navigationPaths.ad1308`. Its passed counts must equal the base.
+
+**Console lines.** Read them from the stderr log of `--reporter=verbose`, for each file, and count two things apart: the lines `not wrapped in act`, and the `stderr | <file>` headers, which count every console line.
+
+- TA is expected to read 0 of both.
+- In B1, B2 and B3 the act lines must equal the base.
+- In B1, B2 and B3 the headers may rise only by the warning of BQ-1: the rise in a file must equal the number of those warnings in it. Record the number.
+- Any other new line, a rise of the act lines, or an `Unhandled Errors` section goes to the Architect. Silence nothing.
 
 | Step | Do | Oracle |
 |---|---|---|
@@ -982,6 +992,8 @@ All by reading. Search for duplicates before filing.
 
 - **The Operations station counts 0 builds while the queue is unread or could not be read** (P4, ordinary reach). `BridgeKanban.tsx:42` takes `null` for an empty list. The repair needs a read state beside the list.
 - **A comment promises an auto-clear that the code does not do** (P4). ST:3990 says that merged and failed builds older than 30 s are removed; the lines below it only sort them last.
+
+**Recorded from the host checks of 2026-12-29, not to be filed:** the warning of a failed read shows in the console output of suites that do not answer the queue's route (section 5). It is rule 5's behaviour, and no assertion looks at it. A route in each suite was rejected. The doubles differ from suite to suite, eight of the 23 suites have none, and an answered read would write both fields into suites that are about something else, where a failed one writes nothing. A guard that fails a run on unexpected console output would need those routes.
 
 **Recorded from contract review round 1, not to be filed** (P2, injected-only): the check of an entry does not look at `ad_number` or inside the files. Only an answer that the vessel does not send could get those wrong (section 2, Limits).
 
@@ -1147,3 +1159,5 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 | the anchor of the DECISIONS block occurs once | `grep -c` for the heading | 1 |
 
 Not run for this prompt: any test, build, type check, block checker, e2e spec or page. The counts of Runs B1 and B2, the red and green tables, the act lines, the background GETs of the page and the mutation killers are by reading.
+
+Added 2026-12-29, on the batch tree `519733702`: the console figures of section 5 are the orchestrator's measurements. The Architect counted the warnings (59 in B1, 108 in B2) and the act lines of B2 (192 on both sides) again in the retained logs. No Vitest setting fails a run on a console line: `ui/vitest.config.ts` and `ui/src/test/setup.ts`, both read whole, hold no console hook, and `onConsoleLog` over `ui/src` has 0 hits. Eight suites of section 5 have no double for `fetch`: `fetch` as a word over `useStore.test`, `useWebSocket.test`, `WardRoomPanel.test`, `ChatsPanel.test`, `bf703LiveRefreshShells`, `bf720LiveDropInstrumentation`, `crewSessionLiveRefresh` and `store/__tests__/liveToolProgress` finds two comments and no code.
