@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1154 -- the camera's bindings are read before its first upload (2026-12-29, #2034 F432)
+- **The rule.** Each camera stream reads the bindings before its first upload and sends no frame until a read has succeeded. After a failed read it asks again at a later tick, and Settings says so. Frames without a binding would make every member with ambient vision a candidate, against what the Captain set. The read and the upload go to the same vessel with the same scope, so a vessel outage or a missing token stops both; a failure of the bindings route alone can withhold frames indefinitely. A picture that is ready only after a stop is dropped, because its upload would carry a later stream's session.
+- **What an answer may change.** A failed read changes no known binding. An answer that was on its way while the bindings changed is asked for again.
+- **What it means for delivery.** A saved binding now holds from the first frame. It still names candidates: ambient vision and the source filter decide. The vessel adds the members of a live call to a frame that is not forced and comes from the camera alone, when it can read the calls. Its own forced describe goes without the binding (BF-1026 slice 2). The preview's FORCE DESCRIBE goes with the binding and so counts as an explicit share: its candidates are the bound members only, and when explicit shares are switched off it is refused with 503, which stops the camera. When the read shows no binding, the vessel's rule for an unbound frame applies, as before.
+- **Rejected.** A read when the app mounts, because a page that stays open would keep old bindings, and a periodic read.
+
 ### AD-1399 -- a station is a ship that commands nobody: words travel, minds do not (2026-12-29, #1980)
 
 **Decision.** A starbase is a ProbOS instance that hosts rooms and keeps a log. In the first milestone it has no crew and makes no model call, and it commands nobody. A crew member never travels: signed items cross, the home ship signs each item for its crew member, and the home ship alone decides who goes ashore, when, and what reaches them (as free time, framed as data, never as an order).
