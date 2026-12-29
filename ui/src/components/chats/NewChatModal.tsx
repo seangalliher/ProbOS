@@ -26,17 +26,11 @@ import { useStore } from '../../store/useStore';
 import { useDestinationPresenter } from '../../navigation/presenterContext';
 import { AddParticipantPopover } from '../profile/AddParticipantPopover';
 import { Close } from '../icons/Glyphs';
-import { createThread, type CreateThreadFailure } from '../sidebar/threadApi';
+import { createThread } from '../sidebar/threadApi';
+import { createThreadNote } from '../sidebar/createThreadNote';
 import { Button } from '../ui/Button';
 import { COLOR_ACTIVE, COLOR_INACTIVE } from './chatFilters';
 import { announceThreadCreated } from './createdThreads';
-
-/** BF-1119: the Captain's words for a creation that gave no thread. Only a refusal says the vessel turned it down. */
-function createGroupNote({ failure, status }: CreateThreadFailure): string {
-  if (failure === 'refused') return `The vessel refused to create the group (${status}).`;
-  if (failure === 'no_answer') return 'Creating the group got no answer from the vessel. The group may still have been created.';
-  return "The vessel's answer about the new group could not be read. The group may have been created.";
-}
 
 export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => void; seedParticipantId?: string }): ReactElement {
   const agents = useStore((s) => s.agents);
@@ -84,7 +78,7 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
     const thread = await createThread({ title, participants: selected });
     setCreating(false);
     if ('failure' in thread) {
-      setNote(createGroupNote(thread));
+      setNote(createThreadNote(thread, 'group'));
       return;
     }
     // AD-938: hydrate the new group first so GroupChatHeader / MeetingView and

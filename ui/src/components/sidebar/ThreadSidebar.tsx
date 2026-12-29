@@ -24,6 +24,7 @@ import {
   patchThread,
   searchThreads,
 } from './threadApi';
+import { createThreadNote } from './createThreadNote';
 import {
   createProject,
   deleteProject,
@@ -549,6 +550,12 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
     if (narrow) setNarrowOpen(!narrowOpen);
     else setCollapsed(!preferredCollapsed);
   };
+  // BF-1156: a creation from New chat is running; why the last one gave no chat ('' when there is nothing to say); and
+  // whether the running one opens its chat when the answer comes. A pick of a thread here ends that, and so does an unmount.
+  const [creatingChat, setCreatingChat] = useState(false);
+  const [newChatNote, setNewChatNote] = useState('');
+  const openWhenCreated = useRef(false);
+  useEffect(() => () => { openWhenCreated.current = false; }, []);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchResults, setSearchResults] = useState<AD791aChatThreadView[] | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -673,6 +680,8 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
   // ---------- Handlers ----------
   const handleSelect = useCallback(
     (id: string) => {
+      openWhenCreated.current = false; // a chat that is still being created only joins the list
+      setNewChatNote(''); // the Captain moved on
       setActiveThread(id);
       setNarrowOpen(false);
       onThreadSelected(id);
@@ -682,13 +691,23 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
 
   const handleNewChat = useCallback(async () => {
     const yeo = findYeoFromStore();
-    if (!yeo) return;
+    if (!yeo) return; // New chat is disabled while the store holds no Yeo
+    setNewChatNote(''); // a new try
+    setCreatingChat(true);
+    openWhenCreated.current = true;
     const thread = await createThread({
       title: yeo.callsign ?? 'New thread',
       participants: [yeo.id],
     });
-    if ('failure' in thread) return;
+    setCreatingChat(false);
+    if ('failure' in thread) {
+      setNewChatNote(createThreadNote(thread, 'chat'));
+      return;
+    }
     setChatThread(thread);
+    // BF-1156: the Captain picked a thread meanwhile, or this sidebar is gone. The chat is in the list; it does not take
+    // the screen.
+    if (!openWhenCreated.current) return;
     setActiveThread(thread.id);
     setThreadForAgent(yeo.id, thread.id);
     setNarrowOpen(false);
@@ -934,6 +953,10 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
     return false;
   }, [agents]);
 
+  // BF-1156: both layouts' New chat buttons.
+  const newChatReady = yeoLoaded && !creatingChat;
+  const newChatTitle = creatingChat ? 'Creating the new chat…' : yeoLoaded ? 'New chat' : 'Loading agents…';
+
   const ctxThread = contextMenu ? chatThreads.get(contextMenu.threadId) : undefined;
   const delThread = deletingId ? chatThreads.get(deletingId) : undefined;
 
@@ -965,24 +988,25 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
           >
             <GlyphChevron collapsed />
           </button>
-          <button
-            type="button"
+          <IconButton
             data-testid="sidebar-new-chat"
-            aria-label="New chat"
+            pending={creatingChat} label="New chat"
             disabled={!yeoLoaded}
-            title={yeoLoaded ? 'New chat' : 'Loading agents…'}
+            title={newChatTitle}
             onClick={() => void handleNewChat()}
             style={{
-              background: 'transparent',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               border: `1px solid ${BORDER}`,
               padding: 6,
               borderRadius: 4,
               cursor: yeoLoaded ? 'pointer' : 'not-allowed',
-              opacity: yeoLoaded ? 1 : 0.4,
+              opacity: newChatReady ? 1 : 0.4,
             }}
           >
             <GlyphPlus color={AMBER} />
-          </button>
+          </IconButton>
           {onCrew && (
             <IconButton
               id={SIDEBAR_CREW_ID}
@@ -994,6 +1018,18 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
             >
               <UserPlus size={12} />
             </IconButton>
+          )}
+        </div>
+        {/* BF-1156: 43 px cannot hold the reason, so this line opens the sidebar, where the reason stands. */}
+        <div role="status" data-testid="sidebar-new-chat-status" style={{ flex: '0 0 auto' }}>
+          {newChatNote && (
+            <Button
+              data-testid="sidebar-new-chat-why"
+              onClick={toggleCollapsed} title={newChatNote}
+              style={{ width: '100%', padding: 6, color: AMBER, fontSize: 10, lineHeight: 1.3, textAlign: 'center' }}
+            >
+              No new chat opened. Why?
+            </Button>
           )}
         </div>
         <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: 4 }}>
@@ -1058,32 +1094,29 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
           <GlyphChevron collapsed={false} />
         </button>
         <span style={{ fontSize: 10, letterSpacing: 1.5, color: AMBER, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>THREADS</span>
-        <button
-          type="button"
+        <Button
           data-testid="sidebar-new-chat"
-          aria-label="New chat"
+          pending={creatingChat} aria-label="New chat"
           disabled={!yeoLoaded}
-          title={yeoLoaded ? 'New chat' : 'Loading agents…'}
+          title={newChatTitle}
           onClick={() => void handleNewChat()}
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: 4,
-            background: 'transparent',
             border: `1px solid ${BORDER}`,
             color: AMBER,
-            fontFamily: 'inherit',
             fontSize: 10,
             letterSpacing: 1.2,
             padding: '3px 8px',
             borderRadius: 3,
             cursor: yeoLoaded ? 'pointer' : 'not-allowed',
-            opacity: yeoLoaded ? 1 : 0.4,
+            opacity: newChatReady ? 1 : 0.4,
           }}
         >
           <GlyphPlus color={AMBER} />
           <span>NEW</span>
-        </button>
+        </Button>
         {onCrew && (
           <Button
             id={SIDEBAR_CREW_ID}
@@ -1096,6 +1129,11 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
             CREW
           </Button>
         )}
+      </div>
+
+      {/* BF-1156: why the last New chat gave no chat. Without height when there is nothing to say. */}
+      <div role="status" data-testid="sidebar-new-chat-status" style={{ flex: '0 0 auto', padding: newChatNote ? '6px 10px' : 0, fontSize: 11, color: AMBER, overflowWrap: 'anywhere' }}>
+        {newChatNote}
       </div>
 
       {/* Search */}
