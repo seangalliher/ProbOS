@@ -423,7 +423,7 @@ async def test_loop_note_survives_compaction_once_and_adds_no_compactor_calls() 
 async def test_loop_note_composes_after_refreshed_repository_instructions(monkeypatch) -> None:
     counter = {"n": 0}
 
-    def _compose(base: str, observation: Any) -> str:
+    def _compose(base: str, observation: Any, _masked: Any = None) -> str:  # AD-1337 S6: the loop passes its mask
         counter["n"] += 1
         return f"{base}\n[REPO v{counter['n']}]"
 

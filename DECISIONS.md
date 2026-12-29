@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1337 slice 6 -- text that a renderer cuts or escapes is masked before the renderer (2026-12-29, #1820, #1754)
+
+**Decision.** The guidance renderer takes the mask and applies it to each whole text and path. A mask over the finished text would miss a value that was cut or written with an escape. A delegation's evidence is the exception: its frame holds whole entries, so it is masked after it is rendered, and the claims keep their hashes.
+
+**Guidance is kept from turn to turn, not for the run.** The kept text is used while the guidance and the known values are the same. A run that masked once would go on showing a value that became known later.
+
+**A failed pass** withholds the text, and the model is told that the rules are unknown, not absent.
+
 ### BF-1153 -- the HXI says what it knows about a camera (2026-12-29, #2034 F403, F404, F359)
 - **The preview.** The vessel's list says which frames were admitted, which were dropped and which got no usable description. It does not say that a description came, so the preview counts "admitted" and no longer "described". An unusable answer is no drop. A line gives the age of the newest such answer that the page has seen, until a newer description arrives; the last real text stays.
 - **The bindings table.** Under a member who has a camera it says that ambient vision is off (from the vessel's roster) or could not be read, and that another camera is live (from the browser). A camera that the browser does not list keeps its place in the select. The page does not know whom a frame reached and does not claim it.

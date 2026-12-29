@@ -30,6 +30,7 @@ from probos.cognitive.swe_harness.tool_call import (
     capture_tool_result,
     result_delivery,
 )
+from probos.tools.delegation_evidence import DelegationEvidence, evidence_frame
 from probos.tools.executor import SECRET_MASKED_MAX_NAMES, tool_record_identity
 from probos.tools.protocol import ToolResult
 
@@ -66,6 +67,26 @@ class SecretMaskerSlot:
         if value is not None and not isinstance(value, SecretMasker):
             raise TypeError("secret_masker must be a SecretMasker or None")
         instance.__dict__[self._name] = value
+
+
+def masked_evidence_frame(
+    masker: SecretMasker | None, evidence: DelegationEvidence, *, max_chars: int = 0,
+) -> str | None:
+    """AD-1337 S6 (#1820): ``evidence_frame``'s text, masked, or None when it does not fit ``max_chars``.
+
+    The frame holds whole entries only, so it is masked after it is rendered. A longer placeholder can take it past
+    the bound, and then it does not fit. When the pass fails the frame is ``MASKING_FAILED_TEXT``.
+    """
+    from probos.security.secret_masking import RouteTextMask
+
+    frame = evidence_frame(evidence, max_chars=max_chars)
+    if frame is None:
+        return None
+    mask = RouteTextMask(masker, route="delegation_evidence")
+    shown = mask(frame)
+    if not mask.settle():
+        shown += "\n"
+    return shown if max_chars <= 0 or len(shown) <= max_chars else None
 
 
 class RenderMask:
