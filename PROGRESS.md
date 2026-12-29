@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1158 (2026-12-29), #2305 -- the journal rows of a chain's steps carry the cycle's correlation id.**
+- **Why.** In a copy of the vessel's journal, 4,180 of 4,232 rows came from chain steps, and every one had a blank id. The attention budget's token share files a blank id under `unbound`, so a chain's spend was never filed under its cause.
+- **Change.** The step's row and the row of a timed-out attempt take the id from the observation the chain runs on. With no id the row keeps a blank.
+- **Old rows** stay blank and age out after 14 days. A baseline window starts at or after the first boot on this change.
+- **Shown by.** `tests/test_bf1158_chain_step_journal_rows.py`.
+
 **BF-1156 (2026-12-29), #2034 -- the sidebar's New chat sends one request at a time and says when it has no new chat to show.**
 - **Cause.** #2034 F303 (UI only). Each press of New chat in the thread sidebar sent its own `POST /api/threads`, a failed creation returned without a word, and an answer that came after the Captain picked another thread replaced that thread (on Mobile it also took the Captain back from the mesh to the chat). The sidebar has two New chat buttons, one for the 56 px rail and one for the 240 px header, and the tray window starts on the rail.
 - **Change.** UI and documents only; the Captain rebuilds `ui/dist` with `cd ui; npm run build`, then Ctrl+Shift+R, and needs no vessel restart. While a creation runs, New chat is pending in both layouts of the sidebar that made the press (`aria-busy`, dimmed, a title, no second request). A failure is said in words with its reason (the vessel refused, with its status; no answer; an answer that could not be read), in a status row under the header of that sidebar, while it remains mounted; on the rail the short line "No new chat opened. Why?" leads to the sentence. The text goes with the next press and with a pick of a thread in this sidebar. A late answer that comes after a pick in this sidebar, or after the sidebar was unmounted, adds the new chat to the list and changes nothing else (no selection, no thread for Yeo, no change of view). On Mobile, CHAT to MESH and back mounts a new sidebar: its New chat is free while the first creation runs, and a failure of the first is not shown. The sentences live in the new `createThreadNote.ts`, which the New Chat modal shares.

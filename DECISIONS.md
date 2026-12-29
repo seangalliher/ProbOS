@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1158 -- a chain's journal rows take the cycle's id from the observation (2026-12-29, #2305)
+
+**Decision.** The chain executor reads `correlation_id` from the context it is given, which is the observation `perceive` built, as the single-call rows do. No signature changes.
+
+**Rejected.** A parameter of `execute` (four signatures and five callers for a value that is already there), and the context variable of AD-1360 (a second source for the same row).
+
+**The rows already written** are not rewritten, and the token-share query gets no second join: they age out after 14 days.
+
 ### BF-1156 -- the sidebar's New chat sends one request at a time and says when it has no new chat to show (2026-12-29, #2034 F303)
 - **The rule.** While a creation runs in a mounted sidebar, its New chat button is busy and sends nothing, in the rail and in the header alike. On Mobile, the mesh and back mounts a new sidebar: its New chat is free while the first creation still runs, and a failure of the first is not shown. In the sidebar that made the press, while it is mounted, a creation that gives no chat is said in words: a refusal with its HTTP status, no answer, or an answer that could not be read. Only a refusal says the vessel turned it down; the other two say the chat may exist.
 - **The rail.** It has 43 px for text, so it says "No new chat opened. Why?", and that line expands the sidebar to the reason.
