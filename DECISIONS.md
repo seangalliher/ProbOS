@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1156 -- the sidebar's New chat sends one request at a time and says when it has no new chat to show (2026-12-29, #2034 F303)
+- **The rule.** While a creation runs in a mounted sidebar, its New chat button is busy and sends nothing, in the rail and in the header alike. On Mobile, the mesh and back mounts a new sidebar: its New chat is free while the first creation still runs, and a failure of the first is not shown. In the sidebar that made the press, while it is mounted, a creation that gives no chat is said in words: a refusal with its HTTP status, no answer, or an answer that could not be read. Only a refusal says the vessel turned it down; the other two say the chat may exist.
+- **The rail.** It has 43 px for text, so it says "No new chat opened. Why?", and that line expands the sidebar to the reason.
+- **A late answer.** If the Captain picked a thread in the sidebar meanwhile, or the sidebar is gone (Mobile's mesh), the new chat is stored without being selected and does not take the screen. The rail lists only pinned threads, so the sidebar must be expanded to see it. A conversation presented through Crew or a crew link meanwhile is still replaced, as before.
+- **Words.** The New Chat modal and the sidebar share one function for the sentences; the modal says "group", the sidebar "chat".
+- **Rejected.** The whole sentence in the rail, a box over the conversation, a sidebar that expands by itself, native `disabled` while busy, and a time limit on the request.
+
 ### BF-1155 -- a page that connects reads the vessel's build queue (2026-12-29, #2034 F315)
 - **The rule.** The queue's events tell a page only what happens after it connected. So the store reads `GET /api/build/queue` after each accepted state snapshot and after each resync, next to the read of the active game. The read stands after the snapshot because until then the page drops every event.
 - **Which answer counts.** An event that comes during a read wins over that read's answer, and only the newest read counts. A later change has an event of its own, which follows if the vessel emits it and the stream delivers it. The moves to `dispatched` and `building` have none, and the stream drops a queue event over its limits without a resync. So the page can show an older state of a build until a later event or read that holds it, as before.
