@@ -2,24 +2,25 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-29 -- revision 1, the repair of contract review round 1. Revision 2 (the orchestrator, 2026-12-29), on the two P4 findings of contract review round 2: the reviewer's wording for section 15's row on what a press captures and for section 5's sentence on `BridgeFaults.test.tsx` (CI's UI test job covers it; the Python broad gate does not run Vitest). No block, case, row or count changed.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-29 -- revision 3, the repair of code review round 1 (one P3, two P4). FR-1 is new: it corrects an assertion of `capability-fulfilment-retry` that has been false since AD-1212. ES-1 describes E5 to E7 as they are. The labels of section 6 are as Vitest prints them. The enumeration of section 5 was run again and extended.
 
-**Status:** revision 2, after contract review round 2 (two P4, both text); revision 1 followed round 1 (seven P3, three P4, one injected-only). Revision 1 changed: the order of the state rules, the wording on Escape, Tab, the command line and what a press takes, the tests AW-2, CP-1, IC-1, Q-3 and E6, a type check of ES, the table of section 5, and F227. No production block, test block, case, row or count changed since.
+**Status:** revision 3, after code review round 1. Revision 2 followed contract review round 2 (two P4, both text); revision 1 followed round 1 (seven P3, three P4, one injected-only). Revision 1 changed: the order of the state rules, the wording on Escape, Tab, the command line and what a press takes, the tests AW-2, CP-1, IC-1, Q-3 and E6, a type check of ES, the table of section 5, and F227. Since then no block of RC, no unit test, no mutation and no suite count changed; revision 3 changes the comment in ES-1 and adds FR-1.
 **Issue:** #2034 (F225, and F227 for the spec's cleanup). It stays open.
 **Depends on:** nothing. BF-1153 to BF-1156 may merge before or after it. One file is shared with BF-1155: `ui/e2e/bf1064-pending-focus.spec.ts` (its block ED-1, one route line). No SEARCH here holds that line and ED-1 holds none of these, so both orders apply. `DECISIONS.md`, `PROGRESS.md` and the two ledger documents are shared with all four: they are merged and the ledger is regenerated (M3).
-**Tests:** 11 new runs in 1 new file; 3 existing unit tests change; the browser spec goes from 7 to 13 tests.
+**Tests:** 11 new runs in 1 new file; 3 existing unit tests change; the browser spec goes from 7 to 13 tests; one stale assertion of a second browser spec is corrected.
 **Tree of every anchor:** `c4fd2a73d5ce6235bbed2bed684c5efc070d60a9`, `HEAD:ui` = `55125cd55687b7fbce3356ff1a9f2822918bd9c0`. Line numbers are those of this tree; they move in the built files.
 
 ## 0. Scope
 
 The capability request card stops taking the focus away from its own controls when a queue read starts, when a decision runs and when a read fails. UI only.
 
-**Short names:** **RC** `ui/src/components/capability/CapabilityRequestCard.tsx`; **BT** `ui/src/components/ui/Button.tsx`; **ST** `ui/src/store/useStore.ts`; **AC** `ui/src/components/approvals/ApprovalsCenterPanel.tsx`; **AW** `ui/src/components/capability/__tests__/ApprovalWave.test.tsx`; **CP** `ui/src/__tests__/CapabilityRequestPanel.test.tsx`; **IC** `ui/src/components/profile/__tests__/InlineCapabilityApproval.test.tsx`; **TA** `ui/src/components/capability/__tests__/CapabilityRequestCard.fields.bf1157.test.tsx` (new); **ES** `ui/e2e/bf1064-pending-focus.spec.ts`.
+**Short names:** **RC** `ui/src/components/capability/CapabilityRequestCard.tsx`; **BT** `ui/src/components/ui/Button.tsx`; **ST** `ui/src/store/useStore.ts`; **AC** `ui/src/components/approvals/ApprovalsCenterPanel.tsx`; **AW** `ui/src/components/capability/__tests__/ApprovalWave.test.tsx`; **CP** `ui/src/__tests__/CapabilityRequestPanel.test.tsx`; **IC** `ui/src/components/profile/__tests__/InlineCapabilityApproval.test.tsx`; **TA** `ui/src/components/capability/__tests__/CapabilityRequestCard.fields.bf1157.test.tsx` (new); **ES** `ui/e2e/bf1064-pending-focus.spec.ts`; **FR** `ui/e2e/capability-fulfilment-retry.spec.ts`.
 
 | Part | What | Blocks |
 |---|---|---|
 | fields | the reason, the standing checkbox and the lifetime | RC-1, RC-3 to RC-5 |
 | failed read | Approve, Retry fulfilment and Deny | RC-2, RC-6, RC-7 |
-| tests | unit and browser | AW-1, AW-2, CP-1, IC-1, TA-1, ES-1 to ES-11 |
+| tests | unit and browser | AW-1, AW-2, CP-1, IC-1, TA-1, ES-1 to ES-11, FR-1 |
 
 | Runs | On the base | Mutation rows | Whole suite, one test skipped |
 |---|---|---|---|
@@ -296,12 +297,32 @@ The count of one POST below that line (CP:449-450) would not show the refusal al
 
 ```
 <<<<<<< SEARCH
+ * Each case focuses Approve and presses Enter, holds the request open at the fixture (the decide POST; for E4 the queue GET), samples
+ * `document.activeElement` after a double requestAnimationFrame (and again after a pause), releases the request, and samples where focus
+ * lands. E1 is the Bridge Approvals dialog (a 404 that empties the queue), E2 the Service Record (a 404 and a success), E3 the chat
  * inline card (a 404 and a success), E4 the Service Record under a queue read with no decision (plus a report-only leg: where focus is
  * when a read holds a focused reason textbox). The hard assertions are the post-fix expectations (every hold sample is the pressed
+ * button, every release lands on its target, the decide count), made with `expect.soft` so a failing focus assertion does not stop the
+ * walk before its release. Run on the unfixed tree, a failing focus assertion is the measurement; the decision rule is section 5 of
+ * prompts/bf-1064-pending-decision-focus.md. Report-only (an annotation and a file beside the test's output): the Chromium version,
 =======
- * inline card (a 404 and a success), E4 the Service Record under a queue read with no decision. BF-1157 (#2034 F225) adds E5 (a field
- * that has focus when a queue read starts, and when it fails), E6 (the fields while a decide POST is held) and E7 (Approve and Deny
- * after a failed read in the Approvals dialog). The hard assertions are the post-fix expectations (every hold sample is the pressed
+ * E1 to E4 focus Approve, start a request (Enter sends the decide POST; in E4 the page starts a queue GET), hold it open at the fixture,
+ * sample `document.activeElement` after a double requestAnimationFrame (and again after a pause), release the request, and sample where
+ * focus lands. E1 is the Bridge Approvals dialog (a 404 that empties the queue), E2 the Service Record (a 404 and a success), E3 the chat
+ * inline card (a 404 and a success), E4 the Service Record under a queue read with no decision. Their assertions on the held focus, the
+ * landing and the decide count are the post-fix expectations (every hold sample is Approve, every release lands on its target), made with
+ * `expect.soft` so a failing one does not stop the walk before its release.
+ *
+ * BF-1157 (#2034 F225) adds three cases. E5 (the Service Record) samples a focused field while a queue GET is held and after that read
+ * fails. E6 (the Service Record) samples a focused field while a decide POST is held, then goes over the fields with Shift+Tab. E7 (the
+ * Approvals dialog) samples Approve and Deny after a failed read. Those samples are soft assertions. E6's Shift+Tab steps and its focus
+ * after the 404 are hard, and so is what a field takes or keeps and what a press or Escape does. A hard failure in E5 or E6 before the
+ * release leaves the held request to the teardown, which answers it.
+ *
+ * Run on the unfixed tree, a failing focus assertion is the measurement; the decision rule is section 5 of
+ * prompts/bf-1064-pending-decision-focus.md for E1 to E4 and section 7 of
+ * prompts/bf-1157-the-request-cards-fields-and-buttons-keep-their-focus.md for E5 to E7. E5 to E7 report the Chromium version, their
+ * samples and the control's attributes. Report-only in E1 to E4 (an annotation and a file beside the test's output): the Chromium version,
 >>>>>>> REPLACE
 ```
 
@@ -589,9 +610,25 @@ for (const label of ['Approve', 'Deny']) {
 >>>>>>> REPLACE
 ```
 
+**FR-1.** `ui/e2e/capability-fulfilment-retry.spec.ts`, the button after a failed read:
+
+```
+<<<<<<< SEARCH
+      await expect(dialog.getByRole('status', { name: 'Capability requests status' })).toContainText('current count unknown');
+      await expect(retry).toBeEnabled();
+=======
+      await expect(dialog.getByRole('status', { name: 'Capability requests status' })).toContainText('current count unknown');
+      // BF-1157 (#2034 F225): after a failed read the queue is unknown and the card refuses the press. This line expected an enabled
+      // button, which has been false since the shared card (AD-1212). Playwright counts `aria-disabled` as disabled.
+      await expect(retry).toBeDisabled();
+>>>>>>> REPLACE
+```
+
+The spec's two other `toBeEnabled` lines (:141, 166) stay. FR-1 passes on the base and on the candidate, so it does not show the change; CP-1 and E7 do.
+
 ## 4. Tests
 
-One new unit file, three changed unit tests, one browser spec. In TA the card, its panel and the store are real. `fetch` answers the queue and the decision; any other request fails the case.
+One new unit file, three changed unit tests, one extended browser spec and one corrected assertion in another (FR-1). In TA the card, its panel and the store are real. `fetch` answers the queue and the decision; any other request fails the case.
 
 | Case | What it asserts | On the base |
 |---|---|---|
@@ -617,6 +654,7 @@ The new file has 11 runs: 10 fail on the base, and R-1 passes there. The three c
 | E5 (3): reason, standing choice, lifetime | fail: the samples are BODY | pass |
 | E6 (2): reason, lifetime | fail: the samples are BODY, because the field is disabled when the decision starts, and the first Shift+Tab does not reach the lifetime | pass |
 | E7 (2): Approve, Deny | fail: the samples are BODY | pass |
+| `capability-fulfilment-retry` (2) | without FR-1 both fail at :152; with FR-1 pass | with FR-1 pass |
 
 **Held answers.** Each is `planned` until the page asks for it, then `held`, then `answered`. The teardown unmounts, settles every one with a refusal, also after a failed assertion, and waits until none is `held` and no decision runs. R-1 leaves its answer to the teardown. In the browser spec the teardown answers the held decision and the held read (ES-7).
 
@@ -1039,6 +1077,7 @@ describe('BF-1157: a failed read leaves the buttons focusable', () => {
 | CP:455 | Retry fulfilment enabled | the failed read has been followed by a good one | unchanged |
 | CP:687, 696, 784-785 | Approve enabled, and at 785 unmarked | the decision has failed, and the read after it was good | unchanged |
 | AW:793-795, IC:167-169, CP:776-778, `ServiceRecord.access.ad1312s4:126-128` | pending buttons | a decision or a read runs | unchanged |
+| AW:279, 822, 843, 863, 888, `ApprovalsKeyboard.bf724:277`, `ServiceRecord.access.ad1312s4:288, 364` | the focus on Approve or Deny | at rest, or a decision or a read runs | unchanged |
 | AW:892-897 | both buttons after a failed read | a failed read, after a failed decision | AW-1, AW-2 |
 | CP:445 | Retry fulfilment after a failed read | a failed read | CP-1 |
 | IC:155 | the chat's Approve after a failed read | a failed read | IC-1 |
@@ -1055,36 +1094,40 @@ No unit test pins the reason or the lifetime as disabled or read-only, and none 
 |---|---|---|
 | `bf1064-pending-focus` | E1 to E4, and the report-only leg on the reason | ES-1 to ES-11 |
 | `approval-ui.spec.ts:235` | expects Approve disabled after a failed read. Playwright 1.60 counts `aria-disabled` as disabled (`playwright-core/lib/coreBundle.js`, `getAriaDisabled`) | none |
-| `approval-ui.spec.ts:378, 484-485, 541, 574-576` | the checkbox and Approve at rest | none |
-| `approval-ui.spec.ts:194-195` | makes the choice and fills the lifetime at rest | none |
-| `capability-fulfilment-retry.spec.ts:141-166` | Retry fulfilment enabled at rest; no reason field for an approved request | none |
-| the other specs that answer the queue's route | do not use the card's controls | none |
+| `approval-ui.spec.ts:243` | Approve enabled after a good read followed the failed one | none |
+| `approval-ui.spec.ts:372, 378, 380, 382, 479, 484-485, 487, 489, 541, 574-576` | the checkbox, Approve, Retry fulfilment and Deny at rest, enabled or natively disabled | none |
+| `approval-ui.spec.ts:604-606` | Tab goes from Approve to Deny at rest | none |
+| `approval-ui.spec.ts:194-195, 276-277, 301-302` | makes the choice and fills the lifetime at rest | none |
+| `capability-fulfilment-retry.spec.ts:141, 145, 166` | Retry fulfilment enabled at rest, after the approval and after the reload; no reason field for an approved request | none |
+| `capability-fulfilment-retry.spec.ts:152` | expects Retry fulfilment enabled after a failed read: false on the base and on the candidate | FR-1 |
+| `ad1312s4-administration`, `ad1202-bridge-shell`, `ad1202-bridge-stations` | their queue holds a request; none reads a control of the card (the Approve of `ad1202-bridge-stations:271` is a task's) | none |
+| the other specs that answer the queue's route | answer an empty queue | none |
 
 CI does not run Playwright.
 
 ## 6. Mutation table
 
-17 rows, all in RC. Each `old` is a part of one line. It occurs once in the final file, also without its leading and trailing spaces. "(none)" removes it. A case named without a bracket means every run of that case. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
+17 rows, all in RC. Each `old` is a part of one line. It occurs once in the final file, also without its leading and trailing spaces. "(none)" removes it. A case named without a bracket means every run of that case. A label in brackets is as Vitest 4.1.12 prints it: a `$name` string stands in single quotes. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
 
 | Row | File | `old` | `new` | Killed by |
 |---|---|---|---|---|
 | 1 | RC | `const decisionRunning = busy \|\| sharedBusy;` | `const decisionRunning = busy;` | D-2 |
 | 2 | RC | `if (!expected \|\| deciding.current \|\| !known) return;` | `if (!expected \|\| deciding.current) return;` | B-1 |
-| 3 | RC | `value={reason} readOnly={decisionRunning}` | `value={reason}` | D-1 [the reason], D-2 |
+| 3 | RC | `value={reason} readOnly={decisionRunning}` | `value={reason}` | D-1 ['the reason'], D-2 |
 | 4 | RC | `value={reason} readOnly={decisionRunning}` | `value={reason} readOnly={decisionRunning \|\| !known}` | Q-1, Q-3 |
-| 5 | RC | `if (standingHeld) return;` | (none) | D-1 [the standing choice], D-2 |
-| 6 | RC | `aria-disabled={standingHeld \|\| undefined} aria-busy={standingHeld \|\| undefined}` | (none) | D-1 [the standing choice], D-2 |
+| 5 | RC | `if (standingHeld) return;` | (none) | D-1 ['the standing choice'], D-2 |
+| 6 | RC | `aria-disabled={standingHeld \|\| undefined} aria-busy={standingHeld \|\| undefined}` | (none) | D-1 ['the standing choice'], D-2 |
 | 7 | RC | `const standingHeld = decisionRunning && !standingBlocked;` | `const standingHeld = decisionRunning;` | R-1 |
 | 8 | RC | `checked={selected} disabled={standingBlocked}` | `checked={selected} disabled={standingBlocked \|\| !known}` | Q-2, Q-3 |
 | 9 | RC | `checked={selected} disabled={standingBlocked}` | `checked={selected}` | R-1 |
-| 10 | RC | `disabled={standingBlocked} readOnly={decisionRunning}` | `disabled={standingBlocked}` | D-1 [the lifetime] |
+| 10 | RC | `disabled={standingBlocked} readOnly={decisionRunning}` | `disabled={standingBlocked}` | D-1 ['the lifetime'] |
 | 11 | RC | `disabled={standingBlocked} readOnly={decisionRunning}` | `readOnly={decisionRunning}` | R-1 |
 | 12 | RC | `disabled={standingBlocked} readOnly={decisionRunning}` | `disabled={standingBlocked \|\| !known} readOnly={decisionRunning}` | Q-2, Q-3 |
-| 13 | RC | `disabled={approveBlocked} aria-disabled={(!known && !approveBlocked) \|\| undefined}` | `disabled={approveBlocked \|\| !known}` | B-1 [Approve], B-2 |
-| 14 | RC | `disabled={approveBlocked} aria-disabled={(!known && !approveBlocked) \|\| undefined}` | `disabled={approveBlocked}` | B-1 [Approve], B-2, CP-1, IC-1 |
+| 13 | RC | `disabled={approveBlocked} aria-disabled={(!known && !approveBlocked) \|\| undefined}` | `disabled={approveBlocked \|\| !known}` | B-1 ['Approve'], B-2 |
+| 14 | RC | `disabled={approveBlocked} aria-disabled={(!known && !approveBlocked) \|\| undefined}` | `disabled={approveBlocked}` | B-1 ['Approve'], B-2, CP-1, IC-1 |
 | 15 | RC | `aria-disabled={(!known && !approveBlocked) \|\| undefined}` | `aria-disabled={!known \|\| undefined}` | W4 |
-| 16 | RC | `pending={inFlight} aria-disabled={!known \|\| undefined}` | `pending={inFlight} disabled={!known}` | B-1 [Deny], W4 |
-| 17 | RC | `pending={inFlight} aria-disabled={!known \|\| undefined}` | `pending={inFlight}` | B-1 [Deny], W4 |
+| 16 | RC | `pending={inFlight} aria-disabled={!known \|\| undefined}` | `pending={inFlight} disabled={!known}` | B-1 ['Deny'], W4 |
+| 17 | RC | `pending={inFlight} aria-disabled={!known \|\| undefined}` | `pending={inFlight}` | B-1 ['Deny'], W4 |
 
 - In this table `\|` stands for `|`. The checker reads the cells without the backslash.
 - Dropping `busy ||` from `decisionRunning` has no row. The store marks the request in the same call, before its first wait (ST:2841-2844), and BF-1064's campaign found that change equivalent.
@@ -1102,7 +1145,7 @@ One Builder delegation, about 15 tool calls; stop and report at 40. Apply blocks
 
 1. **Re-anchors.** Run `git diff --stat c4fd2a73d origin/main --` over every file of the short names. Empty, or only BF-1155's one route line in ES and its blocks in ST: go on. Any other hunk goes to the Architect. Repeat the searches of section 5 and of Absence Verified; a new hit goes to the Architect.
 2. **Records** the sha256 of each file that the blocks produce.
-3. **Runs the browser spec on the base:** ES as the blocks leave it, over the base's RC, in a scratch tree. In `ui/`: `npx playwright test -c playwright.bf1064.config.ts --workers=1`. Port 5225 must be free. Expected: 6 passed, 7 failed (section 4). It also runs `approval-ui`, `capability-fulfilment-retry` and `ad1312s4-administration` on the base, each with its own configuration. BF-1064's Build notes record four `approval-ui` tests that fail on every base.
+3. **Runs the browser spec on the base:** ES as the blocks leave it, over the base's RC, in a scratch tree. In `ui/`: `npx playwright test -c playwright.bf1064.config.ts --workers=1`. Port 5225 must be free. Expected: 6 passed, 7 failed (section 4). It also runs `approval-ui`, `capability-fulfilment-retry` and `ad1312s4-administration` on the base, each with its own configuration. `capability-fulfilment-retry` uses the default `playwright.config.ts`. Port 5173 must be free: that configuration reuses a server that already runs there, which could serve another tree. This spec runs twice on the base, without FR-1 and with it. BF-1064's Build notes record four `approval-ui` tests that fail on every base.
 4. **Applies all blocks** in a scratch tree and runs `npx tsc -b`, the red table (M1) and the green table (M2). `npx playwright test -c playwright.bf1064.config.ts --list` must name 13 tests. It also runs the type check of ES and the cleanup check, both below. On the green tree it also runs R-1 once without the teardown's `for` line: it must fail. A type message or a count that differs goes to the Architect before the Builder starts.
 5. **Measures the base counts** and the `not wrapped in act` lines of each file of Runs B1 and B2, and the whole suite's base.
 
@@ -1141,9 +1184,9 @@ Count the act lines by the `stderr | <file>` headers of `--reporter=verbose`. TA
 | Step | Do | Oracle |
 |---|---|---|
 | M1 | TA-1, AW-1, AW-2, CP-1, IC-1 on the base; Runs A and B1 | A: 11 run, 10 fail, R-1 passes. B1: W4, CP's retained-rows test (2 runs) and IC's failed-read test fail; the rest pass |
-| M2 | RC-1 to RC-7, ES-1 to ES-11; Runs A, B1 and B2 | A 11; B1 and B2 as on the base, 0 failed |
+| M2 | RC-1 to RC-7, ES-1 to ES-11, FR-1; Runs A, B1 and B2 | A 11; B1 and B2 as on the base, 0 failed |
 | Review, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only); the orchestrator commits | |
-| Host free | the orchestrator: `npx tsc -b`, the type check of ES, the whole UI suite, the campaign, the four browser specs on the candidate | exit 0; no type message that the base's ES does not show; section 12's counts; 17 rows killed; `bf1064-pending-focus` 13 passed; the other three as on the base |
+| Host free | the orchestrator: `npx tsc -b`, the type check of ES, the whole UI suite, the campaign, the four browser specs on the candidate | exit 0; no type message that the base's ES does not show; section 12's counts; 17 rows killed; `bf1064-pending-focus` 13 passed; `approval-ui` and `ad1312s4-administration` as on the base; `capability-fulfilment-retry` by its own table below |
 | M3 | the documents, after merging `origin/main`; commit 2 | the ledger check exits 0 |
 
 If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit.
@@ -1156,6 +1199,15 @@ If a case is red or green against this table, stop and report the first failing 
 | 2 | on the base, a run of E5, E6 or E7 passes, or one of E1 to E4 fails | stop. The premise goes back to the Architect |
 | 3 | on the candidate, any of the 13 fails | stop. The finding goes to the Architect |
 | 4 | as section 4 says | go on |
+
+**`capability-fulfilment-retry`** (2 tests, pointer and keyboard). First rule out the server and the port. Then the first line that fits decides. The lines after :152 have not been reached since AD-1212, so what they give is not known.
+
+| | Base without FR-1 | With FR-1 | Then |
+|---|---|---|---|
+| 1 | a test passes, or fails at another line than :152 | any | stop. FR-1's premise goes back to the Architect |
+| 2 | both fail at :152 | 2 passed on the base and on the candidate | go on |
+| 3 | both fail at :152 | the same tests fail at the same line on both trees, after FR-1's assertion | an older defect of the spec. Record it as a row on #2034, do not edit the spec further, and go on |
+| 4 | both fail at :152 | anything else | stop. The finding goes to the Architect |
 
 ## 8. What does not change
 
@@ -1191,7 +1243,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 4. The values and the focus are kept after a failed decision, a failed read and a good read, as long as the control is still in the card and rule 4 does not disable it.
 5. A control that is natively disabled carries neither `aria-disabled` nor `aria-busy`. A button that is pending carries both.
 6. `waiting`, `standingDisabled` and `unavailable` have no reader left, and nothing else became unused.
-7. Each changed test says why inline, and none is weaker than before: each presses the control after the failed read and asserts that no call goes out and that the card's feedback is unchanged.
+7. Each changed unit test says why inline, and none is weaker than before: each presses the control after the failed read and asserts that no call goes out and that the card's feedback is unchanged. FR-1 also says why inline. It changes one assertion and presses nothing.
 8. ES answers every held request in its teardown, denies no read on the candidate, and shows in E5, E6 and E7 the defect on the base.
 9. Each `old` of section 6 occurs once in RC, and each `new` compiles under `strict`.
 10. The Limits, the pull request's text and the documents say what the code does.
@@ -1241,6 +1293,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
   - After a failed read, when no decision on the request runs, Approve, Retry fulfilment and Deny keep the focus and refuse the press until a read succeeds. Approve is still disabled for an ordinary action's payload that cannot be inspected and for an invalid standing choice. In the Approvals dialog, a button that keeps the focus lets Escape close the dialog and keeps Tab inside it.
   - What still drops the focus: a control that leaves the card, and one that is disabled because of the payload or the standing policy.
   - The cleanup of the browser spec now answers a queue read that is already held (F227).
+  - One assertion of `capability-fulfilment-retry.spec.ts` expected Retry fulfilment to be enabled after a failed read. That has been false since the shared request card, and the line now expects it disabled.
   - The measurement: the Chromium version, and what E5, E6 and E7 sampled on the base and on the candidate.
 - `npx tsc -b`, and the whole UI suite on the candidate:
 
@@ -1261,7 +1314,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 1. Every case of section 4 behaves as its tables say, on the base and on the candidate, in the unit suites and in Chromium.
 2. All 17 mutation rows are killed.
 3. `npx tsc -b` exits 0, section 7's type check of ES shows no message that the base's ES does not show, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
-4. `approval-ui`, `capability-fulfilment-retry` and `ad1312s4-administration` show no change against the base.
+4. `approval-ui` and `ad1312s4-administration` show no change against the base. `capability-fulfilment-retry` ends in line 2 or 3 of its table in section 7.
 5. `waiting`, `standingDisabled` and `unavailable` no longer occur in RC as names.
 6. No file changes but those of sections 3, 4 and 11.
 7. The ledger check exits 0.
@@ -1309,6 +1362,8 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 | the isolation helper records page errors only, and delivers a fixture's status | `ui/e2e/_helpers.ts:235-242, 324` |
 | `user-event` 14.6.1 does not edit a read-only field, and its `clear` throws on one | `utils/edit/isEditable.js:5`; `utility/clear.js:16-18` |
 | `strict`, tests included; ES is not included; unused names are not an error | `ui/tsconfig.json:14-21` |
+| FR:152 was true when it was written and has been false since the shared card | `4b7dfb3b1`, `CapabilityRequestPanel.tsx:143, 161, 174` (`busy \|\| sharedBusy`); `10e74e037`, RC:48, 56, 168 (`waiting` includes `!known`) |
+| Vitest prints a `$name` value through `objDisplay` | `@vitest/runner` 4.1.12, `dist/chunk-artifact.js:2189-2198` |
 
 **The row's premises.** F225 holds on this tree at RC:154, 160 and 177. Its statement that at-rest reasons keep native `disabled` holds for the base; this change keeps it for two of the three reasons.
 
