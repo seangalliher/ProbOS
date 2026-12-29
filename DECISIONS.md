@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1153 -- the HXI says what it knows about a camera (2026-12-29, #2034 F403, F404, F359)
+- **The preview.** The vessel's list says which frames were admitted, which were dropped and which got no usable description. It does not say that a description came, so the preview counts "admitted" and no longer "described". An unusable answer is no drop. A line gives the age of the newest such answer that the page has seen, until a newer description arrives; the last real text stays.
+- **The bindings table.** Under a member who has a camera it says that ambient vision is off (from the vessel's roster) or could not be read, and that another camera is live (from the browser). A camera that the browser does not list keeps its place in the select. The page does not know whom a frame reached and does not claim it.
+- **Compact.** The camera indicator has the placement `flow`, as the hearing block has: a strip in the column while a camera or a screen is live, with REVOKE. It publishes no inset, because it covers nothing.
+- **Rejected.** The bindings' lines in the camera indicator: the bindings are not loaded there, and loading them would change who gets frames.
+
 ### #1055 -- AD-1136: the chat gateway is `probos serve --discord`, and the allow-list is its gate (2026-12-28, #1055)
 
 **Decision.** There is no separate gateway process: `serve` already holds the runtime, and the adapter runs inside it. Who may use it is `channels.discord.allowed_user_ids`, which answers no one when empty (BF-914). Pairing stays unwired and is tracked on #1419.
