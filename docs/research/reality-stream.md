@@ -567,3 +567,21 @@ No AD or BF numbers were allocated. `scripts/ad_ceiling.py` could not consult is
 **Also out of scope, now stated:** read positions across the two-node cluster (#1876).
 
 **Added the same day, on the Captain's direction.** "The reality stream is for the entire ship and it is persistent." The design was ship-wide but not persistent: the EventLog and Ward Room posts are pruned after 7 days (30 if endorsed; the Captain's posts are kept), so the stream's history was a week deep. #2323 adds the rule: must-know items are never pruned, each place keeps a standing current state that outlives its sources, the stream continues across restarts and stasis, and a pruned stretch is named. The epic's goal now says "a persistent shared reality for the whole ship". Federation between ships and starbases (AD-1399, #1980) is later work: each ship's stream stays its own, and what comes from another ship or a station is told, never seen.
+
+**North Star, added on the Captain's direction: continuous perception, optimized.**
+The Captain, 2026-12-29: "The idea of continuous perception is a North Star. It feels like agents will need to eventually achieve that." "We want to optimize perception."
+
+**Continuous means no unnoticed gaps.** An agent may think only every few minutes and still have a continuous present, provided it always knows what it missed and how old everything is. The first-version issues are that step.
+
+**Optimized does not mean seeing the most.** Each crew member notices what matters to its work, soon enough to act on it, at the lowest cost, and knows what it did not look at. Four measures:
+
+| Measure | What it counts | Starts from |
+|---|---|---|
+| **Misses** | Something mattered and the agent never took it in | The counter in #2311 |
+| **Time to notice** | From an event to the agent knowing about it | Ages in #2316 |
+| **Waste** | What was put in front of the agent and never used | The attention budget, AD-1392 (#1972) |
+| **Known gaps** | Of what the agent did not see, how much it knows it did not see | Read positions in #2312 |
+
+Consistency between the Captain and crew is the outcome. These four measure perception itself, so a change in consistency can be explained. Report all four together: improving misses and time to notice alone pushes toward showing everything.
+
+**Toward closer continuity, later:** a cheap always-on layer that watches without a model call and decides when to wake the agent; shorter gaps in live conversation and calls first; cheaper thinking.
