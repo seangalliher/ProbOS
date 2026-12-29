@@ -24,3 +24,6 @@ httpx==0.28.1
 requests==2.33.0
 # Playwright; its Chromium is installed in a separate layer of the Dockerfile
 playwright==1.47.0
+# Tests of a build session (AD-1335); the versions uv.lock has
+pytest==9.0.3
+pytest-asyncio==1.3.0

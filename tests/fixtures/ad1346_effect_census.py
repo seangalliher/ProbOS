@@ -107,7 +107,8 @@ _COMPONENT_SERVICE: Final = "self._admission"
 #: AD-1346 M3e2b (D187): the executor of an approved build passes its own parameter to ``check_at``.
 _PARAMETER_SERVICE: Final = "admission_service"
 #: AD-1346 M3e2a (D177): the names by which other src code could reach the container sandboxes' launches.
-_CONTAINER_NAMES: Final = ("container_sandbox", "InProcessContainerSandbox", "DockerContainerSandbox", "get_container_sandbox")
+#: AD-1335: ``build_sandbox.py`` imports the module and the Docker backend, so only the in-process names stay unreached.
+_CONTAINER_NAMES: Final = ("InProcessContainerSandbox", "get_container_sandbox")
 
 #: (file, enclosing function as BF-892 scopes it) -> (launches there, coverage). D163; AD-1346 M3e2a: D174 to D178.
 SUBPROCESS_SITES: Final[dict[tuple[str, str], tuple[int, Sink | System | OutsideRuntime | Pending | Unreached]]] = {
@@ -124,11 +125,13 @@ SUBPROCESS_SITES: Final[dict[tuple[str, str], tuple[int, Sink | System | Outside
     ("src/probos/cognitive/builder.py", "_run_targeted_tests._sync_run"): (1, Sink("execute_approved_build", "None", service=_PARAMETER_SERVICE, via=("_run_targeted_tests",))),
     # Unreached: no other src code reaches the launch through its names (D177).
     ("src/probos/cognitive/builder.py", "_run_tests._sync_run"): (1, Unreached(("_run_tests",), "the whole suite; no build path calls it since BF-897")),
-    ("src/probos/security/container_sandbox.py", "InProcessContainerSandbox.run"): (1, Unreached(_CONTAINER_NAMES, "a thread workspace command; no other src module names the module")),
-    ("src/probos/security/container_sandbox.py", "DockerContainerSandbox.run"): (1, Unreached(_CONTAINER_NAMES, "a thread workspace command; no other src module names the module")),
+    ("src/probos/security/container_sandbox.py", "InProcessContainerSandbox.run"): (1, Unreached(_CONTAINER_NAMES, "a thread workspace command; no other src module names the class or its factory")),
+    # AD-1335: a build session's command, in a container; its backend is handed the service.
+    ("src/probos/security/container_sandbox.py", "DockerContainerSandbox._run_sync"): (1, Sink("DockerContainerSandbox.run", "None", service=_COMPONENT_SERVICE)),
     # System: a launch in a Ship's Computer service.
     ("src/probos/cognitive/builder.py", "_run_git._sync_run"): (1, System(SHIP, "the build pipeline's git verbs, hardened (BF-904a); names and messages are data")),
     ("src/probos/cognitive/builder.py", "_is_dirty_working_tree"): (2, System(SHIP, "git rev-parse and status of the build tree, fixed argv")),
+    ("src/probos/security/container_sandbox.py", "DockerContainerSandbox._ask"): (1, System(SHIP, "docker create and docker rm of the run's own container; neither runs its command (AD-1335)")),
     ("src/probos/audio/tts/resident.py", "PiperWorker._spawn"): (1, System(SHIP, "resident piper; text on stdin")),
     ("src/probos/audio/expressive/host_client.py", "MusicHostClient._launch"): (1, System(SHIP, "the operator's music host worker (AD-1378), a separate process the operator installed and runs under its own interpreter; protocol lines on stdin")),
     ("src/probos/audio/hearing/listener.py", "HearingListener._spawn_sync"): (1, System(SHIP, "the operator's hearing worker (AD-1378 S1), a separate process the operator installed and runs under its own interpreter; one listen request on stdin")),

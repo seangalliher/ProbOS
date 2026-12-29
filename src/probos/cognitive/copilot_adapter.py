@@ -41,7 +41,7 @@ from probos.repository_instructions import (
     instruction_read_policy,
     repository_instruction_directory,
 )
-from probos.security.secret_masking import KeptRouteText, secret_masker_of
+from probos.security.secret_masking import KeptRouteText, RouteTextMask, SecretMasker, secret_masker_of
 if TYPE_CHECKING:
     from probos.cognitive.builder import BuildSpec
     from probos.cognitive.codebase_index import CodebaseIndex
@@ -388,6 +388,103 @@ def seed_session_directory(session_dir: str, files: Mapping[str, str]) -> dict[s
     return seeded
 
 
+# -- AD-1335 (#1557): masking and the sandbox of a visiting session (outside the class, as BF-910 D16) --
+
+_PRIMING_POLL_SECONDS = 0.025
+_SANDBOX_TOOL = "run_in_sandbox"
+_SANDBOX_INSTRUCTION = (
+    f"\n- The {_SANDBOX_TOOL} tool runs a shell command, such as your tests, in an isolated container that sees only "
+    "the current directory\n"
+)
+_SANDBOX_DESCRIPTION = (
+    "Run one /bin/sh command in an isolated Linux container without network access, for example 'python -m pytest -q "
+    "tests'. Its working directory is this session's directory, read and write. The container holds the files of this "
+    "build and nothing else of ProbOS, so a test that imports another probos module cannot run in it. pytest is "
+    "installed. Commands run one at a time, and each has a time limit and an output limit."
+)
+
+
+async def _ready_masker(masker: SecretMasker | None) -> SecretMasker | None:
+    """``masker`` once its startup priming is over; the masker bounds that wait (AD-1337 S2)."""
+    while masker is not None and masker.priming_pending():
+        await asyncio.sleep(_PRIMING_POLL_SECONDS)
+    return masker
+
+
+def _masked_prompt(prompt: str, masker: SecretMasker | None) -> str:
+    """The build prompt masked; ``prompt`` itself without a masker. A failed pass raises, so no session is opened."""
+    mask = RouteTextMask(masker, route="copilot_prompt")
+    text = mask(prompt)
+    if not mask.settle():
+        raise RuntimeError("AD-1335: secret masking failed, so the build prompt was not sent")
+    return text
+
+
+def _masked_handler(handler: Callable[..., Any], masker: SecretMasker) -> Callable[..., Any]:
+    """``handler`` with its reply masked. The SDK sends an exception's text to the model, so one is answered by type."""
+
+    async def masked(invocation: Any) -> Any:
+        try:
+            reply = await handler(invocation)
+            mask = RouteTextMask(masker, route="copilot_tool_reply")
+            text = await asyncio.to_thread(mask, reply.text_result_for_llm)
+            mask.settle()
+            return ToolResult(text_result_for_llm=text)
+        except Exception as exc:
+            logger.warning("AD-1335: a visiting session's tool failed: %s", type(exc).__name__)
+            return ToolResult(text_result_for_llm=f"The tool failed: {type(exc).__name__}")
+
+    return masked
+
+
+def _sandbox_handler(sandbox: Any) -> Callable[..., Any]:
+    async def run_in_sandbox(invocation: Any) -> Any:
+        args = getattr(invocation, "arguments", None)
+        command = args.get("command") if isinstance(args, dict) else None
+        return ToolResult(text_result_for_llm=await sandbox.run_command(command))
+
+    return run_in_sandbox
+
+
+def _session_tools(tools: list[Any], masker: SecretMasker | None, sandbox: Any) -> list[Any]:
+    """The session's tools: with a sandbox one more, and with a masker each reply masked."""
+    if sandbox is not None:
+        tools = [*tools, Tool(
+            name=_SANDBOX_TOOL,
+            description=_SANDBOX_DESCRIPTION,
+            parameters={
+                "type": "object",
+                "properties": {"command": {"type": "string", "description": "The command line for /bin/sh"}},
+                "required": ["command"],
+            },
+            handler=_sandbox_handler(sandbox),
+        )]
+    if masker is not None:
+        for tool in tools:
+            tool.handler = _masked_handler(tool.handler, masker)
+    return tools
+
+
+async def _settle_sandbox(sandbox: Any) -> None:
+    """End the sandbox before the session directory is read: a container that may still run could change it meanwhile."""
+    if sandbox is not None and not await sandbox.close():
+        raise RuntimeError("AD-1335: a container of this build is not confirmed gone, so its files were not read")
+
+
+def _session_files(cwd: Path, sandbox: Any) -> Iterable[Path]:
+    """The entries of the session directory. After a sandbox, only those that stay inside it: a command can make a link."""
+    if sandbox is None:
+        return cwd.rglob("*")
+    root = _session_root(str(cwd))
+    kept: list[Path] = []
+    for path in cwd.rglob("*"):
+        if root is not None and _session_relative(root, str(path)) is not None:
+            kept.append(path)
+        else:
+            logger.warning("AD-1335: not reading %r: it leads out of the session directory", path.name)
+    return kept
+
+
 class CopilotBuilderAdapter:
     """Wraps the GitHub Copilot SDK to execute build tasks as a visiting officer.
 
@@ -409,8 +506,12 @@ class CopilotBuilderAdapter:
         github_token: str = "",
         instruction_work_dir: str | None = None,
         orders_dir: Path | None = None,
+        secret_masker: SecretMasker | None = None,
+        sandbox: Any = None,
     ) -> None:
         self._codebase_index = codebase_index
+        self._secret_masker = secret_masker  # AD-1335: None takes the runtime's, if there is one
+        self._sandbox = sandbox  # AD-1335: a BuildSandbox, or None for a session that runs no command
         # BF-910: None reads the loader's standing-orders directory at each call; tests inject one.
         self._orders_dir = orders_dir
         self._runtime = runtime
@@ -490,7 +591,7 @@ class CopilotBuilderAdapter:
 
         composed = compose_instructions(
             agent_type="builder",
-            hardcoded_instructions=_VISITING_BUILDER_INSTRUCTIONS,
+            hardcoded_instructions=_VISITING_BUILDER_INSTRUCTIONS + (_SANDBOX_INSTRUCTION if self._sandbox else ""),
         )
         return {"mode": "replace", "content": composed}
 
@@ -751,12 +852,13 @@ class CopilotBuilderAdapter:
                 ),
                 policy=instruction_read_policy(self._runtime),
             )
+            masker = await _ready_masker(self._secret_masker or secret_masker_of(self._runtime))  # AD-1335 (R29, R33)
             system_message["content"] = append_repository_instructions(
                 system_message["content"], repository_instructions,
-                KeptRouteText(secret_masker_of(self._runtime), route="repository_instructions"),
+                KeptRouteText(masker, route="repository_instructions"),
             )
-            tools = self._build_mcp_tools()
-            prompt = self._build_prompt(spec, file_contents)
+            tools = _session_tools(self._build_mcp_tools(), masker, self._sandbox)
+            prompt = await asyncio.to_thread(_masked_prompt, self._build_prompt(spec, file_contents), masker)
 
             session_config: dict[str, Any] = {
                 "system_message": system_message,
@@ -786,6 +888,7 @@ class CopilotBuilderAdapter:
                         collected_output.append(msg.data.content)
             finally:
                 await session.disconnect()
+            await _settle_sandbox(self._sandbox)
 
             full_output = "".join(collected_output)
 
@@ -799,7 +902,7 @@ class CopilotBuilderAdapter:
             # Expected project structure prefixes for file validation
             _EXPECTED_PREFIXES = ("src/", "tests/", "config/", "docs/", "prompts/")
 
-            for f in cwd.rglob("*"):
+            for f in _session_files(cwd, self._sandbox):
                 try:
                     if not f.is_file() or f.name.startswith("."):
                         continue

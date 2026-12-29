@@ -176,7 +176,7 @@ def test_the_smoke_reads_the_cohort_where_the_dockerfile_copies_it(smoke: Module
 def test_the_smoke_imports_one_module_per_pin(smoke: ModuleType) -> None:
     pins = smoke.read_pins((COWORK_DIR / "requirements.txt").read_text(encoding="utf-8"))
 
-    assert len(smoke.IMPORTS) == len(pins) == 16, f"{len(smoke.IMPORTS)} imports for {len(pins)} pins"
+    assert len(smoke.IMPORTS) == len(pins) == 18, f"{len(smoke.IMPORTS)} imports for {len(pins)} pins"
 
 
 @pytest.mark.parametrize(

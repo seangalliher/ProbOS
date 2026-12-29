@@ -354,6 +354,13 @@ async def _off_observation(
     assert config["execution"].pop("ship_call_max_result_bytes") == 8388608
     assert config["execution"].pop("ship_call_timeout_seconds") == 30.0
     assert config["execution"].pop("ship_call_max_seconds") == 120.0
+    # AD-1335's build-session sandbox was added after this capture too. It is default off, and this agentic-loop
+    # observation runs no build.
+    assert config["execution"].pop("build_sandbox_enabled") is False
+    assert config["execution"].pop("build_sandbox_max_commands") == 20
+    assert config["execution"].pop("build_sandbox_command_timeout_seconds") == 60.0
+    assert config["execution"].pop("build_sandbox_max_seconds") == 180.0
+    assert config["execution"].pop("build_sandbox_max_output_bytes") == 1048576
     # AD-1347 S1's agent-work section was added after this capture too. It is default off, and while off
     # the runtime builds no service and workforce.db gains no table; this observation creates no work.
     assert config.pop("agent_work") == {

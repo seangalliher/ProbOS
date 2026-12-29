@@ -137,7 +137,7 @@ async def test_inprocess_uses_workspace_as_cwd(tmp_path):
 def test_docker_args_egress_none_uses_network_none():
     sb = DockerContainerSandbox()
     args = sb._build_args(
-        ContainerExec(command=["echo", "x"], egress_policy="none")
+        ContainerExec(command=["echo", "x"], egress_policy="none"), "c1",
     )
     assert "--network" in args
     idx = args.index("--network")
@@ -147,7 +147,7 @@ def test_docker_args_egress_none_uses_network_none():
 def test_docker_args_workspace_mount(tmp_path):
     sb = DockerContainerSandbox()
     args = sb._build_args(
-        ContainerExec(command=["echo", "x"], workspace_root=tmp_path)
+        ContainerExec(command=["echo", "x"], workspace_root=tmp_path), "c1",
     )
     mount = f"{tmp_path}:/workspace:rw"
     assert "-v" in args and mount in args
@@ -160,7 +160,8 @@ def test_docker_args_resource_limits():
         ContainerExec(
             command=["echo"],
             limits=SandboxLimits(memory_mb=256, cpu_quota=0.5),
-        )
+        ),
+        "c1",
     )
     assert "--memory" in args
     assert "256m" in args
@@ -171,7 +172,7 @@ def test_docker_args_resource_limits():
 def test_docker_args_env_passthrough():
     sb = DockerContainerSandbox()
     args = sb._build_args(
-        ContainerExec(command=["echo"], env={"FOO": "bar", "BAZ": "qux"})
+        ContainerExec(command=["echo"], env={"FOO": "bar", "BAZ": "qux"}), "c1",
     )
     assert "-e" in args
     assert "FOO=bar" in args
@@ -181,7 +182,7 @@ def test_docker_args_env_passthrough():
 def test_docker_args_egress_allowlist_attaches_named_network():
     sb = DockerContainerSandbox()
     args = sb._build_args(
-        ContainerExec(command=["echo"], egress_policy="allowlist")
+        ContainerExec(command=["echo"], egress_policy="allowlist"), "c1",
     )
     idx = args.index("--network")
     assert args[idx + 1] == "probos-egress-allowlist"
@@ -189,7 +190,7 @@ def test_docker_args_egress_allowlist_attaches_named_network():
 
 def test_docker_args_command_at_end():
     sb = DockerContainerSandbox()
-    args = sb._build_args(ContainerExec(command=["python", "-c", "print(1)"]))
+    args = sb._build_args(ContainerExec(command=["python", "-c", "print(1)"]), "c1")
     assert args[-3:] == ["python", "-c", "print(1)"]
 
 

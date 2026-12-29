@@ -79,9 +79,15 @@ documented in AD-815f.
 
 ## Honest-degrade
 
-If this image is not present on the host, the `DockerContainerSandbox`
-backend (AD-798) returns a `CommandOutcome` with
-`error="image not found: probos/cowork-base:latest"` rather than
-silently falling back to a different image. Operators see the gap and
-can either pull/build the image or set a custom `container_image` on
-the TaskSession.
+The `DockerContainerSandbox` backend (AD-798) never falls back to a different
+image. If this image is not present on the host, what happens is the caller's
+choice (`ContainerExec.pull`): by default docker tries to pull it, and a build
+session's commands (AD-1335) say `never`, so docker makes no container, the
+command is refused and the ship's log has docker's error. Build the image first.
+
+## AD-1335 - tests of a build session
+
+With `execution.build_sandbox_enabled` on, the queued Copilot build session
+runs commands in this image, without network and with only its own directory
+mounted at `/workspace`. `/bin/sh` replaces the entrypoint, so no extra
+package is installed.
