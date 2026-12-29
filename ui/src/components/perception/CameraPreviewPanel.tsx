@@ -38,11 +38,46 @@ interface Decision {
 }
 
 interface DecisionSummary {
-  total: number;
-  described: number;
+  /** Entries that let a frame through to the model. The list does not say whether a description came back. */
+  given: number;
+  unusable: number;
   dropped: number;
   lastDropReason: string | null;
   lastDropNovelty: number | null;
+}
+
+const _GIVEN = new Set(['first_frame', 'novel', 'forced', 'baseline_refresh', 'always_strategy']);
+/** BF-1153 (#2034 F403): follows the frame's own admission entry when the model's answer was no description. */
+const UNUSABLE = 'unusable_description';
+
+/** BF-306, BF-1153: what the vessel's list (newest first) says about its frames. */
+function _summarize(decisions: Decision[]): DecisionSummary {
+  const summary: DecisionSummary = { given: 0, unusable: 0, dropped: 0, lastDropReason: null, lastDropNovelty: null };
+  decisions.forEach((d, index) => {
+    if (d.reason === UNUSABLE) {
+      summary.unusable += 1;
+      return;
+    }
+    if (_GIVEN.has(d.reason)) {
+      // A forced frame that finds the model busy is listed twice, `forced` and then `busy`: that is one drop. Only a forced
+      // frame's `busy` entry has the score 1; the id would not do, because the same picture has the same id.
+      const after = decisions[index - 1];
+      const turnedAway = d.reason === 'forced' && after?.reason === 'busy' && after.novelty_score === 1;
+      if (!turnedAway) summary.given += 1;
+      return;
+    }
+    summary.dropped += 1;
+    if (summary.lastDropReason === null) {
+      summary.lastDropReason = d.reason;
+      summary.lastDropNovelty = d.novelty_score;
+    }
+  });
+  return summary;
+}
+
+/** BF-1153: answers can arrive out of order, so of two entries the newer one is held. */
+function _newer<T extends { timestamp: number }>(held: T | null, next: T): T {
+  return held !== null && held.timestamp > next.timestamp ? held : next;
 }
 
 function _formatAge(seconds: number): string {
@@ -76,6 +111,8 @@ export default function CameraPreviewPanel() {
   const dragStateRef = useRef<{ startX: number; startY: number; panelX: number; panelY: number } | null>(null);
   const [latest, setLatest] = useState<Observation | null>(null);
   const [decisions, setDecisions] = useState<Decision[]>([]);
+  // BF-1153: the newest unusable answer seen. It is held, because the list is short and later drops push it out.
+  const [unusable, setUnusable] = useState<Decision | null>(null);
   const [now, setNow] = useState(() => Date.now() / 1000);
 
   // Mirror the live stream (BF-302).
@@ -119,9 +156,13 @@ export default function CameraPreviewPanel() {
         if (!resp.ok || cancelled) return;
         const body = await resp.json();
         const obs: Observation | undefined = body?.observations?.[0];
-        if (obs && !cancelled) setLatest(obs);
+        if (obs && !cancelled) setLatest((held) => _newer(held, obs));
         const dec: Decision[] | undefined = body?.recent_decisions;
-        if (Array.isArray(dec) && !cancelled) setDecisions(dec);
+        if (Array.isArray(dec) && !cancelled) {
+          setDecisions(dec);
+          const failed = dec.find((d) => d.reason === UNUSABLE); // newest first
+          if (failed) setUnusable((held) => _newer(held, failed));
+        }
       } catch {
         // ignore — preview is best-effort
       }
@@ -143,32 +184,9 @@ export default function CameraPreviewPanel() {
   const ageSec = latest ? Math.max(0, now - latest.timestamp) : null;
   const pos = previewPosition ?? _defaultPosition();
 
-  // BF-306: derive an at-a-glance summary of supervisor activity.
-  // BF-309: baseline_refresh is a fresh describe path (LLM call + WM
-  // write), counts toward "described".
-  const _DESCRIBED = new Set(['first_frame', 'novel', 'forced', 'baseline_refresh']);
-  let described = 0;
-  let dropped = 0;
-  let lastDropReason: string | null = null;
-  let lastDropNovelty: number | null = null;
-  for (const d of decisions) {
-    if (_DESCRIBED.has(d.reason)) {
-      described++;
-    } else {
-      dropped++;
-      if (lastDropReason === null) {
-        lastDropReason = d.reason;
-        lastDropNovelty = d.novelty_score;
-      }
-    }
-  }
-  const summary: DecisionSummary = {
-    total: decisions.length,
-    described,
-    dropped,
-    lastDropReason,
-    lastDropNovelty,
-  };
+  const summary = _summarize(decisions);
+  // BF-1153: said until a newer description is there.
+  const note = unusable !== null && (latest === null || unusable.timestamp > latest.timestamp) ? unusable : null;
 
   const onHeaderPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     // Ignore drag-start when the click landed on a button inside the header.
@@ -286,11 +304,23 @@ export default function CameraPreviewPanel() {
           border: `1px solid ${STROKE_DIM}`,
           borderRadius: 3,
           minHeight: 48,
+          position: 'relative', // BF-1153: the line stands on its upper edge
           fontSize: 10,
           color: '#c0c0d0',
           lineHeight: 1.4,
         }}
       >
+        {note && (
+          <div
+            data-testid="camera-preview-unusable"
+            style={{
+              position: 'absolute', left: 0, right: 0, bottom: '100%', padding: '2px 8px', background: 'rgba(10,10,18,0.92)',
+              fontSize: 8, color: '#e08040', letterSpacing: 1,
+            }}
+          >
+            MODEL: NO USABLE DESCRIPTION · {_formatAge(Math.max(0, now - note.timestamp))}
+          </div>
+        )}
         {latest ? (
           <>
             <div style={{ fontSize: 8, color: STROKE_DIM, marginBottom: 3, letterSpacing: 1 }}>
@@ -316,7 +346,7 @@ export default function CameraPreviewPanel() {
         }}
       >
         <span>
-          supervisor: {summary.described} described · {summary.dropped} dropped
+          supervisor: {summary.given} admitted{summary.unusable > 0 ? ` · ${summary.unusable} unusable` : ''} · {summary.dropped} dropped
         </span>
         <span style={{ color: summary.lastDropReason ? '#e08040' : STROKE_DIM }}>
           {summary.lastDropReason

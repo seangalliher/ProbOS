@@ -24,6 +24,7 @@ import { useCameraStore, type IndicatorCorner } from '../../store/useCameraStore
 import { useHearingStore, type HearingAgent } from '../../store/useHearingStore';
 import { useScreenStore } from '../../store/useScreenStore';
 import { useInsetProducer } from '../ui/indicatorInset';
+import { FLOW_STYLE } from './flowStrip';
 import { HearingMuteButton } from './HearingMuteButton';
 import { getShowSpeechMicLabel, subscribeShowSpeechMicLabel } from './speechMicLabel';
 import { useHearingLifecycle } from './useHearingLifecycle';
@@ -154,17 +155,6 @@ function HearingRow({ agent, stale, pendingAction }: { agent: HearingAgent; stal
     </div>
   );
 }
-
-/** BF-1133: the `flow` placement. No scroll box: an indicator that is scrolled away is hidden. */
-const FLOW_STYLE: CSSProperties = {
-  flex: '0 0 auto',
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'flex-start',
-  gap: 6,
-  padding: '6px 12px',
-  borderBottom: '1px solid rgba(240, 176, 96, 0.15)',
-};
 
 interface HearingStatusProps {
   /** `corner` (the default): fixed in the camera's corner. `flow`: a strip where it is mounted. */

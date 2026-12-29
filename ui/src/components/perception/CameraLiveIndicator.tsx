@@ -6,6 +6,9 @@
  * and disappears entirely when inactive — never decorative clutter. The
  * four-corner snap (BF-301) lets the Captain move it out of whatever menu
  * is currently active. Position persists in localStorage.
+ *
+ * Compact mounts it in the `flow` placement (BF-1153): a strip in the page's column, with the same badges and REVOKE. There
+ * it has no corner to move to, no preview panel to open, and publishes no rect, because it covers nothing.
  */
 import type { CSSProperties } from 'react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -19,6 +22,7 @@ import { stopScreenStream } from '../../hooks/useScreenStream';
 import { onTranscribing } from '../../audio/whisperStt';
 import { getTransformersSttStatus, onTransformersSttStatus } from '../../audio/transformersSttStatus';
 import { useInsetProducer } from '../ui/indicatorInset';
+import { FLOW_STYLE } from './flowStrip';
 
 const STROKE_AMBER = '#f0b060';
 const STROKE_DIM = '#666680';
@@ -47,7 +51,13 @@ const CORNER_LABEL: Record<IndicatorCorner, string> = {
   br: 'bottom-right',
 };
 
-export default function CameraLiveIndicator() {
+interface CameraLiveIndicatorProps {
+  /** `corner` (the default): fixed in the chosen corner. `flow`: a strip where it is mounted. */
+  placement?: 'corner' | 'flow';
+}
+
+export default function CameraLiveIndicator({ placement = 'corner' }: CameraLiveIndicatorProps) {
+  const flow = placement === 'flow';
   const active = useCameraStore((s) => s.active);
   // AD-733-2: screen subsystem state — independent lifecycle from camera.
   const screenActive = useScreenStore((s) => s.active);
@@ -107,7 +117,7 @@ export default function CameraLiveIndicator() {
   const screenRef = useRef<HTMLDivElement>(null);
   // AD-1308 S3c-D11 (F32): the two indicators publish their union as `camera`, with the edge of their corner, so the room, the
   // Bridge and the Navigate list clear them. Above the early return below, so every render reaches it.
-  useInsetProducer('camera', corner === 'tl' || corner === 'tr' ? 'top' : 'bottom', () => [cameraRef.current, screenRef.current]);
+  useInsetProducer('camera', corner === 'tl' || corner === 'tr' ? 'top' : 'bottom', () => (flow ? [] : [cameraRef.current, screenRef.current]));
   if (!active && !screenActive) return null;
   // AD-733c-5-4: when 2+ agents are registered with the
   // PerceptionEngagementRegistry, render compact per-agent badges in place
@@ -126,17 +136,16 @@ export default function CameraLiveIndicator() {
   } else if ('bottom' in cornerStyle && typeof cornerStyle.bottom === 'number') {
     screenCornerStyle.bottom = (cornerStyle.bottom as number) + 36;
   }
-  return (
+  const place = (at: CSSProperties): CSSProperties => (flow ? { flexWrap: 'wrap' } : { position: 'fixed', ...at, zIndex: 999 });
+  const bars = (
     <>
     {active && (
     <div
       ref={cameraRef}
       data-testid="camera-live-indicator"
-      data-corner={corner}
+      data-corner={flow ? undefined : corner}
       style={{
-        position: 'fixed',
-        ...CORNER_STYLES[corner],
-        zIndex: 999,
+        ...place(CORNER_STYLES[corner]),
         display: 'flex',
         alignItems: 'center',
         gap: 8,
@@ -325,6 +334,7 @@ export default function CameraLiveIndicator() {
           CAMS:{boundDeviceCount}
         </span>
       )}
+      {!flow && <>
       <button
         data-testid="camera-live-move"
         onClick={cycleCorner}
@@ -373,6 +383,7 @@ export default function CameraLiveIndicator() {
           <circle cx="8" cy="8" r="2.2" />
         </svg>
       </button>
+      </>}
       <button
         data-testid="camera-live-revoke"
         onClick={() => { void stopCameraStream(); }}
@@ -398,9 +409,7 @@ export default function CameraLiveIndicator() {
         ref={screenRef}
         data-testid="screen-live-indicator"
         style={{
-          position: 'fixed',
-          ...screenCornerStyle,
-          zIndex: 999,
+          ...place(screenCornerStyle),
           display: 'flex',
           alignItems: 'center',
           gap: 8,
@@ -456,4 +465,5 @@ export default function CameraLiveIndicator() {
     )}
     </>
   );
+  return flow ? <div data-testid="camera-strip" style={FLOW_STYLE}>{bars}</div> : bars;
 }
