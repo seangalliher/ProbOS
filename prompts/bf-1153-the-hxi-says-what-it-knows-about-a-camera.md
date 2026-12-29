@@ -1,9 +1,9 @@
 # BF-1153 -- the HXI says what it knows about a camera
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28 -- revision 1, the repair of contract review round 1. The summary tells a forced frame that found the model busy by the score of its `busy` entry, not by the frame's id (CP-1, A-4). The preview holds the newest failure and the newest description, also when an older answer arrives late (CP-1, CP-3, A-6, A-7). Its default place stands above what is fixed at the bottom there (CP-6, A-8), and CP-5 replaces the old comment on the drag. TB-1 holds the assertion that kills row 12. Sections 1, 9, 14 and 15 name whom a frame can reach and whose modes exist. Section 0 counts each reduced variant. Section 12 says how the lab opens the browser's fake camera, which requests are answered and what each row proves first. The new runs went from 24 to 27, the mutation rows from 30 to 34 and the pairs from 30 to 32. Revision 2, the repair of contract review round 2. In its default place the preview's height is bounded, so its header stays in a low window too: the description area scrolls (CP-6, A-5, A-8, rows 35 to 37, a third run of P-1). The held reads of TA-1 are settled on every path, and A-6 and A-7 assert that the older read was held and then arrived. The variant table names its column "New test files". The runs stay 27, the mutation rows went from 34 to 37 and the pairs from 32 to 34. Revision 3, the redesign of rule 5 after contract review round 3 and the round-three brake. The new line takes no height: it stands over the lower edge of the picture, so the panel keeps the base's default place and drag. The new place of revision 1, its bound of revision 2 and the measured start of a drag are gone (the old CP-5 and CP-6, A-5, A-8 and the old rows 10, 11 and 33 to 37). CP-7 and CP-8 became CP-5 and CP-6, and the rows 31 and 32 became 11 and 31; the sentences on revisions 1 and 2 keep the old numbers. TB-1 settles its held answers in the teardown, as TA-1 does, and A-2 and B-4 end with one still held. P-1 is one run. The new runs went from 27 to 25, the mutation rows from 37 to 31 and the pairs from 34 to 29.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28 -- revision 1, the repair of contract review round 1. The summary tells a forced frame that found the model busy by the score of its `busy` entry, not by the frame's id (CP-1, A-4). The preview holds the newest failure and the newest description, also when an older answer arrives late (CP-1, CP-3, A-6, A-7). Its default place stands above what is fixed at the bottom there (CP-6, A-8), and CP-5 replaces the old comment on the drag. TB-1 holds the assertion that kills row 12. Sections 1, 9, 14 and 15 name whom a frame can reach and whose modes exist. Section 0 counts each reduced variant. Section 12 says how the lab opens the browser's fake camera, which requests are answered and what each row proves first. The new runs went from 24 to 27, the mutation rows from 30 to 34 and the pairs from 30 to 32. Revision 2, the repair of contract review round 2. In its default place the preview's height is bounded, so its header stays in a low window too: the description area scrolls (CP-6, A-5, A-8, rows 35 to 37, a third run of P-1). The held reads of TA-1 are settled on every path, and A-6 and A-7 assert that the older read was held and then arrived. The variant table names its column "New test files". The runs stay 27, the mutation rows went from 34 to 37 and the pairs from 32 to 34. Revision 3, the redesign of rule 5 after contract review round 3 and the round-three brake. The new line takes no height: it stands over the lower edge of the picture, so the panel keeps the base's default place and drag. The new place of revision 1, its bound of revision 2 and the measured start of a drag are gone (the old CP-5 and CP-6, A-5, A-8 and the old rows 10, 11 and 33 to 37). CP-7 and CP-8 became CP-5 and CP-6, and the rows 31 and 32 became 11 and 31; the sentences on revisions 1 and 2 keep the old numbers. TB-1 settles its held answers in the teardown, as TA-1 does, and A-2 and B-4 end with one still held. P-1 is one run. The new runs went from 27 to 25, the mutation rows from 37 to 31 and the pairs from 34 to 29. Revision 4, the repair of code review round 1 (one P3, one P4), changes two test files and no production block. TB-1 records the signal of each roster request, and B-4 asserts that REFRESH DEVICES aborts the first and not the second; row 32 removes that abort. The header of TC-1 and section 4 say that the settings store is a stub there. The new runs stay 25, and the mutation rows went from 31 to 32.
 
-**Status:** revision 3, after contract review round 3 and the round-three brake: redesign of rule 5 (two P3, two P4)
+**Status:** revision 4, after code review round 1: repair of the test blocks TB-1 and TC-1 (one P3, one P4)
 **Issue:** #2034 (F403, F404, F359). It stays open.
 **Depends on:** the batch of BF-1149, BF-1150 and BF-1151. This change shares no source or test file with it. All four change `DECISIONS.md` and `PROGRESS.md` and regenerate the ledger files.
 **Tests:** 25 new runs in 3 new files. No existing test is changed or retired.
@@ -21,7 +21,7 @@ Three places of the HXI are silent or wrong about a camera. UI only.
 |---|---|---|---|
 | Blocks | CP-1 to CP-6, TA-1 | BN-1, PL-1 to PL-7, TB-1 | FS-1, HS-1, HS-2, CI-1 to CI-10, CA-1, CA-2, TC-1 |
 | Runs | 9, all fail on the base | 12, 10 fail and 2 pass on the base | 4, all fail on the base |
-| Mutation rows | 1 to 11, 31 | 12 to 24 | 25 to 30 |
+| Mutation rows | 1 to 11, 31 | 12 to 24, 32 | 25 to 30 |
 | Page rows | P-1 | P-2 | P-3 |
 | Stays unrepaired without it | F403 | F404 | F359 |
 
@@ -29,10 +29,10 @@ The counts of each variant. One test is skipped in each whole suite:
 
 | Parts that land | New test files | Runs | On the base | Mutation rows | Page rows | Whole suite |
 |---|---|---|---|---|---|---|
-| A, B and C | 3 | 25 | 23 fail, 2 pass | 1 to 31: 31 | P-1, P-2, P-3 | 611 files, 7,523 passed |
-| B and C | 2 (no TA-1) | 16 | 14 fail, 2 pass | 12 to 30: 19 | P-2, P-3 | 610 files, 7,514 passed |
+| A, B and C | 3 | 25 | 23 fail, 2 pass | 1 to 32: 32 | P-1, P-2, P-3 | 611 files, 7,523 passed |
+| B and C | 2 (no TA-1) | 16 | 14 fail, 2 pass | 12 to 30, 32: 20 | P-2, P-3 | 610 files, 7,514 passed |
 | A and C | 2 (no TB-1) | 13 | 13 fail, 0 pass | 1 to 11, 25 to 31: 18 | P-1, P-3 | 610 files, 7,511 passed |
-| A and B | 2 (no TC-1) | 21 | 19 fail, 2 pass | 1 to 24, 31: 25 | P-1, P-2 | 610 files, 7,519 passed |
+| A and B | 2 (no TC-1) | 21 | 19 fail, 2 pass | 1 to 24, 31, 32: 26 | P-1, P-2 | 610 files, 7,519 passed |
 
 The orchestrator asks the Architect for the reduced prompt before a Builder starts. In it these change to the parts that land: the case table of section 4, the rows, baseline and file list of section 6, the runs, counts and oracles of section 7, the texts of sections 11 and 12, and the criteria of section 13.
 
@@ -661,7 +661,7 @@ import HearingStatus from './components/perception/HearingStatus';
 
 ## 4. Tests
 
-Three new files. They mount the real component on the real stores. The first two double only the network and the browser's camera. The third also replaces the heavy parts of Compact, as `CompactApp.hearing.test.tsx` does, but not the camera hook or the two strips. Each file lists its routes, and a case fails when another request was made.
+Three new files. They mount the real component on the real stores. The first two double only the network and the browser's camera. The third also replaces the heavy parts of Compact and the settings store (a stub whose snapshot is null), as `CompactApp.hearing.test.tsx` does, but not the camera hook or the two strips. Each file lists its routes, and a case fails when another request was made.
 
 | Case | What it asserts | On the tree before this change |
 |---|---|---|
@@ -674,7 +674,7 @@ Three new files. They mount the real component on the real stores. The first two
 | B-1 | the line for a bound member without ambient vision, between the select and the SOURCES buttons; none for a bound member with it, none for an unbound member | fails: no line |
 | B-2 (2) | the roster fails; the roster has no value for the member: nothing before the answer, then "could not be read" | fails: no line |
 | B-3 | REFRESH DEVICES reads again; the old line stays until the answer | fails: no line |
-| B-4 | a second read while the first runs: the first says nothing; it is still held at the end, for the teardown | fails: no line |
+| B-4 | a second read while the first runs: the first request's signal is aborted and the second's is not, and the first says nothing; its answer is still held at the end, for the teardown | fails: the roster is not asked |
 | B-5 (4) | the select's text for a camera that is listed, not listed, and with a list without ids or without cameras; the bound id has one option | [listed] passes; the others show "(unbound)" |
 | B-6 (2) | a real camera start: the frame carries both members, the line names the live camera, only under the member bound to another one, and goes with the stop; without a label | fails: no line |
 | B-7 (guard) | the browser does not name the live device: no line | passes |
@@ -935,6 +935,8 @@ const SIDE = camera('side-cam-0002', 'Side Cam');
 let bindings: Record<string, string> = {};
 let devices: MediaDeviceInfo[] = [];
 let roster: Reply[] = [];
+/** The signal of each roster request, in the order of the requests. */
+let rosterSignals: Array<AbortSignal | null | undefined> = [];
 /** A roster answer that waits until `settle` is called. */
 interface HeldReply {
   state: 'planned' | 'held' | 'answered';
@@ -962,6 +964,7 @@ async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Re
     return json({ ok: true });
   }
   if (key === ROSTER) {
+    rosterSignals.push(init?.signal);
     const reply = roster.shift();
     if (reply) return reply();
   }
@@ -1034,6 +1037,7 @@ beforeEach(() => {
   bindings = { 'yeo-1': SIDE.deviceId };
   devices = [FRONT, SIDE];
   roster = [];
+  rosterSignals = [];
   heldReplies = [];
   frames = [];
   unexpected = [];
@@ -1109,7 +1113,9 @@ describe('BF-1153: what the bindings table says about a bound member', () => {
     const second = hold();
     roster = [first.reply, second.reply];
     await openTable();
+    expect(first.state).toBe('held');
     await refreshDevices();
+    expect(rosterSignals.map((signal) => signal?.aborted)).toEqual([true, false]);
     expect(notes('yeo-1')).toEqual([]);
 
     second.settle(crew({ 'yeo-1': false }));
@@ -1171,7 +1177,9 @@ On the base B-7 plans a roster answer that nobody asks for; that is no failure. 
 
 ```tsx
 /** BF-1153 (#2034 F359): Compact shows a live camera or screen as a strip, with REVOKE. The two strips, the camera hook and the
- * stores they read are real; the chat, the thread list and the audio modules are replaced, as in CompactApp.hearing.test.tsx.
+ * stores they read are real, except the settings store: its stub has a null snapshot, so the badges that the configuration
+ * turns on (SPEECH and STT) are never drawn here. The chat, the thread list and the other modules of the `vi.mock` calls below
+ * are replaced, as in CompactApp.hearing.test.tsx.
  * `installRoutes` lists the routes, and `uninstallRoutes` fails a case that asked for another. */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1313,7 +1321,7 @@ Searches over `ui/src` and `ui/e2e`:
 
 ## 6. Mutation table
 
-31 rows. Each `old` is a part of one line and occurs once in its file on the final tree. "(none)" removes it. A case named without a bracket means every run of that case. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
+32 rows. Each `old` is a part of one line and occurs once in its file on the final tree. "(none)" removes it. A case named without a bracket means every run of that case. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
 
 | Row | File | `old` | `new` | Killed by |
 |---|---|---|---|---|
@@ -1348,6 +1356,7 @@ Searches over `ui/src` and `ui/e2e`:
 | 29 | CI | `flow ? undefined : corner` | `corner` | C-1 |
 | 30 | CA | `<CameraLiveIndicator placement="flow" />` | `<CameraLiveIndicator />` | C-1 |
 | 31 | CP | `setLatest((held) => _newer(held, obs))` | `setLatest(obs)` | A-7 |
+| 32 | PL | `return () => controller.abort();` | `return () => {};` | B-4 |
 
 - In rows 6 and 7 the two characters `\|\|` stand for the operator "or"; the backslashes belong to this table.
 - Row 12: with the line gone, the listed camera gets a second option while the select still shows "Side Cam". The last assertion of B-5, which counts the options with the bound id, kills it.
@@ -1397,7 +1406,7 @@ Count the act lines by the `stderr | <file>` headers of `--reporter=verbose`. Th
 | M1 | TA-1, TB-1, TC-1 on the base; Run A | 25 run, 23 fail, 2 pass: B-5 [listed] and B-7 |
 | M2 | all other blocks; Runs A and B1 to B4 | A 25, B1 to B4 as on the base, 0 failed |
 | Review, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only); the orchestrator commits | |
-| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the page's rows on the candidate | exit 0; section 12's counts; 31 rows killed; section 12's result table |
+| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the page's rows on the candidate | exit 0; section 12's counts; 32 rows killed; section 12's result table |
 | M3 | the documents, after merging `origin/main`; commit 2 | the ledger check exits 0 |
 
 If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit.
@@ -1547,7 +1556,7 @@ Everything else of the helper stays: the refusal of `getDisplayMedia`, of the ol
 ## 13. Acceptance criteria
 
 1. Every case of section 4 behaves as its table says, on the base and on the candidate.
-2. All 31 mutation rows are killed.
+2. All 32 mutation rows are killed.
 3. `npx tsc -b` exits 0, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
 4. The page's rows end on "go on" in section 12's result table.
 5. No file changes but those of sections 3, 4 and 11.
@@ -1597,6 +1606,7 @@ Everything else of the helper stays: the refusal of `getDisplayMedia`, of the ol
 | the three starts of the camera, none with a device | PL:152; `ProfileChatTab.tsx:1566`; `MeetingView.tsx:318` |
 | the call's camera is stopped by End, or when the call that is shown ends | `ProfileChatTab.tsx:1489-1494, 1580` |
 | `readResource` rejects after an abort | `ui/src/utils/resourceState.ts:141-153` |
+| while its request runs, an abort of the signal that `readResource` was given also aborts the signal that `fetch` got | `ui/src/utils/resourceState.ts:96-101, 109, 147` |
 | `strict`, tests included | `ui/tsconfig.json:14, 21` |
 
 **The rows' premises.** F403 and F359 hold; the lines have moved (`ProfileChatTab.tsx:1542` is now `:1566`). F404 holds in its first half; its second half does not (section 1).
