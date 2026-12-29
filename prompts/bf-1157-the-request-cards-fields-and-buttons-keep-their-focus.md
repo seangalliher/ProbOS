@@ -3,6 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-29 -- revision 1, the repair of contract review round 1. Revision 2 (the orchestrator, 2026-12-29), on the two P4 findings of contract review round 2: the reviewer's wording for section 15's row on what a press captures and for section 5's sentence on `BridgeFaults.test.tsx` (CI's UI test job covers it; the Python broad gate does not run Vitest). No block, case, row or count changed.
 **Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-29 -- revision 3, the repair of code review round 1 (one P3, two P4). FR-1 is new: it corrects an assertion of `capability-fulfilment-retry` that has been false since AD-1212. ES-1 describes E5 to E7 as they are. The labels of section 6 are as Vitest prints them. The enumeration of section 5 was run again and extended.
+**Revised by:** the orchestrator, 2026-12-29, after the second code review (the delta, one P4): section 4's sentence after FR-1, its browser table and the first acceptance criterion now describe the retry spec's results as expected and defer them to section 7's table. No block, case, row or count changed.
 
 **Status:** revision 3, after code review round 1. Revision 2 followed contract review round 2 (two P4, both text); revision 1 followed round 1 (seven P3, three P4, one injected-only). Revision 1 changed: the order of the state rules, the wording on Escape, Tab, the command line and what a press takes, the tests AW-2, CP-1, IC-1, Q-3 and E6, a type check of ES, the table of section 5, and F227. Since then no block of RC, no unit test, no mutation and no suite count changed; revision 3 changes the comment in ES-1 and adds FR-1.
 **Issue:** #2034 (F225, and F227 for the spec's cleanup). It stays open.
@@ -624,7 +625,7 @@ for (const label of ['Approve', 'Deny']) {
 >>>>>>> REPLACE
 ```
 
-The spec's two other `toBeEnabled` lines (:141, 166) stay. FR-1 passes on the base and on the candidate, so it does not show the change; CP-1 and E7 do.
+The spec's two other `toBeEnabled` lines (:141, 166) stay. FR-1 is expected to hold on the base and on the candidate, so it does not show the change; CP-1 and E7 do.
 
 ## 4. Tests
 
@@ -654,7 +655,7 @@ The new file has 11 runs: 10 fail on the base, and R-1 passes there. The three c
 | E5 (3): reason, standing choice, lifetime | fail: the samples are BODY | pass |
 | E6 (2): reason, lifetime | fail: the samples are BODY, because the field is disabled when the decision starts, and the first Shift+Tab does not reach the lifetime | pass |
 | E7 (2): Approve, Deny | fail: the samples are BODY | pass |
-| `capability-fulfilment-retry` (2) | without FR-1 both fail at :152; with FR-1 pass | with FR-1 pass |
+| `capability-fulfilment-retry` (2) | without FR-1 both fail at :152; with FR-1 expected to pass (section 7 decides) | with FR-1 expected to pass (section 7 decides) |
 
 **Held answers.** Each is `planned` until the page asks for it, then `held`, then `answered`. The teardown unmounts, settles every one with a refusal, also after a failed assertion, and waits until none is `held` and no decision runs. R-1 leaves its answer to the teardown. In the browser spec the teardown answers the held decision and the held read (ES-7).
 
@@ -1311,7 +1312,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 
 ## 13. Acceptance criteria
 
-1. Every case of section 4 behaves as its tables say, on the base and on the candidate, in the unit suites and in Chromium.
+1. Every case of section 4 behaves as its tables say, on the base and on the candidate, in the unit suites and in Chromium, except `capability-fulfilment-retry`, which criterion 4 and section 7's table decide.
 2. All 17 mutation rows are killed.
 3. `npx tsc -b` exits 0, section 7's type check of ES shows no message that the base's ES does not show, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
 4. `approval-ui` and `ad1312s4-administration` show no change against the base. `capability-fulfilment-retry` ends in line 2 or 3 of its table in section 7.
