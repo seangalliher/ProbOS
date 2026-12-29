@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fixtures, installRoutes, uninstallRoutes, type InstalledRoutes } from './helpers/ad1378Routes';
 import { getInsets } from '../components/ui/indicatorInset';
 import { _testReset, startCameraStream } from '../hooks/useCameraStream';
+import { useCameraMultiplexerStore } from '../store/useCameraMultiplexerStore';
 import { useCameraStore } from '../store/useCameraStore';
 import { resetHearingStoreForTests, useHearingStore } from '../store/useHearingStore';
 import { useScreenStore } from '../store/useScreenStore';
@@ -41,6 +42,7 @@ function reset(): void {
   resetHearingStoreForTests();
   useStore.setState({ connected: false, liveGeneration: null, liveSequence: 0, liveRepairEpoch: 0, agents: new Map() });
   useCameraStore.setState(useCameraStore.getInitialState(), true);
+  useCameraMultiplexerStore.setState(useCameraMultiplexerStore.getInitialState(), true);
   useScreenStore.setState(useScreenStore.getInitialState(), true);
 }
 
@@ -62,7 +64,11 @@ beforeEach(() => {
   const stream = { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream;
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => stream } });
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
-  routes = installRoutes({ 'GET /api/hearing/state': { body: fixtures.hearingState } });
+  routes = installRoutes({
+    'GET /api/hearing/state': { body: fixtures.hearingState },
+    // BF-1154: a camera stream asks for the bindings at its first tick, one second after the start.
+    'GET /api/perception/cameras': { body: { bindings: {} } },
+  });
 });
 
 afterEach(() => {
