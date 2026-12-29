@@ -25,7 +25,7 @@ ProbOS is configured with YAML validated by Pydantic models. Every setting has a
 | `agentic_loop`, `dm_agentic`, `agentic_tools`, `execution`, `browser_tool`, `mcp` | The agentic loop, its tools, code execution, the browser tool and MCP servers |
 | `approval_inbox`, `persistent_tasks`, `security`, `firewall` | Approvals, durable tasks, permissions, and the communication contagion firewall |
 | `nats`, `federation` | The event bus and multi-node federation |
-| `channels` | Discord, Slack and webhook adapters (Telegram, Slack and Matrix also have `probos channel <name> setup`) |
+| `channels` | Discord ([setup guide](channels.md)), Slack and webhook adapters (Telegram, Slack and Matrix also have `probos channel <name> setup`) |
 
 ```yaml
 pools:
