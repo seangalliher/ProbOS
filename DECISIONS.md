@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1399 -- a station is a ship that commands nobody: words travel, minds do not (2026-12-29, #1980)
+
+**Decision.** A starbase is a ProbOS instance that hosts rooms and keeps a log. In the first milestone it has no crew and makes no model call, and it commands nobody. A crew member never travels: signed items cross, the home ship signs each item for its crew member, and the home ship alone decides who goes ashore, when, and what reaches them (as free time, framed as data, never as an order).
+
+**Rejected.** Transferring crew to the station (it needs AD-1383, which is not built, and risks a second live copy); a remote session on the station's Ward Room (the station would hold credentials that act as crew and would store their episodes); rooms replicated across ships with no host; ships meeting by direct peering, which is what exists and makes one ship the host.
+
+**What the note records and does not change.** Seven facts about today's federation and Ward Room code, each with the search that shows it, and fourteen build slices, none filed. Nine choices are the Captain's (section 7 of `docs/design/starbases.md`); none blocks slices 1 and 2.
+
 ### AD-1335 -- a build session's commands run in a container or not at all (2026-12-29, #1557, #1820)
 
 **Decision.** A shell request of the Copilot SDK stays denied in every mode, because the SDK would run an approved one on the host. The session gets a tool of ours instead. It runs a command only on a backend that says it isolates, today Docker, and never falls back.
