@@ -1,7 +1,7 @@
 # BF-1155 -- a page that connects reads the vessel's build queue
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-28. After the first code review (the orchestrator, 2026-12-29): section 5's line on `?raw` guards and section 15's row on them now name the glob guard `singleEntry.guard.ad1308.test.ts`, which allowlists ST and scans BQ. No block, case, row or count changed.
 
 **Status:** revision 1, after contract review round 1 (two P2, five P3, three P4). Repaired: the e2e spec that the census missed (EF-1), the statements on recovery, warnings, restarts, lost events and reconnects, two counts, and the paths of Runs B1 and B2. Recorded, not repaired, both injected-only: what the check of an entry does not look at, and a late answer after a store reset.
 **Issue:** #2034 (F315). It stays open.
@@ -864,7 +864,7 @@ In Q-1 `connect()` opens the socket a second time; the hook's `onopen` only sets
 **Readers of `missionControlTasks`:** `FullKanban.tsx:87`, `BridgeKanban.tsx:42`, `ViewSwitcher.tsx:9, 16, 27`, `ui/src/navigation/host.ts:86`. None changes.
 **Where the snapshot reaches the store:** `useWebSocket()` in `ui/src/App.tsx:50`, `ui/src/CompactApp.tsx:57` and `ui/src/MobileShell.tsx:84`.
 **Store resets:** no production code resets the store. In a test, a read that ends after a reset sets the queue only if its double answers with a good list.
-**`?raw` guards:** none reads ST.
+**`?raw` guards:** `ui/src/navigation/__tests__/singleEntry.guard.ad1308.test.ts:9-15` loads every production source of `ui/src` as raw text (`import.meta.glob` with `?raw`, eager: the only such glob in `ui/src` and `ui/e2e`) and scans it for the three names `openAgentProfile`, `openGroupChatThread` and `openWardRoom`. ST is on its allowlist (`:15`: exempt from the scan; its presence is asserted at `:39-42`), and BQ enters the scanned population: it uses none of the three names. No other `?raw` import names `useStore`.
 
 **Unit suites that send a snapshot or a resync, and so see one more GET:**
 
@@ -1142,7 +1142,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 | the vessel sends no `task_created` or `task_updated` | `TASK_CREATED`, `TASK_UPDATED` over `src/probos` | the registry and a persistence entry; no emitter |
 | no build leaves the queue | `.cancel(` on the build queue over `src/probos` | 0 callers |
 | no e2e spec names the route | `/api/build` over `ui/e2e` | 0 |
-| no `?raw` test reads ST | `?raw` over `ui/src` | none names it |
+| the one glob guard that loads sources as `?raw` allowlists ST and scans BQ; no other `?raw` import names `useStore` | `import.meta.glob` and `useStore[^'"]*\?raw` over `ui/src` and `ui/e2e` | `singleEntry.guard.ad1308.test.ts:9-15, 39-42`; no other hit |
 | the new names are free | `BF-1155`, `bf1155`, `buildQueueRead`, `readBuildQueue`, `refreshBuildQueue` over the tree | 0 |
 | the anchor of the DECISIONS block occurs once | `grep -c` for the heading | 1 |
 
