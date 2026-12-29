@@ -52,6 +52,7 @@ export default function PerceptionLivePanel() {
   // single-camera deployments never see the table unless they expand it.
   const bindings = useCameraMultiplexerStore((s) => s.bindings);
   const devices = useCameraMultiplexerStore((s) => s.devices);
+  const bindingsRead = useCameraMultiplexerStore((s) => s.loaded);
   const refreshBindings = useCameraMultiplexerStore((s) => s.refresh);
   const bindAgent = useCameraMultiplexerStore((s) => s.bindAgent);
   const clearAgent = useCameraMultiplexerStore((s) => s.clearAgent);
@@ -408,7 +409,9 @@ export default function PerceptionLivePanel() {
                 data-testid="perception-camera-bindings-empty"
                 style={{ fontSize: 9, color: STROKE_DIM, lineHeight: 1.4 }}
               >
-                No crew agents configured for camera binding.
+                {bindingsRead
+                  ? 'No crew agents configured for camera binding.'
+                  : 'The camera bindings have not been read.'}
               </div>
             )}
             {Object.entries(bindings).map(([agentId, deviceId]) => {
