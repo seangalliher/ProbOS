@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1158 (2026-12-29), #2305 -- the journal rows of a chain's steps carry the cycle's correlation id.**
+- **Why.** In a copy of the vessel's journal, 4,180 of 4,232 rows came from chain steps, and every one had a blank id. The attention budget's token share files a blank id under `unbound`, so a chain's spend was never filed under its cause.
+- **Change.** The step's row and the row of a timed-out attempt take the id from the observation the chain runs on. With no id the row keeps a blank.
+- **Old rows** stay blank and age out after 14 days. A baseline window starts at or after the first boot on this change.
+- **Shown by.** `tests/test_bf1158_chain_step_journal_rows.py`.
+
 **#1980 (2026-12-29), AD-1399 -- a design note for starbases, a neutral station where several ships dock. #1980 is done.**
 - **Why.** Federation today is ship to ship, and no place belongs to none of the ships. The issue asked for a design first, then slices.
 - **Change.** `docs/design/starbases.md` covers the station, docking, shore leave, the commons, law, joint missions, outside guests, credentials, records, commerce and people; the first milestone (two of the Captain's ships and one station, twelve acceptance lines); the risks; and fourteen build slices, none filed.
