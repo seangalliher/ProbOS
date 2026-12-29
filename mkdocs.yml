@@ -65,6 +65,7 @@ nav:
     - Installation: getting-started/installation.md
     - Interactive Shell: getting-started/shell.md
     - Configuration: getting-started/configuration.md
+    - "Channels: Discord": getting-started/channels.md
     - Desktop: getting-started/desktop.md
   - Architecture:
     - Overview: architecture/overview.md

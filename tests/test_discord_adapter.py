@@ -117,9 +117,8 @@ class TestDiscordShutdownHang:
 
     @pytest.mark.asyncio
     async def test_stop_returns_despite_hanging_close(self):
-        """Mock bot with a hanging close() — stop() must return within 5s."""
+        """Mock bot with a hanging close() — stop() must return while it still hangs."""
         import asyncio
-        import time
         from unittest.mock import MagicMock, AsyncMock
 
         dc = DiscordConfig(enabled=True, token="fake-token")
@@ -142,10 +141,8 @@ class TestDiscordShutdownHang:
         adapter._bot_task.done.return_value = False
         adapter._started = True
 
-        start = time.monotonic()
-        await adapter.stop()
-        elapsed = time.monotonic() - start
-
-        assert elapsed < 5.0, f"stop() took {elapsed:.1f}s — should complete within 5s"
+        # AD-1136 (#1055): the property is that a close() that never returns does not hold stop(). The bound only ends a
+        # stop() that would wait for it (999 s). It was 5 s against a nominal 2.1 s, and a busy CI runner took 6.9 s.
+        await asyncio.wait_for(adapter.stop(), timeout=60)
         assert adapter._started is False
         assert adapter._bot is None
