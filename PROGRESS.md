@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**#1820 and #1754 (2026-12-29), AD-1337 slice 6 -- known credential values are masked in four texts that are not tool output. One item on each issue is done; both stay open.**
+- **Why.** AD-1337 masks tool output. Repository guidance, a delegation's evidence, the page section that `read_page` gives its own model and the Ward Room record that `ward_room_lookup` gives the chain passed no mask.
+- **Change.** Guidance, page and record are masked before their renderers cut or escape them; the evidence frame, which cuts no text, is masked once rendered. The guidance text gets one pass in a run and another when the known values change. A failed pass sends none of the text.
+- **Shown by.** `tests/test_ad1337_s6_guidance_evidence_and_inner_prompts.py`.
+- **Open elsewhere.** The build prompts, a value split by a read limit, and a result recorded before its value became known: #1820. Other inner prompts: #1754.
+
 **#1055 (2026-12-28), AD-1136 -- Discord works end to end. #1055 is done.**
 - **Why.** `probos serve --discord` existed, but a direct message to the bot got no answer, a blank answer reached the sender as an error, no test ran the command, and no page explained it.
 - **Change.** The bot answers on the channel the message came from. A blank answer becomes `(Empty response)`, and blank pieces are left out.

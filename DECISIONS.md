@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1337 slice 6 -- text that a renderer cuts or escapes is masked before the renderer (2026-12-29, #1820, #1754)
+
+**Decision.** The guidance renderer takes the mask and applies it to each whole text and path. A mask over the finished text would miss a value that was cut or written with an escape. A delegation's evidence is the exception: its frame holds whole entries, so it is masked after it is rendered, and the claims keep their hashes.
+
+**Guidance is kept from turn to turn, not for the run.** The kept text is used while the guidance and the known values are the same. A run that masked once would go on showing a value that became known later.
+
+**A failed pass** withholds the text, and the model is told that the rules are unknown, not absent.
+
 ### #1055 -- AD-1136: the chat gateway is `probos serve --discord`, and the allow-list is its gate (2026-12-28, #1055)
 
 **Decision.** There is no separate gateway process: `serve` already holds the runtime, and the adapter runs inside it. Who may use it is `channels.discord.allowed_user_ids`, which answers no one when empty (BF-914). Pairing stays unwired and is tracked on #1419.
