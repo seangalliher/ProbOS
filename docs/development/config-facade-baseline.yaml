@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1935
-  field_definitions: 1938
+  canonical_dump_leaves: 1940
+  field_definitions: 1943
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: ba7a6b8aadc5b2807dee5aa92be71fa89d5890e8406f8dd2c69890afffc6237d
+canonical_dump_sha256: 9066913fd272e7bc108ebece3cef030128d8403e7c045b1bcb6305ac2058894b
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -1860,7 +1860,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 7ceb575315438c7863f4195235956cd5c0ff8d830e362c95d55bda48e681e1c3
+    schema_sha256: 0837f376b0a9b71f49d65555942641955b8d851bc9fcaa4f9b6d337a50de1718
     fields:
     - {default: 'False', name: enabled}
     - {default: '1', name: default_tier}
@@ -1875,6 +1875,11 @@ models:
     - {default: '8388608', name: ship_call_max_result_bytes}
     - {default: '30.0', name: ship_call_timeout_seconds}
     - {default: '120.0', name: ship_call_max_seconds}
+    - {default: 'False', name: build_sandbox_enabled}
+    - {default: '20', name: build_sandbox_max_commands}
+    - {default: '60.0', name: build_sandbox_command_timeout_seconds}
+    - {default: '180.0', name: build_sandbox_max_seconds}
+    - {default: '1048576', name: build_sandbox_max_output_bytes}
     - {default: 'False', name: workspace_write_enabled}
     - {default: '30.0', name: timeout_seconds}
     - {default: '0.0', name: max_runtime_seconds}
@@ -3507,7 +3512,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 65b69555944b2a0b7b20dce445fb0d59c4d29d944f4052d68ab7c4ee80b5732f
+    schema_sha256: 67fb08018d69e8b42202c39ff4129db90b4d435b5450976eedb476b43f8bedc9
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

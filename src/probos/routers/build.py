@@ -317,6 +317,7 @@ async def get_build_queue(runtime: Any = Depends(get_runtime)) -> dict[str, Any]
                 "error": b.error,
                 "file_footprint": b.file_footprint,
                 "commit_hash": b.result.commit_hash if b.result else "",
+                "sandbox_commands": b.sandbox_commands,  # AD-1335: the evidence of the session's commands
             }
             for b in items
         ],

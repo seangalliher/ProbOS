@@ -343,6 +343,17 @@ class ExecutionConfig(BaseModel):
     # AD-1333: one call's clock, and the clock of all of one script's calls together.
     ship_call_timeout_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
     ship_call_max_seconds: float = Field(default=120.0, gt=0.0, le=3600.0)
+    # AD-1335 (#1557): the queued Copilot build session may run commands, its tests above all, in an isolated container
+    # that has no network and mounts only the session's directory. Needs Docker and the image of docker/cowork-base;
+    # without them each command is refused. Default OFF.
+    build_sandbox_enabled: bool = False
+    # AD-1335: what one session may spend. A command's seconds include making and starting its container; the session's
+    # seconds add up those of its commands and the time docker takes to remove each container.
+    build_sandbox_max_commands: int = Field(default=20, ge=1, le=200)
+    build_sandbox_command_timeout_seconds: float = Field(default=60.0, gt=0.0, le=600.0)
+    build_sandbox_max_seconds: float = Field(default=180.0, gt=0.0, le=3600.0)
+    # AD-1335: the bytes of both output streams of one command. A command that writes more is ended.
+    build_sandbox_max_output_bytes: int = Field(default=1024 * 1024, ge=1024, le=16 * 1024 * 1024)
     # AD-1021b: governed write-through to the per-agent workspace folder (the
     # Monaco workstation Save path). Default OFF — a separate master switch from
     # ``enabled`` so editing a workspace text file (consensus-gated) does not

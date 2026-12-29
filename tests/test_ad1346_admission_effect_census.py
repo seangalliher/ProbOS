@@ -10,8 +10,7 @@ clock.
        three ``TICKET_EFFECTS`` members and not seams, and ``ticket_findings``' per-day bound is 1,872 rows, 65,520
        over 35 days, below ``AGGREGATE_ROW_LIMIT``.
 - EC2  every (file, function) of BF-892's scan is a row with its launch count, and every row is one; the census holds
-       12 sink launches in 8 rows, 19 system, 5 command-line and 3 unreached launches, and no pending one (AD-1346
-       M3e2b).
+       13 sink launches in 9 rows, 23 system, 5 command-line and 2 unreached launches, and no pending one (AD-1335).
 - EC3  each sink function holds one ``check_at`` call, a statement of its own, with the row's service (the runtime's,
        from AD-1346 M3e2a ``self._admission``, or from AD-1346 M3e2b the executor's parameter ``admission_service``),
        the effect ``EFFECT_SUBPROCESS`` and the row's presented id, on a line before its launch or its reference to the
@@ -217,10 +216,10 @@ def test_every_launch_bf892_scans_is_a_row_and_every_row_a_launch() -> None:
         kind: sum(count for count, cover in SUBPROCESS_SITES.values() if type(cover) is kind)
         for kind in (Sink, System, OutsideRuntime, Pending, Unreached)
     }
-    assert by_kind == {Sink: 12, System: 22, OutsideRuntime: 5, Pending: 0, Unreached: 3}, by_kind  # AD-1346 M3e2b; BF-957: records_git +1; BF-1009: it moved into the runtime; AD-1378 S0: music host +1; AD-1378 S1 (#1935): hearing listener +1
-    assert sum(type(cover) is Sink for _count, cover in SUBPROCESS_SITES.values()) == 8
+    assert by_kind == {Sink: 13, System: 23, OutsideRuntime: 5, Pending: 0, Unreached: 2}, by_kind  # AD-1335: the Docker run is a sink, making and removing its container the ship's; AD-1346 M3e2b; BF-957: records_git +1; BF-1009: it moved into the runtime; AD-1378 S0: music host +1; AD-1378 S1 (#1935): hearing listener +1
+    assert sum(type(cover) is Sink for _count, cover in SUBPROCESS_SITES.values()) == 9
     assert [site for site, (_count, cover) in SUBPROCESS_SITES.items() if type(cover) is Pending] == []  # AD-1346 M3e2b: D160's zero
-    assert sum(found.values()) == 42  # BF-957: + records_git _git_read_sync (BF-1009: now in knowledge.records_git_reading); AD-1378 S0: + MusicHostClient._launch; AD-1378 S1 (#1935): + HearingListener._spawn_sync
+    assert sum(found.values()) == 43  # AD-1335: + DockerContainerSandbox._ask; BF-957: + records_git _git_read_sync (BF-1009: now in knowledge.records_git_reading); AD-1378 S0: + MusicHostClient._launch; AD-1378 S1 (#1935): + HearingListener._spawn_sync
 
 
 def test_each_subprocess_sink_holds_one_check_before_its_launch() -> None:
@@ -258,6 +257,7 @@ def test_the_references_along_a_sinks_chain() -> None:
     assert {path for path, _scope, _cover in split} == {
         "src/probos/agents/shell_command.py", "src/probos/agents/red_team.py", "src/probos/execution/isolation.py",
         "src/probos/cognitive/builder.py",  # AD-1346 M3e2b
+        "src/probos/security/container_sandbox.py",  # AD-1335
     }
     nested: list[tuple[str, str]] = []
     for path, scope, cover in split:

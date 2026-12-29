@@ -120,7 +120,7 @@ slack = [
     "slack-sdk>=3.21,<4",
 ]
 copilot = [
-    "github-copilot-sdk>=0.1.30",
+    "github-copilot-sdk>=0.1.30,<0.2",  # the adapter is written for 0.1 (AD-1335, #1557)
 ]
 browser = [
     "playwright>=1.50",

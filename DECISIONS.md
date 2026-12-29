@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1335 -- a build session's commands run in a container or not at all (2026-12-29, #1557, #1820)
+
+**Decision.** A shell request of the Copilot SDK stays denied in every mode, because the SDK would run an approved one on the host. The session gets a tool of ours instead. It runs a command only on a backend that says it isolates, today Docker, and never falls back.
+
+**The runtime's one command policy gate judges for the container's shell.** AD-1328 lets only the runtime build the gate, so the sandbox is handed that gate and builds none. The new call site has the `posix` dialect on every platform and is not in `CALL_SITES`, whose dialects are tested at startup. With the flag on, the gate loads the policy for it afterwards (`CommandPolicyGate.prepare`), and a failure there is an answer, not an error. So a policy with an `allow` rule that holds only on Windows (an example in another case, a pin with only Windows paths) refuses these commands and does not stop startup. An `escalate` refuses and files nothing: the session waits for nobody.
+
+**A container must be confirmed gone.** The host reads the session directory after the session. A container that may still run could change it, so the build fails instead. The proof is that docker reports its removal by name. The end of docker's client is no proof, and neither is "no such container", since the operator may have switched to another daemon. So the container is made first (`docker create`), then started, then removed with its anonymous volumes, and it is not made with `--rm`. A docker that makes no container has started nothing: the command is refused and the build goes on. The scan also skips a link that leads out of the directory.
+
+**One deadline for a command.** Making, starting and running its container all end at one absolute time, which the session's total also bounds. The sandbox waits for a backend 45 seconds longer, and no longer whatever the backend does. Masking the reply comes after that and has no time limit.
+
+**The image's entrypoint is replaced**, since it installs packages that a file in the workspace names, which the policy never saw. **The proxy variables are set to nothing**, since Docker's client would otherwise hand the container the operator's proxy settings, which can hold credentials.
+
 ### AD-1337 slice 6 -- text that a renderer cuts or escapes is masked before the renderer (2026-12-29, #1820, #1754)
 
 **Decision.** The guidance renderer takes the mask and applies it to each whole text and path. A mask over the finished text would miss a value that was cut or written with an escape. A delegation's evidence is the exception: its frame holds whole entries, so it is masked after it is rendered, and the claims keep their hashes.

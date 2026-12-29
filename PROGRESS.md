@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**#1557 (2026-12-29), AD-1335 -- the queued Copilot build session can run its tests in an isolated container. #1557 is done. The Copilot half of `ad-1337 R29` and R33 are done on #1820, which stays open.**
+- **Why.** The SDK runs an approved shell request on the host, so BF-896 denies them all and the session wrote code it could not test.
+- **Change.** With `execution.build_sandbox_enabled` (default off) the session gets one tool, `run_in_sandbox`. Each command passes the command policy and then runs in Docker without network, with only the session's directory mounted, or it is refused. Time, output and count are capped, and a container that is not confirmed gone fails the build. The build prompt and the replies of the session's tools are masked on both build routes.
+- **Shown by.** `tests/test_ad1335_build_sandbox.py`, with stand-ins for Docker and the SDK. No live container has run.
+- **To use it.** Build `docker/cowork-base` again (it now holds pytest), then turn the flag on.
+
 **#1820 and #1754 (2026-12-29), AD-1337 slice 6 -- known credential values are masked in four texts that are not tool output. One item on each issue is done; both stay open.**
 - **Why.** AD-1337 masks tool output. Repository guidance, a delegation's evidence, the page section that `read_page` gives its own model and the Ward Room record that `ward_room_lookup` gives the chain passed no mask.
 - **Change.** Guidance, page and record are masked before their renderers cut or escape them; the evidence frame, which cuts no text, is masked once rendered. The guidance text gets one pass in a run and another when the known values change. A failed pass sends none of the text.
