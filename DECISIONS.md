@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1383 -- at most one instance acts as one crew identity; slice 1: the origin of a transfer (2026-12-29, #1949)
+- **The invariant** and what "acting" means are written once, in `src/probos/identity_departure.py`.
+- **The departure commits with the certificate.** No certificate leaves the ship without it. If the destination never gets it, nobody acts as that person: one too few, never two.
+- **The refusal is an answer of the stop service, not a new gate.** Every dispatch seam already asks it. A departure is no order of the Captain's: it says so, and he cannot lift it there. A refusal at the boot's identity look-up was rejected, because both callers swallow the error and the body would run on without its DID.
+- **The identity is refused, not the post.** Somebody else can hold the slot.
+- **An older certificate stops nobody.** The record is a table of its own, not derived from old rows.
+- **Not yet covered.** A restored copy, detection at run time, the end of a departure.
+
 ### AD-1382 -- an order says why it exists, and the ship reports when that is gone (2026-12-29, #1948)
 - **Beside the text, not in it.** The reasons live in one data file with a row for each section, so no prompt changes. A test fails when a section has no row.
 - **One checkable claim.** A named file, setting or agent type still exists. Anything else is reviewed by date. The check reports; it never revokes, rewrites or skips an order.
