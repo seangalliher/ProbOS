@@ -11,6 +11,7 @@ import { useWebSocket } from './hooks/useWebSocket';
 import { useStore, type HXIState } from './store/useStore';
 import type { Agent } from './store/types';
 import { useSettingsStore } from './store/useSettingsStore';
+import CameraLiveIndicator from './components/perception/CameraLiveIndicator';
 import { ProfileChatTab } from './components/profile/ProfileChatTab';
 import { resolveProfileThreadId } from './components/profile/profileThreadResolution';
 import MobileMesh from './components/mesh/MobileMesh';
@@ -235,6 +236,10 @@ export default function MobileShell(): ReactElement {
           FULL HXI
         </button>
       </div>
+      {/* BF-1161 (#2034 F436): a live camera or continuous screen share, with REVOKE, above the chat and the mesh. A video call
+          here starts the camera, and it stays on when he goes to the mesh or opens another thread. In the mesh, and in a thread
+          that is not in a call, no call view shows it. */}
+      <CameraLiveIndicator placement="flow" touch />
       <div
         data-testid="mobile-shell-body"
         onPointerDown={swipe.onPointerDown}
