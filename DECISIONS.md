@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1382 -- an order says why it exists, and the ship reports when that is gone (2026-12-29, #1948)
+- **Beside the text, not in it.** The reasons live in one data file with a row for each section, so no prompt changes. A test fails when a section has no row.
+- **One checkable claim.** A named file, setting or agent type still exists. Anything else is reviewed by date. The check reports; it never revokes, rewrites or skips an order.
+- **The list is computed, not stored.** Only an agent's flag is stored, because Ward Room threads are pruned.
+- **A flag has no effect of its own.** The order stands until its owner changes it.
+- **`permanent` is a person's choice.** No row and no code picks it.
+- **Rejected.** Front matter in the order files (it would reach every prompt), and a capability request as the flag (an approval would grant something).
+
 ### BF-1158 -- a chain's journal rows take the cycle's id from the observation (2026-12-29, #2305)
 
 **Decision.** The chain executor reads `correlation_id` from the context it is given, which is the observation `perceive` built, as the single-call rows do. No signature changes.
