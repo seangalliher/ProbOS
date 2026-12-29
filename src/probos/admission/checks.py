@@ -87,5 +87,5 @@ def check_agent_stop(principal: Principal, stops: AgentStopService) -> Finding |
     record = stops.stop_for(principal.ref.slot_id)
     if record is None:
         return None
-    cause = f"Agent {record.agent_id} is under the Captain's stop {record.stop_id}."
+    cause = f"Agent {record.agent_id} is stopped ({record.stop_id})."  # AD-1383: by an order or by a departure, as the id says
     return Finding(CHECK_AGENT_STOP, REASON_AGENT_STOPPED, cause, record.stop_id)

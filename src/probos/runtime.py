@@ -2936,7 +2936,10 @@ class ProbOSRuntime:
         # nothing runs without the record (fail-closed by construction).
         from probos.agent_stop import AgentStopService
 
-        self.agent_stops = AgentStopService(data_dir=self._data_dir, event_log=self.event_log)
+        # AD-1383: it also refuses a crew member who was transferred away, from the registry that Phase 1 started.
+        self.agent_stops = AgentStopService(
+            data_dir=self._data_dir, event_log=self.event_log, departures=self.identity_registry,
+        )
         await self.agent_stops.start()
         # BF-908 (Phase 1a): the crew-scope token's keyring step, read once, before any route,
         # the browser vault or an agent reads the token. It never raises: a secure keyring that

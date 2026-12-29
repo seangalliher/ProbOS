@@ -787,7 +787,8 @@ class ClusterHarness:
         return list(self.control.wait(name, "a2a_callers", OP_TIMEOUT_S)["callers"])
 
     def transfer(self, sender: str, target: str, *, target_did: str | None = None) -> dict[str, Any]:
-        """``sender`` transfers its first crew member by callsign to ``target``: a transfer certificate naming
+        """``sender`` transfers its first crew member by callsign, of those who have not left it (AD-1383: each is
+        transferred once, so a second call takes the next one), to ``target``: a transfer certificate naming
         ``target``'s minted ship DID (or ``target_did``), sent with ``sender``'s chain; the ``transferred`` event."""
         self.control.send(sender, op="transfer", target=target, target_did=target_did or self.minted[target].did)
         return self.control.wait(sender, "transferred", OP_TIMEOUT_S)

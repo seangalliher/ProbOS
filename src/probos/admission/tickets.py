@@ -438,9 +438,9 @@ def _presented_id(ticket: object) -> str | None:
 
 
 def _revoked_cause(ticket_id: str, stop_id: str) -> str:
-    """Why a ticket is revoked: the Captain's stop by its order's id, or its issuer; never the Captain's reason."""
+    """Why a ticket is revoked: a stop or (AD-1383) a departure, by its id, or its issuer; never the Captain's reason."""
     if stop_id:
-        return f"Ticket {ticket_id} is revoked: its principal or an ancestor's is under the Captain's stop {stop_id}."
+        return f"Ticket {ticket_id} is revoked: its principal or an ancestor's is stopped ({stop_id})."
     return f"Ticket {ticket_id} is revoked by its issuer, itself or with an ancestor."
 
 

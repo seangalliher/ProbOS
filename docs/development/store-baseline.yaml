@@ -103,6 +103,7 @@ undeclared_stores:
   - birth_certificates
   - foreign_birth_certificates
   - foreign_chains
+  - identity_departures
   - identity_ledger
   - ship_birth_certificate
   - slot_mappings

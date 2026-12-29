@@ -27,7 +27,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from probos.agent_stop import LIFT_NOTE, S1_SCOPE, AgentStopService, StopNotFound
+from probos.agent_stop import S1_SCOPE, AgentStopService, StopNotFound, lift_note
 from probos.credential_store import crew_scope_token
 from probos.crew_utils import is_crew_agent
 from probos.routers.auth import require_crew_scope
@@ -146,6 +146,6 @@ async def lift_agent_stop(
         "stop": lifted.record.public_dict(),
         "lifted_at": lifted.lifted_at,
         "refused_while_stopped": lifted.refused,
-        "note": LIFT_NOTE,
+        "note": lift_note(stops.stop_for(slot)),  # AD-1383: a departure under the order still refuses the agent
         "scope": dict(S1_SCOPE),  # AD-1343 A2 (F5): every answer that reports an order carries scope
     }
