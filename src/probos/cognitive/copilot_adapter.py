@@ -41,6 +41,7 @@ from probos.repository_instructions import (
     instruction_read_policy,
     repository_instruction_directory,
 )
+from probos.security.secret_masking import KeptRouteText, secret_masker_of
 if TYPE_CHECKING:
     from probos.cognitive.builder import BuildSpec
     from probos.cognitive.codebase_index import CodebaseIndex
@@ -752,6 +753,7 @@ class CopilotBuilderAdapter:
             )
             system_message["content"] = append_repository_instructions(
                 system_message["content"], repository_instructions,
+                KeptRouteText(secret_masker_of(self._runtime), route="repository_instructions"),
             )
             tools = self._build_mcp_tools()
             prompt = self._build_prompt(spec, file_contents)

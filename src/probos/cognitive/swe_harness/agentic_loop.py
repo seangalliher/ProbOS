@@ -44,7 +44,7 @@ from probos.cognitive.swe_harness.result_offload import (
     safe_delivery_error,
     seal_workspace_results,
 )
-from probos.cognitive.swe_harness.render_masking import RenderMask, SecretMaskerSlot
+from probos.cognitive.swe_harness.render_masking import RenderMask, SecretMaskerSlot, masked_evidence_frame
 from probos.cognitive.swe_harness.tools import InstructionToolResult
 from probos.cognitive.swe_harness.turn_diff import TurnDiffSlot
 from probos.cognitive.swe_harness.web_result_frame import WebResultFrames
@@ -76,7 +76,8 @@ from probos.repository_instructions import (
     append_repository_instructions,
     merge_instruction_observations,
 )
-from probos.tools.delegation_evidence import MESSAGE_OMISSION_MARKER, evidence_frame
+from probos.security.secret_masking import KeptRouteText, SecretMasker
+from probos.tools.delegation_evidence import MESSAGE_OMISSION_MARKER
 from probos.tools.executor import recording_identity, tool_call_scope, tool_record_identity, tool_recording_scope
 from probos.tools.protocol import ToolResult, ToolResultPresentation
 from probos.tools.self_query_tool import SELF_QUERY_OPTIONAL_DOMAINS
@@ -875,8 +876,12 @@ def format_tool_result_content(
     max_chars: int = 0,
     head_chars: int = TOOL_RESULT_HEAD_CHARS,
     tail_chars: int = TOOL_RESULT_TAIL_CHARS,
+    masker: SecretMasker | None = None,
 ) -> str:
-    """Render the typed extension only at the message boundary, never in trace output."""
+    """Render the typed extension only at the message boundary, never in trace output.
+
+    AD-1337 S6 (#1820): ``masker`` masks a delegation's evidence frame. The output was masked by the render seam.
+    """
     delivery = result_delivery(result)
     if delivery is not None and delivery.status == "failed":
         # BF-946: in the loop a failed delivery reaches the message boundary only when
@@ -897,8 +902,8 @@ def format_tool_result_content(
         return "!"
     if 0 < max_chars < 2 * (len(MESSAGE_OMISSION_MARKER) + 1):
         return MESSAGE_OMISSION_MARKER
-    frame = evidence_frame(
-        result.evidence, max_chars=max_chars // 2 if max_chars > 0 else 0,
+    frame = masked_evidence_frame(
+        masker, result.evidence, max_chars=max_chars // 2 if max_chars > 0 else 0,
     )
     if frame is None:
         frame = MESSAGE_OMISSION_MARKER + "\n"
@@ -918,6 +923,7 @@ def build_tool_result_messages(
     max_chars: int = 0,
     head_chars: int = TOOL_RESULT_HEAD_CHARS,
     tail_chars: int = TOOL_RESULT_TAIL_CHARS,
+    masker: SecretMasker | None = None,
 ) -> list[dict[str, Any]]:
     """AD-1146: render tool results as ``role:"tool"`` entries.
 
@@ -935,6 +941,7 @@ def build_tool_result_messages(
             "tool_call_id": trb.result.id,
             "content": format_tool_result_content(
                 trb.result,
+                masker=masker,
                 max_chars=max_chars,
                 head_chars=head_chars,
                 tail_chars=tail_chars,
@@ -1696,6 +1703,9 @@ class AgenticLoop:
         if self._spend_observer is not None:
             result.completion_spends = ()
         instruction_state = repository_instructions or InstructionObservation()
+        # AD-1337 S6 (#1820): the prompt is built on each turn; guidance whose observation and known values did not
+        # change is not masked again.
+        guidance_mask = KeptRouteText(self.secret_masker, route="repository_instructions")
         messages: list[dict] = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_message},
@@ -1760,7 +1770,9 @@ class AgenticLoop:
                 strict=strict_events,
             )
 
-            effective_system_prompt = append_repository_instructions(system_prompt, instruction_state)
+            effective_system_prompt = append_repository_instructions(
+                system_prompt, instruction_state, guidance_mask
+            )
             messages[0] = {"role": "system", "content": effective_system_prompt}
             if delivery_run is not None and delivery_run.promised:
                 # AD-1240: a promised source can only be recovered through the reader
@@ -2250,7 +2262,7 @@ class AgenticLoop:
             # and DD-4 makes no exception for ``is_error`` results.
             if self._structured_tool_messages:
                 result_messages = build_tool_result_messages(
-                    tool_result_blocks,
+                    tool_result_blocks, masker=self.secret_masker,
                     max_chars=self._tool_result_max_chars,
                     head_chars=self._tool_result_head_chars,
                     tail_chars=self._tool_result_tail_chars,
@@ -2292,7 +2304,7 @@ class AgenticLoop:
                     f"[tool_result:{trb.result.id} error={trb.result.is_error}]\n"
                     + web_frames.frame(use, trb.result, (
                         format_tool_result_content(
-                            trb.result,
+                            trb.result, masker=self.secret_masker,
                             max_chars=self._tool_result_max_chars,
                             head_chars=self._tool_result_head_chars,
                             tail_chars=self._tool_result_tail_chars,

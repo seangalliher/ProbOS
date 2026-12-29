@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import logging
 import stat
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
+from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from probos.security.file_access import (
     BoundedReadStatus,
@@ -18,6 +20,9 @@ from probos.security.file_access import (
     validate_read_location,
     workspace_exempt_roots,
 )
+
+if TYPE_CHECKING:
+    from probos.security.secret_masking import KeptRouteText
 
 logger = logging.getLogger(__name__)
 
@@ -521,6 +526,12 @@ _HEADER = (
     "excluding nested repositories; instance-global sources apply to all admitted targets."
 )
 _FOOTER = "\n</repository-instructions>"
+#: AD-1337 S6 (#1820): what a model is given when the guidance could not be masked.
+INSTRUCTIONS_WITHHELD = (
+    "\n\n<repository-instructions>\n"
+    "Repository guidance withheld: secret masking failed. Withheld means unknown rules, not absent rules."
+    + _FOOTER
+)
 _OVERFLOW_NOTICE = (
     "\nAdditional omission history withheld; exact distinct count unknown. "
     "History is conservative and remains until this invocation ends."
@@ -551,23 +562,29 @@ def _content_prefix(text: str, budget: int) -> tuple[str, int]:
 
 def _source_frame(
     source: DirectoryInstructions, content: str, delivery: str,
-    exclusions: tuple[Path, ...] = (),
+    exclusions: tuple[Path, ...] = (), shown: Callable[[str], str] = str,
 ) -> str:
     provenance: dict[str, object] = {
-        "source": str(source.source),
-        "scope": str(source.directory) if source.repository is not None else "instance-global",
-        "repository": str(source.repository) if source.repository is not None else None,
+        "source": shown(str(source.source)),
+        "scope": shown(str(source.directory)) if source.repository is not None else "instance-global",
+        "repository": shown(str(source.repository)) if source.repository is not None else None,
         "status": source.read.status.value,
         "delivery": delivery,
     }
     if exclusions:
-        provenance["excluded_repositories"] = [str(path) for path in exclusions]
+        provenance["excluded_repositories"] = [shown(str(path)) for path in exclusions]
     provenance["content"] = content
     return "\n" + _html_json(provenance)
 
 
-def render_repository_instructions(observation: InstructionObservation | None) -> str:
-    """One addendum, including every escape, provenance byte and partial notice."""
+def render_repository_instructions(
+    observation: InstructionObservation | None, mask: Callable[[str], str] | None = None,
+) -> str:
+    """One addendum, including every escape, provenance byte and partial notice.
+
+    AD-1337 S6 (#1820): ``mask`` is applied to each whole file text, path and notice scope, before any is cut or
+    escaped: a value that is cut, or written with an escape, is no longer one that a mask knows.
+    """
     if observation is None:
         return ""
     if type(observation) is not InstructionObservation:
@@ -577,6 +594,7 @@ def render_repository_instructions(observation: InstructionObservation | None) -
         for target in observation.targets
     ):
         return ""
+    shown: Callable[[str], str] = cache(mask) if mask is not None else str  # one pass per distinct text here
     sources: dict[tuple[Path, Path | None], DirectoryInstructions] = {}
     distances: dict[tuple[Path, Path | None], int] = {}
     nearest: list[tuple[Path, Path | None]] = []
@@ -642,7 +660,7 @@ def render_repository_instructions(observation: InstructionObservation | None) -
             continue
         unavailable = source.read.status not in (BoundedReadStatus.OK, BoundedReadStatus.EMPTY, BoundedReadStatus.TRUNCATED)
         frame_cost = len(_source_frame(
-            source, "", "unavailable" if unavailable else "complete", exclusions[key],
+            source, "", "unavailable" if unavailable else "complete", exclusions[key], shown,
         ).encode("utf-8"))
         if frame_cost <= remaining:
             admitted[key] = ("", 0)
@@ -651,7 +669,7 @@ def render_repository_instructions(observation: InstructionObservation | None) -
         if len(notice.scope) > MAX_RENDERED_BYTES:
             continue
         frame = "\nScope notice " + _html_json({
-            "reason": notice.code, "scope": notice.scope, "count": notice.count,
+            "reason": notice.code, "scope": shown(notice.scope), "count": notice.count,
         })
         cost = len(frame.encode("utf-8"))
         if cost <= remaining:
@@ -660,7 +678,7 @@ def render_repository_instructions(observation: InstructionObservation | None) -
     # No body competes with metadata, including nearer unavailable overrides.
     for key in nearest:
         if key in admitted:
-            content, taken = _content_prefix(sources[key].read.text, min(NEAREST_CONTENT_BYTES, remaining))
+            content, taken = _content_prefix(shown(sources[key].read.text), min(NEAREST_CONTENT_BYTES, remaining))
             admitted[key] = (content, taken)
             remaining -= len(_html_json(content)[1:-1].encode("utf-8"))
     for key in priority:
@@ -668,7 +686,7 @@ def render_repository_instructions(observation: InstructionObservation | None) -
             continue
         prefix, taken = admitted[key]
         source = sources[key]
-        text = source.read.text if source.read.status != BoundedReadStatus.EMPTY else ""
+        text = shown(source.read.text) if source.read.status != BoundedReadStatus.EMPTY else ""
         extra, count = _content_prefix(text[taken:], remaining)
         admitted[key] = (prefix + extra, taken + count)
         remaining -= len(_html_json(extra)[1:-1].encode("utf-8"))
@@ -680,13 +698,13 @@ def render_repository_instructions(observation: InstructionObservation | None) -
     )):
         source = sources[key]
         content, taken = admitted[key]
-        text = source.read.text if source.read.status != BoundedReadStatus.EMPTY else ""
+        text = shown(source.read.text) if source.read.status != BoundedReadStatus.EMPTY else ""
         partial = taken < len(text) or source.read.status == BoundedReadStatus.TRUNCATED
         prefixes += int(partial)
         delivery = "prefix" if partial else "complete"
         if source.read.status not in (BoundedReadStatus.OK, BoundedReadStatus.EMPTY, BoundedReadStatus.TRUNCATED):
             delivery = "unavailable"
-        frames.append(_source_frame(source, content, delivery, exclusions[key]))
+        frames.append(_source_frame(source, content, delivery, exclusions[key], shown))
     rendered = (
         _HEADER + notice_summary + "".join(notice_frames) + "".join(frames)
         + summary(len(sources) - len(admitted), prefixes, len(details) - len(notice_frames))
@@ -697,7 +715,15 @@ def render_repository_instructions(observation: InstructionObservation | None) -
 
 
 def append_repository_instructions(
-    base: str, observation: InstructionObservation | None,
+    base: str, observation: InstructionObservation | None, masked: KeptRouteText | None = None,
 ) -> str:
-    """Derive each effective prompt from the unchanged governance base."""
-    return base + render_repository_instructions(observation)
+    """Derive each effective prompt from the unchanged governance base.
+
+    AD-1337 S6 (#1820): with ``masked`` the guidance is masked, and ``INSTRUCTIONS_WITHHELD`` stands for it when a
+    pass fails. The base is never masked here.
+    """
+    if masked is None:
+        return base + render_repository_instructions(observation)
+    return base + masked(
+        observation, lambda mask: render_repository_instructions(observation, mask), withheld=INSTRUCTIONS_WITHHELD,
+    )

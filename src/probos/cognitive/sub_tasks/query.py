@@ -7,12 +7,14 @@ Open/Closed: new query operations are added by registering new keys in
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from dataclasses import asdict
 from typing import Any, Callable, Coroutine
 
 from probos.cognitive.sub_task import SubTaskResult, SubTaskSpec, SubTaskType
+from probos.security.secret_masking import RouteTextMask, secret_masker_of
 
 logger = logging.getLogger(__name__)
 
@@ -431,7 +433,7 @@ async def _query_ward_room_lookup(
     ref = _ctx(context, "ward_room_lookup_ref")
     if not isinstance(ref, str) or not ref.strip():
         return {"ward_room_lookup": ""}
-    from probos.ward_room.lookup import LOOKUP_UNAVAILABLE, LookupResult, parse_offset, render_lookup
+    from probos.ward_room.lookup import LOOKUP_UNAVAILABLE, LookupResult, masked_lookup, parse_offset, render_lookup
 
     # BF-1020 S2 (#1931): the section ANALYZE asked for, from the context only (never ``params``).
     offset = parse_offset(context.get("ward_room_lookup_offset"))
@@ -446,6 +448,12 @@ async def _query_ward_room_lookup(
         except Exception:
             logger.warning("AD-1347: ward_room_lookup failed for agent %s", requester, exc_info=True)
             result = LookupResult(LOOKUP_UNAVAILABLE, "")
+    # AD-1337 S6 (#1754): the text goes into the chain's prompts, which no seam covers, so the record and the asked
+    # reference are masked before render_lookup cuts or repeats them. In a worker thread: an archived body can be long.
+    mask = RouteTextMask(secret_masker_of(runtime), route="ward_room_lookup")
+    result = await asyncio.to_thread(masked_lookup, result, mask, ref)
+    if not mask.settle():
+        result = LookupResult(LOOKUP_UNAVAILABLE, "")
     rendered = render_lookup(result, offset)
     if offset != 0:  # BF-1020 S2: a later section, or an offset parse_offset refused (None), for the live check
         logger.info(
