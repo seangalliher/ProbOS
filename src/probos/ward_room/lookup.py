@@ -40,7 +40,7 @@ import re
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
@@ -436,6 +436,49 @@ def _archived_post(raw: dict) -> LookupPost:
         body=_text(raw.get("body")),
         created_at=_number(raw.get("created_at")),
     )
+
+
+def masked_lookup(result: LookupResult, mask: Callable[[str], str], asked: str) -> LookupResult:
+    """AD-1337 S6 (#1754): ``result`` with the texts people wrote masked whole, for ``render_lookup`` to cut.
+
+    Titles, bodies, callsigns, deletion reasons, channel names and author ids are masked. Thread and post ids are
+    not: the Ward Room makes them, and a reader looks them up again. Of several matches only the first
+    ``MAX_LISTED`` are masked, which are the ones ``render_lookup`` shows.
+
+    ``asked`` is the reference as it was given, which some answers repeat. It is masked before it is shortened:
+    ``result.ref`` of a malformed one is already cut.
+    """
+
+    def shown(text: str) -> str:
+        return mask(text) if text else text
+
+    whole = shown(asked)
+    ref = shown(result.ref) if whole == asked else _clip(whole, MAX_REF_CHARS + 4)
+
+    def masked(match: LookupMatch) -> LookupMatch:
+        record = match.candidate
+        posts = tuple(
+            replace(
+                post,
+                author_id=shown(post.author_id),
+                author_callsign=shown(post.author_callsign),
+                body=shown(post.body),
+                delete_reason=shown(post.delete_reason),
+            )
+            for post in record.posts
+        )
+        candidate = replace(
+            record,
+            title=shown(record.title),
+            author_id=shown(record.author_id),
+            author_callsign=shown(record.author_callsign),
+            body=shown(record.body),
+            posts=posts,
+        )
+        return replace(match, candidate=candidate, channel_name=shown(match.channel_name))
+
+    listed = tuple(masked(match) for match in result.matches[:MAX_LISTED])
+    return replace(result, ref=ref, matches=listed + result.matches[MAX_LISTED:])
 
 
 def render_lookup(result: LookupResult, offset: int | None = 0) -> str:

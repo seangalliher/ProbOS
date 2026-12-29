@@ -376,6 +376,42 @@ class RouteTextMask:
         return True
 
 
+class KeptRouteText:
+    """AD-1337 S6 (#1820): one masked text that a route shows again and again, such as a run's repository guidance.
+
+    ``build`` makes the text with the ``RouteTextMask`` it is given, which it applies to each part before it cuts or
+    escapes that part. The answer is kept until ``source`` is another object or the known values change, so an
+    unchanged text is not masked again and a value that becomes known is masked from the next call on. When a pass
+    fails the answer is ``withheld``, which is not kept.
+    """
+
+    def __init__(self, masker: SecretMasker | None, *, route: str) -> None:
+        self._masker = masker
+        self._route = route
+        self._kept: tuple[object, object, str] | None = None
+
+    def __call__(self, source: object, build: Callable[[RouteTextMask], str], *, withheld: str) -> str:
+        known = self._known()
+        kept = self._kept
+        if kept is not None and known is not None and kept[0] is source and kept[1] is known:
+            return kept[2]
+        mask = RouteTextMask(self._masker, route=self._route)
+        text = build(mask)
+        if not mask.settle():
+            return withheld
+        self._kept = (source, known, text)
+        return text
+
+    def _known(self) -> object | None:
+        """The masker's ``values_revision``, or None when the values cannot be read."""
+        if self._masker is None:
+            return ()
+        try:
+            return self._masker.values_revision()
+        except Exception:  # not logged here: the passes of ``build`` meet the same failure, log it and withhold
+            return None
+
+
 class SecretHandle:
     """One registration in a ``SecretRegistry``; ``release`` ends it and may be called again."""
 
@@ -510,6 +546,14 @@ class SecretMasker:
         self._priming_deadline = None
         logger.warning("AD-1337: secret priming did not finish in time; tool calls no longer wait for it")
         return False
+
+    def values_revision(self) -> object:
+        """AD-1337 S6 (#1820): the same object from call to call until the known values change, then another one.
+
+        For a caller that keeps a masked text and must know when it is out of date. Compare it with ``is`` only, and
+        never log or show it: it is the pattern table, which holds the values. It raises what reading them raises.
+        """
+        return self._patterns()
 
     def mask_text(self, text: str) -> MaskOutcome:
         """Replace every form of every known value in ``text``. ``TypeError`` for anything but a ``str``."""

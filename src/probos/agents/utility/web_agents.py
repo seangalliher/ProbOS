@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from probos.cognitive.cognitive_agent import CognitiveAgent
+from probos.security.secret_masking import RouteTextMask, secret_masker_of
 from probos.types import (
     CapabilityDescriptor,
     IntentDescriptor,
@@ -780,6 +781,14 @@ class PageReaderAgent(_FetchGatedMixin, _BundledMixin, CognitiveAgent):
             self._report_fetch_failure(
                 obs, "the page has no readable text once scripts and styles are removed"
             )
+            return
+        # AD-1337 S6 (#1754): this text goes to the reader's own model, which no seam covers. It is masked before the
+        # section is cut, so the section's edge splits no value it holds whole, and the offsets count the masked text.
+        # In a worker thread, as above.
+        mask = RouteTextMask(secret_masker_of(self._runtime), route="read_page")
+        text = await asyncio.to_thread(mask, text)
+        if not mask.settle():
+            self._report_fetch_failure(obs, "the page text was withheld because secret masking failed")
             return
         if offset >= len(text):
             self._report_fetch_failure(
