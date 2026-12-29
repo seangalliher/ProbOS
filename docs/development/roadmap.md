@@ -545,7 +545,7 @@ CrewSession path; it does not create another workflow engine. Parent epic:
 |----|-------|-------|----------|
 | AD-1134 | PyPI release + lightweight install path (core install; heavy vision/episodic deps → extras) | [#1053](https://github.com/seangalliher/ProbOS/issues/1053) | 2 |
 | AD-1135 | `probos setup` provider wizard — BYO OpenAI-compatible model (Copilot proxy optional, not required) | [#1054](https://github.com/seangalliher/ProbOS/issues/1054) | 2 |
-| AD-1136 | First-class chat channel adapter — finish Discord/Slack gateway (Phase 24) | [#1055](https://github.com/seangalliher/ProbOS/issues/1055) | 3 |
+| AD-1136 | First-class chat channel adapter — finish Discord/Slack gateway (Phase 24) -- shipped for Discord (`probos serve --discord`) | [#1055](https://github.com/seangalliher/ProbOS/issues/1055) | 3 |
 | AD-1137 | Quickstart + Alpha→Beta getting-started stability (`probos doctor`) — depends on AD-1134/1135 | [#1056](https://github.com/seangalliher/ProbOS/issues/1056) | 2 |
 
 **From the original AD backlog:**

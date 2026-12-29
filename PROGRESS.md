@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**#1055 (2026-12-28), AD-1136 -- Discord works end to end. #1055 is done.**
+- **Why.** `probos serve --discord` existed, but a direct message to the bot got no answer, a blank answer reached the sender as an error, no test ran the command, and no page explained it.
+- **Change.** The bot answers on the channel the message came from. A blank answer becomes `(Empty response)`, and blank pieces are left out.
+- **Shown by.** `tests/test_ad1136_discord_end_to_end.py` runs the real command over a stub library, from the flag to the reply.
+- **Docs.** `docs/getting-started/channels.md`. The README no longer advertises DM pairing or adapters that nothing starts.
+- **Open elsewhere.** Pairing is not wired: #1419. No live Discord check was made.
+
 **#1537 (2026-12-28), AD-1333 slice 2 -- a `run_python` call can grant its script more of the agent's tools. #1537 is done.**
 - **Why.** A script could read but not act, so work that ends in a write, a command or a delegation still took one model turn per call.
 - **Change.** `ship_tools` names the agent's other tools a script may call. Each call takes the direct call's route: offer, permissions, vote, command policy. An escalated command gives the script its reference and does not wait.

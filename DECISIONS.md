@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1055 -- AD-1136: the chat gateway is `probos serve --discord`, and the allow-list is its gate (2026-12-28, #1055)
+
+**Decision.** There is no separate gateway process: `serve` already holds the runtime, and the adapter runs inside it. Who may use it is `channels.discord.allowed_user_ids`, which answers no one when empty (BF-914). Pairing stays unwired and is tracked on #1419.
+
+**An answer goes back on the message's own channel object.** A lookup by id misses direct messages, because discord.py does not cache their channels on receipt. Only deliveries that start from an id use the lookup.
+
 ### #1537 -- AD-1333 slice 2: a script's grant is an argument of the call that starts it (2026-12-28, #1537)
 
 **Decision.** The grant is the `ship_tools` list of one `run_python` call. It lifts the read-only rule of `ship.call` for those names and nothing else: the tool must still be in the agent's offer, and the call still goes through the agent's own executor. So the grant is in the recorded call, ends with it, and cannot be made by the script.
