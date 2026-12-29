@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1934
-  field_definitions: 1937
+  canonical_dump_leaves: 1935
+  field_definitions: 1938
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: 00bc5c0d221f016fc83a37480ab50040a1d3bba4bfec9b0fcc5cf5dea96a5fad
+canonical_dump_sha256: ba7a6b8aadc5b2807dee5aa92be71fa89d5890e8406f8dd2c69890afffc6237d
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -1860,7 +1860,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: f11a15f3342bfc53fd81bf8228efda888ad90c5f7300b99d38190278b18ebcfc
+    schema_sha256: 7ceb575315438c7863f4195235956cd5c0ff8d830e362c95d55bda48e681e1c3
     fields:
     - {default: 'False', name: enabled}
     - {default: '1', name: default_tier}
@@ -1870,6 +1870,7 @@ models:
     - {default: 'False', name: fetch_broker_enabled}
     - {default: '8388608', name: fetch_broker_max_body_bytes}
     - {default: 'False', name: ship_call_enabled}
+    - {default: 'False', name: ship_call_grants_enabled}
     - {default: '100', name: ship_call_max_calls}
     - {default: '8388608', name: ship_call_max_result_bytes}
     - {default: '30.0', name: ship_call_timeout_seconds}
@@ -3506,7 +3507,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 2464efe40c7f85f2438cb7106a4834d763c3a5e1c74ee923e3dc32254f3327bb
+    schema_sha256: 65b69555944b2a0b7b20dce445fb0d59c4d29d944f4052d68ab7c4ee80b5732f
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

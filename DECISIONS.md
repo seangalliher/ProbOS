@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1537 -- AD-1333 slice 2: a script's grant is an argument of the call that starts it (2026-12-28, #1537)
+
+**Decision.** The grant is the `ship_tools` list of one `run_python` call. It lifts the read-only rule of `ship.call` for those names and nothing else: the tool must still be in the agent's offer, and the call still goes through the agent's own executor. So the grant is in the recorded call, ends with it, and cannot be made by the script.
+
+**Its own switch.** `execution.ship_call_grants_enabled` is separate from `ship_call_enabled`, so an operator who turned on the reads does not get writes by an upgrade.
+
+**No waiting on a person.** An approval that is needed ends the nested call with its reference. The agent goes on with it outside the script.
+
 ### #1907 S3 -- BF-1016: a decided block outlives the chain's self-critique (2026-12-28, #1907)
 - **REFLECT may silence a draft, not quietly drop part of it.** On a proactive think, a rewrite that loses a decided block is discarded and the draft kept, as BF-934 already does for the re-reflect. The cost is REFLECT's other edits.
 - **A withdrawal is decided once, from COMPOSE's draft.** On a decided proactive think, a draft that withdraws and carries no block posts nothing, so a suppress verdict or a rewrite could only erase or change its reason; neither replaces it. REFLECT's text is not compared with it. The two deterministic checks still apply.
