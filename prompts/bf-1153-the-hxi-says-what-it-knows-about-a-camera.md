@@ -1444,7 +1444,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 7. In the full HXI the indicator's position, buttons and inset are those of the base.
 8. In Compact the strip is there whenever a camera or a screen is live, also before a crew member is online, and it covers nothing.
 9. The comments, section 2's Limits and the texts of sections 11 and 12 say what the code does.
-10. The preview's line takes no height and lies inside the panel. For the same answer, the panel's height differs from the base's only as far as the text of the summary does.
+10. The preview's line takes no height and lies inside the panel. With identical rendered description-area content, the panel's height differs from the base's only as far as the text of the summary does.
 
 ## 11. Tracking
 
