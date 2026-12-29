@@ -41,6 +41,24 @@ def _chunk_message(text: str, limit: int = _MAX_MESSAGE_LENGTH) -> list[str]:
     return split_for_wire(text, limit)
 
 
+#: AD-1136 (#1055): what an admitted sender gets when the ship's answer is only whitespace. It is the text
+#: ``extract_response_text`` gives an empty answer.
+_BLANK_REPLY = "(Empty response)"
+
+
+async def _deliver(channel: Any, response: str) -> None:
+    """Post ``response`` on ``channel`` in pieces within Discord's limit, leaving out a piece that is only whitespace.
+
+    AD-1136 (#1055): Discord refuses an empty message, and the refusal reached the sender as "Processing error".
+    With no piece left nothing is posted, and one WARNING says so.
+    """
+    pieces = [piece for piece in _chunk_message(response) if piece.strip()]
+    if not pieces:
+        logger.warning("AD-1136: a reply for Discord channel %s was blank, so nothing was posted", channel.id)
+    for piece in pieces:
+        await channel.send(piece)
+
+
 class DiscordAdapter(ChannelAdapter):
     """Discord bot that connects to ProbOS.
 
@@ -253,9 +271,7 @@ class DiscordAdapter(ChannelAdapter):
             logger.warning("Discord channel %s not found", channel_id)
             return
 
-        chunks = _chunk_message(response)
-        for chunk in chunks:
-            await channel.send(chunk)
+        await _deliver(channel, response)
 
     def _setup_event_handlers(self) -> None:
         """Wire discord.py event handlers."""
@@ -320,10 +336,11 @@ class DiscordAdapter(ChannelAdapter):
                         user_display_name=message.author.display_name,
                     )
                     response_text = await self.handle_message(channel_msg)
-                    await self.send_response(
-                        str(message.channel.id),
-                        response_text,
-                    )
+                    # AD-1136 (#1055): "" means nothing is owed (the pairing instructions went out). The answer goes to
+                    # the message's own channel: discord.py does not cache the channel of a direct message it receives,
+                    # so send_response's lookup by id found none and the sender got no answer.
+                    if response_text:
+                        await _deliver(message.channel, response_text if response_text.strip() else _BLANK_REPLY)
                 except asyncio.TimeoutError:
                     await message.channel.send(
                         "Request timed out \u2014 try a simpler query."

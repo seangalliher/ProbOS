@@ -1612,7 +1612,8 @@ def test_committed_baseline_records_the_measured_surface(
     # AD-1358 S3 (#1750) adds DmAgenticConfig.shared_history_check_enabled (1930 -> 1931).
     # AD-1351 (#1650) adds ModelRoutingConfig.crew_model_profiles (1931 -> 1932).
     # AD-1333 (#1537) adds five ExecutionConfig.ship_call_* fields on top of AD-1351 (#1650) (1932 -> 1937).
-    assert counts["field_definitions"] == 1937  # AD-1333 (#1537): 1932 -> 1937; AD-1206 intentionally adds github_repository.
+    # AD-1333 slice 2 (#1537) adds ExecutionConfig.ship_call_grants_enabled (1937 -> 1938).
+    assert counts["field_definitions"] == 1938  # AD-1206 intentionally adds github_repository.
     assert counts["aliased_fields"] == 1
     # AD-1270 (#1324) slice 4c removes the BootCampPhaseConfig model (names 310 -> 309, models 230 -> 229).
     # AD-1346 M3c (#1604) adds AdmissionConfig (309 -> 310, 229 -> 230).

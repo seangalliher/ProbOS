@@ -140,6 +140,7 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {
         "fetch_broker_max_body_bytes": 8388608,
         # AD-1333: a script's calls to the ship's read-only tools (off), and what one script may spend.
         "ship_call_enabled": False,
+        "ship_call_grants_enabled": False,
         "ship_call_max_calls": 100,
         "ship_call_max_result_bytes": 8388608,
         "ship_call_timeout_seconds": 30.0,

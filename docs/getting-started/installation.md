@@ -40,7 +40,7 @@ cd ui && npm install && npm run build && cd ..
 uv run probos serve     # API + HXI at http://127.0.0.1:18900
 ```
 
-`probos serve` accepts `--host`, `--port`, `--interactive` (also run the shell) and `--discord` (also start the Discord adapter). The [desktop tray host](desktop.md) wraps the same interface.
+`probos serve` accepts `--host`, `--port`, `--interactive` (also run the shell) and `--discord` (also start the Discord adapter; see [Channels](channels.md)). The [desktop tray host](desktop.md) wraps the same interface.
 
 ## Which Configuration Loads
 

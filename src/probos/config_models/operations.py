@@ -333,6 +333,10 @@ class ExecutionConfig(BaseModel):
     # AD-1333: a script run by run_python may call the ship's read-only tools (`import ship; ship.call(...)`), each
     # through the calling agent's own executor and offer. Default OFF: a capability increase is the operator's choice.
     ship_call_enabled: bool = False
+    # AD-1333: a run_python call may also name, in `ship_tools`, others of the agent's own tools for its script to call:
+    # write, shell, MCP and delegation tools. Each call takes the route a direct call takes. Needs ship_call_enabled.
+    # Its own switch, so that turning on the reads turns on nothing else. Default OFF.
+    ship_call_grants_enabled: bool = False
     # AD-1333: what one script may spend. A reached cap refuses the script's later calls; it never waits.
     ship_call_max_calls: int = Field(default=100, ge=1, le=1000)
     ship_call_max_result_bytes: int = Field(default=8 * 1024 * 1024, ge=1024, le=64 * 1024 * 1024)

@@ -349,6 +349,7 @@ async def _off_observation(
     # AD-1333's script tool calls were added after this capture too. They are default off, and this agentic-loop
     # observation runs no script.
     assert config["execution"].pop("ship_call_enabled") is False
+    assert config["execution"].pop("ship_call_grants_enabled") is False
     assert config["execution"].pop("ship_call_max_calls") == 100
     assert config["execution"].pop("ship_call_max_result_bytes") == 8388608
     assert config["execution"].pop("ship_call_timeout_seconds") == 30.0
