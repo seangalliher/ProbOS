@@ -985,7 +985,7 @@ async def _serve(
     if discord or config.channels.discord.enabled:
         from probos.channels.discord_adapter import DiscordAdapter
         discord_cfg = config.channels.discord
-        token = os.environ.get("PROBOS_DISCORD_TOKEN", "") or discord_cfg.token
+        token = discord_cfg.effective_token()
         if token:
             discord_cfg = discord_cfg.model_copy(update={"token": token})
             adapter = DiscordAdapter(runtime, discord_cfg)
