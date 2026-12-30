@@ -52,6 +52,8 @@ export default function PerceptionLivePanel() {
   // single-camera deployments never see the table unless they expand it.
   const bindings = useCameraMultiplexerStore((s) => s.bindings);
   const devices = useCameraMultiplexerStore((s) => s.devices);
+  // BF-1162: the last list has cameras, and none of them has an id.
+  const unnamed = devices.length > 0 && devices.every((d) => d.deviceId === '');
   const bindingsRead = useCameraMultiplexerStore((s) => s.loaded);
   const refreshBindings = useCameraMultiplexerStore((s) => s.refresh);
   const bindAgent = useCameraMultiplexerStore((s) => s.bindAgent);
@@ -72,6 +74,8 @@ export default function PerceptionLivePanel() {
       void refreshSourceBindings();
     }
   }, [bindingsExpanded, refreshBindings, refreshSourceBindings]);
+  // BF-1162 (#2034 F437): with a camera live the browser may give the ids that the last list lacks, so it is read again.
+  useEffect(() => { if (cameraActive && unnamed) void refreshBindings(); }, [cameraActive, unnamed, refreshBindings]);
   // BF-1153 (#2034 F404): who has ambient vision, for the lines under a bound member. A new read ends the one before it.
   const [vision, setVision] = useState<AmbientVision>(undefined);
   const [visionReads, setVisionReads] = useState(0);
@@ -404,6 +408,14 @@ export default function PerceptionLivePanel() {
             >
               REFRESH DEVICES
             </button>
+            {unnamed && !cameraActive && (
+              <div
+                data-testid="perception-cameras-unnamed"
+                style={{ fontSize: 9, color: STROKE_ENGINEERING, lineHeight: 1.4, marginBottom: 6 }}
+              >
+                This browser has not named its cameras yet. START above asks to use one and then sends frames.
+              </div>
+            )}
             {Object.keys(bindings).length === 0 && (
               <div
                 data-testid="perception-camera-bindings-empty"
@@ -460,7 +472,8 @@ export default function PerceptionLivePanel() {
                     }}
                   >
                     <option value="">(unbound)</option>
-                    {devices.map((d) => (
+                    {/* BF-1162: an entry without an id cannot be bound. Its value would be that of "(unbound)". */}
+                    {devices.filter((d) => d.deviceId !== '').map((d) => (
                       <option key={d.deviceId} value={d.deviceId}>
                         {d.label || d.deviceId.slice(0, 8)}
                       </option>
