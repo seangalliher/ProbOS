@@ -32,11 +32,17 @@ from probos.config import format_trust
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_PROACTIVE, active_stop
 from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_PROACTIVE, observe_attention  # AD-1393 S3a
+from probos.cognitive.ward_room_read_shadow import (  # AD-1438 (#2311)
+    READ_FAILED,
+    READ_SKIPPED,
+    READ_THOUGHT,
+    WardRoomReadShadow,
+)
 from probos.crew_profile import Rank
 from probos.callsign_grammar import CHALLENGE_TAG_PATTERN  # BF-1073 (#2143 F12): the one CHALLENGE tag grammar
 from probos.crew_utils import is_crew_agent
 from probos.cycle_trace import cycle_scope, result_cycle_id  # AD-1360 (#1828)
-from probos.cognitive.cognitive_agent import CognitiveAgent
+from probos.cognitive.cognitive_agent import SHED_METADATA_KEY, CognitiveAgent
 from probos.duty_schedule import DutySchedule
 from probos.event_persistence import ROUTED_CATEGORY
 from probos.events import EventType
@@ -842,6 +848,38 @@ class ProactiveCognitiveLoop:
         """AD-1427 S2a: attach the holder of AD-554 divergences in working memory (None detaches). Public setter (LoD)."""
         self._divergence_conflicts = holder
 
+    #: AD-1438 (#2311): the counter of posts marked read but never shown; None (the default) counts nothing.
+    _ward_room_read_shadow: WardRoomReadShadow | None = None
+
+    def set_ward_room_read_shadow(self, shadow: WardRoomReadShadow | None) -> None:
+        """AD-1438: attach the read counter (None detaches). Public setter (LoD)."""
+        self._ward_room_read_shadow = shadow
+
+    def _own_names(self, agent: Any) -> set[str]:
+        """The names ``agent`` posts under, as ``_gather_context`` builds them (BF-032)."""
+        names = {agent.id, agent.agent_type}
+        registry = getattr(self._runtime, "callsign_registry", None)
+        callsign = registry.get_callsign(agent.agent_type) if registry else ""
+        return names | {callsign} if callsign else names
+
+    @staticmethod
+    def _was_answered(result: Any) -> bool:
+        """AD-1438 (#2311): the agent answered this think; [NO_RESPONSE] is an answer, a think it shed (AD-672) is not."""
+        shed = (getattr(result, "metadata", None) or {}).get(SHED_METADATA_KEY) is True
+        return bool(result and result.success and result.result) and not shed
+
+    async def _settle_ward_room_reads(
+        self, agent: Any, marks: dict[str, float], outcome: str, context_parts: dict[str, Any],
+        *, left_out: frozenset[str] = frozenset(),
+    ) -> None:
+        """AD-1438: hand the counter what this think showed: the context's posts, or none when no answer came."""
+        activity = context_parts.get("ward_room_activity", []) if outcome == READ_THOUGHT else []
+        await self._ward_room_read_shadow.settle(
+            agent.id, marks, outcome=outcome, own=lambda: self._own_names(agent),
+            shown={item["post_id"] for item in activity if item.get("post_id")},
+            router=getattr(self._runtime, "ward_room_router", None), left_out=left_out,
+        )
+
     def set_qualification_config(self, config: Any) -> None:
         """AD-595e: Set qualification enforcement config."""
         self._qualification_config = config
@@ -1420,6 +1458,9 @@ class ProactiveCognitiveLoop:
         send a free-form think prompt that requires justification.
         """
         rt = self._runtime
+        # AD-1438 (#2311): the saved read positions before the gather moves them; None (the counter is off) settles nothing.
+        _shadow = self._ward_room_read_shadow
+        _marks = await _shadow.positions(agent.id) if _shadow is not None else None
         context_parts = await self._gather_context(agent, trust_score)
 
         # AD-419: Check duty schedule
@@ -1437,10 +1478,14 @@ class ProactiveCognitiveLoop:
                 last = self._last_proactive.get(agent.id, 0.0)
                 idle_cooldown = self.get_agent_cooldown(agent.id) * 3
                 if last > 0 and time.monotonic() - last < idle_cooldown:
+                    if _marks is not None:  # AD-1438
+                        await self._settle_ward_room_reads(agent, _marks, READ_SKIPPED, context_parts)
                     return
 
         # AD-595e: Qualification gate for duty dispatch
         if duty and not await self._check_duty_qualification(agent, duty):
+            if _marks is not None:  # AD-1438
+                await self._settle_ward_room_reads(agent, _marks, READ_SKIPPED, context_parts)
             return
 
         # AD-502: Inject post count for temporal awareness
@@ -1459,6 +1504,7 @@ class ProactiveCognitiveLoop:
 
         standing_taken = await self._inject_standing_interest_notices(agent.id, context_parts)
         standing_settled = not standing_taken
+        result = None  # AD-1438: read in the finally below, also when the think raised
         try:
             intent = IntentMessage(
                 intent="proactive_think",
@@ -1506,6 +1552,10 @@ class ProactiveCognitiveLoop:
             # AD-1228 (A-6): a think that raised, or whose settle did not finish, returns its notices.
             if not standing_settled:
                 self._standing_interests.restore_notices(agent.id, standing_taken)
+            if _marks is not None:  # AD-1438: a think without an answer showed nothing
+                await self._settle_ward_room_reads(
+                    agent, _marks, READ_THOUGHT if self._was_answered(result) else READ_FAILED, context_parts,
+                )
         # AD-1360 (#1828): the think's cycle has ended; what this method posts for it below runs with the cycle's id
         # bound again (cycle_scope), so the Ward Room records each post's episode against that cycle.
         _cycle_id = result_cycle_id(result)

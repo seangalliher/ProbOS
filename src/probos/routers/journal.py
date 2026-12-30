@@ -83,6 +83,42 @@ async def journal_decision_points(
     return {"entries": entries}
 
 
+@router.get("/ward-room-reads")
+async def journal_ward_room_reads(
+    hours: int = Query(MAX_WINDOW_HOURS, ge=1, le=MAX_WINDOW_HOURS),
+    runtime: Any = Depends(get_runtime),
+) -> dict[str, Any]:
+    """AD-1438 (#2311): Ward Room posts marked read over the last ``hours`` (1 to 168, default 168), per agent and channel.
+
+    ``never_shown`` is ``missed`` minus ``recovered``: passed in this window and not shown or pushed up to now. A
+    correction counts in the window of its miss. ``missed_no_think`` is the part of ``missed`` from thinks that were
+    skipped or failed, before any correction. A think counts at most the newest 500 items of a channel, so a marker that
+    passed more of them is undercounted. ``mode`` is the setting now: ``off`` adds no count, so zeros under it mean
+    nothing. Rows made before it was turned off stay in the journal until it prunes them as usual, but only the rows it
+    still holds from the last ``hours`` are reported. ``available`` is False without a started journal or when its read
+    raises an Exception.
+    """
+    until = time.time()
+    since = until - hours * 3600.0
+    journal = runtime.cognitive_journal
+    rows = await journal.get_ward_room_read_totals(since, until) if journal else None
+    base = {
+        "hours": hours, "window": {"since": since, "until": until},
+        "mode": runtime.config.proactive_cognitive.ward_room_read_positions,
+    }
+    if rows is None:
+        return {**base, "available": False}
+    ward_room = runtime.ward_room
+    names = {channel.id: channel.name for channel in await ward_room.list_channels()} if ward_room else {}
+    for row in rows:
+        row["channel"] = names.get(row["channel_id"], "")
+        row["never_shown"] = max(0, row["missed"] - row["recovered"])
+    return {
+        **base, "available": True, "items": sum(row["items"] for row in rows),
+        "never_shown": sum(row["never_shown"] for row in rows), "channels": rows,
+    }
+
+
 @router.get("/crew-attention")
 async def journal_crew_attention(
     hours: int = Query(24, ge=1, le=MAX_WINDOW_HOURS),

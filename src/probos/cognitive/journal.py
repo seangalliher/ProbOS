@@ -267,8 +267,35 @@ _SHADOW_ROW_PLACEHOLDERS = "(" + ", ".join("?" * len(_SHADOW_WRITE_COLUMNS)) + "
 SHADOW_ROWS_PER_STATEMENT = 64
 
 
+# AD-1438 (#2311): per think, agent and channel, what the agent's Ward Room read marker passed (net-new table). Ids,
+# counts and a time only; no text of a post. A row whose outcome is 'recovery' takes misses back: it holds only
+# ``recovered``, under the time of the row that recorded them.
+_SCHEMA_WARD_ROOM_READS = """
+CREATE TABLE IF NOT EXISTS ward_room_reads (
+    at          REAL NOT NULL,
+    agent_id    TEXT NOT NULL,
+    channel_id  TEXT NOT NULL,
+    outcome     TEXT NOT NULL,
+    items       INTEGER NOT NULL,
+    shown       INTEGER NOT NULL,
+    left_out    INTEGER NOT NULL,
+    pushed      INTEGER NOT NULL,
+    missed      INTEGER NOT NULL,
+    recovered   INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ward_room_reads_at ON ward_room_reads(at);
+"""
+_WARD_ROOM_READ_COLUMNS = (
+    "at", "agent_id", "channel_id", "outcome", "items", "shown", "left_out", "pushed", "missed", "recovered",
+)
+
+
 class CognitiveJournal:
     """Append-only SQLite journal for LLM reasoning traces."""
+
+    #: AD-1438 (#2311): True once start() has made the ward_room_reads table; without it nothing is written or pruned there.
+    _has_ward_room_reads = False
 
     def __init__(self, db_path: str | None = None, connection_factory: ConnectionFactory | None = None) -> None:
         self.db_path = db_path
@@ -347,6 +374,14 @@ class CognitiveJournal:
                 await self._db.execute(_MIGRATION_CREW_ATTENTION_SHADOW_RUN)
         except Exception:
             logger.warning("AD-1393 S3c: adding run_id to crew_attention_shadow failed", exc_info=True)
+        # AD-1438: the Ward Room read counts (idempotent CREATE; a journal from before it gains the table).
+        # Log-and-degrade: on a failure the journal goes on starting, and writes and prunes no read counts.
+        self._has_ward_room_reads = False
+        try:
+            await self._db.executescript(_SCHEMA_WARD_ROOM_READS)
+            self._has_ward_room_reads = True
+        except Exception:
+            logger.warning("AD-1438: the ward_room_reads table could not be made; no read is counted", exc_info=True)
         await self._db.commit()
 
     async def _migrate_ad700b(self) -> None:
@@ -517,6 +552,22 @@ class CognitiveJournal:
                 cursor = await self._db.execute(
                     "DELETE FROM crew_attention_shadow WHERE rowid IN "
                     "(SELECT rowid FROM crew_attention_shadow ORDER BY at ASC LIMIT ?)",
+                    (excess,),
+                )
+                deleted += cursor.rowcount
+
+        # AD-1438: the same retention and row cap for ward_room_reads, oldest first
+        if retention_days > 0 and self._has_ward_room_reads:
+            cursor = await self._db.execute("DELETE FROM ward_room_reads WHERE at < ?", (cutoff,))
+            deleted += cursor.rowcount
+        if max_rows > 0 and self._has_ward_room_reads:
+            cursor = await self._db.execute("SELECT COUNT(*) FROM ward_room_reads")
+            row = await cursor.fetchone()
+            excess = (row[0] if row else 0) - max_rows
+            if excess > 0:
+                cursor = await self._db.execute(
+                    "DELETE FROM ward_room_reads WHERE rowid IN "
+                    "(SELECT rowid FROM ward_room_reads ORDER BY at ASC LIMIT ?)",
                     (excess,),
                 )
                 deleted += cursor.rowcount
@@ -719,6 +770,46 @@ class CognitiveJournal:
                 return written
             written += len(chunk)
         return written
+
+    async def record_ward_room_reads(self, rows: list[dict[str, Any]]) -> int:
+        """AD-1438 (#2311): append one think's read counts in one statement; returns how many rows were written (0
+        without a started journal or its table, without rows, or when the write raised, which is logged at DEBUG)."""
+        if not self._db or not self._has_ward_room_reads or not rows:
+            return 0
+        one_row = "(" + ", ".join("?" * len(_WARD_ROOM_READ_COLUMNS)) + ")"
+        head = "INSERT INTO ward_room_reads (" + ", ".join(_WARD_ROOM_READ_COLUMNS) + ") VALUES "
+        try:
+            values = [row[column] for row in rows for column in _WARD_ROOM_READ_COLUMNS]
+            await self._db.execute(head + ", ".join([one_row] * len(rows)), values)
+            await self._db.commit()
+        except Exception:
+            logger.debug("AD-1438: the Ward Room read counts were not recorded", exc_info=True)
+            return 0
+        return len(rows)
+
+    async def get_ward_room_read_totals(self, since: float, until: float) -> list[dict[str, Any]] | None:
+        """AD-1438 (#2311): the read counts of ``since`` to ``until`` summed per agent and channel.
+
+        ``recovered`` counts misses of this window only, because a correction has the time of its miss.
+        ``missed_no_think`` is the part of ``missed`` from thinks that were skipped or failed, before any correction.
+        None without a started journal or when the SELECT raises (logged at DEBUG)."""
+        if not self._db:
+            return None
+        try:
+            cursor = await self._db.execute(
+                """SELECT agent_id, channel_id, SUM(items) AS items, SUM(shown) AS shown, SUM(left_out) AS left_out,
+                          SUM(pushed) AS pushed, SUM(missed) AS missed, SUM(recovered) AS recovered,
+                          SUM(CASE WHEN outcome = 'thought' THEN 0 ELSE missed END) AS missed_no_think
+                   FROM ward_room_reads
+                   WHERE at >= ? AND at < ?
+                   GROUP BY agent_id, channel_id
+                   ORDER BY agent_id, channel_id""",
+                (since, until),
+            )
+            return [dict(row) for row in await cursor.fetchall()]
+        except Exception:
+            logger.debug("AD-1438: the Ward Room read totals query failed", exc_info=True)
+            return None
 
     async def get_recent_chain_traces(
         self,

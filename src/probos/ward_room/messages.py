@@ -832,6 +832,15 @@ class MessageStore:
         )
         await self._db.commit()
 
+    async def get_last_seen(self, agent_id: str) -> dict[str, float]:
+        """AD-1438 (#2311): the agent's saved read position in each channel it belongs to (channel id -> time)."""
+        if not self._db:
+            return {}
+        async with self._db.execute(
+            "SELECT channel_id, last_seen FROM memberships WHERE agent_id = ?", (agent_id,),
+        ) as cursor:
+            return {row[0]: row[1] async for row in cursor}
+
     async def get_channel_subscriber_ids(self, channel_id: str) -> set[str]:
         """AD-621: Return agent IDs subscribed to a channel."""
         if not self._db:

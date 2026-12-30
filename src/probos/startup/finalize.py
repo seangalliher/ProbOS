@@ -4552,6 +4552,25 @@ def _wire_cycle_post_recorder(*, runtime: Any) -> bool:
     return True
 
 
+def _wire_ward_room_read_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
+    """AD-1438 (#2311): the read counter, when ``proactive_cognitive.ward_room_read_positions`` asks for it.
+
+    Needs a real ``CognitiveJournal`` (a mock is not one) and a Ward Room. Returns it for the proactive loop and the
+    router, or None, which counts nothing.
+    """
+    from probos.cognitive.journal import CognitiveJournal
+    from probos.cognitive.ward_room_read_shadow import WardRoomReadShadow
+
+    if config.proactive_cognitive.ward_room_read_positions != "count":
+        return None
+    journal = getattr(runtime, "cognitive_journal", None)
+    if not runtime.ward_room or not issubclass(type(journal), CognitiveJournal):
+        logger.warning("AD-1438: Ward Room reads are to be counted, but there is no Ward Room or no journal; none are")
+        return None
+    logger.info("AD-1438: counting Ward Room posts marked read but never shown (/api/journal/ward-room-reads)")
+    return WardRoomReadShadow(journal=journal, ward_room=runtime.ward_room)
+
+
 def _wire_crew_attention_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
     """AD-1393 S3a (#1973): the shadow attention policy, when ``cognitive_journal.crew_attention_shadow`` is True.
 
@@ -4760,6 +4779,8 @@ async def finalize_startup(
     # The loop's first cycle runs as soon as this function next awaits after its start(), so the proactive seam must
     # find runtime.crew_attention_shadow already set; the router below takes the same instance.
     _attention_shadow = _wire_crew_attention_shadow(runtime=runtime, config=config)
+    # AD-1438 (#2311): built here for the same reason; the loop and the router below take the same instance.
+    _ward_room_reads = _wire_ward_room_read_shadow(runtime=runtime, config=config)
 
     # --- Proactive Cognitive Loop (Phase 28b) ---
     if config.proactive_cognitive.enabled and runtime.ward_room:
@@ -4847,6 +4868,7 @@ async def finalize_startup(
         proactive_loop.set_divergence_conflicts(
             build_divergence_conflicts(config.belief_revision, registry=runtime.registry)
         )
+        proactive_loop.set_ward_room_read_shadow(_ward_room_reads)  # AD-1438: None (the default setting) counts nothing
         await proactive_loop.start()
         logger.info("proactive-cognitive-loop started (interval=%ss)", config.proactive_cognitive.interval_seconds)
 
@@ -6041,6 +6063,7 @@ async def finalize_startup(
             agent_stops=getattr(runtime, "agent_stops", None),
             admission=getattr(runtime, "admission_service", None),  # AD-1346 M3c: the Ward Room's shadow statement; None shadows nothing
             attention_shadow=_attention_shadow,  # AD-1393 S3a: None (the default setting) observes nothing
+            read_shadow=_ward_room_reads,  # AD-1438: None (the default setting) is told nothing
         )
         # AD-637c: Only wire router ref for fallback path (NATS disconnected).
         # When NATS is connected, events flow through JetStream → consumer callback.

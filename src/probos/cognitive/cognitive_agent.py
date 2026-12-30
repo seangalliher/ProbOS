@@ -884,6 +884,12 @@ def _enrich_vision_messages_with_context(
 _PROMOTED_RUN_PRIORITY: int = 5
 
 
+# AD-1438 (#2311): True under this key in an ``IntentResult``'s metadata says that AD-672 shed the intent: the queue for
+# a slot was full, or the cycle raised a ValueError, which the same ``except`` takes. No answer was made, although the
+# result reads as a success with [NO_RESPONSE].
+SHED_METADATA_KEY: str = "shed"
+
+
 def _classify_concurrency_priority(intent: IntentMessage) -> int:
     """AD-672: Map intent to concurrency priority on a 0-10 scale."""
     is_captain = intent.params.get("is_captain", False)
@@ -8741,6 +8747,7 @@ class CognitiveAgent(BaseAgent):
                     success=True,
                     result="[NO_RESPONSE]",
                     confidence=self.confidence,
+                    metadata={SHED_METADATA_KEY: True},  # AD-1438 (#2311)
                 )
             finally:
                 if _bf239_thread_id:
