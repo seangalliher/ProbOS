@@ -24,6 +24,12 @@ import { EZRI, KIRA, fixtureStatus, installIssue1369Isolation, type Issue1369Iso
  * after the 404 are hard, and so is what a field takes or keeps and what a press or Escape does. A hard failure in E5 or E6 before the
  * release leaves the held request to the teardown, which answers it.
  *
+ * BF-1173 (#2034 F454) adds two cases in the Approvals dialog, with a request that is approved and waits for its fulfilment. E8 samples
+ * the focus after another surface's approval has removed the focused control, and then presses Escape. E9 does it after a press of Deny
+ * that finds the request approved, and then presses Enter and Tab. The focus samples are soft assertions. No request is held in either.
+ * Their decision rule is section 7 of
+ * prompts/bf-1173-a-control-that-leaves-the-capability-request-card-keeps-the-focus-on-the-card.md.
+ *
  * Run on the unfixed tree, a failing focus assertion is the measurement; the decision rule is section 5 of
  * prompts/bf-1064-pending-decision-focus.md for E1 to E4 and section 7 of
  * prompts/bf-1157-the-request-cards-fields-and-buttons-keep-their-focus.md for E5 to E7. E5 to E7 report the Chromium version, their
@@ -823,3 +829,79 @@ for (const label of ['Approve', 'Deny']) {
     await expect(dialog, `E7 ${label}: Escape closed the dialog`).toHaveCount(0);
   });
 }
+
+// BF-1173: the continue request after it was approved and while it waits for its fulfilment, and the card's line that says so.
+const approvedRequest = {
+  ...continueRequest, status: 'approved', decided_at: 1_789_437_100, decided_by: 'captain', can_retry_fulfilment: true,
+};
+const WAITING = 'Approved - awaiting fulfilment';
+
+// What has the focus, by its own text: neither the waiting line nor the dialog has an aria-label.
+const focusedText = (page: Page): Promise<string> => page.evaluate(() => (
+  document.activeElement === document.body ? 'BODY' : document.activeElement?.textContent?.trim() ?? 'none'
+));
+
+// Two samples: after a double requestAnimationFrame, and again after the pause.
+async function sampleText(page: Page): Promise<string[]> {
+  await sampleFocus(page);
+  const first = await focusedText(page);
+  await sampleFocus(page, HOLD_DWELL_MS);
+  return [first, await focusedText(page)];
+}
+
+// The Approvals dialog with the pending continue request, which may carry a standing approval.
+async function openContinueRequest(page: Page): Promise<{ dialog: Locator; card: Locator }> {
+  queueRows = [continueRequest];
+  standingOn = true;
+  const dialog = await openApprovals(page);
+  return { dialog, card: dialog.getByTestId('capability-request-card') };
+}
+
+for (const label of [REASON, STANDING, 'Deny']) {
+  test(`E8 Bridge Approvals dialog: another surface approves while ${label} has the focus, the waiting line takes it, and Escape closes the dialog`, async ({ page, browser }, testInfo) => {
+    anchor = QUEUE;
+    const { dialog, card } = await openContinueRequest(page);
+    const control = field(card, label);
+    await expect(control, `E8 ${label}: it can be used before the approval`).toBeEnabled();
+    await control.focus();
+    await expect(control, `E8 ${label}: it holds focus before the approval`).toBeFocused();
+    queueRows = [approvedRequest];
+    await page.evaluate(async () => {
+      await (window as unknown as AppWindow).__store.getState().refreshPendingApprovals({ queues: ['capability'] });
+    });
+    await expect(card.getByRole('button', { name: 'Retry fulfilment', exact: true }), `E8 ${label}: the card has stayed`).toBeVisible();
+    await expect(control, `E8 ${label}: the control has left`).toHaveCount(0);
+    const samples = await sampleText(page);
+    await publish(testInfo, browser, `E8 ${label}`, { samples });
+    expect.soft(samples, `FOCUS E8 ${label}: every sample is the waiting line`).toEqual([WAITING, WAITING]);
+    await page.keyboard.press('Escape');
+    await expect(dialog, `E8 ${label}: Escape closed the dialog`).toHaveCount(0);
+    expect(decideArrivals, `DECIDE E8 ${label}: nothing was sent`).toBe(0);
+  });
+}
+
+test('E9 Bridge Approvals dialog: a press of Deny finds the request approved, the waiting line takes the focus, Enter sends nothing, and Tab goes to the first control of the dialog', async ({ page, browser }, testInfo) => {
+  anchor = QUEUE;
+  const { card } = await openContinueRequest(page);
+  await field(card, REASON).focus();
+  await page.keyboard.type('not now');
+  await expect(field(card, REASON), 'E9: a reason is there').toHaveValue('not now');
+  const deny = field(card, 'Deny');
+  await expect(deny, 'E9: Deny can be used').toBeEnabled();
+  await deny.focus();
+  await expect(deny, 'E9: Deny holds focus before it is pressed').toBeFocused();
+  queueRows = [approvedRequest];
+  await page.keyboard.press('Enter');
+  await expect(card.getByRole('alert'), 'E9: the card says that the request changed').toContainText('Capability request changed');
+  await expect(deny, 'E9: Deny has left').toHaveCount(0);
+  const samples = await sampleText(page);
+  await publish(testInfo, browser, 'E9', { samples });
+  expect.soft(samples, 'FOCUS E9: every sample is the waiting line').toEqual([WAITING, WAITING]);
+  await page.keyboard.press('Enter');
+  await sampleFocus(page, HOLD_DWELL_MS);
+  expect(decideArrivals, 'DECIDE E9: neither press sent a decision').toBe(0);
+  await page.keyboard.press('Tab');
+  const afterTab = await sampleFocus(page);
+  await reportOnly(testInfo, 'E9 focus after Tab', afterTab);
+  expect.soft(afterTab, 'FOCUS E9: Tab goes to the first control of the dialog').toBe('Close Approvals');
+});

@@ -13,7 +13,7 @@
  * without global stubbing.
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useStore, isApprovalPayload, isSkillRequestView, type DecidedApproval } from '../../store/useStore';
 import type { ApprovalPayload, SkillRequestView } from '../../store/types';
 import { idleResource, loadingResource, requestResource, resourceMessage, nextResourcePoll } from '../../utils/resourceState';
@@ -84,15 +84,25 @@ function CrossGlyph({ color }: { color: string }) {
 }
 
 // ── Single request card ────────────────────────────────────────────
-function RequestCard({ req, onDecide }: {
+function RequestCard({ req, onDecide, refreshButton }: {
   req: SkillRequestView;
   onDecide: (id: string, approve: boolean, reason: string) => Promise<void>;
+  refreshButton: React.RefObject<HTMLButtonElement | null>;
 }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const accent = sourceColor(req.source);
+  const root = useRef<HTMLDivElement | null>(null);
+
+  // BF-1171 (#2034 F452): in the Chromium that was measured (148.0.7778.96, on the capability card), a control that becomes
+  // natively disabled gives its focus to the page, where the Approvals dialog hears neither Escape nor Tab. So while a decision
+  // runs the reason is read-only, the buttons are only marked, and `submitting` refuses the press. A card that leaves while
+  // its panel stays, with the focus inside it, hands the focus to the queue's refresh button.
+  useLayoutEffect(() => () => {
+    if (root.current?.contains(document.activeElement)) refreshButton.current?.focus();
+  }, [refreshButton]);
 
   const decide = useCallback(async (approve: boolean) => {
     if (submitting.current) return;
@@ -114,6 +124,7 @@ function RequestCard({ req, onDecide }: {
 
   return (
     <div
+      ref={root}
       data-testid="skill-request-card"
       style={{
         marginBottom: 8, borderRadius: 6, overflow: 'hidden',
@@ -158,7 +169,7 @@ function RequestCard({ req, onDecide }: {
           onChange={e => setReason(e.target.value)}
           placeholder="Reason (required to deny)"
           aria-label="decision reason"
-          disabled={busy}
+          readOnly={busy}
           style={{
             width: '100%', boxSizing: 'border-box', marginBottom: 7,
             padding: '5px 7px', fontSize: 11, borderRadius: 4,
@@ -176,8 +187,7 @@ function RequestCard({ req, onDecide }: {
         <div style={{ display: 'flex', gap: 6 }}>
           <button
             type="button"
-            disabled={busy}
-            onClick={() => decide(true)}
+            aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={() => decide(true)}
             style={{
               display: 'flex', alignItems: 'center', gap: 4,
               padding: '5px 10px', fontSize: 11, borderRadius: 4, cursor: 'pointer',
@@ -189,8 +199,7 @@ function RequestCard({ req, onDecide }: {
           </button>
           <button
             type="button"
-            disabled={busy}
-            onClick={() => decide(false)}
+            aria-disabled={busy || undefined} aria-busy={busy || undefined} onClick={() => decide(false)}
             style={{
               display: 'flex', alignItems: 'center', gap: 4,
               padding: '5px 10px', fontSize: 11, borderRadius: 4, cursor: 'pointer',
@@ -240,6 +249,7 @@ export default function SkillRequestPanel(
   const generation = useRef(0);
   const decidedIds = useRef(new Set<string>());
   const mounted = useRef(false);
+  const refreshButton = useRef<HTMLButtonElement | null>(null);
 
   const load = useCallback(async (automatic = false): Promise<void> => {
     if (automatic && controller.current) return;
@@ -320,7 +330,7 @@ export default function SkillRequestPanel(
         color: ACTIVE_AMBER, fontWeight: 700, marginBottom: 6, padding: '0 2px',
       }}>
         Skill Requests
-        <button type="button" aria-label="Refresh skill requests" title="Refresh skill requests"
+        <button ref={refreshButton} type="button" aria-label="Refresh skill requests" title="Refresh skill requests"
           onClick={() => { void load(); }} data-hxi-focus=""
           style={{ background: 'none', border: 'none', color: ACTIVE_AMBER, cursor: 'pointer', marginLeft: 8 }}>
           <ApprovalRefreshGlyph />
@@ -333,7 +343,7 @@ export default function SkillRequestPanel(
           && ` Last successful observation: ${new Date(resource.observedAt).toLocaleTimeString()}.`}
       </div>
       {requests.map(req => (
-        <RequestCard key={req.id} req={req} onDecide={onDecide} />
+        <RequestCard key={req.id} req={req} onDecide={onDecide} refreshButton={refreshButton} />
       ))}
     </div>
   );

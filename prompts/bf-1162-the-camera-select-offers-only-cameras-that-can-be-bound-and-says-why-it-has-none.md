@@ -677,13 +677,13 @@ Built on 2026-12-30 (clock times below are UTC, written with `Z`), in the work t
 
 ### Red table and the focused sets
 
-The Vitest runs of the record went through the guarded wrapper (one worker, a memory cap; one process at a time, beside the main lane's single-process pytest chain, the coordination issue read before each step; the commit charge read 68.0% before the type check and 71.1% before the red table). Run definitions: **A** = TA and TB; **B** = ten neighbouring files (`PerceptionLivePanel.cameraBindings`, `PerceptionLivePanel.modeSection`, `PerceptionLivePanel.sourceBindings`, `PerceptionParentChild`, `SettingsFields.ad1312s3`, `CameraLiveIndicator.perAgent`, `cameraBindings.bf1154`, `useCameraMultiplexerStore`, `CompactApp.camera.bf1153` and `singleEntry.guard.ad1308`). **The base** is the tree of `09dbb6e33` (the detached work tree `speech-hxi-f170`; the same `ui` tree as `c517d984d`): B 62 passed (10 files; 25.7 s, peak 503 MB, 0 act lines).
+The Vitest runs of the record went through the guarded wrapper (one worker, a memory cap; one process at a time, beside the main lane's single-process pytest chain, the coordination issue read before each step; the commit charge read 68.0% before the type check and 71.1% before the red table). Run definitions: **A** = TA and TB; **B** = ten neighbouring files (`PerceptionLivePanel.cameraBindings`, `PerceptionLivePanel.modeSection`, `PerceptionLivePanel.sourceBindings`, `PerceptionParentChild`, `SettingsFields.ad1312s3`, `CameraLiveIndicator.perAgent`, `cameraBindings.bf1154`, `useCameraMultiplexerStore`, `CompactApp.camera.bf1153` and `singleEntry.guard.ad1308`). **The base** is the tree of `09dbb6e33` (the detached work tree `speech-hxi-f170`; the same `ui` tree as `c517d984d`): B 62 passed (10 files; 25.7 s, peak 503 MB, 12 act lines: `PerceptionLivePanel.sourceBindings` 7, `cameraBindings` 4 and `modeSection` 1; corrected on 2026-12-30: the first count read only the stdout log and said 0).
 
 | Step | Result |
 |---|---|
 | The red table (the candidate's TA and TB over the base's code in a scratch tree at `c517d984d`, removed afterwards; the guarded run at 2026-12-30 08:36:28Z) | **A: 22 run, 7 failed and 15 passed**: six of TA's ten runs (C-1 twice, C-2, C-3, C-5 and C-6) and the one run of TB that the contract names (B-5 `a list without ids`), exit 1 (5.1 s, peak 400 MB), as the contract says |
 | `npx tsc -b` in the work tree (2026-12-30 08:34:00Z) | exit 0 (25.3 s, peak 1,420 MB) |
-| Green on the candidate (08:34:38Z to about 08:35:20Z) | **A 22 passed** (TB 12, TA 10; 6.2 s, peak 370 MB, 0 `stderr` headers); **B 62 passed** (24.5 s, peak 466 MB), each file's passed, failed and skipped counts equal the base's, with 0 `not wrapped in act` lines in every file |
+| Green on the candidate (08:34:38Z to about 08:35:20Z) | **A 22 passed** (TB 12, TA 10; 6.2 s, peak 370 MB, 0 `stderr` headers); **B 62 passed** (24.5 s, peak 466 MB), each file's passed, failed and skipped counts equal the base's, with the same 12 `not wrapped in act` lines as on the base (corrected on 2026-12-30: the first count read only the stdout log and said 0) |
 
 ### Campaign of record
 

@@ -660,13 +660,13 @@ Built on 2026-12-29 and 2026-12-30 (clock times below are UTC, written with `Z`)
 
 ### Red table and the focused sets
 
-The Vitest runs of the record went through the guarded wrapper (one worker, a memory cap; one process at a time, the commit charge read 59.9% to 60.0% at those steps, the main lane ran no gate then, and the coordination issue was read before each step). Run definitions: **A** = the new file TA; **B1** = `CameraPreviewPanel.test.tsx`, `CameraPreviewPanel.unusable.bf1153.test.tsx` and `Artifact.ad1074c.test.tsx`. **The base** is the tree of `09dbb6e33` (the detached work tree `speech-hxi-f170`; the same `ui` tree as `c517d984d`): B1 51 passed (`Artifact.ad1074c` 34, `CameraPreviewPanel` 8, `.unusable.bf1153` 9; 16.0 s, peak 588 MB, 0 act lines).
+The Vitest runs of the record went through the guarded wrapper (one worker, a memory cap; one process at a time, the commit charge read 59.9% to 60.0% at those steps, the main lane ran no gate then, and the coordination issue was read before each step). Run definitions: **A** = the new file TA; **B1** = `CameraPreviewPanel.test.tsx`, `CameraPreviewPanel.unusable.bf1153.test.tsx` and `Artifact.ad1074c.test.tsx`. **The base** is the tree of `09dbb6e33` (the detached work tree `speech-hxi-f170`; the same `ui` tree as `c517d984d`): B1 51 passed (`Artifact.ad1074c` 34, `CameraPreviewPanel` 8, `.unusable.bf1153` 9; 16.0 s, peak 588 MB, 3 act lines, all in `Artifact.ad1074c`; corrected on 2026-12-30: the first count read only the stdout log and said 0).
 
 | Step | Result |
 |---|---|
 | The red table (TA over the base's code in a scratch tree at `c517d984d`, removed afterwards; 2026-12-30 07:26:19Z) | **A: 7 run, 7 failed**, exit 1 (2.8 s, peak 386 MB), as the contract says |
 | `npx tsc -b` in the work tree (2026-12-30 07:24:11Z) | exit 0 (24.4 s, peak 1,436 MB) |
-| Green on the candidate (07:24:56Z to about 07:25:22Z) | **A 7 passed** (3.6 s, peak 338 MB, 0 `stderr` headers); **B1 51 passed**, each file's passed, failed and skipped counts equal the base's (17.8 s, peak 610 MB), 0 `not wrapped in act` lines in every file |
+| Green on the candidate (07:24:56Z to about 07:25:22Z) | **A 7 passed** (3.6 s, peak 338 MB, 0 `stderr` headers); **B1 51 passed**, each file's passed, failed and skipped counts equal the base's (17.8 s, peak 610 MB), the same `not wrapped in act` lines as on the base: 3, all in `Artifact.ad1074c` (corrected on 2026-12-30: the first count read only the stdout log and said 0) |
 
 ### Campaign of record
 

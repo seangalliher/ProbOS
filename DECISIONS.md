@@ -10,6 +10,25 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1173 -- a control that leaves the capability request card keeps the focus on the card (2026-12-30, #2034 F454)
+- **The rule.** When a request is approved and waits for its fulfilment, its card stays, and the reason, the standing choice, its lifetime and Deny leave it. If one of them had the focus, the line "Approved - awaiting fulfilment" takes it, once. A focus anywhere else is not moved. It happens after another surface's approval, after a press of Deny that finds the request approved, and after the Captain's own approval if the focus was moved to such a control meanwhile.
+- **Why the line.** On Retry fulfilment, the next Space or Enter of a Captain who was typing a reason or denying would send a retry of the approval whenever the button is available.
+- **How the card knows.** A ref's cleanup, which React runs before it takes the element out. The card's own note of its focus is cleared by the blur of a window that stops being the active one.
+- **What it does not do.** In the Approvals dialog, Tab from the line goes to the dialog's first control. On the desktop, a printable key pressed on the line without Ctrl, Alt or Meta opens a command line that is not active, except behind a modal dialog once BF-1172 is in. A control that becomes natively disabled for a payload or a policy still drops its focus, and so does the payload itself in the one narrow case of a build payload that the vessel's flag pushes over the display limit.
+- **Rejected.** Keeping the controls as inert ones (a reason and Deny for a request that is already approved), the card's root as the target, and the line as a tab stop.
+
+### BF-1172 -- a printable key does not start the command line behind a modal dialog (2026-12-30, #2034 F453)
+- **The rule.** While an element with `aria-modal="true"` is in the document, the desktop's type-to-focus handler passes on no key, wherever the focus is. The attribute is the dialog's own statement that the page behind it is not available, so a new modal dialog that carries it is covered without a change here.
+- **What it does not cover.** A layer that does not carry the attribute. A dialog with the role alone (the avatar window, the artifact drawer) is not modal, and typing beside it still opens the command line. Escape and Tab pressed on the page still do not reach the dialog. The wake word and hands-free speech still open the line.
+- **What it asks of a modal dialog.** It must leave the document when it closes, as all three do today. One that is only hidden would keep typing from opening the command line. A modal dialog that covers only a part of the window has the same effect while it is shown.
+- **Rejected.** Asking whether the key's target is inside a dialog (it misses the page), any dialog role (it silences typing beside windows that are not modal), and a flag in the store (every dialog would have to set it).
+
+### BF-1171 -- the skill request card keeps the focus while it decides, and hands it on when it leaves (2026-12-30, #2034 F452)
+- **The rule while a decision runs.** As on the capability card (BF-1157), nothing is natively disabled: the reason is read-only, and Approve and Deny carry `aria-disabled` and `aria-busy` and refuse the press. In the Chromium that was measured (148.0.7778.96, on the capability card), a focused control that becomes natively disabled gives its focus to the page, where the Approvals dialog hears neither Escape nor Tab.
+- **The rule when the card leaves.** While its panel stays and the focus is inside the card, the focus goes to "Refresh skill requests", after a decision and after a read that no longer lists the request. When the whole dialog closes, the panel's refresh-button ref has already been cleared and the dialog's own return of the focus to its opener applies. This is BF-1064's rule for the capability card. The next request is not the target, because a second Enter would decide it.
+- **What it does not do.** The card knows only its own decision: if the dialog is closed and opened again while one runs, the request is offered again. On the desktop, until the key handler is changed (F453, BF-1172), a letter pressed without Ctrl, Alt or Meta while a button holds the focus opens a closed command line behind the dialog.
+- **Rejected.** The shared button in place of the card's two: it would change their font and width.
+
 ### BF-1174 -- a read position is saved after the answer, at what the read reached (2026-12-30, #2312)
 
 **Decision.** With the setting on, an agent's Ward Room position moves only after a think that answered; staying silent is an answer, and a think that the agent shed (AD-672) is not. It moves to the newest item the read saw, never to the current time, and never back. When more is unread than fits, the newest are shown, and one line says how many were left out and how old the oldest is. Notices that need no reply are shown once and say so.
