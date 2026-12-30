@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1945 -- AD-1379 slice 3a: an agent's view of its skills says what the record shows, not what it has done (2026-12-30, #1945)
+- **The wording.** "Used, on record" and "No use on record", and that the record can miss a use. It never says that the agent has not done something: most work of a role skill leaves no record today. This replaces the wording decided earlier, "I have not done it yet".
+- **Read for each prompt, beside the cached profile.** The proficiency gate reads the profile from onboarding. A fresh one there would change which skills load, so the section has a read of its own.
+- **Added after composition, in a module of its own.** The shared composition of standing orders keeps its signature and its other callers.
+- **Off by default, for a measurement.** The switch waits for the Captain's run of #1929.
+- **Rejected.** Levels, counts and dates in the text (the prompt would change with each use), and a tool that the agent must think to call.
+
 ### BF-1159 -- the Ward Room's coalescing window keeps the latest post of each author (2026-12-29, #2165 M22)
 
 **Decision.** One timer per thread, and behind it the latest post of each author. When the timer runs out they are routed one after another in the order of arrival. This narrows AD-616's "only last event routes" to the posts of one author.
