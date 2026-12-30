@@ -219,7 +219,8 @@ describe('BF-1153: what the bindings table says about a bound member', () => {
   it.each([
     { name: 'listed', list: [FRONT, SIDE], text: 'Side Cam', options: 3 },
     { name: 'not listed', list: [FRONT], text: "camera side-cam (not in this browser's list)", options: 2 },
-    { name: 'a list without ids', list: [camera('', '')], text: 'camera side-cam', options: 2 },
+    // BF-1162: 1, not 2. The entry without an id is no longer offered.
+    { name: 'a list without ids', list: [camera('', '')], text: 'camera side-cam', options: 1 },
     { name: 'no camera', list: [], text: 'camera side-cam', options: 1 },
   ])('B-5 [$name] the select names the bound camera', async ({ list, text, options }) => {
     bindings = { 'yeo-1': SIDE.deviceId, 'reed-1': '' };

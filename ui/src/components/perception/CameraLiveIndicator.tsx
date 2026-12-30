@@ -7,8 +7,8 @@
  * four-corner snap (BF-301) lets the Captain move it out of whatever menu
  * is currently active. Position persists in localStorage.
  *
- * Compact mounts it in the `flow` placement (BF-1153): a strip in the page's column, with the same badges and REVOKE. There
- * it has no corner to move to, no preview panel to open, and publishes no rect, because it covers nothing.
+ * Compact and Mobile mount it in the `flow` placement (BF-1153, BF-1161): a strip in the page's column, with the same badges
+ * and REVOKE. There it has no corner to move to, no preview panel to open, and publishes no rect, because it covers nothing.
  */
 import type { CSSProperties } from 'react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -22,6 +22,7 @@ import { stopScreenStream } from '../../hooks/useScreenStream';
 import { onTranscribing } from '../../audio/whisperStt';
 import { getTransformersSttStatus, onTransformersSttStatus } from '../../audio/transformersSttStatus';
 import { useInsetProducer } from '../ui/indicatorInset';
+import { size } from '../ui/tokens';
 import { FLOW_STYLE } from './flowStrip';
 
 const STROKE_AMBER = '#f0b060';
@@ -54,10 +55,13 @@ const CORNER_LABEL: Record<IndicatorCorner, string> = {
 interface CameraLiveIndicatorProps {
   /** `corner` (the default): fixed in the chosen corner. `flow`: a strip where it is mounted. */
   placement?: 'corner' | 'flow';
+  /** BF-1161: each REVOKE is at least the lane's minimum target high and wide. For a shell that is used by touch. */
+  touch?: boolean;
 }
 
-export default function CameraLiveIndicator({ placement = 'corner' }: CameraLiveIndicatorProps) {
+export default function CameraLiveIndicator({ placement = 'corner', touch = false }: CameraLiveIndicatorProps) {
   const flow = placement === 'flow';
+  const target = touch ? { minWidth: size.minTarget, minHeight: size.minTarget } : undefined;
   const active = useCameraStore((s) => s.active);
   // AD-733-2: screen subsystem state — independent lifecycle from camera.
   const screenActive = useScreenStore((s) => s.active);
@@ -386,8 +390,7 @@ export default function CameraLiveIndicator({ placement = 'corner' }: CameraLive
       </>}
       <button
         data-testid="camera-live-revoke"
-        onClick={() => { void stopCameraStream(); }}
-        style={{
+        onClick={() => { void stopCameraStream(); }} style={{ ...target,
           fontSize: 9,
           padding: '2px 6px',
           background: 'transparent',
@@ -447,8 +450,7 @@ export default function CameraLiveIndicator({ placement = 'corner' }: CameraLive
         </span>
         <button
           data-testid="screen-live-revoke"
-          onClick={() => { void stopScreenStream(); }}
-          style={{
+          onClick={() => { void stopScreenStream(); }} style={{ ...target,
             fontSize: 9,
             padding: '2px 6px',
             background: 'transparent',
