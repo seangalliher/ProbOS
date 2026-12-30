@@ -152,7 +152,18 @@ describe('AD-1216 explicit canonical provenance and shared actions', () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => json({}, 503)));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     await act(async () => useStore.getState().refreshPendingApprovals({ queues: ['capability'] }));
-    expect(screen.getByRole('button', { name: `Approve for request ${ID}` })).toBeDisabled();
+    // BF-1157 (#2034 F225): marked disabled, not natively disabled, so that it keeps its focus.
+    const unknown = screen.getByRole('button', { name: `Approve for request ${ID}` });
+    expect(unknown).not.toBeDisabled();
+    expect(unknown).toHaveAttribute('aria-disabled', 'true');
+    // The card refuses the press: no call goes out and no message appears.
+    const transport = vi.mocked(fetch);
+    const calls = transport.mock.calls.length;
+    unknown.focus();
+    await userEvent.setup().keyboard('{Enter}');
+    await act(async () => { fireEvent.click(unknown); });
+    expect(transport.mock.calls).toHaveLength(calls);
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText(/Request state is unknown or stale/)).toBeTruthy();
     expect(screen.queryByText('No longer actionable.')).toBeNull();
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => json({ view: 'actionable', requests: [] })));

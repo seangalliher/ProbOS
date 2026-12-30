@@ -149,7 +149,9 @@ for (const activation of ['pointer', 'keyboard'] as const) {
       await activate(dialog.getByRole('button', { name: 'Refresh capability requests', exact: true }));
       await expect.poll(() => failedReads).toBe(1);
       await expect(dialog.getByRole('status', { name: 'Capability requests status' })).toContainText('current count unknown');
-      await expect(retry).toBeEnabled();
+      // BF-1157 (#2034 F225): after a failed read the queue is unknown and the card refuses the press. This line expected an enabled
+      // button, which has been false since the shared card (AD-1212). Playwright counts `aria-disabled` as disabled.
+      await expect(retry).toBeDisabled();
       expect(posts).toBe(1);
       await page.screenshot({ path: testInfo.outputPath('approved-awaiting-fulfilment.png') });
 

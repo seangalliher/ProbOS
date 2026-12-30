@@ -11,14 +11,23 @@ import { EZRI, KIRA, fixtureStatus, installIssue1369Isolation, type Issue1369Iso
  * becomes disabled can lose focus to `body` (the HTML focus fixup rule), and a request that then leaves the queue never reaches the host's
  * `onRetired`, so keyboard focus stays on `body`. jsdom keeps focus on a disabled element, so only a browser shows it.
  *
- * Each case focuses Approve and presses Enter, holds the request open at the fixture (the decide POST; for E4 the queue GET), samples
- * `document.activeElement` after a double requestAnimationFrame (and again after a pause), releases the request, and samples where focus
- * lands. E1 is the Bridge Approvals dialog (a 404 that empties the queue), E2 the Service Record (a 404 and a success), E3 the chat
- * inline card (a 404 and a success), E4 the Service Record under a queue read with no decision (plus a report-only leg: where focus is
- * when a read holds a focused reason textbox). The hard assertions are the post-fix expectations (every hold sample is the pressed
- * button, every release lands on its target, the decide count), made with `expect.soft` so a failing focus assertion does not stop the
- * walk before its release. Run on the unfixed tree, a failing focus assertion is the measurement; the decision rule is section 5 of
- * prompts/bf-1064-pending-decision-focus.md. Report-only (an annotation and a file beside the test's output): the Chromium version,
+ * E1 to E4 focus Approve, start a request (Enter sends the decide POST; in E4 the page starts a queue GET), hold it open at the fixture,
+ * sample `document.activeElement` after a double requestAnimationFrame (and again after a pause), release the request, and sample where
+ * focus lands. E1 is the Bridge Approvals dialog (a 404 that empties the queue), E2 the Service Record (a 404 and a success), E3 the chat
+ * inline card (a 404 and a success), E4 the Service Record under a queue read with no decision. Their assertions on the held focus, the
+ * landing and the decide count are the post-fix expectations (every hold sample is Approve, every release lands on its target), made with
+ * `expect.soft` so a failing one does not stop the walk before its release.
+ *
+ * BF-1157 (#2034 F225) adds three cases. E5 (the Service Record) samples a focused field while a queue GET is held and after that read
+ * fails. E6 (the Service Record) samples a focused field while a decide POST is held, then goes over the fields with Shift+Tab. E7 (the
+ * Approvals dialog) samples Approve and Deny after a failed read. Those samples are soft assertions. E6's Shift+Tab steps and its focus
+ * after the 404 are hard, and so is what a field takes or keeps and what a press or Escape does. A hard failure in E5 or E6 before the
+ * release leaves the held request to the teardown, which answers it.
+ *
+ * Run on the unfixed tree, a failing focus assertion is the measurement; the decision rule is section 5 of
+ * prompts/bf-1064-pending-decision-focus.md for E1 to E4 and section 7 of
+ * prompts/bf-1157-the-request-cards-fields-and-buttons-keep-their-focus.md for E5 to E7. E5 to E7 report the Chromium version, their
+ * samples and the control's attributes. Report-only in E1 to E4 (an annotation and a file beside the test's output): the Chromium version,
  * the focusout events on the card (by phase: press, hold, release), the pressed button's disabled, aria-disabled and aria-busy during the
  * hold, and Approve's box at rest; the measurement file also lists every focusin and every programmatic focus() call with its caller.
  *
@@ -232,6 +241,15 @@ const ezriRequest = {
   payload: null, can_retry_fulfilment: false,
 };
 
+// BF-1157: the same request as an action, which can carry a standing approval, and the policy that allows one.
+const standingRequest = {
+  ...ezriRequest, kind: 'action', target: 'browser.click',
+  payload: {
+    tool_id: 'browser', action: 'click', params: { selector: '#send' }, scope_key: 'example.test', session_id: null, thread_id: 'thread-a',
+  },
+};
+const standingPolicy = { standing_rules_enabled: true, standing_rule_max_ttl_hours: 12, standing_rule_default_ttl_hours: 24 };
+
 // The request behind the notice: the chat card shows only a continue request whose payload names this thread (matchesMessage).
 const continueRequest = {
   id: CONTINUE_ID, agent_id: EZRI.id, kind: 'continue', target: 'Continue the survey of the nebula',
@@ -274,6 +292,10 @@ let decideGate: Deferred<Verdict>;
 let queueGate: Deferred<void> | null;
 let decideArrivals: number;
 let heldReads: number;
+// BF-1157: the held queue GET (the teardown answers it too), whether a queue GET is answered with a 503, and whether the policy is on.
+let heldGate: Deferred<void> | null;
+let readsFail: boolean;
+let standingOn: boolean;
 
 async function queueAnswer(): Promise<unknown> {
   const gate = queueGate;
@@ -282,7 +304,7 @@ async function queueAnswer(): Promise<unknown> {
     heldReads += 1;
     await gate.promise;
   }
-  return { view: 'actionable', requests: queueRows };
+  return readsFail ? fixtureStatus(503, { detail: 'down' }) : { view: 'actionable', requests: queueRows };
 }
 
 // An approval's receipt (parseCapabilityDecision): the same request, fulfilled and decided by the Captain; or the 404 of a request gone.
@@ -336,7 +358,8 @@ function fixtures(): Map<string, () => unknown> {
     ['GET /api/templates', answer({ templates: [] })],
     [`GET /api/work-items?assigned_to=${EZRI.id}&limit=101`, answer(emptyWorkPage)],
     [`GET /api/work-items?assigned_to=${EZRI.id}&status=done&limit=11`, answer(emptyWorkPage)],
-    ['GET /api/config', answer(configSnapshot)],
+    ['GET /api/config', () => (standingOn
+      ? { ...configSnapshot, config: { ...configSnapshot.config, approval_inbox: standingPolicy } } : configSnapshot)],
     ['GET /api/system/services', answer({ services: [] })],
     ['GET /api/crew/roster', answer(personnelRoster)],
     [RECORD, answer(ezriRecord)],
@@ -376,6 +399,9 @@ test.beforeEach(async ({ page: _page, context, baseURL }) => {
   queueGate = null;
   decideArrivals = 0;
   heldReads = 0;
+  heldGate = null;
+  readsFail = false;
+  standingOn = false;
   isolation = await installIssue1369Isolation(context, {
     baseURL, agents: [EZRI, KIRA], generation, assetPaths, fixtures: fixtures(),
   });
@@ -389,7 +415,7 @@ const DECIDE_REQUEST = /^POST \/api\/capability-requests\/[^/]+\/decide$/;
 test.afterEach(async ({}, testInfo) => {
   // A request still held at a fixture is answered before the context closes.
   decideGate.resolve('gone');
-  queueGate?.resolve();
+  heldGate?.resolve();
   const delivered = isolation.deliveries.map(delivery => delivery.key);
   const denied = isolation.deniedHttp.map(entry => entry.key);
   await attachJson(testInfo, 'isolation', {
@@ -427,6 +453,23 @@ async function openApp(page: Page): Promise<void> {
     { timeout: 45_000 },
   ).toBe(true);
   await expect.poll(() => rosterHolds(page, EZRI.id)).toBe(true);
+}
+
+// The Approvals dialog, opened from the Bridge by keyboard.
+async function openApprovals(page: Page): Promise<Locator> {
+  await openApp(page);
+  await launcher(page).focus();
+  await expect(launcher(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(bridge(page), 'the Bridge is open').not.toHaveAttribute('inert');
+  const row = bridge(page).getByTestId('bridge-approval-row');
+  await expect(row, 'the Bridge lists the pending request').toHaveCount(1);
+  await row.focus();
+  await expect(row).toBeFocused();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByTestId('approvals-center-panel');
+  await expect(dialog, 'the Approvals dialog is open and holds focus').toBeFocused();
+  return dialog;
 }
 
 // Ezri's service record with her pending request listed in its section.
@@ -525,6 +568,7 @@ async function sampleHold(page: Page, pressed: Locator): Promise<{ hold: string[
 async function holdQueueRead(page: Page, name: string): Promise<Deferred<void>> {
   const gate = deferred<void>();
   queueGate = gate;
+  heldGate = gate;
   await page.evaluate(() => {
     void (window as unknown as AppWindow).__store.getState().refreshPendingApprovals({ queues: ['capability'] });
   });
@@ -584,18 +628,7 @@ async function walk(page: Page, browser: Browser, testInfo: TestInfo, leg: Leg):
 
 test('E1 Bridge Approvals dialog: a keyboard press of Approve keeps focus while the decide POST is held, and a 404 that empties the queue lands focus on Refresh capability requests', async ({ page, browser }, testInfo) => {
   anchor = DECIDE_EZRI;
-  await openApp(page);
-  await launcher(page).focus();
-  await expect(launcher(page)).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(bridge(page), 'the Bridge is open').not.toHaveAttribute('inert');
-  const row = bridge(page).getByTestId('bridge-approval-row');
-  await expect(row, 'the Bridge lists the pending request').toHaveCount(1);
-  await row.focus();
-  await expect(row).toBeFocused();
-  await page.keyboard.press('Enter');
-  const dialog = page.getByTestId('approvals-center-panel');
-  await expect(dialog, 'the Approvals dialog is open and holds focus').toBeFocused();
+  const dialog = await openApprovals(page);
   await walk(page, browser, testInfo, {
     name: 'E1', approve: dialog.getByRole('button', { name: 'Approve', exact: true }), pressed: 'Approve', verdict: 'gone',
     target: 'Refresh capability requests',
@@ -686,29 +719,107 @@ test('E4 Service Record poll: a queue read held with Approve focused keeps focus
   });
 });
 
-test('E4 report-only: where focus is when a queue read is held with the reason textbox focused, and when the held textbox is focused during the read', async ({ page, browser }, testInfo) => {
-  anchor = RECORD;
-  const { region } = await openServiceRecord(page);
-  const reason = region.getByRole('textbox', { name: 'decision reason' });
-  await expect(reason, 'E4 report-only: the reason textbox is enabled before the read starts').toBeEnabled();
-  await reason.focus();
-  await expect(reason, 'E4 report-only: the reason textbox holds focus before the read starts').toBeFocused();
-  await recordFocusOut(page);
-  const gate = await holdQueueRead(page, 'E4 report-only');
-  await setPhase(page, 'hold');
-  const { hold, attributes } = await sampleHold(page, reason);
-  await reason.evaluate(element => { (element as HTMLElement).focus(); });
-  const afterFocusAttempt = await sampleFocus(page);
-  await setPhase(page, 'release');
-  gate.resolve();
-  await expect(reason, 'E4 report-only: the read is answered and the reason textbox is enabled again').toBeEnabled();
-  const afterRelease = await sampleFocus(page);
-  const focusout = await readFocusOut(page);
-  const focusin = await readFocusIn(page);
-  const focusCalls = await readFocusCalls(page);
-  expect.soft(decideArrivals, 'DECIDE E4 report-only: a read sends no decide POST').toBe(0);
-  expect.soft(decideDeliveries(), 'DECIDE E4 report-only: no decide POST was answered').toBe(0);
-  await reportOnly(testInfo, 'focus with the reason textbox focused before a held read', JSON.stringify(hold));
-  await reportOnly(testInfo, 'focus after a focus attempt on the reason textbox during the read', afterFocusAttempt);
-  await publish(testInfo, browser, 'E4 report-only', { hold, attributes, afterFocusAttempt, afterRelease, focusout, focusin, focusCalls });
-});
+// BF-1157: the card's three fields, by their accessible names.
+const REASON = 'decision reason';
+const STANDING = 'Grant standing approval';
+const LIFETIME = 'Standing lifetime in hours';
+const field = (region: Locator, label: string): Locator => region.locator(`[aria-label="${label}"]`);
+
+// The service record with a request that may carry a standing approval, its standing choice made and its lifetime shown.
+async function openStandingRequest(page: Page): Promise<{ region: Locator; approve: Locator }> {
+  queueRows = [standingRequest];
+  standingOn = true;
+  const opened = await openServiceRecord(page);
+  const standing = field(opened.region, STANDING);
+  await expect(standing, 'the policy allows a standing approval').toBeEnabled();
+  await standing.focus();
+  await page.keyboard.press('Space');
+  await expect(standing).toBeChecked();
+  await expect(field(opened.region, LIFETIME)).toHaveValue('12');
+  return opened;
+}
+
+for (const leg of [
+  { name: 'reason', label: REASON, keys: ['o', 'k'], took: (region: Locator) => expect(field(region, REASON)).toHaveValue('ok') },
+  { name: 'standing choice', label: STANDING, keys: ['Space'], took: (region: Locator) => expect(field(region, STANDING)).not.toBeChecked() },
+  { name: 'lifetime', label: LIFETIME, keys: ['ArrowDown'], took: (region: Locator) => expect(field(region, LIFETIME)).toHaveValue('11') },
+]) {
+  test(`E5 Service Record: the ${leg.name} keeps focus and takes input while a queue read is held, and keeps focus when the read fails`, async ({ page, browser }, testInfo) => {
+    anchor = RECORD;
+    const { region } = await openStandingRequest(page);
+    const target = field(region, leg.label);
+    await target.focus();
+    await expect(target, `E5 ${leg.name}: it holds focus before the read starts`).toBeFocused();
+    const gate = await holdQueueRead(page, `E5 ${leg.name}`);
+    const { hold, attributes } = await sampleHold(page, target);
+    await publish(testInfo, browser, `E5 ${leg.name}`, { hold, attributes });
+    expect.soft(hold, `FOCUS E5 ${leg.name} hold: every sample is the field`).toEqual(hold.map(() => leg.label));
+    for (const key of leg.keys) await page.keyboard.press(key);
+    await leg.took(region);
+    readsFail = true;
+    gate.resolve();
+    await expect(region.getByRole('status', { name: 'Pending capability requests status' }), `E5 ${leg.name}: the read failed`)
+      .toContainText('Unavailable.');
+    expect.soft(await sampleFocus(page, HOLD_DWELL_MS), `FOCUS E5 ${leg.name}: the failed read leaves the focus`).toBe(leg.label);
+    expect(decideArrivals, `DECIDE E5 ${leg.name}: a read sends no decide POST`).toBe(0);
+  });
+}
+
+for (const leg of [{ name: 'reason', label: REASON }, { name: 'lifetime', label: LIFETIME }]) {
+  test(`E6 Service Record: the ${leg.name} keeps focus when a decision starts, Shift+Tab reaches the three fields while the decide POST is held, their values hold still, and they can be changed after a 404`, async ({ page, browser }, testInfo) => {
+    anchor = DECIDE_EZRI;
+    const { region, approve } = await openStandingRequest(page);
+    await field(region, REASON).focus();
+    await page.keyboard.type('checked');
+    const target = field(region, leg.label);
+    await target.focus();
+    await expect(target, `E6 ${leg.name}: it holds focus before the decision starts`).toBeFocused();
+    // A dispatched click starts the decision without moving the focus to Approve.
+    await approve.dispatchEvent('click');
+    await expect.poll(() => decideArrivals, { message: `E6 ${leg.name}: the decide POST reached the fixture` }).toBe(1);
+    const { hold, attributes } = await sampleHold(page, target);
+    await publish(testInfo, browser, `E6 ${leg.name}`, { hold, attributes });
+    expect.soft(hold, `FOCUS E6 ${leg.name} hold: every sample is the field`).toEqual(hold.map(() => leg.label));
+    await approve.focus();
+    for (const step of [
+      { label: LIFETIME, keys: ['9', 'ArrowDown'] }, { label: STANDING, keys: ['Space'] }, { label: REASON, keys: ['x'] },
+    ]) {
+      await page.keyboard.press('Shift+Tab');
+      expect(await sampleFocus(page), `FOCUS E6 ${leg.name}: Shift+Tab reaches the field`).toBe(step.label);
+      for (const key of step.keys) await page.keyboard.press(key);
+    }
+    await expect(field(region, LIFETIME)).toHaveValue('12');
+    await expect(field(region, STANDING)).toBeChecked();
+    await expect(field(region, REASON)).toHaveValue('checked');
+    decideGate.resolve('gone');
+    await expect(region.getByRole('alert'), `E6 ${leg.name}: the decision failed`).toContainText('no longer actionable');
+    expect(await sampleFocus(page, HOLD_DWELL_MS), `FOCUS E6 ${leg.name}: the failed decision leaves the focus`).toBe(REASON);
+    await page.keyboard.press('End');
+    await page.keyboard.press('!');
+    await expect(field(region, REASON)).toHaveValue('checked!');
+    expect(isolation.deliveries.filter(delivery => DECIDE_REQUEST.test(delivery.key)).map(delivery => delivery.body))
+      .toEqual([{ approve: true, reason: 'checked', grant_standing: true, standing_ttl_hours: 12 }]);
+  });
+}
+
+for (const label of ['Approve', 'Deny']) {
+  test(`E7 Bridge Approvals dialog: ${label} keeps focus when a queue read fails, a press sends nothing, and Escape still closes the dialog`, async ({ page, browser }, testInfo) => {
+    anchor = QUEUE;
+    const dialog = await openApprovals(page);
+    const button = dialog.getByRole('button', { name: label, exact: true });
+    await button.focus();
+    await expect(button, `E7 ${label}: it holds focus before the read starts`).toBeFocused();
+    const gate = await holdQueueRead(page, `E7 ${label}`);
+    readsFail = true;
+    gate.resolve();
+    await expect(dialog.getByRole('status', { name: 'Capability requests status' }), `E7 ${label}: the read failed`).toContainText('Unavailable.');
+    const { hold, attributes } = await sampleHold(page, button);
+    await publish(testInfo, browser, `E7 ${label}`, { hold, attributes });
+    expect.soft(hold, `FOCUS E7 ${label}: every sample is the button`).toEqual(hold.map(() => label));
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByTestId('capability-request-card').getByRole('alert')).toHaveCount(0);
+    expect(decideArrivals, `DECIDE E7 ${label}: the press sent nothing`).toBe(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog, `E7 ${label}: Escape closed the dialog`).toHaveCount(0);
+  });
+}

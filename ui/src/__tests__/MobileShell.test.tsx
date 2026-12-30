@@ -9,6 +9,7 @@ import { StrictMode } from 'react';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import { useStore } from '../store/useStore';
 import type { Agent } from '../store/types';
+import { resolveEntryTarget } from '../entryRoute';
 
 // Mock heavy subsystems MobileShell transitively imports.
 vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: () => {} }));
@@ -55,6 +56,30 @@ afterEach(() => {
   localStorage.clear();
 });
 
+/** BF-1163: jsdom cannot navigate, so this address follows the browser's rules, as measured in Chromium. A `replace` to an
+ * address that has a fragment and differs only there loads nothing; one that removes the fragment, or changes more, loads;
+ * `reload` loads. `loads` holds the address of each load. There is no `assign`: the button must not add an entry to the
+ * history. */
+function pageAddress(start: string) {
+  let now = new URL(start);
+  const loads: string[] = [];
+  const location = {
+    get href() { return now.href; },
+    get origin() { return now.origin; },
+    get pathname() { return now.pathname; },
+    get search() { return now.search; },
+    get hash() { return now.hash; },
+    replace(to: string): void {
+      const next = new URL(to, now);
+      const sameDocument = next.href.includes('#') && next.href.split('#')[0] === now.href.split('#')[0];
+      now = next;
+      if (!sameDocument) loads.push(now.href);
+    },
+    reload(): void { loads.push(now.href); },
+  };
+  return { loads, location };
+}
+
 describe('AD-708b MobileShell', () => {
   it('renders the full-screen Yeo chat surface when Yeo is online', () => {
     useStore.setState({
@@ -78,21 +103,23 @@ describe('AD-708b MobileShell', () => {
     expect(screen.queryByTestId('profile-chat-stub')).not.toBeInTheDocument();
   });
 
-  it('the FULL HXI button forces the #desktop escape hatch', () => {
+  // BF-1163: this case asserted only that `replace` was called, and in a browser that call loaded nothing.
+  it.each([
+    ['a plain address', 'http://localhost/', 'http://localhost/#desktop'],
+    ['a query and a view', 'http://localhost/?token=t#view=agents', 'http://localhost/?token=t#desktop'],
+  ])('F-1 [%s] FULL HXI loads the page once, at the address of the full HXI', (_name, start, expected) => {
     useStore.setState({
       agents: new Map([['yeo-id', { id: 'yeo-id', callsign: 'Yeo' } as any]]),
     });
-    const replace = vi.fn();
+    const page = pageAddress(start);
     const originalLocation = window.location;
-    Object.defineProperty(window, 'location', {
-      configurable: true,
-      value: { href: 'http://localhost/', hash: '', replace },
-    });
+    Object.defineProperty(window, 'location', { configurable: true, value: page.location });
     try {
       render(<MobileShell />);
-      fireEvent.click(screen.getByText('FULL HXI'));
-      expect(replace).toHaveBeenCalledTimes(1);
-      expect(String(replace.mock.calls[0][0])).toContain('#desktop');
+      expect(resolveEntryTarget(window.location.hash, true), 'premise: a phone gets Mobile here').toBe('mobile');
+      fireEvent.click(screen.getByRole('button', { name: 'FULL HXI' }));
+      expect(page.loads).toEqual([expected]);
+      expect(resolveEntryTarget(new URL(page.loads[0]).hash, true)).toBe('desktop');
     } finally {
       Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
     }
