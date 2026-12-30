@@ -1943,6 +1943,19 @@ async def shutdown(
             )
         runtime.board_reconciler_ticker = None
 
+    # BF-1165 (#1419 F-1): end the board passes that others began (a removal's event, local or over NATS; an intent)
+    # before the store they write is stopped below. NATS stops later than the store, so the Quartermaster itself
+    # refuses what still arrives.
+    quartermaster = getattr(runtime, "board_quartermaster", None)
+    if quartermaster is not None:
+        try:
+            await quartermaster.stop_passes()
+        except Exception:
+            logger.warning(
+                "BF-1165: board_quartermaster.stop_passes() failed; a board pass may outlive its store", exc_info=True
+            )
+        runtime.board_quartermaster = None
+
     # AD-1230: stop holding degraded turns. ``stop()`` posts into every thread
     # that is still waiting — the Captain was promised an answer, so a restart
     # must say so rather than drop the promise silently.

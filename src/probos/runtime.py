@@ -699,7 +699,10 @@ class ProbOSRuntime:
         self._sqlite_backup_task: asyncio.Task[None] | None = None
 
         # --- Substrate ---
-        self.registry = AgentRegistry()
+        # BF-1165 (#1419 F-1): a removal reaches the listeners. At shutdown every member leaves, and that is not news.
+        self.registry = AgentRegistry(
+            emit_event=lambda event_type, data: None if self._shutdown_started else self.emit_event(event_type, data),
+        )
         # AD-1240: the workspace tool-result owner. Typed-unavailable until Phase 1 of
         # start() replaces it with the started store; never ambient storage.
         self.workspace_results: WorkspaceResults = UnavailableWorkspaceResults()
