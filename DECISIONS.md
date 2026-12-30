@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1437 -- open channels are open to the crew, on request (2026-12-30, #2315)
+
+**Decision.** The Captain (2026-12-29): any crew member may read any channel that is not a direct message, whatever the rank or department. The lookup by id carries the rule; membership still decides who gets notices.
+
+**Who is crew here.** A member of at least one channel that is not a DM, which startup makes every crew agent. Membership was also what kept an unknown id out, so the rule may not simply stop asking.
+
+**Rejected.** No test at all for open channels (any string could read them); a crew test handed in from the runtime (more wiring, the same answer); subscribing everyone to everything (live notices).
+
+**Changes.** AD-1347 S4's rule for channels that are not DMs. Its DM rule stands.
+
 ### BF-1169 -- memories answer only to a named agent (2026-12-30, #2313)
 
 **Decision.** The Oracle's Tier 1 returns nothing for a query that names no agent, and nothing from a store that cannot search by agent. A ship-wide read of episodes is not an Oracle query: the Captain's commands make it themselves.

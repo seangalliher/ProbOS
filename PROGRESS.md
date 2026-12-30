@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**AD-1437 (2026-12-30), #2315 -- any crew member can look up a record of a channel that is not a DM.**
+- **Why.** A crew member with the id of another department's thread was told that it does not exist. The Captain wants it scoped as it would be for a person on a ship.
+- **Change.** The Ward Room lookup opens a record of a ship, department or custom channel to anyone aboard: a member of at least one such channel. A direct message stays with its members and its authors.
+- **Reach.** Reading by id, on request. Nobody is subscribed and no notice is sent. Ship's Records keep their classification gate. Listing a channel is #2318.
+- **Shown by.** `tests/test_ad1437_crew_read_open_channels.py`.
+
 **BF-1169 (2026-12-30), #2313 slice 1 -- an Oracle query without an agent id returns no one's memories.**
 - **Why.** A query that named no agent searched the whole crew's memories. `GET /oracle` sends no id unless it is given one.
 - **Change.** Tier 1 answers only for a named agent; the shared tiers are searched as before.
