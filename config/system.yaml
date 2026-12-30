@@ -2547,9 +2547,10 @@ group_chat:
   # (the same is_converged primitive the facilitator uses) each corroborated
   # agent earns a SMALL positive trust outcome, topic-tagged and verified by a
   # DIFFERENT agent (no self-sourcing), via the synchronous record_outcome.
-  # Bounded (<= max_outcomes x small weight). Pydantic default False; enabled
-  # here for the live system.
-  conversation_trust_enabled: true
+  # Bounded (<= max_outcomes x small weight). Off, as the Pydantic default: the
+  # Captain decided on 2026-12-29 (#2314, decision 1 on #2076) that agreement is
+  # neither penalized nor rewarded.
+  conversation_trust_enabled: false
 desktop:
   enabled: false
   tray_autostart: true

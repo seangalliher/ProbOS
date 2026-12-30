@@ -255,8 +255,8 @@ async def test_cmd_search_uses_oracle_and_keeps_stats_panel() -> None:
     await cmd_search(runtime, console, "foo")
     oracle.query.assert_awaited_once()
     kwargs = oracle.query.call_args.kwargs
-    # BF-675 (DD-4): Tier 5 no longer carries episodes, so /search requests the
-    # episodic tier explicitly to keep the Captain's results unchanged.
+    # BF-1169 (#2313): the Oracle gives a query without an agent id no episodes, and
+    # /search reads them itself. It still names both tiers: that sets the Oracle's cap.
     assert kwargs.get("tiers") == ["semantic", "episodic"]
     layer.stats.assert_called_once()
     console.print.assert_called()

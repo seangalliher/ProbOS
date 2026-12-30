@@ -6,9 +6,11 @@ monthly ``ward_room_archive_<month>.jsonl`` files (AD-416), and nothing read the
 
 ``WardRoomRecordLookup`` is that read. It finds candidates by id prefix (the live
 ``threads`` and ``posts`` tables, then a bounded scan of the archive) and keeps only the
-ones the asker may see, by AD-621's rule: a member of the record's channel sees it, and
-in a DM channel an author of the thread or of a post in it does too (AD-485's Captain
-DM channels are created with no membership rows). A record the asker may not see is
+ones the asker may see (AD-1437, #2315). A record in a ship, department or custom channel is
+open to anyone aboard, whatever the rank or department: a member of at least one channel that
+is not a DM. A DM record is open to a member of that channel and to an author of the thread
+or of a post in it (AD-485's Captain DM channels are created with no membership rows), and
+to no one else. Reading makes nobody a member. A record the asker may not see is
 reported exactly as one that does not exist. A blank asker, a visiting officer and a
 sovereign id that resolves to no slot are refused: no one is assumed.
 
@@ -182,9 +184,11 @@ class LookupResult:
 
 
 class ChannelReader(Protocol):
-    """``ChannelManager.get_channel``: a channel by id, or None."""
+    """``ChannelManager``'s two reads: a channel by id, or None; and the channels an agent is a member of."""
 
     async def get_channel(self, channel_id: str) -> Any: ...
+
+    async def list_channels(self, agent_id: str | None = None) -> list[Any]: ...
 
 
 class MemberReader(Protocol):
@@ -790,14 +794,29 @@ class WardRoomRecordLookup:
         return LookupResult(LOOKUP_NOT_FOUND, ref, (), complete)
 
     async def _visible(self, requester: str, candidates: list[LookupCandidate]) -> list[LookupMatch]:
-        """AD-621's rule for each candidate; an unknown channel is visible to no one."""
+        """AD-1437's rule for each candidate; an unknown channel is visible to no one."""
         visible: list[LookupMatch] = []
+        aboard: bool | None = None  # asked at most once a call, and only for a record outside a DM
         for candidate in candidates:
             channel = await self._channels.get_channel(candidate.channel_id)
             if channel is None:
                 continue
-            members = await self._members.get_channel_subscriber_ids(candidate.channel_id)
-            in_dm = channel.channel_type == _DM_CHANNEL_TYPE and requester in candidate.participants
-            if requester in members or in_dm:
+            if channel.channel_type == _DM_CHANNEL_TYPE:
+                members = await self._members.get_channel_subscriber_ids(candidate.channel_id)
+                allowed = requester in members or requester in candidate.participants
+            else:
+                if aboard is None:
+                    aboard = await self._aboard(requester)
+                allowed = aboard
+            if allowed:
                 visible.append(LookupMatch(candidate=candidate, channel_name=channel.name))
         return visible
+
+    async def _aboard(self, requester: str) -> bool:
+        """Whether ``requester`` is a member of any channel that is not a DM, as startup makes every crew agent.
+
+        ``_requester`` accepts any string that is no sovereign id, so this is what keeps an id that belongs to nobody,
+        and the word ``captain``, from reading the ship's channels.
+        """
+        channels = await self._channels.list_channels(requester)
+        return any(channel.channel_type != _DM_CHANNEL_TYPE for channel in channels)

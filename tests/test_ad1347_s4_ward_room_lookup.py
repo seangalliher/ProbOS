@@ -101,10 +101,10 @@ async def _prune_all(wr: Any, archive: Path) -> None:
     await wr.prune_old_threads(retention_days=-1, retention_days_endorsed=-1, archive_path=str(archive / MONTH))
 
 
-def _archive_line(thread_id: str, channel_id: str, *, body: str = "archived body") -> str:
+def _archive_line(thread_id: str, channel_id: str, *, body: str = "archived body", author: str = FORGE) -> str:
     """One record in the writer's shape (``ThreadManager.prune_old_threads``, ``json.dumps`` defaults)."""
     return json.dumps({
-        "thread_id": thread_id, "channel_id": channel_id, "author_id": FORGE,
+        "thread_id": thread_id, "channel_id": channel_id, "author_id": author,
         "author_callsign": "Forge", "title": f"Title {thread_id[:8]}", "body": body,
         "created_at": 1760000000.0, "last_activity": 1760000000.0, "thread_mode": "discuss",
         "net_score": 0, "reply_count": 0, "posts": [], "pruned_at": 1760600000.0,
@@ -186,7 +186,7 @@ async def test_a_post_is_found_by_its_own_id_live_and_archived(tmp_path: Path) -
     await wr.stop()
 
 
-async def test_a_department_thread_is_invisible_outside_its_members_and_reads_as_absent(tmp_path: Path) -> None:
+async def test_a_department_thread_is_open_to_the_crew_and_reads_as_absent_to_anyone_else(tmp_path: Path) -> None:
     wr = await _ward_room(tmp_path)
     archive = tmp_path / "ward_room_archive"
     await _attach_archive(wr, archive)
@@ -198,13 +198,14 @@ async def test_a_department_thread_is_invisible_outside_its_members_and_reads_as
     for stage in ("live", "archived"):
         if stage == "archived":
             await _prune_all(wr, archive)
-        for outsider in (CHAPEL, WORF):
+        for outsider in (WORF, "captain"):
             hidden = await wr.lookup_record(outsider, ref)
             absent = await wr.lookup_record(outsider, absent_ref)
             assert (hidden.outcome, hidden.matches, hidden.complete) == (LOOKUP_NOT_FOUND, (), True), (stage, outsider)
             assert (absent.outcome, absent.matches, absent.complete) == (LOOKUP_NOT_FOUND, (), True), (stage, outsider)
             assert render_lookup(hidden).replace(ref, "<id>") == render_lookup(absent).replace(absent_ref, "<id>")
-        assert (await wr.lookup_record(LAFORGE, ref)).outcome == LOOKUP_FOUND, stage
+        for crew in (LAFORGE, CHAPEL):  # AD-1437 (#2315): a Medical member reads it too
+            assert (await wr.lookup_record(crew, ref)).outcome == LOOKUP_FOUND, (stage, crew)
     await wr.stop()
 
 
@@ -295,13 +296,13 @@ async def test_only_visible_records_count_toward_a_match_or_an_ambiguity(tmp_pat
     archive = tmp_path / "ward_room_archive"
     await _attach_archive(wr, archive)
     engineering = await wr.get_channel_by_department("engineering")
-    medical = await wr.get_channel_by_department("medical")
+    dm = await wr.get_or_create_dm_channel(CHAPEL, LAFORGE, "Chapel", "LaForge")
     archive.mkdir(parents=True, exist_ok=True)
     (archive / MONTH).write_text(
         _archive_line("abcdef01-0000-4000-8000-00000000000a", engineering.id)
         + _archive_line("abcdef01-0000-4000-8000-00000000000b", engineering.id)
         + _archive_line("abcdef02-0000-4000-8000-00000000000a", engineering.id, body="engineering record")
-        + _archive_line("abcdef02-0000-4000-8000-00000000000b", medical.id, body="medical record"),
+        + _archive_line("abcdef02-0000-4000-8000-00000000000b", dm.id, body="private record", author=CHAPEL),
         encoding="utf-8",
     )
 
@@ -310,9 +311,9 @@ async def test_only_visible_records_count_toward_a_match_or_an_ambiguity(tmp_pat
     assert "abcdef01-0000-4000-8000-00000000000a" in render_lookup(both)
     forge = await wr.lookup_record(FORGE, "abcdef02")
     chapel = await wr.lookup_record(CHAPEL, "abcdef02")
-    assert forge.outcome == LOOKUP_FOUND and chapel.outcome == LOOKUP_FOUND
-    assert "engineering record" in render_lookup(forge) and "medical record" not in render_lookup(forge)
-    assert "medical record" in render_lookup(chapel)
+    assert forge.outcome == LOOKUP_FOUND and chapel.outcome == LOOKUP_AMBIGUOUS
+    assert "engineering record" in render_lookup(forge) and "private record" not in render_lookup(forge)
+    assert len(chapel.matches) == 2, "a party to the DM sees both"
     assert (await wr.lookup_record(WORF, "abcdef02")).outcome == LOOKUP_NOT_FOUND
     await wr.stop()
 
@@ -457,10 +458,10 @@ async def test_hidden_archived_records_sharing_a_prefix_change_nothing_a_non_mem
     archive = tmp_path / "ward_room_archive"
     await _attach_archive(wr, archive)
     engineering = await wr.get_channel_by_department("engineering")
-    medical = await wr.get_channel_by_department("medical")
+    dm = await wr.get_or_create_dm_channel(CHAPEL, LAFORGE, "Chapel", "LaForge")
     archive.mkdir(parents=True, exist_ok=True)
     hidden_lines = "".join(
-        _archive_line(f"abcdef{prefix}-0000-4000-8000-00000000000{n}", medical.id)
+        _archive_line(f"abcdef{prefix}-0000-4000-8000-00000000000{n}", dm.id, author=CHAPEL)
         for prefix in ("03", "05") for n in range(4)
     )
     (archive / MONTH).write_text(
@@ -484,8 +485,8 @@ async def test_hidden_live_threads_sharing_a_prefix_do_not_crowd_out_a_visible_o
     wr = await _ward_room(tmp_path)
     await _attach_archive(wr, tmp_path / "never-written")
     engineering = await wr.get_channel_by_department("engineering")
-    medical = await wr.get_channel_by_department("medical")
-    made = [await wr.create_thread(medical.id, CHAPEL, f"Medical {n}", "sickbay", author_callsign="Chapel") for n in range(4)]
+    dm = await wr.get_or_create_dm_channel(CHAPEL, LAFORGE, "Chapel", "LaForge")
+    made = [await wr.create_thread(dm.id, CHAPEL, f"Private {n}", "sickbay", author_callsign="Chapel") for n in range(4)]
     made.append(await wr.create_thread(engineering.id, FORGE, "Engineering", "the visible one", author_callsign="Forge"))
     crafted = [f"abcdef06-0000-4000-8000-00000000000{n}" for n in range(4)] + ["abcdef06-0000-4000-8000-0000000000ff"]
     connection = sqlite3.connect(str(tmp_path / "wr.db"))
@@ -545,11 +546,11 @@ async def test_an_ambiguity_lists_four_visible_matches_and_counts_only_the_visib
     archive = tmp_path / "ward_room_archive"
     await _attach_archive(wr, archive)
     engineering = await wr.get_channel_by_department("engineering")
-    medical = await wr.get_channel_by_department("medical")
+    dm = await wr.get_or_create_dm_channel(CHAPEL, LAFORGE, "Chapel", "LaForge")  # its record is the one not counted
     archive.mkdir(parents=True, exist_ok=True)
     (archive / MONTH).write_text(
         "".join(_archive_line(f"abcdef0a-0000-4000-8000-00000000000{n}", engineering.id) for n in range(6))
-        + _archive_line("abcdef0a-0000-4000-8000-0000000000ff", medical.id),
+        + _archive_line("abcdef0a-0000-4000-8000-0000000000ff", dm.id, author=CHAPEL),
         encoding="utf-8",
     )
 

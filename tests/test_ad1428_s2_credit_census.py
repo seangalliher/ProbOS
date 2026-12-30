@@ -39,7 +39,7 @@ CLASSES: dict[str, str] = {
     "peer-or-device": "the trust record of a federation peer or a device, not a crew agent",
     "social-link": "a REL_SOCIAL link strengthened on contact (a reply, a mention, a DM), whatever the message says",
     "peer-judgment": "a peer's vote on a post credits or debits the post's author, never the voter",
-    "pending-captain": "rewards agreement; recorded as the one exception until the Captain decides",
+    "turned-off": "would reward agreement; config/system.yaml keeps its flag off, as the Captain decided",
 }
 
 
@@ -97,11 +97,11 @@ CREDIT_CENSUS: dict[tuple[str, str, str], Row] = {
     ("src/probos/proactive.py", "record_outcome", ""): Row(2, "own-measure",
         "AD-414: a proactive think that ran (with its duty bonus), and a cycle that ends in silence while "
         "trust_no_response_weight is above 0; neither reads what a peer said"),
-    (_THREAD_FANOUT, "record_outcome", ""): Row(1, "pending-captain",
-        "AD-958 _record_conversation_trust: a converged group chat credits its distinct contributors, sorted and "
-        "capped at conversation_trust_max_outcomes (default 4), which rewards agreement. config/system.yaml arms it. "
-        "The Captain's decision 1 on #2076 (disarm conversation_trust_enabled, or keep it as a recorded exception) "
-        "is pending; this row records the exception and decides nothing"),
+    (_THREAD_FANOUT, "record_outcome", ""): Row(1, "turned-off",
+        "AD-958 _record_conversation_trust: a converged group chat would credit its distinct contributors, sorted and "
+        "capped at conversation_trust_max_outcomes (default 4), which rewards agreement. The Captain's decision 1 on "
+        "#2076 (2026-12-29, #2314) turned it off: conversation_trust_enabled is false in config/system.yaml and in "
+        "the model, so the call is not reached"),
     ("src/probos/runtime.py", "record_interaction", DEFAULT_REL): Row(2, "routing-weight",
         "an intent name to the agent that served it, by the result's success"),
     ("src/probos/runtime.py", "record_outcome", ""): Row(3, "verified-result",
@@ -269,12 +269,14 @@ def test_every_row_has_a_known_class_and_a_reason_and_only_social_links_are_soci
         assert (key[2] in {"REL_SOCIAL", "'social'"}) is (row.kind == "social-link"), key
 
 
-def test_the_conversation_credit_is_the_one_recorded_exception_and_waits_on_the_captain() -> None:
-    """C5: AD-958 is recorded, not decided: one pending-captain row, held by _record_conversation_trust."""
-    pending = {key: row for key, row in CREDIT_CENSUS.items() if row.kind == "pending-captain"}
-    assert list(pending) == [(_THREAD_FANOUT, "record_outcome", "")]
-    reason = pending[(_THREAD_FANOUT, "record_outcome", "")].reason
+def test_the_conversation_credit_is_the_one_call_that_rewards_agreement_and_it_is_turned_off() -> None:
+    """C5: AD-958 is decided (#2314): one turned-off row, held by _record_conversation_trust, and the shipped flag."""
+    turned_off = {key: row for key, row in CREDIT_CENSUS.items() if row.kind == "turned-off"}
+    assert list(turned_off) == [(_THREAD_FANOUT, "record_outcome", "")]
+    reason = turned_off[(_THREAD_FANOUT, "record_outcome", "")].reason
     assert "#2076" in reason and "Captain" in reason and "AD-958" in reason
+    shipped = (_REPO / "config" / "system.yaml").read_text(encoding="utf-8")
+    assert shipped.count("\n  conversation_trust_enabled: false\n") == 1
     tree = ast.parse(_sources()[_THREAD_FANOUT])
     holders = [
         fn.name for fn in tree.body

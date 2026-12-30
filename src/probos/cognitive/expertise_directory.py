@@ -1,8 +1,8 @@
 """AD-600: Transactive Memory -- Cross-Agent Expertise Routing.
 
 In-memory directory tracking which agents are expert on which topics.
-Built from dream-cycle clustering. Used by OracleService to narrow
-queries to top-k relevant agent shards instead of scanning all agents.
+Written by the dream cycle. It has no reader since BF-1169 (#2313): it may
+name who knows about a topic, but it may not open that agent's memories.
 """
 
 from __future__ import annotations
