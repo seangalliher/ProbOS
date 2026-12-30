@@ -533,9 +533,9 @@ class WardRoomService(EventEmitterMixin):
     async def unsubscribe(self, agent_id: str, channel_id: str) -> None:
         await self._messages.unsubscribe(agent_id, channel_id)
 
-    async def update_last_seen(self, agent_id: str, channel_id: str) -> None:
+    async def update_last_seen(self, agent_id: str, channel_id: str, *, up_to: float | None = None) -> None:
         self._require_visitor(agent_id, CAP_WARD_ROOM_READ, "update_last_seen")  # BF-903
-        await self._messages.update_last_seen(agent_id, channel_id)
+        await self._messages.update_last_seen(agent_id, channel_id, up_to=up_to)
 
     async def get_unread_counts(self, agent_id: str) -> dict[str, int]:
         self._require_visitor(agent_id, CAP_WARD_ROOM_READ, "get_unread_counts")  # BF-903

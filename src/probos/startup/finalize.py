@@ -4561,7 +4561,7 @@ def _wire_ward_room_read_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
     from probos.cognitive.journal import CognitiveJournal
     from probos.cognitive.ward_room_read_shadow import WardRoomReadShadow
 
-    if config.proactive_cognitive.ward_room_read_positions != "count":
+    if config.proactive_cognitive.ward_room_read_positions not in ("count", "saved"):
         return None
     journal = getattr(runtime, "cognitive_journal", None)
     if not runtime.ward_room or not issubclass(type(journal), CognitiveJournal):
@@ -4869,6 +4869,8 @@ async def finalize_startup(
             build_divergence_conflicts(config.belief_revision, registry=runtime.registry)
         )
         proactive_loop.set_ward_room_read_shadow(_ward_room_reads)  # AD-1438: None (the default setting) counts nothing
+        # BF-1174 (#2312): only "saved" reads from the saved position; it does not need the counter to be there.
+        proactive_loop.set_read_from_saved_position(config.proactive_cognitive.ward_room_read_positions == "saved")
         await proactive_loop.start()
         logger.info("proactive-cognitive-loop started (interval=%ss)", config.proactive_cognitive.interval_seconds)
 

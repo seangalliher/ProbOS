@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Final
 
 from probos.ward_room.unread import ResponseLog, awaiting_items
@@ -92,11 +92,18 @@ class WardRoomReadShadow:
         shown: Collection[str],
         router: ResponseLog | None,
         left_out: Collection[str] = frozenset(),
+        not_waiting: Collection[str] = frozenset(),
+        floors: Mapping[str, tuple[float, str]] | None = None,
     ) -> None:
         """Count what each marker passed since ``before``, and write the corrections that wait, of any agent.
 
         ``own`` gives the names the agent posts under. It is called in here, so that a lookup that raises costs the
         count and not the think. ``left_out`` holds the posts the agent was told it was not shown (BF-1174, #2312).
+
+        The windows are listed here again, after the think, and by then retention may have deleted posts and the router
+        forgotten answers. So BF-1174 also hands over what its own list held: ``not_waiting``, the posts that did not
+        wait for the agent then, and ``floors``, channel id -> the time and id of the oldest item of a full list; the
+        agent was told that nothing older was counted. Neither kind is counted. Any other post still is.
         """
         try:
             for post_id in shown:
@@ -111,7 +118,12 @@ class WardRoomReadShadow:
                 if new <= old:
                     continue
                 items = await self._ward_room.list_items_between(agent_id, channel_id, old, new)
-                waiting = awaiting_items(items, agent_id=agent_id, own=names, router=router)
+                floor = (floors or {}).get(channel_id)
+                waiting = [
+                    item for item in awaiting_items(items, agent_id=agent_id, own=names, router=router)
+                    if item["post_id"] not in not_waiting
+                    and (floor is None or (item["created_at"], item["post_id"]) >= floor)
+                ]
                 if not waiting:
                     continue
                 counts, unseen = self._tally(agent_id, waiting, shown, left_out)

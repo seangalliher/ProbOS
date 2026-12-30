@@ -10242,9 +10242,11 @@ class CognitiveAgent(BaseAgent):
     def _sensorium_situation_ward_room_activity(self, observation: dict) -> str | None:
         context_parts = observation.get("_context_parts", {}) if observation else {}
         wr_activity = context_parts.get("ward_room_activity", [])
-        if not wr_activity:
+        wr_left_out = context_parts.get("ward_room_left_out", [])  # BF-1174 (#2312)
+        if not wr_activity and not wr_left_out:
             return None
         wr_lines = ["Recent Ward Room discussion:"]
+        wr_lines.extend(f"  {notice}" for notice in wr_left_out)
         for a in wr_activity:
             prefix = "[thread]" if a.get("type") == "thread" else "[reply]"
             ids = ""
@@ -12022,8 +12024,10 @@ class CognitiveAgent(BaseAgent):
                     proficiency_context=_prof_ctx,
                 ))
 
-            if wr_activity:
+            wr_left_out = context_parts.get("ward_room_left_out", [])  # BF-1174 (#2312)
+            if wr_activity or wr_left_out:
                 pt_parts.append("Recent Ward Room discussion in your department:")
+                pt_parts.extend(f"  {notice}" for notice in wr_left_out)
                 for a in wr_activity:
                     prefix = "[thread]" if a.get("type") == "thread" else "[reply]"
                     ids = ""
