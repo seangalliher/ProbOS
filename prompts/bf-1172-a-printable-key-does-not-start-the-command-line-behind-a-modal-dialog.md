@@ -1,9 +1,9 @@
 # BF-1172 -- a printable key does not start the command line behind a modal dialog
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-30
-**Revised by:** the HXI orchestrator, 2026-12-30, after round 1 of the contract review (five findings, R1 to R5: the tree predicates of the result table's rows 3 and 4, the lab copy of `openApprovals` that asserted the focus before the first sample could be recorded, the browser census that missed the specs typing with `pressSequentially`, the conditions the follow-up rows had lost, and the 50 ms timer worded as a time of focus) and after round 2, a review of that repair (one P4 text finding: the follow-up rows' lead sentence said "no `aria-modal` element" where the handler tests for `aria-modal="true"`)
+**Revised by:** the HXI orchestrator, 2026-12-30, after round 1 of the contract review (five findings, R1 to R5: the tree predicates of the result table's rows 3 and 4, the lab copy of `openApprovals` that asserted the focus before the first sample could be recorded, the browser census that missed the specs typing with `pressSequentially`, the conditions the follow-up rows had lost, and the 50 ms timer worded as a time of focus) and after round 2, a review of that repair (one P4 text finding: the follow-up rows' lead sentence said "no `aria-modal` element" where the handler tests for `aria-modal="true"`), and after round 1 of the code review (three findings: two P3 on TA, a network double that accepted any request and a teardown that left the command line's timers running, and one P4 on section 5, whose browser census lacked a spec that presses Space on a button)
 
-**Status:** revision 1b, after contract review round 2
+**Status:** revision 1c, after code review round 1
 **Issue:** #2034 (F453). It stays open.
 **Depends on:** nothing. BF-1171 and BF-1173 may merge before or after it: no code file is shared.
 **Tests:** 8 new runs in 1 new file. No existing test changes and none is retired.
@@ -81,8 +81,8 @@ On the desktop, typing no longer opens the command line while a modal dialog is 
 
 ```tsx
 /** BF-1172 (#2034 F453): a printable key does not start the command line behind a modal dialog. App, its key handler, the
- * command line, the Approvals dialog and the stores are real. Every request is answered with a 503. What the Captain sees is
- * measured in a browser: section 12 of the contract
+ * command line, the Approvals dialog and the stores are real. Every request is answered with a 503, and one that is not in
+ * READS fails the case. What the Captain sees is measured in a browser: section 12 of the contract
  * `prompts/bf-1172-a-printable-key-does-not-start-the-command-line-behind-a-modal-dialog.md`. */
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -132,21 +132,42 @@ function expectNothingOpened(): void {
   expect(useStore.getState().pendingChar).toBe('');
 }
 
+/** The reads that the App makes in these cases. */
+const READS = new Set([
+  'GET /api/config',
+  'GET /api/config/avatars-enabled',
+  'GET /api/hearing/state',
+  'GET /api/system/extensions',
+  'GET /api/capability-requests/actionable',
+  'GET /api/skill-requests?status=pending',
+]);
+let unexpected: string[] = [];
+
+/** Answers every request with a 503 and notes one that is not in READS. Throwing would not fail the case: the App's reads catch it. */
+async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const key = `${init?.method ?? 'GET'} ${String(input)}`;
+  if (!READS.has(key)) unexpected.push(key);
+  return new Response('{}', { status: 503 });
+}
+
 beforeEach(() => {
+  unexpected = [];
   localStorage.clear();
   useSettingsStore.setState(useSettingsStore.getInitialState(), true);
   useStore.setState({ ...useStore.getInitialState(), voiceEnabled: false, wakeWordEnabled: false, bridgeOpen: false }, true);
-  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 503 })));
+  vi.stubGlobal('fetch', vi.fn(network));
 });
 
 afterEach(async () => {
   cleanup();
-  await act(async () => {});
+  // The command line does not cancel its timers when it unmounts: 50, 100 and 150 ms (IntentSurface.tsx:188, 202, 2342).
+  await act(async () => { await new Promise<void>((resolve) => { setTimeout(resolve, 200); }); });
   useStore.getState().cancelPendingApprovals();
   vi.unstubAllGlobals();
   useStore.setState(useStore.getInitialState(), true);
   useSettingsStore.setState(useSettingsStore.getInitialState(), true);
   localStorage.clear();
+  expect(unexpected).toEqual([]);
 });
 
 describe('BF-1172: a printable key and a modal dialog', () => {
@@ -222,6 +243,8 @@ describe('BF-1172: a printable key and a modal dialog', () => {
 | K-4 | passes: a control |
 | K-5 | fails: the line is open again, with `x` |
 
+- **The network double.** The App is mounted nearly whole, so TA lists the six reads that it makes in these cases and answers each with a 503. A write, or a read that is not listed, is answered the same way, noted, and fails the case after its cleanup. The double does not throw: the App's reads catch a failure, so a throw would not fail the case. If the App gets a new read of its own that has nothing to do with this change, add one line to `READS`.
+
 ## 5. Enumeration
 
 **Dialogs.** 12 elements in 10 production files carry a dialog role. No menu does. `<dialog` and `showModal` do not occur.
@@ -251,7 +274,7 @@ describe('BF-1172: a printable key and a modal dialog', () => {
 | State when a printable key is pressed | Specs | Now |
 |---|---|---|
 | focus on the page, no modal dialog, to open the line | `ad1308s2-host`:239 only (the Bridge is shown beside it) | unchanged; run once (section 12) |
-| focus on a field or a control | `ad1202-bridge-stations`, `ad1308s3a-lifecycle`, `ad1308s3e-closing`, `ad1312s2-knowledge`, `ad1312s3-settings`, `bf1064-pending-focus`, `conversation-viewport` | none expects a printable key outside a field to open the command line; unchanged |
+| focus on a field or a control | `ad1202-bridge-stations`, `ad1308s3a-lifecycle`, `ad1308s3e-closing`, `ad1312s2-knowledge`, `ad1312s3-settings`, `bf1064-pending-focus`, `conversation-viewport`, `crew-session-live-refresh` | none expects a printable key outside a field to open the command line; `crew-session-live-refresh`:252 presses Space on a focused button, which AP:56 passes on; unchanged |
 | the command field already open and focused, typed into with `pressSequentially` | `ad1308-crew-room`:193, 205, 241; `ad1308s2-host`:199, 242, 263; `ad1308s2b-band`:269; `ad1308s2c-canvas-miss`:257; `ad1308s3a-lifecycle`:302; `ad1308s3c-layout`:555 | unchanged: the focused `INPUT` returns at AP:58-59, before the new line |
 | modal dialog shown, focus on the page | none | |
 
@@ -465,6 +488,8 @@ Read in a tree whose `ui` differs from this one in nine camera and Mobile files 
 | the dialog's keys, its return when closed, its attributes and its place | AC:114-148, 157, 163-169 |
 | the other two modal dialogs and their Tab handling | WFR:1049-1054, 660-684; BW:901-912 |
 | tests are type-checked with `strict`; `ui/e2e` is not | `ui/tsconfig.json:14, 21` |
+| the command line's timers, which it does not cancel when it unmounts | IS:188, 202-206, 2342 |
+| the App's six reads are relative strings, and each is caught where it is made | `useSettingsStore.ts:165-170, 192-198`; `AgentProfilePanel.tsx:180-183`; `CommercialOverlayBadge.tsx:28-34`; `hearingApi.ts:77, 153-163` through `crewScopeFetch.ts:24`; ST:2947-2950 through `resourceState.ts:109-113` |
 
 ### Absence Verified
 
@@ -480,5 +505,7 @@ Read in a tree whose `ui` differs from this one in nine camera and Mobile files 
 | the new rows are not filed on #2034 | `global key`, `triggerInput`, `pendingChar`, `command line`, `type-to-focus` over its comments | only F453 names the handler |
 | the new names are free | `BF-1172`, `bf1172` over this tree; `git log --all --grep=BF-1172` | 0; 0 |
 | the anchors of the two trackers occur once | `^## Era V` in `DECISIONS.md`; `^# ProbOS Progress` in `PROGRESS.md` | line 11 only; line 1 only |
+| no `Request` object reaches `fetch` | `new Request(` over `ui/src` without `*.test.*` and `__tests__` | 0 |
+| every browser spec that sends a printable key, a space or typed text is in section 5 | `.press(`, `keyboard.press(`, `keyboard.type(`, `keyboard.insertText(`, `pressSequentially(` and `.type(` over `ui/e2e`; then the calls whose key is not Enter, Escape, Tab, Shift+Tab, an arrow, Home, End, PageUp, PageDown, Backspace, Delete or a chord | 197 lines in 29 of the 38 specs and none in a file that is not a spec; 31 lines with another key, 3 of them `backwards ? 'Shift+Tab' : 'Tab'`; the other 28 are in 13 specs, all in section 5 |
 
-Not run for this prompt: any test, build, type check, block checker or browser. The red and green tables, the act lines, the mutation killers and every browser column are by reading.
+Not run for this prompt: any test, build, type check, block checker or browser. The red and green tables, the act lines, the mutation killers and every browser column are by reading. One exception, for revision 1c: the orchestrator ran the 8 cases once on the base with a logging copy of the double, to list the App's reads.
