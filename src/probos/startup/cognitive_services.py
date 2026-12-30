@@ -804,7 +804,6 @@ async def init_cognitive_services(
             archive_store=archive_store,  # AD-524
             trust_network=trust_network,
             hebbian_router=hebbian_router,
-            expertise_directory=expertise_directory,
             # AD-988: default-OFF retrieval-reason transparency gate.
             match_reason_enabled=getattr(
                 config.memory, "oracle_match_reason_enabled", False,

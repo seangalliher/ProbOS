@@ -273,11 +273,6 @@ async def test_cmd_search_still_surfaces_episodes_for_captain(monkeypatch) -> No
 
     oracle = SimpleNamespace(query=AsyncMock(return_value=[
         OracleResult(
-            source_tier="episodic", content=EPISODE_TEXT, score=0.8,
-            metadata={"episode_id": "ep1", "agent_ids": [AGENT_B]},
-            provenance="[episodic memory]",
-        ),
-        OracleResult(
             source_tier="semantic", content="skill doc", score=0.4,
             metadata={"id": "s1", "type": "skills"},
             provenance="[semantic: skills]",
@@ -287,6 +282,10 @@ async def test_cmd_search_still_surfaces_episodes_for_captain(monkeypatch) -> No
     layer.stats = MagicMock(return_value={"total": 1})
     runtime = SimpleNamespace(
         oracle=oracle, _oracle_service=oracle, _semantic_layer=layer,
+        # BF-1169 (#2313): the episodes come from the store itself, as for /recall.
+        episodic_memory=SimpleNamespace(recall=AsyncMock(
+            return_value=[Episode(id="ep1", user_input=EPISODE_TEXT, agent_ids=[AGENT_B])],
+        )),
     )
     rendered: list[list[dict]] = []
     monkeypatch.setattr(

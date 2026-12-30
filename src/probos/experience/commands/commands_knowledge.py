@@ -54,6 +54,37 @@ async def cmd_rollback(runtime: ProbOSRuntime, console: Console, args: str) -> N
     console.print(render_rollback_result(artifact_type, identifier, success))
 
 
+async def _ship_memories(runtime: Any, query: str, *, k: int) -> list[dict[str, Any]]:
+    """BF-1169 (#2313): the crew's episodes that match, for ``/search``; the read ``/recall`` makes.
+
+    The Oracle gives a query that names no agent nobody's memories. This command shows the ship's knowledge, not one
+    crew member's, so it asks the episodic store itself. Each text is masked whole (AD-1337) before the panel cuts it;
+    when masking fails, no memory is shown. A recall that fails leaves the command's other results in place.
+    """
+    from probos.security.secret_masking import RouteTextMask, secret_masker_of
+
+    memory = getattr(runtime, "episodic_memory", None)
+    if memory is None:
+        return []
+    try:
+        episodes = await memory.recall(query, k=k)
+    except Exception:
+        logger.warning("BF-1169: /search could not recall episodes; showing the other results only", exc_info=True)
+        return []
+    mask = RouteTextMask(secret_masker_of(runtime), route="search_command")
+    rows = [
+        {
+            "type": "episode",
+            "id": episode.id,
+            "document": mask(episode.user_input or ""),
+            "score": 0.5,  # recall gives an order, not a score; the Oracle's old row said the same
+            "metadata": {"timestamp": episode.timestamp},
+        }
+        for episode in episodes
+    ]
+    return rows if mask.settle() else []
+
+
 async def cmd_search(runtime: ProbOSRuntime, console: Console, args: str) -> None:
     """Handle /search command."""
     from probos.experience import panels
@@ -83,9 +114,12 @@ async def cmd_search(runtime: ProbOSRuntime, console: Console, args: str) -> Non
     # layer for legacy paths. Stats panel still reads `layer.stats()` —
     # stats migration is deferred (no Oracle equivalent in v1).
     # BF-675: Tier 5 no longer carries episodes (they bypassed the AD-607e
-    # sovereign-shard filter). The Captain is not shard-scoped, so request the
+    # sovereign-shard filter). DD-4 then asked the Oracle for the
     # episodic tier explicitly to keep /search output unchanged — with no
-    # `agent_id` the Oracle takes the same global recall path as before.
+    # `agent_id`. BF-1169: such a query now gets nobody's memories, so the
+    # episodes come from `_ship_memories`. The request still names both tiers:
+    # the Oracle caps its answer at ten rows for each tier named, and graph
+    # facts fill the rest. The joined list is cut at the same twenty.
     oracle = getattr(runtime, "oracle", None) or getattr(runtime, "_oracle_service", None)
     if oracle is not None:
         oracle_results = await oracle.query(
@@ -101,6 +135,8 @@ async def cmd_search(runtime: ProbOSRuntime, console: Console, args: str) -> Non
             }
             for r in oracle_results
         ]
+        memories = await _ship_memories(runtime, query, k=10)
+        results = sorted([*memories, *results], key=lambda row: row["score"], reverse=True)[:20]
     else:
         results = await layer.search(query, types=types, limit=10)
     stats = layer.stats()

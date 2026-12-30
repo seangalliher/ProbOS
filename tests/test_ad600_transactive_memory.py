@@ -144,29 +144,30 @@ def test_department_enrichment(directory: ExpertiseDirectory) -> None:
 
 
 @pytest.mark.asyncio
-async def test_oracle_uses_expertise(directory: ExpertiseDirectory) -> None:
+async def test_oracle_without_an_agent_id_reads_no_shard(directory: ExpertiseDirectory) -> None:
+    """BF-1169 (#2313): no expert's shard and no ship-wide recall; the Oracle takes no directory to pick one with."""
     memory = _FakeEpisodicMemory()
-    directory.update_profile("expert-a", ["plasma diagnostics"], 0.9)
-    directory.update_profile("expert-b", ["botany"], 0.9)
-    oracle = OracleService(episodic_memory=memory, expertise_directory=directory)
-
-    results = await oracle.query("plasma", tiers=["episodic"], k_per_tier=1)
-
-    assert memory.weighted_calls == ["expert-a"]
-    assert memory.recall_calls == []
-    assert results[0].metadata["agent_scope"] == "expert-a"
-
-
-@pytest.mark.asyncio
-async def test_oracle_fallback_full_scan() -> None:
-    memory = _FakeEpisodicMemory()
+    with pytest.raises(TypeError):
+        OracleService(episodic_memory=memory, expertise_directory=directory)
     oracle = OracleService(episodic_memory=memory)
 
     results = await oracle.query("plasma", tiers=["episodic"], k_per_tier=1)
 
+    assert results == []
     assert memory.weighted_calls == []
-    assert memory.recall_calls == ["plasma"]
-    assert results[0].content == "global memory plasma"
+    assert memory.recall_calls == []
+
+
+@pytest.mark.asyncio
+async def test_oracle_with_an_agent_id_reads_that_shard_only() -> None:
+    memory = _FakeEpisodicMemory()
+    oracle = OracleService(episodic_memory=memory)
+
+    results = await oracle.query("plasma", agent_id="agent-a", tiers=["episodic"], k_per_tier=1)
+
+    assert memory.weighted_calls == ["agent-a"]
+    assert memory.recall_calls == []
+    assert results[0].metadata["agent_scope"] == "agent-a"
 
 
 @pytest.mark.asyncio

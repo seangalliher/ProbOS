@@ -197,15 +197,13 @@ def test_episodic_result_semantic_reason_when_enabled():
     assert results[0].match_reason == "semantic similarity (0.71)"
 
 
-def test_episodic_unscored_fallback_has_no_reason_even_when_enabled():
-    # The recall() fallback site has no RecallScore; match_reason stays "".
+def test_a_store_that_cannot_search_by_agent_gives_no_episode():
+    # BF-1169 (#2313): recall() searches everyone's memories, so it never stands in for alice's.
     svc = OracleService(
         episodic_memory=_FakeUnscoredMemory(episodes=[Episode(id="e", user_input="hi")]),
         match_reason_enabled=True,
     )
-    results = asyncio.run(svc.query("q", agent_id="alice", tiers=["episodic"]))
-    assert len(results) == 1
-    assert results[0].match_reason == ""
+    assert asyncio.run(svc.query("q", agent_id="alice", tiers=["episodic"])) == []
 
 
 # ---------------------------------------------------------------------------
