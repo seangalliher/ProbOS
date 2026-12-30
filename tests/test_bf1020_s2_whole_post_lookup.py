@@ -404,7 +404,7 @@ def test_lookup_grounding_forgets_after_its_window_and_holds_at_most_its_bound()
     assert grounding.grounding_text(FORGE) == " ".join(many[6:])
 
 
-async def test_a_long_post_is_read_whole_in_sections_by_a_member_and_not_found_for_anyone_else(
+async def test_a_long_post_is_read_whole_in_sections_by_the_crew_and_not_found_for_anyone_else(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.INFO, logger="probos.cognitive.sub_tasks.query")
@@ -430,12 +430,18 @@ async def test_a_long_post_is_read_whole_in_sections_by_a_member_and_not_found_f
     )
     assert _more(0, 4000, 9000) in smuggled["ward_room_lookup"]
 
-    outsider = await _query_ward_room_lookup(
+    medical = await _query_ward_room_lookup(  # AD-1437 (#2315): a crew member of another department reads it
         _Runtime(wr), _SPEC, {"ward_room_lookup_ref": ref, "ward_room_lookup_offset": 4000, "_agent_id": CHAPEL},
+    )
+    assert medical["ward_room_lookup_outcome"] == LOOKUP_FOUND
+    assert medical["ward_room_lookup"].split("\n")[-1] == sections[1]
+
+    outsider = await _query_ward_room_lookup(
+        _Runtime(wr), _SPEC, {"ward_room_lookup_ref": ref, "ward_room_lookup_offset": 4000, "_agent_id": "stranger-1"},
     )
     absent = await _query_ward_room_lookup(
         _Runtime(wr), _SPEC,
-        {"ward_room_lookup_ref": "ffff0000", "ward_room_lookup_offset": 4000, "_agent_id": CHAPEL},
+        {"ward_room_lookup_ref": "ffff0000", "ward_room_lookup_offset": 4000, "_agent_id": "stranger-1"},
     )
     assert outsider["ward_room_lookup_outcome"] == absent["ward_room_lookup_outcome"] == "not_found"
     assert outsider["ward_room_lookup"].replace(ref, "<id>") == absent["ward_room_lookup"].replace("ffff0000", "<id>")
