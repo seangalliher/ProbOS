@@ -17,7 +17,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1792,23 +1792,6 @@ async def test_a_write_loss_that_opens_a_new_drop_episode_warns(
 # ── A2: routed rows stay out of legacy readers and indexed columns (R1-R5) ──
 
 
-class _EpochTimestampEventLog:
-    """A real EventLog whose ``query`` rows carry epoch-second timestamps, which AD-491 reads.
-
-    AD-491's window filter calls ``float()`` on each row's timestamp, and EventLog writes
-    ISO-8601 text, so over the unadapted store ``analyze()`` raises ValueError before it
-    forms a bucket (measured on this tree; pre-existing, and outside AD-1195). Every
-    ``query`` argument, ``exclude_category`` included, reaches the real EventLog as given.
-    """
-
-    def __init__(self, inner: EventLog) -> None:
-        self.inner = inner
-
-    async def query(self, **kwargs: Any) -> list[dict[str, Any]]:
-        rows = await self.inner.query(**kwargs)
-        return [dict(r, timestamp=datetime.fromisoformat(r["timestamp"]).timestamp()) for r in rows]
-
-
 def _event_signal(report: InfodynamicReport) -> EntropySignal:
     return next(s for s in report.signals if s.name == "event_log_category")
 
@@ -1907,9 +1890,8 @@ async def test_infodynamic_category_entropy_is_unchanged_by_routed_rows(
     for index in range(4):
         await event_log.log("system", f"ent1_system_{index}")
         await event_log.log("mesh", f"ent1_mesh_{index}")
-    adapted = _EpochTimestampEventLog(event_log)
     probe = InfodynamicProbe(
-        runtime=SimpleNamespace(event_log=adapted, trust_network=None, registry=None),
+        runtime=SimpleNamespace(event_log=event_log, trust_network=None, registry=None),
         event_window_seconds=3600.0,
     )
     without = _event_signal(await probe.analyze())
@@ -1919,8 +1901,8 @@ async def test_infodynamic_category_entropy_is_unchanged_by_routed_rows(
         host._emit_event(EventType.EGRESS_BLOCKED, {"seq": seq})
     assert (await router.drain(wait_budget_s=5.0)).written == 50
     # Premise: all 50 routed rows are inside the probe's window, and an unfiltered read sees them.
-    cutoff = time.time() - 3600.0
-    routed = [r for r in await adapted.query(limit=10_000) if r["category"] == ROUTED_CATEGORY]
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    routed = [r for r in await event_log.query(limit=10_000) if r["category"] == ROUTED_CATEGORY]
     assert len(routed) == 50 and all(r["timestamp"] >= cutoff for r in routed)
 
     with_routed = _event_signal(await probe.analyze())

@@ -16,6 +16,7 @@ import math
 import time
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from probos.event_persistence import ROUTED_CATEGORY
@@ -118,8 +119,9 @@ class InfodynamicProbe:
                 name="event_log_category",
                 entropy=0.0, sample_size=0, bucket_count=0,
             )
-        cutoff = time.time() - self._event_window
-        windowed = [e for e in events if float(e.get("timestamp", 0) or 0) >= cutoff]
+        # BF-1164 (#1419 F-9): EventLog stores UTC ISO text; compared as text, as its count_since and prune do.
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=self._event_window)).isoformat()
+        windowed = [e for e in events if e["timestamp"] >= cutoff]
         categories = Counter(e.get("category", "") for e in windowed)
         h = _shannon_entropy(list(categories.values()))
         return EntropySignal(
