@@ -533,13 +533,25 @@ class WardRoomService(EventEmitterMixin):
     async def unsubscribe(self, agent_id: str, channel_id: str) -> None:
         await self._messages.unsubscribe(agent_id, channel_id)
 
-    async def update_last_seen(self, agent_id: str, channel_id: str) -> None:
+    async def update_last_seen(self, agent_id: str, channel_id: str, *, up_to: float | None = None) -> None:
         self._require_visitor(agent_id, CAP_WARD_ROOM_READ, "update_last_seen")  # BF-903
-        await self._messages.update_last_seen(agent_id, channel_id)
+        await self._messages.update_last_seen(agent_id, channel_id, up_to=up_to)
 
     async def get_unread_counts(self, agent_id: str) -> dict[str, int]:
         self._require_visitor(agent_id, CAP_WARD_ROOM_READ, "get_unread_counts")  # BF-903
         return await self._messages.get_unread_counts(agent_id)
+
+    async def get_last_seen(self, agent_id: str) -> dict[str, float]:
+        """AD-1438 (#2311): the agent's saved read position in each channel it belongs to."""
+        self._require_visitor(agent_id, CAP_WARD_ROOM_READ, "get_last_seen")  # BF-903
+        return await self._messages.get_last_seen(agent_id)
+
+    async def list_items_between(
+        self, agent_id: str, channel_id: str, after: float, up_to: float,
+    ) -> list[dict[str, Any]]:
+        """AD-1438 (#2311): the threads and posts of a channel in a window, as ids, authors and times."""
+        self._require_visitor(agent_id, CAP_WARD_ROOM_READ, "list_items_between")  # BF-903
+        return await self._threads.list_items_between(agent_id, channel_id, after, up_to)
 
     async def get_channel_subscriber_ids(self, channel_id: str) -> set[str]:
         """AD-621: Agent IDs subscribed to a channel."""

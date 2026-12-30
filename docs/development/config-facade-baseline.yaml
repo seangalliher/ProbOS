@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1941
-  field_definitions: 1944
+  canonical_dump_leaves: 1942
+  field_definitions: 1945
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: 2c22db4e6bea11ec40906745235818c344d16395e39aae22e0ab4d8eba323daf
+canonical_dump_sha256: 64d0ab82c1123b06bb810b13a557822c798525051b51facc115f1a6e16a7903e
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -2924,7 +2924,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 3d20a6c71b82446066c93b3897bcba7a3a02f50aa74ecb9a044f267e0a09af7d
+    schema_sha256: 62f1adc7fcb7e7f1e6df418c24390424e86d98cb8cba3e9085b08e40c0b2aa0e
     fields:
     - {default: 'False', name: enabled}
     - {default: '120.0', name: interval_seconds}
@@ -2941,6 +2941,7 @@ models:
     - {default: '24', name: standing_interest_default_ttl_hours}
     - {default: '168', name: standing_interest_max_ttl_hours}
     - {default: '3600', name: standing_interest_min_fire_interval_seconds}
+    - {default: '''off''', name: ward_room_read_positions}
   ProactiveScanCalendarConfig:
     qualname: ProactiveScanCalendarConfig
     bases:
@@ -3514,7 +3515,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: f80efd313b38a19d9a4e40ed9aff07e39f33b18e283c2ee9b08e4d33e58ad7a5
+    schema_sha256: f8988281ca6b79ecbb10b1bda05af38989a769e85be171031210089f831f6e81
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

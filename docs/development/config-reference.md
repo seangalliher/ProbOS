@@ -1194,6 +1194,7 @@ Proactive Cognitive Loop — periodic idle-think (Phase 28b).
 | `standing_interest_default_ttl_hours` | `int` | `24` | ≥ 1, ≤ 720 | AD-1228: how long a standing interest lasts when none is asked for. Clamped to standing_interest_max_ttl_hours. |
 | `standing_interest_max_ttl_hours` | `int` | `168` | ≥ 1, ≤ 720 | AD-1228: ceiling on a standing interest's lifetime. A longer request is clamped, not rejected; expires_at is NOT NULL in the standing_interests schema. |
 | `standing_interest_min_fire_interval_seconds` | `int` | `3600` | ≥ 60, ≤ 86400 | AD-1228: the shortest time between two notices from one standing interest. |
+| `ward_room_read_positions` | `Literal['off', 'count', 'saved']` | `'off'` | — | AD-1438: off counts nothing. count records, per think, how many Ward Room posts an agent's read marker passed without the agent being shown them, in the cognitive journal's ward_room_reads table (read it at /api/journal/ward-room-reads). It changes no marker and no prompt. BF-1174: saved counts too, and reads each channel from the agent's saved position, says how many posts were left out, and saves the position only after the think has answered. |
 
 ## `proactive_cognitive.duty_schedule`
 

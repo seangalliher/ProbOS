@@ -3277,6 +3277,16 @@ class ProactiveCognitiveConfig(BaseModel):
             "AD-1228: the shortest time between two notices from one standing interest."
         ),
     )
+    ward_room_read_positions: Literal["off", "count", "saved"] = Field(
+        default="off",
+        description=(
+            "AD-1438: off counts nothing. count records, per think, how many Ward Room posts an agent's read marker "
+            "passed without the agent being shown them, in the cognitive journal's ward_room_reads table (read it at "
+            "/api/journal/ward-room-reads). It changes no marker and no prompt. BF-1174: saved counts too, and reads "
+            "each channel from the agent's saved position, says how many posts were left out, and saves the position "
+            "only after the think has answered."
+        ),
+    )
 
 
 class ProactiveScanConfig(BaseModel):

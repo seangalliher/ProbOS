@@ -821,9 +821,19 @@ class MessageStore:
         )
         await self._db.commit()
 
-    async def update_last_seen(self, agent_id: str, channel_id: str) -> None:
-        """Set last_seen to now (marks all as read)."""
+    async def update_last_seen(self, agent_id: str, channel_id: str, *, up_to: float | None = None) -> None:
+        """Set last_seen to now (marks all as read), or move it forward to ``up_to`` (BF-1174, #2312).
+
+        A position at or past ``up_to`` stays, so an agent's parallel thinks cannot move it back.
+        """
         if not self._db:
+            return
+        if up_to is not None:
+            await self._db.execute(
+                "UPDATE memberships SET last_seen = ? WHERE agent_id = ? AND channel_id = ? AND last_seen < ?",
+                (up_to, agent_id, channel_id, up_to),
+            )
+            await self._db.commit()
             return
         now = time.time()
         await self._db.execute(
@@ -831,6 +841,15 @@ class MessageStore:
             (now, agent_id, channel_id),
         )
         await self._db.commit()
+
+    async def get_last_seen(self, agent_id: str) -> dict[str, float]:
+        """AD-1438 (#2311): the agent's saved read position in each channel it belongs to (channel id -> time)."""
+        if not self._db:
+            return {}
+        async with self._db.execute(
+            "SELECT channel_id, last_seen FROM memberships WHERE agent_id = ?", (agent_id,),
+        ) as cursor:
+            return {row[0]: row[1] async for row in cursor}
 
     async def get_channel_subscriber_ids(self, channel_id: str) -> set[str]:
         """AD-621: Return agent IDs subscribed to a channel."""

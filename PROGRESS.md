@@ -1,5 +1,17 @@
 # ProbOS Progress
 
+**BF-1174 (2026-12-30), #2312 -- a read marker passes only what was shown or counted.** OPEN: built and off; it waits for the week of counts of #2311 before it is turned on.
+- **Why.** An agent's Ward Room marker moved past posts it was never shown: in a busy channel, older than one cooldown, All Hands notices, and when the agent was idle.
+- **Change.** With `proactive_cognitive.ward_room_read_positions: saved`, a think reads each channel from the saved position, shows the newest posts, says how many were left out and how old the oldest is, and saves the position only after it has answered. All Hands notices are shown once, marked as needing no reply. At most the newest 500 items of a channel are read for one think, and the line says so when there may be more. A think that the agent shed for want of a slot moves nothing.
+- **Reach.** Proactive thinks, three channels. With `off` or `count` the reads and the marking are as before.
+- **Shown by.** `tests/test_bf1174_saved_read_position.py`.
+
+**AD-1438 (2026-12-30), #2311 -- count Ward Room posts marked read but never shown.** OPEN: the week of counts, the consistency test and the two baselines remain.
+- **Why.** An agent's read marker moves past posts it was never shown (#2312). Nobody knew how often on the live vessel.
+- **Change.** `proactive_cognitive.ward_room_read_positions: count` (default `off`) compares each marker before and after a think and writes, per agent and channel, how many posts were shown, pushed or missed. The counts are in the cognitive journal and at `/api/journal/ward-room-reads`.
+- **Reach.** No marker and no prompt changes, on or off. Startup creates the table if absent. Off appends no observations; existing counts remain until normally pruned. A result that an agent sheds for want of a slot now says so in its metadata, in every mode.
+- **Shown by.** `tests/test_ad1438_ward_room_read_shadow.py`.
+
 **AD-1391 S8 (2026-12-30), #1968 -- a nested test run that outlives its timeout says where each of its processes stood.**
 - **Why.** The nightly's test-map capture failed on three nights on one node, whose nested `pytest -n 2` run was still running after 120 s. The log named nothing, and eight attempts to reproduce it by day passed.
 - **Change.** Test code only. The controller, both workers and the replacement of that run each arm CI's stall watchdog (BF-985) on their own file. On a timeout the test fails with those stacks, the nested run's output, and whether the lost test had run again.

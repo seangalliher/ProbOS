@@ -55,6 +55,8 @@ ENTRIES: dict[str, tuple[str, str]] = {
     "browse_threads": (CAP_WARD_ROOM_READ, "ward_room.browse_threads"),
     "list_channels": (CAP_WARD_ROOM_READ, "ward_room.list_channels"),
     "get_unread_counts": (CAP_WARD_ROOM_READ, "ward_room.get_unread_counts"),
+    "get_last_seen": (CAP_WARD_ROOM_READ, "ward_room.get_last_seen"),
+    "list_items_between": (CAP_WARD_ROOM_READ, "ward_room.list_items_between"),
     "get_unread_dms": (CAP_DM_RECEIVE, "ward_room.get_unread_dms"),
     "dm_channel_as_a": (CAP_DM_RECEIVE, "ward_room.get_or_create_dm_channel"),
     "dm_channel_as_b": (CAP_DM_RECEIVE, "ward_room.get_or_create_dm_channel"),
@@ -145,6 +147,10 @@ async def _act(rig: _Rig, entry: str, actor: str, *, own: bool) -> None:
         await wr.list_channels(actor)
     elif entry == "get_unread_counts":
         await wr.get_unread_counts(actor)
+    elif entry == "get_last_seen":
+        await wr.get_last_seen(actor)
+    elif entry == "list_items_between":
+        await wr.list_items_between(actor, rig.all_hands, 0.0, 1.0)
     elif entry == "get_unread_dms":
         await wr.get_unread_dms(actor)
     elif entry == "dm_channel_as_a":
@@ -257,6 +263,8 @@ async def test_crew_and_the_captain_are_served_as_before_without_a_lookup(
             await wr.browse_threads(actor)
             await wr.list_channels(actor)
             await wr.get_unread_counts(actor)
+            await wr.get_last_seen(actor)
+            await wr.list_items_between(actor, rig.all_hands, 0.0, 1.0)
             await wr.get_unread_dms(actor)
             await wr.get_or_create_dm_channel(actor, other)
     assert _refusals(rig.events) == []
