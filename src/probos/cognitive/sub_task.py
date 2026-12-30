@@ -819,6 +819,7 @@ class SubTaskExecutor:
                 fallback_used=fallback_used,
                 source=source,
             )
-            self._emit_event_fn(EventType.SUB_TASK_CHAIN_COMPLETED, event.to_dict())
+            # BF-1166 (#2165 L14): the emitter makes the envelope, so it gets the event's fields alone.
+            self._emit_event_fn(EventType.SUB_TASK_CHAIN_COMPLETED, event.to_dict()["data"])
         except Exception:
             logger.debug("AD-632a: Event emission failed", exc_info=True)

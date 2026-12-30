@@ -540,7 +540,7 @@ class ToolRegistry:
         }
         logger.info("LOTO: %s locked by %s (%s)", tool_id, agent_id, reason or "no reason")
         if self._emit_event:
-            self._emit_event("TOOL_LOCKED", {
+            self._emit_event(EventType.TOOL_LOCKED, {
                 "tool_id": tool_id, "holder": agent_id, "reason": reason,
             })
         return True
@@ -587,6 +587,6 @@ class ToolRegistry:
         if lock:
             logger.info("LOTO: %s unlocked (was %s)", tool_id, lock["holder"])
             if self._emit_event:
-                self._emit_event("TOOL_UNLOCKED", {
+                self._emit_event(EventType.TOOL_UNLOCKED, {
                     "tool_id": tool_id, "holder": lock["holder"],
                 })
