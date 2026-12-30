@@ -686,6 +686,10 @@ class ComposeHandler:
         system_prompt, user_prompt = builder(
             context, prior_results, callsign, department,
         )
+        # AD-1379 S3a (#1945): the agent's own skill record, in every mode; the text brings its own heading.
+        own_skills = context.get("_own_skills_context", "")
+        if own_skills:
+            system_prompt += f"\n\n{own_skills}"
         # AD-1347 S2: the agent-work tags, taught only while the Ship's Computer's service exists, so the prompt is
         # byte-identical while agent_work is off. Only the modes whose replies reach the action extractor (D1).
         from probos.agent_work_tags import AGENT_WORK_COMPOSE_MODES, agent_work_instructions

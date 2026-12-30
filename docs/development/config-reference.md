@@ -2436,6 +2436,7 @@ Communications settings (AD-485).
 | `room_awareness_enabled` | `bool` | `True` | — |  |
 | `recall_interpretation_enabled` | `bool` | `False` | — |  |
 | `dream_interpretation_enabled` | `bool` | `False` | — |  |
+| `own_skills_context_enabled` | `bool` | `False` | — | AD-1379: shows an agent the ship's record of its own skills when it replies in a conversation, in the Ward Room or on its own initiative: which skills have a use on record, and what kind of use, and which have none. At most 600 characters, no counts, dates or levels. Adds one read of the skill records for each prompt that is composed, and no model call. Off by default: nothing is read and the prompt is unchanged. |
 
 ## `workforce`
 

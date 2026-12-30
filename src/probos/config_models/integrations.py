@@ -555,6 +555,14 @@ class CommunicationsConfig(BaseModel):
     # attribution to have given the dream a dreamer. Extra LLM pass per agent
     # per dream, so ships OFF; the Captain enables the loop for the test.
     dream_interpretation_enabled: bool = False
+    # AD-1379 S3a (#1945): prompt text only, yet it ships OFF: on, it would change both arms of the Captain's measured
+    # run of #1929. He turns it on after that run.
+    own_skills_context_enabled: bool = Field(default=False, strict=True, description=(
+        "AD-1379: shows an agent the ship's record of its own skills when it replies in a conversation, in the Ward "
+        "Room or on its own initiative: which skills have a use on record, and what kind of use, and which have "
+        "none. At most 600 characters, no counts, dates or levels. Adds one read of the skill records for each "
+        "prompt that is composed, and no model call. Off by default: nothing is read and the prompt is unchanged."
+    ))
 
 
 class CommunicationBenchmarksConfig(BaseModel):
