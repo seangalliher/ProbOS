@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1168 (2026-12-30), #1419 -- `probos doctor` reads the Discord token as `probos serve` does.**
+- **Why.** The check read the configuration only, so with the token in the environment it reported FAIL while the bot ran.
+- **Change.** `DiscordConfig.effective_token()` holds the rule, `PROBOS_DISCORD_TOKEN` first and then the configuration; `serve` and the check both call it. `serve` behaves as before. The check's result does not hold the token.
+- **Reach.** Only with Discord enabled. An empty user allow-list now shows as its own warning, which the FAIL had hidden.
+- **Shown by.** `tests/test_bf1168_doctor_reads_the_discord_token_as_serve_does.py`.
+
 **BF-1167 (2026-12-30), #1419 -- the scout's digest reaches its Discord channel, once.**
 - **Why.** The scout asked the runtime for `channel_adapters` and the adapter for `running`. Nothing defined the first and no adapter had the second, so the scout's own delivery returned before it sent.
 - **Change.** The runtime declares the dict, `serve` fills it with the adapters it started, and the adapter base has `running`. For each scan that produces a digest the scout makes one automatic delivery, which Discord may split into several messages; one that fails is not tried again. The daily scheduled `/scout` no longer carries a reply channel, so the scheduler's reply to it ends, whether it went to Discord or to the first Slack or webhook adapter in the scheduler's list. What a person's own `/scout` command returns is as before.
