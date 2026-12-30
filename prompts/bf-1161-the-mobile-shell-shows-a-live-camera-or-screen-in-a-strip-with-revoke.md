@@ -684,7 +684,7 @@ The Vitest runs of the record went through the guarded wrapper (one worker, a me
 |---|---|
 | The red table (the candidate's TA over the base's code in a scratch tree at `09dbb6e33`, removed afterwards; 2026-12-29 22:48:54Z) | **A: 7 run, 7 failed**, exit 1 (6.3 s, peak 353 MB), as the contract says |
 | `npx tsc -b` in the work tree (2026-12-29 22:46Z) | exit 0 (25.6 s) |
-| Green on the candidate (22:46:33Z to about 22:47:39Z) | **A 7 passed** (5.3 s, peak 440 MB); **B1 96 passed** (21.5 s, peak 447 MB; 17, 19, 31, 2, 19 and 8 by file) and **B2 72 passed** (20.6 s, peak 411 MB): each file's passed, failed and skipped counts equal the base's, with 0 `not wrapped in act` lines in every file |
+| Green on the candidate (22:46:33Z to about 22:47:39Z) | **A 7 passed** (5.3 s, peak 440 MB); **B1 96 passed** (21.5 s, peak 447 MB; 17, 19, 31, 2, 19 and 8 by file) and **B2 72 passed** (20.6 s, peak 411 MB): each file's passed, failed and skipped counts equal the base's, with the same `not wrapped in act` lines as on the base: one, in `layoutCrossing.ad1308s3c` of B2, and none in B1 (corrected on 2026-12-30: the first count read only the stdout log and said 0) |
 
 ### Campaign of record
 

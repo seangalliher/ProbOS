@@ -509,7 +509,7 @@ The Vitest runs of the record went through the guarded wrapper (one worker, a me
 |---|---|
 | The red table (the candidate's test file over the base's code in a scratch tree; 2026-12-30 00:36:13Z) | **A: 32 run, 2 failed, 30 passed**: the two F-1 rows (`expected [] to deeply equal [ 'http://localhost/#desktop' ]` and `[ 'http://localhost/?token=t#desktop' ]`: `loads` is empty on the base) |
 | `npx tsc -b` in the work tree (2026-12-30 00:34:03Z) | exit 0 (28.1 s, peak 1,556 MB) |
-| Green on the candidate (00:34:14Z and 00:34:27Z; the base 00:35:12Z and 00:35:20Z) | **A 32 passed** (no `stderr` header, 0 `not wrapped in act` lines); B1 93 passed: each file's passed, failed and skipped counts equal the base's |
+| Green on the candidate (00:34:14Z and 00:34:27Z; the base 00:35:12Z and 00:35:20Z) | **A 32 passed** (one `stderr` header, the same as on the base: React's "Received NaN for the `r` attribute" in an existing case of `MobileShell.test.tsx`; 0 `not wrapped in act` lines; corrected on 2026-12-30: the first count said no header); B1 93 passed: each file's passed, failed and skipped counts equal the base's |
 
 ### Campaign of record
 

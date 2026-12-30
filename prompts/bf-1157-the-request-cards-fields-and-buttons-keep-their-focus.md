@@ -1403,7 +1403,7 @@ The Vitest runs of the record went through the guarded wrapper (one worker, a me
 |---|---|
 | The red table (the candidate's test files over the base's code in a scratch tree; 2026-12-30 00:45:35Z to 00:49:45Z. The first runs of B1 (00:46:12Z) and of AW (00:46:58Z and 00:48:43Z) were stopped by the 1,024 MB memory cap before they finished (1,252 MB and 1,269 MB) and are not results; AW was run again in the kept scratch tree, warm, 00:49:31Z to 00:49:45Z, and that is its result) | **A: 11 run, 10 failed, 1 passed** (R-1, the contract's control); **AW: 111 run, 1 failed (W4), 110 passed**; **CP: 55 run, 2 failed, 53 passed** (the retained-rows case, 2 runs); **IC: 47 run, 1 failed, 46 passed**; 14 of the 15 new and changed runs fail on the base, as the contract says |
 | `npx tsc -b` in the work tree (2026-12-29 22:56Z) | exit 0 (21.9 s, peak 1,452 MB) |
-| Green on the candidate (22:56Z to 22:58Z) | **A 11 passed** (no `stderr` header), **B1 213 passed, B2 103 passed**: each file's passed, failed and skipped counts equal the base's, with 0 `not wrapped in act` lines in every file |
+| Green on the candidate (22:56Z to 22:58Z) | **A 11 passed** (no `stderr` header), **B1 213 passed, B2 103 passed**: each file's passed, failed and skipped counts equal the base's, with the same `not wrapped in act` lines as on the base: one, in `CapabilityRequestPanel.test` of B1, and none in B2 (corrected on 2026-12-30: the first count read only the stdout log and said 0) |
 
 ### Campaign of record
 
