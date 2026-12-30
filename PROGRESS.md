@@ -1,5 +1,25 @@
 # ProbOS Progress
 
+**AD-1437 (2026-12-30), #2315 -- any crew member can look up a record of a channel that is not a DM.**
+- **Why.** A crew member with the id of another department's thread was told that it does not exist. The Captain wants it scoped as it would be for a person on a ship.
+- **Change.** The Ward Room lookup opens a record of a ship, department or custom channel to anyone aboard: a member of at least one such channel. A direct message stays with its members and its authors.
+- **Reach.** Reading by id, on request. Nobody is subscribed and no notice is sent. Ship's Records keep their classification gate. Listing a channel is #2318.
+- **Shown by.** `tests/test_ad1437_crew_read_open_channels.py`.
+
+**BF-1169 (2026-12-30), #2313 slice 1 -- an Oracle query without an agent id returns no one's memories.**
+- **Why.** A query that named no agent searched the whole crew's memories. `GET /oracle` sends no id unless it is given one.
+- **Change.** Tier 1 answers only for a named agent; the shared tiers are searched as before.
+- **What the Captain's `/search` shows.** The same crew memories, up to ten: it now reads the store itself, by the call the Oracle made for it. Still at most twenty rows. New: a memory is labelled "episode", stored secrets in it are masked, and graph facts are added for the words of shared rows, not of memories.
+- **Reach.** No crew path asks for private memories without an id by design. AD-600's routing to "experts" is removed; its directory was empty in the vessel (the dream engine is built without an agent id), so it had not changed any result.
+- **Open on #2313.** Masking of every Oracle result (second slice). Proof of who asks is #2322.
+- **Shown by.** `tests/test_bf1169_oracle_needs_an_agent_id.py`.
+
+**BF-1170 (2026-12-30), #2314 -- agreeing in a group chat earns no trust.**
+- **Why.** AD-958 credited up to four contributors of a chat that ended in agreement. The Captain decided that agreement is neither penalized nor rewarded (decision 1 on #2076).
+- **Change.** `group_chat.conversation_trust_enabled` is false in `config/system.yaml`, as it is in the model. Nothing that scores dissent is added.
+- **Reach.** AD-958's credit for a group chat, and nothing else. Scores earned before stay. AD-958's code stays, unused by the shipped configuration. A dream cycle still credits agents for successful episodes, group replies among them, whether they agreed or not; that is a separate decision.
+- **Shown by.** `tests/test_bf1170_agreement_earns_no_trust.py`; the credit census (`tests/test_ad1428_s2_credit_census.py`) has no open exception.
+
 **BF-1168 (2026-12-30), #1419 -- `probos doctor` reads the Discord token as `probos serve` does.**
 - **Why.** The check read the configuration only, so with the token in the environment it reported FAIL while the bot ran.
 - **Change.** `DiscordConfig.effective_token()` holds the rule, `PROBOS_DISCORD_TOKEN` first and then the configuration; `serve` and the check both call it. `serve` behaves as before. The check's result does not hold the token.

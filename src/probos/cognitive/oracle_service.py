@@ -455,7 +455,6 @@ class OracleService:
         archive_store: Any = None,  # AD-524
         trust_network: Any = None,
         hebbian_router: Any = None,
-        expertise_directory: Any = None,
         semantic_layer: Any = None,  # AD-686 (Tier 5)
         knowledge_graph: Any = None,  # AD-688 (Tier 6)
         health_provider: Any = None,  # AD-695 (Tier 7)
@@ -469,7 +468,6 @@ class OracleService:
         self._archive_store = archive_store
         self._trust_network = trust_network
         self._hebbian_router = hebbian_router
-        self._expertise_directory = expertise_directory
         self._semantic_layer = semantic_layer  # AD-686 (Tier 5)
         self._knowledge_graph = knowledge_graph  # AD-688 (Tier 6)
         self._health_provider = health_provider  # AD-695 (Tier 7)
@@ -702,7 +700,8 @@ class OracleService:
 
         Args:
             query_text: The search query.
-            agent_id: Optional agent ID for agent-scoped recall.
+            agent_id: The agent whose own memories Tier 1 searches. Without one,
+                Tier 1 returns nothing (BF-1169); the shared tiers still answer.
             intent_type: Optional intent type for recall weighting.
             k_per_tier: Max results per tier.
             tiers: Tier filter list (None = all available tiers).
@@ -728,27 +727,9 @@ class OracleService:
         # Tier 1: Episodic Memory
         if self._episodic_memory and "episodic" in active_tiers:
             try:
-                target_agent_ids: list[str] | None = None
-                if self._expertise_directory and query_text and not agent_id:
-                    try:
-                        expert_matches = self._expertise_directory.query_experts(
-                            query_text, top_k=k_per_tier
-                        )
-                        if expert_matches:
-                            target_agent_ids = [match.agent_id for match in expert_matches]
-                            logger.debug(
-                                "AD-600: Expertise routing selected %d shards for query '%s'",
-                                len(target_agent_ids),
-                                query_text[:50],
-                            )
-                    except Exception:
-                        logger.warning(
-                            "AD-600: Expertise routing failed for episodic tier; falling back to full scan",
-                            exc_info=True,
-                        )
                 tier_results = await self._query_episodic(
                     query_text, agent_id=agent_id, intent_type=intent_type,
-                    k=k_per_tier, target_agent_ids=target_agent_ids,
+                    k=k_per_tier,
                 )
                 all_results.extend(tier_results)
             except Exception:
@@ -1084,61 +1065,58 @@ class OracleService:
         agent_id: str,
         intent_type: str,
         k: int,
-        target_agent_ids: list[str] | None = None,
     ) -> list[OracleResult]:
+        """Tier 1: the memories of ``agent_id`` and of no one else.
+
+        BF-1169 (#2313): memories are private to their agent (AD-397), so a query
+        that names nobody gets none, and neither does a store that cannot search
+        by agent. There is no ship-wide read here.
+        """
+        if not agent_id:
+            logger.debug("BF-1169: Oracle query without an agent id; no episodic results")
+            return []
         em = self._episodic_memory
+        if not hasattr(em, "recall_weighted"):
+            logger.warning(
+                "BF-1169: the episodic store %s cannot search by agent; no episodic results",
+                type(em).__name__,
+            )
+            return []
+
         results: list[OracleResult] = []
-
-        agent_scopes = [agent_id] if agent_id else (target_agent_ids or [])
-        if agent_scopes and hasattr(em, "recall_weighted"):
-            for scoped_agent_id in agent_scopes:
-                scored = await em.recall_weighted(
-                    scoped_agent_id, query_text,
-                    trust_network=self._trust_network,
-                    hebbian_router=self._hebbian_router,
-                    intent_type=intent_type,
-                    k=k,
-                    context_budget=999999,
-                )
-                for rs in scored:
-                    ep = rs.episode
-                    # AD-988: project the dominant recall signal only when the
-                    # gate is ON; OFF (default) keeps match_reason="" so the
-                    # OracleResult is byte-identical to pre-AD-988.
-                    reason = (
-                        dominant_match_reason(rs)
-                        if self._match_reason_enabled
-                        else ""
-                    )
-                    results.append(OracleResult(
-                        source_tier="episodic",
-                        content=ep.user_input or "",
-                        score=rs.composite_score,
-                        metadata={
-                            "episode_id": getattr(ep, "id", ""),
-                            "timestamp": getattr(ep, "timestamp", 0),
-                            "agent_ids": getattr(ep, "agent_ids", []),
-                            "source": getattr(ep, "source", ""),
-                            "agent_scope": scoped_agent_id,
-                        },
-                        provenance="[episodic memory]",
-                        match_reason=reason,
-                    ))
-            results.sort(key=lambda result: result.score, reverse=True)
-        elif hasattr(em, "recall"):
-            episodes = await em.recall(query_text, k=k)
-            for ep in episodes:
-                results.append(OracleResult(
-                    source_tier="episodic",
-                    content=getattr(ep, "user_input", "") or "",
-                    score=0.5,  # No scoring available without recall_weighted
-                    metadata={
-                        "episode_id": getattr(ep, "id", ""),
-                        "timestamp": getattr(ep, "timestamp", 0),
-                    },
-                    provenance="[episodic memory]",
-                ))
-
+        scored = await em.recall_weighted(
+            agent_id, query_text,
+            trust_network=self._trust_network,
+            hebbian_router=self._hebbian_router,
+            intent_type=intent_type,
+            k=k,
+            context_budget=999999,
+        )
+        for rs in scored:
+            ep = rs.episode
+            # AD-988: project the dominant recall signal only when the
+            # gate is ON; OFF (default) keeps match_reason="" so the
+            # OracleResult is byte-identical to pre-AD-988.
+            reason = (
+                dominant_match_reason(rs)
+                if self._match_reason_enabled
+                else ""
+            )
+            results.append(OracleResult(
+                source_tier="episodic",
+                content=ep.user_input or "",
+                score=rs.composite_score,
+                metadata={
+                    "episode_id": getattr(ep, "id", ""),
+                    "timestamp": getattr(ep, "timestamp", 0),
+                    "agent_ids": getattr(ep, "agent_ids", []),
+                    "source": getattr(ep, "source", ""),
+                    "agent_scope": agent_id,
+                },
+                provenance="[episodic memory]",
+                match_reason=reason,
+            ))
+        results.sort(key=lambda result: result.score, reverse=True)
         return results[:k]
 
     async def _query_records(
