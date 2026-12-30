@@ -57,6 +57,9 @@ export default function App() {
       // Don't capture if another input is focused
       if (document.activeElement?.tagName === 'INPUT' ||
           document.activeElement?.tagName === 'TEXTAREA') return;
+      // BF-1172 (#2034 F453): an element with aria-modal="true" says that the page behind it is not available. The command line
+      // is on that page, so this handler opens it for no key while such an element is in the document, wherever the focus is.
+      if (document.querySelector('[aria-modal="true"]')) return;
       // Only printable characters
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         useStore.getState().triggerInput(e.key);
