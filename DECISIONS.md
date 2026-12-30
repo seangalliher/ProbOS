@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1160 -- a long description in the camera preview scrolls instead of pushing FORCE DESCRIBE out of the window (2026-12-30, #2034 F433)
+- **The rule.** The preview's greatest height is what the window has below its top, in the default place and in one that the Captain chose, as long as that top lies above the window's lower edge. When its parts need more, only the description area gives way, down to its 48 px, and the text scrolls in a box of its own. Where there is room, the whole text shows. The default place and the drag are unchanged.
+- **Where the scroll is.** In a box inside the description area, not on the area. The line MODEL: NO USABLE DESCRIPTION stands above the area, and a scroll on the area would cut it off.
+- **Reading.** The box takes the keyboard's focus. A new description starts at its beginning; the same one, read again, leaves the scroll where it is.
+- **What still cuts the button.** Fewer than about 338 px below the panel's top: a window lower than about 346 px, or a place that was stored in a higher window. When the top of such a place lies below the window, the whole panel is outside it and has no bound. By about 1 px: a summary that grows to two lines while the panel stands at the lower edge with its description area at 48 px.
+- **Rejected.** A fixed greatest height for the description area (it would hide text that has room, and it rests on a guess about the other parts), holding the panel by its lower edge, and a higher estimate for the default place.
+
 ### BF-1168 -- one method says which Discord token is in use (2026-12-30, #1419)
 
 **Decision.** `DiscordConfig.effective_token()`: `PROBOS_DISCORD_TOKEN`, then `channels.discord.token`, neither stripped. `probos serve` and the doctor's Discord check both call it.
