@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1167 (2026-12-30), #1419 -- the scout's digest reaches its Discord channel, once.**
+- **Why.** The scout asked the runtime for `channel_adapters` and the adapter for `running`. Nothing defined the first and no adapter had the second, so the scout's own delivery returned before it sent.
+- **Change.** The runtime declares the dict, `serve` fills it with the adapters it started, and the adapter base has `running`. For each scan that produces a digest the scout makes one automatic delivery, which Discord may split into several messages; one that fails is not tried again. The daily scheduled `/scout` no longer carries a reply channel, so the scheduler's reply to it ends, whether it went to Discord or to the first Slack or webhook adapter in the scheduler's list. What a person's own `/scout` command returns is as before.
+- **Reach.** The digest: a vessel with a running Discord adapter and a `scout_channel_id`, for the scout's daily duty, the scheduled scan and a scan a person asks for. The scheduler's change: every vessel with a `scout_channel_id`, with or without Discord.
+- **Shown by.** `tests/test_bf1167_the_scouts_digest_reaches_discord.py`, and one case over the real `serve` in `tests/test_ad1136_discord_end_to_end.py`.
+
 **BF-1165 (2026-12-30), #1419 F-1 -- a member that leaves the registry is announced, and the reactive reclaim runs when it is switched on.**
 - **Why.** The registry was built with no emitter, so `AGENT_REMOVED` was never sent and `work_board_reconciler.reactive_reclaim` did nothing.
 - **Change.** The runtime hands the registry its emitter. No event is sent once shutdown has begun. The reclaim leaves a recycled member's items alone, passes over the board run one after another, and shutdown ends them before their store is stopped.

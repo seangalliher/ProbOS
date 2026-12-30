@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1167 -- the runtime holds the started channel adapters, and the scout posts its own digest (2026-12-30, #1419)
+
+**Decision.** `runtime.channel_adapters` maps a channel name to the adapter `probos serve` started, and `ChannelAdapter.running` is that adapter's started flag. For Discord it is true once the connection task has been started and false after `stop()` or after the logged crash of that task; it does not follow every other end of the task. The scheduled `/scout` names no reply channel, so the scheduler's reply to it ends, whether it went to Discord or to the first Slack or webhook adapter in its list. The scout makes the one automatic delivery of a scan's digest, which Discord may split into several messages.
+
+**Rejected.** Leaving the scheduled task's channel in place: with Discord running, the scout and the scheduler would each post the same scan. Asking the task scheduler for the adapter: it delivers replies and does not own the ship's channels.
+
 ### BF-1165 -- AGENT_REMOVED is sent, and the reclaim it wakes is guarded (2026-12-30, #1419 F-1)
 
 **Decision.** The registry takes its emitter in the constructor. The runtime's emitter is silent once shutdown has begun. AD-880's listener returns when the registry has the id again (a recycle), and the Quartermaster's passes run one after another. `shutdown()` asks the Quartermaster to end its passes before the work item store is stopped, so a reclaim that NATS delivers is held too. `reactive_reclaim` stays off by default.
