@@ -3132,6 +3132,7 @@ class ProbOSRuntime:
             emit_event_fn=self._emit_event,
             ontology=self.ontology,  # BF-118
             cycle_registry=self.cycle_registry,  # AD-1360 (#1828)
+            secret_masker_fn=lambda: secret_masker_of(self),  # BF-1175 (#2313): None until finalize builds the masker
         )
         self.self_mod_pipeline = cog.self_mod_pipeline
         self.behavioral_monitor = cog.behavioral_monitor

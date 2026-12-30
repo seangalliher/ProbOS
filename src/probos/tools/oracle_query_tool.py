@@ -47,6 +47,7 @@ from typing import Any
 
 from probos.knowledge.claim_currency import VIA_ORACLE_QUERY_TOOL, offer_claims  # AD-1302 S1
 from probos.knowledge.records_store import CONTENT_CHARS_KEY, snippet_cut_text
+from probos.security.secret_masking import PreMaskedResult  # BF-1175 (#2313)
 from probos.tools.protocol import ToolResult, ToolType
 from probos.tools.read_record_tool import record_path_accepted  # BF-1015 S2 round 1
 
@@ -352,9 +353,13 @@ class OracleQueryTool:
             ((e.tag.source_tier, e.tag.metadata, e.records_reader, entry) for e, entry in zip(envelopes, entries)),
             via=VIA_ORACLE_QUERY_TOOL,
         )
-        return ToolResult(
+        # BF-1175 (#2313): the Oracle masked these entries, so the executor finds nothing left in them. The labels go
+        # on in the result, or its SECRET_MASKED event would name nothing.
+        return PreMaskedResult(
             output=self._bounded(text),
             duration_ms=(time.monotonic() - started) * 1000.0,
+            masked_names=frozenset().union(*(e.masked_names for e in envelopes)),
+            masking_failed=any(e.masking_failed for e in envelopes),
             metadata={
                 "tiers": list(tiers),
                 "returned_count": rendered,

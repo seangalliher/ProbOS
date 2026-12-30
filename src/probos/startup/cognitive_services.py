@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from probos.cycle_trace import CycleIdResolver
     from probos.mesh.intent import IntentBus
     from probos.mesh.routing import HebbianRouter
+    from probos.security.secret_masking import SecretMasker
     from probos.substrate.event_log import EventLog
     from probos.substrate.pool import ResourcePool
     from probos.substrate.registry import AgentRegistry
@@ -238,6 +239,7 @@ async def init_cognitive_services(
     ontology: Any = None,  # BF-118: for OrientationService
     cycle_registry: "CycleIdResolver | None" = None,  # AD-1360 (#1828): the runtime's registry
     vessel_clock: VesselClock | None = None,  # BF-1018: the runtime's clock, started below
+    secret_masker_fn: "Callable[[], SecretMasker | None] | None" = None,  # BF-1175 (#2313): for the Oracle's results
 ) -> CognitiveServicesResult:
     """Initialize self-mod pipeline, feedback, memory, knowledge, and strategy."""
     logger.info("Startup [cognitive_services]: starting")
@@ -812,6 +814,7 @@ async def init_cognitive_services(
             records_semantic_enabled=getattr(
                 config.records, "semantic_index_enabled", False,
             ),
+            secret_masker_fn=secret_masker_fn,  # BF-1175 (#2313)
         )
         logger.info("AD-462e: OracleService initialized")
     except Exception as e:

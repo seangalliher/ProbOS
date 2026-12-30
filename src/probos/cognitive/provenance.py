@@ -195,6 +195,9 @@ class ProvenanceEnvelope:
     tag: ProvenanceTag
     #: AD-1302 S1: the reader a records result was retrieved for, while a claim ledger is held. Not rendered.
     records_reader: tuple[str, str] | None = field(default=None, repr=False, compare=False)
+    #: BF-1175 (#2313): the result's masking labels, and whether its text was withheld. Not rendered.
+    masked_names: frozenset[str] = field(default=frozenset(), repr=False, compare=False)
+    masking_failed: bool = field(default=False, repr=False, compare=False)
 
     def render(self) -> str:
         """Render content with inline provenance marker."""
@@ -219,6 +222,8 @@ class ProvenanceEnvelope:
                 content_timestamp=entry_write_time(result.source_tier, result.metadata),
             ),
             records_reader=getattr(result, "records_reader", None),  # AD-1302 S1; a test double may have none
+            masked_names=getattr(result, "masked_names", frozenset()),  # BF-1175; the same
+            masking_failed=getattr(result, "masking_failed", False),
         )
 
 

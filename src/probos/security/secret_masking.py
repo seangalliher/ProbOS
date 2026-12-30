@@ -180,17 +180,50 @@ class UnsafePlaceholderError(ValueError):
     fails closed (D7). Raised without arguments: its message holds no value and no form."""
 
 
-def _substitute(text: str, patterns: tuple[tuple[str, str], ...], names: set[str]) -> str:
-    """``text`` with every occurrence of every pattern replaced; ``text`` itself when none occurs."""
-    present = _present(patterns, text)
-    if not present:
-        return text
-    spans: list[tuple[int, int, str]] = []
-    for form, label in present:
+def _cut_length(form: str, tail: str) -> int:
+    """BF-1175: how many characters at the end of ``tail`` are the beginning of ``form``, the most there are.
+
+    Knuth, Morris and Pratt's table over both texts: the work is linear in their lengths, however often ``form``
+    repeats its own beginning. The None between them equals no character, so no match runs from one into the other.
+    """
+    joined = [*form, None, *tail]
+    table = [0] * len(joined)
+    for index in range(1, len(joined)):
+        length = table[index - 1]
+        while length and joined[index] != joined[length]:
+            length = table[length - 1]
+        table[index] = length + (joined[index] == joined[length])
+    return table[-1]
+
+
+def _cut_span(text: str, patterns: tuple[tuple[str, str], ...], floor: int) -> list[tuple[int, int, str]]:
+    """BF-1175: the end of ``text`` when it is the beginning, ``floor`` characters or more, of a known form that a cut
+    split; the longest one, and an empty list when there is none."""
+    longest, found = 0, ""
+    for form, label in patterns:
+        window = max(0, len(text) - len(form) + 1)
+        if text.find(form[:floor], window) >= 0:  # one search in C for every form that cannot match
+            length = _cut_length(form, text[window:])
+            if length >= floor and length > longest:
+                longest, found = length, label
+    return [(len(text) - longest, len(text), found)] if longest else []
+
+
+def _substitute(
+    text: str, patterns: tuple[tuple[str, str], ...], names: set[str], *, cut_floor: int = 0,
+) -> str:
+    """``text`` with every occurrence of every pattern replaced; ``text`` itself when none occurs.
+
+    With ``cut_floor`` (BF-1175) the beginning of a form at the end of ``text`` is an occurrence too (``_cut_span``).
+    """
+    spans = _cut_span(text, patterns, cut_floor) if cut_floor else []
+    for form, label in _present(patterns, text):
         start = text.find(form)
         while start >= 0:
             spans.append((start, start + len(form), label))
             start = text.find(form, start + 1)
+    if not spans:
+        return text
     spans.sort(key=lambda span: (span[0], span[0] - span[1], span[2]))
     pieces: list[str] = []
     cursor = index = 0
@@ -555,13 +588,17 @@ class SecretMasker:
         """
         return self._patterns()
 
-    def mask_text(self, text: str) -> MaskOutcome:
-        """Replace every form of every known value in ``text``. ``TypeError`` for anything but a ``str``."""
+    def mask_text(self, text: str, *, cut: bool = False) -> MaskOutcome:
+        """Replace every form of every known value in ``text``. ``TypeError`` for anything but a ``str``.
+
+        ``cut`` (BF-1175): ``text`` is the head of a longer text that was cut before it was masked. A value that the cut
+        split is then replaced too, when at least the floor's number of its characters are left at the end.
+        """
         if not isinstance(text, str):
             raise TypeError("mask_text takes a str")
         try:
             names: set[str] = set()
-            masked = _substitute(text, self._patterns(), names)
+            masked = _substitute(text, self._patterns(), names, cut_floor=self._floor if cut else 0)
             return MaskOutcome(masked, frozenset(names), False)
         except Exception as exc:  # AD-1337 D7: fail closed
             _log_failure(exc)
