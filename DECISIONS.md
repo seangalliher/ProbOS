@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1175 -- the Oracle masks its own results (2026-12-30, #2313)
+
+**Decision.** The Oracle masks what it returns, once, as the last step of a query, and not in its stores or at its callers. Graph expansion still reads the stored text; every later cut, preview and kept reference is made of masked text. All that a result shows is masked, metadata included. The same texts are read once before and once after: a result in which nothing is found is returned as it is, and one in which a held value is still found (in a name, a number, bytes or a set, or formed by a placeholder and its neighbors) is withheld. The labels travel in typed fields that are never printed.
+
+**When something fails.** A failure of the pass itself withholds every result of the query. A result that cannot be shown masked is withheld alone.
+
+**During startup.** The masker is built late in startup, and a crew member can already be asked something before that. Until the masker is there, the Oracle withholds every result, as the federation bridge does (BF-1117). Building the masker earlier was rejected: it needs the credential store's final path, and the proactive loop starts before that is set.
+
+**A cut value.** The masker can now be told that a text may be the head of a longer one. The end of such a text is masked when it is the beginning, 8 characters or more, of a held value. The Oracle says so for a text that has the width of a store's cut. A complete text of exactly that width looks the same and is treated the same: the doubtful case is masked.
+
+**What it does not promise.** Only values of 8 characters or more that ProbOS holds are recognized, as written, JSON-escaped, URL-encoded and in base64 (AD-1337). There is no pattern for "looks like a password". A result that the Oracle keeps for a later lookup by reference keeps the masking of its moment.
+
+**Rejected.** Masking at nine callers; masking inside the stores (an index row is written once, and a value can become known later); an empty answer when masking fails (it would say that nothing was found); a setting (it could only turn a control off).
+
 ### BF-1173 -- a control that leaves the capability request card keeps the focus on the card (2026-12-30, #2034 F454)
 - **The rule.** When a request is approved and waits for its fulfilment, its card stays, and the reason, the standing choice, its lifetime and Deny leave it. If one of them had the focus, the line "Approved - awaiting fulfilment" takes it, once. A focus anywhere else is not moved. It happens after another surface's approval, after a press of Deny that finds the request approved, and after the Captain's own approval if the focus was moved to such a control meanwhile.
 - **Why the line.** On Retry fulfilment, the next Space or Enter of a Captain who was typing a reason or denying would send a retry of the approval whenever the button is available.
