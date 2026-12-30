@@ -442,7 +442,16 @@ describe('issue #1368 capability resource lifecycle', () => {
     expect(screen.getByTestId('capability-request-card')).toHaveTextContent('Approved - awaiting fulfilment');
     // The old enabled assertion pinned acting on failed reads. Retain the
     // retry assertion after a fresh observation; unknown state is actionless.
-    expect(screen.getByRole('button', { name: 'Retry fulfilment' })).toBeDisabled();
+    // BF-1157 (#2034 F225): it is marked disabled and refuses the press, but keeps its focus.
+    const unknown = screen.getByRole('button', { name: 'Retry fulfilment' });
+    expect(unknown).not.toBeDisabled();
+    expect(unknown).toHaveAttribute('aria-disabled', 'true');
+    expect(unknown).not.toHaveAttribute('aria-busy');
+    const calls = transport.mock.calls.length;
+    fireEvent.click(unknown);
+    await tick();
+    expect(transport.mock.calls).toHaveLength(calls);
+    expect(within(screen.getByTestId('capability-request-card')).queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'decision reason' })).toBeNull();
     expect(useStore.getState().decidedApprovals.size).toBe(0);

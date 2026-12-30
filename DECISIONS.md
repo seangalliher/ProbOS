@@ -26,6 +26,21 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 **Rejected.** Leaving the scheduled task's channel in place: with Discord running, the scout and the scheduler would each post the same scan. Asking the task scheduler for the adapter: it delivers replies and does not own the ship's channels.
 
+### BF-1163 -- the mobile shell's FULL HXI button loads the full HXI (2026-12-30, #2034)
+- **The rule.** The button sets the address to `#desktop` and then loads the page. A browser does not load an address that has a fragment and differs only there, and the shell is chosen once, at the load. AD-708b had decided this reload; the code never did it. Compact's button removes its fragment, and that is a load by itself.
+- **What a load costs.** Unsent text and attachments, the open conversation and running camera, screen and microphone streams go, as with Compact's button. A live call stays live on its thread. The path, the query and the preferences stay.
+- **Tests.** jsdom cannot navigate, so the unit case uses an address that follows the browser's rules. The load itself is shown in Chromium only.
+- **Rejected.** An address with a new query key, an entry that swaps the shells without a load, and a second entry in the browser's history.
+
+### BF-1157 -- the request card's fields hold still only while a decision runs, and a failed read leaves its buttons focusable (2026-12-30, #2034 F225)
+- **The rule for the fields.** While a decision on the request runs, on this surface or on another and whatever the queue's state, the reason and the lifetime are read-only and the standing checkbox carries the shared pending marks and ignores a press. When none runs, a queue read and a failed one leave the fields to the Captain: nothing sends them until a press is accepted, and that press takes its own copy of what its action sends.
+- **The rule for a failed read.** This changes BF-1064 for one of its three at-rest reasons. After a failed or stale read, when no decision on the request runs, Approve, Retry fulfilment and Deny are `aria-disabled` and refuse the press, instead of natively disabled.
+- **What comes first.** The native reasons, in every state. An ordinary action's uninspectable payload and an invalid standing choice still disable Approve natively. An uninspectable payload and an unusable policy still disable the checkbox and the lifetime natively. With no standing choice made, an unusable policy leaves Approve as it is.
+- **Why.** A focused control that becomes natively disabled drops its focus to the page. On the desktop the next printable key pressed without Ctrl, Alt or Meta then opens a closed command line. In the Approvals dialog Escape no longer reaches the close handler, and Tab is no longer held inside the dialog. A poll does that to a Captain who is typing a reason.
+- **What still drops the focus.** A control that leaves the card, and one that becomes natively disabled for a payload or a policy.
+- **Rejected.** Holding the fields during a read (it would swallow what is typed and guards nothing), moving the focus after a failed read, and a new state in the shared button.
+- **Also repaired.** The cleanup of `ui/e2e/bf1064-pending-focus.spec.ts` answers a queue read that is already held (#2034 F227).
+
 ### BF-1165 -- AGENT_REMOVED is sent, and the reclaim it wakes is guarded (2026-12-30, #1419 F-1)
 
 **Decision.** The registry takes its emitter in the constructor. The runtime's emitter is silent once shutdown has begun. AD-880's listener returns when the registry has the id again (a recycle), and the Quartermaster's passes run one after another. `shutdown()` asks the Quartermaster to end its passes before the work item store is stopped, so a reclaim that NATS delivers is held too. `reactive_reclaim` stays off by default.
