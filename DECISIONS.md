@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1161 -- the mobile shell shows a live camera or screen in a strip, with REVOKE (2026-12-30, #2034 F436)
+- **The rule.** While a camera or a continuous screen share is live, Mobile has the strip of Compact between its header and its body, in the chat and in the mesh alike. A one-shot share of one picture shows no strip. A video call starts the camera, and it runs on when the Captain goes to the mesh or opens another thread. In the mesh, and in a thread that is not in a call, no call view shows it. REVOKE stops the camera, not the call.
+- **Touch.** On Mobile each REVOKE is at least 24 px, the lane's minimum target. Compact and the full HXI keep their sizes.
+- **The mesh.** It is never taller than its box. With less room it is drawn smaller and whole. That also ends the 5 px by which it was higher than the space under the header (#2034 F117).
+- **What Mobile still lacks.** The hearing block and the always-on voice-activity capture (#2034 F77). The strip's SPEECH badge therefore never lights there. The composer's own voice input is separate and unchanged.
+- **Rejected.** Stopping the camera when the Captain leaves the call view, the indicator in a corner, and a strip in the chat view only.
+
 ### BF-1160 -- a long description in the camera preview scrolls instead of pushing FORCE DESCRIBE out of the window (2026-12-30, #2034 F433)
 - **The rule.** The preview's greatest height is what the window has below its top, in the default place and in one that the Captain chose, as long as that top lies above the window's lower edge. When its parts need more, only the description area gives way, down to its 48 px, and the text scrolls in a box of its own. Where there is room, the whole text shows. The default place and the drag are unchanged.
 - **Where the scroll is.** In a box inside the description area, not on the area. The line MODEL: NO USABLE DESCRIPTION stands above the area, and a scroll on the area would cut it off.
