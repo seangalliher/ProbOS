@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1159 -- the Ward Room's coalescing window keeps the latest post of each author (2026-12-29, #2165 M22)
+
+**Decision.** One timer per thread, and behind it the latest post of each author. When the timer runs out they are routed one after another in the order of arrival. This narrows AD-616's "only last event routes" to the posts of one author.
+
+**Rejected.** A timer per author: two routings can overlap, and a member's then writes the round count over the Captain's reset. Routing the waiting post at once: two members who alternate are no longer coalesced. Keeping only the Captain's post apart: a member's named members are still lost.
+
+**Open.** Which `system` posts may wake the crew (#2165 M1, M21).
+
 ### AD-1383 -- at most one instance acts as one crew identity; slice 1: the origin of a transfer (2026-12-29, #1949)
 - **The invariant** and what "acting" means are written once, in `src/probos/identity_departure.py`.
 - **The departure commits with the certificate.** No certificate leaves the ship without it. If the destination never gets it, nobody acts as that person: one too few, never two.

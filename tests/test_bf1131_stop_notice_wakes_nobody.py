@@ -58,8 +58,8 @@ async def test_a_stop_notice_wakes_nobody_and_spends_no_round(tmp_path: Path, ca
 
 
 async def test_a_stop_notice_does_not_take_the_place_of_a_post_that_waits(tmp_path: Path) -> None:
-    """D4: the Captain's reply waits in the coalescing window when the notice arrives. The reply is still routed. A
-    notice that took over the thread's timer would leave the reply unrouted."""
+    """D4: the Captain's reply waits in the coalescing window when the notice arrives. The reply is still routed. Since
+    BF-1159 a post on the timer replaces only its own author's; that contract's test shows what a notice could replace."""
     async with _rig(tmp_path) as rig:
         await rig.stops.issue_stop(rig.forge.id, reason=_STOP_REASON)
         created = await _create(rig, "captain", "Captain", _QUESTION)

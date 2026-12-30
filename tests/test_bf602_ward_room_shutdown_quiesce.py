@@ -27,6 +27,7 @@ def _make_router(*, coalesce_ms: int = 200) -> WardRoomRouter:
     paths touch (mirrors the AD-616 coalescing unit tests)."""
     router = WardRoomRouter.__new__(WardRoomRouter)
     router._coalesce_timers = {}
+    router._coalesce_waiting = {}  # BF-1159
     router._coalesce_ms = coalesce_ms
     router._coalesce_fire_tasks = set()
     router._stopping = False
@@ -68,6 +69,7 @@ class TestStopTeardown:
         router.stop()
 
         assert router._coalesce_timers == {}
+        assert router._coalesce_waiting == {}  # BF-1159
         assert handle.cancelled() is True
         # Wait past where the timer *would* have fired — it must not route.
         await asyncio.sleep(0.05)

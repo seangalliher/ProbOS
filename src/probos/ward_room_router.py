@@ -119,6 +119,8 @@ class WardRoomRouter:
         self._thread_rounds: dict[str, int] = {}  # thread_id -> current agent round count
         self._round_participants: dict[str, set[str]] = {}  # "thread_id:round" -> set of agent_ids
         self._coalesce_timers: dict[str, asyncio.TimerHandle] = {}  # AD-616: thread_id -> pending timer
+        # BF-1159 (#2165 M22): the posts behind that timer: thread_id -> author_id -> the author's latest event
+        self._coalesce_waiting: dict[str, dict[str, dict[str, Any]]] = {}
         self._coalesce_ms: int = getattr(config.ward_room, 'event_coalesce_ms', 200)
         # BF-602: Track in-flight coalesced _fire() tasks so their exceptions are
         # retrieved (not fire-and-forget) and can be cancelled on shutdown.
@@ -167,6 +169,7 @@ class WardRoomRouter:
         for handle in self._coalesce_timers.values():
             handle.cancel()
         self._coalesce_timers.clear()
+        self._coalesce_waiting.clear()
         for task in list(self._coalesce_fire_tasks):
             task.cancel()
         self._coalesce_fire_tasks.clear()
@@ -368,8 +371,9 @@ class WardRoomRouter:
 
         Thread creation events and non-post events are routed immediately.
         Post events are delayed by coalesce_ms — if another post arrives for the
-        same thread within the window, the timer resets and only the latest
-        event is routed.
+        same thread within the window, the timer resets. When it runs out, the
+        latest post of each author is routed, one after another in the order
+        of arrival (BF-1159).
         """
         # BF-602: Stop scheduling Ward Room routing once shutdown has begun — a
         # timer firing after the ward_room DB closes hits a dead connection.
@@ -377,7 +381,7 @@ class WardRoomRouter:
             return
 
         # Thread creation and non-post events: route immediately. BF-1131: so is a post that wakes nobody. route_event
-        # ignores it, and on the timer below it would take the place of a post of this thread that waits to be routed.
+        # ignores it, and below it would take the place of a waiting post of its own author ("system").
         if event_type != "ward_room_post_created" or self._coalesce_ms <= 0 or data.get("wakes_crew") is False:
             await self.route_event(event_type, data)
             return
@@ -387,6 +391,13 @@ class WardRoomRouter:
             await self.route_event(event_type, data)
             return
 
+        # BF-1159 (#2165 M22): a post takes the place of a waiting post of its own author only, and goes to the end, so
+        # the posts that wait stand in the order in which they arrived.
+        waiting = self._coalesce_waiting.setdefault(thread_id, {})
+        author = data.get("author_id", "")
+        waiting.pop(author, None)
+        waiting[author] = data
+
         # Cancel any pending timer for this thread
         existing = self._coalesce_timers.pop(thread_id, None)
         if existing:
@@ -395,32 +406,40 @@ class WardRoomRouter:
         # Schedule routing after the coalesce window
         loop = asyncio.get_running_loop()
 
-        async def _fire() -> None:
-            self._coalesce_timers.pop(thread_id, None)
+        async def _fire(batch: dict[str, dict[str, Any]]) -> None:
             # BF-602: A coalesce timer can fire during shutdown after the
             # ward_room DB connection is closed. Guard + log-and-degrade so a
             # late post can't crash with "no active connection" as an
             # unretrieved task exception.
             if self._stopping:
                 return
-            try:
-                await self.route_event(event_type, data)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.warning(
-                    "BF-602: coalesced Ward Room routing for thread %s failed "
-                    "(likely shutdown race); degrading",
-                    thread_id,
-                    exc_info=True,
-                )
+            # BF-1159: one after another. A member's routing writes the round count after its dispatch, so one that ran
+            # beside the Captain's would overwrite his reset.
+            for post in batch.values():
+                try:
+                    await self.route_event(event_type, post)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # BF-1159: the next author's post is still routed
+                    logger.warning(
+                        "BF-602: coalesced Ward Room routing for thread %s failed "
+                        "(likely shutdown race); degrading",
+                        thread_id,
+                        exc_info=True,
+                    )
 
         def _spawn_fire() -> None:
             # BF-602: Hold a reference to the task so its exception is retrieved
             # and it can be cancelled by stop(); drop the reference on done.
             if self._stopping:
                 return
-            task = asyncio.create_task(_fire())
+            # BF-1159: the window ends here, not at the task's first step. A post that arrives between the two starts a
+            # window of its own, which this one must not take. A timer that is no longer the thread's takes nothing.
+            if self._coalesce_timers.get(thread_id) is not handle:
+                return
+            del self._coalesce_timers[thread_id]
+            batch = self._coalesce_waiting.pop(thread_id, {})
+            task = asyncio.create_task(_fire(batch))
             self._coalesce_fire_tasks.add(task)
             task.add_done_callback(self._coalesce_fire_tasks.discard)
 
