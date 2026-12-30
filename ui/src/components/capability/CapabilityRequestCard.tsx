@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore, type DecidedApproval } from '../../store/useStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import type { CapabilityApprovalView, CapabilityDecisionIntent } from '../../store/types';
@@ -84,6 +84,20 @@ export function CapabilityRequestCard({ requestId, request, inline = false, onDe
       focused.current = false;
     }
   }, [request]);
+  // BF-1173 (#2034 F454): a request that is approved and waits for its fulfilment keeps its card, but the reason, the standing
+  // choice and Deny leave it. React runs a ref's cleanup before it takes the element out, so the cleanup can still see that the
+  // focus is there. `focused` cannot tell: the blur of a window that stops being the active one clears it. The line that says
+  // what the request waits for then takes the focus. Retry fulfilment does not: while it is available, the next Space or Enter
+  // would send a decision.
+  const waitingLine = useRef<HTMLDivElement | null>(null);
+  const focusLeft = useRef(false);
+  const watchFocus = useCallback((control: HTMLElement | null) => () => {
+    if (control?.contains(document.activeElement)) focusLeft.current = true;
+  }, []);
+  useLayoutEffect(() => {
+    if (focusLeft.current) waitingLine.current?.focus();
+    focusLeft.current = false;
+  });
   // BF-1064: pending buttons keep focus inside the card while a decision or read is in flight.
   useLayoutEffect(() => () => {
     if (root.current?.contains(document.activeElement)) retired.current?.();
@@ -152,11 +166,12 @@ export function CapabilityRequestCard({ requestId, request, inline = false, onDe
       {expected.kind === 'continue' && <p>Approval uses the existing linked-work continuation. Fulfilment alone does not confirm resumed execution.</p>}
       {expected.payload?.tool_id === 'repair' && <p>Only this repair request is authorized. Standing authority is not available.</p>}
       {!known && <p>Request state is unknown or stale; refresh before deciding.</p>}
-      {expected.can_retry_fulfilment && <div role="status" style={{ color: AMBER, marginBottom: 7 }}>Approved - awaiting fulfilment</div>}
-      {!expected.can_retry_fulfilment && <input type="text" value={reason} readOnly={decisionRunning} data-hxi-focus=""
+      {expected.can_retry_fulfilment && <div ref={waitingLine} role="status" tabIndex={-1} data-hxi-focus=""
+        style={{ color: AMBER, marginBottom: 7 }}>Approved - awaiting fulfilment</div>}
+      {!expected.can_retry_fulfilment && <input ref={watchFocus} type="text" value={reason} readOnly={decisionRunning} data-hxi-focus=""
         onChange={event => setReason(event.target.value)} placeholder="Reason (required to deny)"
         aria-label={name('decision reason')} style={{ ...CONTROL, width: '100%', boxSizing: 'border-box', marginBottom: 7 }} />}
-      {eligible && <fieldset style={{ border: '1px solid #66668055', padding: 8, margin: '4px 0 8px' }}>
+      {eligible && <fieldset ref={watchFocus} style={{ border: '1px solid #66668055', padding: 8, margin: '4px 0 8px' }}>
         <legend>Future matching runs</legend>
         <label>
           <input type="checkbox" checked={selected} disabled={standingBlocked} data-hxi-focus=""
@@ -200,7 +215,7 @@ export function CapabilityRequestCard({ requestId, request, inline = false, onDe
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7" /></svg>
           {expected.can_retry_fulfilment ? 'Retry fulfilment' : 'Approve'}
         </Button>
-        {!expected.can_retry_fulfilment && <Button type="button" data-hxi-focus="" aria-label={name('Deny')}
+        {!expected.can_retry_fulfilment && <Button ref={watchFocus} type="button" data-hxi-focus="" aria-label={name('Deny')}
           pending={inFlight} aria-disabled={!known || undefined} onClick={() => { void decide('deny'); }}
           style={{ ...CONTROL, color: RED, borderColor: `${RED}55`, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={RED} strokeWidth={1.5}
