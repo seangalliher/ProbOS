@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1166 (2026-12-30), #1419 F-2 and #2165 L14 -- tool lock events carry their type, and the chain's completion event is wrapped once.**
+- **Why.** The tool registry sent its lock events by member name, so a listener of either type heard nothing. The sub-task executor handed over a finished envelope, so a listener found the fields one level too deep.
+- **Change.** Both hand the emitter the member and the event's fields.
+- **Reach.** No listener asks for the three types today.
+- **Shown by.** `tests/test_bf1166_events_arrive_as_declared.py`.
+
 **BF-1164 (2026-12-30), #1419 F-9 -- the infodynamic route answers when the event log has rows.**
 - **Why.** `GET /api/infodynamic` read the log's ISO timestamps with `float()`, so it failed as soon as the log held a row.
 - **Change.** The probe compares the stored text with a cutoff in the same form, as the event log's own readers do.
