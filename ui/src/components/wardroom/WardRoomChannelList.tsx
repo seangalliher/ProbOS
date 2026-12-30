@@ -1,5 +1,6 @@
 import { useStore } from '../../store/useStore';
 import type { WardRoomChannel } from '../../store/types';
+import { ListReadLine } from '../ui/ListReadLine';
 
 const DEPT_COLORS: Record<string, string> = {
   engineering: '#b0a050',
@@ -27,6 +28,10 @@ export function WardRoomChannelList() {
   const activeChannel = useStore(s => s.wardRoomActiveChannel);
   const selectChannel = useStore(s => s.selectWardRoomChannel);
   const unread = useStore(s => s.wardRoomUnread);
+  const channelsRead = useStore(s => s.wardRoomChannelsRead);
+  const readChannelsAgain = useStore(s => s.rereadWardRoomChannels);
+  const unreadRead = useStore(s => s.wardRoomUnreadRead);
+  const readUnreadAgain = useStore(s => s.refreshWardRoomUnread);
 
   const visible = channels
     .filter(c => !c.archived && c.channel_type !== 'dm')
@@ -43,6 +48,9 @@ export function WardRoomChannelList() {
         fontSize: 10, textTransform: 'uppercase' as const, letterSpacing: 1.5,
         fontWeight: 700, color: '#8888a0', padding: '8px 12px 4px',
       }}>Channels</div>
+      {/* BF-1177 (#2034 F425): a list that could not be read says so. The counts have their own line, and only beside channels. */}
+      <ListReadLine label="Channels" read={channelsRead} onRetry={readChannelsAgain} />
+      {visible.length > 0 && <ListReadLine label="Unread counts" read={unreadRead} onRetry={readUnreadAgain} />}
       {visible.map(ch => {
         const isActive = ch.id === activeChannel;
         const unreadCount = unread[ch.id] || 0;

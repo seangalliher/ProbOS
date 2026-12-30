@@ -5,7 +5,7 @@
 import {
   failedResource, loadingResource, readErrorStatus, readResource, type ReadFailure, type ResourceState,
 } from '../utils/resourceState';
-import type { WardRoomThread } from './types';
+import type { WardRoomChannel, WardRoomThread } from './types';
 
 /** One entry of `GET /api/wardroom/dms`. */
 export interface WardRoomDmChannel {
@@ -51,6 +51,37 @@ export const readThreads = (url: string): Promise<WardRoomThread[] | ReadFailure
 /** The DM channels are a bare list (`routers/wardroom.py`). */
 export const readDmChannels = (): Promise<WardRoomDmChannel[] | ReadFailure> =>
   readList('/api/wardroom/dms', isDmChannelList, (channels) => channels);
+
+/** BF-1177 (#2034 F425): the entries of a channel list that can be chosen and sorted. An entry without an id names no channel,
+ *  and the list on screen is sorted by name. The others are left out, so one bad entry does not hide the rest. The other fields
+ *  are not checked (F429). */
+export function usableChannels(entries: readonly unknown[]): WardRoomChannel[] {
+  const usable = entries.filter((entry): entry is WardRoomChannel => (
+    isObject(entry) && isId(entry.id) && typeof entry.name === 'string'
+  ));
+  if (usable.length < entries.length) {
+    console.warn('BF-1177: Ward Room channels without an id or a name were left out:', entries.length - usable.length);
+  }
+  return usable;
+}
+
+const isChannelAnswer = (body: unknown): body is { channels: unknown[] } => isObject(body) && Array.isArray(body.channels);
+
+/** The channels answer `{ channels }` (`routers/wardroom.py`). */
+export const readChannels = (): Promise<WardRoomChannel[] | ReadFailure> =>
+  readList('/api/wardroom/channels', isChannelAnswer, (body) => usableChannels(body.channels));
+
+/** A channel's id and how many of its threads the Captain has not seen. */
+export type UnreadCount = [channelId: string, count: number];
+
+function isUnreadAnswer(body: unknown): body is { unread: Record<string, number> } {
+  return isObject(body) && isObject(body.unread)
+    && Object.values(body.unread).every((count) => typeof count === 'number');
+}
+
+/** The unread counts answer `{ unread }`, a count for each channel id (`routers/wardroom.py`). */
+export const readUnreadCounts = (): Promise<UnreadCount[] | ReadFailure> =>
+  readList('/api/wardroom/notifications?agent_id=captain', isUnreadAnswer, (body): UnreadCount[] => Object.entries(body.unread));
 
 /** The state of a list that was read. */
 export function takenList<Row>(identity: string, rows: Row[], observedAt = Date.now()): ListRead<Row> {
