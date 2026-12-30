@@ -1655,7 +1655,7 @@ def test_committed_baseline_freezes_the_one_aliased_field(
     assert aliased[0]["name"] in aliased[0]["accepted_names"]
 
 
-def test_committed_baseline_records_three_env_reads_plus_a_control(
+def test_committed_baseline_records_four_env_reads_plus_a_control(
     baseline: dict[str, Any],
 ) -> None:
     """Risk 7: a differential that cannot show a *known* mover has asserted
@@ -1666,8 +1666,12 @@ def test_committed_baseline_records_three_env_reads_plus_a_control(
     assert set(rows) - {control} == {
         "PROBOS_NATS_ENABLED",
         "PROBOS_LLM_URL",
+        "PROBOS_DISCORD_TOKEN",
         "XDG_DATA_HOME",
     }
+    # BF-1168 (#1419): DiscordConfig.effective_token is a plain method, so the token reaches no default and no dump.
+    assert rows["PROBOS_DISCORD_TOKEN"]["mechanism"] == "module-function"
+    assert rows["PROBOS_DISCORD_TOKEN"]["moves"] == []
     assert rows["PROBOS_NATS_ENABLED"]["moves"] == ["nats.enabled"]
     assert rows["PROBOS_NATS_ENABLED"]["mechanism"] == "config-field-validator"
     assert rows["PROBOS_LLM_URL"]["moves"] == ["cognitive.llm_base_url"]
@@ -1848,7 +1852,7 @@ def test_checker_does_not_import_probos_at_module_scope() -> None:
 
 
 def test_check_is_green_on_the_committed_baseline() -> None:
-    """The one expensive test: the real five-subprocess contract, end to end."""
+    """The one expensive test: the real six-subprocess contract, end to end."""
     proc = subprocess.run(
         [sys.executable, "-P", "scripts/check_config_facade.py", "--check"],
         cwd=str(_REPO_ROOT),

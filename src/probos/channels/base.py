@@ -141,6 +141,15 @@ class ChannelAdapter(ABC):
         """Disconnect from the platform and clean up resources."""
         ...
 
+    @property
+    def running(self) -> bool:
+        """The adapter's started flag, not a check of its connection (BF-1167: the scout asks it).
+
+        For Discord: true once the connection task has been started, false after ``stop()`` or after the logged crash of
+        that task. It does not follow every other end of the task.
+        """
+        return self._started
+
     @abstractmethod
     async def send_response(
         self, channel_id: str, response: str, **kwargs: Any

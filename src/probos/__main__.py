@@ -985,7 +985,7 @@ async def _serve(
     if discord or config.channels.discord.enabled:
         from probos.channels.discord_adapter import DiscordAdapter
         discord_cfg = config.channels.discord
-        token = os.environ.get("PROBOS_DISCORD_TOKEN", "") or discord_cfg.token
+        token = discord_cfg.effective_token()
         if token:
             discord_cfg = discord_cfg.model_copy(update={"token": token})
             adapter = DiscordAdapter(runtime, discord_cfg)
@@ -1025,6 +1025,9 @@ async def _serve(
         if getattr(adapter, "_started", False):
             adapters.append(adapter)
             console.print("  [green]\u2713[/green] Webhook adapter started")
+
+    # BF-1167: the scout asks the runtime for the Discord adapter by its channel name.
+    runtime.channel_adapters = {adapter.channel_name: adapter for adapter in adapters}
 
     # Wire channel adapters into task scheduler for delivery (AD-284)
     if adapters and runtime.task_scheduler:

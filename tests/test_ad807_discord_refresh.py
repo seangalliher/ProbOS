@@ -235,9 +235,11 @@ async def test_doctor_channel_discord_ok_when_disabled(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_doctor_channel_discord_fail_when_enabled_but_no_token(tmp_path):
+async def test_doctor_channel_discord_fail_when_enabled_but_no_token(monkeypatch: pytest.MonkeyPatch, tmp_path):
     from probos.doctor.checks.channel_discord_check import _ChannelDiscordCheck
     from probos.doctor.protocol import CheckOutcome, DoctorContext
+
+    monkeypatch.delenv("PROBOS_DISCORD_TOKEN", raising=False)  # BF-1168: the check reads it now
 
     config = SimpleNamespace(channels=SimpleNamespace(discord=DiscordConfig(enabled=True, token="")))
     ctx = DoctorContext(config=config, home_dir=tmp_path, data_dir=tmp_path, config_path=None)

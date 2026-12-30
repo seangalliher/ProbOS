@@ -10,6 +10,22 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1168 -- one method says which Discord token is in use (2026-12-30, #1419)
+
+**Decision.** `DiscordConfig.effective_token()`: `PROBOS_DISCORD_TOKEN`, then `channels.discord.token`, neither stripped. `probos serve` and the doctor's Discord check both call it.
+
+**Why.** The first version wrote `serve`'s expression a second time in the check. The review held it against two written principles: logic that stands in two places is extracted, and configuration is not read from the environment outside the settings models. The extraction is small, so no exception was recorded.
+
+**A method, not a value set at load.** The settings are dumped by the configuration routes; the environment's token must not enter them.
+
+**Rejected.** The credential store: it reads the configuration before the environment and strips the value, so `serve` could start with another token. **Not moved.** The Slack and Webhook lines of `serve`, which have the same shape and one reader each.
+
+### BF-1167 -- the runtime holds the started channel adapters, and the scout posts its own digest (2026-12-30, #1419)
+
+**Decision.** `runtime.channel_adapters` maps a channel name to the adapter `probos serve` started, and `ChannelAdapter.running` is that adapter's started flag. For Discord it is true once the connection task has been started and false after `stop()` or after the logged crash of that task; it does not follow every other end of the task. The scheduled `/scout` names no reply channel, so the scheduler's reply to it ends, whether it went to Discord or to the first Slack or webhook adapter in its list. The scout makes the one automatic delivery of a scan's digest, which Discord may split into several messages.
+
+**Rejected.** Leaving the scheduled task's channel in place: with Discord running, the scout and the scheduler would each post the same scan. Asking the task scheduler for the adapter: it delivers replies and does not own the ship's channels.
+
 ### BF-1163 -- the mobile shell's FULL HXI button loads the full HXI (2026-12-30, #2034)
 - **The rule.** The button sets the address to `#desktop` and then loads the page. A browser does not load an address that has a fragment and differs only there, and the shell is chosen once, at the load. AD-708b had decided this reload; the code never did it. Compact's button removes its fragment, and that is a load by itself.
 - **What a load costs.** Unsent text and attachments, the open conversation and running camera, screen and microphone streams go, as with Compact's button. A live call stays live on its thread. The path, the query and the preferences stay.

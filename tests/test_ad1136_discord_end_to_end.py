@@ -24,6 +24,7 @@ import yaml
 
 from probos import __main__ as cli
 from probos.channels.discord_adapter import DiscordAdapter
+from probos.cognitive.scout import ScoutAgent
 from probos.config import DiscordConfig, SystemConfig
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -259,6 +260,23 @@ def test_serve_says_whether_discord_started(
         assert "Discord" not in out
     else:
         assert line in out
+
+
+def test_the_scouts_digest_reaches_the_channel_the_config_names(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """BF-1167 (#1419): the adapter ``serve`` starts is the one the scout finds, up to the channel's own ``send``."""
+    made = _library(monkeypatch)
+    monkeypatch.delenv("PROBOS_DISCORD_TOKEN", raising=False)
+    channel = _Channel()
+    config = _config(enabled=True, token="t", scout_channel_id=channel.id)
+
+    async def _deliver_a_digest(ship: Any) -> None:
+        ship.config = config
+        made[0].servers[channel.id] = channel
+        await ScoutAgent(agent_id="scout-1167", runtime=ship)._deliver_discord([], "2026-12-30")
+
+    _run_serve(monkeypatch, tmp_path, [], config, _deliver_a_digest)
+    assert len(channel.posted) == 1
+    assert channel.posted[0].startswith("**ProbOS Scout Report -- 2026-12-30**")
 
 
 # --- from a message to its reply ---------------------------------------------------------------------------------

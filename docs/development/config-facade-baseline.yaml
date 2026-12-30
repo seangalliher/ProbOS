@@ -71,6 +71,7 @@ environment:
   control_variable: PROBOS_CONFIG_FACADE_CONTROL_SENTINEL
   reads:
   - {name: PROBOS_CONFIG_FACADE_CONTROL_SENTINEL, mechanism: control, reaches_defaults: false, moves: []}
+  - {name: PROBOS_DISCORD_TOKEN, mechanism: module-function, reaches_defaults: false, moves: []}
   - {name: PROBOS_LLM_URL, mechanism: model-validator, reaches_defaults: true, moves: [cognitive.llm_base_url]}
   - {name: PROBOS_NATS_ENABLED, mechanism: config-field-validator, reaches_defaults: true, moves: [nats.enabled]}
   - {name: XDG_DATA_HOME, mechanism: module-function, reaches_defaults: false, moves: []}
