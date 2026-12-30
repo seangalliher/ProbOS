@@ -1,9 +1,9 @@
 # BF-1176 -- the System view reads the desktop status once when it opens
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-30
-**Revised by:** the HXI orchestrator, 2026-12-30, after round 1 of the contract review (nine findings) and round 2, the review of the delta (one wording finding and one size finding).
+**Revised by:** the HXI orchestrator, 2026-12-30, after round 1 of the contract review (nine findings), round 2, the review of the delta (one wording finding and one size finding), and the code review (one finding, on the teardown of TA-1: the hunk is the Architect's).
 
-**Status:** revision 1b, after round 2 of the contract review
+**Status:** revision 1c, after the code review
 **Issue:** #2034 (F430). It stays open.
 **Depends on:** nothing. BF-1177 and BF-1178 may merge before or after it.
 **Tests:** 4 new runs in 1 new file. One comment of an existing test changes. No test is retired.
@@ -131,6 +131,8 @@ const desktopStatus = (): DesktopStatusView => ({
 
 let asked: string[] = [];
 let unexpected: string[] = [];
+/** One for each read of the status that the double left open; the teardown calls them. */
+let held: ((reply: Answer) => void)[] = [];
 let answerStatus: () => Promise<Answer>;
 
 const count = (key: string): number => asked.filter((entry) => entry === key).length;
@@ -138,7 +140,7 @@ const count = (key: string): number => asked.filter((entry) => entry === key).le
 function network(input: RequestInfo | URL, init?: RequestInit): Promise<Answer> {
   const key = `${init?.method ?? 'GET'} ${String(input)}`;
   asked.push(key);
-  if (key === STATUS) return count(STATUS) > ANSWERED ? new Promise<Answer>(() => {}) : answerStatus();
+  if (key === STATUS) return count(STATUS) > ANSWERED ? new Promise<Answer>((resolve) => { held.push(resolve); }) : answerStatus();
   if (key === SERVICES) return Promise.resolve(answer({ services: [] }));
   if (key === THREADS) return Promise.resolve(answer({ threads: [] }));
   unexpected.push(key);
@@ -148,6 +150,7 @@ function network(input: RequestInfo | URL, init?: RequestInit): Promise<Answer> 
 beforeEach(async () => {
   asked = []; // The last case may have left more than ANSWERED reads counted; the premise reads below must be answered.
   unexpected = [];
+  held = [];
   answerStatus = () => Promise.resolve(answer(desktopStatus()));
   const first = await (await network('/api/desktop/status')).json();
   const second = await (await network('/api/desktop/status')).json();
@@ -156,8 +159,10 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', network);
 });
 
-afterEach(() => {
-  cleanup(); // R-1's replies have settled and leaving clears the services poll's timer; the readout starts no timer.
+afterEach(async () => {
+  cleanup(); // Leaving clears the services poll's timer; the readout starts no timer.
+  // Only code that reads without end leaves a read open. An unmounted readout ignores the answer, so no other read starts.
+  await act(async () => { for (const settle of held) settle(answer({}, 503)); });
   vi.useRealTimers();
   vi.unstubAllGlobals();
   expect(unexpected).toEqual([]);
@@ -208,6 +213,7 @@ describe('BF-1176: the reads of the desktop status', () => {
 
 - **How the reads are counted.** `act` returns when no work is left, and every answer is a resolved promise, so no real time is involved. Without the limit in the double, `act` would never return on the base.
 - **Timers.** `ServicesGrid` starts the poll timer and a request's time limit. The thread list starts a time limit. Leaving the view clears the poll and cancels the services request (`useServiceStatus.ts:121-126`); each time limit is cleared when its request settles (`resourceState.ts:114-117`). Two timers start only from a press or a blur, which R-1 never makes: the Shutdown button's 200 ms timer on blur (`FullSystem.tsx:222`) and the copy timer of `ConnectPhoneCard` (`:62`). The thread list has no cleanup when it leaves; in R-1 its reply settles at once, which clears its time limit.
+- **The read left open.** Only code that reads without end reaches it: R-1 on the base, and some cases with a mutation row applied. The double keeps its resolver. The teardown unmounts first, then settles it with a 503 inside `act`, and only then restores the timers and the globals, also after a failed assertion. The unmounted readout ignores that answer and starts no other read.
 - **Unmounting before the answer** has no case. It would pass on the base and kill no mutant.
 
 **TB-1.** In `ui/src/components/bridge/__tests__/threadLists.readFailed.bf1151.test.tsx`. The comment describes the defect that this change removes. The SEARCH occurs once.
@@ -331,7 +337,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 1. With no `fetchImpl`, the identity of `doFetch` does not change between renders, so `load` runs once for each mount.
 2. The status request and what is drawn for each answer are the same as on the base.
 3. TA's double answers a new object for each read, and the base's code ends in every case.
-4. Every request that a mounted FS makes in R-1 is listed, and no timer outlives a case.
+4. Every request that a mounted FS makes in R-1 is listed, and no request and no timer outlives a case, also after a failed assertion.
 5. The enumeration names every fallback function made in a component's body, and each verdict is right.
 6. Each `old` of section 6 occurs once in the final DK.
 7. The comment, the Limits, the pull request's text and the documents say what the code does.
