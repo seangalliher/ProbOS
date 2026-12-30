@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1173 -- a control that leaves the capability request card keeps the focus on the card (2026-12-30, #2034 F454)
+- **The rule.** When a request is approved and waits for its fulfilment, its card stays, and the reason, the standing choice, its lifetime and Deny leave it. If one of them had the focus, the line "Approved - awaiting fulfilment" takes it, once. A focus anywhere else is not moved. It happens after another surface's approval, after a press of Deny that finds the request approved, and after the Captain's own approval if the focus was moved to such a control meanwhile.
+- **Why the line.** On Retry fulfilment, the next Space or Enter of a Captain who was typing a reason or denying would send a retry of the approval whenever the button is available.
+- **How the card knows.** A ref's cleanup, which React runs before it takes the element out. The card's own note of its focus is cleared by the blur of a window that stops being the active one.
+- **What it does not do.** In the Approvals dialog, Tab from the line goes to the dialog's first control. On the desktop, a printable key pressed on the line without Ctrl, Alt or Meta opens a command line that is not active, except behind a modal dialog once BF-1172 is in. A control that becomes natively disabled for a payload or a policy still drops its focus, and so does the payload itself in the one narrow case of a build payload that the vessel's flag pushes over the display limit.
+- **Rejected.** Keeping the controls as inert ones (a reason and Deny for a request that is already approved), the card's root as the target, and the line as a tab stop.
+
 ### BF-1172 -- a printable key does not start the command line behind a modal dialog (2026-12-30, #2034 F453)
 - **The rule.** While an element with `aria-modal="true"` is in the document, the desktop's type-to-focus handler passes on no key, wherever the focus is. The attribute is the dialog's own statement that the page behind it is not available, so a new modal dialog that carries it is covered without a change here.
 - **What it does not cover.** A layer that does not carry the attribute. A dialog with the role alone (the avatar window, the artifact drawer) is not modal, and typing beside it still opens the command line. Escape and Tab pressed on the page still do not reach the dialog. The wake word and hands-free speech still open the line.
