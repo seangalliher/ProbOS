@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1164 -- the infodynamic probe reads the event log's timestamps as stored (2026-12-30, #1419 F-9)
+
+**Decision.** The probe's window is a text comparison over the UTC ISO column, the rule of `EventLog.count_since` and `prune`. Tests hand it rows of the store's own shape.
+
+**Rejected.** A helper that also takes numbers: only tests produced them, and that is how the defect stayed unseen.
+
 ### #1945 -- AD-1379 slice 3a: an agent's view of its skills says what the record shows, not what it has done (2026-12-30, #1945)
 - **The wording.** "Used, on record" and "No use on record", and that the record can miss a use. It never says that the agent has not done something: most work of a role skill leaves no record today. This replaces the wording decided earlier, "I have not done it yet".
 - **Read for each prompt, beside the cached profile.** The proficiency gate reads the profile from onboarding. A fresh one there would change which skills load, so the section has a read of its own.

@@ -1,5 +1,10 @@
 # ProbOS Progress
 
+**BF-1164 (2026-12-30), #1419 F-9 -- the infodynamic route answers when the event log has rows.**
+- **Why.** `GET /api/infodynamic` read the log's ISO timestamps with `float()`, so it failed as soon as the log held a row.
+- **Change.** The probe compares the stored text with a cutoff in the same form, as the event log's own readers do.
+- **Shown by.** `tests/test_bf1164_infodynamic_over_stored_events.py`.
+
 **#1945 (2026-12-30), AD-1379 slice 3a -- an agent can read which of its skills have a use on record. #1945 stays open.**
 - **Why.** An agent holds each core and role skill from its first day. Its record says whether a skill was ever used, but only the API showed that.
 - **Change.** With `communications.own_skills_context_enabled` on, the prompt of a direct message, a Ward Room reply and a proactive think gets a section of at most 600 characters: skills with a use on record and what kind, and skills with none. The records are read for each prompt. The profile that the proficiency gate reads does not change.
