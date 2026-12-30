@@ -10,6 +10,7 @@ chain: pluggy, ``DSession``, real workers and real reports.
 
 from __future__ import annotations
 
+import faulthandler
 import importlib.util
 import inspect
 import json
@@ -1553,15 +1554,26 @@ def test_a_faulty_key_rule_never_ends_a_real_run_it_falls_back_to_xdists_own_sch
 
 # --- #1876 R2-5: a real replacement worker, its collection matching or refused ---------------
 
-#: The real hook only. The dispatch spy of ``_REAL_RUN_CONFTEST`` reads the unit just assigned to the worker, which a
-#: guarded return never assigns.
+#: The real hook, and CI's stall watchdog (BF-985) in every process of the run (#1968). The dispatch spy of
+#: ``_REAL_RUN_CONFTEST`` reads the unit just assigned to the worker, which a guarded return never assigns.
+#: 41 s without a test event: a healthy run takes about 5 s and is never dumped, two dumps fit inside the 120 s
+#: timeout, and an odd bound puts the first one between the controller's 2 s wakes (BF-1030 S3b).
 _REPLACEMENT_CONFTEST = '''\
 import os
 from pathlib import Path
 
 import pytest
 
+from scripts._ci_shard_pytest_plugin import StallWatchdog
 from tests.fixtures import duration_scheduler
+
+
+def pytest_configure(config):
+    name = getattr(config, "workerinput", {"workerid": "controller"})["workerid"]
+    stream = Path(__file__).with_name(f"stacks-{name}.txt").open("w", encoding="utf-8")
+    watchdog = StallWatchdog(stream=stream, stall_seconds=41)
+    watchdog.arm()
+    config.pluginmanager.register(watchdog, "ad1270f-stall-watchdog")
 
 
 @pytest.hookimpl(optionalhook=True)
@@ -1594,6 +1606,126 @@ if DIFFERS and DIED.exists():
 '''
 
 
+def _stack_files(project: Path) -> list[Path]:
+    """#1968: the stack file of each process of a nested run that reached ``pytest_configure``."""
+    return sorted(project.glob("stacks-*.txt"))
+
+
+def _stall_report(project: Path, stalled: subprocess.TimeoutExpired) -> str:
+    """#1968: what a nested run left behind when it outlived its timeout.
+
+    An empty stack file belongs to a process that ended, or that was never silent for the watchdog's bound.
+    """
+    parts = [f"the nested run was still open after {stalled.timeout} s"]
+    for name in ("died-once", "ran-again"):
+        parts.append(f"{name}: {'present' if (project / name).exists() else 'absent'}")
+    sections: list[tuple[str, str | bytes | None]] = [
+        ("nested stdout", stalled.stdout),
+        ("nested stderr", stalled.stderr),
+    ]
+    sections += [(path.name, path.read_bytes()) for path in _stack_files(project)]
+    for title, text in sections:
+        shown = text.decode("utf-8", "replace") if isinstance(text, bytes) else (text or "")
+        parts.append(f"--- {title} ---\n{shown.strip() or '(empty)'}")
+    return "\n".join(parts)
+
+
+def _run_replacement_project(project: Path, durations: Path) -> subprocess.CompletedProcess[str]:
+    """A real ``pytest -n 2 --dist=loadfile`` over ``project``; one that stalls fails with :func:`_stall_report`."""
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("PYTEST_", "PROBOS_GATE_"))
+    }
+    environment.update(
+        PYTHONPATH=os.pathsep.join(filter(None, [str(REPO_ROOT), environment.get("PYTHONPATH", "")])),
+        PYTHONDONTWRITEBYTECODE="1",
+        AD1270F_DURATIONS=str(durations),
+    )
+    try:
+        return subprocess.run(
+            [
+                sys.executable, "-m", "pytest", str(project), "-c", str(project / "pytest.ini"),
+                "--rootdir", str(project), "-q", "-n", "2", "--dist=loadfile",
+                "-p", "no:cacheprovider", "-p", "no:randomly",
+            ],
+            cwd=project, env=environment, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=120,
+        )
+    except subprocess.TimeoutExpired as stalled:
+        pytest.fail(_stall_report(project, stalled), pytrace=False)
+
+
+def test_a_nested_run_that_stalls_reports_where_each_of_its_processes_stood(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1968: the nightly's map capture met this timeout on three nights, and its log said nothing of the nested run.
+
+    The nested run's own conftest makes and arms the files here. Only the dump timer and the run itself are stand-ins:
+    ``test_ci_shard_pytest_plugin.py`` shows a real timer dumping a silent controller and worker, and the real run
+    below shows that each of its processes makes its file.
+    """
+    project = tmp_path / "project"
+    project.mkdir()
+    conftest = project / "conftest.py"
+    conftest.write_text(_REPLACEMENT_CONFTEST, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("ad1270f_replacement_conftest", conftest)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    armed: list[tuple[int, bool, Any]] = []
+    monkeypatch.setattr(
+        faulthandler,
+        "dump_traceback_later",
+        lambda seconds, *, repeat, file: armed.append((seconds, repeat, file)),
+    )
+
+    # gw0 is the lost worker: it ends before any dump. gw2 is its replacement.
+    stood = {"controller": "in loop_once", "gw0": "", "gw2": "in test_dies"}
+    for name, stack in stood.items():
+        config = SimpleNamespace(pluginmanager=pytest.PytestPluginManager())
+        if name != "controller":
+            config.workerinput = {"workerid": name}
+        module.pytest_configure(config)
+        config.pluginmanager.hook.pytest_unconfigure(config=config)
+        with armed[-1][2] as stream:
+            stream.write(stack)
+
+    assert [(repeat, Path(stream.name).name) for _, repeat, stream in armed] == [
+        (True, f"stacks-{name}.txt") for name in stood for _ in ("at configure", "at the hook")
+    ], "each process arms its own file at once, and again through the registered watchdog"
+
+    (project / "died-once").write_text("1", encoding="utf-8")
+    limits: list[float] = []
+
+    def stalls(command: list[str], **kwargs: Any) -> None:
+        limits.append(kwargs["timeout"])
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"], output=b"bringing up nodes...\n", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", stalls)
+    with pytest.raises(pytest.fail.Exception) as failed:
+        _run_replacement_project(project, tmp_path / "absent.json")
+
+    assert str(failed.value).splitlines() == [
+        "the nested run was still open after 120 s",
+        "died-once: present",
+        "ran-again: absent",
+        "--- nested stdout ---",
+        "bringing up nodes...",
+        "--- nested stderr ---",
+        "(empty)",
+        "--- stacks-controller.txt ---",
+        "in loop_once",
+        "--- stacks-gw0.txt ---",
+        "(empty)",
+        "--- stacks-gw2.txt ---",
+        "in test_dies",
+    ]
+    assert all(30 <= seconds < limits[0] / 2 for seconds, _, _ in armed), (
+        "a healthy run is never dumped, and two dumps fit inside the timeout"
+    )
+
+
 @pytest.mark.process_timing(
     reason="#1876 R2-5: a real nested pytest -n 2 run, its lost worker replaced, must finish inside the 120 s timeout"
 )
@@ -1618,28 +1750,13 @@ def test_a_real_replacement_gets_the_dead_workers_unit_when_it_registers_and_abo
     payload["source"].update(testcases=2, total_seconds=3.0)
     payload["files"] = {"test_dies.py": 2.0, "test_other.py": 1.0}
     durations.write_text(json.dumps(payload), encoding="utf-8")
-    environment = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(("PYTEST_", "PROBOS_GATE_"))
-    }
-    environment.update(
-        PYTHONPATH=os.pathsep.join(filter(None, [str(REPO_ROOT), environment.get("PYTHONPATH", "")])),
-        PYTHONDONTWRITEBYTECODE="1",
-        AD1270F_DURATIONS=str(durations),
-    )
-    process = subprocess.run(
-        [
-            sys.executable, "-m", "pytest", str(project), "-c", str(project / "pytest.ini"),
-            "--rootdir", str(project), "-q", "-n", "2", "--dist=loadfile",
-            "-p", "no:cacheprovider", "-p", "no:randomly",
-        ],
-        cwd=project, env=environment, capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=120,
-    )
+    process = _run_replacement_project(project, durations)
     output = process.stdout + process.stderr
 
     assert (project / "died-once").exists(), "premise: a worker was lost running test_dies"
+    assert [path.name for path in _stack_files(project)] == [
+        "stacks-controller.txt", "stacks-gw0.txt", "stacks-gw1.txt", "stacks-gw2.txt",
+    ], f"#1968: every process of the run, the replacement included, has its stack file\n{output}"
     assert any(
         line.startswith(f"{REPORT_PREFIX} heaviest 2 of 2 files first") for line in process.stdout.splitlines()
     ), output
