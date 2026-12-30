@@ -358,7 +358,7 @@ class TestLOTO:
 
         assert registry.break_lock("test_tool", "Captain override") is True
         assert registry.get_lock("test_tool") is None
-        unlock_events = [e for e in events if e[0] == "TOOL_UNLOCKED"]
+        unlock_events = [e for e in events if e[0] is EventType.TOOL_UNLOCKED]  # BF-1166: the member, not its name
         assert len(unlock_events) == 1
         assert unlock_events[0][1]["tool_id"] == "test_tool"
 

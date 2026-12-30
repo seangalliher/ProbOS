@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -119,12 +119,12 @@ async def test_analyze_no_runtime_returns_empty_signals() -> None:
 
 @pytest.mark.asyncio
 async def test_analyze_event_log_entropy_uses_query() -> None:
-    now = time.time()
+    stamp = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()  # BF-1164: as EventLog stores it
     events = [
-        {"category": "intent", "timestamp": now - 60},
-        {"category": "intent", "timestamp": now - 60},
-        {"category": "audit", "timestamp": now - 30},
-        {"category": "audit", "timestamp": now - 30},
+        {"category": "intent", "timestamp": stamp},
+        {"category": "intent", "timestamp": stamp},
+        {"category": "audit", "timestamp": stamp},
+        {"category": "audit", "timestamp": stamp},
     ]
     runtime = _FakeRuntime(event_log=_FakeEventLog(events))
     probe = InfodynamicProbe(runtime=runtime, event_window_seconds=3600.0)

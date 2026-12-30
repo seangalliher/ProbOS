@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
 from probos.events import EventType
 from probos.types import AgentID
@@ -21,7 +22,8 @@ class AgentRegistry:
     Provides lookup by ID, pool name, or capability.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, emit_event: Callable[[EventType, dict[str, Any]], None] | None = None) -> None:
+        self._emit_event_fn = emit_event  # BF-1165 (#1419 F-1)
         self._agents: dict[AgentID, BaseAgent] = {}
         self._all_cache: list[BaseAgent] | None = None
         self._lock = asyncio.Lock()
@@ -49,10 +51,15 @@ class AgentRegistry:
                     agent.id[:8],
                 )
         # AD-880: emit AGENT_REMOVED outside the lock (re-entrancy safety, BF-598).
-        if agent is not None:
-            emit = getattr(self, "_emit_event_fn", None)
-            if emit is not None:
-                emit(EventType.AGENT_REMOVED, {"agent_id": agent_id, "agent_type": agent_type})
+        if agent is not None and self._emit_event_fn is not None:
+            try:
+                self._emit_event_fn(EventType.AGENT_REMOVED, {"agent_id": agent_id, "agent_type": agent_type})
+            except Exception:  # BF-1165: the member has left; the pool must not read this as a failed removal
+                logger.warning(
+                    "BF-1165: AGENT_REMOVED for %s: the notification failed; the removal stands",
+                    agent_id,
+                    exc_info=True,
+                )
         return agent
 
     def get(self, agent_id: AgentID) -> BaseAgent | None:
