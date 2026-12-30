@@ -1026,6 +1026,9 @@ async def _serve(
             adapters.append(adapter)
             console.print("  [green]\u2713[/green] Webhook adapter started")
 
+    # BF-1167: the scout asks the runtime for the Discord adapter by its channel name.
+    runtime.channel_adapters = {adapter.channel_name: adapter for adapter in adapters}
+
     # Wire channel adapters into task scheduler for delivery (AD-284)
     if adapters and runtime.task_scheduler:
         runtime.task_scheduler._channel_adapters = adapters

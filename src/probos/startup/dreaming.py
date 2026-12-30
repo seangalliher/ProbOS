@@ -323,13 +323,13 @@ async def init_dreaming(
     )
     task_scheduler.start()
 
-    # Schedule daily scout scan (AD-394)
+    # Schedule daily scout scan (AD-394). BF-1167: the scout posts its own digest, so the task names no channel; its
+    # reply would be a second post of the same scan.
     if config.channels.discord.scout_channel_id:
         task_scheduler.schedule(
             text="/scout",
             delay_seconds=60,
             interval_seconds=86400,
-            channel_id=str(config.channels.discord.scout_channel_id),
         )
 
     # Start periodic flush of trust + routing weights
