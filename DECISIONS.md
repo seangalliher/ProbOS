@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1170 -- agreement is neither penalized nor rewarded (2026-12-30, #2314)
+
+**Decision.** The Captain's decision 1 on #2076 (2026-12-29): agreement is neither penalized nor rewarded. AD-958's credit for the agreement of a group chat is off in the shipped configuration, so a chat that ends in agreement credits none of its contributors for the agreement. Nothing that scores dissent is added, and scores already earned stay.
+
+**Not covered.** A dream cycle credits agents with more than one successful episode, group replies among them (`_consolidate_trust`). That rewards taking part, not agreeing, and this change does not touch it.
+
+**Rejected.** Removing AD-958's code in the same change (larger, and not asked for); refusing the key at load time (an operator file that holds it would not boot).
+
+**Open.** Whether AD-958's unused code is removed; whether dream consolidation should credit group replies at all (under #2076).
+
 ### BF-1168 -- one method says which Discord token is in use (2026-12-30, #1419)
 
 **Decision.** `DiscordConfig.effective_token()`: `PROBOS_DISCORD_TOKEN`, then `channels.discord.token`, neither stripped. `probos serve` and the doctor's Discord check both call it.

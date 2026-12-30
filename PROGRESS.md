@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1170 (2026-12-30), #2314 -- agreeing in a group chat earns no trust.**
+- **Why.** AD-958 credited up to four contributors of a chat that ended in agreement. The Captain decided that agreement is neither penalized nor rewarded (decision 1 on #2076).
+- **Change.** `group_chat.conversation_trust_enabled` is false in `config/system.yaml`, as it is in the model. Nothing that scores dissent is added.
+- **Reach.** AD-958's credit for a group chat, and nothing else. Scores earned before stay. AD-958's code stays, unused by the shipped configuration. A dream cycle still credits agents for successful episodes, group replies among them, whether they agreed or not; that is a separate decision.
+- **Shown by.** `tests/test_bf1170_agreement_earns_no_trust.py`; the credit census (`tests/test_ad1428_s2_credit_census.py`) has no open exception.
+
 **BF-1168 (2026-12-30), #1419 -- `probos doctor` reads the Discord token as `probos serve` does.**
 - **Why.** The check read the configuration only, so with the token in the environment it reported FAIL while the bot ran.
 - **Change.** `DiscordConfig.effective_token()` holds the rule, `PROBOS_DISCORD_TOKEN` first and then the configuration; `serve` and the check both call it. `serve` behaves as before. The check's result does not hold the token.
