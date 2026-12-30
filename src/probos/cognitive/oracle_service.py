@@ -11,11 +11,13 @@ knows which knowledge tier each result came from.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
+from datetime import date
 from typing import Any, Callable
 
 from probos.cognitive.episodic import reciprocal_rank_fusion  # AD-979c / BF-684
@@ -23,10 +25,13 @@ from probos.knowledge import claim_currency  # AD-1302 S1
 from probos.knowledge.archive_store import LABEL_THIS_CREW, inheritance_label  # AD-1341 S2
 from probos.knowledge.records_store import (  # BF-1015 S2 (#1904)
     CONTENT_CHARS_KEY,
+    SEARCH_SNIPPET_CHARS,  # BF-1175 (#2313)
     record_is_readable,  # round 2: the keyword search's admission rule, applied to each semantic hit's read
     snippet_cut_text,
 )
+from probos.security.secret_masking import MASKING_FAILED_TEXT, SecretMasker  # BF-1175 (#2313)
 from probos.tools.event_log_access import EventLogCaller, EventLogRead, EventLogReadResult  # AD-1400 slice A
+from probos.tools.protocol import ToolResult  # BF-1175: what the masker walks
 from probos.types import (  # AD-462f (types.py has no reverse dep on oracle_service)
     MemoryRef,
     dominant_match_reason,  # AD-988
@@ -56,6 +61,121 @@ class OracleResult:
     match_reason: str = ""
     # AD-1302 S1: the (reader_id, reader_department) a records result was retrieved for, while a claim ledger is held.
     records_reader: tuple[str, str] | None = field(default=None, repr=False, compare=False)
+    # BF-1175 (#2313): the labels of the values masked in this result, and whether its text was withheld instead. Never
+    # printed: the direct-message lookup shows a result by its repr().
+    masked_names: frozenset[str] = field(default=frozenset(), repr=False, compare=False)
+    masking_failed: bool = field(default=False, repr=False, compare=False)
+
+
+#: BF-1175: ``SemanticKnowledgeLayer.index_agent`` ends a row with a line break and at most this much of the source.
+_AGENT_SAMPLE_CHARS = 200
+
+#: BF-1175: stands between texts that are read as one. Half a surrogate pair has no UTF-8 form, and the masker encodes
+#: every value it holds, so no held value can contain it and none is found across two texts. NUL could be in a value.
+_BETWEEN_TEXTS = "\ud800"
+
+
+def _content_is_cut(result: OracleResult) -> bool:
+    """BF-1175: whether this content has the width that a store's cut leaves, so that its end may be half a value: a
+    record's snippet, or the sample of its source that ends a designed agent's index row.
+
+    A complete text of that width counts too, because nothing here tells the two apart: ``content_chars`` is the
+    record's length now, and an index row can be older than its record.
+    """
+    text = result.content
+    if result.source_tier == "records":
+        return len(text) == SEARCH_SNIPPET_CHARS
+    return (
+        result.source_tier == "semantic"
+        and result.metadata.get("type") == "agent"
+        and text[-_AGENT_SAMPLE_CHARS - 1:-_AGENT_SAMPLE_CHARS] == "\n"
+    )
+
+
+def _texts_in(metadata: object) -> list[str] | None:
+    """BF-1175: every text in a result's metadata, the names in its dictionaries included. None when it holds a value
+    of a type that no store gives, whose text is not known here.
+
+    Numbers, dates and bytes count as the text they are shown as. Each object is read once, and nothing recurses, so
+    the aliases and cycles that YAML allows cost no more than what the record holds.
+    """
+    texts: list[str] = []
+    waiting: list[object] = [metadata]
+    seen: set[int] = set()
+    while waiting:
+        item = waiting.pop()
+        if item is None or id(item) in seen:
+            continue
+        seen.add(id(item))
+        if isinstance(item, str):
+            texts.append(item)
+        elif isinstance(item, dict):
+            waiting += (*item, *item.values())
+        elif isinstance(item, (list, tuple, set, frozenset)):
+            waiting += item
+        elif isinstance(item, bytes):
+            texts.append(item.decode("utf-8", "replace"))
+        elif isinstance(item, (int, float, date)):
+            try:
+                texts.append(str(item))
+            except ValueError:  # an integer of more than 4,300 digits: Python writes it for no caller either
+                continue
+        else:
+            return None  # BF-1175: an unknown type
+    return texts
+
+
+def _known_values_in(masker: SecretMasker, result: OracleResult, *, cut: bool) -> frozenset[str] | None:
+    """BF-1175: the labels of the held values in all that ``result`` shows, read in one pass; None when its metadata
+    cannot be read. The content stands last, so that ``cut`` is about its end. ``RuntimeError`` when the pass fails."""
+    texts = _texts_in(result.metadata)
+    if texts is None:
+        return None
+    shown = _BETWEEN_TEXTS.join((*texts, result.provenance, result.match_reason, result.content))
+    outcome = masker.mask_text(shown, cut=cut)
+    if outcome.failed:
+        raise RuntimeError("a secret masking pass failed")
+    return outcome.names
+
+
+def _withheld(result: OracleResult, names: frozenset[str]) -> OracleResult:
+    """BF-1175: what stands in for a result that cannot be shown masked: its tier, its score, and no stored text."""
+    return replace(
+        result, content=MASKING_FAILED_TEXT, metadata={}, provenance=f"[{result.source_tier}]", match_reason="",
+        masked_names=names, masking_failed=True,
+    )
+
+
+def _masked_results(masker: SecretMasker, results: list[OracleResult]) -> list[OracleResult]:
+    """BF-1175 (#2313): ``results`` with every known credential value replaced in all that they show.
+
+    A result in which none is found is the same object. A masked one is read again, and withheld when a value is still
+    found: one that a placeholder and the text around it form, or one where ``mask_result`` does not write (a name in a
+    dictionary, a number, bytes, a set, or past its bounds). So is one whose metadata cannot be read. ``RuntimeError``
+    when a pass of the masker fails: the held values are then not known, and the caller withholds every result.
+    """
+    shown: list[OracleResult] = []
+    for result in results:
+        cut = _content_is_cut(result)
+        found = _known_values_in(masker, result, cut=cut)
+        if found is None:
+            shown.append(_withheld(result, frozenset()))
+            continue
+        if not found:
+            shown.append(result)
+            continue
+        content = masker.mask_text(result.content, cut=cut)
+        rest = masker.mask_result(ToolResult(output=(result.provenance, result.match_reason, result.metadata)))
+        if content.failed or rest.failed:
+            raise RuntimeError("a secret masking pass failed")
+        provenance, match_reason, metadata = rest.result.output
+        masked = replace(
+            result, content=content.text,
+            provenance=provenance, match_reason=match_reason, metadata=metadata, masked_names=content.names | rest.names,
+        )
+        left = _known_values_in(masker, masked, cut=cut)
+        shown.append(masked if left == frozenset() else _withheld(result, found))
+    return shown
 
 
 # AD-688: Tier 6 (graph) tunables — inline caps, NOT config (escalate to
@@ -460,6 +580,7 @@ class OracleService:
         health_provider: Any = None,  # AD-695 (Tier 7)
         match_reason_enabled: bool = False,  # AD-988 (default-OFF)
         records_semantic_enabled: bool = False,  # AD-1138 (default-OFF)
+        secret_masker_fn: "Callable[[], SecretMasker | None] | None" = None,  # BF-1175 (#2313)
         reader_identity_resolver: "Callable[[str], tuple[str, str]] | None" = None,  # BF-679
     ) -> None:
         self._episodic_memory = episodic_memory
@@ -478,6 +599,8 @@ class OracleService:
         # AD-1138: gate for semantic retrieval over Ship's Records (Tier 2).
         # When False (default) Tier 2 runs the keyword path verbatim.
         self._records_semantic_enabled = records_semantic_enabled
+        # BF-1175: asked at each query, because the runtime builds its masker after this service (``_masked``).
+        self._secret_masker_fn = secret_masker_fn
         # BF-679: agent_id -> (reader_id, reader_department) for Tier 2. None
         # (the default) means every caller is anonymous to the records tier,
         # which is the fail-closed state — see _resolve_records_reader.
@@ -714,7 +837,8 @@ class OracleService:
                 behavior verbatim.
 
         Returns:
-            Merged, score-sorted list of OracleResult.
+            Merged, score-sorted list of OracleResult, with every credential
+            value that ProbOS holds masked (BF-1175, ``_masked``).
         """
         if not query_text:
             return []
@@ -832,7 +956,37 @@ class OracleService:
                 all_results, caller_sovereign_id, access_policy,
             )
 
-        return all_results[:max_results]
+        # BF-1175 (#2313): last, so that graph expansion has read the stored text, and every later cut, preview and
+        # kept reference is made of masked text.
+        return await self._masked(all_results[:max_results])
+
+    async def _masked(self, results: list[OracleResult]) -> list[OracleResult]:
+        """BF-1175 (#2313): ``results`` as they may leave the Oracle, masked by the runtime's one masker (AD-1337).
+
+        In a worker thread, because a stored text has no length bound. An Oracle built without a masker getter (a test
+        rig) returns ``results`` itself. While the getter answers None, because startup has not built the masker yet,
+        and when anything in the pass raises, every result is withheld; a cancellation goes on to the caller. One
+        WARNING per query, with labels only.
+        """
+        if self._secret_masker_fn is None or not results:
+            return results
+        try:
+            masker = self._secret_masker_fn()
+            if masker is None:  # BF-1175: what to mask is not known yet, so nothing is shown (as BF-1117)
+                raise LookupError("startup has not built the secret masker yet")
+            shown = await asyncio.to_thread(_masked_results, masker, results)
+        except Exception as exc:  # BF-1175: withhold; log the type only, a message can hold stored text
+            logger.error(
+                "BF-1175: route=oracle the masking pass failed (%s); every result is withheld", type(exc).__name__,
+            )
+            shown = [_withheld(result, frozenset()) for result in results]
+        names = sorted(frozenset().union(*(result.masked_names for result in shown)))
+        withheld = sum(result.masking_failed for result in shown)
+        if names or withheld:
+            logger.warning(
+                "BF-1175: route=oracle masked names=%s; %d of %d results withheld", names, withheld, len(shown),
+            )
+        return shown
 
     async def query_formatted(
         self,
