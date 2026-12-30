@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1163 -- the mobile shell's FULL HXI button loads the full HXI (2026-12-30, #2034)
+- **The rule.** The button sets the address to `#desktop` and then loads the page. A browser does not load an address that has a fragment and differs only there, and the shell is chosen once, at the load. AD-708b had decided this reload; the code never did it. Compact's button removes its fragment, and that is a load by itself.
+- **What a load costs.** Unsent text and attachments, the open conversation and running camera, screen and microphone streams go, as with Compact's button. A live call stays live on its thread. The path, the query and the preferences stay.
+- **Tests.** jsdom cannot navigate, so the unit case uses an address that follows the browser's rules. The load itself is shown in Chromium only.
+- **Rejected.** An address with a new query key, an entry that swaps the shells without a load, and a second entry in the browser's history.
+
 ### BF-1157 -- the request card's fields hold still only while a decision runs, and a failed read leaves its buttons focusable (2026-12-30, #2034 F225)
 - **The rule for the fields.** While a decision on the request runs, on this surface or on another and whatever the queue's state, the reason and the lifetime are read-only and the standing checkbox carries the shared pending marks and ignores a press. When none runs, a queue read and a failed one leave the fields to the Captain: nothing sends them until a press is accepted, and that press takes its own copy of what its action sends.
 - **The rule for a failed read.** This changes BF-1064 for one of its three at-rest reasons. After a failed or stale read, when no decision on the request runs, Approve, Retry fulfilment and Deny are `aria-disabled` and refuse the press, instead of natively disabled.
