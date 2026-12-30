@@ -3,9 +3,12 @@
  * Renders in a user-selectable corner of every HXI view when
  * ``useCameraStore.active === true``. Per HXI Design Principle #9
  * (alert-driven layout): the indicator surfaces above other UI when active
- * and disappears entirely when inactive — never decorative clutter. The
- * four-corner snap (BF-301) lets the Captain move it out of whatever menu
- * is currently active. Position persists in localStorage.
+ * and disappears entirely when nothing is live and the camera store holds no error (BF-1178) — never decorative clutter.
+ * The four-corner snap (BF-301) lets the Captain move it out of whatever menu is currently active. Position persists in
+ * localStorage.
+ *
+ * BF-1178: the camera store's `error` shows here too: in the CAMERA LIVE bar while the camera is live, else in a bar of its own in
+ * the same place, with DISMISS.
  *
  * Compact and Mobile mount it in the `flow` placement (BF-1153, BF-1161): a strip in the page's column, with the same badges
  * and REVOKE. There it has no corner to move to, no preview panel to open, and publishes no rect, because it covers nothing.
@@ -63,6 +66,8 @@ export default function CameraLiveIndicator({ placement = 'corner', touch = fals
   const flow = placement === 'flow';
   const target = touch ? { minWidth: size.minTarget, minHeight: size.minTarget } : undefined;
   const active = useCameraStore((s) => s.active);
+  const cameraError = useCameraStore((s) => s.error);
+  const setError = useCameraStore((s) => s.setError);
   // AD-733-2: screen subsystem state — independent lifecycle from camera.
   const screenActive = useScreenStore((s) => s.active);
   const corner = useCameraStore((s) => s.indicatorCorner);
@@ -122,7 +127,7 @@ export default function CameraLiveIndicator({ placement = 'corner', touch = fals
   // AD-1308 S3c-D11 (F32): the two indicators publish their union as `camera`, with the edge of their corner, so the room, the
   // Bridge and the Navigate list clear them. Above the early return below, so every render reaches it.
   useInsetProducer('camera', corner === 'tl' || corner === 'tr' ? 'top' : 'bottom', () => (flow ? [] : [cameraRef.current, screenRef.current]));
-  if (!active && !screenActive) return null;
+  if (!active && !screenActive && cameraError === null) return null;
   // AD-733c-5-4: when 2+ agents are registered with the
   // PerceptionEngagementRegistry, render compact per-agent badges in place
   // of the single MODE badge. Single-agent / unconfigured deployments keep
@@ -141,8 +146,48 @@ export default function CameraLiveIndicator({ placement = 'corner', touch = fals
     screenCornerStyle.bottom = (cornerStyle.bottom as number) + 36;
   }
   const place = (at: CSSProperties): CSSProperties => (flow ? { flexWrap: 'wrap' } : { position: 'fixed', ...at, zIndex: 999 });
+  // BF-1178: in a corner the text is one line, so that the bar fits the 36 px step of the stack; the title holds all of it. In a
+  // strip it wraps. The call's camera button shows the same text without a role.
+  const errorStyle: CSSProperties = flow
+    ? { fontSize: 10, color: '#e0a0a0', minWidth: 0, overflowWrap: 'anywhere' }
+    : { fontSize: 10, color: '#e0a0a0', maxWidth: 'min(460px, 45vw)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+  const errorText = cameraError !== null && (
+    <span role="alert" title={cameraError} style={errorStyle}>{cameraError}</span>
+  );
   const bars = (
     <>
+    {!active && errorText && (
+      <div
+        ref={cameraRef} data-testid="camera-error-bar"
+        style={{
+          ...place(cornerStyle),
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '4px 10px',
+          background: 'rgba(20,22,30,0.85)',
+          border: '1px solid #c84030',
+          borderRadius: 6,
+          fontFamily: "'JetBrains Mono', monospace",
+        }}
+      >
+        {errorText}
+        <button
+          onClick={() => setError(null)} style={{ ...target,
+            fontSize: 9,
+            padding: '2px 6px',
+            background: 'transparent',
+            border: '1px solid #c84030',
+            color: '#e0a0a0',
+            cursor: 'pointer',
+            letterSpacing: 1,
+            fontFamily: "'JetBrains Mono', monospace",
+          }}
+        >
+          DISMISS
+        </button>
+      </div>
+    )}
     {active && (
     <div
       ref={cameraRef}
@@ -178,6 +223,7 @@ export default function CameraLiveIndicator({ placement = 'corner', touch = fals
       >
         CAMERA LIVE
       </span>
+      {errorText}{/* BF-1178 */}
       {mode && !showPerAgent && (
         <span
           data-testid="perception-mode-badge"
