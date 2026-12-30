@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1391 S8 -- a nested run that stalls is read from its own stacks, and the nightly capture stays on (2026-12-30, #1968)
+
+**Decision.** The nested run of the replacement test arms the existing `StallWatchdog` in each of its processes, after 41 s without a test event. A run that outlives its 120 s fails with every process's stacks. The nightly capture is not paused, because it is the only place known to reproduce the stall.
+
+**Limits.** If two such failures do not locate the stall, the capture is paused then. If no capture reaches its second pass within 10 nights of the merge, one full capture is run by hand.
+
+**Rejected.** A dump timer of its own in the nested conftest, firing each second (a dump that meets running Python can crash the process: BF-1030 S3b); a retry (it would hide the hang); a monitor beside the nightly.
+
+**Still unknown.** Why the run stalls.
+
 ### AD-1437 -- open channels are open to the crew, on request (2026-12-30, #2315)
 
 **Decision.** The Captain (2026-12-29): any crew member may read any channel that is not a direct message, whatever the rank or department. The lookup by id carries the rule; membership still decides who gets notices.
