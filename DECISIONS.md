@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1162 -- the camera select offers only cameras that can be bound, and says why it has none (2026-12-30, #2034 F437)
+- **The rule.** A browser can list a camera without a name and an id until the page may see them. Such an entry is no choice: it looked empty, and choosing it cleared the member's binding. The select offers only cameras with an id, so an empty value means "(unbound)" and nothing else. A bound camera keeps its option.
+- **The line.** While the last list has entries and none has an id, and no camera is live, the table says that the browser has not named its cameras yet, and that START asks to use one and then sends frames. With a live camera the button says STOP, so there is no line.
+- **The second read.** With a camera live on the page and a list without ids, the list is read again, so START fills the open table when the browser then gives the ids. If the camera is allowed elsewhere, REFRESH DEVICES reads the list again, but a browser can still want a capture on this page first. Only Chromium was measured.
+- **Rejected.** A button that opens the camera only to read its names: it would open the camera outside the one hook that the indicator and REVOKE follow.
+
 ### BF-1161 -- the mobile shell shows a live camera or screen in a strip, with REVOKE (2026-12-30, #2034 F436)
 - **The rule.** While a camera or a continuous screen share is live, Mobile has the strip of Compact between its header and its body, in the chat and in the mesh alike. A one-shot share of one picture shows no strip. A video call starts the camera, and it runs on when the Captain goes to the mesh or opens another thread. In the mesh, and in a thread that is not in a call, no call view shows it. REVOKE stops the camera, not the call.
 - **Touch.** On Mobile each REVOKE is at least 24 px, the lane's minimum target. Compact and the full HXI keep their sizes.
