@@ -1,9 +1,9 @@
 # BF-1178 -- a camera that the browser refuses or the vessel answers with 503 says so at the call's camera button and in the indicator
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-30
-**Revised by:** the HXI orchestrator, 2026-12-30, after round 1 of the contract review (fifteen findings) and round 2, the review of the delta (three wording findings). The Architect wrote the code hunks of UC-1 and TA-1.
+**Revised by:** the HXI orchestrator, 2026-12-30, after round 1 of the contract review (fifteen findings), round 2, the review of the delta (three wording findings), and round 1 of the code review (one size finding: an unused export of the renderer mock in TA-1, deleted). The Architect wrote the code hunks of UC-1 and TA-1.
 
-**Status:** revision 1b, after round 2 of the contract review
+**Status:** revision 1c, after round 1 of the code review
 **Issue:** #2034 (F440). It stays open.
 **Depends on:** nothing. BF-1176 and BF-1177 may merge before or after it. It shares no production or test file with them; the trackers (`DECISIONS.md`, `PROGRESS.md`) and the ledger are shared, and their entries are made together at M3.
 **Tests:** 10 new runs in 1 new file. No existing case changes and none is retired.
@@ -344,7 +344,7 @@ import { getInsets } from '../../ui/indicatorInset';
 import CameraLiveIndicator from '../CameraLiveIndicator';
 import HearingStatus from '../HearingStatus';
 
-vi.mock('@react-three/fiber', () => ({ Canvas: () => null, useFrame: () => {}, useThree: () => null }));
+vi.mock('@react-three/fiber', () => ({ Canvas: () => null, useThree: () => null }));
 vi.mock('../../profile/CrewVRM', () => ({ CrewVRM: () => null }));
 vi.mock('../../../avatars/useFleetAvatarTelemetry', () => ({ useFleetAvatarTelemetry: () => {} }));
 vi.mock('../../../audio/hearingLink', () => ({ startHearingLink: () => () => {} }));
