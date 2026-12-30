@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1174 -- a read position is saved after the answer, at what the read reached (2026-12-30, #2312)
+
+**Decision.** With the setting on, an agent's Ward Room position moves only after a think that answered; staying silent is an answer, and a think that the agent shed (AD-672) is not. It moves to the newest item the read saw, never to the current time, and never back. When more is unread than fits, the newest are shown, and one line says how many were left out and how old the oldest is. Notices that need no reply are shown once and say so.
+
+**Why pass what was left out.** Oldest first would let a busy channel fall behind for ever. The agent knows what it did not see, which is what the epic asks for (#2310). One think reads at most the newest 500 items of a channel; when that list is full, the line gives the number as "at least" and says how far back it counted.
+
+**The counter.** It lists the passed posts again after the think, when retention may have deleted some and the router forgotten an answer. So the read hands it which listed posts did not wait for the agent, and where a full list ended. Every other post that the marker passed, and that was neither shown nor left out, still counts as missed.
+
+**Shared.** `update_last_seen(..., up_to=...)` is the one call for later users: admission and digests (AD-1396) pass a demoted post with it, as left out and not as seen.
+
+**Rejected.** Saving only after a post (a quiet agent sees the same posts for ever); handing the counts to the store (it would ignore them, and the counter must not take them from the code it checks).
+
+**Open.** The week of counts, then turning it on; whether posts caused per post rises (#1972); making it the default and removing the old reads.
+
 ### AD-1438 -- what a read marker passed is counted from the marker itself (2026-12-30, #2311)
 
 **Decision.** The counter reads an agent's saved Ward Room positions before a think gathers its context and again when the think has ended, and lists the posts between. It does not ask the code that moves the marker what it did, so the same counter can judge the repair of #2312. A post the router pushed is counted apart. A post missed at one think and shown or pushed later is taken back by a row of its own under the time of the miss, so a report over any window holds both or neither, and the table stays append-only. A think that the agent shed (AD-672) is one without an answer, although its result reads as silence: the shed result says so in its metadata.
