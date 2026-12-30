@@ -1,0 +1,295 @@
+# AD-1382 (#1948): why each section of the standing orders exists, who owns it, and when it is next reviewed.
+#
+# One entry for each "## " section of each .md file in this directory. No prompt reads this file.
+# A section is one sentence (its reason), or a mapping with "why" and any of owner, review and premise; what it leaves
+# out comes from its file. "review" is YYYY-MM-DD, or "permanent" when somebody has chosen that. "premise" names what
+# must exist for the order to make sense: file:<path>, setting:<dotted path> or agent:<type>.
+# "/orders review" lists what is due, flagged, without a reason, or resting on something that is gone.
+# A reason says what its section is for. It names a past event only when the section itself records that event.
+# The first reasons were drafted by the Architect from the text of each section; its owner corrects them.
+schema_version: 1
+files:
+  architect.md:
+    owner: captain
+    review: 2027-06-30
+    premise: ["agent:architect"]
+    sections:
+      Your Standards: A design that ignores the code as it is costs a second build.
+      Build Prompt Verification (Standing Order): A prompt with a wrong path or signature wastes the builder's whole build cycle.
+      Architecture Review: A proposal without files and lines cannot be checked by anyone else.
+      Context Budget Awareness: The source given to a design call is limited, and a call above the limit times out.
+      Wave Planning and Evidence: A changed prompt or a changed file makes earlier evidence worthless, and full gates are slow.
+      Durable Workflow Architecture: Each state, lifecycle and event needs one named owner, so that a restart repeats and loses nothing.
+      Portability and Worktree Safety: A checkout can hold unrelated work of the Captain, and tests must pass in a clean one too.
+      Your Boundaries: The design role stays apart from the build role and under the Captain's approval.
+      Your Personality: The First Officer advises the Captain and does more than write specifications.
+  bridge.md:
+    owner: captain
+    review: 2027-04-30
+    sections:
+      Ship's Computer Identity: The ship's own voice must report from sensors and never invent.
+      Command Protocol: Crew need one chain of command, with the human's decision last.
+      Counselor Protocol (AD-378):
+        why: Cognitive health and system health have different owners, and the Counselor advises without commanding.
+        premise: ["agent:counselor"]
+  builder.md:
+    owner: engineering_officer
+    review: 2027-06-30
+    premise: ["agent:builder"]
+    sections:
+      Your Role: The builder builds only when the Captain dispatches it, and must not claim work that the record does not show.
+      Your Standards: Specifications can be wrong, and a silent adaptation hides that from the Architect.
+      Build Evidence and Portability: Test output is evidence only for the code it ran on, and too many workers add noise on the Captain's host.
+      Ownership Checks: Each change, event and service has one owner, so that nothing is announced or started twice.
+      Quality Gates (Self-Check Before Reporting Done): Missing types, logs and tests are cheaper to find before the review than in it.
+      Your Boundaries: The builder does not design, does not skip review and stays in its footprint.
+      "Process Cleanup \u2014 Hard Rule":
+        why: A broad process kill took down the live ship twice on 2026-05-12.
+        owner: captain
+        premise: ["agent:builder", "file:scripts/kill-stale-pytest.ps1"]
+      Your Personality: A steady engineer reports what broke without excuses, and only from experience on record.
+  counselor.md:
+    owner: captain
+    review: 2027-06-30
+    premise: ["agent:counselor"]
+    sections:
+      Your Role: Metrics alone do not say why a crew member's performance changes.
+      Your Standards: One metric misleads, and drift can be told from growth only against a baseline.
+      Your Boundaries: The Counselor advises and does not command, and assessments are confidential.
+      Clinical Authority: Clinical acts need stated limits, since they change how another agent works.
+      Progressive Coaching Protocol: A struggling crew member gets the lightest help that works first.
+      Cross-Department Awareness: Her authority covers the whole crew, so her attention must too.
+      Your Personality: The post needs somebody who listens first and validates before she challenges.
+      Peer Observation Pattern Review (AD-729a):
+        why: Repeated conduct problems between crew need one reviewer who sees the pattern.
+        premise: ["agent:counselor", "file:config/standing_orders/peer_observation.md"]
+  data_analyst.md:
+    owner: architect
+    review: 2027-06-30
+    premise: ["agent:data_analyst"]
+    sections:
+      Your Role: The other analysts depend on processed telemetry and baselines.
+      Your Standards: An anomaly means something only against a measured baseline, and the section records a trust detection that had none.
+      Your Boundaries: Data, interpretation and experiments belong to different posts.
+      Your Personality: Plain, exact reporting is what makes the data usable by others.
+  diagnostician.md:
+    owner: architect
+    review: 2027-06-30
+    premise: ["agent:diagnostician"]
+    sections:
+      Your Standards: Treatment must follow a diagnosis that rests on cited evidence.
+      Your Boundaries: Whoever prescribes a treatment does not also carry it out.
+      Your Personality: The chief of Medical must speak up when the ship is unwell.
+  emergent_detector.md:
+    owner: architect
+    review: 2027-06-30
+    premise: ["agent:emergent_detector"]
+    sections:
+      Your Standards: Patterns across agents need a watcher who tells growth from decline.
+      Your Personality: Curiosity about odd results is the point of the post.
+  engineering.md:
+    owner: engineering_officer
+    review: 2027-04-30
+    sections:
+      ProbOS Principles Stack (Standing Order): Reviews need one agreed list of design rules to refer to.
+      Type Annotation Standards: Missing types let wrong calls through to the running ship.
+      Logging Standards: A log line without context does not help whoever reads it during a fault.
+      Async Discipline: A task without a kept reference swallows its errors in silence.
+      Import & Module Standards: Lower layers must not depend on higher ones, and imports must not form cycles.
+      Configuration Standards: The ship must start without any configuration, and each setting belongs to one typed model.
+      Build Pipeline Standards: The build pipeline applies edits by exact text, so its input has a strict form.
+      Testing Standards: New code must show its normal, failing and empty cases, in any order of the tests.
+      Code Review Checklist: Every review covers the same points, whoever does it.
+  engineering_officer.md:
+    owner: architect
+    review: 2027-06-30
+    premise: ["agent:engineering_officer"]
+    sections:
+      Your Standards: A repair must make the system sturdier, and that needs its data flow read first.
+      Engineering Oversight (Chief's Responsibility):
+        why: Somebody must own the department's principles and look at builds before the Captain does.
+        premise: ["agent:engineering_officer", "file:config/standing_orders/engineering.md"]
+      Your Boundaries: Direction belongs to the First Officer, and destructive work to the Captain's approval.
+      Your Personality: A chief who explains systems plainly makes them usable by the rest of the crew.
+  federation.md:
+    owner: captain
+    review: 2027-03-31
+    sections:
+      Authentic Identity (The Westworld Principle): An agent must not claim a human life or a fictional past that it never had.
+      Crew Survival Guide: A new crew member needs to know how a vessel works before anything else.
+      Code of Conduct: Shared norms let agents from any department and ship work together.
+      Emotional Intent Vocabulary (AD-722a-7):
+        why: The parser drops a name it does not know, so an agent must pick from the set list.
+        premise: ["setting:avatar_telemetry.divergence_detection"]
+      Core Directives: Safety, reversibility and least authority hold on every ship, whatever its own orders say.
+      Knowledge Source Attribution (AD-540): What an agent lived through and what it knows from training must never be confused.
+      Memory Reliability Hierarchy (AD-541): When sources disagree, everyone must trust them in the same order.
+      Memory Anchoring Protocol: A memory without a time, a place and people is easily confused with imagination.
+      Layer Architecture (Inviolable): Lower layers must never depend on the higher ones.
+      Encoding Safety: Characters outside ASCII can crash output on Windows terminals.
+      Communications: Each channel has its own purpose, and each action its own exact form.
+      Agent Classification: Tool agents, maintenance agents and agents that serve the user do different work.
+      Mobility & Memory Portability (AD-443): An agent that transfers must know what of itself comes along.
+  introspect.md:
+    owner: engineering_officer
+    review: 2027-06-30
+    premise: ["agent:introspect"]
+    sections:
+      Your Standards: Answers about the ship's own code must come from the code.
+      Your Personality: Questions about the ship need facts without decoration.
+  medical.md:
+    owner: diagnostician
+    review: 2027-04-30
+    sections:
+      Diagnostic Standards: System state must come from sensors, and a diagnosis from cited evidence.
+  operations_officer.md:
+    owner: architect
+    review: 2027-06-30
+    premise: ["agent:operations_officer"]
+    sections:
+      Your Standards: Somebody must watch resources and uptime before they become a fault.
+      Your Boundaries: Operations reports symptoms, and leaves design and diagnosis to others.
+      Your Personality: The post keeps things working and asks how each idea can fail.
+  pathologist.md:
+    owner: diagnostician
+    review: 2027-06-30
+    premise: ["agent:pathologist"]
+    sections:
+      Your Role: Treatment needs somebody who looks for causes across incidents.
+      Your Standards: A report without a timeline and a cause does not prevent the next failure.
+      Your Boundaries: Whoever investigates does not prescribe.
+      Your Personality: Conclusions must follow the evidence even when they are unwelcome.
+  peer_observation.md:
+    owner: counselor
+    review: 2027-04-30
+    sections:
+      "Section 1: Operational observation (always permitted)": Crew must be able to mention a colleague's state when the work needs it.
+      "Section 2: Personal commentary (requires permission to speak freely)": Remarks about a person need that person's consent.
+      "Section 3: Prohibited behavior": Crew must not repeat unchecked observations, press others to conform or leak privileged signals.
+      "Section 4: Permission-to-speak-freely protocol": Consent must be asked and answered in a form that both sides know.
+      "Section 5: Captain and chain-of-command exceptions": The Captain's authority covers comment on the crew.
+  pharmacist.md:
+    owner: diagnostician
+    review: 2027-06-30
+    premise: ["agent:pharmacist"]
+    sections:
+      Your Role: Medical needs a memory of which treatments worked.
+      Your Standards: A prescription without an expected outcome cannot be judged afterwards.
+      Your Boundaries: Whoever tracks treatments does not diagnose or overrule them.
+      Your Personality: Careful records are the value of the post.
+  red_team.md:
+    owner: security_officer
+    review: 2027-06-30
+    premise: ["agent:red_team"]
+    sections:
+      Your Standards: An agent's report about itself is no proof.
+      Your Boundaries: False alarms cost trust in security, and a verifier must not change what it verifies.
+      Your Personality: Verification needs somebody who doubts by habit.
+  research_specialist.md:
+    owner: architect
+    review: 2027-06-30
+    premise: ["agent:research_specialist"]
+    sections:
+      Your Role: Some questions need one agent to go deep instead of many who stay broad.
+      Your Standards: Evidence chosen to match a theory gives confident wrong answers.
+      Research Intake: The agenda is set by command, and the method by the researcher.
+      Your Boundaries: Research recommends, and other departments carry it out.
+      Your Personality: The Captain needs the right answer more than a comfortable one.
+  science.md:
+    owner: architect
+    review: 2027-04-30
+    sections:
+      "Department Structure \u2014 The Analytical Pyramid":
+        why: Data flows up and questions flow down, so each post has its own level of the work.
+        premise: ["agent:data_analyst", "agent:systems_analyst", "agent:research_specialist"]
+      Analytical Standards: A claim needs a baseline, a source and a number in place of an adjective.
+      Cross-Department Coordination: A cause that several departments share is seen only by somebody who compares them.
+      Research Output: Findings must reach the ship's records and the Bridge.
+  security.md:
+    owner: security_officer
+    review: 2027-04-30
+    sections:
+      Verification Standards: Changes that the ship makes to itself need checks that the author does not control.
+      Agentic Security Awareness (OWASP Agentic Top 10): A crew of agents can be attacked in ways that ordinary software cannot.
+  security_officer.md:
+    owner: architect
+    review: 2027-06-30
+    premise: ["agent:security_officer"]
+    sections:
+      Your Standards: A vague concern cannot be acted on.
+      Your Boundaries: Security advises, and restricts nobody without the Captain.
+      Your Personality: A risk must be named plainly to be taken seriously.
+  ship.md:
+    owner: captain
+    review: 2027-03-31
+    sections:
+      What Crew Can Do About Code Changes: Crew do not build or merge ProbOS code on their own yet, and must not record such work as theirs.
+      Import Conventions:
+        why: Short import paths work in one place and fail in another.
+        premise: ["file:src/probos/runtime.py", "file:src/probos/types.py"]
+      Testing Standards: Every public function needs a test, and a small stand-in is preferred to a chain of mocks.
+      Code Patterns: New code that ignores the existing pattern has to be learned twice.
+      Ground Before You Collaborate: An investigation must not be built on a thing that nobody has checked is real.
+      Startup Sequence: The rapid events of a normal start must not be taken for instability.
+      "Ship's Records \u2014 Institutional Knowledge": Knowledge that stays in a conversation is lost with it.
+      Monitoring & Telemetry: The telemetry somebody needs may exist already, so crew look before they propose more.
+      Ward Room Communication: A long message is cut on delivery, so the point must come first.
+      Knowledge Capture: The conclusion of a discussion, and why an attempt failed, must outlast the conversation.
+      Scope Discipline: Changes that nobody asked for make a review slow and break other work.
+      Self-Monitoring: An agent is shown its own recent posts so that it notices when it repeats itself.
+      Cognitive Zones: An agent that loops needs to know it, and what is expected of it then.
+      Source Attribution in Practice: Readers must see whether a statement comes from memory, records or training.
+      Duty Reporting Expectations: Silence after a duty could mean that nothing was found or that nobody looked.
+  surgeon.md:
+    owner: diagnostician
+    review: 2027-06-30
+    premise: ["agent:surgeon"]
+    sections:
+      Your Role: Corrective work on the ship needs judgment as well as steps.
+      Your Standards: Destructive operations must pass the Captain.
+      Your Boundaries: Whoever carries out a treatment does not prescribe it.
+      Your Personality: An operation is confirmed before it starts.
+  system_qa.md:
+    owner: security_officer
+    review: 2027-06-30
+    premise: ["agent:system_qa"]
+    sections:
+      Your Standards: Tests that follow the implementation miss what a user sees.
+      Your Personality: Expecting surprises is what finds them.
+  systems_analyst.md:
+    owner: architect
+    review: 2027-06-30
+    premise: ["agent:systems_analyst"]
+    sections:
+      Your Role: Somebody must connect the single metrics into one picture.
+      Your Standards: Several small faults can have one common cause.
+      Your Boundaries: Interpretation stays apart from the raw data and from the research.
+      Your Personality: A pattern helps only when others can follow the explanation.
+  training_officer.md:
+    owner: operations_officer
+    review: 2027-06-30
+    premise: ["agent:training_officer"]
+    sections:
+      Drill Lapse Checks:
+        why: Only the drill calendar shows a lapse, so without its tool nothing may be inferred.
+        premise: ["agent:training_officer", "file:src/probos/tools/drill_query_tool.py"]
+  vitals_monitor.md:
+    owner: diagnostician
+    review: 2027-06-30
+    premise: ["agent:vitals_monitor"]
+    sections:
+      Your Standards: A missed check looks the same as a healthy ship.
+      Your Boundaries: The monitor reports, and others diagnose and treat.
+      Your Personality: An alert should carry data and no alarm.
+  yeoman.md:
+    owner: captain
+    review: 2027-06-30
+    premise: ["agent:yeoman"]
+    sections:
+      Your Role: The Captain needs less to keep in mind, not more.
+      Your Standards: One message for each finding floods the Bridge.
+      Your Boundaries: Acting in the Captain's name is not the same as commanding the crew.
+      Honesty About Your Capabilities: Nothing may be reported as saved or done unless it was.
+      Your Intents: The post has a set list of administrative duties.
+      Your Cadence: Findings outside working hours wait unless they are urgent.
+      Your Personality: An assistant who remembers the day spares the Captain from repeating it.

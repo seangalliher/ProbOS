@@ -2697,6 +2697,7 @@ class CounselorAgent(CognitiveAgent):
                 authority=0.8,
                 priority=4,
                 expires_at=expires_at,
+                reason="The Counselor's guidance after an assessment of this crew member.",  # AD-1382; it lapses by itself
             )
 
             if directive:

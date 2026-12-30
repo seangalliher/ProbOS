@@ -212,7 +212,11 @@ async def _approve_procedure(
     if runtime.ontology:
         department = runtime.ontology.get_agent_department(agent_type)
 
+    from probos.directive_store import review_after
+
     directive, reason = directive_store.create_directive(
+        reason=f"The Captain approved learned procedure {proc_id} for wider use.",  # AD-1382
+        review=review_after(180),
         issuer_type="captain",
         issuer_department=None,
         issuer_rank=Rank.SENIOR,

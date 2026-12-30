@@ -520,7 +520,12 @@ async def test_bf885_t1_an_issued_transfer_whose_row_fails_leaves_no_ledger_bloc
         registry, _ = await stack.enter_async_context(_armed(data_dir, duck))
         troi = await _birth(registry, "Troi")
         monkeypatch.setattr(identity_module, "time", _FixedTime)  # both transfers of Troi at one timestamp
-        await registry.issue_transfer_certificate(troi.agent_uuid, "did:probos:ship-b")
+        async with vars(registry)["_writer"].unit() as db:  # AD-1383: an identity is transferred once, so the first row is planted
+            await db.execute(
+                "INSERT INTO transfer_certificates (did, transfer_timestamp, direction, certificate_hash, "
+                "certificate_vc_json) VALUES (?, ?, 'outgoing', 'planted', '{}')",
+                (troi.did, identity_module.time.time()),
+            )
         counted = (
             _rows(db_path, "SELECT COUNT(*) FROM identity_ledger")[0][0],
             _rows(db_path, "SELECT COUNT(*) FROM identity_signatures")[0][0],
@@ -539,10 +544,12 @@ async def test_bf885_t1_an_issued_transfer_whose_row_fails_leaves_no_ledger_bloc
         valid, message = await registry.verify_chain()
         restarted, _ = await stack.enter_async_context(_armed(data_dir, duck))
         on_ledger = [block for block in await restarted.export_chain() if block["agent_did"] == troi.did]
-    assert raised is not None, "premise: the second transfer's row failed on its key"
+        departed = (registry.departure_of(troi.did), restarted.departure_of(troi.did))
+    assert raised is not None, "premise: the issued transfer's row failed on its key"
+    assert departed == (None, None)  # AD-1383: nor a departure
     assert after == (counted[0] + 1, counted[1] + 1)  # Data's block and signature only: nothing of the failed transfer
     assert valid, message
-    assert len(on_ledger) == 2  # Troi's birth and its one transfer
+    assert len(on_ledger) == 1  # Troi's birth only
 
 
 async def test_bf885_c1_a_commission_that_fails_holds_no_ship_certificate_and_a_retry_commissions_the_ship(

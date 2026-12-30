@@ -84,6 +84,7 @@ def test_s2c_an_operator_reset_over_http_lets_a_re_incepted_peer_back_in_between
         after = cluster.forward(path)  # node-1's next envelope: a first contact under its new pin
         second = cluster.transfer("node-1", "node-2")  # its re-incepted chain is imported as a first one
         arrived = cluster.foreign("node-2", second["agent_uuid"], second["did"], second["origin_ship_did"])
+        kept = cluster.foreign("node-2", first["agent_uuid"], first["did"], first["origin_ship_did"])
         cluster.stop(*NODES)
 
         assert (refused["ok"], still["ok"], after["ok"]) == (False, False, True), "\n".join(
@@ -97,12 +98,14 @@ def test_s2c_an_operator_reset_over_http_lets_a_re_incepted_peer_back_in_between
         }
         assert second["accepted"] is True, second
         assert arrived["foreign_chain_blocks"] is not None and arrived["foreign_chain_blocks"] > stored["foreign_chain_blocks"]
-        assert sorted(arrived["transfers"]) == sorted([["incoming", first["certificate_hash"]], ["incoming", second["certificate_hash"]]])
+        assert second["did"] != first["did"]  # premise (AD-1383): an identity is transferred once, so the next one goes
+        assert arrived["transfers"] == [["incoming", second["certificate_hash"]]]
+        assert (kept["did"], kept["transfers"]) == (first["did"], [["incoming", first["certificate_hash"]]])  # through the reset
         ((_, did, key_seq, key_ids),) = [row for row in cluster.store_rows("node-2") if row[0] == "node-1"]
         assert (did, key_seq, len(json.loads(key_ids))) == (minted["node-1"].did, 1, 2)  # held again from its first contact
         with contextlib.closing(sqlite3.connect(node_dir(tmp_path, "node-2") / "d" / "identity.db")) as db:
             births = db.execute("SELECT did FROM foreign_birth_certificates").fetchall()
-        assert births == [(first["did"],)]  # the transferred crew member's record is kept through the reset
+        assert sorted(births) == sorted([(first["did"],), (second["did"],)])  # the first one's record is kept through the reset
         assert "AD-1198: reset the key history held for 'node-1' on the operator's request" in cluster.log("node-2")
         assert cluster.refusal_lines("node-1") == []
         assert len(cluster.port_retries) <= 1, cluster.port_retries

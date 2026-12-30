@@ -17,6 +17,11 @@ S1 refuses new work. It does not end work already running (S2), stop every agent
 once (S3) or reach external harness sessions (S4); ``S1_SCOPE`` says so in every answer
 that reports an order to the Captain.
 
+AD-1383: the seams get the same answer for a crew member who was transferred to another
+ship. That is no order: ``issued_by`` is ``identity_transfer``, the record is the identity
+registry's (``probos.identity_departure``), nothing is written here and nobody lifts it here.
+A Captain's order for the same agent comes first while it stands.
+
 The EventLog is told of each order and lift, best effort: the store is authoritative.
 The Captain's free-text reason stays in the store (inside the BF-758 file-read floor)
 and is never copied into the EventLog, which agents can query.
@@ -35,6 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from probos.identity_departure import IDENTITY_TRANSFER, DepartureRecord, IdentityDeparture
 from probos.tools.protocol import ToolResult
 from probos.types import IntentMessage, IntentResult
 
@@ -239,6 +245,12 @@ class StopRecord:
 
     def sender_text(self) -> str:
         """What a sender is told. Names the order, never the Captain's reason."""
+        if self.issued_by == IDENTITY_TRANSFER:  # AD-1383: a departure, not an order
+            return (
+                f"Not delivered: the crew member at {self.agent_id} was transferred to another ship "
+                f"({self.stop_id}, since {_utc(self.issued_at)}) and no longer acts on this one. Nothing was started "
+                "and nothing is queued for later."
+            )
         return (
             f"Not delivered: agent {self.agent_id} is stopped by the Captain's order "
             f"(stop {self.stop_id}, since {_utc(self.issued_at)}). Nothing was started "
@@ -257,6 +269,12 @@ class StopRecord:
 
     def notice(self, callsign: str) -> str:
         """One line for a thread that addressed the stopped agent: the order and its start, never the reason."""
+        if self.issued_by == IDENTITY_TRANSFER:  # AD-1383: a departure, not an order
+            return (
+                f"{callsign} was transferred to another ship ({self.stop_id}, since {_utc(self.issued_at)}) and no "
+                "longer acts on this one. New messages here are not delivered to them; "
+                "a reply already in progress may still post."
+            )
         return (
             f"{callsign} is stopped by the Captain's order (stop {self.stop_id}, since {_utc(self.issued_at)}). "
             "New messages here are not delivered to them until the stop is lifted; "
@@ -292,6 +310,33 @@ class StopRecord:
             "issued_at": self.issued_at,
             "since": _utc(self.issued_at),
         }
+
+
+def _transferred(agent_id: str, departure: object) -> StopRecord | None:
+    """AD-1383: the refusal for a slot whose identity was transferred away; None for anything but a real departure."""
+    if type(departure) is not IdentityDeparture:
+        return None
+    return StopRecord(
+        stop_id=f"transfer-{departure.certificate_hash[:16]}",
+        agent_id=agent_id,
+        reason=(
+            f"{departure.did} was transferred to {departure.target_instance_did} "
+            f"(certificate {departure.certificate_hash})"
+        ),
+        issued_by=IDENTITY_TRANSFER,
+        issued_at=departure.departed_at,
+    )
+
+
+def lift_note(standing: StopRecord | None) -> str:
+    """What the Captain is told with a lift. ``standing`` is what refuses the agent after it; AD-1383: a departure still does."""
+    if standing is None or standing.issued_by != IDENTITY_TRANSFER:
+        return LIFT_NOTE
+    return (
+        "The Captain's order is lifted, but dispatch is not restored: this crew member was transferred to another ship "
+        "and no longer acts on this one. Work refused while the agent was stopped is not replayed; "
+        "refused_while_stopped counts it by seam since the last start."
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,7 +380,9 @@ class AgentStopService:
         event_log: "EventLog | None" = None,
         connection_factory: "ConnectionFactory | None" = None,
         clock: Callable[[], float] = time.time,
+        departures: DepartureRecord | None = None,
     ) -> None:
+        self._departures = departures  # AD-1383: who was transferred away; None answers as before
         self._data_dir = Path(data_dir)
         self._event_log = event_log
         self._clock = clock
@@ -374,10 +421,13 @@ class AgentStopService:
                 self._db = None
 
     def stop_for(self, agent_id: str) -> StopRecord | None:
-        """The order in force for ``agent_id``, or None. Memory only."""
+        """The order in force for ``agent_id``, else its departure (AD-1383), or None. Memory only."""
         if type(agent_id) is not str:
             return None
-        return self._active.get(agent_id)
+        record = self._active.get(agent_id)
+        if record is None and self._departures is not None:
+            record = _transferred(agent_id, self._departures.departure_at(agent_id))
+        return record
 
     def refusal(self, agent_id: str, seam: str) -> StopRecord | None:
         """The order in force for ``agent_id``, counted as one refusal at ``seam``; None when not stopped."""
@@ -390,14 +440,22 @@ class AgentStopService:
         counts[seam] = counts.get(seam, 0) + 1
         logger.log(
             logging.INFO if counts[seam] == 1 else logging.DEBUG,
-            "AD-1343: refused %s work for %s under the Captain's stop %s (%d at this seam)",
-            seam, agent_id, record.stop_id, counts[seam],
+            "AD-1343: refused %s work for %s under %s %s (%d at this seam)",
+            seam, agent_id,
+            "its departure" if record.issued_by == IDENTITY_TRANSFER else "the Captain's stop",
+            record.stop_id, counts[seam],
         )
         return record
 
     def active(self) -> tuple[StopRecord, ...]:
-        """Every order in force, oldest first."""
-        return tuple(sorted(self._active.values(), key=lambda record: record.issued_at))
+        """Every order in force and every departure without one (AD-1383), oldest first."""
+        records = dict(self._active)
+        if self._departures is not None:
+            for slot, departure in self._departures.departed_slots().items():
+                record = _transferred(slot, departure)
+                if record is not None:
+                    records.setdefault(slot, record)
+        return tuple(sorted(records.values(), key=lambda record: record.issued_at))
 
     def refused_counts(self, stop_id: str) -> dict[str, int]:
         """Refusals by seam under one order since this start."""
@@ -454,6 +512,11 @@ class AgentStopService:
             record = self.stop_for(agent_id)
             if record is None:
                 raise StopNotFound(agent_id)
+            if record.issued_by == IDENTITY_TRANSFER:  # AD-1383: lifting it would let two instances act as one person
+                raise ValueError(
+                    f"AD-1383: {agent_id} is not under the Captain's stop: its identity was transferred to another "
+                    "ship, and that is not lifted here"
+                )
             lifted_at = self._clock()
             durable = record.stop_id not in self._volatile
             written = self.refused_counts(record.stop_id)

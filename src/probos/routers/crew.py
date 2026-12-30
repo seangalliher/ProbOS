@@ -665,8 +665,23 @@ def _serialize_directive(d: Any) -> dict[str, Any]:
         "status": d.status.value,
         "priority": d.priority,
         "issued_by": d.issued_by,
+        "reason": d.reason,
+        "review": d.review,
         "target_department": d.target_department,
     }
+
+
+@router.get("/orders/review")
+async def crew_order_reviews(runtime: Any = Depends(get_runtime)) -> dict[str, Any]:
+    """AD-1382 (#1948): the standing orders and directives that somebody should look at again. Read-only."""
+    reviews = getattr(runtime, "order_reviews", None)
+    if reviews is None:
+        raise HTTPException(503, "Order reviews unavailable")
+    items = [
+        {"order": finding.key, "kind": finding.kind, "owner": finding.owner, "detail": finding.detail}
+        for finding in reviews.findings()
+    ]
+    return {"orders": items, "count": len(items)}
 
 
 @router.get("/{agent_id}/directives")
@@ -801,16 +816,24 @@ async def crew_amend_directive(
 ) -> dict[str, Any]:
     """Amend (FRAGO) a directive's content in place (AD-900), then clear cache.
 
-    Body: ``{content}``. 404 when the directive is unknown or not amendable
-    (already revoked/expired).
+    Body: ``{content}``, or ``{reason, review}`` (AD-1382), or all three. 404 when the directive is unknown or not
+    amendable (already revoked/expired).
     """
+    from probos.directive_store import is_review
+
     store = getattr(runtime, "directive_store", None)
     if store is None:
         raise HTTPException(503, "Directive store unavailable")
-    content = body.get("content")
-    if not content:
+    content, why, review = body.get("content"), body.get("reason"), body.get("review")
+    explained = why is not None or review is not None  # AD-1382: a reason alone is an amendment too
+    if not content and not explained:
         raise HTTPException(400, "content is required")
-    amended = store.amend(directive_id, content, amended_by="captain")
+    if explained and not (type(why) is str and why.strip() and is_review(review)):
+        raise HTTPException(400, "reason and review go together; review is YYYY-MM-DD or permanent")
+    # The reason goes first: it needs the id of one directive, and where it is refused the content stays too.
+    amended = store.explain(directive_id, why, review) if explained else None
+    if content and (amended is not None or not explained):
+        amended = store.amend(amended.id if amended is not None else directive_id, content, amended_by="captain")
     if amended is None:
         raise HTTPException(404, f"Directive not found or not amendable: {directive_id}")
     standing_orders.clear_cache()

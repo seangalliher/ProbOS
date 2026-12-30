@@ -118,6 +118,7 @@ LEGACY_BLOCK_KEYS = {
 }
 IDENTITY_TABLES = [
     "asset_tags", "birth_certificates", "foreign_birth_certificates", "foreign_chains",
+    "identity_departures",  # AD-1383: in every identity.db, armed or not
     "identity_ledger", "ship_birth_certificate", "slot_mappings", "transfer_certificates",
 ]
 SHIP_A = "did:probos:ship-a"

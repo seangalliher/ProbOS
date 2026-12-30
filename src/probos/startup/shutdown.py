@@ -92,6 +92,28 @@ async def _close_crew_session_delivery(runtime: Any) -> None:
         runtime.crew_session_delivery_service = None
 
 
+def _release_order_reviews(runtime: Any) -> None:
+    """AD-1382 (#1948): end the order reviews, and drop them and their event listener. Raises no ``Exception``.
+
+    They read the directive store, so this comes before the store goes, in a normal stop and in a rollback. They are
+    ended first, because the NATS subscription of the listener lasts until NATS stops, which is later.
+    """
+    reviews = getattr(runtime, "order_reviews", None)
+    if reviews is not None:
+        reviews.end()
+    listener = getattr(runtime, "order_reviews_listener", None)
+    if listener is not None:
+        try:
+            runtime.remove_event_listener(listener)
+        except Exception:
+            logger.warning(
+                "AD-1382: the listener of the order reviews was not removed; it does nothing any more",
+                exc_info=True,
+            )
+    runtime.order_reviews_listener = None
+    runtime.order_reviews = None
+
+
 async def _stop_working_memory_cognition(runtime: Any) -> None:
     """AD-1270 (#1324): stop the working-memory cognition cycle. Raises no ``Exception``.
 
@@ -2005,6 +2027,8 @@ async def shutdown(
         on_failure=steps.failure_sink(action="close"),
     )
     runtime.service_profiles = None
+
+    _release_order_reviews(runtime)  # AD-1382: before the store they read goes
 
     # Disconnect directive store (AD-386)
     if runtime.directive_store:

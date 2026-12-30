@@ -16,6 +16,9 @@ AD-1196: with federation.identity_keys_enabled armed, anchored certificates also
 carry a detached Ed25519 JWS over their RFC 8785 form; the embedded proof stays
 Sha256Hash2024.
 
+AD-1383: at most one instance acts as one crew identity. The invariant, and what enforces it, is in
+probos.identity_departure.
+
 'Every agent is born once. Their identity is permanent. Their record is immutable.'
 """
 
@@ -36,6 +39,7 @@ from typing import TYPE_CHECKING, Any
 
 
 from probos.captain_card.card import CaptainCard
+from probos.identity_departure import IdentityDeparted, IdentityDeparture
 from probos.identity_writer import IdentityWriter
 from probos.mobility import TransferCertificate
 
@@ -503,6 +507,15 @@ CREATE TABLE IF NOT EXISTS transfer_certificates (
     PRIMARY KEY (did, transfer_timestamp, direction)
 );
 
+-- AD-1383: the identities transferred away, each once; written with the outgoing certificate, never deleted.
+CREATE TABLE IF NOT EXISTS identity_departures (
+    did TEXT PRIMARY KEY,
+    agent_uuid TEXT NOT NULL,
+    departed_at REAL NOT NULL,
+    target_instance_did TEXT NOT NULL,
+    certificate_hash TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_cert_agent_type ON birth_certificates(agent_type);
 CREATE INDEX IF NOT EXISTS idx_cert_did ON birth_certificates(did);
 CREATE INDEX IF NOT EXISTS idx_ledger_did ON identity_ledger(agent_did);
@@ -544,6 +557,7 @@ class AgentIdentityRegistry:
         # AD-443: Foreign certificates and chain snapshots imported from peer ships.
         self._foreign_uuid_cache: dict[str, AgentBirthCertificate] = {}  # foreign agent_uuid -> cert
         self._foreign_chain_cache: dict[str, list[dict[str, Any]]] = {}  # origin_ship_did -> chain blocks
+        self._departures: dict[str, IdentityDeparture] = {}  # AD-1383: did -> its transfer away from this ship
         self._ledger_lock = asyncio.Lock()
         self._foreign_chain_lock = asyncio.Lock()  # AD-1196 A-1/A-2: chain and transfer imports, one at a time
         self._writer = IdentityWriter(lambda: self._db)  # BF-885: every write of identity.db is one unit, one unit at a time
@@ -630,6 +644,18 @@ class AgentIdentityRegistry:
                 async for row in cursor:
                     if row[1] in self._foreign_uuid_cache and row[0] not in self._slot_cache:
                         self._slot_cache[row[0]] = self._foreign_uuid_cache[row[1]]
+
+            # AD-1383: Load the departures; a database written before this table has none.
+            async with self._db.execute(
+                "SELECT did, agent_uuid, departed_at, target_instance_did, certificate_hash FROM identity_departures"
+            ) as cursor:
+                async for row in cursor:
+                    self._departures[row[0]] = IdentityDeparture(*row)
+            if self._departures:
+                logger.warning(
+                    "AD-1383: %d crew member(s) were transferred to another ship and do not act on this one: %s",
+                    len(self._departures), ", ".join(sorted(self._departures)),
+                )
 
             # AD-443b: Load foreign-chain snapshots.
             async with self._db.execute(
@@ -1349,6 +1375,10 @@ class AgentIdentityRegistry:
         Looks up local birth cert by agent_uuid, freezes assignment history,
         constructs and persists a TransferCertificate under direction='outgoing'.
         Rejects foreign UUIDs (re-transfer is a v2 concern).
+
+        AD-1383: from here on the identity does not act on this ship. Its
+        departure commits with the certificate, or neither does; a second
+        transfer raises IdentityDeparted before anything is signed.
         """
         if not self._db:
             raise RuntimeError("Registry not started")
@@ -1385,9 +1415,22 @@ class AgentIdentityRegistry:
             assignment_history=assignment_history,
         )
         xfer.certificate_hash = xfer.compute_hash()
+        departure = IdentityDeparture(
+            did=xfer.did, agent_uuid=xfer.agent_uuid, departed_at=now, target_instance_did=target_instance_did,
+            certificate_hash=xfer.certificate_hash,
+        )
+
+        def departed() -> None:  # AD-1383 the departure is held once it has committed with the certificate
+            self._departures[departure.did] = departure
 
         async with self._ledger_lock if self._key_binding is not None else contextlib.nullcontext():  # BF-885 held through the unit, and as before only when signed
-            async with self._writer.unit() as db:  # BF-885 its block, its signature and its row: all or none
+            async with self._writer.unit(departed) as db:  # BF-885 its block, its signature, its row and (AD-1383) its departure: all or none
+                gone = self._departures.get(cert.did)  # AD-1383 read once admitted, as committed, and before the key signs
+                if gone is not None:
+                    raise IdentityDeparted(
+                        f"Cannot issue transfer certificate: {cert.did} was transferred to {gone.target_instance_did} "
+                        f"(certificate {gone.certificate_hash}) and no longer acts on this ship"
+                    )
                 if self._key_binding is not None:  # BF-885 A-1 signed once admitted: the birth read and the anchor are what committed
                     # AD-1196: sign and anchor the transfer under the ledger lock; without an active key
                     # signing raises before anything is written.
@@ -1417,6 +1460,14 @@ class AgentIdentityRegistry:
                         "outgoing",
                         xfer.certificate_hash,
                         json.dumps(xfer.to_verifiable_credential()),
+                    ),
+                )
+                await db.execute(  # AD-1383 the primary key refuses a second departure too
+                    "INSERT INTO identity_departures "
+                    "(did, agent_uuid, departed_at, target_instance_did, certificate_hash) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        departure.did, departure.agent_uuid, departure.departed_at,
+                        departure.target_instance_did, departure.certificate_hash,
                     ),
                 )
         logger.info(
@@ -1453,6 +1504,12 @@ class AgentIdentityRegistry:
             return False, "Certificate hash mismatch"
 
         def judged() -> AgentBirthCertificate:  # BF-885 A-1 run inside the import's unit once admitted: the origin chain as committed
+            # AD-1383 one person has one record: here it is the birth certificate, whichever of the two names says so
+            if cert.agent_uuid in self._uuid_cache or any(born.did == cert.did for born in self._uuid_cache.values()):
+                logger.warning(
+                    "AD-1383: transfer certificate rejected: %s was born on this ship; cert not imported", cert.did,
+                )
+                raise _Refused(f"Certificate subject {cert.did} was born on this ship and is not imported")
             chain = self._foreign_chain_cache.get(cert.origin_ship_did)
             if chain is None:
                 logger.warning(
@@ -1593,11 +1650,17 @@ class AgentIdentityRegistry:
         def committed() -> None:  # BF-885 the slot is held once it has committed
             self._slot_cache[new_slot_id] = cert
 
-        async with self._writer.unit(committed) as db:  # BF-885 a slot mapping is one unit: nothing else commits or rolls back with it
-            await db.execute(
-                "INSERT OR REPLACE INTO slot_mappings (slot_id, agent_uuid) VALUES (?, ?)",
-                (new_slot_id, agent_uuid),
-            )
+        try:
+            async with self._writer.unit(committed) as db:  # BF-885 a slot mapping is one unit: nothing else commits or rolls back with it
+                left = self._departures.get(cert.did)  # AD-1383 read once admitted: a transfer may have committed while this call waited
+                if left is not None:
+                    raise _Refused(f"{cert.did} was transferred to {left.target_instance_did} and gets no post here")
+                await db.execute(
+                    "INSERT OR REPLACE INTO slot_mappings (slot_id, agent_uuid) VALUES (?, ?)",
+                    (new_slot_id, agent_uuid),
+                )
+        except _Refused as refused:  # AD-1383 rolled back: no mapping written, and the slot's holder in memory stays
+            return False, str(refused)
         logger.info(
             "Slot reassigned: %s -> %s (%s [%s]); prior occupant %s; "
             "birth provenance preserved per AD-499",
@@ -1617,6 +1680,21 @@ class AgentIdentityRegistry:
         loaded (A-1) -- not known, never shown as none -- until a unit that read them has committed: the start's, or the
         next chain stored. A marked certificate, its foreign birth record and its slot are kept and stay readable."""
         return () if self._transfer_marks is None else self._transfer_marks.marks_for(did)
+
+    def departure_of(self, did: str) -> IdentityDeparture | None:
+        """AD-1383: ``did``'s transfer away from this ship, or None. Memory only, as committed."""
+        return self._departures.get(did)
+
+    def departure_at(self, slot_id: str) -> IdentityDeparture | None:
+        """AD-1383: the departure of the identity that holds ``slot_id``, or None. Read at every stop seam: memory only."""
+        if not self._departures:
+            return None
+        cert = self._slot_cache.get(slot_id)
+        return self._departures.get(cert.did) if cert is not None else None
+
+    def departed_slots(self) -> dict[str, IdentityDeparture]:
+        """AD-1383: every slot whose identity was transferred away and that nobody else holds yet."""
+        return {slot: self._departures[cert.did] for slot, cert in self._slot_cache.items() if cert.did in self._departures}
 
     async def forget_foreign_chain(self, origin_ship_did: str) -> int:
         """AD-1198 slice 2c: forget the chain stored for ``origin_ship_did`` -- never its foreign birth or transfer
@@ -1653,22 +1731,26 @@ class AgentIdentityRegistry:
         """Return all stored Transfer Certificates (incoming + outgoing) for an agent DID.
 
         Read-only audit accessor. Returns dict form suitable for HXI rendering.
+        AD-1383: read as export_chain reads, under the writer's read guard, so
+        an outgoing certificate is never shown before its departure has
+        committed; refused (``IdentityUnitUnsettled``) as a unit is.
         """
         if not self._db:
             return []
         out: list[dict[str, Any]] = []
-        async with self._db.execute(
-            "SELECT did, transfer_timestamp, direction, certificate_hash, "
-            "certificate_vc_json FROM transfer_certificates WHERE did = ? "
-            "ORDER BY transfer_timestamp ASC",
-            (agent_did,),
-        ) as cursor:
-            async for row in cursor:
-                out.append({
-                    "did": row[0],
-                    "transfer_timestamp": row[1],
-                    "direction": row[2],
-                    "certificate_hash": row[3],
-                    "credential": json.loads(row[4]),
-                })
+        async with self._writer.read():  # AD-1383 no unit has a statement pending while the certificates are read
+            async with self._db.execute(
+                "SELECT did, transfer_timestamp, direction, certificate_hash, "
+                "certificate_vc_json FROM transfer_certificates WHERE did = ? "
+                "ORDER BY transfer_timestamp ASC",
+                (agent_did,),
+            ) as cursor:
+                async for row in cursor:
+                    out.append({
+                        "did": row[0],
+                        "transfer_timestamp": row[1],
+                        "direction": row[2],
+                        "certificate_hash": row[3],
+                        "credential": json.loads(row[4]),
+                    })
         return out

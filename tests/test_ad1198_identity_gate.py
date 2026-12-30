@@ -12,8 +12,9 @@ The resync: node-2 holds node-1's history after one forwarded intent; node-1 rot
 carries; its next intent is refused at node-2 for a key history gap, node-2 fetches node-1's chain over the bridge and
 resynchronises, and node-1's next intent is served; node-2 then restarts, judges the resynchronised hold's pin on the
 chain its identity.db stores for node-1 (Amendment A-1), and serves node-1's next intent again. The transfer: node-1 issues a transfer certificate for one of its
-crew and sends it with its chain; node-2 refuses one that names another ship, accepts one that names node-2, and its
-identity registry then holds the crew member's record from node-1's vessel, the incoming certificate and node-1's chain.
+crew and sends it with its chain; node-2 accepts one that names node-2, and its identity registry then holds the crew
+member's record from node-1's vessel, the incoming certificate and node-1's chain. Before that, node-1 refuses one of
+node-2's crew whose certificate names another ship (AD-1383: an identity is transferred once, so it is another person's).
 
 The harness kills every child process when it closes. No test reaches the real OS keyring (AD-1196's autouse guard is
 imported, H5) or a live service.
@@ -85,7 +86,7 @@ def test_s2a_a_crew_member_transfers_between_two_real_nodes_with_its_provenance(
         ready = cluster.boot()
         assert all(ready[name]["identity_exchange"] is True for name in NODES), ready
 
-        elsewhere = cluster.transfer("node-1", "node-2", target_did="did:probos:ship-x")
+        elsewhere = cluster.transfer("node-2", "node-1", target_did="did:probos:ship-x")
         moved = cluster.transfer("node-1", "node-2")
         arrived = cluster.foreign("node-2", moved["agent_uuid"], moved["did"], moved["origin_ship_did"])
         left = cluster.foreign("node-1", moved["agent_uuid"], moved["did"], moved["origin_ship_did"])
@@ -96,7 +97,7 @@ def test_s2a_a_crew_member_transfers_between_two_real_nodes_with_its_provenance(
         assert (arrived["found"], arrived["did"], arrived["vessel_name"]) == (True, moved["did"], moved["origin_vessel"])
         assert arrived["transfers"] == [["incoming", moved["certificate_hash"]]]
         assert arrived["foreign_chain_blocks"] is not None and arrived["foreign_chain_blocks"] > 2
-        assert left["transfers"] == sorted([["outgoing", elsewhere["certificate_hash"]], ["outgoing", moved["certificate_hash"]]])
+        assert left["transfers"] == [["outgoing", moved["certificate_hash"]]]
         assert left["foreign_chain_blocks"] is None
         cluster.stop(*NODES)
         assert all(cluster.last_stopped[name]["identity_exchange_released"] is True for name in NODES)
@@ -108,6 +109,6 @@ def test_s2a_a_crew_member_transfers_between_two_real_nodes_with_its_provenance(
         with contextlib.closing(sqlite3.connect(databases["node-1"])) as db:
             outgoing = db.execute("SELECT certificate_hash FROM transfer_certificates WHERE direction = 'outgoing'").fetchall()
         assert foreign == [(moved["did"], minted["node-1"].did)] and chains == [(minted["node-1"].did,)]
-        assert sorted(outgoing) == sorted([(elsewhere["certificate_hash"],), (moved["certificate_hash"],)])
+        assert outgoing == [(moved["certificate_hash"],)]
         assert cluster.refusal_lines("node-1") == [] and cluster.refusal_lines("node-2") == []
         assert len(cluster.port_retries) <= 1, cluster.port_retries

@@ -1,5 +1,19 @@
 # ProbOS Progress
 
+**#1949 (2026-12-29), AD-1383 slice 1 -- a crew member who was transferred to another ship no longer acts at the origin. #1949 stays open.**
+- **Why.** A transfer certificate stopped nobody: the origin went on acting, and could issue a second certificate for another ship.
+- **Change.** The departure is one row in `identity.db`, written with the certificate or not at all. A departed identity is refused at every seam that asks for the Captain's stop, while the ship runs and after a restart. It gets no second certificate and no post, and an identity born here is not imported. Nothing is deleted.
+- **On a running ship nothing changes yet.** No production code issues a transfer.
+- **Shown by.** `tests/test_ad1383_one_instance_acts.py`.
+- **Next on #1949.** Slice 2: a restored copy, detection at run time, the Captain's alert. The first caller of a transfer also owes the Captain a way to cancel one.
+
+**#1948 (2026-12-29), AD-1382 -- standing orders and directives carry a reason, an owner and a review date. #1948 stays open.**
+- **Why.** An order stays when the situation it was written for is gone, and nobody notices.
+- **Change.** `config/standing_orders/order_reviews.yaml` says for each of the 135 sections why it exists, who owns it and when it is next reviewed; no prompt changed. A directive can carry the same. After each full dream the ship checks that the files, settings and agent types the orders rest on still exist, and raises one Bridge alert for what is new. `/orders review` and `GET /api/crew/orders/review` list what is due, flagged, without a reason or resting on something that is gone. Crew flag an order with the tool `flag_order`. Nothing changes an order by itself.
+- **First finding.** `emergent_detector.md` speaks to an agent type that the ship does not have.
+- **Shown by.** `tests/test_ad1382_order_reviews.py`.
+- **Left for the Captain.** On his vessel: `/orders review`, then a reason for each directive that has none, or revoke it.
+
 **BF-1158 (2026-12-29), #2305 -- the journal rows of a chain's steps carry the cycle's correlation id.**
 - **Why.** In a copy of the vessel's journal, 4,180 of 4,232 rows came from chain steps, and every one had a blank id. The attention budget's token share files a blank id under `unbound`, so a chain's spend was never filed under its cause.
 - **Change.** The step's row and the row of a timed-out attempt take the id from the observation the chain runs on. With no id the row keeps a blank.

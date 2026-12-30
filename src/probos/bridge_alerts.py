@@ -1246,6 +1246,30 @@ class BridgeAlertService:
         self._record(a)
         return [a]
 
+    def check_order_reviews(self, lines: list[str]) -> list[BridgeAlert]:
+        """AD-1382 (#1948): orders that are due for review, flagged, or resting on something that is gone.
+
+        ``lines`` is ``order_reviews.review_lines``: the counts, then one line for each order. ``OrderReviews`` decides
+        when there is something new to say; ``_should_emit`` applies AD-580 and the cooldown.
+        """
+        if not self._should_emit("order_reviews"):
+            return []
+        shown = lines[:11]
+        if len(lines) > len(shown):
+            shown = [*shown, f"and {len(lines) - len(shown)} more"]
+        a = BridgeAlert(
+            id=str(uuid.uuid4()),
+            severity=AlertSeverity.ADVISORY,
+            source="order_reviews",
+            alert_type="order_reviews",
+            title="Orders To Look At Again",
+            detail="\n".join([*shown, "Type /orders review for the whole list. ProbOS changes none of these orders."]),
+            department=None,
+            dedup_key="order_reviews",
+        )
+        self._record(a)
+        return [a]
+
     def get_recent_alerts(self, limit: int = 50) -> list[BridgeAlert]:
         """Return recent alerts for status/API exposure."""
         return self._alert_log[-limit:]

@@ -194,7 +194,8 @@ async def _answer(command: dict[str, Any], runtime: Any, inbound: InboundMarks |
         return "a2a_callers", {"callers": sorted([peer.peer_id, peer.trust_record_id] for peer in peers)}
     if op == "transfer":
         registry = runtime.identity_registry
-        crew = min(registry.get_all(), key=lambda born: born.callsign)
+        here = [born for born in registry.get_all() if registry.departure_of(born.did) is None]  # AD-1383: each is transferred once
+        crew = min(here, key=lambda born: born.callsign)
         certificate = await registry.issue_transfer_certificate(crew.agent_uuid, command["target_did"])
         accepted, message = await bridge.request_transfer(command["target"], certificate, await registry.export_chain())
         return "transferred", {

@@ -83,6 +83,7 @@ undeclared_stores:
 - module: probos.directive_store
   tables:
   - directives
+  - order_flags
 - module: probos.fault_report
   tables:
   - fault_reports
@@ -102,6 +103,7 @@ undeclared_stores:
   - birth_certificates
   - foreign_birth_certificates
   - foreign_chains
+  - identity_departures
   - identity_ledger
   - ship_birth_certificate
   - slot_mappings
