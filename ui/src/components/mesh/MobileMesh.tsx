@@ -55,7 +55,8 @@ export default function MobileMesh({ viewport = DEFAULT_VIEWPORT }: MobileMeshPr
       width={viewport.width}
       height={viewport.height}
       viewBox={`0 0 ${viewport.width} ${viewport.height}`}
-      style={{ background: BG, display: 'block' }}
+      // BF-1161: never taller than its box. With less room than `viewport` says, the whole mesh is drawn smaller, not cut.
+      style={{ background: BG, display: 'block', maxHeight: '100%' }}
     >
       {animate ? <style>{BREATH_KEYFRAMES}</style> : null}
       {edges.map((e, i) => (
