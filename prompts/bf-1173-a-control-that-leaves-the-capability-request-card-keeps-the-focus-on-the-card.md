@@ -1,9 +1,9 @@
 # BF-1173 -- a control that leaves the capability request card keeps the focus on the card
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-30
-**Revised by:** the HXI orchestrator, 2026-12-30, after round 1 of the contract review (seven findings and one scheduled-only, all text: the census row for validator-only tests, the count of the specs that hold `false` only, BF-1171's run count in the batch total, the keyboard statements and their conditions, the producers of the waiting state, the lifecycle of a whole-card unmount, the payload that can leave on its own, and the statuses that clear retained rows) and after round 2, a review of that repair (three P4 text findings: the order of the cleanups when a whole card unmounts, which my repair had reversed; a false exclusivity claim about the payload; and one cell of the table that still called the producers "the three ways")
+**Revised by:** the HXI orchestrator, 2026-12-30, after round 1 of the contract review (seven findings and one scheduled-only, all text: the census row for validator-only tests, the count of the specs that hold `false` only, BF-1171's run count in the batch total, the keyboard statements and their conditions, the producers of the waiting state, the lifecycle of a whole-card unmount, the payload that can leave on its own, and the statuses that clear retained rows) and after round 2, a review of that repair (three P4 text findings: the order of the cleanups when a whole card unmounts, which my repair had reversed; a false exclusivity claim about the payload; and one cell of the table that still called the producers "the three ways"), and after round 1 of the code review (two findings: a P3 on ES, whose case E9 asserted the focus after Tab and did not record it, and a P4 on section 5, whose census described two tests that read the waiting state after failed reads as having an enabled Retry fulfilment)
 
-**Status:** revision 1b, after contract review round 2
+**Status:** revision 1c, after code review round 1
 **Issue:** #2034 (F454). It stays open.
 **Depends on:** nothing. BF-1171 and BF-1172 may merge before or after it: no code file is shared.
 **Tests:** 11 new runs in 1 new file; the browser spec goes from 13 to 17 tests. No existing test changes and none is retired.
@@ -485,7 +485,9 @@ test('E9 Bridge Approvals dialog: a press of Deny finds the request approved, th
   await sampleFocus(page, HOLD_DWELL_MS);
   expect(decideArrivals, 'DECIDE E9: neither press sent a decision').toBe(0);
   await page.keyboard.press('Tab');
-  expect.soft(await sampleFocus(page), 'FOCUS E9: Tab goes to the first control of the dialog').toBe('Close Approvals');
+  const afterTab = await sampleFocus(page);
+  await reportOnly(testInfo, 'E9 focus after Tab', afterTab);
+  expect.soft(afterTab, 'FOCUS E9: Tab goes to the first control of the dialog').toBe('Close Approvals');
 });
 >>>>>>> REPLACE
 ```
@@ -496,7 +498,7 @@ E9 presses no Space: with the focus on the line it would open the command line u
 |---|---|---|
 | E1 to E7 (13) | pass | pass |
 | E8, three times | fail: both samples `BODY`; Escape leaves the dialog open | pass |
-| E9 | fails: both samples `BODY`. Where Tab goes is not judged there | passes |
+| E9 | fails: both waiting-line samples `BODY`. The focus after Tab is recorded there too, but its value is not judged | passes |
 
 ## 5. Enumeration
 
@@ -506,8 +508,8 @@ E9 presses no Space: with the focus on the line it would open the command line u
 
 | Place | State | Now |
 |---|---|---|
-| CP:67-68, 442, 464, 485, 537-540, 613-619, 733, 820; `ApprovalsInBridge.test`:175-181 | after the page's own approval, a reload or a good read: the line's text and an enabled Retry fulfilment | unchanged: the presses are `fireEvent`, which moves no focus, and neither file asserts one |
-| CP:446-464 | Retry fulfilment after a failed read, then after a good one | unchanged |
+| CP:67-68, 537-540, 613-619, 733, 820; `ApprovalsInBridge.test`:175-181 | after the page's own approval, a reload or a good read: the line's text and an enabled Retry fulfilment | unchanged: the presses are `fireEvent`, which moves no focus, and neither file asserts one |
+| CP:442-464, 485 | after the page's own approval with both queue reads failing: the line's text (CP:442, 485) and a Retry fulfilment that is `aria-disabled` and refuses the press (CP:446-455); CP:485 asserts no Retry control; then, after a read that succeeds, an enabled one (CP:464) | unchanged, for the reasons of the row above |
 | AW:806-831 | the focus on Retry fulfilment while a read or a decision runs, and after the request has left | unchanged: that button does not leave |
 
 AW:454-514 and 641 give an approved row to the payload and body helpers and mount no card: they are not consumers of the line.
@@ -590,7 +592,7 @@ If a case is red or green against this table, stop and report the first failing 
 |---|---|---|
 | 1 | a read was denied, a page error, or a premise other than the focus failed (the control cannot be used, has not left, the card has not stayed, or E9's alert is missing) | the harness is wrong. Repair it and run again |
 | 2 | "it holds focus before" or "Deny holds focus before" fails | run ES on both trees with the full Chromium (`channel: 'chromium'`), if it is installed, and judge that from line 1. If it fails there too, or the full Chromium is not installed, stop: it goes to the Architect |
-| 3 | on the base, E8 or E9 passes or samples something other than `BODY`, or one of E1 to E7 fails | stop. The premise goes back to the Architect |
+| 3 | on the base, E8 or E9 passes, one of their waiting-line samples is something other than `BODY`, or one of E1 to E7 fails | stop. The premise goes back to the Architect |
 | 4 | on the candidate, any of the 17 fails | stop. The finding goes to the Architect. A second run does not replace it |
 | 5 | FR fails on the candidate | run it on the base. The same failure there is not this change: record it and go on. If the base passes, stop: it goes to the Architect |
 | 6 | as section 4 says | go on |
@@ -633,7 +635,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 ## 11. Tracking
 
 - **Number:** BF-1173, claimed on #2173 (`8217335047`). The Architect found no other use in the commit messages of all refs or in this tree on 2026-12-30. The orchestrator enumerates again before the commit.
-- **Build notes:** append to this prompt. Quote only figures that a retained record shows, each with its tree and scope. Give the Chromium version and the samples of E8 and E9 on both trees.
+- **Build notes:** append to this prompt. Quote only figures that a retained record shows, each with its tree and scope. Give the Chromium version and the samples of E8 and E9 on both trees; E9's sample after Tab is in `report-only-E9-focus-after-Tab.txt`. Copy the output folder of each browser run before the next one starts, which clears it.
 - **DECISIONS.md** (M3), with the build's date in the place of `<date>`. The heading stays there once, so the block applies in any order of merge and whether or not the entries of the batch before it or of the main lane are there:
 
 ```
