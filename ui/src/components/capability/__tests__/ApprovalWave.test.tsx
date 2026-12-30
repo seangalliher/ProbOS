@@ -867,7 +867,7 @@ describe('BF-1064 pending decision buttons stay focusable (#2153)', () => {
     expect(screen.queryByTestId('capability-request-card')).toBeNull();
     expect(screen.getByRole('button', { name: 'Refresh capability requests' })).toHaveFocus();
   });
-  it('W4 a blocked Approve stays natively disabled and unmarked while Deny alone is busy, and both settle disabled and unmarked when the read after a failed decision fails', async () => {
+  it('W4 a blocked Approve stays natively disabled and unmarked while Deny alone is busy, and when the read after a failed decision fails Deny keeps its focus and is marked disabled', async () => {
     const request = row({ payload: { ...row().payload, params: {
       allowed: 0.5, nested: [{ value: Number.MAX_SAFE_INTEGER + 1 }],
     } } });
@@ -889,11 +889,22 @@ describe('BF-1064 pending decision buttons stay focusable (#2153)', () => {
     down = true;
     await act(async () => { post.release(json({}, 503)); });
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('decision failed (503)'));
-    for (const name of ['Approve', 'Deny']) {
-      const settled = screen.getByRole('button', { name });
-      expect(settled).toBeDisabled();
-      expect(settled).not.toHaveAttribute('aria-busy');
-      expect(settled).not.toHaveAttribute('aria-disabled');
-    }
+    const approve = screen.getByRole('button', { name: 'Approve' });
+    expect(approve).toBeDisabled();
+    expect(approve).not.toHaveAttribute('aria-busy');
+    expect(approve).not.toHaveAttribute('aria-disabled');
+    // BF-1157 (#2034 F225): a failed read used to disable Deny natively, which takes its focus in a browser.
+    const deny = screen.getByRole('button', { name: 'Deny' });
+    expect(deny).not.toBeDisabled();
+    expect(deny).not.toHaveAttribute('aria-busy');
+    expect(deny).toHaveAttribute('aria-disabled', 'true');
+    expect(deny).toHaveFocus();
+    // The card refuses the press: no call goes out, and the earlier error stays as it is.
+    const calls = transport.mock.calls.length;
+    const shown = screen.getByRole('alert').textContent;
+    await user.keyboard('{Enter}');
+    await act(async () => { fireEvent.click(deny); });
+    expect(transport.mock.calls).toHaveLength(calls);
+    expect(screen.getByRole('alert').textContent).toBe(shown);
   });
 });

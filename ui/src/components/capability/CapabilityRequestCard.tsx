@@ -57,16 +57,18 @@ export function CapabilityRequestCard({ requestId, request, inline = false, onDe
   // AD-1347 S3 A2 (F18), BF-947: approving a validated agent-work call counts toward its item's next run, so it is not "decision only".
   const agentWork = expected !== undefined && isAgentWorkApproval(expected);
   // BF-1064 (#2153): a decision or a read in flight keeps the decision buttons focusable and marks them busy (AD-1202 1b,
-  // `Button`'s `pending`), so focus is still inside the card if it retires (`onRetired`, below). A reason that holds at
-  // rest (an uninspectable payload, an invalid standing choice, a failed or stale read) disables them natively.
-  const inFlight = busy || sharedBusy || resource.refreshing;
+  // `Button`'s `pending`), so focus is still inside the card if it retires (`onRetired`, below). BF-1157 (#2034 F225): a
+  // failed or stale read keeps them focusable too, marked disabled, and `decide` refuses the press. An uninspectable
+  // payload and an invalid standing choice disable Approve natively.
+  // The fields hold still only while a decision on this request runs. A queue read sends nothing from them, so the
+  // Captain can go on typing through a poll and after a failed read.
+  const decisionRunning = busy || sharedBusy;
+  const inFlight = decisionRunning || resource.refreshing;
   const standingBlocked = policy.issue !== null || !inspection.ok;
-  const standingDisabled = !known || busy || sharedBusy || standingBlocked;
+  const standingHeld = decisionRunning && !standingBlocked; // a checkbox has no read-only state of its own
   const ttlValid = /^\d+$/.test(ttl) && Number.isSafeInteger(Number(ttl))
     && policy.maxHours !== null && Number(ttl) >= 1 && Number(ttl) <= policy.maxHours;
-  const waiting = busy || sharedBusy || !known;
   const approveBlocked = (ordinary && !inspection.ok) || (eligible && selected && (standingBlocked || !ttlValid));
-  const unavailable = !known && !inFlight;
   const inspectText = useMemo(() => {
     if (!expected?.payload) return null;
     try { return formatApprovalPayload(expected.payload); } catch { return null; }
@@ -88,7 +90,7 @@ export function CapabilityRequestCard({ requestId, request, inline = false, onDe
   }, []);
 
   async function decide(action: 'approve' | 'deny' | 'retry'): Promise<void> {
-    if (!expected || deciding.current) return;
+    if (!expected || deciding.current || !known) return;
     if (action === 'deny' && !reason.trim()) { setError('A reason is required to deny.'); return; }
     const intent: CapabilityDecisionIntent = action === 'retry' ? { action }
       : action === 'deny' ? { action, reason }
@@ -151,15 +153,20 @@ export function CapabilityRequestCard({ requestId, request, inline = false, onDe
       {expected.payload?.tool_id === 'repair' && <p>Only this repair request is authorized. Standing authority is not available.</p>}
       {!known && <p>Request state is unknown or stale; refresh before deciding.</p>}
       {expected.can_retry_fulfilment && <div role="status" style={{ color: AMBER, marginBottom: 7 }}>Approved - awaiting fulfilment</div>}
-      {!expected.can_retry_fulfilment && <input type="text" value={reason} disabled={waiting} data-hxi-focus=""
+      {!expected.can_retry_fulfilment && <input type="text" value={reason} readOnly={decisionRunning} data-hxi-focus=""
         onChange={event => setReason(event.target.value)} placeholder="Reason (required to deny)"
         aria-label={name('decision reason')} style={{ ...CONTROL, width: '100%', boxSizing: 'border-box', marginBottom: 7 }} />}
       {eligible && <fieldset style={{ border: '1px solid #66668055', padding: 8, margin: '4px 0 8px' }}>
         <legend>Future matching runs</legend>
         <label>
-          <input type="checkbox" checked={selected} disabled={standingDisabled} data-hxi-focus=""
+          <input type="checkbox" checked={selected} disabled={standingBlocked} data-hxi-focus=""
+            aria-disabled={standingHeld || undefined} aria-busy={standingHeld || undefined}
             aria-label={name('Grant standing approval')}
-            onChange={event => { setSelected(event.target.checked); setDirty(true); }} />
+            onChange={event => {
+              if (standingHeld) return;
+              setSelected(event.target.checked);
+              setDirty(true);
+            }} />
           {' '}Grant a scoped, expiring standing approval
         </label>
         {policy.issue && <p>{policy.issue}</p>}
@@ -174,7 +181,7 @@ export function CapabilityRequestCard({ requestId, request, inline = false, onDe
         {selected && <>
           <label>Lifetime (hours){' '}
             <input type="number" min={1} max={policy.maxHours ?? undefined} step={1} value={ttl}
-              disabled={standingDisabled} data-hxi-focus="" aria-label={name('Standing lifetime in hours')}
+              disabled={standingBlocked} readOnly={decisionRunning} data-hxi-focus="" aria-label={name('Standing lifetime in hours')}
               onChange={event => { setTtl(event.target.value); setDirty(true); }} style={{ ...CONTROL, width: 70 }} />
           </label>
           {!ttlValid && <p>Choose an integer lifetime from 1 through {policy.maxHours ?? 'the configured maximum'} hours.</p>}
@@ -186,7 +193,7 @@ export function CapabilityRequestCard({ requestId, request, inline = false, onDe
       <div style={{ display: 'flex', gap: 6 }}>
         <Button type="button" data-hxi-focus="" aria-label={name(expected.can_retry_fulfilment ? 'Retry fulfilment' : 'Approve')}
           pending={inFlight && !approveBlocked}
-          disabled={approveBlocked || unavailable}
+          disabled={approveBlocked} aria-disabled={(!known && !approveBlocked) || undefined}
           onClick={() => { void decide(expected.can_retry_fulfilment ? 'retry' : 'approve'); }}
           style={{ ...CONTROL, color: AMBER, borderColor: `${AMBER}55`, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={AMBER} strokeWidth={1.5}
@@ -194,7 +201,7 @@ export function CapabilityRequestCard({ requestId, request, inline = false, onDe
           {expected.can_retry_fulfilment ? 'Retry fulfilment' : 'Approve'}
         </Button>
         {!expected.can_retry_fulfilment && <Button type="button" data-hxi-focus="" aria-label={name('Deny')}
-          pending={inFlight} disabled={unavailable} onClick={() => { void decide('deny'); }}
+          pending={inFlight} aria-disabled={!known || undefined} onClick={() => { void decide('deny'); }}
           style={{ ...CONTROL, color: RED, borderColor: `${RED}55`, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={RED} strokeWidth={1.5}
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
