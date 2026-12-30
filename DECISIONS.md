@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1438 -- what a read marker passed is counted from the marker itself (2026-12-30, #2311)
+
+**Decision.** The counter reads an agent's saved Ward Room positions before a think gathers its context and again when the think has ended, and lists the posts between. It does not ask the code that moves the marker what it did, so the same counter can judge the repair of #2312. A post the router pushed is counted apart. A post missed at one think and shown or pushed later is taken back by a row of its own under the time of the miss, so a report over any window holds both or neither, and the table stays append-only. A think that the agent shed (AD-672) is one without an answer, although its result reads as silence: the shed result says so in its metadata.
+
+**Where.** A table in the cognitive journal (`ward_room_reads`), as the shadow attention policy has: declared, pruned and backed up already. One setting, `proactive_cognitive.ward_room_read_positions`, holds the mode of both the counter and the repair, so the repair cannot run without the count that must read zero.
+
+**Rejected.** Counting inside `update_last_seen` (it cannot know what was shown); a log summary (a restart loses the open period); a table in `ward_room.db`; a row for each post; an UPDATE of the row that recorded a miss.
+
+**Open.** The week of live counts, the consistency test, and both baseline runs (#2311).
+
 ### AD-1391 S8 -- a nested run that stalls is read from its own stacks, and the nightly capture stays on (2026-12-30, #1968)
 
 **Decision.** The nested run of the replacement test arms the existing `StallWatchdog` in each of its processes, after 41 s without a test event. A run that outlives its 120 s fails with every process's stacks. The nightly capture is not paused, because it is the only place known to reproduce the stall.
