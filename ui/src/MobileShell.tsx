@@ -31,11 +31,13 @@ const BG = '#0a0a14';
 const HEADER_H = 34;
 
 /** Escape hatch / kill-switch: force the full desktop HXI via the `#desktop`
- *  hash + reload. Mirrors CompactApp's browser fallback, NO Electron bridge. */
+ *  hash + reload, NO Electron bridge. BF-1163: an address that has a fragment and differs only there is the same page to a
+ *  browser, so `replace` loads nothing here and the reload does. CompactApp removes its fragment, which is a load by itself. */
 function switchToFullHxi(): void {
   const url = new URL(window.location.href);
   url.hash = 'desktop';
   window.location.replace(url.toString());
+  window.location.reload();
 }
 
 function findYeoId(agents: ReadonlyMap<string, Agent>): string | null {
