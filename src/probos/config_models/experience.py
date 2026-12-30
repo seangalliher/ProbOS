@@ -7,6 +7,7 @@ it references no other config model and no module-level helper in
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import PureWindowsPath
@@ -440,6 +441,14 @@ class DiscordConfig(BaseModel):
     command_prefix: str = "!"                # "!status" -> "/status"
     mention_required: bool = False           # Only respond when @mentioned
     scout_channel_id: int = 0                # Discord channel ID for scout reports (0 = disabled)
+
+    def effective_token(self) -> str:
+        """The bot token in use: ``PROBOS_DISCORD_TOKEN`` unless it is empty, else ``token``. Neither is stripped.
+
+        BF-1168 (#1419): a method, not a value set at load, so a dump or ``repr`` of these settings holds only
+        what the configuration holds.
+        """
+        return os.environ.get("PROBOS_DISCORD_TOKEN", "") or self.token
 
 
 class GroupChatConfig(BaseModel):

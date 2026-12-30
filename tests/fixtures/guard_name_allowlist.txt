@@ -18,7 +18,6 @@ src/probos/cognitive/dm/reply_pipeline.py | action_dispatcher | finding | self.c
 src/probos/cognitive/dreaming.py | _agent_type | finding | self._agent_type has no production definition
 src/probos/cognitive/gap_remediation.py | qualification_service | finding | runtime.qualification_service has no production definition
 src/probos/cognitive/peer_observation_training.py | crew_profile | finding | agent.crew_profile has no production definition
-src/probos/cognitive/scout.py | channel_adapters | finding | self._runtime.channel_adapters has no production definition
 src/probos/cognitive/swe_harness/tools.py | system_self_model | finding | self._runtime.system_self_model has no production definition
 src/probos/cognitive/swe_harness/tools.py | list_pools | finding | spawner.list_pools has no production definition
 src/probos/experience/commands/commands_status.py | memory_security_registry | finding | runtime.memory_security_registry has no production definition

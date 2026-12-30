@@ -65,6 +65,6 @@ An answer over 2,000 characters arrives as several messages. A message with no t
 | `Discord bot crashed` in the log | check the token and the Message Content Intent (steps 2 and 3) |
 | `refused a message from sender` in the log | add that user ID to `allowed_user_ids` (step 4) |
 
-`probos doctor` also checks the Discord settings, but it reads only the configuration file. With `enabled: true` it reports an empty token when the token is only in the environment; with `enabled: false`, as in the example above, it reports the channel as disabled.
+`probos doctor` also checks the Discord settings. It looks for the token where `probos serve` does: in the environment (or `.env`), then in the configuration file. Its Discord line says whether a token was found, not what it is. With `enabled: false`, as in the example above, it reports the channel as disabled.
 
 The [Configuration Reference](../development/config-reference.md) lists every `channels.discord` field.

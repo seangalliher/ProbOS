@@ -41,7 +41,8 @@ class _ChannelDiscordCheck:
                 message="Channel discord: disabled in config",
             )
 
-        token = getattr(discord_cfg, "token", "")
+        # BF-1168 (#1419): the token `probos serve` would use, from the same method.
+        token = discord_cfg.effective_token()
         if not token:
             return CheckResult(
                 outcome=CheckOutcome.FAIL,

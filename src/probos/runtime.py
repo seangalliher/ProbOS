@@ -182,6 +182,7 @@ if TYPE_CHECKING:
     from probos.records_history_watch import RecordsHistoryWatch  # BF-1009
     from probos.substrate.vessel_clock import StasisInterval  # BF-1033
     from probos.capability_request import CapabilityRequestStore
+    from probos.channels.base import ChannelAdapter  # BF-1167
     from probos.clearance_grants import ClearanceGrantStore
     from probos.cognitive.agent_patcher import AgentPatcher
     from probos.cognitive.capability_gap_driver import CapabilityGapDriver
@@ -1190,6 +1191,9 @@ class ProbOSRuntime:
 
         # --- Task Scheduler ---
         self.task_scheduler: TaskScheduler | None = None
+
+        # --- Channel adapters by channel name (BF-1167): `probos serve` fills it with the ones it started ---
+        self.channel_adapters: dict[str, ChannelAdapter] = {}
 
         # --- Persistent Task Store (Phase 25a) ---
         self.persistent_task_store: PersistentTaskStore | None = None
