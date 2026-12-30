@@ -109,6 +109,7 @@ export default function CameraPreviewPanel() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{ startX: number; startY: number; panelX: number; panelY: number } | null>(null);
+  const textRef = useRef<HTMLDivElement | null>(null);
   const [latest, setLatest] = useState<Observation | null>(null);
   const [decisions, setDecisions] = useState<Decision[]>([]);
   // BF-1153: the newest unusable answer seen. It is held, because the list is short and later drops push it out.
@@ -179,10 +180,20 @@ export default function CameraPreviewPanel() {
     return () => window.clearInterval(id);
   }, [previewEnabled, active]);
 
+  // BF-1160: a new description is shown from its beginning. The same one, read again, leaves the scroll where it is.
+  const describedAt = latest?.timestamp;
+  useEffect(() => {
+    if (textRef.current) textRef.current.scrollTop = 0;
+  }, [describedAt]);
+
   if (!active || !previewEnabled) return null;
 
   const ageSec = latest ? Math.max(0, now - latest.timestamp) : null;
   const pos = previewPosition ?? _defaultPosition();
+  // BF-1160 (#2034 F433): the panel's greatest height is what the window has below its top, for a top above the window's
+  // lower edge. When its parts need more, the description area gives way, down to its minimum, and its text scrolls. The
+  // other parts keep their size, so FORCE DESCRIBE is still cut where the window has no room for them.
+  const room = window.innerHeight - pos.y;
 
   const summary = _summarize(decisions);
   // BF-1153: said until a newer description is there.
@@ -250,6 +261,7 @@ export default function CameraPreviewPanel() {
         left: pos.x,
         zIndex: 998,
         width: PANEL_WIDTH,
+        maxHeight: room, display: 'flex', flexDirection: 'column',
         background: 'rgba(10,10,18,0.92)',
         border: `1px solid ${STROKE_DIM}`,
         borderRadius: 6,
@@ -288,6 +300,7 @@ export default function CameraPreviewPanel() {
         data-testid="camera-preview-video"
         style={{
           width: '100%',
+          flexShrink: 0, // BF-1160: the picture does not give way
           aspectRatio: '4 / 3',
           background: '#000',
           borderRadius: 3,
@@ -299,11 +312,11 @@ export default function CameraPreviewPanel() {
         data-testid="camera-preview-description"
         style={{
           marginTop: 6,
-          padding: '6px 8px',
           background: 'rgba(0,0,0,0.4)',
           border: `1px solid ${STROKE_DIM}`,
           borderRadius: 3,
-          minHeight: 48,
+          // BF-1160: the box with the text scrolls, not this area. A scroll here would cut off the line, which stands above it.
+          minHeight: 48, display: 'flex', flexDirection: 'column',
           position: 'relative', // BF-1153: the line stands on its upper edge
           fontSize: 10,
           color: '#c0c0d0',
@@ -321,18 +334,27 @@ export default function CameraPreviewPanel() {
             MODEL: NO USABLE DESCRIPTION · {_formatAge(Math.max(0, now - note.timestamp))}
           </div>
         )}
-        {latest ? (
-          <>
-            <div style={{ fontSize: 8, color: STROKE_DIM, marginBottom: 3, letterSpacing: 1 }}>
-              LAST DESCRIBED · {ageSec !== null ? _formatAge(ageSec) : '—'} · novelty {latest.novelty_score.toFixed(2)}
+        <div
+          ref={textRef}
+          role="group"
+          aria-label="last description"
+          tabIndex={0}
+          data-hxi-focus=""
+          style={{ padding: '6px 8px', overflowY: 'auto', overflowWrap: 'anywhere' }}
+        >
+          {latest ? (
+            <>
+              <div style={{ fontSize: 8, color: STROKE_DIM, marginBottom: 3, letterSpacing: 1 }}>
+                LAST DESCRIBED · {ageSec !== null ? _formatAge(ageSec) : '—'} · novelty {latest.novelty_score.toFixed(2)}
+              </div>
+              <div>{latest.description}</div>
+            </>
+          ) : (
+            <div style={{ color: STROKE_DIM, fontStyle: 'italic' }}>
+              Waiting for first description… force a frame or wait for novelty.
             </div>
-            <div>{latest.description}</div>
-          </>
-        ) : (
-          <div style={{ color: STROKE_DIM, fontStyle: 'italic' }}>
-            Waiting for first description… force a frame or wait for novelty.
-          </div>
-        )}
+          )}
+        </div>
       </div>
       <div
         data-testid="camera-preview-supervisor"
