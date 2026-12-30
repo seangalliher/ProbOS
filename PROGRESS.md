@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1165 (2026-12-30), #1419 F-1 -- a member that leaves the registry is announced, and the reactive reclaim runs when it is switched on.**
+- **Why.** The registry was built with no emitter, so `AGENT_REMOVED` was never sent and `work_board_reconciler.reactive_reclaim` did nothing.
+- **Change.** The runtime hands the registry its emitter. No event is sent once shutdown has begun. The reclaim leaves a recycled member's items alone, passes over the board run one after another, and shutdown ends them before their store is stopped.
+- **Default.** `reactive_reclaim` stays off: the event is sent and nothing acts on it.
+- **Shown by.** `tests/test_bf1165_a_leaving_member_is_announced.py`.
+
 **BF-1166 (2026-12-30), #1419 F-2 and #2165 L14 -- tool lock events carry their type, and the chain's completion event is wrapped once.**
 - **Why.** The tool registry sent its lock events by member name, so a listener of either type heard nothing. The sub-task executor handed over a finished envelope, so a listener found the fields one level too deep.
 - **Change.** Both hand the emitter the member and the event's fields.
