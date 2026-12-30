@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1171 -- the skill request card keeps the focus while it decides, and hands it on when it leaves (2026-12-30, #2034 F452)
+- **The rule while a decision runs.** As on the capability card (BF-1157), nothing is natively disabled: the reason is read-only, and Approve and Deny carry `aria-disabled` and `aria-busy` and refuse the press. In the Chromium that was measured (148.0.7778.96, on the capability card), a focused control that becomes natively disabled gives its focus to the page, where the Approvals dialog hears neither Escape nor Tab.
+- **The rule when the card leaves.** While its panel stays and the focus is inside the card, the focus goes to "Refresh skill requests", after a decision and after a read that no longer lists the request. When the whole dialog closes, the panel's refresh-button ref has already been cleared and the dialog's own return of the focus to its opener applies. This is BF-1064's rule for the capability card. The next request is not the target, because a second Enter would decide it.
+- **What it does not do.** The card knows only its own decision: if the dialog is closed and opened again while one runs, the request is offered again. On the desktop, until the key handler is changed (F453, BF-1172), a letter pressed without Ctrl, Alt or Meta while a button holds the focus opens a closed command line behind the dialog.
+- **Rejected.** The shared button in place of the card's two: it would change their font and width.
+
 ### BF-1174 -- a read position is saved after the answer, at what the read reached (2026-12-30, #2312)
 
 **Decision.** With the setting on, an agent's Ward Room position moves only after a think that answered; staying silent is an answer, and a think that the agent shed (AD-672) is not. It moves to the newest item the read saw, never to the current time, and never back. When more is unread than fits, the newest are shown, and one line says how many were left out and how old the oldest is. Notices that need no reply are shown once and say so.
