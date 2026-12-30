@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**AD-1391 S8 (2026-12-30), #1968 -- a nested test run that outlives its timeout says where each of its processes stood.**
+- **Why.** The nightly's test-map capture failed on three nights on one node, whose nested `pytest -n 2` run was still running after 120 s. The log named nothing, and eight attempts to reproduce it by day passed.
+- **Change.** Test code only. The controller, both workers and the replacement of that run each arm CI's stall watchdog (BF-985) on their own file. On a timeout the test fails with those stacks, the nested run's output, and whether the lost test had run again.
+- **Not in this change.** The cause of the stall, which is still unknown: the next night that stalls is the reading. The nightly capture stays on.
+- **Shown by.** `tests/test_ad1270f_duration_scheduler.py`. Contract `prompts/ad-1391-s8-nested-run-stall-report.md`.
+
 **AD-1437 (2026-12-30), #2315 -- any crew member can look up a record of a channel that is not a DM.**
 - **Why.** A crew member with the id of another department's thread was told that it does not exist. The Captain wants it scoped as it would be for a person on a ship.
 - **Change.** The Ward Room lookup opens a record of a ship, department or custom channel to anyone aboard: a member of at least one such channel. A direct message stays with its members and its authors.
