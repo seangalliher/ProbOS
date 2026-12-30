@@ -1,12 +1,12 @@
 # BF-1177 -- the Ward Room's channel list and unread counts say when a read failed
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-30
-**Revised by:** the HXI orchestrator, 2026-12-30, after round 1 of the contract review (thirteen findings) and round 2, the review of the delta (four wording findings).
+**Revised by:** the HXI orchestrator, 2026-12-30, after round 1 of the contract review (thirteen findings) and round 2, the review of the delta (four wording findings), and `claude-architect` (Claude Code, Opus 5.6) after the review of the built code (one P2: a failure over channels that an older read had brought).
 
-**Status:** revision 1b, after round 2 of the contract review
+**Status:** revision 1c, after the review of the built code
 **Issue:** #2034 (F425). It stays open.
 **Depends on:** BF-1151 (merged): its read states, `ReadOrder` and `ListReadLine`. BF-1176 and BF-1178 may merge before or after it: no code file is shared.
-**Tests:** 22 new runs in 1 new file. One shared test helper gets a route and an export. No existing case changes and none is retired.
+**Tests:** 23 new runs in 1 new file. One shared test helper gets a route and an export. No existing case changes and none is retired.
 **Tree of every anchor:** `4427cee04b6d810de5d7c148698275471b7bc91f`, `HEAD:ui` = `a7156692f76f727d90be434b75484062dc2e5a63`. Line numbers are those of this tree. The orchestrator re-anchors on the merged tree.
 
 ## 0. Scope
@@ -41,7 +41,7 @@ Each of the two reads gets a read state of BF-1151's model beside its list, and 
 3. **The counts line** stands below it, with the label `Unread counts`, and only while at least one channel is shown. Its Retry reads the counts alone.
 4. **While a read runs.** Before the first read has ended the line says `Loading.` An ordinary refresh shows nothing. A failure stays until a read ends.
 5. **Counts that were read before stay** after a failed read, and the line marks them as old. After a first failure no channel has a count.
-6. **Which answer counts.** `ReadOrder` decides for each list, as in BF-1151. A snapshot that carries a channels array counts as a newer channel list than every read that still runs; a snapshot without the array changes nothing here.
+6. **Which answer counts.** `ReadOrder` decides for each list, as in BF-1151. A snapshot that carries a channels array counts as a newer channel list than every read that still runs; a snapshot without the array changes nothing here. For the channels there is one more condition: a failed read is kept only while the store holds no channel. Two openings can overlap, and the older read can bring the channels before the newer one fails; Retry reads the channels only while there are none, so a line over them could not be retried.
 7. **Ids.** An entry without a non-empty string `id`, or without a string `name` (the list sorts by it), is left out and a console warning says how many. This holds for the answer and for the snapshot. The other channels stay usable.
 
 ### What the Captain sees
@@ -75,6 +75,8 @@ Each of the two reads gets a read state of BF-1151's model beside its list, and 
 | the whole channel read fails on one bad entry, as in BF-1151 | the channel list is the way to every thread; one bad entry would hide all of them |
 | calling `openWardRoom` from WL | `singleEntry.guard.ad1308` allows it only in ST and in `navigation/destinations.ts` |
 | words for an empty list | not part of the row |
+| dropping a failure over held rows in `ReadOrder` | the thread lists, the DM list and the counts share it, and there a failure over old rows is right: their Retry reads |
+| keeping the line over held channels and letting Retry read them | it reports a failure for a list that a read has just brought, and it adds a second way to read the channels |
 
 ## 3. The change
 
@@ -240,10 +242,10 @@ const _unreadReads = new ReadOrder();
       set({ wardRoomChannelsRead: readingList(get().wardRoomChannelsRead, 'channels') });
       const outcome = await readChannels();
       if (_channelListReads.counts(read, typeof outcome === 'string')) {
-        set({
-          wardRoomChannelsRead: settledList(get().wardRoomChannelsRead, outcome),
-          ...(typeof outcome === 'string' ? {} : { wardRoomChannels: outcome }),
-        });
+        const wardRoomChannelsRead = settledList(get().wardRoomChannelsRead, outcome);
+        if (typeof outcome !== 'string') set({ wardRoomChannels: outcome, wardRoomChannelsRead });
+        // A failure is not kept over channels that an older read brought while this one ran: Retry would then read nothing.
+        else if (get().wardRoomChannels.length === 0) set({ wardRoomChannelsRead });
       }
     }
     if (channelId) {
@@ -606,6 +608,22 @@ describe('BF-1177 the channel list', () => {
     expect(chosen()).toBeNull();
     expect(warned.mock.calls).toEqual([[expect.stringContaining('BF-1177'), 1]]);
   });
+
+  it('C-12 he opens it twice and the first read brings the channels: a failure of the second shows nothing', async () => {
+    net.plan(CHANNELS, 'hold', 'hold');
+    await show();
+    await openWardRoom();
+    await openWardRoom();
+    expect(net.holding, 'premise: both openings read the channels').toBe(2);
+    await net.settle(CHANNELS);
+    expect(shown()).toEqual(['ship', 'lab']);
+    expect(line('Channels')).toBeNull();
+
+    await net.settle(CHANNELS, ERROR);
+    expect(shown()).toEqual(['ship', 'lab']);
+    expect(line('Channels')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry Channels' })).toBeNull();
+  });
 });
 
 describe('BF-1177 the unread counts', () => {
@@ -677,7 +695,7 @@ describe('BF-1177 the unread counts', () => {
 | Case | On the base |
 |---|---|
 | C-1 (three), C-2, C-4, C-6, C-7, C-8, C-9 | fail at the first `line('Channels')` that expects words |
-| C-3 | passes: a control |
+| C-3, C-12 | pass: controls. The base draws no line at all |
 | C-5 ['a failure'] | fails at the end: no channel was chosen |
 | C-5 ['an older list'] | fails: `old` replaces the snapshot's channels |
 | C-10 (two) | fail: the `null` entry throws while the list is drawn. React can print its error report |
@@ -727,7 +745,7 @@ None needs an edit.
 
 ## 6. Mutation table
 
-19 rows. Each `old` is a part of one line and occurs once in its file on the final tree. "(none)" removes it. A case named without a bracket means every run of it. Killers are by reading: a named case fails with its row applied, and others may fail too. The base's code has none of these lines, which is why the 21 cases of TA that are red there (section 4) kill these rows; C-3 kills none, and the two WP cases of row 13 are green on the base as well. Row 3 takes `isObject` out through a cast, because `entry` is `unknown` and a bare `entry.id` would not compile under `strict`. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
+20 rows. Each `old` is a part of one line and occurs once in its file on the final tree. "(none)" removes it. A case named without a bracket means every run of it. Killers are by reading: a named case fails with its row applied, and others may fail too. The base's code has none of these lines, which is why the 21 cases of TA that are red there (section 4) kill these rows; C-3 kills none, and C-12 (row 20) and the two WP cases of row 13 are green on the base as well. With row 7 or row 8 applied C-5 ['a failure'] stays green, because the condition that row 20 removes also stops that failure. Row 3 takes `isObject` out through a cast, because `entry` is `unknown` and a bare `entry.id` would not compile under `strict`. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
 
 | Row | File | `old` | `new` | Killed by |
 |---|---|---|---|---|
@@ -737,8 +755,8 @@ None needs an edit.
 | 4 | RL | `if (usable.length < entries.length) {` | `if (false) {` | C-10, C-11 |
 | 5 | RL | `&& Object.values(body.unread).every((count) => typeof count === 'number')` | (none) | U-1 ['a count that is not a number'] |
 | 6 | ST | `set({ wardRoomChannelsRead: readingList(get().wardRoomChannelsRead, 'channels') });` | (none) | C-2, C-6 |
-| 7 | ST | `if (_channelListReads.counts(read, typeof outcome === 'string')) {` | `if (true) {` | C-5, C-6 |
-| 8 | ST | `_channelListReads.counts(_channelListReads.next(), false);` | (none) | C-5 |
+| 7 | ST | `if (_channelListReads.counts(read, typeof outcome === 'string')) {` | `if (true) {` | C-5 ['an older list'] |
+| 8 | ST | `_channelListReads.counts(_channelListReads.next(), false);` | (none) | C-5 ['an older list'] |
 | 9 | ST | `set({ wardRoomChannels, wardRoomChannelsRead: takenList('channels', wardRoomChannels) });` | `set({ wardRoomChannels });` | C-4, C-5 |
 | 10 | ST | `const [first] = get().wardRoomChannels;` | `const first = undefined as WardRoomChannel \| undefined;` (`\|` stands for the bar) | C-1, C-2, C-5 |
 | 11 | ST | `if (first && !get().wardRoomActiveChannel)` | `if (first)` | C-8 |
@@ -750,10 +768,11 @@ None needs an edit.
 | 17 | ST | `{ wardRoomUnread: Object.fromEntries(outcome) }` | `{}` | C-1, U-1, U-2, U-3, U-4 |
 | 18 | WL | `{visible.length > 0 && <ListReadLine` | `{<ListReadLine` | C-1 |
 | 19 | WL | `onRetry={readChannelsAgain}` | `onRetry={readUnreadAgain}` | C-1, C-8 |
+| 20 | ST | `else if (get().wardRoomChannels.length === 0)` | `else` | C-12 |
 
 `Array.isArray(body.channels)` in RL has no row: without it `usableChannels` throws inside `readList`, which gives the same failure.
 
-The campaign runs once, on the reviewed tree. Its baseline is TA (22 runs) and WP, and every row runs both. Record the base tree and the sha256 of RL, ST and WL.
+The campaign runs once, on the reviewed tree. Its baseline is TA (23 runs) and WP, and every row runs both. Record the base tree and the sha256 of RL, ST and WL.
 
 ## 7. Milestones
 
@@ -782,10 +801,10 @@ Each run is guarded: one worker, the lane's memory cap and time limit.
 
 | Step | Do | Oracle |
 |---|---|---|
-| M1 | NW-1 and TA-1 on the base; Run A | 22 run, 21 fail, 1 passes (C-3) |
-| M2 | RL-1, ST-1, WL-1; Runs A and B | A 22; B as on the base, 0 failed |
+| M1 | NW-1 and TA-1 on the base; Run A | 23 run, 21 fail, 2 pass (C-3, C-12) |
+| M2 | RL-1, ST-1, WL-1; Runs A and B | A 23; B as on the base, 0 failed |
 | Review, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only); the orchestrator commits | |
-| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the page and the existing specs on the candidate | exit 0; section 12's counts; 19 rows killed; section 12's result table |
+| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the page and the existing specs on the candidate | exit 0; section 12's counts; 20 rows killed; section 12's result table |
 | M3 | the documents, after merging `origin/main`; commit 2 | the ledger check exits 0 |
 
 If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit.
@@ -815,8 +834,8 @@ By reading. **Closed by this change,** after the merge: F425 on #2034.
 
 Verify these properties. Class each finding as ordinary reach or injected-only.
 
-1. Every way the channel read can fail ends in the channel line, unless a newer list was taken; every way the counts read can fail ends in the counts line, while a channel is shown and no newer read has ended.
-2. No channel line stands over a list that a read or a snapshot brought, in any order of their ends.
+1. Every way the channel read can fail ends in the channel line, unless the store holds a channel or a newer list was taken; every way the counts read can fail ends in the counts line, while a channel is shown and no newer read has ended.
+2. No channel line stands while the store holds a channel, whether a read or a snapshot brought it, in any order of the ends of any number of reads and snapshots. After a good empty list a newer failed read has its line, and its Retry reads the channels.
 3. Retry of the channels reads the channels once and the counts once, and never moves him from a chosen channel. Retry of the counts reads the counts alone.
 4. With channels held, `openWardRoom` chooses the channel in the same call, before any await, as on the base.
 5. No entry without a non-empty string id reaches the list, from the answer or from the snapshot.
@@ -841,6 +860,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 ### BF-1177 -- the Ward Room's channel list and unread counts say when a read failed (<date>, #2034 F425)
 - **The rule.** The channel list and the unread counts use BF-1151's read states and its line. Each has its own line and its own Retry, because the snapshot usually brings the channels while the counts always come by a request. The counts line shows only while a channel is shown.
 - **The snapshot.** A snapshot that carries a channels array counts as a newer channel list than every read that still runs: it takes the line of a failed read down, and the late answer of an older read is dropped (the opening that asked it still goes on). A snapshot without the array changes nothing. A snapshot chooses no channel for the Captain. An opening that is still pending carries on when its read ends: it selects the channel it was asked for or, if none is chosen, the first one of the store's list, which is the snapshot's if the snapshot came first.
+- **Overlapping openings.** A failed read of the channels is kept only while the store holds no channel. If an older read brought the channels while a newer one ran, the newer one's failure shows nothing: Retry reads the channels only while there are none, so a line over them could not be retried. The thread lists, the DM list and the counts keep their failure over old rows, because their Retry reads.
 - **Entries.** A channel entry without a non-empty string `id` or without a string `name` is left out (an empty name stays), with a console warning, in the answer and in the snapshot. This differs from BF-1151, where one malformed entry fails the whole read: the channel list is the way to every thread, so one bad entry must not hide the others.
 - **What it does not cover.** The channel list has no words for an empty list. The Bridge's Ward Room count and the greeting of the empty chat still read missing counts as none. While the Ward Room is not running the vessel answers with empty lists, and the page cannot tell the difference.
 - **Rejected.** One line for both reads, a counts line without channels, and calling the Ward Room's opener from the component (the single-entry guard).
@@ -868,7 +888,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
   - A channel entry without a non-empty text id, or without a text name, is left out of the list (an empty name stays).
   - What it does not change: an empty channel list still has no words of its own. While the Ward Room is not running, the vessel answers with empty lists, and the page shows them as empty. The Bridge's Ward Room count and the empty chat's greeting still show missing counts as none.
   - The measurement: the Chromium version, and the readings on the base and on the candidate. No other browser was measured.
-- `npx tsc -b`, and the whole UI suite on the candidate: **622** files, **7,664** passed, 1 skipped on this tree. If the measured base differs from 621 files and 7,642 passed, add 1 file and 22 passed to it. With BF-1176 (1 file, 4 runs) also in the tree, that is 623 files and 7,668 passed.
+- `npx tsc -b`, and the whole UI suite on the candidate: **622** files, **7,665** passed, 1 skipped on this tree. If the measured base differs from 621 files and 7,642 passed, add 1 file and 23 passed to it. With BF-1176 (1 file, 4 runs) also in the tree, that is 623 files and 7,669 passed.
 
 **The existing specs,** on the candidate, in the lab, with the tree's own `e2e/_helpers.ts`, one worker, every project of the configuration:
 
@@ -914,7 +934,7 @@ Expected: all pass. If a run fails, run the same project on the base. The same f
 ## 13. Acceptance criteria
 
 1. Every case of section 4 behaves as its table says, on the base and on the candidate.
-2. All 19 mutation rows are killed.
+2. All 20 mutation rows are killed.
 3. `npx tsc -b` exits 0, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
 4. Every row of the page ends on line 4 of section 12's result table, on both trees, and the existing specs pass or fail as on the base.
 5. No file changes but those of sections 3, 4 and 11.
@@ -927,7 +947,7 @@ Expected: all pass. If a run fails, run the same project on the base. The same f
 
 **External.** Not searched: this is ProbOS's own store and view, and the repository has the pattern.
 
-**Blind spots that the row does not name:** the order of a read and a snapshot (C-4, C-5); older counts after a newer answer (U-3); a `null` entry or a name that is not text (C-10); and, considered and deferred, choosing the first channel when a snapshot fills an empty list on screen (Limits).
+**Blind spots that the row does not name:** the order of a read and a snapshot (C-4, C-5); two openings that overlap, in each order of their ends (C-6, C-7, and C-12, which the review of the built code found); older counts after a newer answer (U-3); a `null` entry or a name that is not text (C-10); and, considered and deferred, choosing the first channel when a snapshot fills an empty list on screen (Limits).
 
 ## 15. Verified Against Codebase (2026-12-30, tree `4427cee04`)
 
@@ -952,6 +972,7 @@ Expected: all pass. If a run fails, run the same project on the base. The same f
 |---|---|---|
 | no other production writer or reader of the two lists | `wardRoomChannels\|wardRoomUnread\|refreshWardRoomUnread\|openWardRoom\b` over `ui/src` without `*.test.*` and `__tests__` (`\|` stands for the bar) | 31 lines in 9 files: the 21 that section 5 names (writers, readers and the five calls), four types, two definitions, three comments, and the dependency line `IntentSurface.tsx:180` |
 | no other caller of the two routes | `wardroom/(channels\|notifications)` over `ui/src` without tests | ST:2673, 2740, 2755; `WardRoomThreadList.tsx:36` (a new thread) |
+| with ST-1 applied, the channels are never set without their read state, and that state is set alone only while the store holds no channel | `wardRoomChannelsRead\|wardRoomChannels\b` over ST with ST-1 applied (`\|` stands for the bar) | 12 lines: two types, two defaults, the opening's guard and its loading state, three of the settle, the first channel, two of the snapshot |
 | no test sends the snapshot's channels | `ward_room_channels` over `ui/src` and `ui/e2e` | ST:3539, 3540 only |
 | five browser specs and `ad1308s2-host` open the Ward Room | `Ward Room`, `wardroom-panel`, `openWardRoom`, `wardroom/`, `view=wardroom` over `ui/e2e` | section 5 |
 | four test files use NW, and none reads the channels | `wardRoomNetwork'` over `ui/src`; each file checks `unexpected` after every case, and the route was not listed | 4 files |
