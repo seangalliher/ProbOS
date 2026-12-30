@@ -184,6 +184,7 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {
         "room_awareness_enabled": True,
         "recall_interpretation_enabled": False,
         "dream_interpretation_enabled": False,
+        "own_skills_context_enabled": False,  # AD-1379 S3a (#1945)
     },
     "CredentialVaultConfig": {
         "enabled": False,

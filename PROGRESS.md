@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**#1945 (2026-12-30), AD-1379 slice 3a -- an agent can read which of its skills have a use on record. #1945 stays open.**
+- **Why.** An agent holds each core and role skill from its first day. Its record says whether a skill was ever used, but only the API showed that.
+- **Change.** With `communications.own_skills_context_enabled` on, the prompt of a direct message, a Ward Room reply and a proactive think gets a section of at most 600 characters: skills with a use on record and what kind, and skills with none. The records are read for each prompt. The profile that the proficiency gate reads does not change.
+- **Off by default.** On, it would change both arms of the Captain's measured run of #1929. He turns it on after that run.
+- **Shown by.** `tests/test_ad1379_s3a_own_skill_record.py`.
+- **Next on #1945.** Slice 3b (a drill that gives a role skill its first use), slice 3c (proof) and the Captain's ruling on decay.
+
 **BF-1159 (2026-12-29), #2165 M22 -- a later post in the coalescing window no longer replaces an earlier post of another author.**
 - **Why.** The router holds a post for 200 ms and routed only the thread's last one. When a member posted right after the Captain, the members he named were not notified as named and the round count was not reset.
 - **Change.** The latest post of each author waits, and they are routed one after another in the order of arrival. A burst of one author is still one routing.

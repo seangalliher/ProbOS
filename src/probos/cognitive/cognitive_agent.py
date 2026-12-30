@@ -33,6 +33,7 @@ from probos.cognitive.crew_client import crew_client  # AD-1351
 from probos.cognitive.attention import AttentionBid, ContextAssembler, estimate_tokens
 from probos.cognitive import context_manifest  # AD-1357
 from probos.cognitive.live_call import LIVE_CALL_PARAM, VISUAL_FOLLOW_THROUGH_PARAM, live_call_block  # AD-1436
+from probos.cognitive.own_skills import own_skills_section  # AD-1379 S3a
 from probos.cognitive.action_accounting import CATEGORY as INTENDED_ACTIONS_CATEGORY, intended_tags, record_declared  # BF-934
 from probos.cognitive.action_billets import WITHDRAWN_MARKER, decision_billet  # BF-934; the marker: BF-1016
 from probos.cognitive.proposal_block import parse_proposal_block  # BF-934
@@ -4405,6 +4406,9 @@ class CognitiveAgent(BaseAgent):
                 task_type=_task_type,
                 agent_id=self.id,  # BF-1062: the Captain's per-agent skill switch
             )
+            # AD-1379 S3a (#1945): the agent's own skill record, read for this prompt; "" unless its switch is on.
+            if own_skills := await own_skills_section(runtime, self.id):
+                composed += f"\n\n{own_skills}"
             if observation.get("intent") == "ward_room_notification":
                 # BF (2026-05-11): When the notification is for a DM channel,
                 # the agent is INSIDE an ongoing 1:1 conversation. Plain-text
@@ -6534,8 +6538,13 @@ class CognitiveAgent(BaseAgent):
         from probos.cognitive.own_trace import own_work_trace_for_prompt
 
         _own_work = await own_work_trace_for_prompt(self, observation)
+        # AD-1379 S3a (#1945): the agent's own skill record, for COMPOSE of this execution; the ``finally`` removes it.
+        # Both reads end before a key is set, so a cancelled read leaves neither key behind.
+        own_skills = await own_skills_section(_rt, self.id)
         if _own_work:
             observation["_own_work_trace_context"] = "\n".join(_own_work)
+        if own_skills:
+            observation["_own_skills_context"] = own_skills
 
         # BF-1016 (#1907): the keyword goes only with seeds, so an unseeded call is the base call
         # and an injected executor whose execute() predates seed_results still runs it.
@@ -6568,6 +6577,7 @@ class CognitiveAgent(BaseAgent):
         finally:
             # AD-1421 S3 (#2066): a later run on this observation does not find this run's section.
             observation.pop("_own_work_trace_context", None)
+            observation.pop("_own_skills_context", None)
 
         # BF-206: Defense-in-depth — check Evaluate suppress before extracting output
         from probos.cognitive.sub_task import SubTaskType as _SubTaskType

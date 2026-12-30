@@ -1614,7 +1614,8 @@ def test_committed_baseline_records_the_measured_surface(
     # AD-1333 (#1537) adds five ExecutionConfig.ship_call_* fields on top of AD-1351 (#1650) (1932 -> 1937).
     # AD-1333 slice 2 (#1537) adds ExecutionConfig.ship_call_grants_enabled (1937 -> 1938).
     # AD-1335 (#1557) adds five ExecutionConfig.build_sandbox_* fields (1938 -> 1943).
-    assert counts["field_definitions"] == 1943  # AD-1206 intentionally adds github_repository.
+    # AD-1379 S3a (#1945) adds CommunicationsConfig.own_skills_context_enabled (1943 -> 1944).
+    assert counts["field_definitions"] == 1944  # AD-1206 intentionally adds github_repository.
     assert counts["aliased_fields"] == 1
     # AD-1270 (#1324) slice 4c removes the BootCampPhaseConfig model (names 310 -> 309, models 230 -> 229).
     # AD-1346 M3c (#1604) adds AdmissionConfig (309 -> 310, 229 -> 230).

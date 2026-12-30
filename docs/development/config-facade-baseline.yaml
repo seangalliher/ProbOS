@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1940
-  field_definitions: 1943
+  canonical_dump_leaves: 1941
+  field_definitions: 1944
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: 9066913fd272e7bc108ebece3cef030128d8403e7c045b1bcb6305ac2058894b
+canonical_dump_sha256: 2c22db4e6bea11ec40906745235818c344d16395e39aae22e0ab4d8eba323daf
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -1235,7 +1235,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 1b80ddbbe3df020b788766d547fc41e612d8bcbaeeda655c6eb32f94f1946dab
+    schema_sha256: 39a3613b25a4a2f1153bd2ba25d9cb54ef957b8c4edd832cdecac34a50a217d9
     fields:
     - {default: '''ensign''', name: dm_min_rank}
     - {default: '''ensign''', name: recreation_min_rank}
@@ -1260,6 +1260,7 @@ models:
     - {default: 'True', name: room_awareness_enabled}
     - {default: 'False', name: recall_interpretation_enabled}
     - {default: 'False', name: dream_interpretation_enabled}
+    - {default: 'False', name: own_skills_context_enabled}
   ConcurrencyConfig:
     qualname: ConcurrencyConfig
     bases:
@@ -3512,7 +3513,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 67fb08018d69e8b42202c39ff4129db90b4d435b5450976eedb476b43f8bedc9
+    schema_sha256: f80efd313b38a19d9a4e40ed9aff07e39f33b18e283c2ee9b08e4d33e58ad7a5
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
