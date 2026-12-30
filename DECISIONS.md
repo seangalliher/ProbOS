@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1169 -- memories answer only to a named agent (2026-12-30, #2313)
+
+**Decision.** The Oracle's Tier 1 returns nothing for a query that names no agent, and nothing from a store that cannot search by agent. A ship-wide read of episodes is not an Oracle query: the Captain's commands make it themselves.
+
+**Supersedes.** AD-600's routing of an anonymous query to experts' shards. "Who knows about this" may name a crew member; it may not open their memories. The routing had not run in the vessel: its directory was empty.
+
+**Rejected.** The same routing inside `/search` (it would rest on that empty directory; the Captain's search keeps the whole-store recall it had); a ship-wide argument on the Oracle (a door without a lock until #2322); ending the episodes in `/search` (BF-675 DD-4 keeps them for the Captain); an empty id read as the Captain (a name is not proof).
+
 ### BF-1170 -- agreement is neither penalized nor rewarded (2026-12-30, #2314)
 
 **Decision.** The Captain's decision 1 on #2076 (2026-12-29): agreement is neither penalized nor rewarded. AD-958's credit for the agreement of a group chat is off in the shipped configuration, so a chat that ends in agreement credits none of its contributors for the agreement. Nothing that scores dissent is added, and scores already earned stay.
