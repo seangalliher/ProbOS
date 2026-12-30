@@ -1,12 +1,12 @@
 # BF-1171 -- the skill request card keeps the focus while it decides, and hands it on when it leaves
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-30
-**Revised by:** the HXI orchestrator, 2026-12-30, after round 1 of the contract review (six findings, R1 to R6: the result table's tree predicates, the surviving-panel condition of the hand-over, the Chromium qualification, the screen-reader sentence, the conditions of F453's restatement, and the premise assertions of L-2 and L-3) and after round 2, a review of that repair (two P4 text findings: two restatements that still lacked the hand-over's conditions, and "detached" where React clears the refresh button's ref while the node stays connected); the orchestrator also made TA-1's header cite the file by the name its title gives it
+**Revised by:** the HXI orchestrator, 2026-12-30, after round 1 of the contract review (six findings, R1 to R6: the result table's tree predicates, the surviving-panel condition of the hand-over, the Chromium qualification, the screen-reader sentence, the conditions of F453's restatement, and the premise assertions of L-2 and L-3) and after round 2, a review of that repair (two P4 text findings: two restatements that still lacked the hand-over's conditions, and "detached" where React clears the refresh button's ref while the node stays connected); the orchestrator also made TA-1's header cite the file by the name its title gives it; and after the mutation campaign, in which row 10 survived L-3: the case L-5 was added, and no code block changed
 
-**Status:** revision 1b, after contract review round 2
+**Status:** revision 1c, after the mutation campaign
 **Issue:** #2034 (F452). It stays open.
 **Depends on:** nothing. BF-1172 and BF-1173 may merge before or after it: no code file is shared.
-**Tests:** 7 new runs in 1 new file. No existing test changes and none is retired.
+**Tests:** 8 new runs in 1 new file. No existing test changes and none is retired.
 **Tree of every anchor:** `552619125c5a2d51b113a017d73d1fc3c84bd683`, `HEAD:ui` = `29f217f4bc80997c77468ac7a3a8cb166fc94bae`. Line numbers are those of this tree; they move in the built files.
 
 ## 0. Scope
@@ -17,7 +17,7 @@ The skill request card in the Approvals dialog no longer gives the focus to the 
 
 | Blocks | New runs | On the base | Mutation rows | Whole suite, one test skipped |
 |---|---|---|---|---|
-| SP-1 to SP-10, TA-1 | 7 | 5 fail, 2 pass | 1 to 12 | 619 files, 7,622 passed |
+| SP-1 to SP-10, TA-1 | 8 | 5 fail, 3 pass | 1 to 12 | 619 files, 7,623 passed |
 
 **Exit rule.** The change lands whole or not at all. Without the hand-over, a decision that succeeds would still end with the focus on the page.
 
@@ -59,6 +59,7 @@ The skill request card in the Approvals dialog no longer gives the focus to the 
 - On the desktop, until BF-1172 changes the key handler, a letter pressed without Ctrl, Alt or Meta while a button holds the focus opens a closed command line behind the dialog (F453).
 - The card knows only its own decision. If the dialog is closed and opened again while one runs, the request is offered again (section 9).
 - That Chromium keeps the focus is what section 12 measures. jsdom keeps it on a disabled control as well. `user-event` treats such a control as the page (its `getActiveElement.js:8-10`), so L-4 is red on the base by that library's rule, not by a browser's.
+- What keeps a focus that is outside the leaving card. With the guard, the cleanup does not move it. Without the guard (row 10), the card takes it, and React 19.2.4 gives it back at the end of the commit if the control that had it is still in the document (traced in jsdom, in L-3). If nothing had the focus, React has no control to give it back to, and only the guard keeps the card from taking it (L-5). This was not measured in a browser.
 
 ### Rejected
 
@@ -418,6 +419,23 @@ describe('BF-1171: the skill request card and the focus', () => {
     expect(other.field).toHaveValue('later');
   });
 
+  it('L-5 a card that leaves while no control has the focus takes none', async () => {
+    rows = [FIRST, SECOND];
+    await openDialog();
+    fireEvent.click(controls('Summarization').approve);
+    await settle();
+    expect(posts, 'premise: one decision is held').toHaveLength(1);
+    act(() => { screen.getByRole('dialog').blur(); }); // the dialog took the focus when it opened
+    expect(document.body, 'premise: nothing has the focus').toHaveFocus();
+    expect(refreshButton(), 'premise: nor has the refresh button').not.toHaveFocus();
+    rows = [SECOND];
+    await answer(json({ request: {} }));
+
+    expect(screen.getAllByTestId('skill-request-card')).toHaveLength(1);
+    expect(refreshButton()).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
   it('L-4 Escape closes the dialog while the decision runs, and the decision still counts', async () => {
     const user = userEvent.setup();
     const opener = await openDialog();
@@ -444,7 +462,8 @@ describe('BF-1171: the skill request card and the focus', () => {
 | D-2 | rule 2 | passes: a control |
 | L-1 | rule 3 after a decision, then Escape | fails: the refresh button has no focus |
 | L-2 | rule 3 after a read | fails: the same |
-| L-3 | rule 3's limit; the other card is free meanwhile | passes: a control |
+| L-3 | rule 3's limit: the other card keeps its focus and its text while the first leaves, and is free meanwhile. React's commit gives the focus back to a control that stays in the document, so this case does not test the guard | passes: a control |
+| L-5 | rule 3's limit when nothing has the focus: the card that leaves takes none. This tests the guard | passes: a control |
 | L-4 | Escape during the decision; the decision is kept | fails: the dialog is still there (see Limits) |
 
 ## 5. Enumeration
@@ -471,7 +490,7 @@ No unit test reads a control of this card while a decision runs, and none assert
 
 ## 6. Mutation table
 
-12 rows, all in SP. Each `old` is a part of one line. It occurs once in the final file, also without its leading and trailing spaces. "(none)" removes it. A case named without a bracket means every run of that case. A label in brackets is as Vitest 4.1.12 prints it. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
+12 rows, all in SP. Each `old` is a part of one line. It occurs once in the final file, also without its leading and trailing spaces. "(none)" removes it. A case named without a bracket means every run of that case. A label in brackets is as Vitest 4.1.12 prints it. Killers are by reading: a named case fails with its row applied, and others may fail too. A row that moves the focus during a commit needs a case in which React cannot give it back: the focus was inside the card that leaves (L-1, L-2), or nothing had it (L-5). Row 10 survived L-3 for this reason. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
 
 | Row | File | `old` | `new` | Killed by |
 |---|---|---|---|---|
@@ -484,7 +503,7 @@ No unit test reads a control of this card while a decision runs, and none assert
 | 7 | SP | `aria-disabled={busy \|\| undefined} aria-busy={busy \|\| undefined} onClick={() => decide(false)}` | `aria-busy={busy \|\| undefined} onClick={() => decide(false)}` | D-1 |
 | 8 | SP | `if (submitting.current) return;` | (none) | D-1 |
 | 9 | SP | `if (root.current?.contains(document.activeElement)) refreshButton.current?.focus();` | (none) | L-1, L-2 |
-| 10 | SP | `if (root.current?.contains(document.activeElement)) refreshButton.current?.focus();` | `refreshButton.current?.focus();` | L-3 |
+| 10 | SP | `if (root.current?.contains(document.activeElement)) refreshButton.current?.focus();` | `refreshButton.current?.focus();` | L-5 |
 | 11 | SP | `useLayoutEffect(() => () => {` | `useEffect(() => () => {` | L-1, L-2 |
 | 12 | SP | `ref={refreshButton}` | (none) | L-1, L-2 |
 
@@ -492,7 +511,7 @@ No unit test reads a control of this card while a decision runs, and none assert
 - Row 8 changes a line that this change does not touch. That guard alone now refuses the press.
 - The blur has no row. The base run of section 12 is its evidence.
 
-The campaign runs once, on the reviewed tree. Its baseline is TA (7 runs) and `SkillRequestPanel.test` (26 runs, by counting its tables), and every row runs both. Record the base tree and the sha256 of SP.
+The campaign runs once, on the reviewed tree. Its baseline is TA (8 runs) and `SkillRequestPanel.test` (26 runs, by counting its tables), and every row runs both. Record the base tree and the sha256 of SP. After row 10 survived, TA got the case L-5 and SP did not change. The baseline (34 passed) and every row run again, on the sha256 of SP that was recorded.
 
 ## 7. Milestones
 
@@ -519,8 +538,8 @@ Each run is guarded: one worker, the lane's memory cap and time limit.
 
 | Step | Do | Oracle |
 |---|---|---|
-| M1 | TA-1 on the base; Run A | 7 run, 5 fail, 2 pass (section 4) |
-| M2 | SP-1 to SP-10; Runs A and B | A 7; B as on the base, 0 failed |
+| M1 | TA-1 on the base; Run A | 8 run, 5 fail, 3 pass (section 4) |
+| M2 | SP-1 to SP-10; Runs A and B | A 8; B as on the base, 0 failed |
 | Review, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only); the orchestrator commits | |
 | Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign, the page on the candidate | exit 0; section 12's counts; 12 rows killed; section 12's result table |
 | M3 | the documents, after merging `origin/main`; commit 2 | the ledger check exits 0 |
@@ -604,7 +623,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
   - When the request leaves the list with the focus on its card and the dialog stays open, the focus goes to "Refresh skill requests".
   - What it does not change: if the dialog is closed and opened again while a decision runs, the request is offered again until the answer is there.
   - The measurement: the Chromium version, and the samples on the base and on the candidate. No other browser was measured.
-- `npx tsc -b`, and the whole UI suite on the candidate: **619** files, **7,622** passed, 1 skipped on this tree. If the measured base differs from 618 files and 7,615 passed, add 1 file and 7 passed to it.
+- `npx tsc -b`, and the whole UI suite on the candidate: **619** files, **7,623** passed, 1 skipped on this tree. If the measured base differs from 618 files and 7,615 passed, add 1 file and 8 passed to it.
 
 **The page.** Lab files outside the repository, in `D:\ProbOS-worktrees\speech-hxi-lab1312s3\ui`. ES is not edited: BF-1173 changes it.
 
@@ -683,6 +702,7 @@ A **hold sample** is the focus after two animation frames, and again after 250 m
 | the dialog returns the focus to its opener, if that is still in the document | AC:101-112 |
 | in a deletion React runs a function component's layout cleanups before it traverses the component's children, and detaches a host node's ref before it traverses that node's children; siblings are traversed in order. So when the whole panel is deleted (the dialog closes), the header's refresh button has lost its ref before a card's cleanup runs, and when only a card is deleted the panel's refs are attached | `ui/node_modules/react-dom/cjs/react-dom-client.development.js:14217-14420` (`recursivelyTraverseDeletionEffects`, `commitDeletionEffectsOnFiber`: cases 5, then 0, 11, 14 and 15), React 19.2.4 (read by the reviewer of round 1 and again by the orchestrator) |
 | the capability card's hand-over and its target | RC:87-90; `CapabilityRequestPanel.tsx:35, 48` |
+| at the end of a commit's mutation phase, React focuses the element that had the focus before it, if another has it now and the first is still in the document; the layout effects come after | `ui/node_modules/react-dom/cjs/react-dom-client.development.js:17981-18068`, React 19.2.4 (the Architect; and the orchestrator, by a focus trace of L-3 with row 10 applied) |
 | the shared button's marks, and its reset of the font | BT:50, 31 |
 | a skill request's required fields | ST:71-80 |
 | the global key handler ignores a focused input or textarea, and a space on a button | `App.tsx:55-64` |
