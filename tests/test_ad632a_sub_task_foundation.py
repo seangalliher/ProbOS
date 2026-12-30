@@ -490,8 +490,8 @@ class TestSubTaskEventEmission:
         from probos.events import EventType
         assert call_args[0][0] == EventType.SUB_TASK_CHAIN_COMPLETED
         event_data = call_args[0][1]
-        assert event_data["data"]["success"] is True
-        assert event_data["data"]["source"] == "test-trigger"
+        assert event_data["success"] is True  # BF-1166: the fields alone; the emitter makes the envelope
+        assert event_data["source"] == "test-trigger"
 
     @pytest.mark.asyncio
     async def test_chain_completed_event_on_failure(self):
@@ -508,7 +508,7 @@ class TestSubTaskEventEmission:
             await executor.execute(chain, {}, agent_id="agent-1")
         emitter.assert_called_once()
         event_data = emitter.call_args[0][1]
-        assert event_data["data"]["success"] is False
+        assert event_data["success"] is False
 
     @pytest.mark.asyncio
     async def test_no_event_without_emitter(self):

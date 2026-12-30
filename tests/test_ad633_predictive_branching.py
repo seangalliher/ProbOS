@@ -655,9 +655,9 @@ class TestSpeculationExecutor:
         assert cache.lookup(descriptor.signature) is payload
         completed = [p for et, p in events if et == EventType.SUB_TASK_CHAIN_COMPLETED]
         assert len(completed) == 1
-        assert completed[0]["data"]["agent_id"] == "a1"
-        assert completed[0]["data"]["agent_type"] == "t1"
-        assert completed[0]["data"]["success"] is True
+        assert completed[0]["agent_id"] == "a1"  # BF-1166: the fields alone; the emitter makes the envelope
+        assert completed[0]["agent_type"] == "t1"
+        assert completed[0]["success"] is True
 
     def test_executor_record_outcome_error_emits_event(self) -> None:
         events: list[tuple[str, dict]] = []

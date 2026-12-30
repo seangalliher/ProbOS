@@ -3341,6 +3341,7 @@ def _wire_board_reconciler(*, runtime: Any, config: "SystemConfig") -> bool:
         warm_boot=cfg.warm_boot,
     )
     runtime.board_reconciler_ticker = ticker  # public attr (Wave 5 conv #1)
+    runtime.board_quartermaster = agent  # BF-1165: shutdown() ends its passes before their store is stopped
     ticker.start()
 
     # AD-880: reactive reclaim — subscribe the quartermaster to AGENT_REMOVED so a
@@ -3351,7 +3352,8 @@ def _wire_board_reconciler(*, runtime: Any, config: "SystemConfig") -> bool:
         async def _on_agent_removed(event: Any) -> None:
             try:
                 agent_id = (event.get("data") or {}).get("agent_id")
-                if agent_id:
+                # BF-1165: a recycle takes a member out and puts it back under the same id; its items stay its own.
+                if agent_id and registry.get(agent_id) is None:
                     await agent.reconcile_for_agent(agent_id)
             except Exception:
                 logger.warning(

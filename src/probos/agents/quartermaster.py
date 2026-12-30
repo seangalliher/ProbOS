@@ -8,8 +8,11 @@ LLM.  Mirrors :class:`IntrospectionAgent` in shape.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from probos.cycle_trace import issue_entry_id  # AD-1360 S2b (#1828)
@@ -23,6 +26,26 @@ from probos.types import (
 )
 
 logger = logging.getLogger(__name__)
+
+_STOP_WAIT_SECONDS = 5.0  # BF-1165: how long stop_passes() waits, as the AD-824 sweep of shutdown() does
+_BoardPass = Callable[..., Awaitable[dict[str, Any]]]
+
+
+def _one_pass_at_a_time(method: _BoardPass) -> _BoardPass:
+    """BF-1165 (#1419 F-1): the passes of one Quartermaster run one after another, and none after ``stop_passes()``.
+
+    A pass reads the board first and then acts on what it read, so two at once would both re-route the same item.
+    """
+
+    @functools.wraps(method)
+    async def _in_turn(self: QuartermasterAgent, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        async with self._pass_lock:
+            if self._passes_stopped:  # no pass begins any more
+                logger.info("BF-1165: a board pass was refused; the passes of this Quartermaster were stopped")
+                return {**self._new_counts(), "degraded": True}
+            return await method(self, *args, **kwargs)
+
+    return _in_turn
 
 
 class QuartermasterAgent(BaseAgent):
@@ -93,6 +116,8 @@ class QuartermasterAgent(BaseAgent):
         self._federation_enabled = federation_enabled
         # AD-883: last-sweep summary for observability (None = never run)
         self._last_sweep: dict[str, Any] | None = None
+        self._pass_lock = asyncio.Lock()  # BF-1165
+        self._passes_stopped = False  # BF-1165: set for good by stop_passes()
 
     # ------------------------------------------------------------------
     # Observability
@@ -156,6 +181,19 @@ class QuartermasterAgent(BaseAgent):
     # Core sweep
     # ------------------------------------------------------------------
 
+    async def stop_passes(self) -> None:
+        """BF-1165: refuse every new board pass for good, and wait up to ``_STOP_WAIT_SECONDS`` for a running one."""
+        self._passes_stopped = True
+        try:
+            async with asyncio.timeout(_STOP_WAIT_SECONDS), self._pass_lock:
+                pass
+        except TimeoutError:
+            logger.warning(
+                "BF-1165: a board pass is still running after %.2fs; the stop goes on; the pass takes no other item",
+                _STOP_WAIT_SECONDS,
+            )
+
+    @_one_pass_at_a_time
     async def reconcile(self) -> dict[str, Any]:
         """Review the board and act on reconciler decisions (honest-degrade)."""
         if self._store is None or self._router is None or self._reconciler is None:
@@ -266,6 +304,9 @@ class QuartermasterAgent(BaseAgent):
         Absorbs the AD-878 boot-race grace skip and the AD-877 quarantine/backoff/
         attempt guards. Per-item failures are Tier-2 log-and-degrade (sweep continues).
         """
+        if self._passes_stopped:  # the pass ends here; the next boot's sweep finds the items that are left
+            counts["degraded"] = True
+            return
         try:
             counts["scanned"] += 1
             wi = item.to_dict()
@@ -429,6 +470,7 @@ class QuartermasterAgent(BaseAgent):
                 exc_info=True,
             )
 
+    @_one_pass_at_a_time
     async def reconcile_for_agent(self, agent_id: str) -> dict[str, Any]:
         """AD-880: reactively reclaim only the named agent's items (honest-degrade).
 

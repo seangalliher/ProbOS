@@ -205,8 +205,8 @@ class TestExecutorSeeds:
         assert [t.step_name for t in journal.traces] == ["c", "e", "r"]
         assert bridge.steps == ["c", "e", "r"]
         assert len(emitted) == 1
-        assert emitted[0]["data"]["chain_steps"] == 3
-        assert emitted[0]["data"]["total_tokens"] == 30
+        assert emitted[0]["chain_steps"] == 3  # BF-1166: the fields alone; the emitter makes the envelope
+        assert emitted[0]["total_tokens"] == 30
 
     async def test_max_chain_steps_counts_the_chains_own_steps(self) -> None:
         executor, _, _, _ = _executor()

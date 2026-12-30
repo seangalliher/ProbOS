@@ -10,6 +10,26 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1165 -- AGENT_REMOVED is sent, and the reclaim it wakes is guarded (2026-12-30, #1419 F-1)
+
+**Decision.** The registry takes its emitter in the constructor. The runtime's emitter is silent once shutdown has begun. AD-880's listener returns when the registry has the id again (a recycle), and the Quartermaster's passes run one after another. `shutdown()` asks the Quartermaster to end its passes before the work item store is stopped, so a reclaim that NATS delivers is held too. `reactive_reclaim` stays off by default.
+
+**Rejected.** Cancelling the runtime's listener tasks at shutdown: it misses NATS callbacks and cuts an item in the middle. The emitter alone: a recycle would send the member's open items out twice, and two passes at once would both re-route one item. Resetting BF-598's shutdown latch in `start()`, so that a runtime started again announces: its listeners would be subscribed to NATS twice, so that lifecycle needs its own repair. Retiring AD-880: it takes away a setting an operator may use.
+
+### BF-1166 -- a producer hands the emitter a member and plain fields (2026-12-30, #1419 F-2, #2165 L14)
+
+**Decision.** The tool registry's lock events and the chain's completion event are corrected where they are sent, before any listener reads them.
+
+**Rejected.** An emitter that accepts a member's name or a finished envelope: it would hide the next producer that sends one.
+
+**Open.** Six self-improvement events are still sent by name (#1419 F-2's remainder).
+
+### BF-1164 -- the infodynamic probe reads the event log's timestamps as stored (2026-12-30, #1419 F-9)
+
+**Decision.** The probe's window is a text comparison over the UTC ISO column, the rule of `EventLog.count_since` and `prune`. Tests hand it rows of the store's own shape.
+
+**Rejected.** A helper that also takes numbers: only tests produced them, and that is how the defect stayed unseen.
+
 ### #1945 -- AD-1379 slice 3a: an agent's view of its skills says what the record shows, not what it has done (2026-12-30, #1945)
 - **The wording.** "Used, on record" and "No use on record", and that the record can miss a use. It never says that the agent has not done something: most work of a role skill leaves no record today. This replaces the wording decided earlier, "I have not done it yet".
 - **Read for each prompt, beside the cached profile.** The proficiency gate reads the profile from onboarding. A fresh one there would change which skills load, so the section has a read of its own.
