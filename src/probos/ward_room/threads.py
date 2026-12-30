@@ -13,6 +13,7 @@ from typing import Any, Callable
 from probos.cognitive.similarity import jaccard_similarity, text_to_words
 from probos.cycle_trace import current_cycle_id  # AD-1360 (#1828)
 from probos.ward_room.models import WardRoomThread, extract_mentions
+from probos.ward_room.unread import MAX_WINDOW_ITEMS  # AD-1438 (#2311)
 
 logger = logging.getLogger(__name__)
 
@@ -500,6 +501,42 @@ class ThreadManager:
 
         items.sort(key=lambda x: x["created_at"], reverse=True)
         return items[:limit]
+
+    async def list_items_between(
+        self, agent_id: str, channel_id: str, after: float, up_to: float,
+    ) -> list[dict[str, Any]]:
+        """AD-1438 (#2311): each thread and post of a channel made after ``after`` and at or before ``up_to``, oldest first.
+
+        At most the newest ``MAX_WINDOW_ITEMS`` of them: a list of that length may leave older ones out. ``answered`` is
+        True when ``agent_id`` posted in the item's thread after the item was made. A deleted post is listed with
+        ``deleted`` True, because it moved its thread's ``last_activity`` too. Ids, authors and times; no text.
+        """
+        if not self._db:
+            return []
+        window = (channel_id, after, up_to)
+        async with self._db.execute(
+            "WITH newest AS ("
+            "  SELECT t.id AS post_id, t.id AS thread_id, t.author_id AS author_id, t.author_callsign AS author, "
+            "         t.created_at AS made, 0 AS deleted "
+            "  FROM threads t WHERE t.channel_id = ? AND t.created_at > ? AND t.created_at <= ? "
+            "  UNION ALL "
+            "  SELECT p.id, p.thread_id, p.author_id, p.author_callsign, p.created_at, p.deleted "
+            "  FROM posts p JOIN threads t ON t.id = p.thread_id "
+            "  WHERE t.channel_id = ? AND p.created_at > ? AND p.created_at <= ? "
+            "  ORDER BY 5 DESC, 1 DESC LIMIT ?) "
+            "SELECT n.post_id, n.thread_id, n.author_id, n.author, n.made, n.deleted, "
+            "       EXISTS(SELECT 1 FROM posts o WHERE o.thread_id = n.thread_id AND o.author_id = ? "
+            "              AND o.deleted = 0 AND o.created_at > n.made) "
+            "FROM newest n ORDER BY n.made, n.post_id",
+            (*window, *window, MAX_WINDOW_ITEMS, agent_id),
+        ) as cursor:
+            return [
+                {
+                    "post_id": row[0], "thread_id": row[1], "author_id": row[2], "author": row[3],
+                    "created_at": row[4], "deleted": bool(row[5]), "answered": bool(row[6]),
+                }
+                async for row in cursor
+            ]
 
     # ------------------------------------------------------------------
     # Create / update / get

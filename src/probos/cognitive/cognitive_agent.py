@@ -884,6 +884,12 @@ def _enrich_vision_messages_with_context(
 _PROMOTED_RUN_PRIORITY: int = 5
 
 
+# AD-1438 (#2311): True under this key in an ``IntentResult``'s metadata says that AD-672 shed the intent: the queue for
+# a slot was full, or the cycle raised a ValueError, which the same ``except`` takes. No answer was made, although the
+# result reads as a success with [NO_RESPONSE].
+SHED_METADATA_KEY: str = "shed"
+
+
 def _classify_concurrency_priority(intent: IntentMessage) -> int:
     """AD-672: Map intent to concurrency priority on a 0-10 scale."""
     is_captain = intent.params.get("is_captain", False)
@@ -8741,6 +8747,7 @@ class CognitiveAgent(BaseAgent):
                     success=True,
                     result="[NO_RESPONSE]",
                     confidence=self.confidence,
+                    metadata={SHED_METADATA_KEY: True},  # AD-1438 (#2311)
                 )
             finally:
                 if _bf239_thread_id:
@@ -10235,9 +10242,11 @@ class CognitiveAgent(BaseAgent):
     def _sensorium_situation_ward_room_activity(self, observation: dict) -> str | None:
         context_parts = observation.get("_context_parts", {}) if observation else {}
         wr_activity = context_parts.get("ward_room_activity", [])
-        if not wr_activity:
+        wr_left_out = context_parts.get("ward_room_left_out", [])  # BF-1174 (#2312)
+        if not wr_activity and not wr_left_out:
             return None
         wr_lines = ["Recent Ward Room discussion:"]
+        wr_lines.extend(f"  {notice}" for notice in wr_left_out)
         for a in wr_activity:
             prefix = "[thread]" if a.get("type") == "thread" else "[reply]"
             ids = ""
@@ -12015,8 +12024,10 @@ class CognitiveAgent(BaseAgent):
                     proficiency_context=_prof_ctx,
                 ))
 
-            if wr_activity:
+            wr_left_out = context_parts.get("ward_room_left_out", [])  # BF-1174 (#2312)
+            if wr_activity or wr_left_out:
                 pt_parts.append("Recent Ward Room discussion in your department:")
+                pt_parts.extend(f"  {notice}" for notice in wr_left_out)
                 for a in wr_activity:
                     prefix = "[thread]" if a.get("type") == "thread" else "[reply]"
                     ids = ""

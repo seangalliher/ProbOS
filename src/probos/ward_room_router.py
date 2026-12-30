@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from probos.admission import AdmissionService
     from probos.agent_stop import AgentStopService, StopRecord
     from probos.cognitive.crew_attention_shadow import CrewAttentionShadow
+    from probos.cognitive.ward_room_read_shadow import WardRoomReadShadow
     from probos.cognitive.episodic import EpisodicMemory
     from probos.config import SystemConfig
     from probos.consensus.trust import TrustNetwork
@@ -68,6 +69,19 @@ def _replies_in_order(posts: object) -> list[Any]:
     return sorted(walked, key=_reply_time)
 
 
+def _notice_post_ids(thread_id: str, thread_detail: Any) -> list[str]:
+    """AD-1438 (#2311): the ids of what a notice's context holds: the thread's opening and the last replies.
+
+    The post that set the notice off is there only when it is one of them: when later replies push it out of the
+    context, the agent is not given its text. Without the thread's detail the context holds no post.
+    """
+    if not thread_detail:
+        return []
+    shown = _replies_in_order(thread_detail.get("posts", []))[-_CONTEXT_REPLIES:]
+    replies = [post.get("id", "") if isinstance(post, dict) else getattr(post, "id", "") for post in shown]
+    return [thread_id, *replies]
+
+
 class WardRoomRouter:
     """Routes Ward Room events to crew agents via intents."""
 
@@ -78,6 +92,8 @@ class WardRoomRouter:
     _admission: "AdmissionService | None" = None
     # AD-1393 S3a (#1973): the shadow attention policy; None (the class default) observes nothing.
     _attention_shadow: "CrewAttentionShadow | None" = None
+    # AD-1438 (#2311): the counter of posts marked read but never shown; None (the class default) is told nothing.
+    _read_shadow: "WardRoomReadShadow | None" = None
 
     def __init__(
         self,
@@ -97,6 +113,7 @@ class WardRoomRouter:
         agent_stops: "AgentStopService | None" = None,
         admission: "AdmissionService | None" = None,
         attention_shadow: "CrewAttentionShadow | None" = None,
+        read_shadow: "WardRoomReadShadow | None" = None,
     ) -> None:
         self._ward_room = ward_room
         self._registry = registry
@@ -113,6 +130,7 @@ class WardRoomRouter:
         self._agent_stops = agent_stops
         self._admission = admission
         self._attention_shadow = attention_shadow
+        self._read_shadow = read_shadow
 
         # State
         self._cooldowns: dict[str, float] = {}  # agent_id -> last_response_timestamp
@@ -855,6 +873,8 @@ class WardRoomRouter:
                     )
                 else:
                     dispatched += 1
+                    if self._read_shadow is not None:  # AD-1438 (#2311)
+                        self._read_shadow.note_pushed(agent_id, _notice_post_ids(thread_id, thread_detail))
 
         # ---------------------------------------------------------------
         # Phase 3: Removed (AD-654a)

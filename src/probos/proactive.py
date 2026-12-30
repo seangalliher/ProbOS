@@ -6,6 +6,7 @@ import asyncio
 import json
 import hashlib
 import logging
+import math
 import re
 import time
 from dataclasses import dataclass
@@ -32,11 +33,24 @@ from probos.config import format_trust
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_PROACTIVE, active_stop
 from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_PROACTIVE, observe_attention  # AD-1393 S3a
+from probos.cognitive.ward_room_read_shadow import (  # AD-1438 (#2311)
+    READ_FAILED,
+    READ_SKIPPED,
+    READ_THOUGHT,
+    WardRoomReadShadow,
+)
+from probos.ward_room.unread import (  # BF-1174 (#2312)
+    MAX_WINDOW_ITEMS,
+    NO_REPLY_NEEDED,
+    ReadUpTo,
+    awaiting_items,
+    left_out_notice,
+)
 from probos.crew_profile import Rank
 from probos.callsign_grammar import CHALLENGE_TAG_PATTERN  # BF-1073 (#2143 F12): the one CHALLENGE tag grammar
 from probos.crew_utils import is_crew_agent
 from probos.cycle_trace import cycle_scope, result_cycle_id  # AD-1360 (#1828)
-from probos.cognitive.cognitive_agent import CognitiveAgent
+from probos.cognitive.cognitive_agent import SHED_METADATA_KEY, CognitiveAgent
 from probos.duty_schedule import DutySchedule
 from probos.event_persistence import ROUTED_CATEGORY
 from probos.events import EventType
@@ -842,6 +856,129 @@ class ProactiveCognitiveLoop:
         """AD-1427 S2a: attach the holder of AD-554 divergences in working memory (None detaches). Public setter (LoD)."""
         self._divergence_conflicts = holder
 
+    #: AD-1438 (#2311): the counter of posts marked read but never shown; None (the default) counts nothing.
+    _ward_room_read_shadow: WardRoomReadShadow | None = None
+
+    def set_ward_room_read_shadow(self, shadow: WardRoomReadShadow | None) -> None:
+        """AD-1438: attach the read counter (None detaches). Public setter (LoD)."""
+        self._ward_room_read_shadow = shadow
+
+    #: BF-1174 (#2312): read each channel from the saved position; False (the default) keeps the reads of one cooldown.
+    _from_saved_position: bool = False
+    #: BF-1174: the context key that carries a ReadUpTo from the gather to the think; it never reaches the agent.
+    _READ_UP_TO = "_ward_room_read_up_to"
+
+    def set_read_from_saved_position(self, enabled: bool) -> None:
+        """BF-1174: turn the read from the saved position on or off. Public setter (LoD)."""
+        self._from_saved_position = enabled
+
+    async def _gather_unread_ward_room(
+        self, context: dict[str, Any], agent: Any, channels: tuple[tuple[Any, str, int], ...], own: set[str], router: Any,
+    ) -> None:
+        """BF-1174 (#2312): show each channel's newest unread items and say how many more there are.
+
+        ``channels`` holds (channel or None, the label an item carries, the most items shown). Nothing is saved here:
+        the context gets a ``ReadUpTo``, which the think saves once it has answered. An item made in this very clock
+        tick is not read, so none can appear later behind the position. A channel the agent does not belong to is read
+        one cooldown back. At most the newest ``MAX_WINDOW_ITEMS`` of a channel are read; past that the notice says so.
+        """
+        ward_room = self._runtime.ward_room
+        saved = await ward_room.get_last_seen(agent.id)
+        now = time.time()
+        window = self._agent_cooldowns.get(agent.id, self._default_cooldown)
+        activity: list[dict[str, Any]] = []
+        notices: list[str] = []
+        positions: dict[str, float] = {}
+        left_out: set[str] = set()
+        not_waiting: set[str] = set()
+        floors: dict[str, tuple[float, str]] = {}
+        for channel, label, limit in channels:
+            if channel is None:
+                continue
+            after = saved.get(channel.id, now - window)
+            items = await ward_room.list_items_between(agent.id, channel.id, after, math.nextafter(now, 0.0))
+            if not items:
+                continue
+            waiting = awaiting_items(items, agent_id=agent.id, own=own, router=router)
+            not_waiting.update({item["post_id"] for item in items} - {item["post_id"] for item in waiting})
+            chosen = waiting[-limit:]
+            wanted = {item["post_id"] for item in chosen}
+            shown: set[str] = set()
+            if chosen:
+                since = math.nextafter(chosen[0]["created_at"], 0.0)  # that read starts after ``since``: keep the oldest
+                for item in await ward_room.get_recent_activity(channel.id, since=since, limit=MAX_WINDOW_ITEMS):
+                    if item["post_id"] not in wanted:
+                        continue
+                    text = activity_text(item)
+                    if item.get("thread_mode") == "inform":
+                        text = f"{text}\n{NO_REPLY_NEEDED}"
+                    activity.append({
+                        "type": item["type"], "author": item["author"], "body": text,
+                        **({"channel": label} if label else {}), "net_score": item["net_score"],
+                        "post_id": item["post_id"], "thread_id": item["thread_id"], "created_at": item["created_at"],
+                    })
+                    shown.add(item["post_id"])
+                if not shown:
+                    continue  # every chosen post is gone from the second read: pass nothing this time
+            rest = [item for item in waiting if item["post_id"] not in shown]
+            in_part = len(items) >= MAX_WINDOW_ITEMS  # older items may stand behind a full list; the agent is told so
+            if in_part:
+                floors[channel.id] = (items[0]["created_at"], items[0]["post_id"])
+            if rest or in_part:
+                left_out.update(item["post_id"] for item in rest)
+                oldest = items[0] if in_part else rest[0]
+                age = format_duration(now - oldest["created_at"])
+                notices.append(left_out_notice(len(rest), channel.name, age, in_part=in_part))
+            positions[channel.id] = items[-1]["created_at"]
+        if activity:
+            context["ward_room_activity"] = activity
+        if notices:
+            context["ward_room_left_out"] = notices
+        context[self._READ_UP_TO] = ReadUpTo(positions, frozenset(left_out), frozenset(not_waiting), floors)
+
+    async def _save_read_positions(self, agent_id: str, read: ReadUpTo) -> None:
+        """BF-1174 (#2312): move the agent's positions to what this think accounted for. A failure is logged, and the
+        channel's posts are then shown again."""
+        for channel_id, up_to in read.positions.items():
+            try:
+                await self._runtime.ward_room.update_last_seen(agent_id, channel_id, up_to=up_to)
+            except Exception:
+                logger.warning(
+                    "BF-1174: the read position of %s in channel %s was not saved; its posts are shown again",
+                    agent_id, channel_id, exc_info=True,
+                )
+
+    def _own_names(self, agent: Any) -> set[str]:
+        """The names ``agent`` posts under, as ``_gather_context`` builds them (BF-032)."""
+        names = {agent.id, agent.agent_type}
+        registry = getattr(self._runtime, "callsign_registry", None)
+        callsign = registry.get_callsign(agent.agent_type) if registry else ""
+        return names | {callsign} if callsign else names
+
+    @staticmethod
+    def _was_answered(result: Any) -> bool:
+        """AD-1438 (#2311): the agent answered this think; [NO_RESPONSE] is an answer, a think it shed (AD-672) is not."""
+        shed = (getattr(result, "metadata", None) or {}).get(SHED_METADATA_KEY) is True
+        return bool(result and result.success and result.result) and not shed
+
+    async def _settle_ward_room_reads(
+        self, agent: Any, marks: dict[str, float], outcome: str, context_parts: dict[str, Any],
+        *, read: ReadUpTo | None = None,
+    ) -> None:
+        """AD-1438: hand the counter what this think showed: the context's posts, or none when no answer came.
+
+        ``read`` is what the gather read (BF-1174, #2312). It counts for nothing without an answer: the agent was then
+        told of no post that was left out.
+        """
+        activity = context_parts.get("ward_room_activity", []) if outcome == READ_THOUGHT else []
+        told = read if read is not None and outcome == READ_THOUGHT else ReadUpTo()
+        await self._ward_room_read_shadow.settle(
+            agent.id, marks, outcome=outcome, own=lambda: self._own_names(agent),
+            shown={item["post_id"] for item in activity if item.get("post_id")},
+            router=getattr(self._runtime, "ward_room_router", None),
+            left_out=told.left_out, not_waiting=told.not_waiting, floors=told.floors,
+        )
+
     def set_qualification_config(self, config: Any) -> None:
         """AD-595e: Set qualification enforcement config."""
         self._qualification_config = config
@@ -1420,7 +1557,12 @@ class ProactiveCognitiveLoop:
         send a free-form think prompt that requires justification.
         """
         rt = self._runtime
+        # AD-1438 (#2311): the saved read positions before the gather moves them; None (the counter is off) settles nothing.
+        _shadow = self._ward_room_read_shadow
+        _marks = await _shadow.positions(agent.id) if _shadow is not None else None
         context_parts = await self._gather_context(agent, trust_score)
+        # BF-1174 (#2312): how far that read reached; saved below, once the think has answered.
+        _read = context_parts.pop(self._READ_UP_TO, None) if self._from_saved_position else None
 
         # AD-419: Check duty schedule
         duty = None
@@ -1437,10 +1579,14 @@ class ProactiveCognitiveLoop:
                 last = self._last_proactive.get(agent.id, 0.0)
                 idle_cooldown = self.get_agent_cooldown(agent.id) * 3
                 if last > 0 and time.monotonic() - last < idle_cooldown:
+                    if _marks is not None:  # AD-1438
+                        await self._settle_ward_room_reads(agent, _marks, READ_SKIPPED, context_parts)
                     return
 
         # AD-595e: Qualification gate for duty dispatch
         if duty and not await self._check_duty_qualification(agent, duty):
+            if _marks is not None:  # AD-1438
+                await self._settle_ward_room_reads(agent, _marks, READ_SKIPPED, context_parts)
             return
 
         # AD-502: Inject post count for temporal awareness
@@ -1459,6 +1605,7 @@ class ProactiveCognitiveLoop:
 
         standing_taken = await self._inject_standing_interest_notices(agent.id, context_parts)
         standing_settled = not standing_taken
+        result = None  # AD-1438: read in the finally below, also when the think raised
         try:
             intent = IntentMessage(
                 intent="proactive_think",
@@ -1502,10 +1649,17 @@ class ProactiveCognitiveLoop:
                 result = await agent.handle_intent(intent)
 
             standing_settled = await self._settle_standing_interest_notices(agent.id, standing_taken, result)
+            if _read is not None and self._was_answered(result):  # BF-1174: [NO_RESPONSE] is an answer, a shed think is not
+                await self._save_read_positions(agent.id, _read)
         finally:
             # AD-1228 (A-6): a think that raised, or whose settle did not finish, returns its notices.
             if not standing_settled:
                 self._standing_interests.restore_notices(agent.id, standing_taken)
+            if _marks is not None:  # AD-1438: a think without an answer showed nothing
+                await self._settle_ward_room_reads(
+                    agent, _marks, READ_THOUGHT if self._was_answered(result) else READ_FAILED, context_parts,
+                    read=_read,
+                )
         # AD-1360 (#1828): the think's cycle has ended; what this method posts for it below runs with the cycle's id
         # bound again (cycle_scope), so the Ward Room records each post's episode against that cycle.
         _cycle_id = result_cycle_id(result)
@@ -2400,6 +2554,15 @@ class ProactiveCognitiveLoop:
                     # Look back one cooldown window (what happened since last think)
                     cooldown = self._agent_cooldowns.get(agent.id, self._default_cooldown)
                     since = time.time() - cooldown
+
+                    if self._from_saved_position:  # BF-1174 (#2312): instead of the three reads below, which find no channel
+                        recreation = next((c for c in channels if c.name == "Recreation"), None)
+                        await self._gather_unread_ward_room(
+                            context, agent,
+                            ((dept_channel, "", 5), (all_hands_ch, "All Hands", 3), (recreation, "Recreation", 2)),
+                            self_ids, wr_router,
+                        )
+                        dept_channel, all_hands_ch, channels = None, None, []
 
                     if dept_channel:
                         activity = await rt.ward_room.get_recent_activity(
