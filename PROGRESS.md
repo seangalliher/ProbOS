@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1159 (2026-12-29), #2165 M22 -- a later post in the coalescing window no longer replaces an earlier post of another author.**
+- **Why.** The router holds a post for 200 ms and routed only the thread's last one. When a member posted right after the Captain, the members he named were not notified as named and the round count was not reset.
+- **Change.** The latest post of each author waits, and they are routed one after another in the order of arrival. A burst of one author is still one routing.
+- **Cost.** Members who post inside one window each spend an agent round, as they do when they post further apart.
+- **Shown by.** `tests/test_bf1159_coalescing_keeps_each_authors_post.py`.
+
 **#1949 (2026-12-29), AD-1383 slice 1 -- a crew member who was transferred to another ship no longer acts at the origin. #1949 stays open.**
 - **Why.** A transfer certificate stopped nobody: the origin went on acting, and could issue a second certificate for another ship.
 - **Change.** The departure is one row in `identity.db`, written with the certificate or not at all. A departed identity is refused at every seam that asks for the Captain's stop, while the ship runs and after a restart. It gets no second certificate and no post, and an identity born here is not imported. Nothing is deleted.
