@@ -119,7 +119,7 @@ class FeedbackEngine:
         trust_updated_agent_ids: list[str] = []
         for agent_id in agent_ids:
             try:
-                self._trust.record_outcome(agent_id, success=positive)
+                self._trust.record_outcome(agent_id, success=positive, source="captain_feedback")
                 trust_updated_agent_ids.append(agent_id)
             except RuntimeError as exc:
                 if str(exc) != "trust_write_in_progress":
@@ -224,7 +224,7 @@ class FeedbackEngine:
                 )
             else:
                 try:
-                    self._trust.record_outcome(target_ids[0], success=True)
+                    self._trust.record_outcome(target_ids[0], success=True, source="captain_correction")
                 except RuntimeError as exc:
                     if str(exc) != "trust_write_in_progress":
                         raise

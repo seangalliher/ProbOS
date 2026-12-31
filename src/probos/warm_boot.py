@@ -95,9 +95,7 @@ class WarmBootService:
                     alpha = params.get("alpha", 2.0)
                     beta = params.get("beta", 2.0)
                     # Force-set even if record already exists from pool creation
-                    record = self._trust_network.get_or_create(agent_id)
-                    record.alpha = alpha
-                    record.beta = beta
+                    self._trust_network.restore_record(agent_id, alpha, beta)
                 restored.append(f"trust({len(snapshot)} agents)")
         except Exception as e:
             logger.warning("Warm boot: trust restore failed: %s", e)

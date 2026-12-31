@@ -28,11 +28,14 @@ from probos.api_models import (
     SetCooldownRequest,
     SetVisionCapability,
     SetVoiceProfileRequest,
+    TrustChange,
+    TrustHistoryResponse,
     VisionCapabilityProposalResponse,
     WorkspaceFileWriteRequest,
     WorkspaceSuggestionCreate,
 )
 from probos.config import format_trust
+from probos.consensus.trust_history import MAX_HISTORY_SEQ, TRUST_RULES
 from probos import work_item_steps as owned_steps
 from probos.cognitive.introspective_telemetry import (
     IntrospectiveTelemetryService,
@@ -4107,6 +4110,29 @@ async def agent_journal(
         agent_id, limit=min(limit, 100), since=since, until=until,
     )
     return {"agent_id": agent_id, "entries": entries}
+
+
+@router.get("/{agent_id}/trust-history", response_model=TrustHistoryResponse)
+async def agent_trust_history(
+    agent_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    before: int | None = Query(default=None, ge=1, le=MAX_HISTORY_SEQ),
+    runtime: Any = Depends(get_runtime),
+    _: None = Depends(require_crew_scope),
+) -> TrustHistoryResponse:
+    """AD-1439 (#2344): the changes of an agent's trust, newest first; ``before`` is the ``seq`` to page from.
+
+    An agent that is gone still has its history, so an unknown id is an empty list and no error.
+    """
+    network = getattr(runtime, "trust_network", None)
+    if network is None:
+        raise HTTPException(status_code=503, detail="trust_network_unavailable")
+    rows = await network.read_history(agent_id, limit=limit, before=before)
+    clock = runtime.vessel_clock
+    changes = [TrustChange.model_validate(row, from_attributes=True) for row in rows]
+    if clock is not None and clock.ready:  # BF-1180: without its ledger the clock would give the wall time back
+        changes = [change.model_copy(update={"active_at": clock.to_active(change.at)}) for change in changes]
+    return TrustHistoryResponse(agent_id=agent_id, rules=TRUST_RULES, changes=changes)
 
 
 @router.get("/{agent_id}/working-memory")

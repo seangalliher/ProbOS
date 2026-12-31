@@ -1714,6 +1714,7 @@ class ProactiveCognitiveLoop:
                             success=True,
                             weight=no_response_weight,
                             intent_type="proactive_no_response",
+                            source="proactive_silence",
                         )
                     except RuntimeError as exc:
                         if str(exc) != "trust_write_in_progress":
@@ -1963,6 +1964,7 @@ class ProactiveCognitiveLoop:
                         agent.id,
                         success=True,
                         weight=trust_weight,
+                        source="proactive_think",
                         intent_type="proactive_think",
                     )
                 except RuntimeError as exc:

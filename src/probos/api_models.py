@@ -269,6 +269,32 @@ class SkillCommissionRequest(BaseModel):
     agent_type: str
 
 
+class TrustChange(BaseModel):
+    """AD-1439: one change of an agent's trust, without the ids of episodes, messages, verifiers and voters."""
+    seq: int
+    at: float
+    active_at: float | None = None  # ``at`` on the ship's operating clock (AD-1375); None without a loaded ledger
+    kind: str
+    source: str
+    intent_type: str
+    success: bool | None
+    weight: float | None
+    dampening: float | None
+    floor_hit: bool
+    alpha_before: float | None
+    beta_before: float | None
+    alpha_after: float | None
+    beta_after: float | None
+    rules_version: int
+
+
+class TrustHistoryResponse(BaseModel):
+    """AD-1439: changes newest first, and what each version of the scoring rules meant."""
+    agent_id: str
+    rules: dict[int, str]
+    changes: list[TrustChange]
+
+
 # ── ACM lifecycle models (BF-093) ────────────────────────────────
 
 class AgentLifecycleRequest(BaseModel):
