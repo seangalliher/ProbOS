@@ -1,6 +1,7 @@
 /** BF-1178 (#2034 F440): a camera error shows at the call's camera button and in the indicator, and the text of a 503 outlives the
  * stop. The hook, the stores, the call view, the indicator and the hearing block are real. The camera, the encoder, the routes and the
- * avatars are replaced. `uninstallRoutes` fails a case that asked for an unlisted request. */
+ * avatars are replaced. `uninstallRoutes` fails a case that asked for an unlisted request. BF-1191 (the last describe): a camera that
+ * ends by itself. */
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -32,7 +33,7 @@ const TEXT: Record<Failure, string> = {
 };
 const UNREAD = 'The camera bindings could not be read. No frame is sent until they are.';
 
-interface FakeTrack { readyState: 'live' | 'ended'; stop: () => void }
+interface FakeTrack { readyState: 'live' | 'ended'; stop: () => void; onended?: () => void }
 /** The track of every camera that was granted, in order. As in a browser, each grant is a new stream with a track of its own. */
 let tracks: FakeTrack[] = [];
 const cameras = (): string[] => tracks.map((track) => track.readyState);
@@ -288,5 +289,89 @@ describe('BF-1178: the place of the error bar', () => {
     act(() => { useScreenStore.setState({ active: true }); });
     expect(screen.getByTestId('screen-live-indicator').style[edge]).toBe(one);
     expect(hearing.style[edge]).toBe(two);
+  });
+});
+
+describe('BF-1191: a camera that ends by itself', () => {
+  const ENDED = 'The camera stopped by itself. Check that it is plugged in and allowed.';
+  const live = (): boolean => useCameraStore.getState().active;
+  /** What the browser does when the camera is unplugged: the track has ended, and then its handler runs. */
+  const end = async (track: FakeTrack): Promise<void> => {
+    await act(async () => {
+      track.readyState = 'ended';
+      track.onended?.();
+    });
+  };
+
+  it('E-1 the camera stops, the button and the indicator say so, and no frame follows', async () => {
+    showCall();
+    await press();
+    await pass(1000);
+    expect(asked(), 'premise: one frame was sent').toEqual([CAMERAS, FRAME]);
+    expect(useCameraStore.getState().framesSent, 'premise: it was accepted').toBe(1);
+
+    await end(tracks[0]);
+    expect(useCameraStore.getState()).toMatchObject({ active: false, sessionId: null, framesSent: 0, error: ENDED });
+    expectShown(ENDED);
+    expect(screen.queryByTestId('camera-live-indicator')).toBeNull();
+    expect(button()).toHaveTextContent('Camera off');
+
+    await pass(3000);
+    expect(asked()).toEqual([CAMERAS, FRAME]);
+    expectShown(ENDED);
+  });
+
+  it('E-2 the next press opens a new camera, and the text goes', async () => {
+    showCall();
+    await press();
+    expect(live(), 'premise: the camera is live').toBe(true);
+    await end(tracks[0]);
+    expectShown(ENDED);
+
+    await press();
+    expect(opened).toBe(2);
+    expect(cameras()).toEqual(['ended', 'live']);
+    expect(live()).toBe(true);
+    expectGone();
+  });
+
+  it('E-3 an end that is reported after a stop or a newer start changes nothing', async () => {
+    showCall();
+    await press();
+    await press();
+    expect([live(), cameras()], 'premise: he turned the camera off').toEqual([false, ['ended']]);
+    await end(tracks[0]);
+    expectGone();
+
+    await press();
+    expect([live(), cameras()], 'premise: a newer camera is live').toEqual([true, ['ended', 'live']]);
+    await end(tracks[0]);
+    expect([live(), cameras()]).toEqual([true, ['ended', 'live']]);
+    expectGone();
+
+    await end(tracks[1]);
+    expectShown(ENDED);
+    expect(live()).toBe(false);
+  });
+
+  it('E-4 a camera that ends while its video starts does not become live', async () => {
+    let started: () => void = () => {};
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementationOnce(() => new Promise<void>((resolve) => { started = resolve; }));
+    showCall();
+    try {
+      await press();
+      expect([opened, live()], 'premise: the camera was granted, and its video has not started').toEqual([1, false]);
+      await end(tracks[0]);
+      expectShown(ENDED);
+
+      started();
+      await pass(1000);
+      expect(live()).toBe(false);
+      expect(asked()).toEqual([]);
+      expectShown(ENDED);
+    } finally {
+      started(); // a case that failed before the video started leaves no start open; after that this does nothing
+      await pass();
+    }
   });
 });

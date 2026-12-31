@@ -5,6 +5,7 @@
  *   - visibilitychange → hidden: pause loop, keep stream alive.
  *   - page unload: stop unconditionally (App on pagehide, CompactApp on beforeunload).
  *   - 503 from server: stop + surface error.
+ *   - the camera's track ends by itself: stop + surface error (BF-1191).
  *   - 429 from server: honour Retry-After, else back off 1 s, 2 s, 4 s ... up to 30 s;
  *     ticks inside the pause return without capturing (BF-933).
  *   - a start that overlaps a pending start shares it; a stop cancels a pending start (BF-933).
@@ -50,6 +51,7 @@ let _rateLimited = 0;
 // takes every observer as a candidate.
 let _bindingsRead = false;
 const BINDINGS_UNREAD = 'The camera bindings could not be read. No frame is sent until they are.';
+const CAMERA_ENDED = 'The camera stopped by itself. Check that it is plugged in and allowed.'; // BF-1191
 // AD-742c-6: future-proofing for true multi-stream capture. v1 keeps the
 // single-video / single-canvas loop; the map currently holds at most one
 // stream keyed by deviceId (or "default" when no deviceId is bound).
@@ -298,6 +300,14 @@ async function _startCamera(opts: Parameters<typeof startCameraStream>[0]): Prom
   // singleton. v1 only ever has one entry; the map is plumbing for the
   // forward-marker true-multi-stream variant.
   _streams.set(_activeDeviceId ?? 'default', _stream);
+  // BF-1191 (#2034 F470): the browser ended the camera (unplugged, or no longer allowed). `track.stop()` fires no `ended`.
+  stream.getTracks().forEach((track) => {
+    track.onended = () => {
+      if (_stream !== stream) return; // a stop came first, or a newer camera runs
+      void stopCameraStream();
+      useCameraStore.getState().setError(CAMERA_ENDED); // after the stop, whose reset clears `error`
+    };
+  });
 
   _sessionId = _generateSessionId();
   _video = document.createElement('video');
