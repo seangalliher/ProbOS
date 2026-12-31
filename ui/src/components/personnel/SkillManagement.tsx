@@ -24,6 +24,7 @@ import { Select } from '../ui/Select';
 import { idleResource, loadingResource, requestResource } from '../../utils/resourceState';
 import type { ResourceState } from '../../utils/resourceState';
 import { skillWrites, useCrewWrites } from './crewWrites';
+import { useMemberState } from './useMemberState';
 
 interface SkillRecord {
   skill_id: string;
@@ -120,7 +121,7 @@ export default function SkillManagement({ agentId }: Props) {
   const [attempt, setAttempt] = useState(0);
   const regionRef = useRef<HTMLElement>(null);
   const live = useRef<{ controller: AbortController; agentId: string } | null>(null);
-  const [pick, setPick] = useState('');
+  const [pick, setPick] = useMemberState<string>(agentId, '');
   // BF-1128: a confirmation is keyed as its write is, by crew member and skill, so it never shows armed under another member.
   const [confirmDownKey, setConfirmDownKey] = useState<string | null>(null);
   const [confirmSuspendKey, setConfirmSuspendKey] = useState<string | null>(null);
