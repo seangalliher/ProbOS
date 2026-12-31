@@ -75,8 +75,10 @@ CREDIT_CENSUS: dict[tuple[str, str, str], Row] = {
         "CrewSessionTrustRecorder.drain_pending delivers once each trust effect of a verified crew session result; "
         "crew_finalizer builds the effects from the result's manifest"),
     ("src/probos/cognitive/dreaming.py", "record_outcome", ""): Row(2, "own-measure",
-        "_consolidate_trust: agents named in two or more all-success, or all-failed, episodes; it scores episode "
-        "outcomes, not agreement"),
+        "_consolidate_trust: agents named in two or more all-success, or all-failed, episodes, while the weight of "
+        "that side is above 0. The outcome is what the episode's writer set, and an echo of a peer's post "
+        "(peer_repetition) is written as a success, so the credit can follow agreement. AD-1441 S2 (#2342) is to turn "
+        "the credit off and to give this row its class"),
     ("src/probos/cognitive/feedback.py", "record_interaction", "'intent'"): Row(2, "routing-weight",
         "AD-234: the Captain's feedback and correction move an intent-to-agent routing weight"),
     ("src/probos/cognitive/feedback.py", "record_outcome", ""): Row(2, "verified-result",
