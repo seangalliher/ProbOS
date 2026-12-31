@@ -645,7 +645,7 @@ async def test_seam_evict_lookup_forget_leaves_nothing(tmp_path: Path) -> None:
             assert _episode_ids(looked_up.json()) == [eid]
             assert _count(tmp_path, "archive_access", eid) == 1  # premise: the lookup left its access row
 
-            forgotten = await _post(client, _FORGET, {"episode_id": eid})  # the AD-754 route
+            forgotten = await _post(client, _FORGET, {"episode_id": eid}, headers=_AUTH)  # the AD-754 route; AD-1445: guarded
             assert forgotten.status_code == 200, forgotten.text
             assert forgotten.json()["deleted_episode_ids"] == [eid]
 

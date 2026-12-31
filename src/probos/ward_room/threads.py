@@ -14,6 +14,7 @@ from probos.cognitive.similarity import jaccard_similarity, text_to_words
 from probos.cycle_trace import current_cycle_id  # AD-1360 (#1828)
 from probos.execution.workspace_results import await_result_task  # BF-1180: the shared wait that outlasts a cancel
 from probos.substrate.vessel_clock import VesselClock, retention_cutoff, utc_text
+from probos.ward_room.erase import EraseReport, erase_from_ward_room  # AD-1445 (#2359)
 from probos.ward_room.lookup import ARCHIVE_GLOB, MAX_ARCHIVE_BYTES, MAX_LINE_BYTES
 from probos.ward_room.models import WardRoomThread, extract_mentions
 from probos.ward_room.unread import MAX_WINDOW_ITEMS  # AD-1438 (#2311)
@@ -1265,6 +1266,17 @@ class ThreadManager:
             result = await self._prune_selection(selection, self._archive_file())
             await await_result_task(asyncio.create_task(self._record_prune_completed()))
             return {"status": "completed", **result}
+
+    async def erase_record(self, kind: str, record_id: str) -> EraseReport | None:
+        """AD-1445 (#2359): erase one reply or one thread, live and in every archive file. None: no such record.
+
+        ``ward_room/erase.py`` has the steps and the errors. The lock is the prune's, so no pass moves a thread to a file
+        meanwhile, and a cancel waits for the work at hand to end, as in ``_prune_selection``.
+        """
+        async with self._prune_lock:  # AD-1445: the erase and a retention pass, one at a time
+            return await await_result_task(
+                asyncio.create_task(erase_from_ward_room(self._db, self._archive_dir, kind, record_id)),
+            )
 
     def _archive_file(self) -> str | None:
         """This month's archive file, or None when archiving is off."""
