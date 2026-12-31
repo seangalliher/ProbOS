@@ -1,8 +1,8 @@
 /** BF-1183 (#2034 F458): a member whose camera is taken off keeps his row in SOURCE BINDINGS and can be given another camera. The
  * panel, the indicator, the stores and the camera hook are real. `fetch` answers the routes below, and a request for anything else
- * fails the case. */
+ * fails the case. BF-1192 (the last describe): a change of camera that the vessel did not confirm. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import CameraLiveIndicator from '../../../perception/CameraLiveIndicator';
 import PerceptionLivePanel from '../PerceptionLivePanel';
 import { _testReset, startCameraStream } from '../../../../hooks/useCameraStream';
@@ -206,5 +206,118 @@ describe('BF-1183: a member whose camera is taken off', () => {
     expect(cams()).toBeNull();
     await pass(1000);
     expect(sent()).toEqual(['yeo-1,ezri-1', 'ezri-1']);
+  });
+});
+
+describe('BF-1192: a change of camera that the vessel did not confirm', () => {
+  const answered = (status: number): string => (
+    `The vessel did not confirm the camera change (${status}). Check it with REFRESH DEVICES.`
+  );
+  const SILENT = 'The camera change got no answer from the vessel. Check it with REFRESH DEVICES.';
+  const refused = async (): Promise<Response> => json({ error: 'persist_failed' }, 500);
+  const lost = (): Promise<Response> => Promise.reject(new TypeError('network'));
+  const notes = (id = 'yeo-1'): Array<string | null> => (
+    within(screen.getByTestId(`perception-camera-binding-row-${id}`)).queryAllByRole('alert').map((line) => line.textContent)
+  );
+  /** From here on, an answer that waits for `gate` waits until `release`. */
+  const hold = (): void => { gate = new Promise<void>((resolve) => { release = resolve; }); };
+
+  it.each<{ name: string; reply: () => Promise<Response>; text: string }>([
+    { name: 'refused', reply: refused, text: answered(500) },
+    { name: 'not ok', reply: async () => json({ ok: false }), text: answered(200) },
+    { name: 'not JSON', reply: async () => new Response('<html>'), text: answered(200) },
+    { name: 'no answer', reply: lost, text: SILENT },
+  ])('N-1 [$name] the row says so, and the camera from before stays', async ({ reply, text }) => {
+    refusal = reply;
+    await openTable();
+    expect(notes(), 'premise: no note yet').toEqual([]);
+    await choose(FRONT.deviceId);
+    expect(binds, 'premise: it was asked').toEqual([{ agent_id: 'yeo-1', device_id: 'front-cam-0001' }]);
+    expect(notes()).toEqual([text]);
+    expect(chosen()).toBe('Side Cam');
+  });
+
+  it('N-2 the next change takes the note away at once, and a confirmed one leaves none', async () => {
+    refusal = refused;
+    await openTable();
+    await choose(FRONT.deviceId);
+    expect(notes(), 'premise: the first change left a note').toEqual([answered(500)]);
+
+    hold();
+    refusal = async () => { await gate; return json({ ok: true }); };
+    await choose(FRONT.deviceId);
+    expect([binds.length, chosen()], 'premise: the second change is under way').toEqual([2, 'Side Cam']);
+    expect(notes()).toEqual([]);
+
+    release();
+    await pass();
+    expect([chosen(), notes()]).toEqual(['Front Cam', []]);
+  });
+
+  it('N-3 an earlier change that fails late says nothing over a confirmed one', async () => {
+    await openTable();
+    hold();
+    let late = false;
+    refusal = async () => { await gate; late = true; return refused(); };
+    await choose('');
+    refusal = null;
+    await choose(FRONT.deviceId);
+    expect([binds.length, chosen(), late], 'premise: only the second change was answered').toEqual([2, 'Front Cam', false]);
+
+    release();
+    await pass();
+    expect([late, chosen(), notes()]).toEqual([true, 'Front Cam', []]);
+
+    refusal = refused;
+    await choose(SIDE.deviceId);
+    expect(notes(), 'the newest change still speaks').toEqual([answered(500)]);
+  });
+
+  it('N-4 each member has his own note', async () => {
+    bindings = { 'yeo-1': SIDE.deviceId, 'ezri-1': FRONT.deviceId };
+    const chooseForEzri = async (deviceId: string): Promise<void> => {
+      fireEvent.change(screen.getByTestId('perception-camera-binding-select-ezri-1'), { target: { value: deviceId } });
+      await pass();
+    };
+    await openTable();
+    refusal = refused;
+    await choose('');
+    expect([notes(), notes('ezri-1')]).toEqual([[answered(500)], []]);
+
+    refusal = null;
+    await chooseForEzri(SIDE.deviceId);
+    expect([notes(), notes('ezri-1')]).toEqual([[answered(500)], []]);
+
+    refusal = lost;
+    await chooseForEzri('');
+    expect([notes(), notes('ezri-1')]).toEqual([[answered(500)], [SILENT]]);
+  });
+
+  it('N-5 the clear button says so too, and a read leaves the note', async () => {
+    refusal = refused;
+    await openTable();
+    await press(CLEAR);
+    expect(notes()).toEqual([answered(500)]);
+    expect(chosen()).toBe('Side Cam');
+    expect(screen.queryByTestId(CLEAR)).not.toBeNull();
+
+    bindings = { 'yeo-1': '' }; // after this 500 the running vessel holds the change (routers/perception.py:713-723)
+    await press('perception-camera-bindings-refresh');
+    expect([reads, chosen()], 'premise: the bindings were read again').toEqual([2, '(unbound)']);
+    expect(notes()).toEqual([answered(500)]);
+  });
+
+  it('N-6 an earlier change that is confirmed late leaves the note of the newer one', async () => {
+    await openTable();
+    hold();
+    refusal = async () => { await gate; return json({ ok: true }); };
+    await choose('');
+    refusal = refused;
+    await choose(FRONT.deviceId);
+    expect([chosen(), notes()]).toEqual(['Side Cam', [answered(500)]]);
+
+    release();
+    await pass();
+    expect([chosen(), notes()]).toEqual(['(unbound)', [answered(500)]]);
   });
 });
