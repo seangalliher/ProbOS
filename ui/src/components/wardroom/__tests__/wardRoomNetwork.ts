@@ -42,7 +42,7 @@ export function postOf(threadId: string, id = `${threadId}-post`, body = `Words 
   };
 }
 
-function channelOf(id: string, name: string, type: WardRoomChannel['channel_type']): WardRoomChannel {
+export function channelOf(id: string, name: string, type: WardRoomChannel['channel_type']): WardRoomChannel {
   return {
     id, name, channel_type: type, department: '', created_by: 'system', created_at: 0, archived: false, description: '',
   };
@@ -77,6 +77,7 @@ const ROUTES: ReadonlyMap<string, () => unknown> = new Map<string, () => unknown
   [`GET /api/wardroom/channels/${SHIP}/threads`, usualList],
   [`GET /api/wardroom/channels/${LAB}/threads`, usualList],
   [`GET /api/wardroom/channels/${DM}/threads`, usualList],
+  ['GET /api/wardroom/channels', () => ({ channels: [channelOf(SHIP, 'ship', 'ship'), channelOf(LAB, 'lab', 'custom')] })],
   ['GET /api/wardroom/dms', dmChannels],
   ['GET /api/wardroom/notifications', () => ({ unread: {} })],
   ['GET /api/recreation/active', () => ({ game: null })], // the store asks for it after a snapshot

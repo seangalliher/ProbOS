@@ -211,8 +211,10 @@ async function _captureAndUploadFrame() {
     if (resp.status === 503) {
       const body = await resp.json().catch(() => ({}));
       if (epoch !== _epoch) return; // a stop came while the body was read: the same
+      // BF-1178 (#2034 F440): the stop first, because its reset clears `error`. A stop has done all its work when the call returns,
+      // so nothing comes between it and the text. A fault in the stop is dropped, as the catch below did, and the text is still set.
+      void stopCameraStream().catch(() => undefined);
       useCameraStore.getState().setError(`camera disabled by server: ${body.error ?? 'unknown'}`);
-      await stopCameraStream();
       return;
     }
     if (resp.status === 200) {
