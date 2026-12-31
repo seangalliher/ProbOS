@@ -237,6 +237,11 @@ class CreatePostRequest(BaseModel):
     author_callsign: str = ""
 
 
+class WardRoomPruneRequest(BaseModel):
+    """BF-1180 (#2337): the Captain's approval of the first Ward Room prune, by number of threads."""
+    approve_up_to: int | None = Field(default=None, ge=0)
+
+
 class EndorseRequest(BaseModel):
     voter_id: str
     direction: str  # "up" | "down" | "unvote"

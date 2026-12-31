@@ -145,7 +145,7 @@ class ConcurrencyConfig(BaseModel):
 
 class EventLogConfig(BaseModel):
     """Event log retention configuration."""
-    retention_days: int = 7          # Delete events older than N days (0 = keep forever)
+    retention_days: int = 7          # Delete events older than N days the ship ran (BF-1180; 0 = keep forever)
     max_rows: int = 100_000          # Hard cap on total rows (0 = no cap)
     prune_interval_seconds: float = 3600.0  # Check for pruning every N seconds
 

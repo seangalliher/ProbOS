@@ -25,8 +25,10 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
         restore="point-in-time",
         retention_note=(
             "Real, tiered and self-owned: retention_days=7 for regular posts, "
-            "30 for endorsed, and 0 (never) for Captain posts, applied by "
-            "ThreadManager.start_prune_loop."
+            "30 for endorsed, and 0 (never) for Captain posts, in days the ship "
+            "ran, applied by ThreadManager.start_prune_loop when a pass is due; "
+            "a ship's first pass that would move threads waits for the Captain "
+            "(BF-1180)."
         ),
         notes=(
             "The prune loop archives to dated ``archives/ward_room_*.db`` "

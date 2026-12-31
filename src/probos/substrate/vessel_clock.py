@@ -173,6 +173,7 @@ class VesselClock:
         self._wall_fn = wall_fn
         self._db: Any = None
         self._started = False
+        self._ready = False  # BF-1180: True once start() has loaded the ledger and recorded this boot's stasis
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._mark_failing = False
         self._boot_stasis: StasisInterval | None = None
@@ -181,6 +182,11 @@ class VesselClock:
         self._ends: list[float] = []
         self._active_starts: list[float] = []
         self._before: list[float] = [0.0]
+
+    @property
+    def ready(self) -> bool:
+        """BF-1180: whether ``start()`` finished. Until then the ledger is empty and every age is a calendar age."""
+        return self._ready
 
     @property
     def boot_stasis(self) -> StasisInterval | None:
@@ -293,6 +299,7 @@ class VesselClock:
             self._intervals.append(interval)
             self._index()
         self._boot_stasis = interval
+        self._ready = True
         return interval
 
     async def stop(self) -> None:
@@ -383,6 +390,32 @@ def active_age(clock: VesselClock | None, since_wall: float, now_wall: float) ->
     if clock is None:
         return now_wall - since_wall
     return clock.to_active(now_wall) - clock.to_active(since_wall)
+
+
+def retention_cutoff(clock: VesselClock | None, days: float, now_wall: float) -> float:
+    """BF-1180 (#2337): the wall time before which a row is older than ``days`` days the ship ran.
+
+    Without a clock it is ``now_wall`` less the days, as every store computed before.
+    """
+    keep_seconds = days * 86400
+    if clock is None:
+        return now_wall - keep_seconds
+    return clock.wall_cutoff(keep_seconds, now_wall)
+
+
+def prunable_days(clock: VesselClock | None, days: int, store: str) -> int:
+    """BF-1180: ``days`` once the clock's ledger is loaded, else 0, which a store's prune reads as "no age limit".
+
+    An unloaded ledger would count the time the ship was off and delete the last session's rows.
+    """
+    if days > 0 and (clock is None or not clock.ready):
+        logger.warning(
+            "BF-1180: the vessel clock has no loaded ledger, so %s is not pruned by age this time; "
+            "its row cap still applies",
+            store,
+        )
+        return 0
+    return days
 
 
 async def record_past_stasis(
