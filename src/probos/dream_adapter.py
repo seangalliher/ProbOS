@@ -324,9 +324,7 @@ class DreamAdapter:
         if self._knowledge_store is None:
             return
         try:
-            await self._knowledge_store.store_trust_snapshot(
-                self._trust_network.raw_scores()
-            )
+            await self._trust_network.save_and_copy(self._knowledge_store.store_trust_snapshot)
             weights = [
                 {"source": s, "target": t, "rel_type": rt, "weight": w}
                 for (s, t, rt), w in self._hebbian_router.all_weights_typed().items()

@@ -2765,32 +2765,40 @@ class DreamingEngine:
 
         Agents with many successes get a trust boost (alpha increment).
         Agents with many failures get a trust penalty (beta increment).
+
+        BF-1179 (#2341): each episode counts at most once for each agent. An agent needs two episodes with the same
+        outcome here, and at least one of them not counted yet; counted ones are part of the track record. A single
+        new episode waits, uncounted, for a second. If the trust network refuses the write, nothing is counted.
+        This changes memory only: the trust network saves the scores and the counted episodes together.
         """
-        # Count successes and failures per agent across episodes
-        agent_successes: Counter[str] = Counter()
-        agent_failures: Counter[str] = Counter()
+        # The successful and the failed episodes of each agent
+        agent_successes: dict[str, list[Episode]] = {}
+        agent_failures: dict[str, list[Episode]] = {}
 
         for episode in _outcome_evidence(episodes):
             all_success = all(o.get("success", False) for o in episode.outcomes) if episode.outcomes else False
             all_failed = all(not o.get("success", True) for o in episode.outcomes) if episode.outcomes else False
 
-            for agent_id in episode.agent_ids:
+            # BF-1179: an episode names an agent once for each step it carried out, and is still one episode.
+            for agent_id in dict.fromkeys(episode.agent_ids):
                 if all_success:
-                    agent_successes[agent_id] += 1
+                    agent_successes.setdefault(agent_id, []).append(episode)
                 if all_failed:
-                    agent_failures[agent_id] += 1
+                    agent_failures.setdefault(agent_id, []).append(episode)
 
         adjustments = 0
 
         # Boost agents with consistent success (threshold: >1 successful episode)
-        for agent_id, count in agent_successes.items():
-            if count > 1:
+        for agent_id, seen in agent_successes.items():
+            uncounted = self.trust_network.uncounted_episodes(agent_id, seen)
+            if len(seen) > 1 and uncounted:
                 try:
                     self.trust_network.record_outcome(
                         agent_id,
                         success=True,
                         weight=self.config.trust_boost,
                         source="dream_consolidation",
+                        counted_episodes=uncounted,
                     )
                     adjustments += 1
                 except RuntimeError as exc:
@@ -2804,14 +2812,16 @@ class DreamingEngine:
                     )
 
         # Penalize agents appearing in multiple failed episodes
-        for agent_id, count in agent_failures.items():
-            if count > 1:
+        for agent_id, failed in agent_failures.items():
+            uncounted_failures = self.trust_network.uncounted_episodes(agent_id, failed)
+            if len(failed) > 1 and uncounted_failures:
                 try:
                     self.trust_network.record_outcome(
                         agent_id,
                         success=False,
                         weight=self.config.trust_penalty,
                         source="dream_consolidation",
+                        counted_episodes=uncounted_failures,
                     )
                     adjustments += 1
                 except RuntimeError as exc:

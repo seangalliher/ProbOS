@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1179 -- a dream counts each episode once, and the mark lives with the score (2026-12-30, #2341)
+
+**Decision.** The trust network keeps which episodes were counted for which agent, in `trust.db`, and writes them in the same transaction as the scores. `record_outcome` marks the episodes it is given, after its refusal check, so the mark follows the write and not the attempt. The micro-dream manifest stays separate: it says what was replayed, not what trust has counted.
+
+**The unit of persistence.** A score becomes durable only together with, or after, the counted episodes of the credits in it. A boot puts the Knowledge Store's copy over `trust.db`, agent by agent, so the copy is made from what a save wrote and never from the live scores: `save_and_copy`, each minute and at the stop. A new writer of a durable trust score has to save what is pending first, as the crew-session outcome and the identity merge do. The price: while `trust.db` cannot be written, the copy does not advance either. A crash between a save and its copy may lose a credit, when an older copy overwrites that agent's score; with no copy, or no entry for that agent, the credit is kept. In no case does a dream count the same episodes for the same agent twice. That is a rule for dreams only: a merge of an identity-keyed record over an older copy can add its evidence again, as before (recorded on #2333).
+
+**The threshold of two.** It asks for a track record: two episodes with the same outcome among the recent ones, of which at least one is new. Counted ones are part of the record, and a lone new one waits. No dream gives an outcome that the earlier rule would not have given in that dream.
+
+**The first dream after installing.** An episode older than the first start with this rule earns nothing new, so no existing score moves. The time is written on every ship. Whether a ship is new cannot be read from `trust.db` at its start: after unclean stops the scores are in the Knowledge Store only. Correcting scores is not part of this.
+
+**Rejected.** A second JSON manifest (a crash would keep the mark and lose the credit); a field on the episode (the shutdown path writes no episodes); the marks inside the Knowledge Store's copy (its format has other readers, and it would grow with every episode); a save in each dream (it adds only a window in which a crash can lose the credit); a threshold of two new episodes (a single new success would be lost); a setting (it could only bring the repeats back).
+
 ### BF-1178 -- a camera error shows at the call's camera button and in the indicator (2026-12-30, #2034 F440)
 - **The rule.** The camera store's `error` shows in three places: Settings, the camera indicator, and the lines under the call's camera button. The indicator shows it also when nothing is live, in a bar with DISMISS.
 - **One field.** The 503 branch stops the stream first and sets its text afterwards. Every other stop still clears the text, and so does the next start.

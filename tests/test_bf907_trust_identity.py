@@ -900,7 +900,8 @@ async def test_dream_consolidation_with_sovereign_episode_ids_moves_slot_score_a
     engine.trust_network = trust
     episodes = [
         Episode(
-            user_input=f"bf907 task {n}", timestamp=float(n), agent_ids=[cert.agent_uuid],
+            # BF-1179: after the start of this trust.db; an episode from before it earns nothing new
+            user_input=f"bf907 task {n}", timestamp=4_000_000_000.0 + n, agent_ids=[cert.agent_uuid],
             outcomes=[{"success": True}], dag_summary={},
         )
         for n in (1, 2)
