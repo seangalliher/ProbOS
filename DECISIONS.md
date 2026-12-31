@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1440 -- a look into a room is the lookup by id, asked with a name (2026-12-31, #2338)
+
+**Decision.** `ward_room_lookup` takes the name of an open Ward Room channel in place of an id and lists its newest threads. It is the same action, the same key and the same one step in a think, so a think makes a lookup or a look and never both. It is off until the Captain turns `ward_room.room_listing_enabled` on; while off, the two analysis prompts are the ones from before, and a name is answered as a malformed id.
+
+**One rule.** `WardRoomRecordLookup._visible` decides about a room as it decides about a record in it. A new way to read the Ward Room for the crew asks that function and does not state the rule again.
+
+**What a list shows.** Id, author, the time it was opened, the last activity, reply count and title, for at most 12 live threads, with the number that is not listed. Never a post's text. Room and title are cut to 80 characters and the author to 24, after masking, so a full list under its heading stays within 3,000 characters while no count in it has more than ten digits. A list has no sections, so an offset sent with a name is not read. Times are the stored UTC times: an age would count a stasis (BF-1018).
+
+**What a list does not say.** A direct message, an archived room, a room that does not exist and a room the asker may not read get the same answer.
+
+**Looking is not joining.** The listing writes nothing. `browse_threads` is not used: with named channels it checks no visibility, and it reads whole bodies.
+
+**Rejected.** A new action with its own key (a second step in a think); a tool (the chain that serves the Ward Room offers none); a counter for the use (one log line per look that reaches the Ward Room answers it); a caller-chosen number of threads.
+
 ### AD-1439 -- a trust score is saved together with the rows that explain it (2026-12-31, #2344)
 
 **Decision.** `trust.db` keeps an append-only history of trust changes. The rows wait in memory and go into the transaction of the scores, under the rule that BF-1179 set for its marks. The table explains the score and does not replace it: `trust_scores` stays the value that the ship reads.

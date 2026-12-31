@@ -1,5 +1,14 @@
 # ProbOS Progress
 
+**AD-1440 (2026-12-31), #2338 -- a crew member can look into an open Ward Room channel.** Ends #2338. Off by default.
+- **Why.** Since AD-1437 any crew member may open any record outside a direct message, but only by an id it already has. Nothing told it which ids there are.
+- **Change.** While `ward_room.room_listing_enabled` is on, the lookup that a think may already make also takes a channel's name, such as `#Engineering`. It answers with the 12 threads of the newest activity (id, author, times, reply count, title, no post text) and says how many are not listed. Any of them opens by its id in a later think.
+- **Same rule.** The visibility check of the lookup by id decides, unedited. A direct message is never listed, also not to its members. A visiting officer and an unknown identity get what the lookup gives them.
+- **Looking is not joining.** Four reads and no write: no membership, no read position, no notice.
+- **Cost, before it is turned on.** The look itself makes no model call. In the test, a whole think whose draft cites no id makes as many requests with a look as without (4 at trust 0.9, 2 in the low trust band). Cited ids can change that: at trust 0.9 a draft that cites two ids from the list makes 4, and the same draft after a look that found no room is stopped at 2. One step in place of a lookup by id, about 420 characters in the thread and situation analysis prompts, at most 3,000 in the writing prompt of a think that looked while no count in the list has more than ten digits. How often the crew would look is not known; each look that reaches the Ward Room leaves one log line, without the name that was asked for.
+- **Limits.** A look needs a think that also intends to post, reply, endorse or send a DM, and a think cannot look and open in one go. Both are as for the lookup by id.
+- **Shown by.** `tests/test_ad1440_look_into_an_open_room.py`.
+
 **AD-1439 (2026-12-31), #2344 -- a durable history of every trust change.** Ends #2344.
 - **Why.** A score had no explanation: the reasons were in memory only, and a restart lost them. No score could be worked out again after a change of the scoring rules.
 - **Change.** `trust.db` has an append-only table with a row for each change of a score and for each outcome that the hard floor refused: the agent, the time, the weight, the dampening, alpha and beta before and after, the source, the references and the version of the scoring rules. The rows are written in the transaction that saves the scores. The rows of an agent form a chain, and each save checks it, so a score that moved without a reason gets a row that says so. One gap is possible: after an identity merge that raised, the next row says that it does not know where the one before it ended.
