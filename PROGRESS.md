@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**AD-1441 S1 (2026-12-31), #2342 -- the dream's trust credit can be turned off, and the sources of trust can be counted.** Part of #2342, which stays open for S2. No weight changes.
+- **Why.** Trust is meant to come from checked results. A dream credits any two episodes marked as successes, and most writers set that mark themselves. A weight of 0 did not turn it off: the call still dampened the next credit, wrote a history row and marked the episodes counted.
+- **Change.** A dream records no success while `trust_boost` is 0 or below, and no failure while `trust_penalty` is. Each side has its own weight. Both stay at 0.1.
+- **Report.** `scripts/trust_sources_report.py --data FOLDER [--days N]` counts, for each agent and source, the outcomes in the trust history and what they added. It reads `trust.db` only and prints no reference and no text. It changes no table, no row and no setting, and makes no new file while the ship is stopped or running normally; for a running ship SQLite may refresh its index in `trust.db-shm`, as it does for every reader. It is not to be run while the ship starts or stops.
+- **Next.** The Captain runs the report on the ship. S2 sets the weights to 0 after the Captain's go, with version 2 of the scoring rules.
+- **Shown by.** `tests/test_ad1441_s1_dream_credit_off_and_counted.py`.
+
 **AD-1440 (2026-12-31), #2338 -- a crew member can look into an open Ward Room channel.** Ends #2338. Off by default.
 - **Why.** Since AD-1437 any crew member may open any record outside a direct message, but only by an id it already has. Nothing told it which ids there are.
 - **Change.** While `ward_room.room_listing_enabled` is on, the lookup that a think may already make also takes a channel's name, such as `#Engineering`. It answers with the 12 threads of the newest activity (id, author, times, reply count, title, no post text) and says how many are not listed. Any of them opens by its id in a later think.
