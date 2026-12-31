@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1181 -- an order typed for one crew member, and a skill picked for one, stay with that crew member (2026-12-31, #2034 F332)
+- **The rule.** In Personnel's Standing Orders and Skill records, the order text, its priority and the picked skill are kept by crew member (`useMemberState`). What shows under a crew member, and what a press sends, is that one's own.
+- **Why it is kept and not cleared.** The panels stay mounted when another crew member is selected, and what was typed was already there on return. A `key` at the mounts would lose it, with any armed confirmation; an effect that clears would show it under the wrong name for one commit.
+- **A late answer.** The setter belongs to the crew member it was made for, so a confirming answer that arrives after another one was selected can empty only the box it is for, and only if its current value still equals the value captured at the press.
+- **What it does not cover.** The values last while the Service Record is mounted: another Personnel tab or a reload drops them. The note of Personnel's Clinical view has the same defect and is a row of its own on #2034.
+
 ### BF-1180 -- retention ages in time the ship ran, and the first Ward Room prune waits (2026-12-30, #2337)
 - **The rule.** How long the ship keeps its own working record (events, journal, Ward Room threads) is counted in time it ran. A limit that is a promise about real time stays calendar: recordings, transcripts, the audit log.
 - **When the clock is unsure, keep.** Without a loaded ledger no row goes by age; the row caps still bound the stores.
