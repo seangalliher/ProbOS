@@ -12,9 +12,14 @@
  */
 import { create } from 'zustand';
 
+/** BF-1192: one change of a member's camera. `note` is set when the vessel did not confirm it. */
+interface CameraChange { note: string | null }
+
 interface CameraMultiplexerState {
   /** Persisted per-agent → device_id bindings, mirrored from backend. A member without a camera has an empty id. */
   bindings: Record<string, string>;
+  /** BF-1192 (#2034 F478): each member's newest change in this page load. A new one takes its place at once, and its note with it. */
+  lastChange: Record<string, CameraChange>;
   /** Browser-enumerated video devices. */
   devices: MediaDeviceInfo[];
   /** True once the bindings were read in this page load. A failed read does not set it (BF-1154). */
@@ -32,8 +37,15 @@ interface CameraMultiplexerState {
 /** BF-1154: counts each change of `bindings` by a read or by a saved binding, so a read can tell that its answer is old. */
 let _changes = 0;
 
+/** BF-1192: "did not confirm", because the vessel may hold a change that it answered with an error, or did not answer. */
+const unconfirmed = (status: number): string => (
+  `The vessel did not confirm the camera change (${status}). Check it with REFRESH DEVICES.`
+);
+const UNANSWERED = 'The camera change got no answer from the vessel. Check it with REFRESH DEVICES.';
+
 export const useCameraMultiplexerStore = create<CameraMultiplexerState>((set, get) => ({
   bindings: {},
+  lastChange: {},
   devices: [],
   loaded: false,
   readBindings: async (signal) => {
@@ -69,22 +81,27 @@ export const useCameraMultiplexerStore = create<CameraMultiplexerState>((set, ge
     set({ devices });
   },
   bindAgent: async (agentId, deviceId) => {
+    const change: CameraChange = { note: null };
+    const put = (next: CameraChange): void => set((state) => ({ lastChange: { ...state.lastChange, [agentId]: next } }));
+    put(change);
+    let note = UNANSWERED;
     try {
       const resp = await fetch('/api/perception/cameras/binding', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ agent_id: agentId, device_id: deviceId }),
       });
-      if (!resp.ok) return;
-      const json = await resp.json().catch(() => ({}));
+      note = unconfirmed(resp.status);
+      const json = resp.ok ? await resp.json() : null;
       if (json?.ok) {
         _changes += 1; // a read that is on its way may hold the binding from before
         set((state) => ({ bindings: { ...state.bindings, [agentId]: deviceId } }));
+        return;
       }
     } catch {
-      // Tier-2: transient network failure — local state unchanged so
-      // the operator's next dropdown change retries the round-trip.
+      // Tier-2: no answer, or one that is not JSON. `note` says which, and the binding stays.
     }
+    if (get().lastChange[agentId] === change) put({ note }); // a newer change speaks for itself
   },
   clearAgent: async (agentId) => {
     await get().bindAgent(agentId, '');
