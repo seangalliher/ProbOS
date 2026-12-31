@@ -108,7 +108,9 @@ function panelShell(children: ReactNode) {
 
 // ── Console ────────────────────────────────────────────────────────
 export default function DesktopConsole({ fetchImpl }: { fetchImpl?: FetchImpl } = {}) {
-  const doFetch: FetchImpl = fetchImpl ?? ((...args) => fetch(...args));
+  // BF-1176 (#2034 F430): the fallback is the page's own `fetch`, the same function on every render. `load` depends on it and the
+  // effect below on `load`, so a function made here would be new on each render and the effect would run after each commit.
+  const doFetch: FetchImpl = fetchImpl ?? fetch;
   const [status, setStatus] = useState<DesktopStatusView | null>(null);
   const [loaded, setLoaded] = useState(false);
 

@@ -7,7 +7,7 @@
 // the who's-speaking highlight (amber ring + pulse on the active speaker, the
 // others dim — HXI #4 motion = state) and a presence header. HXI #3 — inline
 // SVG/CSS only, amber palette, no emoji.
-import { useState, useRef, useEffect, useCallback, type CSSProperties } from 'react';
+import { useState, useRef, useEffect, useCallback, useId, type CSSProperties } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import { useStore } from '../../store/useStore';
 import type { Agent, AgentProfileData } from '../../store/types';
@@ -248,6 +248,8 @@ function AvatarSlot({
  */
 function CaptainSlot({ scale = 1 }: { scale?: number }) {
   const cameraActive = useCameraStore((s) => s.active);
+  const cameraError = useCameraStore((s) => s.error);
+  const errorId = useId();
   const screenActive = useScreenStore((s) => s.active);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   // Prefer the camera stream, else the screen stream. Attach the live
@@ -269,7 +271,9 @@ function CaptainSlot({ scale = 1 }: { scale?: number }) {
       data-testid="captain-slot"
       style={{
         display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
-        width: Math.round(120 * scale), height: Math.round(160 * scale),
+        width: Math.round(120 * scale),
+        // BF-1178: the lines of a camera error make the tile taller, so that they do not run over what stands below it
+        height: cameraError === null ? Math.round(160 * scale) : 'auto',
       }}
     >
       <div
@@ -318,6 +322,7 @@ function CaptainSlot({ scale = 1 }: { scale?: number }) {
         onClick={() => { if (cameraActive) { void stopCameraStream(); } else { void startCameraStream(); } }}
         aria-label={cameraActive ? 'Turn camera off' : 'Turn camera on'}
         aria-pressed={cameraActive}
+        aria-describedby={cameraError === null ? undefined : errorId}
         title={cameraActive ? 'Turn camera off' : 'Turn camera on'}
         style={{
           display: 'flex', alignItems: 'center', gap: 4,
@@ -334,6 +339,15 @@ function CaptainSlot({ scale = 1 }: { scale?: number }) {
         </svg>
         {cameraActive ? 'Camera on' : 'Camera off'}
       </button>
+      {/* BF-1178 (#2034 F440): why the camera is off, or sends nothing. The indicator carries it as the alert; here it describes the button. */}
+      {cameraError !== null && (
+        <span
+          id={errorId} data-testid="captain-camera-error"
+          style={{ width: '100%', color: '#e07060', fontSize: 10, lineHeight: '13px', textAlign: 'center', overflowWrap: 'anywhere' }}
+        >
+          {cameraError}
+        </span>
+      )}
     </div>
   );
 }

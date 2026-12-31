@@ -29,8 +29,7 @@ const UNAVAILABLE = 'Unavailable. Retry the request.';
 const ACTIVITY = (limit: number): string => `/api/wardroom/activity?limit=${limit}&sort=recent`;
 const DMS = '/api/wardroom/dms';
 
-// Each route answers with the same object every time. The System view's DesktopConsole reads its status again whenever it gets a
-// new object, a defect of its own that no case here is about.
+// Each route answers with the same object every time.
 const READS = new Map<string, unknown>([
   ['/api/system/services', { services: [] }],
   ['/api/system/communications/settings', { dm_min_rank: 'ensign', recreation_min_rank: 'ensign' }],

@@ -45,10 +45,11 @@ const CORNER_STYLES: Record<IndicatorCorner, CSSProperties> = {
 
 /** The camera indicator sits in the corner and the screen indicator STACK_STEP below it, whether or not the
  *  camera is live (CameraLiveIndicator.tsx, `screenCornerStyle`). This block clears both: two steps when a screen
- *  is live, one when only a camera is, none otherwise. In both top corners the camera indicators themselves start
- *  one step down, below the navigation band and the BRIDGE toggle (S3c-D11, F32), so the block steps one further. */
-function stackOffset(corner: IndicatorCorner, cameraActive: boolean, screenActive: boolean): number {
-  const slots = screenActive ? 2 : cameraActive ? 1 : 0;
+ *  is live, one when only the camera's bar is shown (a live camera or, since BF-1178, a camera error), none otherwise.
+ *  In both top corners the camera indicators themselves start one step down, below the navigation band and the BRIDGE
+ *  toggle (S3c-D11, F32), so the block steps one further. */
+function stackOffset(corner: IndicatorCorner, cameraShown: boolean, screenActive: boolean): number {
+  const slots = screenActive ? 2 : cameraShown ? 1 : 0;
   return STACK_STEP * (slots + (corner === 'tl' || corner === 'tr' ? 1 : 0));
 }
 
@@ -165,7 +166,7 @@ export default function HearingStatus({ placement = 'corner' }: HearingStatusPro
   const flow = placement === 'flow';
   useHearingLifecycle();
   const corner = useCameraStore((s) => s.indicatorCorner);
-  const cameraActive = useCameraStore((s) => s.active);
+  const cameraShown = useCameraStore((s) => s.active || s.error !== null);
   const screenActive = useScreenStore((s) => s.active);
   const status = useHearingStore((s) => s.status);
   const stale = useHearingStore((s) => s.stale);
@@ -205,7 +206,7 @@ export default function HearingStatus({ placement = 'corner' }: HearingStatusPro
       data-corner={flow ? undefined : corner}
       style={flow ? FLOW_STYLE : {
         position: 'fixed',
-        ...cornerPlacement(corner, stackOffset(corner, cameraActive, screenActive)),
+        ...cornerPlacement(corner, stackOffset(corner, cameraShown, screenActive)),
         zIndex: 999,
         display: 'flex',
         flexDirection: 'column',

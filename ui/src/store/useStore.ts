@@ -58,8 +58,10 @@ import { KNOWLEDGE_SEARCH_SCOPE, knowledgeScope } from '../components/knowledge/
 import { trustFromWire } from '../components/crew/crewTruth';
 import { idleResource, loadingResource, requestResource, nextResourcePoll } from '../utils/resourceState';
 import type { ResourceState, ResourcePoll } from '../utils/resourceState';
-import { ReadOrder, readDmChannels, readThreads, readingList, settledList, takenList } from './wardRoomLists';
-import type { ListRead, WardRoomDmChannel } from './wardRoomLists';
+import {
+  ReadOrder, readChannels, readDmChannels, readThreads, readUnreadCounts, readingList, settledList, takenList, usableChannels,
+} from './wardRoomLists';
+import type { ListRead, UnreadCount, WardRoomDmChannel } from './wardRoomLists';
 import { noteQueueItem, noteQueueList, readBuildQueue } from './buildQueueRead';
 import { BRIDGE_PINNED, onPresentationReset, readPresentation, writePresentation } from '../layout/presentationState';
 import {
@@ -733,6 +735,7 @@ export interface HXIState {
   artifactDrawerCollapsed: boolean;
   // Ward Room (AD-407)
   wardRoomChannels: WardRoomChannel[];
+  wardRoomChannelsRead: ListRead<WardRoomChannel>; // BF-1177 (#2034): how the read of the channels stands
   // Ward Room HXI (AD-407c)
   wardRoomOpen: boolean;
   shipsLockerOpen: boolean;  // AD-1001b: global capabilities catalog overlay
@@ -754,6 +757,7 @@ export interface HXIState {
   // BF-1142 (#2034): the newest read of the open thread failed. The thread view uses it while it has no thread to show.
   wardRoomThreadReadFailed: boolean;
   wardRoomUnread: Record<string, number>;
+  wardRoomUnreadRead: ListRead<UnreadCount>; // BF-1177 (#2034): the same for the unread counts
   wardRoomView: 'channels' | 'dms' | 'dm-detail';
   // AD-837: Ward Room window display mode + floating geometry (frontend-only).
   wardRoomDisplayMode: WardRoomDisplayMode;
@@ -993,7 +997,8 @@ export interface HXIState {
   runKnowledgeSearch: () => Promise<void>;
   clearKnowledgeSearch: () => void;
   // Ward Room HXI actions (AD-407c)
-  openWardRoom: (channelId?: string) => void;
+  openWardRoom: (channelId?: string) => void | Promise<void>;
+  rereadWardRoomChannels: () => void | Promise<void>;
   closeWardRoom: () => void;
   selectWardRoomChannel: (channelId: string) => void;
   // BF-1142 (#2034 F278): opens a thread, for a click of the Captain's. Everything else reads the open one again.
@@ -1001,7 +1006,7 @@ export interface HXIState {
   rereadWardRoomThread: (threadId: string) => Promise<void>;
   closeWardRoomThread: () => void;
   refreshWardRoomThreads: () => void | Promise<void>;
-  refreshWardRoomUnread: () => void;
+  refreshWardRoomUnread: () => void | Promise<void>;
   setWardRoomView: (view: 'channels' | 'dms' | 'dm-detail') => void;
   setWardRoomDmPending: (pending: import('./types').WardRoomDmPending | null) => void;
   // AD-837: Ward Room window display-mode controls (frontend-only).
@@ -1173,6 +1178,9 @@ let _workTypeReadTaken = 0;
 // BF-1151 (#2034): the order of the reads of the active channel's thread list, and of the DM channels.
 const _threadListReads = new ReadOrder();
 const _dmListReads = new ReadOrder();
+// BF-1177 (#2034): the same for the channels, where a snapshot takes a number too, and for the unread counts.
+const _channelListReads = new ReadOrder();
+const _unreadReads = new ReadOrder();
 
 function _scheduleWardRoomRefresh(store: any) {
   if (_wardRoomRefreshTimer) return; // already scheduled
@@ -1902,6 +1910,7 @@ export const useStore = create<HXIState>((set, get) => ({
   artifactDrawerCollapsed: false,
   // Ward Room (AD-407)
   wardRoomChannels: [],
+  wardRoomChannelsRead: idleResource(),
   // Ward Room HXI (AD-407c)
   wardRoomOpen: false,
   shipsLockerOpen: false,  // AD-1001b
@@ -1920,6 +1929,7 @@ export const useStore = create<HXIState>((set, get) => ({
   wardRoomThreadDetail: null,
   wardRoomThreadReadFailed: false,
   wardRoomUnread: {},
+  wardRoomUnreadRead: idleResource(),
   wardRoomView: 'channels' as const,
   wardRoomDmPending: null,
   wardRoomDmChannels: [],
@@ -2666,27 +2676,30 @@ export const useStore = create<HXIState>((set, get) => ({
   // Ward Room HXI actions (AD-407c)
   openWardRoom: async (channelId?: string) => {
     set({ wardRoomOpen: true });
-    // Ensure channels are loaded (fallback fetch if snapshot hasn't arrived)
-    let channels = get().wardRoomChannels;
-    if (channels.length === 0) {
-      try {
-        const resp = await fetch('/api/wardroom/channels');
-        if (resp.ok) {
-          const data = await resp.json();
-          channels = data.channels || [];
-          set({ wardRoomChannels: channels });
-        }
-      } catch { /* swallow */ }
+    // Ensure channels are loaded (fallback read if snapshot hasn't arrived). BF-1177 (#2034 F425): a failed read is kept
+    // beside the list, and the channel list says so.
+    if (get().wardRoomChannels.length === 0) {
+      const read = _channelListReads.next();
+      set({ wardRoomChannelsRead: readingList(get().wardRoomChannelsRead, 'channels') });
+      const outcome = await readChannels();
+      if (_channelListReads.counts(read, typeof outcome === 'string')) {
+        const wardRoomChannelsRead = settledList(get().wardRoomChannelsRead, outcome);
+        if (typeof outcome !== 'string') set({ wardRoomChannels: outcome, wardRoomChannelsRead });
+        // A failure is not kept over channels that an older read brought while this one ran: Retry would then read nothing.
+        else if (get().wardRoomChannels.length === 0) set({ wardRoomChannelsRead });
+      }
     }
     if (channelId) {
       get().selectWardRoomChannel(channelId);
     } else {
-      if (channels.length > 0 && !get().wardRoomActiveChannel) {
-        get().selectWardRoomChannel(channels[0].id);
-      }
+      // From the store and not from this read: a snapshot can have brought the channels while it ran.
+      const [first] = get().wardRoomChannels;
+      if (first && !get().wardRoomActiveChannel) get().selectWardRoomChannel(first.id);
     }
     get().refreshWardRoomUnread();
   },
+  // BF-1177: Retry of the channel list's line. The opening once more: the channels, a first channel if none is chosen, the counts.
+  rereadWardRoomChannels: () => get().openWardRoom(),
   closeWardRoom: () => set({ wardRoomOpen: false }),
   selectWardRoomChannel: async (channelId: string) => {
     // AD-613: a list read less than 30 s ago is used as it is.
@@ -2751,13 +2764,14 @@ export const useStore = create<HXIState>((set, get) => ({
     set({ wardRoomThreads: outcome, wardRoomThreadsRead, _wardRoomThreadCache: cache });
   },
   refreshWardRoomUnread: async () => {
-    try {
-      const resp = await fetch('/api/wardroom/notifications?agent_id=captain');
-      if (resp.ok) {
-        const data = await resp.json();
-        set({ wardRoomUnread: data.unread || {} });
-      }
-    } catch { /* swallow */ }
+    const read = _unreadReads.next();
+    set({ wardRoomUnreadRead: readingList(get().wardRoomUnreadRead, 'unread') });
+    const outcome = await readUnreadCounts();
+    if (!_unreadReads.counts(read, typeof outcome === 'string')) return;
+    set({
+      wardRoomUnreadRead: settledList(get().wardRoomUnreadRead, outcome),
+      ...(typeof outcome === 'string' ? {} : { wardRoomUnread: Object.fromEntries(outcome) }),
+    });
   },
   setWardRoomView: (view: 'channels' | 'dms' | 'dm-detail') => set({ wardRoomView: view }),
   setWardRoomDmPending: (pending: import('./types').WardRoomDmPending | null) => set({ wardRoomDmPending: pending }),
@@ -3536,8 +3550,12 @@ export const useStore = create<HXIState>((set, get) => ({
           set({ notifications: notifs.length > 0 ? notifs : null });
         }
         // Hydrate ward room channels from snapshot (AD-407c)
-        if ((data as any).ward_room_channels) {
-          set({ wardRoomChannels: (data as any).ward_room_channels as WardRoomChannel[] });
+        if (Array.isArray((data as any).ward_room_channels)) {
+          // BF-1177 (#2034 F425): the snapshot's list is newer than every read that still runs, and it takes the line of a
+          // failed read down.
+          const wardRoomChannels = usableChannels((data as any).ward_room_channels);
+          _channelListReads.counts(_channelListReads.next(), false);
+          set({ wardRoomChannels, wardRoomChannelsRead: takenList('channels', wardRoomChannels) });
           get().refreshWardRoomUnread();
         }
         // Hydrate assignments from snapshot (AD-408)
