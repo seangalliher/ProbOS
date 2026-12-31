@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1180 -- retention ages in time the ship ran, and the first Ward Room prune waits (2026-12-30, #2337)
+- **The rule.** How long the ship keeps its own working record (events, journal, Ward Room threads) is counted in time it ran. A limit that is a promise about real time stays calendar: recordings, transcripts, the audit log.
+- **When the clock is unsure, keep.** Without a loaded ledger no row goes by age; the row caps still bound the stores.
+- **The hold.** A ship that has threads to prune and has never completed a pass waits for the Captain, who approves a number. A new ship is not held. The stored time of the last pass is the only state.
+- **The number is a limit.** A pass chooses its threads once, for the report and for the move. A thread that ages later waits for the next pass.
+- **A thread goes whole or stays whole.** One statement deletes a thread with its posts and votes, because every Ward Room writer shares one connection and its commits. A thread that changed while it was archived stays (an edit or a changed vote that leaves the numbers of posts and votes and their newest times the same is missed: #2333). File and database cannot commit together, so a repeated record is accepted and the reader keeps one copy.
+- **Rejected.** Calendar age with an exception for the last session; a setting for the approval; an approval card; a second connection for the prune; one lock for all Ward Room writers; a lookup that joins fragments; an archive index.
+
 ### BF-1179 -- a dream counts each episode once, and the mark lives with the score (2026-12-30, #2341)
 
 **Decision.** The trust network keeps which episodes were counted for which agent, in `trust.db`, and writes them in the same transaction as the scores. `record_outcome` marks the episodes it is given, after its refusal check, so the mark follows the write and not the attempt. The micro-dream manifest stays separate: it says what was replayed, not what trust has counted.
