@@ -13,7 +13,8 @@ const DEPT_COLORS: Record<string, string> = {
 
 function channelTypeColor(ch: WardRoomChannel): string {
   if (ch.channel_type === 'ship') return '#f0b060';
-  if (ch.channel_type === 'department') return DEPT_COLORS[ch.department] || '#8888a0';
+  // BF-1195 (#2034 F429): an object that hides `toString` throws in the lookup.
+  if (ch.channel_type === 'department' && typeof ch.department === 'string') return DEPT_COLORS[ch.department] || '#8888a0';
   return '#8888a0';
 }
 
