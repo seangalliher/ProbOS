@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1177 -- the Ward Room's channel list and unread counts say when a read failed (2026-12-30, #2034 F425)
+- **The rule.** The channel list and the unread counts use BF-1151's read states and its line. Each has its own line and its own Retry, because the snapshot usually brings the channels while the counts always come by a request. The counts line shows only while a channel is shown.
+- **The snapshot.** A snapshot that carries a channels array counts as a newer channel list than every read that still runs: it takes the line of a failed read down, and the late answer of an older read is dropped (the opening that asked it still goes on). A snapshot without the array changes nothing. A snapshot chooses no channel for the Captain. An opening that is still pending carries on when its read ends: it selects the channel it was asked for or, if none is chosen, the first one of the store's list, which is the snapshot's if the snapshot came first.
+- **Overlapping openings.** A failed read of the channels is kept only while the store holds no channel. If an older read brought the channels while a newer one ran, the newer one's failure shows nothing: Retry reads the channels only while there are none, so a line over them could not be retried. The thread lists, the DM list and the counts keep their failure over old rows, because their Retry reads.
+- **Entries.** A channel entry without a non-empty string `id` or without a string `name` is left out (an empty name stays), with a console warning, in the answer and in the snapshot. This differs from BF-1151, where one malformed entry fails the whole read: the channel list is the way to every thread, so one bad entry must not hide the others.
+- **What it does not cover.** The channel list has no words for an empty list. The Bridge's Ward Room count and the greeting of the empty chat still read missing counts as none. While the Ward Room is not running the vessel answers with empty lists, and the page cannot tell the difference.
+- **Rejected.** One line for both reads, a counts line without channels, and calling the Ward Room's opener from the component (the single-entry guard).
+
 ### BF-1176 -- the System view reads the desktop status once when it opens (2026-12-30, #2034 F430)
 - **The rule.** The Desktop Integration readout reads `/api/desktop/status` once each time the System view opens. It has no poll and no Refresh control.
 - **Why.** The route reports the configured values and what was wired when the vessel booted, and no save applies a desktop setting without a restart. Outside a shutdown, only the presence of the lock file is live while the vessel runs. The services beside it are polled because they show connections that change.
