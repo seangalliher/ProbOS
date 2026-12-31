@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1176 -- the System view reads the desktop status once when it opens (2026-12-30, #2034 F430)
+- **The rule.** The Desktop Integration readout reads `/api/desktop/status` once each time the System view opens. It has no poll and no Refresh control.
+- **Why.** The route reports the configured values and what was wired when the vessel booted, and no save applies a desktop setting without a restart. Outside a shutdown, only the presence of the lock file is live while the vessel runs. The services beside it are polled because they show connections that change.
+- **What it does not cover.** The lock file's presence is as old as the last opening of the view, and a shutdown that clears the wired state (`startup/shutdown.py:1984-1996`) is not followed either. After a vessel restart the readout is stale until the view is opened again. A failed read is not repeated until then.
+- **For components that take an injected `fetch`.** The fallback is a function that already exists, not one made in the component's body: an effect that depends on the latter, directly or through a callback, runs after every committed render. A test double for such a read answers a new object each time, because one shared object hides the loop.
+
 ### BF-1175 -- the Oracle masks its own results (2026-12-30, #2313)
 
 **Decision.** The Oracle masks what it returns, once, as the last step of a query, and not in its stores or at its callers. Graph expansion still reads the stored text; every later cut, preview and kept reference is made of masked text. All that a result shows is masked, metadata included. The same texts are read once before and once after: a result in which nothing is found is returned as it is, and one in which a held value is still found (in a name, a number, bytes or a set, or formed by a placeholder and its neighbors) is withheld. The labels travel in typed fields that are never printed.
