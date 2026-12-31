@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1197 -- the Clinical view reads the crew roster once, not without end (2026-12-31, #2034 F466)
+- **The rule.** Personnel's Clinical view reads `/api/crew/roster` once each time it is mounted, that is, each time the view is chosen. Its fallback is the page's own `fetch`, by BF-1176's rule for components that take an injected `fetch`; a passed `fetchImpl` is still used in its place.
+- **Why one read.** The Role picker and Tool Certifications beside it read their roster when they are first shown. The loop was no design: each answer started the next read, after a failed read as well, and by reading it went on while Personnel was shut with Clinical chosen.
+- **What it does not cover.** A crew member who comes aboard while the view is mounted is not listed until the view is chosen again. After a failed read "No crew aboard" stays, with no Retry, where the loop could replace it. Choosing another Personnel view and then Clinical, or reloading the page, reads again; shutting Personnel and opening it again does not by itself.
+- **The search for the class** found no other fallback function made in a component's body that an effect which reads the vessel depends on.
+
 ### AD-1444 -- an age is written once, where the item is gathered, and a failed read is said (2026-12-31, #2316)
 
 **Decision.** The proactive loop writes an item's age when it gathers the item, as now minus the item's own time in wall-clock time. The renderers print it and look at no clock. A time that cannot be used gives "age unknown", never a number.
