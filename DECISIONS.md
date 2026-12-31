@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1439 -- a trust score is saved together with the rows that explain it (2026-12-31, #2344)
+
+**Decision.** `trust.db` keeps an append-only history of trust changes. The rows wait in memory and go into the transaction of the scores, under the rule that BF-1179 set for its marks. The table explains the score and does not replace it: `trust_scores` stays the value that the ship reads.
+
+**The chain.** Each row has the values before and after it, and starts where the agent's last row ended. Every save compares each score with the end of its chain and writes a row for a difference. So the last row equals the saved score for every writer, also one that nobody listed: a warm boot, a prune, a decay, or an older version of the ship that ran in between. One exception to "starts where the last row ended": after an identity merge that raised, it is not known what the file holds, and the next row has no values before it and says `unexplained`. A new writer of a durable score saves what waits first, as the crew-session outcome and the identity merge do.
+
+**The scoring rules have a number.** It is a constant in the code and it is in each row. It goes up when a default weight, a source or the formula changes, with a line that says what it means. The credit census pins the shipped settings, the source and weight of each call, the weights of the crew-session effects and four worked examples for each number. It does not pin what a caller works out before its call, such as a Shapley share: whoever changes that raises the number by hand. A weight that a ship sets for itself does not change the number, because the row holds the weight that was used.
+
+**Time.** A row has wall time, and the read adds the operating time from the vessel clock. That is the rule of BF-1018: a stop that is recorded later would make a stored operating time wrong.
+
+**Retention.** Every row is kept. An idle ship writes none. The growth of a busy one was not measured before the change, and nothing bounds it. Rows that wait for a save have no limit either: they stay in memory until a save succeeds. If a limit is ever needed, old rows are summed by agent, source and rules version, and not deleted.
+
+**Rejected.** A row written at once (a crash would leave a reason for a score that was never saved); a second store (two files cannot share a transaction); a setting to turn it off (a gap cannot be filled afterwards); a stored operating time; a required source argument (hundreds of test calls would change and no product call would be better).
+
 ### BF-1183 -- a crew member whose camera is taken off stays in the bindings table and can be given another (2026-12-31, #2034 F458)
 - **The rule.** The page stores every camera binding that the vessel confirms as it was sent. An empty id means "no camera", as in the vessel's own answer, so the member's row stays in SOURCE BINDINGS with "(unbound)".
 - **Why the store and not a new read.** A read after each change is one more request, and a failed or partial one would still lose the row.
