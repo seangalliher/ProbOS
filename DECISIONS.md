@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1441 -- a dream gives no trust for a success that nothing checked (2026-12-31, #2342)
+
+**Decision.** The dream's success credit is turned off as a whole, not for a list of episode sources, and so is the credit for a proactive think. A result that something checks is credited where the check happens. This is done in two slices: S1 makes the weights of a dream real switches and changes no value; S2 sets the values, after the Captain has seen how often the other sources reach an ordinary crew member.
+
+**What a weight of 0 means in a dream.** No outcome is recorded. The score, the dampening, the trust history and the set of counted episodes stay as they are. The boost and the penalty are separate. A weight below 0 is off too, as in the proactive loop.
+
+**Reversal.** An episode that was skipped is not marked as counted. If a weight goes above 0 again, it can still count while it is among the recent episodes that a dream reads.
+
+**The count.** `scripts/trust_sources_report.py` reads the outcome rows of the trust history and no other store. Older stores hold some of the same events without their dampening, and would count them twice. The report changes no table, no row and no setting, and makes no new file while the ship is stopped or running normally. For a running ship SQLite may refresh its index in `trust.db-shm`, as it does for every reader. The report is not to be run while the ship starts or stops, and it refuses a `trust.db` that is a link, because SQLite's side files can be beside either name.
+
+**Rejected.** A filter on group replies (posts, echoes of a peer and 1:1 replies would stay paid); a list of checked sources (it would be empty today); a check mark on each episode (every writer would change, and stored episodes have none); a skip inside `record_outcome` (it would change what a weight of 0 means for every caller).
+
 ### BF-1192 -- a camera binding that the vessel did not confirm says so in the member's row (2026-12-31, #2034 F478)
 - **The rule.** The camera multiplexer store keeps each member's newest change of camera. When the vessel does not confirm that change, the member's row in SOURCE BINDINGS says so under the select, as an alert. The select shows the stored camera, as before.
 - **The words.** "Did not confirm" with the status, or "got no answer". Not "not saved": after a 500 the running vessel holds the change although it was not written, and after no answer nobody knows.

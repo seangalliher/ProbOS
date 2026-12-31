@@ -2770,6 +2770,10 @@ class DreamingEngine:
         outcome here, and at least one of them not counted yet; counted ones are part of the track record. A single
         new episode waits, uncounted, for a second. If the trust network refuses the write, nothing is counted.
         This changes memory only: the trust network saves the scores and the counted episodes together.
+
+        AD-1441 (#2342): ``trust_boost`` or ``trust_penalty`` at 0 or below turns its own side off. No outcome is
+        recorded then: the score stays, the run that dampens the next outcome does not grow, the history gets no row
+        and the episodes stay uncounted.
         """
         # The successful and the failed episodes of each agent
         agent_successes: dict[str, list[Episode]] = {}
@@ -2791,7 +2795,7 @@ class DreamingEngine:
         # Boost agents with consistent success (threshold: >1 successful episode)
         for agent_id, seen in agent_successes.items():
             uncounted = self.trust_network.uncounted_episodes(agent_id, seen)
-            if len(seen) > 1 and uncounted:
+            if len(seen) > 1 and uncounted and self.config.trust_boost > 0:
                 try:
                     self.trust_network.record_outcome(
                         agent_id,
@@ -2814,7 +2818,7 @@ class DreamingEngine:
         # Penalize agents appearing in multiple failed episodes
         for agent_id, failed in agent_failures.items():
             uncounted_failures = self.trust_network.uncounted_episodes(agent_id, failed)
-            if len(failed) > 1 and uncounted_failures:
+            if len(failed) > 1 and uncounted_failures and self.config.trust_penalty > 0:
                 try:
                     self.trust_network.record_outcome(
                         agent_id,
