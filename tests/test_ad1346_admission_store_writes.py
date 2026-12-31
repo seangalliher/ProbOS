@@ -169,7 +169,8 @@ _SERVICE: Final = "src/probos/ward_room/service.py"
 _HOLDERS: Final = frozenset({"_messages", "_threads"})
 #: (file, enclosing scope, callee, attribute) of the two calls that hand a Ward Room sub-store on (D230).
 _HAND_OFFS: Final = {
-    (_SERVICE, "WardRoomService.lookup_record", "WardRoomRecordLookup", "_messages"),
+    # AD-1440 (#2338): ``lookup_record`` and ``list_room`` share this one call.
+    (_SERVICE, "WardRoomService._record_lookup", "WardRoomRecordLookup", "_messages"),
     ("src/probos/startup/finalize.py", "finalize_startup", "ThreadEchoAnalyzer", "_threads"),
 }
 #: The module that defines each callee of ``_HAND_OFFS``.

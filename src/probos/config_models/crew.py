@@ -329,6 +329,16 @@ class WardRoomConfig(BaseModel):
     dm_response_window_seconds: float = 600.0  # BF-257: sliding window (10 minutes)
     dm_pair_exchange_budget: int = 8        # BF-257: max exchanges per A<->B pair per window
     message_receipts_enabled: bool = False  # AD-1229: offer agents the read-only message_receipts tool (their own DMs: delivered, replied)
+    room_listing_enabled: bool = Field(
+        default=False,
+        strict=True,
+        description=(
+            "AD-1440: when on, the analysis step of a crew member's think may name an open Ward Room channel in place "
+            "of a record id, and the one lookup of that think then lists the channel's newest threads. The look itself "
+            "makes no model call; the thread and situation analysis prompts gain about 420 characters. Off: neither "
+            "prompt offers it, and a channel name is answered as a malformed id."
+        ),
+    )
 
 
 class AssignmentConfig(BaseModel):

@@ -923,6 +923,7 @@ Ward Room communication fabric configuration (AD-407).
 | `dm_response_window_seconds` | `float` | `600.0` | — |  |
 | `dm_pair_exchange_budget` | `int` | `8` | — |  |
 | `message_receipts_enabled` | `bool` | `False` | — |  |
+| `room_listing_enabled` | `bool` | `False` | — | AD-1440: when on, the analysis step of a crew member's think may name an open Ward Room channel in place of a record id, and the one lookup of that think then lists the channel's newest threads. The look itself makes no model call; the thread and situation analysis prompts gain about 420 characters. Off: neither prompt offers it, and a channel name is answered as a malformed id. |
 
 ## `group_chat`
 

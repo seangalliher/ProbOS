@@ -6775,6 +6775,10 @@ class CognitiveAgent(BaseAgent):
         _restore_oracle_context_before_lookup(observation)
         observation["_oracle_lookup_fired"] = False  # AD-696 (DLog #4)
         observation["_ward_room_lookup_fired"] = False  # AD-1347 S4 (once per chain)
+        from probos.ward_room.lookup import room_listing_enabled  # at use, as sub_tasks/query.py imports the lookup
+
+        # AD-1440 (#2338): one answer per think; ANALYZE's paragraph and the lookup step both read it.
+        observation["_ward_room_rooms_offered"] = room_listing_enabled(_rt)
 
         # AD-644 Phase 1: Duty context for chain prompts
         _duty = _params.get("duty")
