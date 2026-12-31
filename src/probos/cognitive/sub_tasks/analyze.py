@@ -53,6 +53,24 @@ def _format_trigger_awareness(context: dict) -> str:
     )
 
 
+def _format_room_look(context: dict) -> str:
+    """AD-1440 (#2338): the lines that offer a look into an open room, or "" while the setting is off."""
+    if context.get("_ward_room_rooms_offered") is not True:
+        return ""
+    return (
+        "   One exception to the id rule: to see what is in an open Ward Room channel, member or\n"
+        "   not, add \"ward_room_lookup\" the same way and give the channel's name, such as\n"
+        "   \"#Engineering\" or \"#All Hands\", as ward_room_lookup_ref in place of the id. You\n"
+        "   get its newest threads with their ids; a later turn can read one by its id. Looking\n"
+        "   makes you no member and sends no notice. (AD-1440)\n"
+    )
+
+
+def _room_ref_words(context: dict) -> str:
+    """AD-1440: what the definition of ward_room_lookup_ref adds to "the thread or post id"; "" while off."""
+    return ", or an open channel's name" if context.get("_ward_room_rooms_offered") is True else ""
+
+
 def _build_thread_analysis_prompt(
     context: dict,
     prior_results: list[SubTaskResult],
@@ -194,6 +212,7 @@ def _build_thread_analysis_prompt(
         f"   8 characters, as in \"thread 51d91a7d\"), including one pruned\n"
         f"   from the Ward Room. List it with the reply that will use it,\n"
         f"   then provide ward_room_lookup_ref below. (AD-1347)\n"
+        f"{_format_room_look(context)}"
         f"   Add \"speak_freely\" if you have something important to communicate\n"
         f"   that the expected format would constrain or dilute — a candid\n"
         f"   assessment, a concern that formal structure would flatten, or a\n"
@@ -224,7 +243,7 @@ def _build_thread_analysis_prompt(
         f"   Be specific (cite names, IDs, dates). Omit or set to null when\n"
         f"   oracle_query is not in intended_actions. (AD-696)\n"
         f"9. **ward_room_lookup_ref** (optional): If intended_actions contains\n"
-        f"   \"ward_room_lookup\", the thread or post id. Omit or set to null\n"
+        f"   \"ward_room_lookup\", the thread or post id{_room_ref_words(context)}. Omit or set to null\n"
         f"   when ward_room_lookup is not in intended_actions. (AD-1347)\n"
         f"10. **ward_room_lookup_offset** (optional): With ward_room_lookup_ref,\n"
         f"   the offset a looked-up section's header names, to read the next\n"
@@ -421,6 +440,7 @@ def _build_situation_review_prompt(
         "   8 characters, as in \"thread 51d91a7d\"), including one pruned\n"
         "   from the Ward Room. List it with the post, reply or DM that will\n"
         "   use it, then provide ward_room_lookup_ref below. (AD-1347)\n"
+        f"{_format_room_look(context)}"
         "   Add \"speak_freely\" if you have something important to communicate\n"
         "   that the expected format would constrain or dilute — a candid\n"
         "   assessment, a concern that formal structure would flatten, or a\n"
@@ -454,7 +474,7 @@ def _build_situation_review_prompt(
         "   Be specific (cite names, IDs, dates). Omit or set to null when\n"
         "   oracle_query is not in intended_actions. (AD-696)\n"
         "8. **ward_room_lookup_ref** (optional): If intended_actions contains\n"
-        "   \"ward_room_lookup\", the thread or post id. Omit or set to null\n"
+        f"   \"ward_room_lookup\", the thread or post id{_room_ref_words(context)}. Omit or set to null\n"
         "   when ward_room_lookup is not in intended_actions. (AD-1347)\n"
         "9. **ward_room_lookup_offset** (optional): With ward_room_lookup_ref,\n"
         "   the offset a looked-up section's header names, to read the next\n"

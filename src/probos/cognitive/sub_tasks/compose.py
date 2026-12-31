@@ -510,7 +510,16 @@ def _build_user_prompt(
 
     # AD-1347 S4: a Ward Room thread or post the agent looked up by id (live or archived)
     _wr_lookup = context.get("_ward_room_lookup_context", "")
-    if _wr_lookup:
+    from probos.ward_room.lookup import LOOKUP_LISTED  # at use, as query.py imports it
+
+    if _wr_lookup and context.get("_ward_room_lookup_outcome") == LOOKUP_LISTED:  # AD-1440 (#2338)
+        parts.append(
+            "## Ward Room (an open room you looked into)\n\n"
+            "You asked what is in this room. The list is quoted as stored; cite it as the "
+            "Ward Room's list, not as your memory. To read a thread, look its id up in a later turn.\n\n"
+            + _wr_lookup
+        )
+    elif _wr_lookup:
         parts.append(
             "## Ward Room Record (looked up by id)\n\n"
             "You asked for this record by its id. It is quoted as stored; cite it as "
@@ -592,16 +601,17 @@ def composer_world_text(context: dict, prior_results: list[SubTaskResult]) -> st
     thread, QUERY data, memories, lookups and situation sections. EVALUATE's BF-204
     check grounds on it, so an id an earlier model step invented is not grounded by
     having been repeated into the brief. The AD-1347 lookup's text counts only for a
-    record outcome (found; ambiguous, whose reference starts every listed id): a failed
+    record outcome (found; ambiguous, whose reference starts every listed id) and for a
+    room's list (listed, AD-1440), whose ids the Ward Room gave: a failed
     lookup's text repeats the reference ANALYZE chose (and, for an invalid one, an
     example id), which is model output. COMPOSE still shows that text; it grounds
     nothing. The system prompt (standing orders, skills, the crew roster by callsign)
     carries no entity ids and is not included.
     """
-    from probos.ward_room.lookup import LOOKUP_AMBIGUOUS, LOOKUP_FOUND  # at use, as query.py imports it
+    from probos.ward_room.lookup import LOOKUP_AMBIGUOUS, LOOKUP_FOUND, LOOKUP_LISTED  # at use, as query.py imports it
 
     world = [pr for pr in prior_results if pr.sub_task_type != SubTaskType.ANALYZE]
-    if context.get("_ward_room_lookup_outcome") not in (LOOKUP_FOUND, LOOKUP_AMBIGUOUS):
+    if context.get("_ward_room_lookup_outcome") not in (LOOKUP_FOUND, LOOKUP_AMBIGUOUS, LOOKUP_LISTED):
         context = {key: value for key, value in context.items() if key != "_ward_room_lookup_context"}
     return _build_user_prompt(context, world)
 

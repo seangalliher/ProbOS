@@ -490,13 +490,21 @@ class WardRoomService(EventEmitterMixin):
 
     async def lookup_record(self, requester_id: str, ref: str) -> LookupResult:
         """AD-1347 S4: one thread or post by id, live or archived, as ``requester_id`` may see it."""
-        lookup = WardRoomRecordLookup(
+        result = await self._record_lookup().lookup(requester_id, ref, archive_dir=self._archive_dir)
+        self._lookup_grounding.note(requester_id, lookup_grounding(result))  # BF-1020 S2: for this reader's posts
+        return result
+
+    async def list_room(self, requester_id: str, room: str) -> LookupResult:
+        """AD-1440 (#2338): the newest threads of an open room by its name, as ``requester_id`` may see them. Reads only."""
+        result = await self._record_lookup().list_room(requester_id, room)
+        self._lookup_grounding.note(requester_id, lookup_grounding(result))  # the ids it listed, for this reader's posts
+        return result
+
+    def _record_lookup(self) -> WardRoomRecordLookup:
+        return WardRoomRecordLookup(
             db=self._db, channels=self._channels, members=self._messages,
             identity_registry=self._identity_registry,
         )
-        result = await lookup.lookup(requester_id, ref, archive_dir=self._archive_dir)
-        self._lookup_grounding.note(requester_id, lookup_grounding(result))  # BF-1020 S2: for this reader's posts
-        return result
 
     # ------------------------------------------------------------------
     # Message delegation

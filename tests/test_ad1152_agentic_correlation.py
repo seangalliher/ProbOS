@@ -294,6 +294,8 @@ async def _off_observation(
     assert config["proactive_cognitive"].pop("ward_room_read_positions") == "off"
     # AD-1229's inert ward_room flag was added after this capture too.
     assert config["ward_room"].pop("message_receipts_enabled") is False
+    # AD-1440 (#2338) adds the switch of the room listing after this capture. Off, no prompt changes.
+    assert config["ward_room"].pop("room_listing_enabled") is False
     # BF-875's inert (empty) MCP server token and allowlist were added after this capture too.
     assert config["federation"]["mcp_server"].pop("auth_token") == ""
     assert config["federation"]["mcp_server"].pop("exposed_intents") == []

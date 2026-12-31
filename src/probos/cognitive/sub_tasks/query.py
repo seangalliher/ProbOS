@@ -423,7 +423,10 @@ async def _query_ward_room_lookup(
     copies it here) and the asking agent from ``_agent_id`` only: a ``params`` agent id is
     never the asker. BF-1020 S2: ``ward_room_lookup_offset``, copied with the ref, picks the
     section of the record's own text; it too is read from the context only. The Ward Room
-    decides what the agent may see. Returns
+    decides what the agent may see. AD-1440 (#2338): while ``_ward_room_rooms_offered`` is
+    True, a reference that is not an id is a room's name, and the answer is that room's
+    newest threads, for which no offset is read; the switch too is read from the context
+    only. Returns
     ``{"ward_room_lookup": <text>}``: empty when no id was asked for, otherwise the record
     or one line saying why there is none, with ``"ward_room_lookup_outcome"``, the
     ``LookupResult.outcome`` (BF-922, #1639: BF-204 grounds on the text only for a record,
@@ -433,10 +436,20 @@ async def _query_ward_room_lookup(
     ref = _ctx(context, "ward_room_lookup_ref")
     if not isinstance(ref, str) or not ref.strip():
         return {"ward_room_lookup": ""}
-    from probos.ward_room.lookup import LOOKUP_UNAVAILABLE, LookupResult, masked_lookup, parse_offset, render_lookup
+    from probos.ward_room.lookup import (
+        LOOKUP_UNAVAILABLE,
+        LookupResult,
+        masked_lookup,
+        normalize_ref,
+        parse_offset,
+        render_lookup,
+    )
 
+    # AD-1440 (#2338): not an id, so a room's name. A list has no sections, so an offset sent with it is not read, and
+    # the BF-1020 S2 line below, which repeats the reference, is not reached for a name the model gave.
+    a_room = context.get("_ward_room_rooms_offered") is True and normalize_ref(ref) is None
     # BF-1020 S2 (#1931): the section ANALYZE asked for, from the context only (never ``params``).
-    offset = parse_offset(context.get("ward_room_lookup_offset"))
+    offset = 0 if a_room else parse_offset(context.get("ward_room_lookup_offset"))
 
     requester = context.get("_agent_id", "")
     ward_room = getattr(runtime, "ward_room", None)
@@ -444,7 +457,10 @@ async def _query_ward_room_lookup(
         result = LookupResult(LOOKUP_UNAVAILABLE, "")
     else:
         try:
-            result = await ward_room.lookup_record(requester, ref)
+            if a_room:
+                result = await ward_room.list_room(requester, ref)
+            else:
+                result = await ward_room.lookup_record(requester, ref)
         except Exception:
             logger.warning("AD-1347: ward_room_lookup failed for agent %s", requester, exc_info=True)
             result = LookupResult(LOOKUP_UNAVAILABLE, "")
