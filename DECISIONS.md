@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1440 -- a look into a room is the lookup by id, asked with a name (2026-12-31, #2338)
+
+**Decision.** `ward_room_lookup` takes the name of an open Ward Room channel in place of an id and lists its newest threads. It is the same action, the same key and the same one step in a think, so a think makes a lookup or a look and never both. It is off until the Captain turns `ward_room.room_listing_enabled` on; while off, the two analysis prompts are the ones from before, and a name is answered as a malformed id.
+
+**One rule.** `WardRoomRecordLookup._visible` decides about a room as it decides about a record in it. A new way to read the Ward Room for the crew asks that function and does not state the rule again.
+
+**What a list shows.** Id, author, the time it was opened, the last activity, reply count and title, for at most 12 live threads, with the number that is not listed. Never a post's text. Room and title are cut to 80 characters and the author to 24, after masking, so a full list under its heading stays within 3,000 characters while no count in it has more than ten digits. A list has no sections, so an offset sent with a name is not read. Times are the stored UTC times: an age would count a stasis (BF-1018).
+
+**What a list does not say.** A direct message, an archived room, a room that does not exist and a room the asker may not read get the same answer.
+
+**Looking is not joining.** The listing writes nothing. `browse_threads` is not used: with named channels it checks no visibility, and it reads whole bodies.
+
+**Rejected.** A new action with its own key (a second step in a think); a tool (the chain that serves the Ward Room offers none); a counter for the use (one log line per look that reaches the Ward Room answers it); a caller-chosen number of threads.
+
 ### BF-1186 -- Build This Agent keeps the enriched text until the vessel takes the request, and Approve Build shows the vessel's refusal (2026-12-31, #2034 F418, F421)
 - **The enriched text.** It leaves, with the typed guidance, only when the vessel answered `started`, and only if he pressed neither Edit nor Cancel meanwhile. After a refusal, an error, a request that ended without an answer or an answer that cannot be read it stays, and the button can be pressed again; a request that never ends keeps it and keeps the button locked. While a request runs the card can leave the page (the chat shows its last 30 messages and keeps 50), and its text and buttons are not drawn then; what the answer adds follows the usual rules. A design that fails after it started does not bring the text back, and a reload loses it.
 - **The focus.** While the request runs the button keeps it. When the text leaves, a focus on one of its three buttons goes to the card's Design Agent button.

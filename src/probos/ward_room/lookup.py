@@ -21,6 +21,10 @@ matches are listed. The newest ``MAX_ARCHIVE_FILES`` files, ``MAX_ARCHIVE_BYTES`
 all and ``MAX_LINE_BYTES`` per record, its newline included; ``MAX_RENDER_CHARS`` of text.
 A search that stops at a bound says so. Read-only: it writes nothing and emits no event.
 
+AD-1440 (#2338): ``list_room`` lists the newest live threads of one room by the room's name: id, author, times, reply
+count and title, and no post text. A room is a channel that is neither a DM nor archived. ``_visible`` decides about
+the room as it decides about a record in it. At most ``MAX_ROOM_THREADS`` are listed, and the rest are counted.
+
 BF-1020 S2 (#1931): a found record's own text (a post's body, or a thread's opening post) is
 shown as stored, in sections of ``SECTION_CHARS`` characters from an offset, each opened by a
 line that gives its characters, the total and the offset of the next section. A thread's
@@ -55,6 +59,11 @@ ARCHIVE_GLOB = "ward_room_archive_*.jsonl"
 MAX_REF_CHARS = 36
 MAX_RAW_MATCHES = 32  # a safety bound that service-made uuid4 ids do not reach
 MAX_LISTED = 4
+#: AD-1440 (#2338): threads of a room one look lists; no caller can ask for more.
+MAX_ROOM_THREADS = 12
+#: AD-1440: characters of an author's name in that list. With 80 for the room's name and for each title, a full list
+#: under COMPOSE's heading is at most 2,952 characters while no count in it has more than ten digits.
+MAX_ROOM_AUTHOR_CHARS = 24
 MAX_ARCHIVE_FILES = 12
 MAX_ARCHIVE_BYTES = 256 * 1024 * 1024  # BF-1180 (#2337): 64 MiB, until the archive reached 62 MB before its backlog
 MAX_LINE_BYTES = 4 * 1024 * 1024
@@ -77,15 +86,19 @@ LOOKUP_AMBIGUOUS = "ambiguous"
 LOOKUP_INVALID_REF = "invalid_ref"
 LOOKUP_REFUSED = "refused"
 LOOKUP_UNAVAILABLE = "unavailable"
+LOOKUP_LISTED = "listed"  # AD-1440: a room's threads
+LOOKUP_NO_ROOM = "no_room"  # AD-1440: no such room, or none this asker may look into; the two read the same
 LOOKUP_OUTCOMES: frozenset[str] = frozenset({
     LOOKUP_FOUND, LOOKUP_NOT_FOUND, LOOKUP_AMBIGUOUS,
     LOOKUP_INVALID_REF, LOOKUP_REFUSED, LOOKUP_UNAVAILABLE,
+    LOOKUP_LISTED, LOOKUP_NO_ROOM,
 })
 
 SOURCE_LIVE = "live"
 SOURCE_ARCHIVE = "archive"
 KIND_THREAD = "thread"
 KIND_POST = "post"
+KIND_ROOM = "room"  # AD-1440: what the visibility check is asked about for a look
 
 _DM_CHANNEL_TYPE = "dm"
 _REF_RE = re.compile(r"[0-9a-f]{8}[0-9a-f-]{0,28}")
@@ -119,6 +132,12 @@ _REPLY_PREVIEWS = (
 )
 _REPLIES_LATER = "{count} replies; they are listed when this thread is looked up from the start."
 _RENDER_STOP = "[The lookup's text stops here at its size limit; the rest is not shown.]"
+# AD-1440 (#2338): the threads and their count in one statement, so both are of one moment. No body is read.
+_ROOM_THREADS_SQL = (
+    "SELECT id, author_id, author_callsign, title, created_at, last_activity, reply_count, COUNT(*) OVER () "
+    "FROM threads WHERE channel_id = ? ORDER BY last_activity DESC, id LIMIT ?"
+)
+_ROOM_FRAME = "Threads of an open Ward Room channel, quoted as stored. They are not your memory and not a verdict."
 _OFFSET_RE = re.compile(r"[0-9]{1,9}")
 
 
@@ -164,6 +183,28 @@ class LookupMatch:
 
 
 @dataclass(frozen=True)
+class RoomThread:
+    """AD-1440 (#2338): one live thread as a look lists it, without any post text."""
+
+    thread_id: str
+    author_id: str
+    author_callsign: str
+    title: str
+    created_at: float | None
+    last_activity: float | None
+    reply_count: int
+
+
+@dataclass(frozen=True)
+class RoomListing:
+    """AD-1440: a room's newest threads, at most ``MAX_ROOM_THREADS``, and how many live threads the room holds."""
+
+    channel_name: str
+    threads: tuple[RoomThread, ...]
+    total: int
+
+
+@dataclass(frozen=True)
 class LookupResult:
     """The typed answer: ``matches`` holds visible records only; ``complete`` is False when a scan stopped at a bound."""
 
@@ -171,6 +212,7 @@ class LookupResult:
     ref: str
     matches: tuple[LookupMatch, ...] = ()
     complete: bool = True
+    listing: RoomListing | None = None  # AD-1440: what a look into a room found
 
     def __post_init__(self) -> None:
         if self.outcome not in LOOKUP_OUTCOMES:
@@ -181,6 +223,8 @@ class LookupResult:
             raise ValueError("AD-1347: an ambiguous lookup holds at least two matches")
         if self.outcome not in (LOOKUP_FOUND, LOOKUP_AMBIGUOUS) and self.matches:
             raise ValueError("AD-1347: only a found or ambiguous lookup holds matches")
+        if (self.outcome == LOOKUP_LISTED) != (self.listing is not None):
+            raise ValueError("AD-1440: a listed lookup, and no other, holds a listing")
 
 
 class ChannelReader(Protocol):
@@ -313,6 +357,44 @@ def _live_post(row: Any) -> LookupPost:
         deleted=bool(row[5]),
         delete_reason=_text(row[6]),
     )
+
+
+async def live_room_threads(db: Any, channel_id: str) -> tuple[tuple[RoomThread, ...], int]:
+    """AD-1440 (#2338): a channel's threads with the newest activity, and how many it holds. No visibility check."""
+    async with db.execute(_ROOM_THREADS_SQL, (channel_id, MAX_ROOM_THREADS)) as cursor:
+        rows = [row async for row in cursor]
+    threads = tuple(
+        RoomThread(
+            thread_id=_text(row[0]),
+            author_id=_text(row[1]),
+            author_callsign=_text(row[2]),
+            title=_text(row[3]),
+            created_at=_number(row[4]),
+            last_activity=_number(row[5]),
+            reply_count=int(row[6] or 0),
+        )
+        for row in rows
+    )
+    return threads, int(rows[0][7]) if rows else 0
+
+
+def _room_name(text: str) -> str:
+    """AD-1440: a channel's name as names are compared: no leading ``#``, single spaces, one letter case."""
+    return " ".join(text.split()).lstrip("#").strip().casefold()
+
+
+def _room_candidate(channel_id: str) -> LookupCandidate:
+    """AD-1440: the room itself, as ``_visible`` is asked about it: a record in it that nobody wrote."""
+    return LookupCandidate(
+        kind=KIND_ROOM, source=SOURCE_LIVE, thread_id="", channel_id=channel_id, title="", author_id="",
+        author_callsign="", body="", created_at=None, posts=(), participants=frozenset(), post_count=0,
+    )
+
+
+def room_listing_enabled(runtime: Any) -> bool:
+    """AD-1440 (#2338): whether a think may look into a room. Only a literal True counts; no runtime or setting is off."""
+    config = getattr(getattr(runtime, "config", None), "ward_room", None)
+    return getattr(config, "room_listing_enabled", False) is True
 
 
 def scan_archive(archive_dir: Any, ref: str) -> tuple[list[LookupCandidate], bool]:
@@ -499,7 +581,22 @@ def masked_lookup(result: LookupResult, mask: Callable[[str], str], asked: str) 
         return replace(match, candidate=candidate, channel_name=shown(match.channel_name))
 
     listed = tuple(masked(match) for match in result.matches[:MAX_LISTED])
-    return replace(result, ref=ref, matches=listed + result.matches[MAX_LISTED:])
+    listing = result.listing
+    if listing is not None:  # AD-1440 (#2338): a room's name and its threads' titles and authors, by the same rule
+        listing = replace(
+            listing,
+            channel_name=shown(listing.channel_name),
+            threads=tuple(
+                replace(
+                    thread,
+                    author_id=shown(thread.author_id),
+                    author_callsign=shown(thread.author_callsign),
+                    title=shown(thread.title),
+                )
+                for thread in listing.threads
+            ),
+        )
+    return replace(result, ref=ref, matches=listed + result.matches[MAX_LISTED:], listing=listing)
 
 
 def render_lookup(result: LookupResult, offset: int | None = 0) -> str:
@@ -525,6 +622,13 @@ def render_lookup(result: LookupResult, offset: int | None = 0) -> str:
         text = f"No Ward Room thread or post with id {result.ref} that you can see is in the Ward Room or its archive."
     elif result.outcome == LOOKUP_INVALID_REF:
         text = f"'{result.ref}' is not a Ward Room id: give 8 to 36 characters of a thread or post id, such as 51d91a7d."
+    elif result.outcome == LOOKUP_LISTED and result.listing is not None:
+        text = "\n".join(_listing_lines(result.listing))
+    elif result.outcome == LOOKUP_NO_ROOM:  # AD-1440: the same words for a DM, an archived room and a missing one
+        text = (
+            f"'{result.ref}' is neither a Ward Room id (8 to 36 characters, such as 51d91a7d) nor an open room you can "
+            "look into, such as #Engineering."
+        )
     elif result.outcome == LOOKUP_REFUSED:
         text = "The Ward Room lookup could not confirm who is asking, so it returned nothing."
     else:
@@ -534,6 +638,28 @@ def render_lookup(result: LookupResult, offset: int | None = 0) -> str:
     if len(text) > room:
         text = text[: room - len(_RENDER_STOP) - 1] + "\n" + _RENDER_STOP
     return text + tail
+
+
+def _listing_lines(listing: RoomListing) -> list[str]:
+    """AD-1440 (#2338): a room's threads, one line each: the id's first 8 characters, who, when, replies, title."""
+    room = f"#{_clip(listing.channel_name, 80)}"
+    if not listing.threads:
+        return [_ROOM_FRAME, f"{room} has no live threads."]
+    lines = [
+        _ROOM_FRAME,
+        f"Live threads in {room}: {listing.total}. Listed, newest activity first: {len(listing.threads)}.",
+    ]
+    for thread in listing.threads:
+        author = _clip(_who(thread.author_callsign, thread.author_id), MAX_ROOM_AUTHOR_CHARS)
+        lines.append(
+            f"- [{thread.thread_id[:8]}] {author}, "
+            f"opened {_utc(thread.created_at)}, last activity {_utc(thread.last_activity)}, "
+            f"replies: {thread.reply_count}: {_clip(thread.title, 80)}"
+        )
+    more = listing.total - len(listing.threads)
+    if more > 0:
+        lines.append(f"Not listed: {more}.")
+    return lines
 
 
 def _match_lines(match: LookupMatch, offset: int | None) -> list[str]:
@@ -645,9 +771,11 @@ def lookup_grounding(result: LookupResult) -> tuple[str, ...]:
 
     ``thread <thread id>`` (so a ``thread <hex>`` citation is grounded as well as the id), the looked-up post's id
     and the ids of the replies listed with the record, each once. They are given at any offset, though a section past
-    the first lists no replies: each is a record of the same thread that the visibility check returned. Every other
-    outcome gives nothing, the ambiguous one included.
+    the first lists no replies: each is a record of the same thread that the visibility check returned. A look into a
+    room gives the ids of the threads it listed (AD-1440). Every other outcome gives nothing, the ambiguous one included.
     """
+    if result.listing is not None:
+        return tuple(f"thread {thread.thread_id}" for thread in result.listing.threads)
     if result.outcome != LOOKUP_FOUND or not result.matches:
         return ()
     found = result.matches[0].candidate
@@ -781,6 +909,47 @@ class WardRoomRecordLookup:
             requester or "<refused>", result.ref, result.outcome, len(result.matches),
         )
         return result
+
+    async def list_room(self, requester_id: object, room: object) -> LookupResult:
+        """AD-1440 (#2338): the newest live threads of the room ``room`` names, if ``requester_id`` may read them.
+
+        It asks ``_visible``, the rule of ``lookup``, about the room. Four reads and no write: nobody becomes a member,
+        no read position moves and nothing is emitted. A bad input is a typed outcome, never a raise.
+        """
+        asker = self._requester(requester_id)
+        asked = room if isinstance(room, str) else ""
+        ref = _clip(asked, MAX_REF_CHARS + 4)
+        channel: Any = None
+        if asker is None:
+            result = LookupResult(LOOKUP_REFUSED, "")
+        elif self._db is None or self._channels is None or self._members is None:
+            result = LookupResult(LOOKUP_UNAVAILABLE, ref)
+        else:
+            channel = await self._open_room(asked)
+            visible = await self._visible(asker, [_room_candidate(channel.id)]) if channel is not None else []
+            if visible:
+                threads, total = await live_room_threads(self._db, channel.id)
+                result = LookupResult(LOOKUP_LISTED, ref, listing=RoomListing(visible[0].channel_name, threads, total))
+            else:
+                result = LookupResult(LOOKUP_NO_ROOM, ref)
+        listing = result.listing
+        # The one count of looks (#1972). It has the room's id and never the text that was asked for.
+        logger.info(
+            "AD-1440: Ward Room look by %s: %s (room %s, %d of %d threads listed)",
+            asker or "<refused>", result.outcome, channel.id if listing is not None else "-",
+            len(listing.threads) if listing is not None else 0, listing.total if listing is not None else 0,
+        )
+        return result
+
+    async def _open_room(self, asked: str) -> Any | None:
+        """The channel ``asked`` names, neither a DM nor archived; the oldest when two names compare equal."""
+        name = _room_name(asked)
+        if not name:
+            return None
+        for channel in await self._channels.list_channels():
+            if channel.channel_type != _DM_CHANNEL_TYPE and not channel.archived and _room_name(channel.name) == name:
+                return channel
+        return None
 
     def _requester(self, requester_id: object) -> str | None:
         """The slot a lookup is asked for, or None: blank, a visiting officer, or an unresolved sovereign id."""
