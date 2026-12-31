@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1183 -- a crew member whose camera is taken off stays in the bindings table and can be given another (2026-12-31, #2034 F458)
+- **The rule.** The page stores every camera binding that the vessel confirms as it was sent. An empty id means "no camera", as in the vessel's own answer, so the member's row stays in SOURCE BINDINGS with "(unbound)".
+- **Why the store and not a new read.** A read after each change is one more request, and a failed or partial one would still lose the row.
+- **What reads it.** The frame's ids and the indicator's count already left an empty id out, because a read brings such members too.
+- **What it does not cover.** When the last camera is taken off, a live camera's frames carry no ids and go to every registered observer (subject to each one's own source binding), as before. A binding that was not saved still says nothing.
+
 ### BF-1182 -- the Skill Library shows the built-in badge, holds its form while a Create or Save runs, and keeps a skill's origin (2026-12-31, #2034 F338, F339, F337)
 - **The badge** shows for the origin `built_in`, the vessel's own spelling, and for no other. The page does not accept a second spelling, because no writer of a skill definition uses one.
 - **The form's write.** While a Create or Save is in flight, Submit, Cancel, New Skill and each Edit are pending. They are all the controls that send, close or replace the form, so while the view stays open the answer meets the form it was sent from. Cancel is held too: it cannot take the write back, and a refusal after it would be shown nowhere.
