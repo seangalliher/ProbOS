@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { AgentMarkdown } from './ui/AgentMarkdown';
 import { useStore } from '../store/useStore';
 import { navigate } from '../navigation/navigate';
-import type { SelfModProposal, BuildProposal, BuildFailureReport, Agent, ChatAttachment } from '../store/types';
+import type { SelfModProposal, BuildFailureReport, Agent, ChatAttachment } from '../store/types';
 import { speakResponse, stripMarkdownForSpeech } from '../audio/voice';
 import { startListening, stopListening, isSpeechRecognitionSupported } from '../audio/speechInput';
 import {
@@ -40,7 +40,7 @@ import { AgentAvatarBadge } from './AgentAvatarBadge';
 import { denialNotice, policyDenialOf } from '../chat/policyDenial';
 import { BuildReviewButtons } from './bridge/BuildReviewButtons';
 import { BuildReviewLists } from './chat/BuildReviewLists';
-import { agentDesign, buildResolution, designApproval, sendFromCard, useLockedCards } from '../store/chatCardRequests';
+import { agentDesign, buildApproval, buildResolution, designApproval, sendFromCard, useLockedCards } from '../store/chatCardRequests';
 
 /** BF-1095 (#2034 F249): the holder the main chat's hands-free capture yields to, or null. The rule is the wake-word
  *  loop's (BF-318, `wakeWord.ts` `_startContinuousRecognition`): a holder above PRIORITY_WAKE_WORD has the microphone. */
@@ -181,12 +181,12 @@ export function IntentSurface() {
 
   /* ── consume pending char from global keydown ── */
   useEffect(() => {
-    if (pendingChar && !active) {
-      const char = consumePendingChar();
-      setActive(true);
-      setInput(char);
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
+    if (!pendingChar) return;
+    const char = consumePendingChar();
+    if (active) return; // BF-1185 (#2034 F462): dropped. Kept, it would open the line again after the line closes.
+    setActive(true);
+    setInput(char);
+    setTimeout(() => inputRef.current?.focus(), 50);
   }, [pendingChar, active, consumePendingChar]);
 
   /* ── auto-scroll thread to bottom ── */
@@ -948,25 +948,25 @@ export function IntentSurface() {
     addChatMessage('system', 'Skipped \u2014 no agent created.');
   }, [addChatMessage]);
 
-  /* ── approve build proposal ── */
-  const approveBuild = useCallback(async (proposal: BuildProposal) => {
-    addChatMessage('system', `Executing build: ${proposal.title}...`);
-    try {
-      await fetch('/api/build/approve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          build_id: proposal.build_id,
-          file_changes: proposal.file_changes,
-          title: proposal.title,
-          description: proposal.description,
-          ad_number: proposal.ad_number,
-        }),
-      });
-    } catch {
-      addChatMessage('system', '(Build approval request failed)');
-    }
-  }, [addChatMessage]);
+  /* ── Build This Agent (BF-1186, #2034 F418): the enriched text and the guidance stay until the vessel takes the request ── */
+  const awayCount = useRef<Record<string, number>>({}); // how often each card's enriched text was put away
+  function putSpecAway(id: string) {
+    awayCount.current[id] = (awayCount.current[id] ?? 0) + 1;
+    setEnrichedSpec(prev => ({ ...prev, [id]: null }));
+  }
+  async function buildEnriched(id: string, proposal: SelfModProposal) {
+    const before = awayCount.current[id];
+    const sent = enrichedSpec[id]!;
+    const taken = await sendFromCard(id, agentDesign({ ...proposal, intent_description: sent }));
+    if (!taken) return;
+    if (awayCount.current[id] !== before) return; // Edit or Cancel meanwhile: a text there now is a newer one, even if equal
+    // The buttons beside the text leave with it, so their focus goes to the button that opens the form again.
+    const buttons = document.getElementById(`enriched-buttons-${id}`);
+    if (buttons?.contains(document.activeElement)) document.getElementById(`design-agent-${id}`)?.focus({ preventScroll: true });
+    setVibeMode(prev => ({ ...prev, [id]: false }));
+    putSpecAway(id);
+    setVibeInput(prev => ({ ...prev, [id]: '' }));
+  }
 
   /* ── reject build proposal ── */
   const rejectBuild = useCallback(() => {
@@ -1172,6 +1172,7 @@ export function IntentSurface() {
                             Build Agent
                           </button>
                           <button
+                            id={`design-agent-${msg.id}`}
                             onClick={() => setVibeMode(prev => ({ ...prev, [msg.id]: true }))}
                             style={{
                               background: 'rgba(187, 136, 255, 0.1)',
@@ -1292,18 +1293,9 @@ export function IntentSurface() {
                             }}>
                               {enrichedSpec[msg.id]}
                             </div>
-                            <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+                            <div id={`enriched-buttons-${msg.id}`} style={{ marginTop: 8, display: 'flex', gap: 8 }}>
                               <button
-                                onClick={() => {
-                                  if (useLockedCards.getState()[msg.id]) return; // BF-1150: nothing is sent, so the spec stays
-                                  void sendFromCard(msg.id, agentDesign({
-                                    ...msg.selfModProposal!,
-                                    intent_description: enrichedSpec[msg.id]!,
-                                  }));
-                                  setVibeMode(prev => ({ ...prev, [msg.id]: false }));
-                                  setEnrichedSpec(prev => ({ ...prev, [msg.id]: null }));
-                                  setVibeInput(prev => ({ ...prev, [msg.id]: '' }));
-                                }}
+                                onClick={() => void buildEnriched(msg.id, msg.selfModProposal!)}
                                 aria-disabled={lockedCards[msg.id] || undefined}
                                 style={{
                                   opacity: lockedCards[msg.id] ? 0.5 : 1,
@@ -1320,7 +1312,7 @@ export function IntentSurface() {
                                 {'\u2B22'} Build This Agent
                               </button>
                               <button
-                                onClick={() => setEnrichedSpec(prev => ({ ...prev, [msg.id]: null }))}
+                                onClick={() => putSpecAway(msg.id)}
                                 style={{
                                   background: 'rgba(128, 128, 160, 0.1)',
                                   border: '1px solid rgba(128, 128, 160, 0.2)',
@@ -1334,7 +1326,7 @@ export function IntentSurface() {
                               <button
                                 onClick={() => {
                                   setVibeMode(prev => ({ ...prev, [msg.id]: false }));
-                                  setEnrichedSpec(prev => ({ ...prev, [msg.id]: null }));
+                                  putSpecAway(msg.id);
                                   setVibeInput(prev => ({ ...prev, [msg.id]: '' }));
                                 }}
                                 style={{
@@ -1407,8 +1399,10 @@ export function IntentSurface() {
                         {/* Action buttons */}
                         <div style={{ display: 'flex', gap: 8 }}>
                           <button
-                            onClick={() => approveBuild(msg.buildProposal!)}
+                            onClick={() => void sendFromCard(msg.id, buildApproval(msg.buildProposal!))}
+                            aria-disabled={lockedCards[msg.id] || undefined}
                             style={{
+                              opacity: lockedCards[msg.id] ? 0.5 : 1,
                               background: 'rgba(102, 255, 136, 0.1)',
                               border: '1px solid rgba(102, 255, 136, 0.35)',
                               borderRadius: 8, padding: '6px 16px',

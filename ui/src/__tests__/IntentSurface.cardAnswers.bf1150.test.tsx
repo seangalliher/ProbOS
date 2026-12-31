@@ -1,5 +1,6 @@
 /** BF-1150 (#2034 F316): the main chat shows the vessel's answer to what its cards send. The component and the store are
- * real. `fetch` is doubled: READS and WRITES list its routes, and a request for anything else fails the case. */
+ * real. `fetch` is doubled: READS and WRITES list its routes, and a request for anything else fails the case.
+ * BF-1186 (#2034 F418, F421) adds the E cases (the enriched text) and the X cases (Approve Build). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { IntentSurface } from '../components/IntentSurface';
@@ -13,7 +14,8 @@ const AGENT_URL = '/api/selfmod/approve';
 const DESIGN_URL = '/api/design/approve';
 const BUILD_URL = '/api/build/resolve';
 const ENRICH_URL = '/api/selfmod/enrich';
-const WRITES = [AGENT_URL, DESIGN_URL, BUILD_URL, ENRICH_URL];
+const APPROVE_URL = '/api/build/approve';
+const WRITES = [AGENT_URL, DESIGN_URL, BUILD_URL, ENRICH_URL, APPROVE_URL];
 const READS: Record<string, unknown> = {
   '/api/wardroom/dms': [],
   '/api/capability-requests/actionable': { view: 'actionable', requests: [] },
@@ -203,9 +205,11 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(network));
 });
 
-afterEach(async () => {
+afterEach(async ({ task }) => {
   waiting.forEach((settle) => settle(json({}))); // no effect on a reply that its case settled
   await turns();
+  // BF-1186: a failed X case can leave a wait for the event's line (1,000 ms). It ends here, before the store is reset.
+  if (task.result?.state === 'fail') await pause(1200);
   cleanup();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
@@ -446,5 +450,269 @@ describe('BF-1150: a card of the main chat shows the answer of the vessel', () =
     expect(lines()).toEqual([...earlier, 'Agent "wipe_disk": The HXI could not send the request.']);
     expect(sent).toEqual([]);
     expect(locked('Build Agent')).toBeNull();
+  });
+});
+
+async function pause(ms: number): Promise<void> {
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+}
+
+describe('BF-1186: the enriched text stays until the vessel takes the request', () => {
+  const BUILD_THIS = '\u2B22 Build This Agent';
+  const SPEC = 'Ask first, then wipe.';
+  const STARTED = { response: 'Starting agent design...', status: 'started' };
+  const guidance = (): HTMLElement => screen.getByPlaceholderText(/DuckDuckGo/);
+  const enriched = (text: string): Reply => () => json({
+    enriched: text, intent_name: 'wipe_disk', intent_description: 'wipe a disk', parameters: { device: 'which disk' },
+    status: 'ok',
+  });
+
+  // The command line does not cancel its timers when it unmounts: focus (50 ms), thread scroll (100 ms) and blur (150 ms).
+  // They end here after every E case, passed or failed: this hook runs before the shared teardown unmounts the chat.
+  afterEach(async () => { await pause(200); });
+
+  /** Opens the card's enriched text. The replies to Enrich Spec and to what follows are planned. */
+  async function showSpec(...later: Reply[]): Promise<void> {
+    replies = [enriched(SPEC), ...later];
+    await mount();
+    await pause(60); // the opened chat focuses its input after 50 ms
+    showAgent();
+    press('Design Agent');
+    fireEvent.change(guidance(), { target: { value: 'ask first' } });
+    press('Enrich Spec');
+    await turns();
+  }
+
+  it.each([
+    {
+      name: 'a refusal', line: 'Agent "wipe_disk": Self-modification is not enabled.',
+      reply: () => json({ response: 'Self-modification is not enabled.', status: 'error' }),
+    },
+    {
+      name: 'a server error', reply: () => plain('Internal Server Error', 500),
+      line: 'Agent "wipe_disk": The vessel did not confirm the request (500). The design may still have started.',
+    },
+    {
+      name: 'not JSON', reply: () => plain('<html></html>', 200),
+      line: 'Agent "wipe_disk": The vessel\'s answer to the request could not be read. The design may still have started.',
+    },
+    {
+      name: 'no answer', reply: () => Promise.reject(new TypeError('Failed to fetch')),
+      line: 'Agent "wipe_disk": the request got no answer from the vessel. The design may still have started.',
+    },
+  ])('E-1 [$name] the text and the guidance stay, and the line says why', async ({ line, reply }) => {
+    await showSpec(reply);
+
+    press(BUILD_THIS);
+    await turns();
+
+    expect(lastLine()).toBe(line);
+    expect(page()).toContain(SPEC);
+    expect(locked(BUILD_THIS)).toBeNull();
+    press('Edit');
+    expect(guidance()).toHaveValue('ask first');
+  });
+
+  it('E-2 the text and the focus stay while the request runs, and leave when the vessel took it', async () => {
+    const held = hold();
+    await showSpec(held.reply);
+    act(() => { button(BUILD_THIS).focus(); });
+
+    press(BUILD_THIS);
+    await turns();
+    expect(page()).toContain(SPEC);
+    expect(locked(BUILD_THIS)).toBe('true');
+    expect(button(BUILD_THIS)).toHaveFocus();
+
+    held.settle(json(STARTED));
+    await turns();
+    expect(page()).not.toContain(SPEC);
+    expect(screen.queryByPlaceholderText(/DuckDuckGo/)).toBeNull();
+    expect(button('Design Agent')).toHaveFocus();
+    press('Design Agent');
+    expect(guidance()).toHaveValue('');
+  });
+
+  it('E-3 a focus elsewhere is not moved when the text leaves', async () => {
+    const held = hold();
+    await showSpec(held.reply);
+    press(BUILD_THIS);
+    await turns();
+    const line = screen.getByPlaceholderText('Ask ProbOS...');
+    act(() => { line.focus(); });
+
+    held.settle(json(STARTED));
+    await turns();
+
+    expect(page()).not.toContain(SPEC);
+    expect(line).toHaveFocus();
+  });
+
+  it.each([
+    { name: 'Edit, the same text', away: 'Edit', text: SPEC },
+    { name: 'Cancel, another text', away: 'Cancel', text: 'Ask twice, then wipe.' },
+  ])('E-4 [$name] a text made while the request runs is not touched', async ({ away, text }) => {
+    const held = hold();
+    await showSpec(held.reply, enriched(text));
+    press(BUILD_THIS);
+    await turns();
+    press(away);
+    press('Design Agent'); // opens the form after Cancel; after Edit it is open already
+    fireEvent.change(guidance(), { target: { value: 'ask twice' } });
+    press('Enrich Spec');
+    await turns();
+    act(() => { button('Edit').focus(); });
+
+    held.settle(json(STARTED));
+    await turns();
+
+    expect(sent.map((request) => request.url)).toEqual([ENRICH_URL, AGENT_URL, ENRICH_URL]);
+    expect(page()).toContain(text);
+    expect(button('Edit')).toHaveFocus();
+    press('Edit');
+    expect(guidance()).toHaveValue('ask twice');
+  });
+
+  it('E-5 the text and the focus leave also when the chat was collapsed and opened meanwhile', async () => {
+    const held = hold();
+    await showSpec(held.reply);
+    press(BUILD_THIS);
+    await turns();
+    fireEvent.keyDown(screen.getByPlaceholderText('Ask ProbOS...'), { key: 'Escape' });
+    expect(page()).not.toContain(SPEC);
+    openChat();
+    await pause(60); // the opened chat focuses its input after 50 ms
+    act(() => { button(BUILD_THIS).focus(); });
+
+    held.settle(json(STARTED));
+    await turns();
+
+    expect(page()).not.toContain(SPEC);
+    expect(button('Design Agent')).toHaveFocus();
+  });
+});
+
+describe('BF-1186: Approve Build shows the refusal of the vessel once', () => {
+  const APPROVE = '\u2B22 Approve Build';
+  // The words of APPROVE_REFUSED in src/probos/routers/build.py.
+  const REFUSED = '/api/build/approve no longer runs a build (BF-897). Queue the build instead (/api/build/enqueue): '
+    + 'it runs in its own worktree, and its branch is kept for delivery.';
+  const BEFORE = 'Executing build: Add a cache...';
+  const FROM_ANSWER = `Build "Add a cache": ${REFUSED}`;
+  const FROM_EVENT = `Build not executed: ${REFUSED}`;
+  const CHANGES = [{ path: 'src/cache.py', content: 'CACHE = {}\n', mode: 'create', after_line: null }];
+  const refusal = (): Response => json({ status: 'error', build_id: 'b-7', message: REFUSED });
+
+  async function showProposal(): Promise<string[]> {
+    await mount();
+    frame('build_generated', {
+      build_id: 'b-7', title: 'Add a cache', description: 'A small cache', ad_number: 0, file_changes: CHANGES,
+      change_count: 1, llm_output: '', builder_source: 'native',
+      message: "Generated 1 file(s) for 'Add a cache' \u2014 review and approve to apply.",
+    });
+    return lines();
+  }
+
+  const refusalEvent = (): void => frame('build_failure', {
+    build_id: 'b-7', message: FROM_EVENT, error: REFUSED, not_executed: true,
+  });
+
+  /** Waits until the answer's wait for the event's line (1,000 ms) is over. Each case ends its waits before it asserts. */
+  async function waitOver(): Promise<void> {
+    await turns();
+    await pause(1200);
+  }
+
+  it('X-1 without the event, the answer gives the words of the vessel, also when a user and an agent quote its line', async () => {
+    replies = [refusal];
+    const earlier = await showProposal();
+
+    press(APPROVE);
+    act(() => {
+      useStore.getState().addChatMessage('user', FROM_EVENT);
+      useStore.getState().addChatMessage('agent', FROM_EVENT);
+    });
+    await waitOver();
+
+    expect(lines()).toEqual([...earlier, BEFORE, FROM_EVENT, FROM_EVENT, FROM_ANSWER]);
+    expect(sent).toEqual([{
+      url: APPROVE_URL, token: null,
+      body: { build_id: 'b-7', file_changes: CHANGES, title: 'Add a cache', description: 'A small cache', ad_number: 0 },
+    }]);
+    expect(locked(APPROVE)).toBeNull();
+  });
+
+  it.each([
+    { name: 'before the answer', first: true },
+    { name: 'after the answer', first: false },
+  ])('X-2 [$name] the line of the event stands alone', async ({ first }) => {
+    const held = hold();
+    replies = [held.reply];
+    const earlier = await showProposal();
+
+    press(APPROVE);
+    await turns();
+    if (first) refusalEvent();
+    held.settle(refusal());
+    await turns();
+    if (!first) refusalEvent();
+    await waitOver();
+
+    expect(lines()).toEqual([...earlier, BEFORE, FROM_EVENT]);
+  });
+
+  it.each([
+    {
+      name: 'a server error', reply: () => plain('Internal Server Error', 500),
+      line: 'Build "Add a cache": The vessel did not confirm the request (500). It is not known whether the build ran.',
+    },
+    {
+      name: 'not JSON', reply: () => plain('<html></html>', 200),
+      line: 'Build "Add a cache": The vessel\'s answer to the request could not be read. It is not known whether the build ran.',
+    },
+    {
+      name: 'no answer', reply: () => Promise.reject(new TypeError('Failed to fetch')),
+      line: 'Build "Add a cache": the request got no answer from the vessel. It is not known whether the build ran.',
+    },
+  ])('X-3 [$name] the line says what is not known', async ({ line, reply }) => {
+    replies = [reply];
+    const earlier = await showProposal();
+
+    press(APPROVE);
+    await waitOver();
+
+    expect(lines()).toEqual([...earlier, BEFORE, line]);
+  });
+
+  it('X-4 the event of an earlier press does not stand for a later answer', async () => {
+    replies = [refusal, refusal];
+    const earlier = await showProposal();
+
+    press(APPROVE);
+    refusalEvent();
+    await waitOver();
+    press(APPROVE);
+    await waitOver();
+
+    expect(lines()).toEqual([...earlier, BEFORE, FROM_EVENT, BEFORE, FROM_ANSWER]);
+  });
+
+  it('X-5 the button sends one request until the answer is handled, the wait for the line of the event included', async () => {
+    const held = hold();
+    replies = [held.reply, held.reply, held.reply];
+    await showProposal();
+
+    press(APPROVE);
+    press(APPROVE);
+    await turns();
+    const running = locked(APPROVE);
+    held.settle(refusal());
+    await turns();
+    press(APPROVE);
+    const waiting = locked(APPROVE);
+    await waitOver();
+
+    expect(sent).toHaveLength(1);
+    expect([running, waiting, locked(APPROVE)]).toEqual(['true', 'true', null]);
   });
 });
