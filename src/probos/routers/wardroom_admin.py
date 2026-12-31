@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
+from probos.api_models import WardRoomPruneRequest
 from probos.routers.deps import get_runtime
 
 logger = logging.getLogger(__name__)
@@ -31,22 +31,23 @@ async def ward_room_stats(runtime: Any = Depends(get_runtime)):
     return stats
 
 
-@router.post("/prune")
-async def ward_room_prune(runtime: Any = Depends(get_runtime)):
+@router.get("/prune-report", response_model=None)
+async def ward_room_prune_report(runtime: Any = Depends(get_runtime)) -> dict[str, Any] | JSONResponse:
+    """BF-1180 (#2337): what the next retention pass would move. Reads only."""
     if not runtime.ward_room:
         return JSONResponse({"error": "Ward Room not enabled"}, status_code=503)
-    config = runtime.config.ward_room
-    archive_path = None
-    if config.archive_enabled:
-        archive_dir = runtime._data_dir / "ward_room_archive"
-        archive_dir.mkdir(parents=True, exist_ok=True)
-        month = datetime.now().strftime("%Y-%m")
-        archive_path = str(archive_dir / f"ward_room_archive_{month}.jsonl")
-    result = await runtime.ward_room.prune_old_threads(
-        retention_days=config.retention_days,
-        retention_days_endorsed=config.retention_days_endorsed,
-        retention_days_captain=config.retention_days_captain,
-        archive_path=archive_path,
-    )
+    return await runtime.ward_room.prune_report()
+
+
+@router.post("/prune", response_model=None)
+async def ward_room_prune(
+    req: WardRoomPruneRequest | None = None, runtime: Any = Depends(get_runtime),
+) -> dict[str, Any] | JSONResponse:
+    """Run a retention pass now. BF-1180: the ship's first pass needs ``approve_up_to``, else 409 with its report."""
+    if not runtime.ward_room:
+        return JSONResponse({"error": "Ward Room not enabled"}, status_code=503)
+    result = await runtime.ward_room.run_prune(approve_up_to=req.approve_up_to if req else None)
     result.pop("pruned_thread_ids", None)
+    if result["status"] != "completed":
+        return JSONResponse(result, status_code=409)
     return result

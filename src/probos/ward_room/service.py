@@ -57,7 +57,9 @@ class WardRoomService(EventEmitterMixin):
         hebbian_router: Any = None,
         connection_factory: ConnectionFactory | None = None,
         identity_registry: Any = None,  # BF-103: for sovereign ID resolution
+        vessel_clock: Any = None,  # BF-1180: the runtime's VesselClock; None ages threads in calendar time
     ):
+        self._vessel_clock = vessel_clock
         self.db_path = db_path
         self._db: DatabaseConnection | None = None
         self._emit_event = emit_event
@@ -156,6 +158,7 @@ class WardRoomService(EventEmitterMixin):
             format_trust_fn=format_trust,
             channel_cache=self._channels._channel_cache,
             identity_registry=self._identity_registry,
+            vessel_clock=self._vessel_clock,
         )
 
         await self._channels._ensure_default_channels()
@@ -473,6 +476,17 @@ class WardRoomService(EventEmitterMixin):
 
     async def stop_prune_loop(self) -> None:
         await self._threads.stop_prune_loop()
+
+    async def run_prune(self, *, approve_up_to: int | None = None) -> dict[str, Any]:
+        """BF-1180 (#2337): one retention pass now, or why there was none. ``ThreadManager.run_prune`` says how."""
+        result = await self._threads.run_prune(approve_up_to=approve_up_to)
+        if result["status"] == "completed":
+            self._last_stats = await self._build_stats()
+        return result
+
+    async def prune_report(self) -> dict[str, Any]:
+        """BF-1180: what the next retention pass would move. Reads only."""
+        return await self._threads.prune_report()
 
     async def lookup_record(self, requester_id: str, ref: str) -> LookupResult:
         """AD-1347 S4: one thread or post by id, live or archived, as ``requester_id`` may see it."""

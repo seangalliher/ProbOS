@@ -88,6 +88,9 @@ Limit: the first pattern sees a subtraction from `time.time()`, `now` or `_now` 
 | `src/probos/cognitive/retrieval_practice.py` | `_schedule_due`, the AD-541c interval from the last practice (#2116 B6) | AD-1375 S1b |
 | `src/probos/cognitive/memory_metabolism.py` | AD-670 `decay` (#2116 B2) | AD-1375 S1c |
 | `src/probos/skill_decay.py` | `idle_report`, the idle days that would lower a skill level; a shadow report, no level is written | AD-1379 S2 |
+| `src/probos/substrate/event_log.py` | `prune`, the age limit of events (`retention_cutoff`) | BF-1180 |
+| `src/probos/cognitive/journal.py` | `prune`, the age limit of all seven tables it prunes | BF-1180 |
+| `src/probos/ward_room/threads.py` | `_select_pruneable`, the age limit of threads; the interval between passes stays calendar time | BF-1180 |
 
 ## Found by other searches (not in the tripwire)
 

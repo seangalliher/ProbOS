@@ -129,6 +129,7 @@ from probos.substrate.pool_group import PoolGroup, PoolGroupRegistry
 from probos.substrate.registry import AgentRegistry
 from probos.substrate.scaler import PoolScaler
 from probos.substrate.spawner import AgentSpawner
+from probos.substrate.vessel_clock import prunable_days
 from probos.substrate.identity import generate_agent_id, generate_pool_ids
 from probos.types import (
     AnchorFrame,
@@ -3476,6 +3477,7 @@ class ProbOSRuntime:
             records_store=self._records_store,  # AD-1140: commons-write tool
             secret_masker_fn=lambda: secret_masker_of(self),  # BF-1139 (#1754): None until finalize builds the masker
             notebook_quality_engine=self._notebook_quality_engine,  # AD-1140
+            vessel_clock=self.vessel_clock,  # BF-1180: the Ward Room's retention age; started in Phase 4
             pull_resource_resolver=self.resolve_workforce_pull_resource,
             admission=self.admission_service,  # AD-1346 M3e4d6 (D322): handed to the capability request store's constructor and, from AD-1346 M3e4d8 (D336), the work item store's; None checks nothing
         )
@@ -4357,9 +4359,10 @@ class ProbOSRuntime:
             while True:
                 await asyncio.sleep(cfg.prune_interval_seconds)
                 try:
-                    await self.event_log.prune(
-                        retention_days=cfg.retention_days,
+                    await self.event_log.prune(  # BF-1180 (#2337): the age is time the ship ran
+                        retention_days=prunable_days(self.vessel_clock, cfg.retention_days, "the event log"),
                         max_rows=cfg.max_rows,
+                        clock=self.vessel_clock,
                     )
                 except Exception:
                     logger.debug("Event log prune failed", exc_info=True)
@@ -4377,9 +4380,10 @@ class ProbOSRuntime:
             while True:
                 await asyncio.sleep(cfg.prune_interval_seconds)
                 try:
-                    await self.cognitive_journal.prune(
-                        retention_days=cfg.retention_days,
+                    await self.cognitive_journal.prune(  # BF-1180 (#2337): the age is time the ship ran
+                        retention_days=prunable_days(self.vessel_clock, cfg.retention_days, "the cognitive journal"),
                         max_rows=cfg.max_rows,
+                        clock=self.vessel_clock,
                     )
                 except Exception:
                     logger.debug("Journal prune failed", exc_info=True)

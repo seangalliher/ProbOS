@@ -24,6 +24,7 @@ from probos.protocols import (
     EventLogQuerySpec,
 )
 from probos.security.pii_redaction import PIIRedactor
+from probos.substrate.vessel_clock import VesselClock, retention_cutoff
 
 logger = logging.getLogger(__name__)
 
@@ -1334,10 +1335,13 @@ class EventLog:
             row = await cursor.fetchone()
         return (row[0], row[1]) if row else None
 
-    async def prune(self, retention_days: int = 7, max_rows: int = 100_000) -> int:
+    async def prune(
+        self, retention_days: int = 7, max_rows: int = 100_000, *, clock: VesselClock | None = None,
+    ) -> int:
         """Delete events older than retention_days and enforce max_rows cap.
 
-        Returns number of rows deleted.
+        Returns number of rows deleted. BF-1180 (#2337): with ``clock`` the age is time the ship ran,
+        so a stasis ages no event; without one it is calendar time.
 
         BF-942: only the head of the chain is deleted, and each stage that
         deletes first records, in the same transaction, a truncation anchor
@@ -1362,7 +1366,10 @@ class EventLog:
                 # cutoff, so a clock step back cannot make it cut the middle.
                 if retention_days > 0:
                     from datetime import timedelta
-                    cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+                    now = datetime.now(timezone.utc)
+                    now_wall = now.timestamp()
+                    keep_seconds = now_wall - retention_cutoff(clock, retention_days, now_wall)  # BF-1180
+                    cutoff = (now - timedelta(seconds=keep_seconds)).isoformat()
                     deleted += await self._delete_head(
                         self._db,
                         "SELECT id, row_hash FROM events WHERE "

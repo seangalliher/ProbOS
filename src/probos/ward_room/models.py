@@ -169,6 +169,21 @@ CREATE TABLE IF NOT EXISTS credibility (
     restrictions TEXT NOT NULL DEFAULT '[]'
 );
 
+-- BF-1180 (#2337): when the last retention pass completed. No row: none has, and the first waits for the Captain.
+CREATE TABLE IF NOT EXISTS prune_state (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    last_completed_at REAL NOT NULL
+);
+
+-- BF-1180: one statement deletes a thread with its posts and their votes. All writers share one connection and its
+-- commits, so three statements could be committed apart and leave half a thread.
+CREATE TRIGGER IF NOT EXISTS threads_delete_takes_posts_and_votes BEFORE DELETE ON threads
+BEGIN
+    DELETE FROM endorsements
+        WHERE target_id = OLD.id OR target_id IN (SELECT id FROM posts WHERE thread_id = OLD.id);
+    DELETE FROM posts WHERE thread_id = OLD.id;
+END;
+
 CREATE TABLE IF NOT EXISTS mod_actions (
     id TEXT PRIMARY KEY,
     channel_id TEXT NOT NULL,

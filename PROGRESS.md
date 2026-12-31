@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1180 (2026-12-30), #2337 -- retention counts the time the ship ran, and the first Ward Room prune waits for the Captain.**
+- **Cause.** The EventLog and the Cognitive Journal measured age in calendar time, so a ship that was off for more than their limit lost its last session about an hour after the next start. The Ward Room prune slept 24 hours before its first pass and began again at every start.
+- **Change.** The three stores age rows on the vessel clock; row caps are unchanged. If the clock's ledger did not load, nothing is deleted by age. The time of the last completed Ward Room pass is stored. A ship with a backlog and no completed pass holds the first one, logs a report, and runs it when the Captain approves its number of threads (`POST /api/ward-room/prune`). A pass moves only the threads it counted. It works in batches, archives every column and the votes, and deletes a thread whole or leaves it whole if it changed meanwhile (an edit or a changed vote that leaves the numbers of posts and votes and their newest times the same is missed: #2333); a cancel waits for the batch at work. The journal's cutoff covers all seven of its tables. The archive lookup reads up to 256 MiB and keeps one copy of a repeated record.
+- **Calendar limits kept.** Browser recordings, room transcripts and the security audit log.
+- **The vessel.** It reports the first pass at its next start on this code and holds it. #2337 stays open until that report is posted there; the Captain's action before that start is on the issue.
+- **Shown by.** `tests/test_bf1180_retention_counts_the_time_the_ship_ran.py`.
+
 **BF-1179 (2026-12-30), #2341 -- each episode counts toward dream trust consolidation at most once.** Ends #2341.
 - **Why.** Each full dream reads the latest 50 episodes and gave one trust outcome to every agent named in two of them. Nothing recorded what was counted, so an idle ship credited, or punished, the same work about every ten minutes, and at full weight, because the dampening window is shorter than the time between dreams.
 - **Change.** `trust.db` keeps which episodes were counted for which agent, in the same transaction as the scores. A dream gives an outcome only when at least one of the two or more episodes is new; a single new one waits. A refused write counts nothing.
