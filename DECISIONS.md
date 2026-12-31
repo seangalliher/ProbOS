@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1192 -- a camera binding that the vessel did not confirm says so in the member's row (2026-12-31, #2034 F478)
+- **The rule.** The camera multiplexer store keeps each member's newest change of camera. When the vessel does not confirm that change, the member's row in SOURCE BINDINGS says so under the select, as an alert. The select shows the stored camera, as before.
+- **The words.** "Did not confirm" with the status, or "got no answer". Not "not saved": after a 500 the running vessel holds the change although it was not written, and after no answer nobody knows.
+- **The order.** A new change takes the old note away when it starts. A late failure of an earlier change says nothing, and a late confirmation of an earlier change leaves the newer note. Members do not share notes.
+- **What it does not cover.** The note stays until the next change for that member or a reload of the page; a read does not clear it, REFRESH DEVICES included. After a 500, REFRESH DEVICES shows what the running vessel holds, which can be gone after a restart. A request that never ends says nothing, and nothing marks a change that is under way. With two changes under way for one member, the select shows the one that was confirmed last. The note shows only in the open table, while the member is in it. The SOURCES and MODE buttons still say nothing when their write fails.
+
 ### BF-1191 -- a camera that ends by itself stops and says so (2026-12-31, #2034 F470)
 - **The rule.** When the browser reports that a track of the running camera has ended (`ended`), the page stops the camera as any stop does and then sets the camera store's `error`. The indicator, the call's camera button and Settings show it, as they show the other camera errors. The call goes on.
 - **It belongs to its stream.** The handler acts only while its stream is the one that runs, so an end that is reported after a stop or a newer start changes nothing. A stop that the page makes leaves no text.
