@@ -12,17 +12,17 @@ baseline_id: ad-1185-config-profiles-v1
 tracking_issue: 1121
 smoke_test_node_id: tests/test_ad1185_config_profiles.py::test_supported_profile_boots_and_reads_a_file
 census:
-  measured_at_commit: AD-1440 (issue 2338) adds ward_room.room_listing_enabled, off by default and
-    armed nowhere, to the counts of BF-1170 (issue 2314); every other count is unchanged (that entry
-    measured 468, 248, 220, 85 and 163)
+  measured_at_commit: AD-1444 (issue 2316) adds proactive_cognitive.context_ages_enabled, off by
+    default and armed nowhere, to the counts of AD-1443 (issue 2320); every other count is unchanged
+    (that entry measured 470, 250, 220, 85 and 165)
   instrument: scripts/check_config_profiles.py default_false_flags() -- walks the nested Pydantic
     model tree from SystemConfig, each model type visited once per path, cycle-guarded. Armed
     counts compare against config/system.yaml loaded through load_config.
-  boolean_fields_reachable: 469
-  default_false: 249
+  boolean_fields_reachable: 471
+  default_false: 251
   default_true: 220
   default_false_armed_by_system_yaml: 85
-  default_false_never_armed: 164
+  default_false_never_armed: 166
   unattributable_deltas:
   - measure: default-OFF boolean count
     this_manifest: 202
@@ -169,6 +169,18 @@ flags:
     store; the real runtime emit, service and proactive think; the notice reaches a real agent's
     model while its ConcurrencyManager holds the proactive_think slot; the OFF tests prove
     the proactive params, tool list and wiring unchanged.
+  external_dependency: null
+  requires:
+  - proactive_cognitive.enabled
+  conflicts_with: []
+- path: proactive_cognitive.context_ages_enabled
+  kind: consent-gate
+  profiles: []
+  evidence_to_promote: Not promotable by a test. Arming it adds an age to each Ward Room item, alert
+    and event of a proactive think's prompt, and whether the crew then repeats or misses less is a
+    measurement on the running ship, which the Captain reads on issue 2316.
+    tests/test_ad1444_context_ages.py shows that the sections are unchanged while it is off and that
+    the ages and the line for a failed source reach both prompts while it is on.
   external_dependency: null
   requires:
   - proactive_cognitive.enabled
@@ -567,6 +579,18 @@ flags:
     tests/test_ad1440_look_into_an_open_room.py shows that the look itself makes no model call,
     changes nothing in the Ward Room and lists no direct message, and that neither analysis
     prompt offers it while it is off.
+  external_dependency: null
+  requires:
+  - ward_room.enabled
+  conflicts_with: []
+- path: ward_room.reply_source_enabled
+  kind: consent-gate
+  profiles: []
+  evidence_to_promote: Not promotable by a test. Arming it adds a paragraph to the prompt of a
+    proactive think that decided to reply, and whether the crew then names true sources is a
+    measurement on the running ship, which the Captain reads on issue 2320.
+    tests/test_ad1443_reply_source_and_edit_history.py shows that the prompt is unchanged while it
+    is off and that a named source reaches the next reader.
   external_dependency: null
   requires:
   - ward_room.enabled

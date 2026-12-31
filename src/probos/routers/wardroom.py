@@ -357,6 +357,7 @@ async def wardroom_create_post(thread_id: str, req: CreatePostRequest, runtime: 
                 thread_id=thread_id, author_id=req.author_id,
                 body=req.body, parent_id=req.parent_id,
                 author_callsign=author_callsign,
+                origin_ref=req.origin_ref,
             )
         return vars(post)
     except ValueError as e:

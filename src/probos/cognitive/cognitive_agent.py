@@ -37,6 +37,7 @@ from probos.cognitive.own_skills import own_skills_section  # AD-1379 S3a
 from probos.cognitive.action_accounting import CATEGORY as INTENDED_ACTIONS_CATEGORY, intended_tags, record_declared  # BF-934
 from probos.cognitive.action_billets import WITHDRAWN_MARKER, decision_billet  # BF-934; the marker: BF-1016
 from probos.cognitive.proposal_block import parse_proposal_block  # BF-934
+from probos.cognitive.context_ages import age_mark, not_read_lines  # AD-1444 (#2316)
 from probos.cognitive.cycle_cause import OUTCOME_ERROR, classify_cause, cycle_outcome, record_cycle_cause  # AD-1393 S1a
 from probos.cognitive.tiered_knowledge import TieredKnowledgeLoader
 from probos.dm_reply import ToolInvocations  # AD-1295 (#1087)
@@ -10247,9 +10248,10 @@ class CognitiveAgent(BaseAgent):
         context_parts = observation.get("_context_parts", {}) if observation else {}
         wr_activity = context_parts.get("ward_room_activity", [])
         wr_left_out = context_parts.get("ward_room_left_out", [])  # BF-1174 (#2312)
-        if not wr_activity and not wr_left_out:
+        wr_failed = not_read_lines(context_parts, "ward_room")  # AD-1444 (#2316)
+        if not wr_activity and not wr_left_out and not wr_failed:
             return None
-        wr_lines = ["Recent Ward Room discussion:"]
+        wr_lines = ["Recent Ward Room discussion:", *wr_failed]
         wr_lines.extend(f"  {notice}" for notice in wr_left_out)
         for a in wr_activity:
             prefix = "[thread]" if a.get("type") == "thread" else "[reply]"
@@ -10262,7 +10264,7 @@ class CognitiveAgent(BaseAgent):
             score_str = f" [+{score}]" if score > 0 else f" [{score}]" if score < 0 else ""
             channel = f" ({a['channel']})" if a.get("channel") else ""
             wr_lines.append(
-                f"  - {prefix}{ids}{score_str} {a.get('author', '?')}{channel}: "
+                f"  - {prefix}{ids}{score_str}{age_mark(a)} {a.get('author', '?')}{channel}: "
                 f"{a.get('body', '?')}"
             )
         # BF-1020 S2 (#1931): when an item here is cut, one line names the read that shows it whole.
@@ -10276,12 +10278,13 @@ class CognitiveAgent(BaseAgent):
     def _sensorium_situation_recent_alerts(self, observation: dict) -> str | None:
         context_parts = observation.get("_context_parts", {}) if observation else {}
         alerts = context_parts.get("recent_alerts", [])
-        if not alerts:
+        alerts_failed = not_read_lines(context_parts, "alerts")  # AD-1444 (#2316)
+        if not alerts and not alerts_failed:
             return None
-        alert_lines = ["Recent bridge alerts:"]
+        alert_lines = ["Recent bridge alerts:", *alerts_failed]
         for a in alerts:
             alert_lines.append(
-                f"  - [{a.get('severity', '?')}] {a.get('title', '?')} "
+                f"  - [{a.get('severity', '?')}]{age_mark(a)} {a.get('title', '?')} "
                 f"(from {a.get('source', '?')})"
             )
         return "\n".join(alert_lines)
@@ -10289,13 +10292,12 @@ class CognitiveAgent(BaseAgent):
     def _sensorium_situation_recent_events(self, observation: dict) -> str | None:
         context_parts = observation.get("_context_parts", {}) if observation else {}
         events = context_parts.get("recent_events", [])
-        if not events:
+        events_failed = not_read_lines(context_parts, "events")  # AD-1444 (#2316)
+        if not events and not events_failed:
             return None
-        event_lines = ["Recent system events:"]
+        event_lines = ["Recent system events:", *events_failed]
         for e in events:
-            event_lines.append(
-                f"  - [{e.get('category', '?')}] {e.get('event', '?')}"
-            )
+            event_lines.append(f"  - [{e.get('category', '?')}]{age_mark(e)} {e.get('event', '?')}")
         return "\n".join(event_lines)
 
     def _sensorium_situation_infrastructure(self, observation: dict) -> str | None:
@@ -12002,18 +12004,24 @@ class CognitiveAgent(BaseAgent):
 
             # Recent alerts
             alerts = context_parts.get("recent_alerts", [])
-            if alerts:
+            alerts_failed = not_read_lines(context_parts, "alerts")  # AD-1444 (#2316)
+            if alerts or alerts_failed:
                 pt_parts.append("Recent bridge alerts:")
+                pt_parts.extend(alerts_failed)
                 for a in alerts:
-                    pt_parts.append(f"  - [{a.get('severity', '?')}] {a.get('title', '?')} (from {a.get('source', '?')})")
+                    pt_parts.append(
+                        f"  - [{a.get('severity', '?')}]{age_mark(a)} {a.get('title', '?')} (from {a.get('source', '?')})"
+                    )
                 pt_parts.append("")
 
             # Recent events
             events = context_parts.get("recent_events", [])
-            if events:
+            events_failed = not_read_lines(context_parts, "events")  # AD-1444 (#2316)
+            if events or events_failed:
                 pt_parts.append("Recent system events:")
+                pt_parts.extend(events_failed)
                 for e in events:
-                    pt_parts.append(f"  - [{e.get('category', '?')}] {e.get('event', '?')}")
+                    pt_parts.append(f"  - [{e.get('category', '?')}]{age_mark(e)} {e.get('event', '?')}")
                 pt_parts.append("")
 
             # Recent Ward Room activity (AD-413)
@@ -12029,8 +12037,10 @@ class CognitiveAgent(BaseAgent):
                 ))
 
             wr_left_out = context_parts.get("ward_room_left_out", [])  # BF-1174 (#2312)
-            if wr_activity or wr_left_out:
+            wr_failed = not_read_lines(context_parts, "ward_room")  # AD-1444 (#2316)
+            if wr_activity or wr_left_out or wr_failed:
                 pt_parts.append("Recent Ward Room discussion in your department:")
+                pt_parts.extend(wr_failed)
                 pt_parts.extend(f"  {notice}" for notice in wr_left_out)
                 for a in wr_activity:
                     prefix = "[thread]" if a.get("type") == "thread" else "[reply]"
@@ -12041,7 +12051,9 @@ class CognitiveAgent(BaseAgent):
                         ids += f" post:{a['post_id'][:8]}"
                     score = a.get("net_score", 0)
                     score_str = f" [+{score}]" if score > 0 else f" [{score}]" if score < 0 else ""
-                    pt_parts.append(f"  - {prefix}{ids}{score_str} {a.get('author', '?')}: {a.get('body', '?')}")
+                    pt_parts.append(
+                        f"  - {prefix}{ids}{score_str}{age_mark(a)} {a.get('author', '?')}: {a.get('body', '?')}"
+                    )
                 pt_parts.append("")
 
             # BF-110: Active game state — show board so agent knows it's their turn

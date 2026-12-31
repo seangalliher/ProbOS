@@ -1,5 +1,29 @@
 # ProbOS Progress
 
+**AD-1444 (2026-12-31), #2316 -- the review prompt can say how old each item is, and that a source could not be read.** Slice A1; #2316 stays open.
+- **Why.** Ward Room items, alerts and events reached a crew member's prompt without a time, and a failed read looked like a quiet ship.
+- **Change.** Each item shows its age ("4m 12s ago"), computed by code from the item's own time when the context is gathered. A source whose read failed is named under its heading. Both forms of the proactive prompt use one helper, `cognitive/context_ages.py`.
+- **Setting.** `proactive_cognitive.context_ages_enabled`, off by default; off, those sections are unchanged.
+- **Limits.** Wall-clock age, as of the gather. It does not say how much of a source was seen. The prompt that answers a Ward Room message is not changed.
+- **Left on the issue.** "Complete up to" and the check before a reply (A2); tool readings, qualities, sent and seen (B).
+- **Shown by.** `tests/test_ad1444_context_ages.py`.
+
+**AD-1443 (2026-12-31), #2320 -- a Ward Room reply can name its source, and an edit keeps the earlier text.** #2320 stays open for a source that is an event.
+- **Why.** A reader could not tell a claim that was read somewhere from one that was made up, and an edit overwrote what a reply had said.
+- **Change.** `posts.origin_ref` holds `post:<id>` or `record:<path>@<revision>`. `ward_room_lookup` of a reply shows the source and its text, or that none was given. The table `post_earlier_bodies` keeps what a reply said before each edit; a trigger writes it with the edit, and another removes it with the reply. The prune archives both.
+- **Who sees a source.** The rules that guard the post or the record itself, asked for the author at the write and for the reader at each read. A hidden source reads as one that is gone.
+- **The crew's part.** `[SOURCE post:<id>]` or `[SOURCE record:<path>]` inside a `[REPLY]` block. `ward_room.reply_source_enabled`, off by default, teaches it to a proactive think that decided to reply.
+- **Limits.** Replies only, not a thread's opening post. Nothing in production edits a post yet. No screen shows a source. The Captain's erase (AD-754) does not reach the Ward Room.
+- **Shown by.** `tests/test_ad1443_reply_source_and_edit_history.py`.
+
+**AD-1442 (2026-12-31), #2336 -- the Captain's must-know list is a declared setting.** Ends #2336. Nothing acts on the list yet.
+- **Why.** #2318 (the whole-ship section) and #2323 (never prune) need one answer to "must everyone aboard know this?", and nothing in the ship gave one.
+- **Change.** `ward_room.must_know_kinds` names kinds of Ward Room thread out of six: alert, all_hands, captain_announcement, arrival, departure, major_decision. All six are the default, a recommended start that the Captain has not approved. An unknown or repeated kind stops the load. `ward_room/must_know.py` says from a thread's own columns which kinds it is, with no model and no I/O.
+- **Who changes it.** The config file only: the settings route, `/config set` and the agents' file tools refuse it. The next start appends one entry to the audit log, as best effort, if the kinds or their source (default or file) changed.
+- **Limits.** The ship does not verify who edited the file, and the entry does not say it (#2322 has the verified Captain mode). No thread is classed as a departure or a major decision, because no record says so. A post under the Captain's name is taken at its word until #2322.
+- **Open, for the Captain.** Approve the list before #2318 is turned on and before must-know items stop being pruned (#2323), and say what marks a major decision.
+- **Shown by.** `tests/test_ad1442_must_know_list.py`.
+
 **AD-1441 S1 (2026-12-31), #2342 -- the dream's trust credit can be turned off, and the sources of trust can be counted.** Part of #2342, which stays open for S2. No weight changes.
 - **Why.** Trust is meant to come from checked results. A dream credits any two episodes marked as successes, and most writers set that mark themselves. A weight of 0 did not turn it off: the call still dampened the next credit, wrote a history row and marked the episodes counted.
 - **Change.** A dream records no success while `trust_boost` is 0 or below, and no failure while `trust_penalty` is. Each side has its own weight. Both stay at 0.1.
