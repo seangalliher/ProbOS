@@ -2464,6 +2464,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         if (view && Boolean(view.metadata?.meeting_active)) claimStartedCall(unheld);
         if (view && view !== held) useStore.getState().setChatThread(view);
       }
+      // BF-1194 (#2034 F375): a `response` that is there and is not text is no reply. Nothing of it is stored: drawing such
+      // a row throws, and the next message would post an agent's row as history (a `system` row is left out).
+      if (data?.response && typeof data.response !== 'string') {
+        showSendLine(ANSWER_NOT_HANDLED);
+        return;
+      }
       // AD-809: the /personality slash command returns {system: true,
       // response: "Personality set to ..."}. Render as a system note
       // rather than an agent reply, and skip TTS.
