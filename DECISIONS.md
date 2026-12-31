@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1194 -- a reply that is not text is not stored as the agent's words (2026-12-31, #2034 F375)
+- **The rule.** In the profile's 1:1 chat, an OK answer whose `response` is there and is not text is no reply. Nothing of it is stored, drawn, spoken or posted as history, and the line above the composer says that the vessel answered and this page failed to handle the reply. The same holds for a vessel note.
+- **Where.** One check in the send, before both store writes and after the thread is taken from the answer, so the next message still goes to that thread.
+- **Not `(no response)`,** which the Ward Room writes in this case: that says in the crew member's name that they had nothing to say. An empty, missing or `null` `response` still gives it here, as before (a vessel note keeps `(personality command)`).
+- **Reach.** Injected-only: by reading, every return of the vessel's route gives text.
+- **What it does not cover.** The line does not say what the vessel sent. If the vessel stored a reply as text in the thread, the transcript shows that row when the thread is read, beside the line. The command line still stores an answer that is not text.
+
 ### BF-1193 -- a listener that throws does not keep the others from hearing of the speech mic label choice (2026-12-31, #2034 F349)
 - **The rule.** `setShowSpeechMicLabel` calls each listener in its own `try`. One that throws leaves a warning with its error and stays subscribed, and the others are still told. AD-1435 had recorded this guard, not built it.
 - **A warning, not silence.** The loop runs once per press of the switch, and a reader that shows an old state should leave a trace. The value and the stored choice are written before the loop, as before.
