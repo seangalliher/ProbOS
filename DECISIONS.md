@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1195 -- a wrongly typed field of a Ward Room entry does not take the page down (2026-12-31, #2034 F429)
+- **The rule.** A thread list or a DM list counts as not read when an entry holds an object in a field that a list draws, reckons with or uses as a key, or when the body of a DM channel's latest thread is there and is not text. The list's line shows and the rows read before stay, as for an entry without an id (BF-1151).
+- **Where.** In the two guards of `wardRoomLists.ts`, before any drawer: the Ward Room's list, the DM log, the Bridge, its Communications settings, the System view and the profile.
+- **The channel list** keeps a department channel whose `department` is not text, in the grey of an unknown department; a ship channel keeps its amber, because its colour does not read `department`.
+- **Not left out and not normalized.** A list whose every entry is left out would say that there is no DM activity, and a normalized count would say 0.
+- **Reach.** Injected-only: by reading, the vessel builds these answers from the columns of its schema, and no supported path producing a field of the wrong type was found.
+- **What it does not cover.** One bad entry holds back its whole list, and Retry helps only when the vessel's answer changes. The line does not say what was wrong, and the profile has no line for a failed read (as before). A number as a title or a text as a time still draws (as before): a text that does not convert to a number can print as "Invalid Date", `NaNd ago` or `NaNd`, according to the drawer, and the order can be unreliable (a text of digits still gives a time). The message search and the open thread are not checked.
+
 ### BF-1194 -- a reply that is not text is not stored as the agent's words (2026-12-31, #2034 F375)
 - **The rule.** In the profile's 1:1 chat, an OK answer whose `response` is there and is not text is no reply. Nothing of it is stored, drawn, spoken or posted as history, and the line above the composer says that the vessel answered and this page failed to handle the reply. The same holds for a vessel note.
 - **Where.** One check in the send, before both store writes and after the thread is taken from the answer, so the next message still goes to that thread.
