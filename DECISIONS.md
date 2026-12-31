@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1198 -- an error of the live screen share shows in the chat and in the screen's live place (2026-12-31, #2034 F469)
+- **The rule.** The screen store's `error` shows in three places: Settings, a bar with DISMISS where SCREEN LIVE stands, and a line under the chat's composer row, which describes the screen control. The bar's text is the one `role="alert"` of a screen error; no spoken announcement is promised.
+- **The order.** After a 503 the share stops first and its text is set afterwards. Every other stop still clears the text, and so does the next start. A 503 whose body is `null` gives a text too.
+- **One bar for two sources.** The camera's error bar and the screen's are drawn by one function of the indicator, each in its own step of the corner stack. The hearing block steps clear of both.
+- **What it does not cover.** The texts keep their technical words, and a picker that he dismisses is expected to read as a refusal. There is one share and one text for the page, so the line shows in every open chat. A chat that was left while sharing asks again when it is opened, so a text can show there without a press. A share that ends because the browser reports it leaves no text. After DISMISS the focus falls to the page (by reading).
+
 ### BF-1197 -- the Clinical view reads the crew roster once, not without end (2026-12-31, #2034 F466)
 - **The rule.** Personnel's Clinical view reads `/api/crew/roster` once each time it is mounted, that is, each time the view is chosen. Its fallback is the page's own `fetch`, by BF-1176's rule for components that take an injected `fetch`; a passed `fetchImpl` is still used in its place.
 - **Why one read.** The Role picker and Tool Certifications beside it read their roster when they are first shown. The loop was no design: each answer started the next read, after a failed read as well, and by reading it went on while Personnel was shut with Clinical chosen.
