@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1185 -- a key typed in a select, in the code editor or in the driven browser does not start the command line, and a letter typed beside the line is not kept (2026-12-31, #2034 F461, F462)
+- **The rule for a key.** The desktop's type-to-focus handler passes on no key that an element has cancelled, and no key while an input, a textarea, a select or an element with `role="textbox"` has the focus.
+- **The code editor.** Monaco 0.58.0 focuses a `div` where the browser has `EditContext`, and sets the role itself. An upgrade that drops the role would bring the defect back.
+- **The rule for a stored letter.** The command line consumes it always. If the line is already shown, the letter is dropped: it is not put into the line, as before, and it no longer brings the line back.
+- **What it does not cover.** Space on a disclosure or on an audio player outside the command line, which the browser acts on after the listeners. Full-window layers that do not say that they are modal.
+- **Rejected.** A rule for content-editable elements (the page's own source has none), and putting the dropped letter into the line (a new behaviour that needs its own decision).
+
 ### BF-1184 -- a clinical note typed about one crew member stays with that crew member (2026-12-31, #2034)
 - **The rule.** In Personnel's Clinical view, the note's text and its failed save are kept by crew member (`useMemberState`). An answer changes only what is its own, except a 403 on a read (below).
 - **Late answers.** The panel remembers its newest selection. A read is applied only if its selection is still the newest one; before, a slow read could show one crew member's streams and confidential notes under another's name. A saved note is added to the list only while its crew member is shown, and once; the list is read again at each selection. A 403 on a read still swaps the whole panel, because for the Captain's page it is about the caller and not about the crew member; a 403 on a save shows that crew member's failed-save line, as before.
