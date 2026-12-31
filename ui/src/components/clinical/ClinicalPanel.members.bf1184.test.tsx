@@ -1,8 +1,8 @@
 /** BF-1184 (#2034): in the Clinical view, what is typed, saved and read about one crew member stays with that one. The panel is real
  * and its `fetchImpl` is doubled: each answer is a new object with the fields the vessel sends (src/probos/routers/counselor.py),
- * made when the request is made. A request that is not listed fails the case. BF-1190 (the last describe): one save at a time for
- * each crew member. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ * made when the request is made. A request that is not listed fails the case. BF-1190 (the second describe): one save at a time for
+ * each crew member. BF-1197 (the last describe): the roster is read once, also through the page's own `fetch`. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import ClinicalPanel from './ClinicalPanel';
@@ -368,5 +368,90 @@ describe('BF-1190: Save Note sends one request at a time for each crew member', 
     expect(writes).toHaveLength(1);
     await give();
     expect(listed()).toEqual(['Slept badly.', OLD_X]);
+  });
+});
+
+describe('BF-1197: the roster is read once for each mount', () => {
+  const ROSTER = 'GET /api/crew/roster';
+  /** The double answers this many reads of the roster and leaves the next one open, so that code that reads without end stops. */
+  const ANSWERED = 10;
+  /** What was asked through the page's own `fetch`. */
+  let asked: string[] = [];
+
+  /** A `fetch` that writes each request to `log` and passes it on to the double. */
+  const noting = (log: string[]): typeof fetch => (input: RequestInfo | URL, init?: RequestInit) => {
+    log.push(`${init?.method ?? 'GET'} ${String(input)}`);
+    return network(input, init);
+  };
+  const serve = (route: Route): void => {
+    let reads = 0;
+    routes.set(ROSTER, (body) => {
+      reads += 1;
+      if (reads <= ANSWERED) return route(body);
+      return new Promise<Answer>((resolve) => { releases.push(() => resolve(answer({}, 503))); });
+    });
+  };
+  /** Each awaited `act` ends only when no work of React is left, and waits for at least one more task of the event loop. */
+  const turns = async (): Promise<void> => {
+    for (let turn = 0; turn < 5; turn += 1) await act(async () => {});
+  };
+
+  beforeEach(async () => {
+    asked = [];
+    const works = routes.get(ROSTER) as Route;
+    const crew = async (): Promise<unknown> => ((await (await works('')).json()) as { crew: unknown }).crew;
+    expect(await crew(), 'premise: each answer holds a new list').not.toBe(await crew());
+    serve(works);
+    vi.stubGlobal('fetch', noting(asked));
+  });
+
+  // Runs before the file's own afterEach, which then releases a read that was left open: an unmounted panel drops that answer.
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('R-1 a good answer lists the crew, and neither time, a selection nor a typed note reads the roster again', async () => {
+    render(<ClinicalPanel />);
+    await turns();
+    expect(asked[0], 'premise: the page\'s own fetch was used').toBe(ROSTER);
+    expect(asked).toEqual([ROSTER]);
+    expect(screen.queryByTestId('clinical-agent-row-x')).not.toBeNull();
+
+    await turns();
+    expect(asked).toEqual([ROSTER]);
+
+    await select('x');
+    type('Slept badly.');
+    await turns();
+    expect(duties(), 'premise: X was read and is shown').toContain('3 executions');
+    expect(asked).toEqual([ROSTER, X_READ, 'GET /api/counselor/notes/x']);
+  });
+
+  it.each([
+    { what: 'an error (500)', reply: (): Promise<Answer> => Promise.resolve(answer({}, 500)) },
+    { what: 'no answer', reply: (): Promise<Answer> => Promise.reject(new TypeError('Failed to fetch')) },
+  ])('R-2 [$what] a failed read shows the empty line and is not repeated', async ({ reply }) => {
+    serve(reply);
+    render(<ClinicalPanel />);
+    await turns();
+    expect(asked[0], 'premise: the page\'s own fetch was used').toBe(ROSTER);
+    expect(asked).toEqual([ROSTER]);
+    expect(screen.queryByTestId('clinical-roster-empty')?.textContent).toBe('No crew aboard');
+
+    await turns();
+    expect(asked).toEqual([ROSTER]);
+  });
+
+  it('R-3 a passed fetchImpl is used in place of the page\'s fetch, and a new one is asked once', async () => {
+    const passed: string[] = [];
+    const { rerender } = render(<ClinicalPanel fetchImpl={noting(passed)} />);
+    await turns();
+    expect(passed).toEqual([ROSTER]);
+
+    rerender(<ClinicalPanel fetchImpl={noting(passed)} />);
+    await turns();
+    expect(passed).toEqual([ROSTER, ROSTER]);
+    expect(asked).toEqual([]);
   });
 });
