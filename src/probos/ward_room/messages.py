@@ -163,7 +163,7 @@ class MessageStore:
     async def create_post(
         self, thread_id: str, author_id: str, body: str,
         parent_id: str | None = None, author_callsign: str = "",
-        *, grounding: str = "", wakes_crew: bool = True,
+        *, grounding: str = "", wakes_crew: bool = True, origin_ref: str | None = None,
     ) -> WardRoomPost:
         """Reply to thread or nested reply to post, and return the post once its commit completed.
 
@@ -171,6 +171,7 @@ class MessageStore:
         means the post is stored and an ``Exception`` means the commit did not complete. A cancellation propagates.
         BF-1131 (#2165 M1): ``wakes_crew=False`` marks the post's event, and the router then notifies nobody of it.
         The mark is in the event because the event is sent before this returns, so the caller cannot name the post.
+        AD-1443 (#2320): ``origin_ref`` is stored as given; ``WardRoomService`` has asked whether the author may read it.
         """
         if not self._db:
             raise ValueError("Ward Room not initialized")
@@ -242,13 +243,13 @@ class MessageStore:
         post = WardRoomPost(
             id=str(uuid.uuid4()), thread_id=thread_id, parent_id=parent_id,
             author_id=author_id, body=body, created_at=now,
-            author_callsign=author_callsign,
+            author_callsign=author_callsign, origin_ref=origin_ref,
         )
         await self._db.execute(
-            "INSERT INTO posts (id, thread_id, parent_id, author_id, body, created_at, author_callsign) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO posts (id, thread_id, parent_id, author_id, body, created_at, author_callsign, origin_ref) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (post.id, post.thread_id, post.parent_id, post.author_id,
-             post.body, post.created_at, post.author_callsign),
+             post.body, post.created_at, post.author_callsign, post.origin_ref),
         )
 
         # Update thread reply_count and last_activity
@@ -512,13 +513,16 @@ class MessageStore:
             }
 
     async def edit_post(self, post_id: str, author_id: str, new_body: str) -> WardRoomPost:
-        """Edit own post. Only original author can edit."""
+        """Edit own post. Only original author can edit.
+
+        AD-1443 (#2320): the table's own trigger keeps the earlier text, in the same statement as the update.
+        """
         if not self._db:
             raise ValueError("Ward Room not initialized")
 
         async with self._db.execute(
             "SELECT id, thread_id, parent_id, author_id, body, created_at, edited_at, "
-            "deleted, delete_reason, deleted_by, net_score, author_callsign "
+            "deleted, delete_reason, deleted_by, net_score, author_callsign, origin_ref "
             "FROM posts WHERE id = ?", (post_id,)
         ) as cursor:
             row = await cursor.fetchone()
@@ -538,7 +542,7 @@ class MessageStore:
             id=row[0], thread_id=row[1], parent_id=row[2], author_id=row[3],
             body=new_body, created_at=row[5], edited_at=now,
             deleted=bool(row[7]), delete_reason=row[8], deleted_by=row[9],
-            net_score=row[10], author_callsign=row[11],
+            net_score=row[10], author_callsign=row[11], origin_ref=row[12],
         )
 
     # ------------------------------------------------------------------

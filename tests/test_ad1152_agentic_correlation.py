@@ -296,6 +296,8 @@ async def _off_observation(
     assert config["ward_room"].pop("message_receipts_enabled") is False
     # AD-1440 (#2338) adds the switch of the room listing after this capture. Off, no prompt changes.
     assert config["ward_room"].pop("room_listing_enabled") is False
+    # AD-1443 (#2320) adds the switch that teaches the crew to name a source, off, after this capture.
+    assert config["ward_room"].pop("reply_source_enabled") is False
     # AD-1442 (#2336) adds the Captain's must-know list after this capture. Nothing acts on it.
     assert config["ward_room"].pop("must_know_kinds") == [
         "alert", "all_hands", "captain_announcement", "arrival", "departure", "major_decision",

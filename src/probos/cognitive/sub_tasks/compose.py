@@ -708,6 +708,13 @@ class ComposeHandler:
             agent_work_block = agent_work_instructions(self._runtime)
             if agent_work_block:
                 system_prompt += f"\n\n{agent_work_block}"
+        # AD-1443 (#2320): how to name a source, only for a proactive think that decided to reply: its [REPLY] block is
+        # where the tag is read. Byte-identical while ward_room.reply_source_enabled is off.
+        if mode_key == "proactive_observation" and "ward_room_reply" in decided_actions(prior_results):
+            from probos.ward_room.origins import REPLY_SOURCE_NOTE, reply_source_enabled
+
+            if reply_source_enabled(self._runtime):
+                system_prompt += f"\n\n{REPLY_SOURCE_NOTE}"
 
         # Make LLM call
         request = LLMRequest(

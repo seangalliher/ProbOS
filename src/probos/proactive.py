@@ -39,6 +39,7 @@ from probos.cognitive.ward_room_read_shadow import (  # AD-1438 (#2311)
     READ_THOUGHT,
     WardRoomReadShadow,
 )
+from probos.ward_room.origins import ORIGIN_REFUSED, take_source  # AD-1443 (#2320)
 from probos.ward_room.unread import (  # BF-1174 (#2312)
     MAX_WINDOW_ITEMS,
     NO_REPLY_NEEDED,
@@ -4408,7 +4409,8 @@ class ProactiveCognitiveLoop:
 
         for match in pattern.finditer(text):
             thread_id = match.group(1)
-            reply_body = match.group(2).strip()
+            # AD-1443 (#2320): the source tag comes off before anything below reads the reply.
+            reply_body, source = take_source(match.group(2).strip())
             if not reply_body:
                 continue
 
@@ -4508,12 +4510,32 @@ class ProactiveCognitiveLoop:
                     )
                     continue
 
-                await rt.ward_room.create_post(
-                    thread_id=thread_id,
-                    author_id=agent.id,
-                    body=reply_body,
-                    author_callsign=callsign or agent.agent_type,
+                origin = await rt.ward_room.readable_origin(agent.id, source) if source else None
+                unsourced = (
+                    "AD-1443: a reply by %s to thread %s names a source it cannot read; it is posted without one"
                 )
+                if source and origin is None:  # AD-1443: the reply is worth more than its tag, so it is posted
+                    logger.info(unsourced, agent.id, thread_id[:8])
+                try:
+                    await rt.ward_room.create_post(
+                        thread_id=thread_id,
+                        author_id=agent.id,
+                        body=reply_body,
+                        **({"origin_ref": origin} if origin else {}),
+                        author_callsign=callsign or agent.agent_type,
+                    )
+                except ValueError as refused:
+                    # AD-1443: create_post asks again, and the source can be gone by then. Only that refusal is
+                    # answered with a post without it; any other failure is the reply's own.
+                    if str(refused) != ORIGIN_REFUSED:
+                        raise
+                    logger.info(unsourced, agent.id, thread_id[:8])
+                    await rt.ward_room.create_post(
+                        thread_id=thread_id,
+                        author_id=agent.id,
+                        body=reply_body,
+                        author_callsign=callsign or agent.agent_type,
+                    )
                 # BF-237: Mark budget as spent after successful post
                 if post_budget is not None:
                     post_budget.spent = True

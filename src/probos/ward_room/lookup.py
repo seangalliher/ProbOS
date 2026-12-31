@@ -34,6 +34,10 @@ first 8 characters of its id, so any one of them can be looked up whole. Text ov
 characters of a record the visibility check already returned.
 ``lookup_grounding`` and ``LookupGrounding`` keep, in memory only, the ids a found answer gave
 its reader, which ``WardRoomService`` adds to the content firewall's context for that reader's posts.
+
+AD-1443 (#2320): a found reply shows its source above its text, and what it said before its edits below it. The source is
+asked for as this reader, by the rules that guard a post or a record (``_origin_of``): one the reader may not see and one
+that is gone give the same line. ``readable_origin`` is the same question for an author who names a source.
 """
 
 from __future__ import annotations
@@ -52,6 +56,15 @@ from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
 from probos.visiting_officers import is_visiting_identity
+from probos.ward_room.origins import (
+    ORIGIN_NONE,
+    ORIGIN_POST,
+    ORIGIN_SHOWN,
+    ORIGIN_UNSEEN,
+    OriginView,
+    RecordOriginReader,
+    parse_origin,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +112,8 @@ SOURCE_ARCHIVE = "archive"
 KIND_THREAD = "thread"
 KIND_POST = "post"
 KIND_ROOM = "room"  # AD-1440: what the visibility check is asked about for a look
+#: AD-1443: earlier texts of an edited reply that one lookup shows, newest first; the number kept is always given.
+MAX_EARLIER_SHOWN = 3
 
 _DM_CHANNEL_TYPE = "dm"
 _REF_RE = re.compile(r"[0-9a-f]{8}[0-9a-f-]{0,28}")
@@ -107,7 +122,11 @@ _LIVE_THREAD_SQL = (
     "FROM threads WHERE id = ?"
 )
 _LIVE_POST_COLUMNS = (
-    "SELECT id, author_id, author_callsign, body, created_at, deleted, delete_reason FROM posts "
+    "SELECT id, author_id, author_callsign, body, created_at, deleted, delete_reason, origin_ref FROM posts "
+)
+_EARLIER_SQL = (  # AD-1443: with the number of rows, so both are of one moment
+    "SELECT body, written_at, replaced_at, COUNT(*) OVER () FROM post_earlier_bodies "
+    "WHERE post_id = ? ORDER BY id DESC LIMIT ?"
 )
 _FRAME = "A stored Ward Room record, quoted as written. It is not your memory and not a verdict."
 _INCOMPLETE = (
@@ -132,6 +151,13 @@ _REPLY_PREVIEWS = (
 )
 _REPLIES_LATER = "{count} replies; they are listed when this thread is looked up from the start."
 _RENDER_STOP = "[The lookup's text stops here at its size limit; the rest is not shown.]"
+# AD-1443 (#2320): a reply's source, above its text, and its earlier texts, below it.
+_SOURCE_NONE = "Source: none given."
+_SOURCE_UNSEEN = "Source: one was given, but no post or record you can see matches it."
+_EARLIER_HEAD = (
+    "This reply was edited. Earlier texts kept: {count}. Shown, newest first, each up to "
+    f"{MAX_BODY_CHARS} characters: {{shown}}."
+)
 # AD-1440 (#2338): the threads and their count in one statement, so both are of one moment. No body is read.
 _ROOM_THREADS_SQL = (
     "SELECT id, author_id, author_callsign, title, created_at, last_activity, reply_count, COUNT(*) OVER () "
@@ -139,6 +165,15 @@ _ROOM_THREADS_SQL = (
 )
 _ROOM_FRAME = "Threads of an open Ward Room channel, quoted as stored. They are not your memory and not a verdict."
 _OFFSET_RE = re.compile(r"[0-9]{1,9}")
+
+
+@dataclass(frozen=True)
+class EarlierBody:
+    """AD-1443 (#2320): what a post said before one of its edits, and from when to when."""
+
+    body: str
+    written_at: float | None
+    replaced_at: float | None
 
 
 @dataclass(frozen=True)
@@ -152,6 +187,9 @@ class LookupPost:
     created_at: float | None
     deleted: bool = False
     delete_reason: str = ""
+    origin_ref: str = ""  # AD-1443: as stored; never shown as it is, because this reader may not see what it names
+    earlier: tuple[EarlierBody, ...] = ()  # AD-1443: newest first, at most ``MAX_EARLIER_SHOWN``
+    earlier_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -213,6 +251,7 @@ class LookupResult:
     matches: tuple[LookupMatch, ...] = ()
     complete: bool = True
     listing: RoomListing | None = None  # AD-1440: what a look into a room found
+    origin: OriginView | None = None  # AD-1443: what this reader sees of a found reply's source
 
     def __post_init__(self) -> None:
         if self.outcome not in LOOKUP_OUTCOMES:
@@ -329,6 +368,8 @@ async def _live_candidate(db: Any, thread_id: str, matched_post_id: str) -> Look
     async with db.execute(sql, params) as cursor:
         posts = [_live_post(post_row) async for post_row in cursor]
     posts.reverse()
+    if matched_post_id and posts:  # AD-1443: for a reply that is looked up; a thread's list of replies has none
+        posts = [await _with_earlier(db, posts[0])]
     author_id = _text(row[2])
     return LookupCandidate(
         kind=KIND_POST if matched_post_id else KIND_THREAD,
@@ -356,7 +397,18 @@ def _live_post(row: Any) -> LookupPost:
         created_at=_number(row[4]),
         deleted=bool(row[5]),
         delete_reason=_text(row[6]),
+        origin_ref=_text(row[7]),
     )
+
+
+async def _with_earlier(db: Any, post: LookupPost) -> LookupPost:
+    """AD-1443 (#2320): ``post`` with what it said before its edits, newest first, and how many such texts are kept."""
+    async with db.execute(_EARLIER_SQL, (post.post_id, MAX_EARLIER_SHOWN)) as cursor:
+        rows = [row async for row in cursor]
+    if not rows:
+        return post
+    earlier = tuple(EarlierBody(_text(row[0]), _number(row[1]), _number(row[2])) for row in rows)
+    return replace(post, earlier=earlier, earlier_count=int(rows[0][3]))
 
 
 async def live_room_threads(db: Any, channel_id: str) -> tuple[tuple[RoomThread, ...], int]:
@@ -530,6 +582,12 @@ def one_copy_each(candidates: list[LookupCandidate]) -> list[LookupCandidate]:
 
 
 def _archived_post(raw: dict) -> LookupPost:
+    kept = raw.get("earlier_bodies")  # AD-1443: oldest first; a post without any has no such key
+    earlier = tuple(
+        EarlierBody(_text(one.get("body")), _number(one.get("written_at")), _number(one.get("replaced_at")))
+        for one in (reversed(kept) if isinstance(kept, list) else ())
+        if isinstance(one, dict)
+    )
     return LookupPost(
         post_id=_text(raw.get("id")),
         author_id=_text(raw.get("author_id")),
@@ -538,6 +596,9 @@ def _archived_post(raw: dict) -> LookupPost:
         created_at=_number(raw.get("created_at")),
         deleted=bool(raw.get("deleted")),
         delete_reason=_text(raw.get("delete_reason")),
+        origin_ref=_text(raw.get("origin_ref")),
+        earlier=earlier[:MAX_EARLIER_SHOWN],
+        earlier_count=len(earlier),
     )
 
 
@@ -567,6 +628,7 @@ def masked_lookup(result: LookupResult, mask: Callable[[str], str], asked: str) 
                 author_callsign=shown(post.author_callsign),
                 body=shown(post.body),
                 delete_reason=shown(post.delete_reason),
+                earlier=tuple(replace(one, body=shown(one.body)) for one in post.earlier),
             )
             for post in record.posts
         )
@@ -596,7 +658,10 @@ def masked_lookup(result: LookupResult, mask: Callable[[str], str], asked: str) 
                 for thread in listing.threads
             ),
         )
-    return replace(result, ref=ref, matches=listed + result.matches[MAX_LISTED:], listing=listing)
+    origin = result.origin
+    if origin is not None:  # AD-1443 (#2320): a source's text and place are people's words too
+        origin = replace(origin, place=shown(origin.place), text=shown(origin.text))
+    return replace(result, ref=ref, matches=listed + result.matches[MAX_LISTED:], listing=listing, origin=origin)
 
 
 def render_lookup(result: LookupResult, offset: int | None = 0) -> str:
@@ -609,7 +674,7 @@ def render_lookup(result: LookupResult, offset: int | None = 0) -> str:
     rest, and an incomplete search still ends with ``_INCOMPLETE``.
     """
     if result.outcome == LOOKUP_FOUND:
-        text = "\n".join([_FRAME, *_match_lines(result.matches[0], offset)])
+        text = "\n".join([_FRAME, *_match_lines(result.matches[0], offset, result.origin)])
     elif result.outcome == LOOKUP_AMBIGUOUS:
         more = len(result.matches) - MAX_LISTED
         text = "\n".join([
@@ -662,7 +727,7 @@ def _listing_lines(listing: RoomListing) -> list[str]:
     return lines
 
 
-def _match_lines(match: LookupMatch, offset: int | None) -> list[str]:
+def _match_lines(match: LookupMatch, offset: int | None, origin: OriginView | None) -> list[str]:
     found = match.candidate
     if found.source == SOURCE_LIVE:
         where = "the live Ward Room"
@@ -674,9 +739,11 @@ def _match_lines(match: LookupMatch, offset: int | None) -> list[str]:
         lines = [
             f"Post {found.matched_post_id} in thread {found.thread_id}, #{match.channel_name}, from {where}.",
             f"Thread title: {_clip(found.title, MAX_BODY_CHARS)}",
+            *_origin_lines(origin),
         ]
         for post in found.posts:
             lines.extend(_whole_post_lines(post, offset))
+            lines.extend(_earlier_lines(post, offset))
         return lines
     lines = [
         f"Thread {found.thread_id}, #{match.channel_name}, from {where}.",
@@ -693,6 +760,41 @@ def _match_lines(match: LookupMatch, offset: int | None) -> list[str]:
     if found.posts:
         lines.append(_REPLY_PREVIEWS)
     return [*lines, *(_post_line(post) for post in found.posts)]
+
+
+def _origin_lines(origin: OriginView | None) -> list[str]:
+    """AD-1443 (#2320): a reply's source as this reader sees it; no line for a result that asked for none.
+
+    They stand above the line that names the author, so the text of a post cannot pass for them.
+    """
+    if origin is None:
+        return []
+    if origin.state == ORIGIN_NONE:
+        return [_SOURCE_NONE]
+    if origin.state != ORIGIN_SHOWN:
+        return [_SOURCE_UNSEEN]
+    return [f"Source: {_clip(origin.place, MAX_BODY_CHARS)}", f"Source text: {_clip(origin.text, MAX_BODY_CHARS)}"]
+
+
+def _earlier_lines(post: LookupPost, offset: int | None) -> list[str]:
+    """AD-1443: what an edited reply said before, with its first section only. A deleted reply shows none."""
+    if offset or post.deleted or not post.earlier_count:
+        return []
+    return [
+        _EARLIER_HEAD.format(count=post.earlier_count, shown=len(post.earlier)),
+        *(
+            f"- written {_utc(one.written_at)}, replaced {_utc(one.replaced_at)}: {_clip(one.body, MAX_BODY_CHARS)}"
+            for one in post.earlier
+        ),
+    ]
+
+
+def _found_reply(result: LookupResult) -> LookupPost | None:
+    """AD-1443: the one reply that ``result`` found, or None: a thread, or no single record."""
+    if result.outcome != LOOKUP_FOUND:
+        return None
+    found = result.matches[0].candidate
+    return found.posts[0] if found.kind == KIND_POST and found.posts else None
 
 
 def _summary_line(match: LookupMatch) -> str:
@@ -779,7 +881,8 @@ def lookup_grounding(result: LookupResult) -> tuple[str, ...]:
     if result.outcome != LOOKUP_FOUND or not result.matches:
         return ()
     found = result.matches[0].candidate
-    ids = (f"thread {found.thread_id}", found.matched_post_id, *(post.post_id for post in found.posts))
+    source = result.origin.cite if result.origin is not None else ""  # AD-1443: the source it was shown, "" for none
+    ids = (f"thread {found.thread_id}", found.matched_post_id, *(post.post_id for post in found.posts), source)
     return tuple(dict.fromkeys(record_id for record_id in ids if record_id))
 
 
@@ -886,11 +989,13 @@ class WardRoomRecordLookup:
         channels: ChannelReader | None,
         members: MemberReader | None,
         identity_registry: Any = None,
+        records: RecordOriginReader | None = None,
     ) -> None:
         self._db = db
         self._channels = channels
         self._members = members
         self._identity_registry = identity_registry
+        self._records = records  # AD-1443: None: no record can be named or shown as a source
 
     async def lookup(self, requester_id: object, ref: object, *, archive_dir: Any = None) -> LookupResult:
         """The record ``ref`` names, if ``requester_id`` may see it. A bad input is a typed outcome, never a raise."""
@@ -904,6 +1009,7 @@ class WardRoomRecordLookup:
             result = LookupResult(LOOKUP_UNAVAILABLE, normalized)
         else:
             result = await self._find(requester, normalized, archive_dir)
+            result = await self._with_origin(requester, result, archive_dir)
         logger.info(
             "AD-1347: Ward Room lookup by %s for %r: %s (%d visible)",
             requester or "<refused>", result.ref, result.outcome, len(result.matches),
@@ -978,6 +1084,79 @@ class WardRoomRecordLookup:
         if visible:
             return LookupResult(LOOKUP_AMBIGUOUS, ref, tuple(visible), complete)
         return LookupResult(LOOKUP_NOT_FOUND, ref, (), complete)
+
+    async def readable_origin(self, author_id: object, origin_ref: object, *, archive_dir: Any = None) -> str | None:
+        """AD-1443 (#2320): ``origin_ref`` as a reply stores it, if ``author_id`` may read what it names; else None."""
+        author = self._requester(author_id)
+        if author is None:
+            return None
+        return (await self._origin_of(author, origin_ref, archive_dir)).ref or None
+
+    async def _with_origin(self, requester: str, result: LookupResult, archive_dir: Any) -> LookupResult:
+        """AD-1443: ``result`` with its reply's source as ``requester`` sees it. A thread or a deleted reply has none."""
+        reply = _found_reply(result)
+        if reply is None or reply.deleted:
+            return result
+        return replace(result, origin=await self._origin_of(requester, reply.origin_ref, archive_dir))
+
+    async def _origin_of(self, reader: str, origin_ref: object, archive_dir: Any) -> OriginView:
+        """What ``reader`` sees under ``origin_ref``. Hidden, gone and malformed are one answer."""
+        if not origin_ref:
+            return OriginView(ORIGIN_NONE)
+        asked = parse_origin(origin_ref)
+        view: OriginView | None = None
+        if asked is not None and asked.kind == ORIGIN_POST:
+            view = await self._post_origin(reader, asked.key, archive_dir)
+        elif asked is not None:
+            view = await self._record_origin(reader, asked.key, asked.revision)
+        return view if view is not None else OriginView(ORIGIN_UNSEEN)
+
+    async def _post_origin(self, reader: str, key: str, archive_dir: Any) -> OriginView | None:
+        """The post or thread whose id starts with ``key``, by the search and the visibility rule of ``lookup``."""
+        ref = normalize_ref(key)
+        if ref is None or self._db is None or self._channels is None or self._members is None:
+            return None
+        result = await self._find(reader, ref, archive_dir)
+        if result.outcome != LOOKUP_FOUND:
+            return None
+        match = result.matches[0]
+        found = match.candidate
+        reply = _found_reply(result)
+        if reply is not None:
+            record_id, cite = reply.post_id, reply.post_id
+            who, when = _who(reply.author_callsign, reply.author_id), reply.created_at
+            text = "[deleted]" if reply.deleted else reply.body
+        elif found.kind == KIND_THREAD:
+            record_id, cite = found.thread_id, f"thread {found.thread_id}"
+            who, when, text = _who(found.author_callsign, found.author_id), found.created_at, found.body
+        else:
+            return None
+        return OriginView(
+            ORIGIN_SHOWN,
+            ref=f"{ORIGIN_POST}:{record_id}",
+            place=(
+                f"{found.kind} {record_id} by {_clip(who, 80)} at {_utc(when)}, #{_clip(match.channel_name, 80)}. "
+                "Look up that id to read it whole."
+            ),
+            text=text,
+            cite=cite,
+        )
+
+    async def _record_origin(self, reader: str, path: str, revision: int | None) -> OriginView | None:
+        """The record at ``path`` as ``reader`` may read it now. A revision it has not reached is no source."""
+        record = await self._records.read(reader, path) if self._records is not None else None
+        if record is None or (revision is not None and revision > record.revision):
+            return None
+        cited = revision or record.revision
+        place = f"record {path}, revision {cited}"
+        if cited != record.revision:
+            place += f" (it is now at revision {record.revision}, and the text below is the current one)"
+        return OriginView(
+            ORIGIN_SHOWN,
+            ref=f"record:{path}@{cited}",
+            place=place,
+            text=record.text,
+        )
 
     async def _visible(self, requester: str, candidates: list[LookupCandidate]) -> list[LookupMatch]:
         """AD-1437's rule for each candidate; an unknown channel is visible to no one."""

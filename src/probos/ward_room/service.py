@@ -23,6 +23,7 @@ from probos.visiting_officers import (
 )
 from probos.ward_room.channels import ChannelManager
 from probos.ward_room.lookup import LookupGrounding, LookupResult, WardRoomRecordLookup, lookup_grounding
+from probos.ward_room.origins import ORIGIN_REFUSED, RecordOriginReader
 from probos.ward_room.messages import MessageStore
 from probos.ward_room.models import (
     WardRoomChannel,
@@ -81,6 +82,7 @@ class WardRoomService(EventEmitterMixin):
         self._visiting_officers: Any = None  # BF-903: AD-701's registry, attached by finalize when it is on
         self._archive_dir: Any = None  # AD-1347 S4: where the prune writes its archive; set by start_prune_loop
         self._lookup_grounding = LookupGrounding()  # BF-1020 S2: the ids each reader's found lookups returned
+        self._record_origins: RecordOriginReader | None = None  # AD-1443: see attach_record_origins
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -123,6 +125,11 @@ class WardRoomService(EventEmitterMixin):
                 await self._db.execute("ALTER TABLE threads ADD COLUMN max_responders INTEGER NOT NULL DEFAULT 0")
             except sqlite3.OperationalError:
                 pass
+            # AD-1443 (#2320): a reply's source, for a table made before it. Asked for first, so a failed ALTER is raised.
+            async with self._db.execute("PRAGMA table_info(posts)") as cursor:
+                post_columns = {row[1] async for row in cursor}
+            if "origin_ref" not in post_columns:
+                await self._db.execute("ALTER TABLE posts ADD COLUMN origin_ref TEXT")
             # AD-485: archived flag for DM message archival
             try:
                 await self._db.execute("ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
@@ -504,7 +511,26 @@ class WardRoomService(EventEmitterMixin):
         return WardRoomRecordLookup(
             db=self._db, channels=self._channels, members=self._messages,
             identity_registry=self._identity_registry,
+            records=self._record_origins,
         )
+
+    def attach_record_origins(self, records: RecordOriginReader | None) -> None:
+        """AD-1443 (#2320): let a reply name a Ship's Records entry as its source. Without it none can be named or shown."""
+        self._record_origins = records
+
+    async def readable_origin(self, author_id: str, origin_ref: str) -> str | None:
+        """AD-1443: ``origin_ref`` as a reply by ``author_id`` stores it, or None when that author cannot read it."""
+        return await self._record_lookup().readable_origin(author_id, origin_ref, archive_dir=self._archive_dir)
+
+    async def _checked_origin(self, author_id: str, origin_ref: str | None) -> str | None:
+        """AD-1443: the source to store. None or "" is none given; one the author cannot read raises ``ValueError``."""
+        if not origin_ref:
+            return None
+        readable = await self.readable_origin(author_id, origin_ref)
+        if readable is None:
+            logger.info("AD-1443: a reply by %s names a source it cannot read; it is refused", author_id)
+            raise ValueError(ORIGIN_REFUSED)
+        return readable
 
     # ------------------------------------------------------------------
     # Message delegation
@@ -514,12 +540,14 @@ class WardRoomService(EventEmitterMixin):
         self, thread_id: str, author_id: str, body: str,
         parent_id: str | None = None, author_callsign: str = "",
         *, wakes_crew: bool = True,  # BF-1131: MessageStore.create_post says what it does
+        origin_ref: str | None = None,  # AD-1443: post:<id> or record:<path>; ValueError if the author cannot read it
     ) -> WardRoomPost:
         await self._require_visitor_write(author_id, "create_post", _CHANNEL_TYPE_OF_THREAD, thread_id)  # BF-903
         check_at(self._admission, effect=EFFECT_STORE_WRITE, presented_id=author_id)  # AD-1346 M3e4b (D231): the post's store-write check, in shadow, after BF-903's guard; it blocks nothing
         return await self._messages.create_post(
             thread_id, author_id, body, parent_id, author_callsign,
             grounding=self._lookup_grounding.grounding_text(author_id), wakes_crew=wakes_crew,
+            origin_ref=await self._checked_origin(author_id, origin_ref),
         )
 
     async def get_post(self, post_id: str) -> dict[str, Any] | None:

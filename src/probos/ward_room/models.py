@@ -58,6 +58,7 @@ class WardRoomPost:
     deleted_by: str = ""
     net_score: int = 0
     author_callsign: str = ""
+    origin_ref: str | None = None  # AD-1443 (#2320): where its claim comes from; None: no source was given
 
 
 @dataclass
@@ -137,6 +138,7 @@ CREATE TABLE IF NOT EXISTS posts (
     deleted_by TEXT NOT NULL DEFAULT '',
     net_score INTEGER NOT NULL DEFAULT 0,
     author_callsign TEXT NOT NULL DEFAULT '',
+    origin_ref TEXT,
     FOREIGN KEY (thread_id) REFERENCES threads(id)
 );
 
@@ -182,6 +184,32 @@ BEGIN
     DELETE FROM endorsements
         WHERE target_id = OLD.id OR target_id IN (SELECT id FROM posts WHERE thread_id = OLD.id);
     DELETE FROM posts WHERE thread_id = OLD.id;
+END;
+
+-- AD-1443 (#2320): what a post said before each edit. The trigger writes the row, so whoever changes a body keeps the
+-- earlier one in the same statement: all writers share one connection and its commits. The same text adds no row.
+CREATE TABLE IF NOT EXISTS post_earlier_bodies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    written_at REAL NOT NULL,
+    replaced_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_post_earlier_bodies_post ON post_earlier_bodies(post_id);
+CREATE TRIGGER IF NOT EXISTS posts_edit_keeps_the_earlier_body AFTER UPDATE OF body ON posts
+WHEN OLD.body IS NOT NEW.body
+BEGIN
+    INSERT INTO post_earlier_bodies (post_id, body, written_at, replaced_at)
+        VALUES (
+            OLD.id, OLD.body,
+            COALESCE(OLD.edited_at, OLD.created_at),
+            COALESCE(NEW.edited_at, OLD.created_at)
+        );
+END;
+-- AD-1443: a trigger of its own, because an existing vessel keeps the trigger above as it was first made.
+CREATE TRIGGER IF NOT EXISTS posts_delete_takes_earlier_bodies AFTER DELETE ON posts
+BEGIN
+    DELETE FROM post_earlier_bodies WHERE post_id = OLD.id;
 END;
 
 CREATE TABLE IF NOT EXISTS mod_actions (
