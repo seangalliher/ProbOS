@@ -33,6 +33,7 @@ from probos.config import format_trust
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_PROACTIVE, active_stop
 from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_PROACTIVE, observe_attention  # AD-1393 S3a
+from probos.cognitive.context_ages import add_ages, note_not_read  # AD-1444 (#2316)
 from probos.cognitive.ward_room_read_shadow import (  # AD-1438 (#2311)
     READ_FAILED,
     READ_SKIPPED,
@@ -872,6 +873,13 @@ class ProactiveCognitiveLoop:
     def set_read_from_saved_position(self, enabled: bool) -> None:
         """BF-1174: turn the read from the saved position on or off. Public setter (LoD)."""
         self._from_saved_position = enabled
+
+    #: AD-1444 (#2316): give each gathered item its age and note a source that could not be read; False adds neither.
+    _context_ages: bool = False
+
+    def set_context_ages(self, enabled: bool) -> None:
+        """AD-1444: turn the ages and the lines for a failed source on or off. Public setter (LoD)."""
+        self._context_ages = enabled
 
     async def _gather_unread_ward_room(
         self, context: dict[str, Any], agent: Any, channels: tuple[tuple[Any, str, int], ...], own: set[str], router: Any,
@@ -2492,8 +2500,12 @@ class ProactiveCognitiveLoop:
                         }
                         for a in alerts
                     ]
+                    if self._context_ages:  # AD-1444: the alerts' ages
+                        add_ages(context["recent_alerts"], [a.timestamp for a in alerts], time.time())
             except Exception:
                 logger.debug("Bridge alerts fetch failed", exc_info=True)
+                if self._context_ages:  # AD-1444: the alerts were not read
+                    note_not_read(context, "alerts")
 
         # AD-440: Active chain-of-command orders for this agent
         order_mgr = getattr(rt, "order_manager", None)
@@ -2522,8 +2534,12 @@ class ProactiveCognitiveLoop:
                         }
                         for e in events[:10]
                     ]
+                    if self._context_ages:  # AD-1444: the events' ages
+                        add_ages(context["recent_events"], [e.get("timestamp") for e in events[:10]], time.time())
             except Exception:
                 logger.debug("Event log query failed", exc_info=True)
+                if self._context_ages:  # AD-1444: the events were not read
+                    note_not_read(context, "events")
 
         # 4. Recent Ward Room activity in agent's department (AD-413)
         if hasattr(rt, 'ward_room') and rt.ward_room:
@@ -2666,12 +2682,17 @@ class ProactiveCognitiveLoop:
                             logger.debug("update_last_seen failed", exc_info=True)
             except Exception:
                 logger.debug("Ward Room context fetch failed for %s", agent.id, exc_info=True)
+                if self._context_ages:  # AD-1444: the Ward Room was not read in full
+                    note_not_read(context, "ward_room")
 
         # AD-577: Sort ward_room_activity by source timestamp and assign sequence indices
         if context.get("ward_room_activity"):
             context["ward_room_activity"].sort(key=lambda a: a.get("created_at", 0.0))
             for idx, item in enumerate(context["ward_room_activity"], start=1):
                 item["sequence_index"] = idx
+            if self._context_ages:  # AD-1444: the posts' ages
+                wr_items = context["ward_room_activity"]
+                add_ages(wr_items, [item.get("created_at") for item in wr_items], time.time())
 
         # BF-110: Inject active game state so agent can see the board and know it's their turn
         rec_svc = getattr(rt, 'recreation_service', None)

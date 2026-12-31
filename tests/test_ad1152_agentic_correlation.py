@@ -292,6 +292,8 @@ async def _off_observation(
     # AD-1438 (#2311) adds the Ward Room read mode to the same section after this capture. It is off by default, and
     # this observation does not call the startup wiring that reads it.
     assert config["proactive_cognitive"].pop("ward_room_read_positions") == "off"
+    # AD-1444 (#2316) adds the switch for ages in the proactive prompt, off, after this capture.
+    assert config["proactive_cognitive"].pop("context_ages_enabled") is False
     # AD-1229's inert ward_room flag was added after this capture too.
     assert config["ward_room"].pop("message_receipts_enabled") is False
     # AD-1440 (#2338) adds the switch of the room listing after this capture. Off, no prompt changes.

@@ -4916,6 +4916,7 @@ async def finalize_startup(
         proactive_loop.set_ward_room_read_shadow(_ward_room_reads)  # AD-1438: None (the default setting) counts nothing
         # BF-1174 (#2312): only "saved" reads from the saved position; it does not need the counter to be there.
         proactive_loop.set_read_from_saved_position(config.proactive_cognitive.ward_room_read_positions == "saved")
+        proactive_loop.set_context_ages(config.proactive_cognitive.context_ages_enabled)  # AD-1444 (#2316)
         await proactive_loop.start()
         logger.info("proactive-cognitive-loop started (interval=%ss)", config.proactive_cognitive.interval_seconds)
 
