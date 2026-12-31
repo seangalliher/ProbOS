@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1178 -- a camera error shows at the call's camera button and in the indicator (2026-12-30, #2034 F440)
+- **The rule.** The camera store's `error` shows in three places: Settings, the camera indicator, and the lines under the call's camera button. The indicator shows it also when nothing is live, in a bar with DISMISS.
+- **One field.** The 503 branch stops the stream first and sets its text afterwards. Every other stop still clears the text, and so does the next start.
+- **The alert.** The indicator's text is the one `role="alert"` of a camera error. It is inserted already holding its text, so no spoken announcement is promised. The camera button carries the same text as its description.
+- **The stack.** A camera error takes the camera's step of the corner stack, so the hearing block steps clear of it as it does of a live camera.
+- **What it does not cover.** The texts keep their technical words. The screen share has the same defect in its own files. A camera that ends by itself still reads as live. After DISMISS the focus falls to the page, as after REVOKE.
+
 ### BF-1177 -- the Ward Room's channel list and unread counts say when a read failed (2026-12-30, #2034 F425)
 - **The rule.** The channel list and the unread counts use BF-1151's read states and its line. Each has its own line and its own Retry, because the snapshot usually brings the channels while the counts always come by a request. The counts line shows only while a channel is shown.
 - **The snapshot.** A snapshot that carries a channels array counts as a newer channel list than every read that still runs: it takes the line of a failed read down, and the late answer of an older read is dropped (the opening that asked it still goes on). A snapshot without the array changes nothing. A snapshot chooses no channel for the Captain. An opening that is still pending carries on when its read ends: it selects the channel it was asked for or, if none is chosen, the first one of the store's list, which is the snapshot's if the snapshot came first.
