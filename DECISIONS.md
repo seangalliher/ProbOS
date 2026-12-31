@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1182 -- the Skill Library shows the built-in badge, holds its form while a Create or Save runs, and keeps a skill's origin (2026-12-31, #2034 F338, F339, F337)
+- **The badge** shows for the origin `built_in`, the vessel's own spelling, and for no other. The page does not accept a second spelling, because no writer of a skill definition uses one.
+- **The form's write.** While a Create or Save is in flight, Submit, Cancel, New Skill and each Edit are pending. They are all the controls that send, close or replace the form, so while the view stays open the answer meets the form it was sent from. Cancel is held too: it cannot take the write back, and a refusal after it would be shown nowhere.
+- **Not the shared writes object that Retire uses.** That one keeps a write's words after its form is gone, and a new skill has no key.
+- **The origin.** A Save sends the origin that the page read, if it is text. If it is not, the Save sends none, and a Create never does; the vessel then stores `designed`.
+- **What it does not cover.** A Save still empties a skill's preferred tools, composites and synergy partners: the list does not send them (F337, the route's half). The write has no time limit; leaving the view drops the form, and then nothing says how the write ended. The vessel writes its registered definitions again at each start, so an edit of one of them does not outlive a restart.
+
 ### BF-1181 -- an order typed for one crew member, and a skill picked for one, stay with that crew member (2026-12-31, #2034 F332)
 - **The rule.** In Personnel's Standing Orders and Skill records, the order text, its priority and the picked skill are kept by crew member (`useMemberState`). What shows under a crew member, and what a press sends, is that one's own.
 - **Why it is kept and not cleared.** The panels stay mounted when another crew member is selected, and what was typed was already there on return. A `key` at the mounts would lose it, with any armed confirmation; an effect that clears would show it under the wrong name for one commit.
