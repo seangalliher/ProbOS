@@ -29,6 +29,7 @@ import { Textarea } from '../ui/Textarea';
 import { idleResource, loadingResource, requestResource } from '../../utils/resourceState';
 import type { ResourceState } from '../../utils/resourceState';
 import { directiveWrites, useCrewWrites } from './crewWrites';
+import { useMemberState } from './useMemberState';
 
 interface OrderTier {
   tier: string;
@@ -99,8 +100,8 @@ export default function StandingOrders({ agentId, tiers }: Props) {
   const [attempt, setAttempt] = useState(0);
   const directivesRef = useRef<HTMLDivElement>(null);
   const reading = useRef<AbortController | null>(null);
-  const [draft, setDraft] = useState('');
-  const [priority, setPriority] = useState(5);
+  const [draft, setDraft] = useMemberState<string>(agentId, '');
+  const [priority, setPriority] = useMemberState<number>(agentId, 5);
   const [confirmRevokeKey, setConfirmRevokeKey] = useState<string | null>(null);
 
   // One read at a time, the newest: a new one ends the one before, and so does a change of crew member.
