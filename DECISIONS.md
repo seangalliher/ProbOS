@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1199 -- Acquire sends only a skill that its list shows (2026-12-31, #2034 F474)
+- **The rule.** In Personnel's Skill records the page keeps what the Captain chose for a crew member, and that choice is the pick only while the list offers it. The select, the handler and the Acquire button all use the pick, so a press sends what the select shows.
+- **Why it is derived and not cleared.** The list is empty while the catalog is read again, and that happens each time another crew member is selected. A choice that was cleared then would be lost; the kept one shows again when the catalog is back, if the list still offers it.
+- **What it prevents.** After an Acquire that the vessel stored and the page did not hear, the skill leaves the list once it is read as held. A press then sent it again at level 1, and by reading the vessel writes a new record over the held one.
+- **What it does not cover.** While the skill records are not read, the list offers held skills too. Until the list is read again after an Acquire without an answer, a second press sends the skill again. The vessel still replaces the record of a held skill.
+
 ### BF-1198 -- an error of the live screen share shows in the chat and in the screen's live place (2026-12-31, #2034 F469)
 - **The rule.** The screen store's `error` shows in three places: Settings, a bar with DISMISS where SCREEN LIVE stands, and a line under the chat's composer row, which describes the screen control. The bar's text is the one `role="alert"` of a screen error; no spoken announcement is promised.
 - **The order.** After a 503 the share stops first and its text is set afterwards. Every other stop still clears the text, and so does the next start. A 503 whose body is `null` gives a text too.
