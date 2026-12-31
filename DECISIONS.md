@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1193 -- a listener that throws does not keep the others from hearing of the speech mic label choice (2026-12-31, #2034 F349)
+- **The rule.** `setShowSpeechMicLabel` calls each listener in its own `try`. One that throws leaves a warning with its error and stays subscribed, and the others are still told. AD-1435 had recorded this guard, not built it.
+- **A warning, not silence.** The loop runs once per press of the switch, and a reader that shows an old state should leave a trace. The value and the stored choice are written before the loop, as before.
+- **Reach.** Injected-only: the only listeners are React's two subscriptions, and no supported path was found in which one throws.
+- **What it does not cover.** The listener that throws may have missed the change; only the warning says so. A browser that refuses storage still keeps the choice only until the page is reloaded. Eight other loops of the page stay without a guard.
+
 ### AD-1441 -- a dream gives no trust for a success that nothing checked (2026-12-31, #2342)
 
 **Decision.** The dream's success credit is turned off as a whole, not for a list of episode sources, and so is the credit for a proactive think. A result that something checks is credited where the check happens. This is done in two slices: S1 makes the weights of a dream real switches and changes no value; S2 sets the values, after the Captain has seen how often the other sources reach an ordinary crew member.
