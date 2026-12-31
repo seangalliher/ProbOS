@@ -58,6 +58,7 @@ export default function PerceptionLivePanel() {
   const refreshBindings = useCameraMultiplexerStore((s) => s.refresh);
   const bindAgent = useCameraMultiplexerStore((s) => s.bindAgent);
   const clearAgent = useCameraMultiplexerStore((s) => s.clearAgent);
+  const lastChange = useCameraMultiplexerStore((s) => s.lastChange); // BF-1192
   const [bindingsExpanded, setBindingsExpanded] = useState(false);
   // AD-746 Layer 2: per-agent source bindings (camera/screen pills).
   const sourceBindings = useSourceBindingsStore((s) => s.bindings);
@@ -433,6 +434,7 @@ export default function PerceptionLivePanel() {
               const agentSources = sourceBindings[agentId] ?? [...ALL_SOURCES];
               const missing = bound ? missingCameraOption(deviceId, devices) : null;
               const notes = bound ? bindingNotes(agentId, deviceId, vision, live) : [];
+              const failure = lastChange[agentId]?.note;
               return (
                 <div
                   key={agentId}
@@ -514,6 +516,7 @@ export default function PerceptionLivePanel() {
                     </button>
                   )}
                   </div>
+                  {failure && <div role="alert" style={{ color: '#e07060', lineHeight: 1.4 }}>{failure}</div>}
                   {notes.map((note) => (
                     <div
                       key={note}
