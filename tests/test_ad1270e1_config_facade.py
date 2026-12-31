@@ -1617,7 +1617,8 @@ def test_committed_baseline_records_the_measured_surface(
     # AD-1379 S3a (#1945) adds CommunicationsConfig.own_skills_context_enabled (1943 -> 1944).
     # AD-1438 (#2311) adds ProactiveCognitiveConfig.ward_room_read_positions (1944 -> 1945).
     # AD-1440 (#2338) adds WardRoomConfig.room_listing_enabled (1945 -> 1946).
-    assert counts["field_definitions"] == 1946  # AD-1206 intentionally adds github_repository.
+    # AD-1442 (#2336) adds WardRoomConfig.must_know_kinds (1946 -> 1947).
+    assert counts["field_definitions"] == 1947  # AD-1206 intentionally adds github_repository.
     assert counts["aliased_fields"] == 1
     # AD-1270 (#1324) slice 4c removes the BootCampPhaseConfig model (names 310 -> 309, models 230 -> 229).
     # AD-1346 M3c (#1604) adds AdmissionConfig (309 -> 310, 229 -> 230).

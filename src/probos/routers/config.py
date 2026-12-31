@@ -51,6 +51,13 @@ logger = logging.getLogger(__name__)
 _csrf_tokens: dict[str, float] = {}
 _CSRF_TTL_SECONDS = 300
 
+# Set in the config file only, which no agent tool may write (BF-911): a patch that names one is refused, whoever sends
+# it. AD-1351: which model a crew member runs on. AD-1442 (#2336): the Captain's must-know list.
+_FILE_ONLY_FIELDS: tuple[tuple[str, str], ...] = (
+    ("model_routing", "crew_model_profiles"),
+    ("ward_room", "must_know_kinds"),
+)
+
 
 def _gc_csrf() -> None:
     now = time.monotonic()
@@ -272,13 +279,14 @@ async def post_config(req: Request, runtime: Any = Depends(get_runtime)) -> Any:
     if not isinstance(patch, dict):
         return JSONResponse(status_code=400, content={"error": "patch_required"})
 
-    # AD-1351: which model a crew member runs on is set in the config file, which no agent tool may write (BF-911).
-    routing = patch.get("model_routing")
-    if isinstance(routing, dict) and "crew_model_profiles" in routing:
-        logger.warning("AD-1351 rejected a patch of model_routing.crew_model_profiles; it is set in the config file only.")
-        return JSONResponse(
-            status_code=400, content={"error": "file_only_field", "blocked": ["model_routing.crew_model_profiles"]},
-        )
+    # AD-1351, AD-1442: refused before the config file is read or written.
+    file_only = [
+        f"{section}.{name}" for section, name in _FILE_ONLY_FIELDS
+        if isinstance(patch.get(section), dict) and name in patch[section]
+    ]
+    if file_only:
+        logger.warning("AD-1351/AD-1442 rejected a patch of %s; set in the config file only.", ", ".join(file_only))
+        return JSONResponse(status_code=400, content={"error": "file_only_field", "blocked": file_only})
 
     # Defense in depth: reject any patch that targets a secret-flagged path.
     patch_paths = _flatten_dot_paths(patch)

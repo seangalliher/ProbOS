@@ -924,6 +924,7 @@ Ward Room communication fabric configuration (AD-407).
 | `dm_pair_exchange_budget` | `int` | `8` | — |  |
 | `message_receipts_enabled` | `bool` | `False` | — |  |
 | `room_listing_enabled` | `bool` | `False` | — | AD-1440: when on, the analysis step of a crew member's think may name an open Ward Room channel in place of a record id, and the one lookup of that think then lists the channel's newest threads. The look itself makes no model call; the thread and situation analysis prompts gain about 420 characters. Off: neither prompt offers it, and a channel name is answered as a malformed id. |
+| `must_know_kinds` | `tuple[Literal['alert', 'all_hands', 'captain_announcement', 'arrival', 'departure', 'major_decision'], ...]` | `('alert', 'all_hands', 'captain_announcement', 'arrival', 'departure', 'major_decision')` | — | AD-1442: the Captain's must-know list: the kinds of Ward Room thread that everyone aboard must know. Set in the config file only; the settings API refuses it. An unknown or repeated kind is refused when the file loads. The default is the recommended start, which the Captain has not approved. No code acts on the list yet; the audit log notes a changed list at the next start. |
 
 ## `group_chat`
 

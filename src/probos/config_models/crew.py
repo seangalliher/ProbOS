@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 from datetime import datetime
+from typing import Literal, get_args
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -307,6 +308,14 @@ class SoftwareEngineerSpecialistsConfig(BaseModel):
         return v
 
 
+# AD-1442 (#2336): the kinds of Ward Room thread that the Captain's must-know list may name, declared once. They are
+# declared in this module, which imports nothing from ``probos``, as BF-903's capabilities below are;
+# ``probos.ward_room.must_know`` classes a thread by them. ``departure`` and ``major_decision`` have no record that code
+# can tell yet, so no thread is classed as either.
+MustKnowKind = Literal["alert", "all_hands", "captain_announcement", "arrival", "departure", "major_decision"]
+MUST_KNOW_KINDS: tuple[MustKnowKind, ...] = get_args(MustKnowKind)
+
+
 class WardRoomConfig(BaseModel):
     """Ward Room communication fabric configuration (AD-407)."""
 
@@ -339,6 +348,23 @@ class WardRoomConfig(BaseModel):
             "prompt offers it, and a channel name is answered as a malformed id."
         ),
     )
+    must_know_kinds: tuple[MustKnowKind, ...] = Field(
+        default=MUST_KNOW_KINDS,
+        description=(
+            "AD-1442: the Captain's must-know list: the kinds of Ward Room thread that everyone aboard must know. Set in "
+            "the config file only; the settings API refuses it. An unknown or repeated kind is refused when the file "
+            "loads. The default is the recommended start, which the Captain has not approved. No code acts on the list "
+            "yet; the audit log notes a changed list at the next start."
+        ),
+    )
+
+    @field_validator("must_know_kinds")
+    @classmethod
+    def _each_kind_once(cls, value: tuple[MustKnowKind, ...]) -> tuple[MustKnowKind, ...]:
+        """AD-1442 (#2336): a kind named twice is a slip in the file, so it is refused when the file loads."""
+        if len(set(value)) != len(value):
+            raise ValueError(f"must_know_kinds names a kind more than once: {list(value)!r}")
+        return value
 
 
 class AssignmentConfig(BaseModel):

@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1943
-  field_definitions: 1946
+  canonical_dump_leaves: 1949
+  field_definitions: 1947
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: d551391a35cf1368d057a712ca9bee3d41e74b71b89b9e40647b118fb6d08e08
+canonical_dump_sha256: cda86b428622409e1977ab8e5987a80fbcc19f0dfd20c0d73b220e74f016191b
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -3515,7 +3515,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 62f7fb2c14a1609df2ef5523445c22693f4bfff2bb735ada39c5ab8043e45462
+    schema_sha256: cc613c0c5efbd2b1e51649d65917a4547fdb2f5993c659337025a75ae12f11a9
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
@@ -3912,7 +3912,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: bd28e613fd5c4982f66d63984ebe9a8e32462cffabfbcc68b86be3e67cc8c2f5
+    schema_sha256: 0bb935f8b6be662695b764cdd1a6e3056260aa78b5c1323eb0dcd661549da55f
     fields:
     - {default: 'False', name: enabled}
     - {default: '5', name: max_agent_rounds}
@@ -3933,6 +3933,7 @@ models:
     - {default: '8', name: dm_pair_exchange_budget}
     - {default: 'False', name: message_receipts_enabled}
     - {default: 'False', name: room_listing_enabled}
+    - {default: '(''alert'', ''all_hands'', ''captain_announcement'', ''arrival'', ''departure'', ''major_decision'')', name: must_know_kinds}
   WardRoomHebbianConfig:
     qualname: WardRoomHebbianConfig
     bases:
