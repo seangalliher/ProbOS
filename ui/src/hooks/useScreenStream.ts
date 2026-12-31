@@ -146,10 +146,10 @@ async function _captureAndUploadFrame() {
     if (resp.status === 503) {
       const body = await resp.json().catch(() => ({}));
       if (epoch !== _epoch) return; // a stop came while the body was read: the same
-      useScreenStore.getState().setError(
-        `screen disabled by server: ${body.error ?? 'unknown'}`,
-      );
-      await stopScreenStream();
+      // BF-1198 (#2034 F469): the stop first, because its reset clears `error`. A stop has done all its work when the call returns,
+      // so nothing comes between it and the text. A body that is `null` gives 'unknown'; a throw here would leave no text.
+      void stopScreenStream().catch(() => undefined);
+      useScreenStore.getState().setError(`screen disabled by server: ${body?.error ?? 'unknown'}`);
       return;
     }
     if (resp.status === 200) {
