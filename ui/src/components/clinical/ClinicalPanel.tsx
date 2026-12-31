@@ -29,9 +29,11 @@ import {
   useState,
   useEffect,
   useCallback,
+  useRef,
   type ReactNode,
   type KeyboardEvent,
 } from 'react';
+import { useMemberState } from '../personnel/useMemberState';
 import { Sparkline } from './Sparkline';
 import { ZoneStrip, zoneColor } from './ZoneStrip';
 
@@ -276,8 +278,11 @@ export default function ClinicalPanel({
   const [detailError, setDetailError] = useState(false);
   const [streams, setStreams] = useState<ClinicalStreams | null>(null);
   const [notes, setNotes] = useState<ClinicalNote[]>([]);
-  const [noteText, setNoteText] = useState('');
-  const [noteError, setNoteError] = useState<string | null>(null);
+  // BF-1184: a note's text and its failed save are kept by the crew member they are for. The box shows only while one is selected.
+  const [noteText, setNoteText] = useMemberState<string>(selectedId ?? '', '');
+  const [noteError, setNoteError] = useMemberState<string>(selectedId ?? '', '');
+  // BF-1184: the newest selection, so that a late answer can tell whether what it is for is still shown.
+  const selection = useRef<{ id: string } | null>(null);
 
   // Roster fetch (the picker source). The client placeholder short-circuits
   // BEFORE any network call — the unauthorized presentation must never fetch.
@@ -307,12 +312,13 @@ export default function ClinicalPanel({
 
   const selectAgent = useCallback(
     async (id: string) => {
+      const mine = { id };
+      selection.current = mine;
       setSelectedId(id);
       setLoadingDetail(true);
       setDetailError(false);
       setStreams(null);
       setNotes([]);
-      setNoteError(null);
       try {
         // Calls OMIT as_agent_id (Captain authority = allowed at the gate).
         const [clinicalResp, notesResp] = await Promise.all([
@@ -324,23 +330,21 @@ export default function ClinicalPanel({
           setUnauthorized(true);
           return;
         }
-        if (!clinicalResp.ok || !notesResp.ok) {
-          setDetailError(true);
-          setStreams(EMPTY_STREAMS);
-          setNotes([]);
-          return;
-        }
+        if (!clinicalResp.ok || !notesResp.ok) throw new Error('The clinical record could not be read');
         const clinicalData = await clinicalResp.json();
         const notesData = await notesResp.json();
+        if (selection.current !== mine) return;
         setStreams(mergeStreams(clinicalData?.streams));
         setNotes(Array.isArray(notesData?.notes) ? notesData.notes : []);
       } catch {
         // Honest-degrade — surface the error banner over an empty shell.
-        setDetailError(true);
-        setStreams(EMPTY_STREAMS);
-        setNotes([]);
+        if (selection.current === mine) {
+          setDetailError(true);
+          setStreams(EMPTY_STREAMS);
+          setNotes([]);
+        }
       } finally {
-        setLoadingDetail(false);
+        if (selection.current === mine) setLoadingDetail(false);
       }
     },
     [doFetch],
@@ -360,7 +364,7 @@ export default function ClinicalPanel({
     if (!selectedId) return;
     const body = noteText.trim();
     if (!body) return;
-    setNoteError(null);
+    setNoteError('');
     try {
       const resp = await doFetch(`/api/counselor/notes/${encodeURIComponent(selectedId)}`, {
         method: 'POST',
@@ -373,7 +377,8 @@ export default function ClinicalPanel({
         return;
       }
       const data = await resp.json();
-      // Optimistic prepend (newest-first) + clear the box.
+      // BF-1184: list the note (newest-first) if its crew member is shown and the list does not hold it yet. The list is read again
+      // at each selection. That crew member's text is emptied only if it equals the untrimmed text captured at the press.
       const newNote: ClinicalNote = {
         id: data?.id ?? `local-${Date.now()}`,
         target_agent_id: selectedId,
@@ -382,8 +387,10 @@ export default function ClinicalPanel({
         disclosure_level: 3,
         created_at: Date.now() / 1000,
       };
-      setNotes(prev => [newNote, ...prev]);
-      setNoteText('');
+      if (selection.current?.id === selectedId) {
+        setNotes(prev => (prev.some(note => note.id === newNote.id) ? prev : [newNote, ...prev]));
+      }
+      setNoteText(current => (current === noteText ? '' : current));
     } catch {
       setNoteError('Failed to save note. Try again.');
     }

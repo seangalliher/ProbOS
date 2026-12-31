@@ -1,0 +1,264 @@
+/** BF-1184 (#2034): in the Clinical view, what is typed, saved and read about one crew member stays with that one. The panel is real
+ * and its `fetchImpl` is doubled: each answer is a new object with the fields the vessel sends (src/probos/routers/counselor.py),
+ * made when the request is made. A request that is not listed fails the case. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+
+import ClinicalPanel from './ClinicalPanel';
+
+interface Answer { ok: boolean; status: number; json: () => Promise<unknown> }
+interface Note {
+  id: string; target_agent_id: string; author_agent_id: string; body: string; disclosure_level: number; created_at: number;
+}
+type Route = (body: string) => Answer | Promise<Answer>;
+
+const INPUT = 'clinical-note-input';
+const SAVE = 'clinical-note-submit';
+const ERROR = 'clinical-note-error';
+const LOADING = 'clinical-loading';
+const X_READ = 'GET /api/counselor/clinical/x';
+const Y_READ = 'GET /api/counselor/clinical/y';
+const X_SAVE = 'POST /api/counselor/notes/x';
+const Y_SAVE = 'POST /api/counselor/notes/y';
+const OLD_X = 'An old note about X.';
+const OLD_Y = 'An old note about Y.';
+
+let routes = new Map<string, Route>();
+let stored: Record<string, Note[]> = {};
+let writes: { at: string; sent: unknown }[] = [];
+let unexpected: string[] = [];
+let releases: (() => void)[] = [];
+
+const answer = (body: unknown, status = 200): Answer => ({ ok: status < 400, status, json: () => Promise.resolve(body) });
+const note = (id: string, member: string, body: string): Note => ({
+  id, target_agent_id: member, author_agent_id: 'captain', body, disclosure_level: 3, created_at: 1_700_000_000,
+});
+
+const network = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Answer> => {
+  const at = `${init?.method ?? 'GET'} ${String(input)}`;
+  const route = routes.get(at);
+  if (route === undefined) {
+    unexpected.push(at);
+    return answer({ detail: 'Not Found' }, 404);
+  }
+  const sent = JSON.parse(String(init?.body ?? '{}')) as { body?: string };
+  if (init?.method !== undefined) writes.push({ at, sent });
+  return route(sent.body ?? '');
+}) as unknown as typeof fetch;
+
+/** The next request at `at` is carried out at once, and its answer arrives when the returned function is called. */
+function hold(at: string): () => Promise<void> {
+  const route = routes.get(at) as Route;
+  let give = (): void => {};
+  const held = new Promise<void>((resolve) => { give = resolve; });
+  releases.push(() => give());
+  routes.set(at, async (body) => {
+    routes.set(at, route);
+    const made = await route(body);
+    await held;
+    return made;
+  });
+  return () => act(async () => { give(); });
+}
+
+const open = (): Promise<void> => act(async () => { render(<ClinicalPanel fetchImpl={network} />); });
+const press = (testId: string): Promise<void> => act(async () => { fireEvent.click(screen.getByTestId(testId)); });
+const select = (member: 'x' | 'y'): Promise<void> => press(`clinical-agent-row-${member}`);
+const type = (value: string): void => { fireEvent.change(screen.getByTestId(INPUT), { target: { value } }); };
+const box = (): string => (screen.getByTestId(INPUT) as HTMLTextAreaElement).value;
+const listed = (): (string | null | undefined)[] => (
+  Array.from(screen.getByTestId('clinical-notes-list').children, (row) => row.firstElementChild?.textContent)
+);
+const duties = (): string | null => screen.getByTestId('clinical-stream-duty').textContent;
+
+beforeEach(() => {
+  writes = [];
+  unexpected = [];
+  releases = [];
+  stored = { x: [note('x-old', 'x', OLD_X)], y: [note('y-old', 'y', OLD_Y)] };
+  routes = new Map<string, Route>();
+  routes.set('GET /api/crew/roster', () => answer({
+    crew: ['x', 'y'].map((id) => ({ agent_id: id, agent_type: id, callsign: id, department: 'science' })), count: 2,
+  }));
+  for (const [member, executions] of [['x', 3], ['y', 7]] as const) {
+    routes.set(`GET /api/counselor/clinical/${member}`, () => answer({
+      agent_id: member,
+      streams: {
+        trust: { events: [], raw: null },
+        zones: [],
+        self_similarity: [],
+        hebbian_drift: { drift_trend: null, assessments: [] },
+        duty: { execution_count: executions, last_executed: 0, success_rate: null },
+      },
+    }));
+    routes.set(`GET /api/counselor/notes/${member}`, () => answer({ notes: [...stored[member]] }));
+    routes.set(`POST /api/counselor/notes/${member}`, (body) => {
+      const added = note(`${member}-new-${stored[member].length}`, member, body);
+      stored[member].unshift(added);
+      return answer({ id: added.id });
+    });
+  }
+});
+
+afterEach(async () => {
+  await act(async () => { for (const release of releases) release(); });
+  cleanup();
+  expect(unexpected).toEqual([]);
+});
+
+describe('BF-1184: what is entered and read about one crew member stays with that one', () => {
+  it('T-1 a note is not under another crew member, and is there when the first is selected again', async () => {
+    await open();
+    await select('x');
+    type('Slept badly.');
+    expect(box(), 'premise: the note was typed about X').toBe('Slept badly.');
+
+    await select('y');
+    expect(box()).toBe('');
+    await press(SAVE);
+    expect(writes).toEqual([]);
+
+    type('Fit for duty.');
+    await press(SAVE);
+    expect(writes).toEqual([{ at: Y_SAVE, sent: { body: 'Fit for duty.' } }]);
+    expect([box(), listed()]).toEqual(['', ['Fit for duty.', OLD_Y]]);
+
+    await select('x');
+    expect([box(), listed()]).toEqual(['Slept badly.', [OLD_X]]);
+    await press(SAVE);
+    expect(writes[1]).toEqual({ at: X_SAVE, sent: { body: 'Slept badly.' } });
+    expect([box(), listed()]).toEqual(['', ['Slept badly.', OLD_X]]);
+  });
+
+  it('T-2 a save that is answered under another crew member changes nothing there', async () => {
+    const typed = 'Slept badly. ';
+    const give = hold(X_SAVE);
+    await open();
+    await select('x');
+    type(typed);
+    await press(SAVE);
+    expect(writes, 'premise: one save was sent, for X').toEqual([{ at: X_SAVE, sent: { body: 'Slept badly.' } }]);
+
+    await select('y');
+    type(typed);
+    await give();
+    expect(listed()).toEqual([OLD_Y]);
+    expect([box(), screen.queryByTestId(ERROR)]).toEqual([typed, null]);
+
+    await select('x');
+    expect([box(), listed()]).toEqual(['', ['Slept badly.', OLD_X]]);
+    expect(writes).toHaveLength(1);
+  });
+
+  it('T-3 a save that fails under another crew member shows its error and its text at its own', async () => {
+    const works = routes.get(X_SAVE) as Route;
+    routes.set(X_SAVE, () => answer({ detail: 'clinical_notes_unavailable' }, 503));
+    const give = hold(X_SAVE);
+    await open();
+    await select('x');
+    type('Slept badly.');
+    await press(SAVE);
+    expect(writes, 'premise: one save was sent').toHaveLength(1);
+
+    await select('y');
+    await give();
+    expect(screen.queryByTestId(ERROR)).toBeNull();
+
+    await select('x');
+    expect([box(), screen.getByTestId(ERROR).textContent]).toEqual(['Slept badly.', 'Failed to save note. Try again.']);
+    routes.set(X_SAVE, works);
+    await press(SAVE);
+    expect(screen.queryByTestId(ERROR)).toBeNull();
+    expect([box(), listed()]).toEqual(['', ['Slept badly.', OLD_X]]);
+  });
+
+  it('T-4 what is typed after the press is kept when the save is answered', async () => {
+    const give = hold(X_SAVE);
+    await open();
+    await select('x');
+    type('Slept badly.');
+    await press(SAVE);
+    expect(writes, 'premise: one save was sent').toHaveLength(1);
+    type('Slept badly. Ate well.');
+    await give();
+    expect([box(), listed()]).toEqual(['Slept badly. Ate well.', ['Slept badly.', OLD_X]]);
+  });
+
+  it('T-5 a save that is answered after its crew member was selected again lists the note once', async () => {
+    const give = hold(X_SAVE);
+    await open();
+    await select('x');
+    type('Slept badly.');
+    await press(SAVE);
+    await select('y');
+    await select('x');
+    expect(listed(), 'premise: the list that was read again holds the note').toEqual(['Slept badly.', OLD_X]);
+    await give();
+    expect(listed()).toEqual(['Slept badly.', OLD_X]);
+    expect(box()).toBe('');
+  });
+
+  it.each([
+    { what: 'answered', status: 200 },
+    { what: 'failed', status: 500 },
+  ])('T-6 [$what] a read that ends after another crew member was read changes nothing there', async ({ status }) => {
+    if (status !== 200) routes.set(X_READ, () => answer({ detail: 'Internal Server Error' }, status));
+    const give = hold(X_READ);
+    await open();
+    await select('x');
+    expect(screen.queryByTestId(LOADING), 'premise: X is being read').not.toBeNull();
+    await select('y');
+    expect(duties(), 'premise: Y is shown').toContain('7 executions');
+
+    await give();
+    expect(duties()).toContain('7 executions');
+    expect(listed()).toEqual([OLD_Y]);
+    expect(screen.queryByTestId('clinical-error')).toBeNull();
+  });
+
+  it('T-7 a read that ends while another crew member is read does not end the loading mark', async () => {
+    const giveX = hold(X_READ);
+    const giveY = hold(Y_READ);
+    await open();
+    await select('x');
+    expect(screen.queryByTestId(LOADING), 'premise: X is being read').not.toBeNull();
+    await select('y');
+    expect(screen.queryByTestId(LOADING), 'premise: Y is being read').not.toBeNull();
+    await giveX();
+    expect(screen.queryByTestId(LOADING)).not.toBeNull();
+    await giveY();
+    expect(duties()).toContain('7 executions');
+  });
+
+  it('T-8 an older read of the same crew member does not replace what a newer one and a save have shown', async () => {
+    const give = hold(X_READ);
+    await open();
+    await select('x');
+    await select('y');
+    await select('x');
+    expect(duties(), 'premise: the second read of X is shown').toContain('3 executions');
+    type('Slept badly.');
+    await press(SAVE);
+    expect(listed(), 'premise: the saved note is listed').toEqual(['Slept badly.', OLD_X]);
+    await give();
+    expect(listed()).toEqual(['Slept badly.', OLD_X]);
+  });
+
+  it('T-9 a failed read of the crew member who is shown gives the error over an empty record', async () => {
+    let failed = 0;
+    routes.set(Y_READ, () => {
+      failed += 1;
+      return answer({ detail: 'Internal Server Error' }, 500);
+    });
+    await open();
+    await select('x');
+    expect(duties(), 'premise: X is shown').toContain('3 executions');
+    await select('y');
+    expect(failed, 'premise: Y was read once, and that read failed').toBe(1);
+
+    expect(screen.queryByTestId('clinical-error')?.textContent).toBe('Could not load clinical streams. Showing an empty record.');
+    expect(screen.queryByTestId(LOADING)).toBeNull();
+    expect(duties()).toContain('0 executions');
+    expect(screen.getByTestId('clinical-notes-empty').textContent).toBe('No notes recorded');
+  });
+});
