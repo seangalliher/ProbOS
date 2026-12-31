@@ -28,7 +28,14 @@ export function setShowSpeechMicLabel(show: boolean): void {
     // Tier-2: the choice holds until this page is reloaded
     console.warn('[hearing] AD-1435: hxi_show_speech_mic_status could not be saved; the choice holds until this page is reloaded.', err);
   }
-  for (const listener of [...listeners]) listener();
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch (err) {
+      // BF-1193 (#2034 F349), Tier-2: the choice is made already, and the other listeners must still hear of it
+      console.warn('[hearing] AD-1435: a listener of the speech mic label choice failed; it may have missed this change, and the other listeners are still told.', err);
+    }
+  }
 }
 
 /** For `useSyncExternalStore`. */

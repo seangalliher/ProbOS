@@ -22,14 +22,28 @@ const isObject = (value: unknown): value is Fields => typeof value === 'object' 
 /** An empty id names nothing: the store does not read a channel without one. */
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
+/** BF-1195 (#2034 F429): React throws on an object that it has to draw as text, and an object that hides `toString` throws in a
+ *  sum, a key or a lookup. No error boundary catches that, so a list with such a field counts as not read. */
+const holdsNoObject = (row: Fields, ...fields: string[]): boolean => fields.every((field) => !isObject(row[field]));
+
+/** The DM log and the profile cut the words of a channel's latest thread with `slice`, so a body is text or is not there. */
+const isPreview = (thread: unknown): boolean => (isObject(thread)
+  ? holdsNoObject(thread, 'id', 'created_at', 'last_activity') && typeof (thread.body ?? '') === 'string'
+  : true);
+
+/** The fields are those that the Ward Room's list, the Bridge and the System view draw or reckon with. */
 function isThreadList(body: unknown): body is { threads: WardRoomThread[] } {
   return isObject(body) && Array.isArray(body.threads)
-    && body.threads.every((thread) => isObject(thread) && isId(thread.id));
+    && body.threads.every((thread) => isObject(thread) && isId(thread.id) && holdsNoObject(
+      thread, 'title', 'author_id', 'author_callsign', 'thread_mode', 'net_score', 'reply_count',
+      'channel_name', 'created_at', 'last_activity',
+    ));
 }
 
 function isDmChannelList(body: unknown): body is WardRoomDmChannel[] {
   return Array.isArray(body) && body.every((entry) => (
     isObject(entry) && isObject(entry.channel) && isId(entry.channel.id) && typeof entry.channel.name === 'string'
+    && holdsNoObject(entry.channel, 'description') && holdsNoObject(entry, 'thread_count') && isPreview(entry.latest_thread)
   ));
 }
 
@@ -54,7 +68,7 @@ export const readDmChannels = (): Promise<WardRoomDmChannel[] | ReadFailure> =>
 
 /** BF-1177 (#2034 F425): the entries of a channel list that can be chosen and sorted. An entry without an id names no channel,
  *  and the list on screen is sorted by name. The others are left out, so one bad entry does not hide the rest. The other fields
- *  are not checked (F429). */
+ *  are not checked: the list draws none of them, and a `department` that is not text gets the colour of an unknown one. */
 export function usableChannels(entries: readonly unknown[]): WardRoomChannel[] {
   const usable = entries.filter((entry): entry is WardRoomChannel => (
     isObject(entry) && isId(entry.id) && typeof entry.name === 'string'

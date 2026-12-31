@@ -1,4 +1,5 @@
-/** AD-1435 (#2260): the switch hides the two normal speech-mic lines and nothing else. */
+/** AD-1435 (#2260): the switch hides the two normal speech-mic lines and nothing else.
+ *  BF-1193 (the last describe): a listener that throws does not keep the others from hearing of the choice. */
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,7 +13,9 @@ import { useScreenStore } from '../../../store/useScreenStore';
 import { useStore } from '../../../store/useStore';
 import { getInsets } from '../../ui/indicatorInset';
 import HearingStatus from '../HearingStatus';
-import { getShowSpeechMicLabel, setShowSpeechMicLabel, SHOW_SPEECH_MIC_LABEL_KEY } from '../speechMicLabel';
+import {
+  getShowSpeechMicLabel, setShowSpeechMicLabel, SHOW_SPEECH_MIC_LABEL_KEY, subscribeShowSpeechMicLabel,
+} from '../speechMicLabel';
 
 vi.mock('../../../audio/hearingLink', () => ({ startHearingLink: vi.fn() }));
 
@@ -150,5 +153,56 @@ describe('AD-1435 the speech-mic line and its switch', () => {
     act(() => { useHearingStore.setState({ notice: { [ID]: 'Still muted: the unmute was not saved.' } }); });
     expect(screen.getByTestId(`hearing-notice-${ID}`).textContent).toBe('Still muted: the unmute was not saved.');
     expect(line()).toBeNull();
+  });
+});
+
+describe('BF-1193: a listener of the choice that throws', () => {
+  const failure = new Error('a failing listener');
+  const stops: Array<() => void> = [];
+  const listen = (listener: () => void): (() => void) => {
+    const stop = subscribeShowSpeechMicLabel(listener);
+    stops.push(stop);
+    return stop;
+  };
+  const choice = (): [boolean, string | null] => [getShowSpeechMicLabel(), localStorage.getItem(SHOW_SPEECH_MIC_LABEL_KEY)];
+
+  // Runs before the file's own afterEach, whose reset calls the listeners that are left.
+  afterEach(() => { for (const stop of stops.splice(0)) stop(); });
+
+  it('N-1 a later listener still hears of the choice', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const failing = vi.fn(() => { throw failure; });
+    const heard: Array<[boolean, string | null]> = [];
+    listen(failing);
+    listen(() => { heard.push(choice()); });
+    expect(choice(), 'premise: shown, and nothing is stored').toEqual([true, null]);
+
+    expect(() => setShowSpeechMicLabel(false)).not.toThrow();
+    expect(failing, 'premise: the failing listener ran').toHaveBeenCalledTimes(1);
+    expect(heard, 'told once, after the choice was made').toEqual([[false, '0']]);
+    expect(choice()).toEqual([false, '0']);
+    expect(warn.mock.calls).toEqual([[expect.stringContaining('the other listeners are still told'), failure]]);
+  });
+
+  it('N-2 it is asked again until it is removed, and a listener added meanwhile hears the next choice', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let runs = 0;
+    const added = vi.fn();
+    const stop = listen(() => {
+      runs += 1;
+      if (runs === 1) listen(added);
+      throw failure;
+    });
+
+    expect(() => setShowSpeechMicLabel(false)).not.toThrow();
+    expect([runs, added.mock.calls.length], 'the added listener was not there when the choice was made').toEqual([1, 0]);
+    setShowSpeechMicLabel(true);
+    expect([runs, added.mock.calls.length]).toEqual([2, 1]);
+
+    stop();
+    setShowSpeechMicLabel(false);
+    expect([runs, added.mock.calls.length], 'the failing listener was removed').toEqual([2, 2]);
+    expect(choice()).toEqual([false, '0']);
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 });
