@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1191 -- a camera that ends by itself stops and says so (2026-12-31, #2034 F470)
+- **The rule.** When the browser reports that a track of the running camera has ended (`ended`), the page stops the camera as any stop does and then sets the camera store's `error`. The indicator, the call's camera button and Settings show it, as they show the other camera errors. The call goes on.
+- **It belongs to its stream.** The handler acts only while its stream is the one that runs, so an end that is reported after a stop or a newer start changes nothing. A stop that the page makes leaves no text.
+- **The order.** The stop comes first, because its `reset` clears `error`.
+- **What it does not cover.** The page knows only what the browser reports: if a browser does not report the end, or only mutes the camera, it still reads as live. The text does not name the cause. The camera is not opened again by itself when it is plugged back in. An upload that is already under way is not called back; its answer is ignored. A focus on a control of the CAMERA LIVE bar or of the camera preview falls to the page when they go, as after REVOKE (by reading; not measured in a browser). A later camera error replaces the text.
+
 ### BF-1190 -- a second press of Save Note before the answer does not save the note twice (2026-12-31, #2034)
 - **The rule.** In Personnel's Clinical view, Save Note sends one request at a time for each crew member. The mark is set at the press and ends with the request: an OK answer, a refusal or an exception. A save for one crew member does not hold the button of another.
 - **Two marks.** A ref holds the crew members whose save runs, and refuses a press before the page has drawn the one before it. A value kept by crew member (`useMemberState`) draws the button. `submitNote` sets both and one `finally` ends both.
