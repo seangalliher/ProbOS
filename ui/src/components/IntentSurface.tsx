@@ -181,12 +181,12 @@ export function IntentSurface() {
 
   /* ── consume pending char from global keydown ── */
   useEffect(() => {
-    if (pendingChar && !active) {
-      const char = consumePendingChar();
-      setActive(true);
-      setInput(char);
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
+    if (!pendingChar) return;
+    const char = consumePendingChar();
+    if (active) return; // BF-1185 (#2034 F462): dropped. Kept, it would open the line again after the line closes.
+    setActive(true);
+    setInput(char);
+    setTimeout(() => inputRef.current?.focus(), 50);
   }, [pendingChar, active, consumePendingChar]);
 
   /* ── auto-scroll thread to bottom ── */

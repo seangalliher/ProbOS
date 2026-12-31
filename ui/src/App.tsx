@@ -53,10 +53,11 @@ export default function App() {
   /* ── Global keydown: type-to-focus like Spotlight ── */
   useEffect(() => {
     function handleGlobalKey(e: KeyboardEvent) {
+      // BF-1185 (#2034 F461): an element that cancelled the key has used it, as the driven browser's stream does.
+      if (e.defaultPrevented) return;
       if (e.key === ' ' && e.target instanceof Element && e.target.closest('button')) return;
-      // Don't capture if another input is focused
-      if (document.activeElement?.tagName === 'INPUT' ||
-          document.activeElement?.tagName === 'TEXTAREA') return;
+      // Don't capture a key while a field or a select has the focus. The code workstation's editor can focus a div with role="textbox".
+      if (document.activeElement?.matches('input, textarea, select, [role="textbox"]')) return;
       // BF-1172 (#2034 F453): an element with aria-modal="true" says that the page behind it is not available. The command line
       // is on that page, so this handler opens it for no key while such an element is in the document, wherever the focus is.
       if (document.querySelector('[aria-modal="true"]')) return;
