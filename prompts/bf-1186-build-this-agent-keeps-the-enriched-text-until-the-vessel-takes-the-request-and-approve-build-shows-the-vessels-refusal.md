@@ -2,11 +2,12 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-30
 **Revised by:** the HXI orchestrator, 2026-12-31, after round 1 of the contract review (five findings to repair and two to record) and round 2, the review of the delta (two text findings: the chat shows 30 messages and keeps 50, and the Limits' claims about the lines that a pending request and a card that has left the page add). The Architect wrote the code and test hunks of round 1 (the role of the event's line, the draft count and the row's id, E-4, E-5, X-1, the teardown) and the places that they make stale.
+**Revised by:** the HXI orchestrator, 2026-12-31, after round 1 of the code review (one P3 finding: the E cases left timers of the chat pending). The Architect (`claude-architect`, Claude Code, Opus 5.6) wrote the hook of the E cases and the places that it makes stale. Only TB-3 and the text about it changed.
 
-**Status:** revision 1b, after round 2 of the contract review
+**Status:** revision 1c, after the review of the code
 **Issue:** #2034 (F418 and F421). It stays open.
 **Depends on:** BF-1150 (merged). BF-1185 also changes `IntentSurface.tsx`, in another region; the two apply in either order.
-**Tests:** 17 new runs in 1 existing file. No existing case changes and none is retired. The shared teardown gains a wait after a failed case.
+**Tests:** 17 new runs in 1 existing file. No existing case changes and none is retired. The shared teardown gains a wait after a failed case, and the E cases get a teardown of their own that waits 200 ms.
 **Tree of every anchor:** `HEAD:ui` = `e7d4c0628dd3e39023d793d59c0674a09efe54e6` (read at `498d4333846242e1acd6e31ed6f91db82e87ba20`). The orchestrator re-anchored on the merged tree `bd997892df5f0cc21c2659dd952ceb0ff0b79aaf` on 2026-12-31: its `ui` tree is the same, and of the vessel files that this prompt cites only `src/probos/runtime.py` moved (one line later from its line 132 on, so its cite in section 1 is `:2017-2033`).
 
 ## 0. Scope
@@ -363,7 +364,7 @@ Every SEARCH occurs once. The regions are lines 8, 43, 951 to 969, 1174 to 1175,
 
 ## 4. Tests
 
-All blocks are in TB. The harness there is used as it is, except for the teardown (TB-4): the component and the store are real, a request that is not in `READS` or `WRITES` fails its case, and the teardown settles held replies.
+All blocks are in TB. The harness there is used as it is, except for the teardown (TB-4) and a second one for the E cases alone (in TB-3): the component and the store are real, a request that is not in `READS` or `WRITES` fails its case, and the shared teardown settles held replies.
 
 **TB-1.** The header.
 
@@ -418,6 +419,10 @@ describe('BF-1186: the enriched text stays until the vessel takes the request', 
     enriched: text, intent_name: 'wipe_disk', intent_description: 'wipe a disk', parameters: { device: 'which disk' },
     status: 'ok',
   });
+
+  // The command line does not cancel its timers when it unmounts: focus (50 ms), thread scroll (100 ms) and blur (150 ms).
+  // They end here after every E case, passed or failed: this hook runs before the shared teardown unmounts the chat.
+  afterEach(async () => { await pause(200); });
 
   /** Opens the card's enriched text. The replies to Enrich Spec and to what follows are planned. */
   async function showSpec(...later: Reply[]): Promise<void> {
@@ -667,7 +672,7 @@ describe('BF-1186: Approve Build shows the refusal of the vessel once', () => {
 >>>>>>> REPLACE
 ```
 
-**TB-4.** The shared teardown. It is not a case, and after a case that passed it does what it did.
+**TB-4.** The shared teardown. It is not a case, and after a case that passed it does what it did. The E cases' own teardown (TB-3) runs before it; no other case gets that wait.
 
 ```
 <<<<<<< SEARCH
@@ -696,7 +701,7 @@ afterEach(async ({ task }) => {
 | X-5 | fails: three requests |
 | A-1 to A-13 (28 runs) | pass |
 
-No case waits for something that the base never does, so the red run ends by failures and not by a hang. The X cases use the real wait, because the harness's own `turns` needs real timers. They add about 11 s to the file. After a failed case the teardown waits 1.2 s more, about 17 s in the red run.
+No case waits for something that the base never does, so the red run ends by failures and not by a hang. The X cases use the real wait, because the harness's own `turns` needs real timers. They add about 11 s to the file, and the 9 E runs about 2.4 s (0.6 s in the cases, 1.8 s in their teardown): about 13 s in the green run. After a failed case the shared teardown waits 1.2 s more, about 17 s for the 14 failures, so the red run is about 30 s longer than the file is today. These times are computed, not measured.
 
 ## 5. Enumeration
 
@@ -727,7 +732,7 @@ No case waits for something that the base never does, so the red run ends by fai
 - No spec in `ui/e2e` names one of the two routes or a card.
 - `ui/src/__tests__/App.keys.bf1172.test.tsx:81` cites IS by line in a comment (`188, 202, 2342`). It asserts nothing. BF-1185 changes that comment. Section 7 says how the last number is settled.
 
-**Timers.** CR's wait is the only one this change adds. It is not cancelled; each X case waits it out, and after a failed case the teardown does. When its message has left the chat by then, the line is still added.
+**Timers.** CR's wait is the only one this change adds to the page. It is not cancelled; each X case waits it out, and after a failed case the teardown does. When its message has left the chat by then, the line is still added. The command line has three timers of its own that its unmount does not cancel: the focus (50 ms, IS:387) and the thread scroll (100 ms, IS:202-206) after the chat opens, and the close of its pickers (150 ms, IS:2342 on the base and 2336 on the candidate) after its input loses the focus. The X cases outlast them with their own wait, and the E cases with their teardown. The A cases leave them as today; the callbacks do nothing after the unmount.
 
 ## 6. Mutation table
 
@@ -839,6 +844,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 9. No statement about the vessel goes beyond the lines that section 1 cites.
 10. Each `old` of section 6 occurs once in its final file, and each `new` compiles under `strict`.
 11. The comments, the Limits, the pull request's text and the documents say what the code does.
+12. No E run ends with a timer of the chat pending, on any path. By reading: the longest such timer is 150 ms, the `afterEach` of the E describe waits 200 ms after a case that passed or failed, and it runs before the shared teardown's `cleanup()`. No case outside that describe gets the wait.
 
 ## 11. Tracking
 
@@ -942,6 +948,8 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 | the proposal types | `ui/src/store/types.ts:129-154` |
 | `strict`; tests are type-checked | `ui/tsconfig.json:14, 21` |
 | a failed case has its state before the teardown runs | `@vitest/runner` 4.1.12, `dist/chunk-artifact.js:2965-2974` (a package of the lab's `node_modules`, outside the tree) |
+| the `afterEach` of a describe runs before that of the file, whatever `sequence.hooks` says | the same file, 2616-2637: the suite's own hooks, then the parent's; the default is `stack` (`vitest/dist/chunks/coverage.DM_a_rWm.js:479`), and `ui/vitest.config.ts` sets none |
+| the command line's timers that its unmount does not cancel; Escape takes the focus off the input too | IS:202-206, 387, 2342; 619-621 |
 
 ### Absence Verified
 
