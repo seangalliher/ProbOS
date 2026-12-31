@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1186 -- Build This Agent keeps the enriched text until the vessel takes the request, and Approve Build shows the vessel's refusal (2026-12-31, #2034 F418, F421)
+- **The enriched text.** It leaves, with the typed guidance, only when the vessel answered `started`, and only if he pressed neither Edit nor Cancel meanwhile. After a refusal, an error, a request that ended without an answer or an answer that cannot be read it stays, and the button can be pressed again; a request that never ends keeps it and keeps the button locked. While a request runs the card can leave the page (the chat shows its last 30 messages and keeps 50), and its text and buttons are not drawn then; what the answer adds follows the usual rules. A design that fails after it started does not bring the text back, and a reload loses it.
+- **The focus.** While the request runs the button keeps it. When the text leaves, a focus on one of its three buttons goes to the card's Design Agent button.
+- **Approve Build** sends its request as the other cards of the chat do, one at a time, and the page reads the answer. The vessel refuses every such request and gives the reason twice, in the answer and in an event, in either order. So the page waits up to one second for the event's line and adds its own only when none came. An event that is later than that gives a second line. The event's line names no build, so with two approvals in the same second one line can stand for both.
+- **Rejected.** Disabling Edit and Cancel while the request runs (a request that never ends would hold his text), and dropping the event's line in the store (the reason would be lost when the answer does not arrive).
+
 ### BF-1185 -- a key typed in a select, in the code editor or in the driven browser does not start the command line, and a letter typed beside the line is not kept (2026-12-31, #2034 F461, F462)
 - **The rule for a key.** The desktop's type-to-focus handler passes on no key that an element has cancelled, and no key while an input, a textarea, a select or an element with `role="textbox"` has the focus.
 - **The code editor.** Monaco 0.58.0 focuses a `div` where the browser has `EditContext`, and sets the role itself. An upgrade that drops the role would bring the defect back.
