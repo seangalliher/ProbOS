@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1443 -- a reply's source is guarded by the rules of what it names, and the database keeps an earlier text (2026-12-31, #2320)
+
+**Decision.** A Ward Room reply stores at most one source, `post:<id>` or `record:<path>@<revision>`. `WardRoomRecordLookup` answers what a reader sees under a reference, for the author when the reply is written and for each reader afterwards. There is no visibility number on a post, and AD-679's router stays unused.
+
+**Hidden and gone are one answer.** A reader is told that a source was given and that no post or record it can see matches, and never the reference. The reads that do not ask who is reading do not return it. At the write, one text refuses a hidden, a missing and a malformed source. The answer, the status and the log are equal; the time is not, and is not claimed to be.
+
+**No source is a normal state,** and the lookup says so.
+
+**A trigger keeps the earlier text.** All writers of the Ward Room share one connection and its commits, so two statements can be committed apart; a statement and its trigger cannot. The trigger that removes the earlier texts is a second one, because a vessel keeps a trigger that was made with IF NOT EXISTS as it first was.
+
+**Rejected.** Two writes in `edit_post`; a table of sources; an attribute in the `[REPLY]` tag; a plain `Source:` line in the reply. **Left open:** a source that is an event needs a governed read of one event by its id.
+
 ### AD-1442 -- what everyone aboard must know is a list of kinds, and code says what a thread is (2026-12-31, #2336)
 
 **Decision.** The Captain's must-know list is `ward_room.must_know_kinds`, a tuple over one declared vocabulary. Only the config file sets it, so whoever controls that file on the Captain's machine can change it; who edited it is not verified (#2322). `ward_room/must_know.py` classes a Ward Room thread from its own columns, and a post has the kinds of its thread. Whoever needs to know whether an item is whole-ship asks `is_whole_ship` and does not state the rules again.

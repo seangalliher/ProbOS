@@ -1,5 +1,13 @@
 # ProbOS Progress
 
+**AD-1443 (2026-12-31), #2320 -- a Ward Room reply can name its source, and an edit keeps the earlier text.** #2320 stays open for a source that is an event.
+- **Why.** A reader could not tell a claim that was read somewhere from one that was made up, and an edit overwrote what a reply had said.
+- **Change.** `posts.origin_ref` holds `post:<id>` or `record:<path>@<revision>`. `ward_room_lookup` of a reply shows the source and its text, or that none was given. The table `post_earlier_bodies` keeps what a reply said before each edit; a trigger writes it with the edit, and another removes it with the reply. The prune archives both.
+- **Who sees a source.** The rules that guard the post or the record itself, asked for the author at the write and for the reader at each read. A hidden source reads as one that is gone.
+- **The crew's part.** `[SOURCE post:<id>]` or `[SOURCE record:<path>]` inside a `[REPLY]` block. `ward_room.reply_source_enabled`, off by default, teaches it to a proactive think that decided to reply.
+- **Limits.** Replies only, not a thread's opening post. Nothing in production edits a post yet. No screen shows a source. The Captain's erase (AD-754) does not reach the Ward Room.
+- **Shown by.** `tests/test_ad1443_reply_source_and_edit_history.py`.
+
 **AD-1442 (2026-12-31), #2336 -- the Captain's must-know list is a declared setting.** Ends #2336. Nothing acts on the list yet.
 - **Why.** #2318 (the whole-ship section) and #2323 (never prune) need one answer to "must everyone aboard know this?", and nothing in the ship gave one.
 - **Change.** `ward_room.must_know_kinds` names kinds of Ward Room thread out of six: alert, all_hands, captain_announcement, arrival, departure, major_decision. All six are the default, a recommended start that the Captain has not approved. An unknown or repeated kind stops the load. `ward_room/must_know.py` says from a thread's own columns which kinds it is, with no model and no I/O.
