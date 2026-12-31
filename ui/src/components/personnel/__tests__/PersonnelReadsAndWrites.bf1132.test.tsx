@@ -131,7 +131,10 @@ const SITES: Site[] = [
   },
   {
     control: 'Save', at: 'PUT /api/skills/definitions/w1-save', view: <SkillLibrary />, reads: { [LIST]: [() => definitions('w1-save')] },
-    body: { skill_id: 'w1-save', name: 'Skill w1-save', category: 'role', description: '', domain: '*', prerequisites: [], decay_rate_days: 14 },
+    body: {
+      skill_id: 'w1-save', name: 'Skill w1-save', category: 'role', description: '', domain: '*', prerequisites: [], decay_rate_days: 14,
+      origin: 'designed',
+    },
     press: async () => { await click('skill-edit-w1-save'); await click('skill-form-submit'); },
   },
   {

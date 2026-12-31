@@ -58,6 +58,8 @@ interface DraftForm {
   domain: string;
   prerequisites: string;
   decay_rate_days: number;
+  /** The origin of the skill that is edited, as the list gave it, if that is text. A new skill has none: the vessel gives it one. */
+  origin?: string;
 }
 
 const CATEGORIES = ['pcc', 'role', 'acquired'];
@@ -114,6 +116,9 @@ export default function SkillLibrary() {
   const [mode, setMode] = useState<'create' | 'edit' | null>(null);
   const [form, setForm] = useState<DraftForm>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
+  // BF-1182 (#2034 F339): a Create or Save is in flight. Each control that sends, closes or replaces the form is pending meanwhile,
+  // so the answer meets the form it was sent from.
+  const [saving, setSaving] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const openCreate = useCallback(() => {
@@ -131,6 +136,8 @@ export default function SkillLibrary() {
       domain: d.domain,
       prerequisites: (d.prerequisites || []).join(', '),
       decay_rate_days: d.decay_rate_days,
+      // `isDefinition` does not check it, and the route takes whatever it gets.
+      origin: typeof d.origin === 'string' ? d.origin : undefined,
     });
     setFormError(null);
     setMode('edit');
@@ -163,17 +170,20 @@ export default function SkillLibrary() {
       domain: form.domain.trim() || '*',
       prerequisites,
       decay_rate_days: form.decay_rate_days,
+      origin: form.origin,
     };
     const url =
       mode === 'create'
         ? '/api/skills/definitions'
         : `/api/skills/definitions/${encodeURIComponent(form.skill_id)}`;
     const method = mode === 'create' ? 'POST' : 'PUT';
+    setSaving(true);
     const answer = await sendWrite(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    setSaving(false);
     // The registry changes its list before the database write, so an error can follow a stored change.
     if (!answer.ok) {
       setFormError(mode === 'create'
@@ -222,7 +232,7 @@ export default function SkillLibrary() {
         <Button
           type="button"
           data-testid="skill-new"
-          onClick={openCreate}
+          pending={saving} onClick={openCreate}
           style={{ ...chipStyle('#f0b060'), marginLeft: 'auto' }}
         >
           New Skill
@@ -235,7 +245,7 @@ export default function SkillLibrary() {
         <div style={{ fontSize: 11, color: '#666680' }}>No skill definitions.</div>
       ) : (
         definitions.map(d => {
-          const builtin = d.origin === 'builtin';
+          const builtin = d.origin === 'built_in';
           const write = definitionWrites.get(d.skill_id);
           return (
             <div
@@ -267,7 +277,7 @@ export default function SkillLibrary() {
                 <Button
                   type="button"
                   data-testid={`skill-edit-${d.skill_id}`}
-                  onClick={() => openEdit(d)}
+                  pending={saving} onClick={() => openEdit(d)}
                   style={{ ...chipStyle('#8888a0'), marginLeft: 'auto' }}
                 >
                   Edit
@@ -382,7 +392,7 @@ export default function SkillLibrary() {
             <Button
               type="button"
               data-testid="skill-form-submit"
-              onClick={submitForm}
+              pending={saving} onClick={submitForm}
               style={chipStyle('#f0b060')}
             >
               {mode === 'create' ? 'Create' : 'Save'}
@@ -390,7 +400,7 @@ export default function SkillLibrary() {
             <Button
               type="button"
               data-testid="skill-form-cancel"
-              onClick={closeForm}
+              pending={saving} onClick={closeForm}
               style={chipStyle('#8888a0')}
             >
               Cancel

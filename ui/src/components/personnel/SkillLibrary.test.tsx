@@ -32,7 +32,7 @@ const DEFS = [
     domain: '*',
     prerequisites: [],
     decay_rate_days: 30,
-    origin: 'builtin',
+    origin: 'built_in',
   },
 ];
 

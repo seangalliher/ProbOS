@@ -13,7 +13,7 @@
 import { create } from 'zustand';
 
 interface CameraMultiplexerState {
-  /** Persisted per-agent → device_id bindings, mirrored from backend. */
+  /** Persisted per-agent → device_id bindings, mirrored from backend. A member without a camera has an empty id. */
   bindings: Record<string, string>;
   /** Browser-enumerated video devices. */
   devices: MediaDeviceInfo[];
@@ -23,7 +23,7 @@ interface CameraMultiplexerState {
   readBindings: (signal?: AbortSignal) => Promise<boolean>;
   /** Refresh both bindings (HTTP) and devices (browser enumeration). */
   refresh: () => Promise<void>;
-  /** Persist a binding; on 200 mirror into local state. */
+  /** Persist a binding; once the vessel confirms it, mirror it into local state. An empty id takes the camera off (BF-1183: the member stays). */
   bindAgent: (agentId: string, deviceId: string) => Promise<void>;
   /** Convenience: clear a binding (POST empty device_id). */
   clearAgent: (agentId: string) => Promise<void>;
@@ -79,12 +79,7 @@ export const useCameraMultiplexerStore = create<CameraMultiplexerState>((set, ge
       const json = await resp.json().catch(() => ({}));
       if (json?.ok) {
         _changes += 1; // a read that is on its way may hold the binding from before
-        set((state) => {
-          const next = { ...state.bindings };
-          if (deviceId) next[agentId] = deviceId;
-          else delete next[agentId];
-          return { bindings: next };
-        });
+        set((state) => ({ bindings: { ...state.bindings, [agentId]: deviceId } }));
       }
     } catch {
       // Tier-2: transient network failure — local state unchanged so
