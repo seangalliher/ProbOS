@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useSyncExternalStore, type Ref, type RefObject } from 'react';
+import { useState, useRef, useEffect, useCallback, useId, useSyncExternalStore, type Ref, type RefObject } from 'react';
 import { useStore, type AD791aChatThreadView } from '../../store/useStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { isProgressIdentity } from '../../store/liveToolProgress';
@@ -728,6 +728,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const callAudioEnabled = useStore((s) => s.callAudioEnabled);
   const setCallAudioEnabled = useStore((s) => s.setCallAudioEnabled);
   const screenActive = useScreenStore((s) => s.active);
+  const screenError = useScreenStore((s) => s.error);
+  const screenErrorId = useId();
   // Per-agent TTS toggle: defaults to global setting; persisted in localStorage.
   const ttsKey = `hxi_chat_tts_${agentId}`;
   const [ttsEnabled, setTtsEnabled] = useState<boolean>(() => {
@@ -3100,6 +3102,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
             }}
             aria-label="share screen"
             aria-pressed={screenMode === 'live' && screenActive}
+            aria-describedby={screenError === null ? undefined : screenErrorId}
             title={screenMode === 'live' && screenActive ? 'Screen share live for this agent' : 'Share screen'}
             disabled={screenShareInFlight}
             style={{
@@ -3825,6 +3828,16 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         >
           {sending ? '...' : 'Send'}
         </button>
+        {/* BF-1198 (#2034 F469): why no live share runs, on a line of its own under the row. The indicator carries it as the alert;
+            here it describes the screen control. */}
+        {screenError !== null && (
+          <span
+            id={screenErrorId} data-testid="profile-chat-screen-error"
+            style={{ flexBasis: '100%', minWidth: 0, color: '#e07060', fontSize: 11, lineHeight: '14px', overflowWrap: 'anywhere' }}
+          >
+            {screenError}
+          </span>
+        )}
       </div>
       {/* AD-718: Listening pulse keyframe (mirrors IntentSurface.tsx). */}
       <style>{`
