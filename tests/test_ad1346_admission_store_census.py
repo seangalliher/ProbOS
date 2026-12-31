@@ -8,7 +8,7 @@ M3e4d (AD-1346 M3e4c); from AD-1346 M3e4d8 it is empty.
 
 - WC1  every file the scan finds is a row of ``STORE_WRITE_FILES`` or a file of ``STORE_WRITE_SCOPES``, not both, and
        every row is one: 79 files, of which 12 are scoped and 67 are rows (66 system and 1 command-line); in the scoped
-       files the scopes the scan finds are the rows of ``STORE_WRITE_SCOPES``: 20 check rows, 80 system rows under
+       files the scopes the scan finds are the rows of ``STORE_WRITE_SCOPES``: 20 check rows, 81 system rows under
        ``system:ship_computer`` and 16 rows pending for AD-1346 M3e4d.
 - WC2  the scan on a synthetic module: a constant, an f-string whose table is a placeholder, a triple-quoted statement
        that starts on the line after its quotes, an implicit concatenation, the left operand of ``+``, a statement in a
@@ -114,7 +114,7 @@ def test_every_file_with_a_sql_write_statement_is_a_row_and_every_row_is_one() -
     points = {(path, scope) for path, scope, _line in sql_write_points() if path in scoped}
     assert sorted(points - STORE_WRITE_SCOPES.keys()) == []
     assert sorted(STORE_WRITE_SCOPES.keys() - points) == []
-    assert Counter(type(cover).__name__ for cover in STORE_WRITE_SCOPES.values()) == {"StoreCheck": 20, "System": 80, "Pending": 16}
+    assert Counter(type(cover).__name__ for cover in STORE_WRITE_SCOPES.values()) == {"StoreCheck": 20, "System": 81, "Pending": 16}
     assert {cover.principal for cover in STORE_WRITE_SCOPES.values() if isinstance(cover, System)} == {SHIP}
 
 

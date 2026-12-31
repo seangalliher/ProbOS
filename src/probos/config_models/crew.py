@@ -316,7 +316,7 @@ class WardRoomConfig(BaseModel):
     max_thread_posts: int = 50          # BF-201: total posts per thread (all authors)
     default_discuss_responder_cap: int = 3  # AD-424: Default max_responders for DISCUSS threads
     # AD-416: Retention & archival
-    retention_days: int = 7                    # Regular posts older than this are pruned
+    retention_days: int = 7                    # Regular posts older than this many days the ship ran are pruned (BF-1180)
     retention_days_endorsed: int = 30          # Posts with net_score > 0 retained longer
     retention_days_captain: int = 0            # 0 = indefinite retention for Captain posts
     archive_enabled: bool = True               # Write pruned posts to JSONL archive before deletion

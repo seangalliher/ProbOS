@@ -392,6 +392,7 @@ async def init_communication(
         BookableResource | None,
     ] | None = None,
     admission: object = None,  # AD-1346 M3e4d6 (D322): the shadow admission service or None, handed to the capability request store and, from AD-1346 M3e4d8 (D336), to the work item store
+    vessel_clock: Any = None,  # BF-1180 (#2337): the runtime's VesselClock, for the Ward Room's retention age
 ) -> CommunicationResult:
     """Start communication services, scheduling, and identity commissioning.
 
@@ -520,6 +521,7 @@ async def init_communication(
             episodic_memory=episodic_memory,
             hebbian_router=hebbian_router,
             identity_registry=identity_registry,  # BF-103
+            vessel_clock=vessel_clock,  # BF-1180
         )
         await ward_room.start()
         # Stash the mutable ref so finalize phase can wire the router

@@ -378,7 +378,7 @@ class BehavioralMetricsConfig(BaseModel):
 class CognitiveJournalConfig(BaseModel):
     """Cognitive Journal — append-only LLM reasoning trace store (AD-431)."""
     enabled: bool = True
-    retention_days: int = 14         # Keep journal entries for N days (0 = keep forever)
+    retention_days: int = 14         # Keep journal entries for N days the ship ran (BF-1180; 0 = keep forever)
     max_rows: int = 500_000          # Hard cap on total rows (0 = no cap)
     prune_interval_seconds: float = 3600.0
     crew_attention_shadow: bool = Field(

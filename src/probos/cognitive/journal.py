@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from probos.protocols import ConnectionFactory, DatabaseConnection
+from probos.substrate.vessel_clock import VesselClock, retention_cutoff
 
 logger = logging.getLogger(__name__)
 
@@ -426,10 +427,13 @@ class CognitiveJournal:
         except Exception:
             logger.debug("Journal wipe failed", exc_info=True)
 
-    async def prune(self, retention_days: int = 14, max_rows: int = 500_000) -> int:
+    async def prune(
+        self, retention_days: int = 14, max_rows: int = 500_000, *, clock: VesselClock | None = None,
+    ) -> int:
         """Delete journal entries older than retention_days and enforce max_rows.
 
-        Returns number of rows deleted.
+        Returns number of rows deleted. BF-1180 (#2337): with ``clock`` the age is time the ship ran,
+        for every table this method prunes; without one it is calendar time.
         """
         if not self._db:
             return 0
@@ -439,7 +443,7 @@ class CognitiveJournal:
 
         # Age-based pruning (timestamp is Unix epoch float)
         if retention_days > 0:
-            cutoff = _time.time() - (retention_days * 86400)
+            cutoff = retention_cutoff(clock, retention_days, _time.time())  # BF-1180
             cursor = await self._db.execute(
                 "DELETE FROM journal WHERE timestamp < ?", (cutoff,)
             )

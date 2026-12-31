@@ -189,4 +189,5 @@ undeclared_stores:
   - memberships
   - mod_actions
   - posts
+  - prune_state
   - threads

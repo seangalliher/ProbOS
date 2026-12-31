@@ -56,7 +56,7 @@ MAX_REF_CHARS = 36
 MAX_RAW_MATCHES = 32  # a safety bound that service-made uuid4 ids do not reach
 MAX_LISTED = 4
 MAX_ARCHIVE_FILES = 12
-MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 256 * 1024 * 1024  # BF-1180 (#2337): 64 MiB, until the archive reached 62 MB before its backlog
 MAX_LINE_BYTES = 4 * 1024 * 1024
 MAX_POSTS_SHOWN = 12
 MAX_BODY_CHARS = 400
@@ -124,7 +124,7 @@ _OFFSET_RE = re.compile(r"[0-9]{1,9}")
 
 @dataclass(frozen=True)
 class LookupPost:
-    """One post as the lookup shows it. Archived posts carry no deletion flag."""
+    """One post as the lookup shows it. A post archived before BF-1180 carries no deletion flag."""
 
     post_id: str
     author_id: str
@@ -432,6 +432,21 @@ def _archived_candidates(line: bytes, ref: str) -> list[LookupCandidate] | None:
     return matched
 
 
+def one_copy_each(candidates: list[LookupCandidate]) -> list[LookupCandidate]:
+    """BF-1180 (#2337): one archived copy per thread or post, the one with the most posts, then the newest.
+
+    An archived thread that the delete left in place is archived again, whole, by a later pass that takes it. The code
+    before BF-1180 deleted posts and thread apart, so a later copy it left can list fewer posts.
+    """
+    best: dict[tuple[str, str], LookupCandidate] = {}
+    for candidate in candidates:
+        key = (candidate.thread_id, candidate.matched_post_id)
+        held = best.get(key)
+        if held is None or (candidate.post_count, candidate.pruned_at or 0.0) > (held.post_count, held.pruned_at or 0.0):
+            best[key] = candidate
+    return list(best.values())
+
+
 def _archived_post(raw: dict) -> LookupPost:
     return LookupPost(
         post_id=_text(raw.get("id")),
@@ -439,6 +454,8 @@ def _archived_post(raw: dict) -> LookupPost:
         author_callsign=_text(raw.get("author_callsign")),
         body=_text(raw.get("body")),
         created_at=_number(raw.get("created_at")),
+        deleted=bool(raw.get("deleted")),
+        delete_reason=_text(raw.get("delete_reason")),
     )
 
 
@@ -785,7 +802,7 @@ class WardRoomRecordLookup:
         visible = await self._visible(requester, live)
         if not visible:
             archived, archive_complete = await asyncio.to_thread(scan_archive, archive_dir, ref)
-            visible = await self._visible(requester, archived)
+            visible = await self._visible(requester, one_copy_each(archived))
             complete = complete and archive_complete
         if len(visible) == 1:
             return LookupResult(LOOKUP_FOUND, ref, tuple(visible), complete)

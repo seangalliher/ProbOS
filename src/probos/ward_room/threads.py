@@ -8,14 +8,77 @@ import json
 import logging
 import time
 import uuid
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 from probos.cognitive.similarity import jaccard_similarity, text_to_words
 from probos.cycle_trace import current_cycle_id  # AD-1360 (#1828)
+from probos.execution.workspace_results import await_result_task  # BF-1180: the shared wait that outlasts a cancel
+from probos.substrate.vessel_clock import VesselClock, retention_cutoff, utc_text
+from probos.ward_room.lookup import ARCHIVE_GLOB, MAX_ARCHIVE_BYTES, MAX_LINE_BYTES
 from probos.ward_room.models import WardRoomThread, extract_mentions
 from probos.ward_room.unread import MAX_WINDOW_ITEMS  # AD-1438 (#2311)
 
 logger = logging.getLogger(__name__)
+
+#: BF-1180 (#2337): threads archived and deleted in one commit. A pass over a backlog is many short
+#: transactions, and one that fails repeats at most this many archive records.
+PRUNE_BATCH_THREADS = 100
+#: BF-1180: ids bound in one statement, below SQLite's variable limit on every build (999 before 3.32).
+MAX_SQL_IDS = 500
+#: BF-1180: seconds after a start before the first look, so that a pass that is due does not compete with the start.
+PRUNE_START_DELAY_SECONDS = 300.0
+
+# BF-1180: every column of the pruned rows goes to the archive, because the prune then deletes them.
+_THREAD_COLUMNS = (
+    "id", "channel_id", "author_id", "author_callsign", "title", "body", "created_at", "last_activity",
+    "thread_mode", "net_score", "reply_count", "max_responders", "locked", "pinned", "archived", "channel_name",
+)
+_POST_COLUMNS = (
+    "id", "parent_id", "author_id", "author_callsign", "body", "created_at", "edited_at", "deleted",
+    "delete_reason", "deleted_by", "net_score",
+)
+_ENDORSEMENT_COLUMNS = ("target_id", "target_type", "voter_id", "direction", "created_at")
+#: BF-1180: a thread the pass may move. It binds the cutoff of every thread, then the one of a thread voted up.
+_PRUNEABLE = "pinned = 0 AND last_activity < ? AND (net_score <= 0 OR last_activity < ?)"
+#: BF-1180: a thread's posts and votes as one text: the number of posts, their newest edit time, the number of votes
+#: and their newest time. The pass reads it with the rows it archives and deletes the thread only if it is unchanged.
+#: Limit (#2333): a change that leaves this text the same is missed. This can happen when two writes fall in one clock
+#: tick, or after the clock stepped back.
+_THREAD_STATE = (
+    "((SELECT COUNT(*) || ' ' || COALESCE(MAX(edited_at), 0) FROM posts WHERE thread_id = threads.id) || ' ' || "
+    "(SELECT COUNT(*) || ' ' || COALESCE(MAX(created_at), 0) FROM endorsements WHERE target_id = threads.id "
+    "OR target_id IN (SELECT id FROM posts WHERE thread_id = threads.id)))"
+)
+_THREADS_SQL = (
+    "SELECT " + ", ".join(_THREAD_COLUMNS) + ", " + _THREAD_STATE
+    + " FROM threads WHERE " + _PRUNEABLE + " AND id IN ({ids}) ORDER BY last_activity, id"
+)
+_POSTS_SQL = (
+    "SELECT thread_id, " + ", ".join(_POST_COLUMNS) + " FROM posts WHERE thread_id IN ({ids}) ORDER BY created_at, id"
+)
+_ENDORSEMENTS_SQL = "SELECT id, " + ", ".join(_ENDORSEMENT_COLUMNS) + " FROM endorsements WHERE target_id IN ({ids})"
+
+
+class _PruneSelection(NamedTuple):
+    """BF-1180 (#2337): the threads of one pass, chosen once. The report counts them, and the pass moves no other."""
+
+    ids: list[str]  # oldest activity first
+    cutoffs: tuple[float, float]  # what ``_PRUNEABLE`` binds
+    now: float
+
+
+def _archive_lines(records: list[dict[str, Any]]) -> list[bytes]:
+    """Each record as its archive line: ASCII JSON and a newline."""
+    return [(json.dumps(record) + "\n").encode("ascii") for record in records]
+
+
+def _archive_size(archive_dir: Any) -> tuple[int, int]:
+    """The number of the archive's monthly files and their bytes."""
+    from pathlib import Path
+
+    root = Path(archive_dir)
+    sizes = [path.stat().st_size for path in root.glob(ARCHIVE_GLOB)] if root.is_dir() else []
+    return len(sizes), sum(sizes)
 
 
 # ------------------------------------------------------------------
@@ -152,7 +215,10 @@ class ThreadManager:
         format_trust_fn: Callable[..., Any] | None = None,
         channel_cache: list[dict[str, Any]] | None = None,
         identity_registry: Any = None,  # BF-103: for sovereign ID resolution
+        vessel_clock: VesselClock | None = None,  # BF-1180: threads age in time the ship ran; None: calendar time
     ) -> None:
+        self._vessel_clock = vessel_clock
+        self._prune_lock = asyncio.Lock()  # BF-1180: one retention pass at a time
         self._db = db
         self._emit = emit_fn
         self._episodic_memory = episodic_memory
@@ -975,128 +1041,135 @@ class ThreadManager:
         retention_days_captain: int = 0,
         archive_path: str | None = None,
     ) -> dict[str, Any]:
-        """Prune old threads, optionally archiving to JSONL first."""
+        """Prune old threads, optionally archiving to JSONL first.
+
+        BF-1180 (#2337): a thread's age is time the ship ran (``vessel_clock``). This is the pass alone, for a
+        caller that has settled whether it may run: the ship's own passes go through ``run_prune``.
+        """
         if not self._db:
-            return {"threads_pruned": 0, "posts_pruned": 0, "endorsements_pruned": 0,
-                    "archived_to": None}
+            return {"threads_pruned": 0, "posts_pruned": 0, "endorsements_pruned": 0, "archived_to": None}
+        selection = await self._select_pruneable(retention_days, retention_days_endorsed, retention_days_captain)
+        return await self._prune_selection(selection, archive_path)
 
+    async def _select_pruneable(
+        self, retention_days: int, retention_days_endorsed: int, retention_days_captain: int,
+    ) -> _PruneSelection:
+        """The threads past their retention now, oldest activity first."""
         now = time.time()
-        regular_cutoff = now - (retention_days * 86400)
-        endorsed_cutoff = now - (retention_days_endorsed * 86400)
-
-        candidates: list[dict[str, Any]] = []
+        cutoffs = (
+            retention_cutoff(self._vessel_clock, retention_days, now),
+            retention_cutoff(self._vessel_clock, retention_days_endorsed, now),
+        )
         async with self._db.execute(
-            "SELECT id, channel_id, author_id, title, body, created_at, last_activity, "
-            "pinned, locked, thread_mode, max_responders, reply_count, net_score, "
-            "author_callsign, channel_name "
-            "FROM threads WHERE pinned = 0 AND last_activity < ?",
-            (regular_cutoff,),
+            "SELECT id, author_id FROM threads WHERE " + _PRUNEABLE + " ORDER BY last_activity, id", cutoffs,
         ) as cursor:
-            async for row in cursor:
-                candidates.append({
-                    "id": row[0], "channel_id": row[1], "author_id": row[2],
-                    "title": row[3], "body": row[4], "created_at": row[5],
-                    "last_activity": row[6], "pinned": bool(row[7]), "locked": bool(row[8]),
-                    "thread_mode": row[9], "max_responders": row[10],
-                    "reply_count": row[11], "net_score": row[12],
-                    "author_callsign": row[13], "channel_name": row[14],
-                })
+            ids = [row[0] async for row in cursor if row[1] != "captain" or retention_days_captain != 0]
+        return _PruneSelection(ids, cutoffs, now)
 
-        pruneable: list[dict[str, Any]] = []
-        for t in candidates:
-            if t["net_score"] > 0 and t["last_activity"] >= endorsed_cutoff:
-                continue
-            if t["author_id"] == "captain" and retention_days_captain == 0:
-                continue
-            pruneable.append(t)
+    async def _select_by_config(self) -> _PruneSelection:
+        """The threads the ship's own next pass would move."""
+        config = self._prune_config
+        return await self._select_pruneable(
+            config.retention_days, config.retention_days_endorsed, config.retention_days_captain,
+        )
 
-        if not pruneable:
-            return {"threads_pruned": 0, "posts_pruned": 0, "endorsements_pruned": 0,
-                    "archived_to": None}
+    async def _prune_selection(self, selection: _PruneSelection, archive_path: str | None) -> dict[str, Any]:
+        """Archive and delete the selected threads, ``PRUNE_BATCH_THREADS`` at a time, oldest first.
 
-        thread_ids = [t["id"] for t in pruneable]
+        Each batch is archived, deleted and committed before the next, and emits its own event. A cancel waits for
+        the batch at work to end and then ends the pass, so nothing of it still runs when the caller goes on.
+        """
+        totals: dict[str, Any] = {
+            "threads_pruned": 0, "posts_pruned": 0, "endorsements_pruned": 0, "archived_to": None,
+        }
+        if not selection.ids:
+            return totals
+        pruned_ids: list[str] = []
+        for start in range(0, len(selection.ids), PRUNE_BATCH_THREADS):
+            ids = selection.ids[start:start + PRUNE_BATCH_THREADS]
+            batch = await await_result_task(asyncio.create_task(self._prune_batch(ids, selection, archive_path)))
+            for key in ("threads_pruned", "posts_pruned", "endorsements_pruned"):
+                totals[key] += batch[key]
+            pruned_ids.extend(batch["pruned_thread_ids"])
+        return {**totals, "archived_to": archive_path, "pruned_thread_ids": pruned_ids}
 
-        post_map: dict[str, list[dict]] = {tid: [] for tid in thread_ids}
-        placeholders = ", ".join("?" for _ in thread_ids)
-        async with self._db.execute(
-            f"SELECT id, thread_id, author_id, author_callsign, body, created_at, net_score "
-            f"FROM posts WHERE thread_id IN ({placeholders})",
-            thread_ids,
-        ) as cursor:
-            async for row in cursor:
-                post_map[row[1]].append({
-                    "id": row[0], "author_id": row[2], "author_callsign": row[3],
-                    "body": row[4], "created_at": row[5], "net_score": row[6],
-                })
+    async def _rows_in(self, sql: str, ids: list[str], *leading: Any) -> list[Any]:
+        """The rows of ``sql``, whose ``{ids}`` takes at most ``MAX_SQL_IDS`` ids a statement."""
+        rows: list[Any] = []
+        for start in range(0, len(ids), MAX_SQL_IDS):
+            chunk = ids[start:start + MAX_SQL_IDS]
+            async with self._db.execute(
+                sql.format(ids=", ".join("?" for _ in chunk)), (*leading, *chunk),
+            ) as cursor:
+                rows.extend([row async for row in cursor])
+        return rows
 
-        all_post_ids: list[str] = []
-        for posts in post_map.values():
-            all_post_ids.extend(p["id"] for p in posts)
+    async def _archive_records(
+        self, thread_ids: list[str], selection: _PruneSelection,
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        """The archive record of each thread that is still pruneable, and its ``_THREAD_STATE`` in the same order.
 
-        if archive_path:
-            records = []
-            for t in pruneable:
-                records.append({
-                    "thread_id": t["id"],
-                    "channel_id": t["channel_id"],
-                    "author_id": t["author_id"],
-                    "author_callsign": t["author_callsign"],
-                    "title": t["title"],
-                    "body": t["body"],
-                    "created_at": t["created_at"],
-                    "last_activity": t["last_activity"],
-                    "thread_mode": t["thread_mode"],
-                    "net_score": t["net_score"],
-                    "reply_count": t["reply_count"],
-                    "posts": post_map.get(t["id"], []),
-                    "pruned_at": now,
-                })
+        The state is read before the posts and the votes, so a change between the reads shows at the delete,
+        within the limit of ``_THREAD_STATE``.
+        """
+        records: dict[str, dict[str, Any]] = {}
+        states: list[str] = []
+        for row in await self._rows_in(_THREADS_SQL, thread_ids, *selection.cutoffs):
+            *values, state = row
+            columns = dict(zip(_THREAD_COLUMNS, values))
+            thread_id = columns.pop("id")
+            records[thread_id] = {
+                "thread_id": thread_id, **columns, "endorsements": [], "posts": [], "pruned_at": selection.now,
+            }
+            states.append(state)
+        thread_of = {thread_id: thread_id for thread_id in records}  # an endorsement's target -> its thread
+        for row in await self._rows_in(_POSTS_SQL, list(records)):
+            post = dict(zip(_POST_COLUMNS, row[1:]))
+            records[row[0]]["posts"].append(post)
+            thread_of[post["id"]] = row[0]
+        for row in await self._rows_in(_ENDORSEMENTS_SQL, list(thread_of)):
+            endorsement = {"endorsement_id": row[0], **dict(zip(_ENDORSEMENT_COLUMNS, row[1:]))}
+            records[thread_of[endorsement["target_id"]]]["endorsements"].append(endorsement)
+        return list(records.values()), states
+
+    async def _prune_batch(
+        self, thread_ids: list[str], selection: _PruneSelection, archive_path: str | None,
+    ) -> dict[str, Any]:
+        """Archive one batch, then delete each archived thread that passes the check below, and commit.
+
+        One statement deletes a thread with its posts and their votes (the trigger in ``models.py``). Every writer of
+        this store shares the connection and its commits, so whatever is committed here or by another writer is a
+        whole thread, and nothing is ever rolled back under another writer. The delete asks the rules and compares
+        ``_THREAD_STATE`` again. A thread that the rules now keep, or whose state changed, stays as it is; a later pass
+        that takes it archives it whole. The same holds after a
+        delete that failed. Limits (#2333): a change that leaves ``_THREAD_STATE`` the same is missed, and the lookup
+        stops at ``MAX_RAW_MATCHES``.
+        """
+        records, states = await self._archive_records(thread_ids, selection)
+        if archive_path and records:
             loop = asyncio.get_running_loop()
             await loop.run_in_executor(None, self._write_archive_sync, archive_path, records)
-
-        target_ids = thread_ids + all_post_ids
-        if target_ids:
-            t_placeholders = ", ".join("?" for _ in target_ids)
-            endorsement_cursor = await self._db.execute(
-                f"SELECT COUNT(*) FROM endorsements WHERE target_id IN ({t_placeholders})",
-                target_ids,
+        batch_ids = [record["thread_id"] for record in records]
+        try:
+            await self._db.executemany(
+                "DELETE FROM threads WHERE id = ? AND " + _PRUNEABLE + " AND " + _THREAD_STATE + " = ?",
+                [(thread_id, *selection.cutoffs, state) for thread_id, state in zip(batch_ids, states)],
             )
-            endorsement_count = (await endorsement_cursor.fetchone())[0]
-            await endorsement_cursor.close()
-            await self._db.execute(
-                f"DELETE FROM endorsements WHERE target_id IN ({t_placeholders})",
-                target_ids,
-            )
-        else:
-            endorsement_count = 0
-
-        p_placeholders = ", ".join("?" for _ in thread_ids)
-        post_cursor = await self._db.execute(
-            f"SELECT COUNT(*) FROM posts WHERE thread_id IN ({p_placeholders})",
-            thread_ids,
-        )
-        post_count = (await post_cursor.fetchone())[0]
-        await post_cursor.close()
-        await self._db.execute(
-            f"DELETE FROM posts WHERE thread_id IN ({p_placeholders})",
-            thread_ids,
-        )
-        await self._db.execute(
-            f"DELETE FROM threads WHERE id IN ({p_placeholders})",
-            thread_ids,
-        )
-        await self._db.commit()
-
-        from probos.events import EventType
+        finally:
+            await self._db.commit()
+        kept = {row[0] for row in await self._rows_in("SELECT id FROM threads WHERE id IN ({ids})", batch_ids)}
+        moved = [record for record in records if record["thread_id"] not in kept]
+        gone = [record["thread_id"] for record in moved]
         summary = {
-            "threads_pruned": len(thread_ids),
-            "posts_pruned": post_count,
-            "endorsements_pruned": endorsement_count,
+            "threads_pruned": len(gone),
+            "posts_pruned": sum(len(record["posts"]) for record in moved),
+            "endorsements_pruned": sum(len(record["endorsements"]) for record in moved),
             "archived_to": archive_path,
-            "pruned_thread_ids": thread_ids,
+            "pruned_thread_ids": gone,
         }
-        self._emit(EventType.WARD_ROOM_PRUNED, summary)
-
+        if gone:
+            from probos.events import EventType
+            self._emit(EventType.WARD_ROOM_PRUNED, summary)
         return summary
 
     async def count_pruneable(
@@ -1108,24 +1181,116 @@ class ThreadManager:
         """Dry-run count of pruneable threads."""
         if not self._db:
             return 0
+        selection = await self._select_pruneable(retention_days, retention_days_endorsed, retention_days_captain)
+        return len(selection.ids)
 
-        now = time.time()
-        regular_cutoff = now - (retention_days * 86400)
-        endorsed_cutoff = now - (retention_days_endorsed * 86400)
+    async def prune_report(self) -> dict[str, Any]:
+        """BF-1180 (#2337): what the next pass would move, and what the archive would then hold. Reads only."""
+        if self._prune_config is None or not self._db:
+            raise RuntimeError("BF-1180: the Ward Room prune is not set up")
+        return await self._report_on(await self._select_by_config())
 
-        count = 0
-        async with self._db.execute(
-            "SELECT author_id, last_activity, net_score "
-            "FROM threads WHERE pinned = 0 AND last_activity < ?",
-            (regular_cutoff,),
-        ) as cursor:
-            async for row in cursor:
-                if row[2] > 0 and row[1] >= endorsed_cutoff:
-                    continue
-                if row[0] == "captain" and retention_days_captain == 0:
-                    continue
-                count += 1
-        return count
+    async def _report_on(self, selection: _PruneSelection) -> dict[str, Any]:
+        """The report of a pass over ``selection``. ``threads`` is the most that pass can move."""
+        config, threads = self._prune_config, len(selection.ids)
+        async with self._db.execute("SELECT id, channel_type FROM channels") as cursor:
+            channel_types = {row[0]: row[1] async for row in cursor}
+        loop = asyncio.get_running_loop()
+        posts = endorsements = added = largest = 0
+        by_type: dict[str, int] = {}
+        activity: list[float] = []
+        for start in range(0, threads, PRUNE_BATCH_THREADS):
+            records, _ = await self._archive_records(selection.ids[start:start + PRUNE_BATCH_THREADS], selection)
+            sizes = [len(line) for line in await loop.run_in_executor(None, _archive_lines, records)]
+            added += sum(sizes)
+            largest = max([largest, *sizes])
+            for record in records:
+                posts += len(record["posts"])
+                endorsements += len(record["endorsements"])
+                activity.append(record["last_activity"])
+                kind = channel_types.get(record["channel_id"], "unknown")
+                by_type[kind] = by_type.get(kind, 0) + 1
+        files, size = await loop.run_in_executor(None, _archive_size, self._archive_dir)
+        last = await self._last_prune_completed()
+        return {
+            "held": last is None and threads > 0,
+            "last_completed_at": None if last is None else utc_text(last),
+            "threads": threads,
+            "posts": posts,
+            "endorsements": endorsements,
+            "threads_by_channel_type": by_type,
+            "oldest_activity": utc_text(min(activity)) if activity else None,
+            "newest_activity": utc_text(max(activity)) if activity else None,
+            "archive_enabled": bool(config.archive_enabled),
+            "archive_files": files,
+            "archive_bytes": size,
+            "archive_bytes_added": added if config.archive_enabled else 0,
+            "lookup_reads_bytes": MAX_ARCHIVE_BYTES,
+            "largest_record_bytes": largest,
+            "lookup_reads_record_bytes": MAX_LINE_BYTES,
+        }
+
+    async def run_prune(self, *, approve_up_to: int | None = None) -> dict[str, Any]:
+        """BF-1180 (#2337): one retention pass, or why there was none (``status``).
+
+        ``"completed"``: the pass ran, and its time is stored. ``"held"``: no pass has ever completed on this
+        ship and this one would move more threads than ``approve_up_to`` (None: none), so nothing moved; the
+        Captain approves the first pass by number. ``"unavailable"``: the vessel clock has no loaded ledger (a
+        thread's age would count the time the ship was off) or the store is not open.
+
+        The threads are chosen once: a thread that ages after the report waits for the next pass. A failure
+        propagates and stores no time, and so does a cancel that comes before the last batch has ended; the pass
+        then stays due. The lock is free only when the pass has stopped working.
+        """
+        async with self._prune_lock:
+            clock, config = self._vessel_clock, self._prune_config
+            if not self._db or config is None or (clock is not None and not clock.ready):
+                return {"status": "unavailable"}
+            selection = await self._select_by_config()
+            if await self._last_prune_completed() is None:
+                report = await self._report_on(selection)
+                if report["threads"] > (approve_up_to or 0):
+                    return {"status": "held", "report": report}
+            result = await self._prune_selection(selection, self._archive_file())
+            await await_result_task(asyncio.create_task(self._record_prune_completed()))
+            return {"status": "completed", **result}
+
+    def _archive_file(self) -> str | None:
+        """This month's archive file, or None when archiving is off."""
+        if not self._prune_config.archive_enabled:
+            return None
+        from datetime import datetime
+        from pathlib import Path
+
+        return str(Path(self._archive_dir) / f"ward_room_archive_{datetime.now():%Y-%m}.jsonl")
+
+    async def _last_prune_completed(self) -> float | None:
+        """When the last pass completed, or None when none has on this ship."""
+        async with self._db.execute("SELECT last_completed_at FROM prune_state WHERE singleton = 1") as cursor:
+            row = await cursor.fetchone()
+        return float(row[0]) if row else None
+
+    async def _record_prune_completed(self) -> None:
+        await self._db.execute(
+            "INSERT INTO prune_state (singleton, last_completed_at) VALUES (1, ?) "
+            "ON CONFLICT(singleton) DO UPDATE SET last_completed_at = excluded.last_completed_at",
+            (time.time(),),
+        )
+        await self._db.commit()
+
+    async def _seconds_until_prune(self) -> float:
+        """Seconds until the next pass is due, 0 when it is due now.
+
+        The interval is calendar time: it says how often to look, not how old a thread is. A stored time in the
+        future (the wall clock moved back) counts as due.
+        """
+        last = await self._last_prune_completed()
+        if last is None:
+            return 0.0
+        elapsed = time.time() - last
+        if elapsed < 0:
+            return 0.0
+        return max(0.0, float(self._prune_config.prune_interval_seconds) - elapsed)
 
     async def start_prune_loop(self, config: Any, archive_dir: Any) -> None:
         """Start background pruning task (AD-416)."""
@@ -1134,32 +1299,39 @@ class ThreadManager:
         self._prune_task = asyncio.create_task(self._prune_loop())
 
     async def _prune_loop(self) -> None:
-        """Periodic pruning of old threads."""
-        from datetime import datetime
+        """Run a pass when one is due (BF-1180: the time of the last one is stored, so a restart does not reset it)."""
+        wait = PRUNE_START_DELAY_SECONDS
         while True:
-            await asyncio.sleep(self._prune_config.prune_interval_seconds)
+            await asyncio.sleep(wait)
+            wait = float(self._prune_config.prune_interval_seconds)
             try:
-                archive_path = None
-                if self._prune_config.archive_enabled:
-                    from pathlib import Path
-                    loop = asyncio.get_running_loop()
-                    await loop.run_in_executor(None, lambda: Path(self._archive_dir).mkdir(parents=True, exist_ok=True))
-                    month = datetime.now().strftime("%Y-%m")
-                    archive_path = str(Path(self._archive_dir) / f"ward_room_archive_{month}.jsonl")
-                result = await self.prune_old_threads(
-                    retention_days=self._prune_config.retention_days,
-                    retention_days_endorsed=self._prune_config.retention_days_endorsed,
-                    retention_days_captain=self._prune_config.retention_days_captain,
-                    archive_path=archive_path,
-                )
-                if result["threads_pruned"] > 0:
-                    logger.info(
-                        "Ward Room pruned: %d threads, %d posts archived to %s",
-                        result["threads_pruned"], result["posts_pruned"],
-                        result.get("archived_to", "none"),
-                    )
+                due_in = await self._seconds_until_prune()
+                if due_in > 0:
+                    wait = due_in
+                    continue
+                self._log_prune(await self.run_prune())
             except Exception:
-                logger.warning("Ward Room prune failed", exc_info=True)
+                logger.warning(
+                    "BF-1180: the Ward Room prune failed; it stays due and is tried again after the next start "
+                    "or in %.0f s",
+                    wait, exc_info=True,
+                )
+
+    @staticmethod
+    def _log_prune(result: dict[str, Any]) -> None:
+        if result["status"] == "held":
+            logger.warning(
+                "BF-1180: the first Ward Room prune is held for the Captain; it would move %d threads. Report: %s. "
+                "To approve it: POST /api/ward-room/prune with {\"approve_up_to\": %d}",
+                result["report"]["threads"], json.dumps(result["report"]), result["report"]["threads"],
+            )
+        elif result["status"] == "unavailable":
+            logger.warning("BF-1180: the Ward Room was not pruned: the vessel clock has no loaded ledger")
+        elif result["threads_pruned"] > 0:
+            logger.info(
+                "Ward Room pruned: %d threads, %d posts archived to %s",
+                result["threads_pruned"], result["posts_pruned"], result["archived_to"],
+            )
 
     async def stop_prune_loop(self) -> None:
         """Cancel the prune task."""
@@ -1244,6 +1416,12 @@ class ThreadManager:
         """Write pruned thread records to JSONL archive (sync, run in executor)."""
         import os
         os.makedirs(os.path.dirname(archive_path) if os.path.dirname(archive_path) else ".", exist_ok=True)
-        with open(archive_path, "a", encoding="utf-8") as f:
-            for record in records:
-                f.write(json.dumps(record) + "\n")
+        lines = _archive_lines(records)
+        with open(archive_path, "a+b") as f:
+            if f.seek(0, os.SEEK_END) > 0:
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b"\n":  # BF-1180: a torn last line must not swallow the next record
+                    f.write(b"\n")
+            f.writelines(lines)
+            f.flush()
+            os.fsync(f.fileno())  # BF-1180: on disk before the rows are deleted
