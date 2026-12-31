@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1442 -- what everyone aboard must know is a list of kinds, and code says what a thread is (2026-12-31, #2336)
+
+**Decision.** The Captain's must-know list is `ward_room.must_know_kinds`, a tuple over one declared vocabulary. Only the config file sets it, so whoever controls that file on the Captain's machine can change it; who edited it is not verified (#2322). `ward_room/must_know.py` classes a Ward Room thread from its own columns, and a post has the kinds of its thread. Whoever needs to know whether an item is whole-ship asks `is_whole_ship` and does not state the rules again.
+
+**The author id is not enough.** Code posts alerts, promotion notices, teaching messages and game challenges as `captain`. An announcement is a thread with the callsign `Captain`, in that letter case, in All Hands or marked `announce` outside a direct message.
+
+**Two kinds without a source.** `departure` and `major_decision` are declared and never returned. Nothing is inferred from conversation. The Captain names what marks a major decision before a source is built.
+
+**The trace.** Each start compares the list, and whether it is the default or the file's, with the newest entry that the audit log loaded, and appends one if it differs. Writing the recommended list into the file is how the Captain approves it, and that is noted too. The append is best effort: an audit log that is off, has no store or fails costs the trace and not the start.
+
+**Rejected.** A store with a route (a table for a list that rarely changes; the step to take if a screen is to edit it); the settings route (no verified identity behind it, and no trace); a kind given by each caller; a guess at decisions from what is said.
+
 ### AD-1441 -- a dream gives no trust for a success that nothing checked (2026-12-31, #2342)
 
 **Decision.** The dream's success credit is turned off as a whole, not for a list of episode sources, and so is the credit for a proactive think. A result that something checks is credited where the check happens. This is done in two slices: S1 makes the weights of a dream real switches and changes no value; S2 sets the values, after the Captain has seen how often the other sources reach an ordinary crew member.

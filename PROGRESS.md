@@ -1,5 +1,13 @@
 # ProbOS Progress
 
+**AD-1442 (2026-12-31), #2336 -- the Captain's must-know list is a declared setting.** Ends #2336. Nothing acts on the list yet.
+- **Why.** #2318 (the whole-ship section) and #2323 (never prune) need one answer to "must everyone aboard know this?", and nothing in the ship gave one.
+- **Change.** `ward_room.must_know_kinds` names kinds of Ward Room thread out of six: alert, all_hands, captain_announcement, arrival, departure, major_decision. All six are the default, a recommended start that the Captain has not approved. An unknown or repeated kind stops the load. `ward_room/must_know.py` says from a thread's own columns which kinds it is, with no model and no I/O.
+- **Who changes it.** The config file only: the settings route, `/config set` and the agents' file tools refuse it. The next start appends one entry to the audit log, as best effort, if the kinds or their source (default or file) changed.
+- **Limits.** The ship does not verify who edited the file, and the entry does not say it (#2322 has the verified Captain mode). No thread is classed as a departure or a major decision, because no record says so. A post under the Captain's name is taken at its word until #2322.
+- **Open, for the Captain.** Approve the list before #2318 is turned on and before must-know items stop being pruned (#2323), and say what marks a major decision.
+- **Shown by.** `tests/test_ad1442_must_know_list.py`.
+
 **AD-1441 S1 (2026-12-31), #2342 -- the dream's trust credit can be turned off, and the sources of trust can be counted.** Part of #2342, which stays open for S2. No weight changes.
 - **Why.** Trust is meant to come from checked results. A dream credits any two episodes marked as successes, and most writers set that mark themselves. A weight of 0 did not turn it off: the call still dampened the next credit, wrote a history row and marked the episodes counted.
 - **Change.** A dream records no success while `trust_boost` is 0 or below, and no failure while `trust_penalty` is. Each side has its own weight. Both stay at 0.1.
