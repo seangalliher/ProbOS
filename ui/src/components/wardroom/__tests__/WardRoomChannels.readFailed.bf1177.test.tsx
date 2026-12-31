@@ -329,3 +329,15 @@ describe('BF-1177 the unread counts', () => {
     expect(line('Unread counts')).toBeNull();
   });
 });
+
+describe('BF-1195 a department that is not text', () => {
+  it('C-13 the channel stays in the list, and the page still draws', async () => {
+    const odd = { ...channelOf(LAB, 'lab', 'department'), department: { toString: 1 } }; // it throws as the key of a lookup
+    net.plan(CHANNELS, listed(channelOf(SHIP, 'ship', 'ship'), odd));
+    await show();
+    const problem = await openWardRoom().then(() => null, String);
+    expect(net.of(CHANNELS), 'premise: the channels were read once').toHaveLength(1);
+    expect(problem, 'the page still draws').toBeNull();
+    expect(shown()).toEqual(['ship', 'lab']);
+  });
+});
