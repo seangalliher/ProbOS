@@ -8,6 +8,7 @@ import logging
 import math
 import time
 from collections import deque
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Literal
@@ -15,7 +16,7 @@ from typing import Any, Callable, Literal
 from probos.config import format_trust
 from probos.consensus.crew_trust_effect import CrewTrustEffect
 from probos.protocols import ConnectionFactory, DatabaseConnection
-from probos.types import AgentID
+from probos.types import AgentID, Episode
 
 # AD-702: Diplomatic Relations — discounted trust transitivity tunables.
 # Per Nooplex §4.3.4: T(A→C) = T(A→B) × T(B→C) × δ, with safety-critical
@@ -57,6 +58,22 @@ CREATE TABLE IF NOT EXISTS trust_snapshots (
     beta        REAL NOT NULL,
     taken_at    TEXT NOT NULL,
     PRIMARY KEY (snapshot_id, agent_id)
+);
+
+-- BF-1179: the episodes that dream consolidation has counted toward the score of an agent, written in the same
+-- transaction as the scores. No row is removed: an old episode can come back among the recent ones.
+CREATE TABLE IF NOT EXISTS trust_counted_episodes (
+    agent_id   TEXT NOT NULL,
+    episode_id TEXT NOT NULL,
+    counted_at TEXT NOT NULL,
+    PRIMARY KEY (agent_id, episode_id)
+);
+
+-- BF-1179: one row, written once: the time of the first start with this rule. An episode older than that was left to
+-- the rule before BF-1179 and earns nothing new.
+CREATE TABLE IF NOT EXISTS trust_counting_start (
+    id    INTEGER PRIMARY KEY CHECK (id = 1),
+    since REAL NOT NULL
 );
 
 -- BF-907: one row per record merged from a sovereign-identity key into its slot record.
@@ -266,6 +283,11 @@ class TrustNetwork:
         self._lock = asyncio.Lock()  # BF-099: concurrency protection
         self._outcome_transaction_inflight = False
         self._outcome_reconciliation: _OutcomeReconciliation | None = None
+        # BF-1179 (#2341): the (agent, episode) pairs that dream consolidation has counted, those of them that are not
+        # in trust.db yet, and the time of trust_counting_start (0.0 without a store: every episode can count).
+        self._counted_episodes: set[tuple[AgentID, str]] = set()
+        self._unsaved_counts: list[tuple[AgentID, str]] = []
+        self._counting_since: float = 0.0
         self._connection_factory = connection_factory
         if self._connection_factory is None:
             from probos.storage.sqlite_factory import default_factory
@@ -327,6 +349,7 @@ class TrustNetwork:
             await self._migrate_outcome_receipt_results()
             await self._db.commit()
             await self._load_from_db()
+            await self._load_counted_episodes()
             logger.info(
                 "TrustNetwork loaded %d records from %s",
                 len(self._records),
@@ -378,12 +401,15 @@ class TrustNetwork:
         episode_id: str = "",
         verifier_id: str = "",
         source: str = "verification",
+        counted_episodes: Sequence[str] = (),
     ) -> float:
         """Record an observation and return the updated trust score.
 
         A successful outcome increases alpha. A failure increases beta.
         The weight parameter scales the update (partial trust/distrust).
         AD-558: Applies progressive dampening, hard floor, and cascade dampening.
+        BF-1179: ``counted_episodes`` are the episodes this outcome stands for. They are marked with the write, so
+        ``uncounted_episodes`` leaves them out from then on; a refused write marks none.
         """
         self._require_sync_mutation_available()
         outcome = _TrustOutcomeInput(
@@ -395,7 +421,21 @@ class TrustNetwork:
             verifier_id=verifier_id,
             source=source,
         )
-        return self._record_outcome_now(outcome)
+        return self._record_outcome_now(outcome, counted_episodes)
+
+    def uncounted_episodes(self, agent_id: AgentID, episodes: Sequence[Episode]) -> tuple[str, ...]:
+        """BF-1179 (#2341): the ids of those ``episodes`` that can still count toward this agent's trust.
+
+        Left out: an episode that an earlier ``record_outcome`` counted for the agent, before a restart too, and one
+        that is older than the first start of this store with this rule.
+        """
+        slot = self._canonical_key(agent_id)
+        return tuple(
+            episode.id
+            for episode in episodes
+            if (slot, episode.id) not in self._counted_episodes
+            and not (self._counting_since and episode.timestamp < self._counting_since)
+        )
 
     def _require_sync_mutation_available(self) -> None:
         if (
@@ -404,8 +444,14 @@ class TrustNetwork:
         ):
             raise RuntimeError("trust_write_in_progress")
 
-    def _record_outcome_now(self, outcome: _TrustOutcomeInput) -> float:
+    def _record_outcome_now(self, outcome: _TrustOutcomeInput, counted_episodes: Sequence[str]) -> float:
         plan = self._plan_outcome(outcome)
+        # BF-1179: before the publication, which calls a listener: if that raises, the score has moved all the same.
+        for episode_id in counted_episodes:
+            pair = (plan.agent_id, episode_id)
+            if pair not in self._counted_episodes:
+                self._counted_episodes.add(pair)
+                self._unsaved_counts.append(pair)
         self._publish_outcome_plan(plan)
         return plan.alpha / (plan.alpha + plan.beta)
 
@@ -705,6 +751,8 @@ class TrustNetwork:
                             "trust_outcome_reconciliation_required",
                         )
                     return await self._reconcile_reserved_outcome(reservation)
+                if self._unsaved_counts:
+                    await self._save_locked(self._db)  # BF-1179: below, the file and memory get each other's score
                 return await self._record_outcome_once_locked(
                     effect=effect,
                     payload_json=payload_json,
@@ -1209,33 +1257,96 @@ class TrustNetwork:
                         beta=row[2],
                     )
 
-    async def _save_to_db(self) -> None:
+    async def _load_counted_episodes(self) -> None:
+        """BF-1179 (#2341): read what was counted, and write the start time on the first start with this rule.
+
+        The time is now on every ship, with scores in this file or without: a ship whose stops were unclean has them
+        in the Knowledge Store only, and warm boot brings them back after this. A new ship has no older episode.
+        """
+        if not self._db:
+            return
+        await self._db.execute(
+            "INSERT OR IGNORE INTO trust_counting_start (id, since) VALUES (1, ?)",
+            (time.time(),),
+        )
+        await self._db.commit()
+        async with self._db.execute("SELECT since FROM trust_counting_start") as cursor:
+            async for row in cursor:
+                self._counting_since = float(row[0])
+        async with self._db.execute("SELECT agent_id, episode_id FROM trust_counted_episodes") as cursor:
+            async for row in cursor:
+                self._counted_episodes.add((row[0], row[1]))
+
+    async def _save_to_db(self) -> dict[AgentID, dict[str, float]]:
+        """Save, and return the raw scores that were saved (without a store: the current ones)."""
         if self._outcome_reconciliation is not None:
             raise RuntimeError("trust_outcome_reconciliation_required")
         if not self._db:
-            return
-        now = datetime.now(timezone.utc).isoformat()
+            return self.raw_scores()
         async with self._lock:
             if self._outcome_reconciliation is not None:
                 raise RuntimeError("trust_outcome_reconciliation_required")
-            await self._db.execute("BEGIN IMMEDIATE")
+            return await self._save_locked(self._db)
+
+    async def _save_locked(self, database: DatabaseConnection) -> dict[AgentID, dict[str, float]]:
+        """BF-1179 (#2341): write the scores and the counted episodes in one transaction. The caller holds the lock.
+
+        Every other writer of a durable score calls this first when counted episodes are pending: a score holds the
+        credits of its counted episodes, so it must not reach the disk before them.
+        """
+        now = datetime.now(timezone.utc).isoformat()
+        # BF-1179: the scores and the counted episodes of one moment. An outcome that is recorded while the
+        # statements below wait goes into the next save, whole.
+        scores = self.raw_scores()
+        counted = [(agent_id, episode_id, now) for agent_id, episode_id in self._unsaved_counts]
+        try:
+            await database.execute("BEGIN IMMEDIATE")
+            await database.execute("DELETE FROM trust_scores")
+            for agent_id, raw in scores.items():
+                await database.execute(
+                    "INSERT INTO trust_scores (agent_id, alpha, beta, updated) "
+                    "VALUES (?, ?, ?, ?)",
+                    (agent_id, raw["alpha"], raw["beta"], now),
+                )
+            await database.executemany(
+                "INSERT OR IGNORE INTO trust_counted_episodes (agent_id, episode_id, counted_at) "
+                "VALUES (?, ?, ?)",
+                counted,
+            )
+            await database.commit()
+        except BaseException:  # BF-1179: a stop can cancel this save, and an open transaction refuses the next one
             try:
-                await self._db.execute("DELETE FROM trust_scores")
-                for record in self._records.values():
-                    await self._db.execute(
-                        "INSERT INTO trust_scores (agent_id, alpha, beta, updated) "
-                        "VALUES (?, ?, ?, ?)",
-                        (record.agent_id, record.alpha, record.beta, now),
-                    )
-                await self._db.commit()
+                await database.execute("ROLLBACK")
             except Exception:
-                await self._db.execute("ROLLBACK")
-                raise
-        logger.debug("Saved %d trust records to disk", len(self._records))
+                logger.debug("BF-1179: no trust save transaction was open to roll back", exc_info=True)
+            raise
+        del self._unsaved_counts[:len(counted)]
+        logger.debug("Saved %d trust records to disk", len(scores))
+        return scores
 
     async def save(self) -> None:
         """Manually trigger a save to disk."""
         await self._save_to_db()
+
+    async def save_and_copy(
+        self, store_copy: Callable[[dict[AgentID, dict[str, float]]], Awaitable[None]],
+    ) -> None:
+        """BF-1179 (#2341): save to trust.db, then hand ``store_copy`` the scores of that save.
+
+        A boot puts the Knowledge Store's copy over the scores of trust.db. A copy that is ahead of trust.db could
+        hold a credit whose counted episodes were never saved, and the next dream would give it again. So a save that
+        fails makes no copy.
+        """
+        try:
+            scores = await self._save_to_db()
+        except Exception:
+            logger.warning(
+                "BF-1179: trust.db was not saved, so the Knowledge Store keeps the scores of an earlier save; the "
+                "current ones stay in memory, and the next save tries again",
+                exc_info=True,
+            )
+            return  # what the Knowledge Store holds belongs to a save that succeeded
+        await store_copy(scores)
 
     async def merge_identity_records(
         self, pairs: dict[str, str],
@@ -1298,6 +1409,8 @@ class TrustNetwork:
         async with self._lock:
             self._outcome_transaction_inflight = True
             try:
+                if self._unsaved_counts:
+                    await self._save_locked(self._db)  # BF-1179: the merge copies the counted episodes of the file
                 await self._db.execute("BEGIN IMMEDIATE")
                 try:
                     await self._db.executemany(
@@ -1313,6 +1426,11 @@ class TrustNetwork:
                         )
                     for merge in merges:
                         await self._db.execute("DELETE FROM trust_scores WHERE agent_id = ?", (merge.source_key,))
+                        await self._db.execute(  # BF-1179: what is counted goes where the score goes
+                            "INSERT OR IGNORE INTO trust_counted_episodes (agent_id, episode_id, counted_at) "
+                            "SELECT ?, episode_id, counted_at FROM trust_counted_episodes WHERE agent_id = ?",
+                            (merge.target_key, merge.source_key),
+                        )
                         await self._db.execute(
                             "INSERT INTO trust_key_merges (snapshot_id, source_key, target_key, "
                             "source_alpha, source_beta, target_alpha_before, target_beta_before, "
@@ -1330,6 +1448,11 @@ class TrustNetwork:
                     raise
                 for merge in merges:
                     self._records.pop(merge.source_key, None)
+                    self._counted_episodes |= {
+                        (merge.target_key, episode_id)
+                        for agent_id, episode_id in self._counted_episodes
+                        if agent_id == merge.source_key
+                    }
                 for target_key, (alpha, beta) in planned.items():
                     record = self._records.get(target_key)
                     if record is None:

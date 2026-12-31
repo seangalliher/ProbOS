@@ -547,7 +547,7 @@ async def _runtime_with_every_session_write(tmp_path: Path) -> BareRuntime:
         cancel_pending_commit=_async_recording(calls, "knowledge_store.cancel_pending_commit"),  # bf-985 F3
     )
     runtime._build_manifest = lambda: {}
-    runtime.trust_network.raw_scores = lambda: {}
+    runtime.trust_network.save_and_copy = lambda store_copy: store_copy({})  # BF-1179: what the stop calls
     runtime.hebbian_router.all_weights_typed = lambda: {}
     runtime.workflow_cache = SimpleNamespace(export_all=lambda: [])
     runtime.working_memory_store = SimpleNamespace(

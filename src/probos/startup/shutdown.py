@@ -2322,9 +2322,7 @@ async def shutdown(
             # Persist agent manifest (Phase 14c)
             await runtime._knowledge_store.store_manifest(runtime._build_manifest())
             # Persist trust snapshot (raw alpha/beta — AD-168)
-            await runtime._knowledge_store.store_trust_snapshot(
-                runtime.trust_network.raw_scores()
-            )
+            await runtime.trust_network.save_and_copy(runtime._knowledge_store.store_trust_snapshot)
             # Persist routing weights
             weights = [
                 {"source": s, "target": t, "rel_type": rt_type, "weight": w}
