@@ -1,9 +1,9 @@
 # BF-1184 -- a clinical note typed about one crew member stays with that crew member
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-30
-**Revised by:** the HXI orchestrator, 2026-12-31, after round 1 of the contract review (eight findings: one P3 and seven P4) and round 2, the review of the delta (two P4 wording findings). The Architect wrote the code hunks of T-7, T-9 and the comment of CL-7.
+**Revised by:** the HXI orchestrator, 2026-12-31, after round 1 of the contract review (eight findings: one P3 and seven P4), round 2, the review of the delta (two P4 wording findings), and round 1 of the code review (one P4 wording finding: a 403 swaps the panel only on a read). The Architect wrote the code hunks of T-7, T-9 and the comment of CL-7.
 
-**Status:** revision 1b, after round 2 of the contract review
+**Status:** revision 1c, after round 1 of the code review
 **Issue:** #2034 (the row filed after batch 7's merge: F____). It stays open.
 **Depends on:** BF-1181 (its hook `useMemberState.ts`). BF-1185 and BF-1186 may merge before or after it.
 **Tests:** 10 new runs in 1 new file. No existing test changes and none is retired.
@@ -11,7 +11,7 @@
 
 ## 0. Scope
 
-In Personnel's Clinical view, the note's text and its failed save are kept by the crew member they are for, and a late answer changes nothing that is shown for another one, except a refusal (403), which still replaces the whole panel (section 2, Limits). UI only.
+In Personnel's Clinical view, the note's text and its failed save are kept by the crew member they are for, and a late answer changes nothing that is shown for another one, except a refusal (403) of a read, which still replaces the whole panel (section 2, Limits); a refused save shows the failed-save line, as before. UI only.
 
 **Short names:** **CL** `ui/src/components/clinical/ClinicalPanel.tsx`; **CT** `ui/src/components/clinical/ClinicalPanel.test.tsx`; **TA** `ui/src/components/clinical/ClinicalPanel.members.bf1184.test.tsx` (new); **HK** `ui/src/components/personnel/useMemberState.ts`; **CP** `ui/src/components/personnel/CrewPersonnelConsole.tsx`. **X** and **Y** are two crew members.
 
@@ -46,7 +46,7 @@ CL has 10 `useState` lines (`:271-280`) and 26 calls of their setters. 18 of tho
 
 ## 2. Solution
 
-**Rule.** The note's text and its failed save belong to a member. An answer changes only what is its own, except a refusal (403), which is about the caller and still replaces the whole panel (Limits).
+**Rule.** The note's text and its failed save belong to a member. An answer changes only what is its own, except a refusal (403) of a read, which is about the caller and still replaces the whole panel (Limits).
 
 **What the Captain sees**
 
@@ -73,7 +73,7 @@ CL has 10 `useState` lines (`:271-280`) and 26 calls of their setters. 18 of tho
 - Nothing tells him, while Y is shown, that X has an unsent note, **or that X's save failed**. He sees both when he selects X again.
 - A failed save's line stays at X until the next Save Note for X. Today a new selection clears it.
 - If the list of X was read before the vessel stored the note, and the save is answered before that read, the note shows only at the next selection of X. Today too.
-- A 403 that comes late still swaps the whole panel, as today.
+- A 403 on a read that comes late still swaps the whole panel, as today. A 403 on a save does not: it shows that crew member's failed-save line, as today (section 8).
 
 ### Rejected
 
@@ -637,7 +637,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 1. The text shown and sent under a member is only what was typed about that member, from the first commit after a change.
 2. A save's answer changes the list only if its member is shown, never lists a note twice, and changes no other member's box or error.
 3. The box is emptied only if the member's current text equals the untrimmed text at the press.
-4. A read's answer changes the streams, the notes, the banner and the loading mark only for the newest selection. A 403 still swaps the panel at any time.
+4. A read's answer changes the streams, the notes, the banner and the loading mark only for the newest selection. A 403 on a read still swaps the panel at any time.
 5. A failed read of the newest selection shows what it showed before CL-4 and CL-5.
 6. Every request that the panel makes in TA is listed, every case ends on the base's code, and no request outlives a case.
 7. CL compiles under `strict`, and no import becomes unused.
@@ -657,8 +657,8 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 ## Era V — Civilization (Phases 31-36)
 
 ### BF-1184 -- a clinical note typed about one crew member stays with that crew member (<date>, #2034)
-- **The rule.** In Personnel's Clinical view, the note's text and its failed save are kept by crew member (`useMemberState`). An answer changes only what is its own, except a 403 (below).
-- **Late answers.** The panel remembers its newest selection. A read is applied only if its selection is still the newest one; before, a slow read could show one crew member's streams and confidential notes under another's name. A saved note is added to the list only while its crew member is shown, and once; the list is read again at each selection. A 403 still swaps the whole panel, because for the Captain's page it is about the caller and not about the crew member.
+- **The rule.** In Personnel's Clinical view, the note's text and its failed save are kept by crew member (`useMemberState`). An answer changes only what is its own, except a 403 on a read (below).
+- **Late answers.** The panel remembers its newest selection. A read is applied only if its selection is still the newest one; before, a slow read could show one crew member's streams and confidential notes under another's name. A saved note is added to the list only while its crew member is shown, and once; the list is read again at each selection. A 403 on a read still swaps the whole panel, because for the Captain's page it is about the caller and not about the crew member; a 403 on a save shows that crew member's failed-save line, as before.
 - **The box.** A save's answer empties it only if the crew member's current text still equals the text in the box at the press (the untrimmed text, not the trimmed one that is sent).
 - **What it does not cover.** The texts and errors last while the Clinical view is mounted: another Personnel tab, a reload, or opening Personnel for a named crew member (Manage access in Personnel, which shows the Roster tab) drops them. While another crew member is shown, nothing tells the Captain that a note is unsent or that its save failed; both show when that crew member is selected again. A failed save's line stays at its crew member until the next Save Note for them (before, a new selection cleared it). If the list of a crew member was read before the vessel stored a note, and that note's save is answered before that read is, the note shows only at the next selection of that crew member (as before).
 >>>>>>> REPLACE
@@ -680,7 +680,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 - The body says:
   - The Captain rebuilds `ui/dist` (`cd ui; npm run build`, then Ctrl+Shift+R). No vessel restart.
   - In Personnel's Clinical view, a note typed about one crew member stayed in the box when another was selected, and Save Note then stored it for that one. An answer that came late could also show one crew member's notes and health record under another's name.
-  - Now each crew member has their own text, and a late answer changes nothing that is shown for another, except a refusal by the vessel (403), which still replaces the whole panel with the access-denied view.
+  - Now each crew member has their own text, and a late answer changes nothing that is shown for another, except a refusal by the vessel (403) of a read, which still replaces the whole panel with the access-denied view; a refused save shows its crew member's failed-save line, as before.
   - What it does not do: it does not keep the text when another Personnel tab is opened, when Personnel is opened for a named crew member from a profile (Manage access in Personnel), or when the page is reloaded. If a save fails while another crew member is shown, the error and the text show when the first is selected again, and not before; the error then stays until the next save for that crew member (before, selecting another crew member cleared it). If the vessel read a crew member's notes before it stored a note, and that read is answered after the answer to that note's save, the list leaves the note out until that crew member is selected again.
   - No request body changes. It was tested in jsdom. No browser was measured.
 - `npx tsc -b`, and the whole UI suite on the candidate: **628** files, **7,707** passed, 1 skipped on this tree. If the measured base differs from 627 files and 7,697 passed, add 1 file and 10 passed to it.
