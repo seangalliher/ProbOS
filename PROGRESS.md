@@ -1,5 +1,13 @@
 # ProbOS Progress
 
+**AD-1445 (2026-12-31), #2359 -- the Captain can erase one Ward Room post or thread by its id, live and in every archive file.** Slice 1; #2359 stays open for the text finder.
+- **Why.** `/forget` never reached the Ward Room, so `probos rebuild-episodic` could bring a forgotten text back.
+- **Change.** `POST /api/security/forget/ward-room` takes one whole `post_id` or `thread_id`. A reply keeps an empty row marked deleted; a thread goes with its replies. Every monthly archive file is read and, where needed, written again. One `mod_actions` row with ids and a time is left, and no text. `/forget` now asks for the crew-scope token too, when one is configured.
+- **Limits, also in each answer.** Episodes are listed and not erased, and a list that could not be made is `null`; quotes, backups, the journal, the chat transcripts and the disk's freed space are not covered.
+- **Refused.** An archive file that cannot be read, or a line without the shape of a record, stops the request before anything is erased. A file that cannot be replaced shows only after the live erase; the answer says so, and the same request does the rest.
+- **Consequence.** Forgetting an agent's memory leaves that agent's Ward Room posts in place.
+- **Shown by.** `tests/test_ad1445_ward_room_erase.py`.
+
 **AD-1444 (2026-12-31), #2316 -- the review prompt can say how old each item is, and that a source could not be read.** Slice A1; #2316 stays open.
 - **Why.** Ward Room items, alerts and events reached a crew member's prompt without a time, and a failed read looked like a quiet ship.
 - **Change.** Each item shows its age ("4m 12s ago"), computed by code from the item's own time when the context is gathered. A source whose read failed is named under its heading. Both forms of the proactive prompt use one helper, `cognitive/context_ages.py`.
