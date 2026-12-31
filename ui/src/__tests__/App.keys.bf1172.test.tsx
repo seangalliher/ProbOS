@@ -1,13 +1,15 @@
 /** BF-1172 (#2034 F453): a printable key does not start the command line behind a modal dialog. App, its key handler, the
  * command line, the Approvals dialog and the stores are real. Every request is answered with a 503, and one that is not in
  * READS fails the case. What the Captain sees is measured in a browser: section 12 of the contract
- * `prompts/bf-1172-a-printable-key-does-not-start-the-command-line-behind-a-modal-dialog.md`. */
+ * `prompts/bf-1172-a-printable-key-does-not-start-the-command-line-behind-a-modal-dialog.md`.
+ * BF-1185 (#2034 F461, F462) adds the L cases: a key that belongs to another element, and a letter typed beside the open line. */
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import App from '../App';
+import { BrowserStreamPanel } from '../components/browser/BrowserStreamPanel';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { useStore } from '../store/useStore';
 
@@ -78,7 +80,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup();
-  // The command line does not cancel its timers when it unmounts: 50, 100 and 150 ms (IntentSurface.tsx:188, 202, 2342).
+  // The command line's focus (50 ms), thread scroll (100 ms) and picker close (150 ms) timers survive its unmount.
   await act(async () => { await new Promise<void>((resolve) => { setTimeout(resolve, 200); }); });
   useStore.getState().cancelPendingApprovals();
   vi.unstubAllGlobals();
@@ -147,6 +149,60 @@ describe('BF-1172: a printable key and a modal dialog', () => {
     await user.keyboard('{Escape}');
     expect(modal(), 'premise: Escape closed the dialog').toBeNull();
     expect(commandLine(), 'premise: the focus is back in the command line').toHaveFocus();
+    await user.keyboard('{Escape}');
+    expectNothingOpened();
+  });
+});
+
+describe('BF-1185: a key that belongs to another element, and a letter typed beside the open line', () => {
+  it.each([
+    { name: 'a select', field: <select aria-label="Own keys"><option>One</option></select> },
+    // The shape of the code editor's focused element (monaco-editor 0.58.0, where the browser has EditContext).
+    { name: 'a text box that is a div', field: <div role="textbox" aria-label="Own keys" tabIndex={0} /> },
+  ])('L-1 [$name] a letter typed there opens no command line', async ({ field }) => {
+    const user = userEvent.setup();
+    await mount(field);
+    const target = screen.getByLabelText('Own keys');
+    focusOn(target);
+    await user.keyboard('x');
+    expectNothingOpened();
+    expect(document.activeElement).toBe(target);
+  });
+
+  it('L-2 a letter typed in the driven browser is forwarded once and opens no command line', async () => {
+    const user = userEvent.setup();
+    const forward = vi.fn();
+    await mount(<BrowserStreamPanel sessionId="s1" streamingUrl="/s" driveEnabled onForwardInput={forward} />);
+    const stream = screen.getByTestId('browser-stream-panel-img');
+    focusOn(stream);
+    await user.keyboard('x');
+    expect(forward).toHaveBeenCalledExactlyOnceWith({ kind: 'type', text: 'x' });
+    expectNothingOpened();
+    expect(document.activeElement).toBe(stream);
+  });
+
+  it('L-3 a space that an element uses and cancels opens no command line', async () => {
+    const user = userEvent.setup();
+    const used = vi.fn();
+    await mount(
+      <div role="button" aria-label="Card" tabIndex={0} onKeyDown={(e) => { if (e.key === ' ') { e.preventDefault(); used(); } }} />,
+    );
+    focusOn(screen.getByRole('button', { name: 'Card' }));
+    await user.keyboard(' ');
+    expect(used, 'premise: the element used the key').toHaveBeenCalledTimes(1);
+    expectNothingOpened();
+  });
+
+  it('L-4 a letter typed beside the open command line does not open it again after it closes', async () => {
+    const user = userEvent.setup();
+    await mount();
+    await user.keyboard('a');
+    await waitFor(() => expect(commandLine()).toHaveFocus());
+    focusOn(screen.getByRole('button', { name: 'Behind' }));
+    await user.keyboard('x');
+    const line = screen.getByPlaceholderText('Ask ProbOS...');
+    expect(line, 'premise: the command line is still open, without the letter').toHaveValue('a');
+    focusOn(line);
     await user.keyboard('{Escape}');
     expectNothingOpened();
   });
