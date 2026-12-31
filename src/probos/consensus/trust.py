@@ -9,12 +9,20 @@ import math
 import time
 from collections import deque
 from collections.abc import Awaitable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import astuple, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Literal
 
 from probos.config import format_trust
 from probos.consensus.crew_trust_effect import CrewTrustEffect
+from probos.consensus.trust_history import (
+    HISTORY_COLUMNS,
+    MAX_HISTORY_SEQ,
+    UNNAMED_SOURCE,
+    ScorePair,
+    TrustHistory,
+    TrustHistoryRow,
+)
 from probos.protocols import ConnectionFactory, DatabaseConnection
 from probos.types import AgentID, Episode
 
@@ -76,6 +84,29 @@ CREATE TABLE IF NOT EXISTS trust_counting_start (
     since REAL NOT NULL
 );
 
+-- AD-1439: one row for each change of a score, or refusal by the hard floor, written in the transaction of the scores.
+-- Append-only. consensus/trust_history.py says what the kinds and the rules versions mean.
+CREATE TABLE IF NOT EXISTS trust_history (
+    seq           INTEGER PRIMARY KEY,
+    at            REAL NOT NULL,
+    agent_id      TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    source        TEXT NOT NULL,
+    intent_type   TEXT NOT NULL,
+    success       INTEGER,
+    weight        REAL,
+    dampening     REAL,
+    floor_hit     INTEGER NOT NULL,
+    alpha_before  REAL,
+    beta_before   REAL,
+    alpha_after   REAL,
+    beta_after    REAL,
+    reference_ids TEXT NOT NULL,
+    verifier_id   TEXT NOT NULL,
+    rules_version INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_trust_history_agent ON trust_history (agent_id, seq);
+
 -- BF-907: one row per record merged from a sovereign-identity key into its slot record.
 CREATE TABLE IF NOT EXISTS trust_key_merges (
     snapshot_id         TEXT NOT NULL,
@@ -93,6 +124,12 @@ CREATE TABLE IF NOT EXISTS trust_key_merges (
     PRIMARY KEY (snapshot_id, source_key)
 );
 """
+
+#: AD-1439: a save that failed after its commit took effect is made again, and its rows are already there.
+_INSERT_HISTORY = (
+    f"INSERT INTO trust_history ({', '.join(HISTORY_COLUMNS)}) "
+    f"VALUES ({', '.join('?' * len(HISTORY_COLUMNS))}) ON CONFLICT(seq) DO NOTHING"
+)
 
 
 @dataclass
@@ -144,6 +181,7 @@ class TrustEvent:
     verifier_id: str  # which red-team agent verified
     dampening_factor: float = 1.0  # AD-558: applied dampening multiplier
     floor_hit: bool = False  # AD-558: True if update was absorbed by hard floor
+    source: str = ""  # AD-1439: what gave this outcome
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +264,7 @@ class _OutcomePlan:
     floor_hit_delta: int
     cascade_reset: bool
     cascade_tripped: bool
+    history: tuple[TrustHistoryRow, ...] = ()  # AD-1439
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,6 +276,12 @@ class _TrustOutcomeInput:
     episode_id: str
     verifier_id: str
     source: str
+    counted_episodes: tuple[str, ...] = ()
+
+    @property
+    def references(self) -> tuple[str, ...]:
+        """AD-1439: the ids the history keeps: the episodes this outcome counted, or the one id its caller gave."""
+        return self.counted_episodes or ((self.episode_id,) if self.episode_id else ())
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,6 +333,7 @@ class TrustNetwork:
         self._counted_episodes: set[tuple[AgentID, str]] = set()
         self._unsaved_counts: list[tuple[AgentID, str]] = []
         self._counting_since: float = 0.0
+        self._history = TrustHistory()  # AD-1439 (#2344)
         self._connection_factory = connection_factory
         if self._connection_factory is None:
             from probos.storage.sqlite_factory import default_factory
@@ -350,6 +396,7 @@ class TrustNetwork:
             await self._db.commit()
             await self._load_from_db()
             await self._load_counted_episodes()
+            await self._load_history()
             logger.info(
                 "TrustNetwork loaded %d records from %s",
                 len(self._records),
@@ -366,6 +413,7 @@ class TrustNetwork:
                 await database.close()
                 if self._db is database:
                     self._db = None
+                    self._history.end()  # AD-1439: without a store no row waits for a save
 
     def get_or_create(self, agent_id: AgentID) -> TrustRecord:
         """Get an agent's trust record, creating with priors if new."""
@@ -392,6 +440,15 @@ class TrustNetwork:
                 beta=beta,
             )
 
+    def restore_record(self, agent_id: AgentID, alpha: float, beta: float) -> None:
+        """AD-1439: put a score that was kept elsewhere over this one (warm boot: the Knowledge Store's copy)."""
+        self._require_sync_mutation_available()
+        record = self._records.get(agent_id)
+        if record is not None and (record.alpha, record.beta) == (alpha, beta):
+            return
+        self._records[agent_id] = TrustRecord(agent_id=agent_id, alpha=alpha, beta=beta)
+        self._history.change(agent_id, "baseline" if self._history.first_run else "restored", (alpha, beta))
+
     def record_outcome(
         self,
         agent_id: AgentID,
@@ -400,7 +457,7 @@ class TrustNetwork:
         intent_type: str = "",
         episode_id: str = "",
         verifier_id: str = "",
-        source: str = "verification",
+        source: str = UNNAMED_SOURCE,
         counted_episodes: Sequence[str] = (),
     ) -> float:
         """Record an observation and return the updated trust score.
@@ -420,6 +477,7 @@ class TrustNetwork:
             episode_id=episode_id,
             verifier_id=verifier_id,
             source=source,
+            counted_episodes=tuple(counted_episodes),
         )
         return self._record_outcome_now(outcome, counted_episodes)
 
@@ -452,6 +510,7 @@ class TrustNetwork:
             if pair not in self._counted_episodes:
                 self._counted_episodes.add(pair)
                 self._unsaved_counts.append(pair)
+        self._history.pending.extend(plan.history)
         self._publish_outcome_plan(plan)
         return plan.alpha / (plan.alpha + plan.beta)
 
@@ -460,6 +519,7 @@ class TrustNetwork:
         existing = self._records.get(agent_id)
         alpha = existing.alpha if existing is not None else self.prior_alpha
         beta = existing.beta if existing is not None else self.prior_beta
+        before = (alpha, beta)
         if self._tier_registry:
             from probos.substrate.agent_tier import AgentTier
             if self._tier_registry.get_tier(agent_id) == AgentTier.CORE_INFRASTRUCTURE:
@@ -534,6 +594,7 @@ class TrustNetwork:
                 verifier_id=outcome.verifier_id,
                 dampening_factor=dampening_factor,
                 floor_hit=True,
+                source=outcome.source,
             )
             emissions.append(("trust_update", {
                 "agent_id": agent_id,
@@ -554,6 +615,7 @@ class TrustNetwork:
                 event=event,
                 emissions=tuple(emissions),
                 floor_hit_delta=1,
+                history=self._history.draft(agent_id, "outcome", before, before, event, outcome.references),
                 cascade_reset=cascade_reset,
                 cascade_tripped=False,
             )
@@ -576,6 +638,7 @@ class TrustNetwork:
             verifier_id=outcome.verifier_id,
             dampening_factor=dampening_factor,
             floor_hit=False,
+            source=outcome.source,
         )
         emissions.append(("trust_update", {
             "agent_id": agent_id,
@@ -648,6 +711,7 @@ class TrustNetwork:
             floor_hit_delta=0,
             cascade_reset=cascade_reset,
             cascade_tripped=cascade_tripped,
+            history=self._history.draft(agent_id, "outcome", before, (alpha, beta), event, outcome.references),
         )
 
     def _copy_cascade(self) -> _CascadeState:
@@ -670,6 +734,7 @@ class TrustNetwork:
     ) -> None:
         if plan.skipped:
             return
+        self._history.accept(plan.history)  # AD-1439: before the listeners, like the score itself
         if publish_raw:
             record = self._records.get(plan.agent_id)
             if record is None:
@@ -751,7 +816,7 @@ class TrustNetwork:
                             "trust_outcome_reconciliation_required",
                         )
                     return await self._reconcile_reserved_outcome(reservation)
-                if self._unsaved_counts:
+                if self._unsaved_counts or self._history.pending:
                     await self._save_locked(self._db)  # BF-1179: below, the file and memory get each other's score
                 return await self._record_outcome_once_locked(
                     effect=effect,
@@ -829,6 +894,7 @@ class TrustNetwork:
                     datetime.now(timezone.utc).isoformat(),
                 ),
             )
+            await self._db.executemany(_INSERT_HISTORY, [astuple(row) for row in plan.history])
             await self._db.commit()
         except BaseException as write_error:
             try:
@@ -1277,6 +1343,58 @@ class TrustNetwork:
             async for row in cursor:
                 self._counted_episodes.add((row[0], row[1]))
 
+    async def _load_history(self) -> None:
+        """AD-1439 (#2344): go on where the stored rows end. On the first run every score found is a baseline."""
+        if not self._db:
+            return
+        newest: list[tuple[int, AgentID, float | None, float | None]] = []
+        async with self._db.execute(
+            "SELECT seq, agent_id, alpha_after, beta_after FROM trust_history "
+            "WHERE seq IN (SELECT MAX(seq) FROM trust_history GROUP BY agent_id)"
+        ) as cursor:
+            async for row in cursor:
+                newest.append((row[0], row[1], row[2], row[3]))
+        self._history.begin(newest)
+        self._history.settle(self.raw_scores(), "baseline" if self._history.first_run else "unexplained")
+
+    async def read_history(
+        self, agent_id: AgentID, *, limit: int = 100, before: int | None = None,
+    ) -> list[TrustHistoryRow]:
+        """AD-1439: the newest ``limit`` changes of an agent's trust, newest first, with ``seq`` under ``before``.
+
+        Rows that wait for the next save are among them. ``ValueError`` for a page that SQLite cannot be asked for.
+        """
+        if not 1 <= limit <= MAX_HISTORY_SEQ or not (before is None or 1 <= before <= MAX_HISTORY_SEQ):
+            raise ValueError("trust_history_page_invalid")
+        slot = self._canonical_key(agent_id)
+        async with self._lock:
+            if self._db is None:
+                return []
+            cursor = await self._db.execute(
+                f"SELECT {', '.join(HISTORY_COLUMNS)} FROM trust_history "
+                "WHERE agent_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
+                (slot, before if before is not None else MAX_HISTORY_SEQ, limit),
+            )
+            rows = {row.seq: row for row in map(TrustHistoryRow.from_stored, await cursor.fetchall())}
+            waiting = [row for row in self._history.pending if row.agent_id == slot]
+        rows.update({row.seq: row for row in waiting if before is None or row.seq < before})
+        return [rows[seq] for seq in sorted(rows, reverse=True)][:limit]
+
+    def _merge_history(
+        self, planned: dict[str, ScorePair], merges: Sequence[TrustKeyMerge],
+    ) -> tuple[TrustHistoryRow, ...]:
+        """AD-1439: a row for each target, which names its sources, and one for each source, which names its target."""
+        rows: list[TrustHistoryRow] = []
+        for target_key, after in planned.items():
+            target = self._records.get(target_key)
+            before = (target.alpha, target.beta) if target is not None else (self.prior_alpha, self.prior_beta)
+            sources = [merge.source_key for merge in merges if merge.target_key == target_key]
+            rows.extend(self._history.draft(target_key, "merged", before, after, reference_ids=sources))
+        for merge in merges:
+            held = (merge.source_alpha, merge.source_beta)
+            rows.extend(self._history.draft(merge.source_key, "removed", held, None, reference_ids=[merge.target_key]))
+        return tuple(rows)
+
     async def _save_to_db(self) -> dict[AgentID, dict[str, float]]:
         """Save, and return the raw scores that were saved (without a store: the current ones)."""
         if self._outcome_reconciliation is not None:
@@ -1299,6 +1417,8 @@ class TrustNetwork:
         # statements below wait goes into the next save, whole.
         scores = self.raw_scores()
         counted = [(agent_id, episode_id, now) for agent_id, episode_id in self._unsaved_counts]
+        self._history.settle(scores)  # AD-1439: no score is saved without the rows that lead to it
+        history = list(self._history.pending)
         try:
             await database.execute("BEGIN IMMEDIATE")
             await database.execute("DELETE FROM trust_scores")
@@ -1313,6 +1433,7 @@ class TrustNetwork:
                 "VALUES (?, ?, ?)",
                 counted,
             )
+            await database.executemany(_INSERT_HISTORY, [astuple(row) for row in history])
             await database.commit()
         except BaseException:  # BF-1179: a stop can cancel this save, and an open transaction refuses the next one
             try:
@@ -1321,6 +1442,7 @@ class TrustNetwork:
                 logger.debug("BF-1179: no trust save transaction was open to roll back", exc_info=True)
             raise
         del self._unsaved_counts[:len(counted)]
+        del self._history.pending[:len(history)]
         logger.debug("Saved %d trust records to disk", len(scores))
         return scores
 
@@ -1409,7 +1531,7 @@ class TrustNetwork:
         async with self._lock:
             self._outcome_transaction_inflight = True
             try:
-                if self._unsaved_counts:
+                if self._unsaved_counts or self._history.pending:
                     await self._save_locked(self._db)  # BF-1179: the merge copies the counted episodes of the file
                 await self._db.execute("BEGIN IMMEDIATE")
                 try:
@@ -1442,10 +1564,15 @@ class TrustNetwork:
                              merge.alpha_after, merge.beta_after,
                              merge.prior_alpha, merge.prior_beta, merge.merged_at),
                         )
+                    moved = self._merge_history(planned, merges)
+                    await self._db.executemany(_INSERT_HISTORY, [astuple(row) for row in moved])
                     await self._db.commit()
                 except Exception:
+                    # AD-1439: if the commit took effect all the same, the file's chains end elsewhere than in memory
+                    self._history.forget((*planned, *(merge.source_key for merge in merges)))
                     await self._db.execute("ROLLBACK")
                     raise
+                self._history.accept(moved)
                 for merge in merges:
                     self._records.pop(merge.source_key, None)
                     self._counted_episodes |= {

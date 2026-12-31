@@ -21,7 +21,11 @@ import ast
 import functools
 from collections import Counter
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
+
+from probos.config import TrustDampeningConfig, load_config
+from probos.consensus.trust import TrustNetwork
+from probos.consensus.trust_history import TRUST_RULES, TRUST_RULES_VERSION
 
 _REPO = Path(__file__).absolute().parents[1]
 _SRC = _REPO / "src" / "probos"
@@ -119,6 +123,146 @@ CREDIT_CENSUS: dict[tuple[str, str, str], Row] = {
         "(BF-934: a repeated vote earns nothing). The Architect classed it outside the rule on 2026-12-18: it credits "
         "being judged useful by a peer, not taking a side. The Captain may reclassify it"),
 }
+
+
+NO_SOURCE = "<names none>"
+DEFAULT_WEIGHT = "<default: 1.0>"
+#: AD-1439: the receivers whose ``record_outcome`` is not the trust network's (rows above say what they are).
+_NOT_THE_TRUST_NETWORK = frozenset({
+    "self._strategy_advisor", "self._runtime.federation_peer_registry", "hebbian_map",
+})
+
+#: AD-1439 (#2344): the source and the weight of every call that reaches the trust network, by file and line order, as
+#: the call writes them. A change here is a change of the scoring rules: see ``_RULES_MOVED``.
+CREDIT_SOURCES: dict[str, tuple[tuple[str, str], ...]] = {
+    "src/probos/avatars/divergence_detector.py": (
+        ("avatar_divergence", "result.magnitude * neg_weight"), ("avatar_divergence", "result.magnitude * pos_weight"),
+    ),
+    "src/probos/capability_request.py": (("capability_request", "1.0"),),
+    "src/probos/cognitive/crew_synth.py": (("payload['source']", DEFAULT_WEIGHT), ("crew_synth", DEFAULT_WEIGHT)),
+    "src/probos/cognitive/dreaming.py": (
+        ("dream_consolidation", "self.config.trust_boost"), ("dream_consolidation", "self.config.trust_penalty"),
+    ),
+    "src/probos/cognitive/feedback.py": (("captain_feedback", DEFAULT_WEIGHT), ("captain_correction", DEFAULT_WEIGHT)),
+    "src/probos/cognitive/ground_truth.py": (("ground_truth_verification", "weight"),),
+    "src/probos/federation/bridge.py": (("federation_outcome", "1.0"),),
+    "src/probos/federation/peer.py": (("federation_outcome", "1.0"),),
+    "src/probos/proactive.py": (("proactive_silence", "no_response_weight"), ("proactive_think", "trust_weight")),
+    _THREAD_FANOUT: (("conversation", "o.weight"),),
+    "src/probos/runtime.py": (
+        ("red_team_verification", "shapley_weight"), ("device", DEFAULT_WEIGHT), ("system_qa", "weight"),
+    ),
+    "src/probos/skill_request.py": (("skill_request", "1.0"),),
+    "src/probos/substrate/device_service.py": (("device", DEFAULT_WEIGHT),),
+    "src/probos/ward_room_router.py": (("ward_room_endorsement", "0.05"),),
+}
+#: One kind of evidence that two files record: a device's result, and a peer ship's.
+SHARED_SOURCES = {"device": 2, "federation_outcome": 2}
+
+#: AD-1439: what is pinned of each rules version: the shipped settings, the (role, success, weight) of each crew-session
+#: effect as cognitive/crew_trust.py writes it, and worked examples of the network's arithmetic (``_worked_examples``).
+#: Not pinned: what a caller works out before it passes a weight, such as a Shapley share or an avatar's divergence.
+#: An entry is never edited after its version has shipped; a change is a new entry.
+SHIPPED_RULES: dict[int, dict[str, Any]] = {
+    1: {
+        "prior": (2.0, 2.0),
+        "dream": (0.1, 0.1),
+        "proactive": (0.1, 0.0, 0.1),
+        "qa": (1.0, 2.0),
+        "avatar": (0.4, 0.1),
+        "ground_truth": (1.0, 0.5),
+        "dampening": {
+            "dampening_window_seconds": 300.0,
+            "dampening_geometric_factors": (1.0, 0.75, 0.5, 0.25),
+            "dampening_floor": 0.25,
+            "hard_trust_floor": 0.05,
+            "cascade_agent_threshold": 3,
+            "cascade_department_threshold": 2,
+            "cascade_delta_threshold": 0.15,
+            "cascade_window_seconds": 300.0,
+            "cascade_global_dampening": 0.5,
+            "cascade_cooldown_seconds": 600.0,
+            "cold_start_observation_threshold": 20.0,
+            "cold_start_dampening_floor": 0.5,
+        },
+        "crew_session": (
+            ("child_producer", "True", "max(float(shapley.get(vote_key, 0.0)), 0.1)"),
+            ("child_verifier", "True", "1.0"),
+            ("facilitator", "True", "max(float(shapley.get(facilitator_vote_key, 0.0)), 0.1)"),
+            ("final_verifier", "True", "1.0"),
+            ("child_producer", "False", "1.0"),
+            ("child_verifier", "True", "1.0"),
+            ("child_verifier", "True", "1.0"),
+            ("facilitator", "False", "1.0"),
+            ("final_verifier", "True", "1.0"),
+        ),
+        "worked": {
+            "new agent": (5.25, 3.0),
+            "mature agent": (22.75, 11.0),
+            "at the hard floor": (2.0, 19.0),
+            "in a cascade": (2.5, 2.0),
+        },
+    },
+}
+_RULES_MOVED = (
+    "The scoring rules moved. Raise TRUST_RULES_VERSION in consensus/trust_history.py, add a line to TRUST_RULES that "
+    "says what the new version means, and add its entry to SHIPPED_RULES here (AD-1439, #2344)."
+)
+
+
+def credit_sources(source: str) -> tuple[tuple[str, str], ...]:
+    """The (source, weight) of each ``record_outcome`` call in ``source`` that reaches the trust network, by line."""
+    found: list[tuple[int, str, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr != "record_outcome" or ast.unparse(node.func.value) in _NOT_THE_TRUST_NETWORK:
+            continue
+        passed = {
+            kw.arg: kw.value.value
+            if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str) else ast.unparse(kw.value)
+            for kw in node.keywords
+        }
+        found.append((node.lineno, passed.get("source", NO_SOURCE), passed.get("weight", DEFAULT_WEIGHT)))
+    return tuple((name, weight) for _line, name, weight in sorted(found))
+
+
+def crew_session_weights(source: str) -> tuple[tuple[str, str, str], ...]:
+    """The (role, success, weight) of each crew-session effect that ``source`` makes, by line, as it writes them."""
+    found: list[tuple[int, str, str, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "CrewTrustEffect.create":
+            passed = {kw.arg: ast.unparse(kw.value) for kw in node.keywords}
+            found.append((node.lineno, passed["role"].strip("'"), passed["success"], passed["weight"]))
+    return tuple((role, success, weight) for _line, role, success, weight in sorted(found))
+
+
+def _pair(network: TrustNetwork, agent: str) -> tuple[float, float]:
+    raw = network.raw_scores()[agent]
+    return raw["alpha"], raw["beta"]
+
+
+def _worked_examples(dampening: TrustDampeningConfig) -> dict[str, tuple[float, float]]:
+    """What the network makes of outcomes of full weight, + a success and - a failure, from a start that is given."""
+    worked: dict[str, tuple[float, float]] = {}
+    for example, alpha, beta, outcomes in (
+        ("new agent", 2.0, 2.0, "+++++-"),
+        ("mature agent", 20.0, 10.0, "+++++-"),  # no cold start: the fourth and the fifth success count a quarter
+        ("at the hard floor", 1.0, 19.0, "-+"),  # a score of exactly 0.05: the failure moves nothing
+    ):
+        network = TrustNetwork(dampening_config=dampening)
+        network.create_with_prior("agent-a", alpha, beta)
+        for outcome in outcomes:
+            network.record_outcome("agent-a", outcome == "+")
+        worked[example] = _pair(network, "agent-a")
+
+    network = TrustNetwork(dampening_config=dampening)
+    network.set_department_lookup({"agent-a": "science", "agent-b": "science", "agent-c": "medical"}.get)
+    for agent in ("agent-a", "agent-b", "agent-c"):
+        network.record_outcome(agent, True, weight=2.0)  # each moves far enough to count, and the third trips it
+    network.record_outcome("agent-d", True)
+    worked["in a cascade"] = _pair(network, "agent-d")
+    return worked
 
 
 def _rel_label(call: ast.Call) -> str:
@@ -224,6 +368,50 @@ def test_every_credit_call_in_src_is_a_census_row_and_every_row_is_one() -> None
     ]
     assert problems == [], "\n".join(problems)
     assert (sum(recorded.values()), len(CREDIT_CENSUS)) == (39, 26)
+
+
+def test_every_credit_names_its_own_source() -> None:
+    """AD-1439 acceptance line 4: no call leaves its source out or takes another caller's."""
+    measured = {path: found for path, text in _sources().items() if (found := credit_sources(text))}
+    assert measured == CREDIT_SOURCES, _RULES_MOVED
+    assert sum(len(calls) for calls in CREDIT_SOURCES.values()) == 21
+    owners: dict[str, set[str]] = {}
+    for path, calls in CREDIT_SOURCES.items():
+        for name, _weight in calls:
+            assert name not in {NO_SOURCE, "unnamed", "verification"}, path
+            owners.setdefault(name, set()).add(path)
+    assert {name: len(paths) for name, paths in owners.items() if len(paths) > 1} == SHARED_SOURCES
+    # The one source that is read at run time is written by the same file.
+    assert _sources()["src/probos/cognitive/crew_synth.py"].count('"source": "crew_synth",') == 1
+
+
+def test_the_rules_version_names_the_scoring_rules_in_force() -> None:
+    """AD-1439: a change of what SHIPPED_RULES pins fails here until the version goes up and says what it means.
+
+    That is the settings, the crew-session effects and four worked examples; its comment names what is not pinned.
+    """
+    assert sorted(TRUST_RULES) == list(range(1, TRUST_RULES_VERSION + 1)) == sorted(SHIPPED_RULES), _RULES_MOVED
+    assert all(len(meaning) >= 40 for meaning in TRUST_RULES.values())
+    config = load_config(_REPO / "config" / "system.yaml")
+    measured = {
+        "prior": (config.consensus.trust_prior_alpha, config.consensus.trust_prior_beta),
+        "dream": (config.dreaming.trust_boost, config.dreaming.trust_penalty),
+        "proactive": (
+            config.proactive_cognitive.trust_reward_weight, config.proactive_cognitive.trust_no_response_weight,
+            config.proactive_cognitive.trust_duty_bonus,
+        ),
+        "qa": (config.qa.trust_reward_weight, config.qa.trust_penalty_weight),
+        "avatar": (
+            config.avatar_telemetry.divergence_negative_weight, config.avatar_telemetry.divergence_positive_weight,
+        ),
+        "ground_truth": (
+            config.ground_truth.trust_feedback_success_weight, config.ground_truth.trust_feedback_failure_weight,
+        ),
+        "dampening": config.trust_dampening.model_dump(),
+        "crew_session": crew_session_weights(_sources()["src/probos/cognitive/crew_trust.py"]),
+        "worked": _worked_examples(config.trust_dampening),
+    }
+    assert measured == SHIPPED_RULES[TRUST_RULES_VERSION], _RULES_MOVED
 
 
 def test_the_scan_on_a_synthetic_module() -> None:

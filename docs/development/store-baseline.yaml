@@ -75,6 +75,7 @@ undeclared_stores:
   tables:
   - trust_counted_episodes
   - trust_counting_start
+  - trust_history
   - trust_key_merges
   - trust_outcome_receipts
   - trust_scores
