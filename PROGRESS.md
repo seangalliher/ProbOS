@@ -1,5 +1,13 @@
 # ProbOS Progress
 
+**BF-1179 (2026-12-30), #2341 -- each episode counts toward dream trust consolidation at most once.** Ends #2341.
+- **Why.** Each full dream reads the latest 50 episodes and gave one trust outcome to every agent named in two of them. Nothing recorded what was counted, so an idle ship credited, or punished, the same work about every ten minutes, and at full weight, because the dampening window is shorter than the time between dreams.
+- **Change.** `trust.db` keeps which episodes were counted for which agent, in the same transaction as the scores. A dream gives an outcome only when at least one of the two or more episodes is new; a single new one waits. A refused write counts nothing.
+- **Saving.** No score reaches the disk before the counted episodes of the credits in it. The flush each minute, and the stop, save `trust.db` and then give the Knowledge Store the scores of that save. If the save fails, the copy stays as it was, with a warning. A crew-session outcome and an identity merge save what is pending first. A save that is cancelled ends its transaction, so the next one works.
+- **Limit.** A crash between a save and its copy may lose a credit: it is lost when an older copy overwrites that agent's score at the next start, and kept when there is no copy or the copy holds no entry for that agent. In no case does a dream count the same episodes for the same agent twice. Recorded on #2333 and not changed: a merge of an identity-keyed trust record over an older copy can add that record's evidence again, as before.
+- **Installing it** moves no score: an episode from before the first start with this rule earns nothing new, also on a ship whose scores were only in the Knowledge Store. No setting. Whether to correct existing scores stays the Captain's decision.
+- **Shown by.** `tests/test_bf1179_each_episode_counts_toward_trust_once.py`.
+
 **BF-1175 (2026-12-30), #2313 slice 2 -- passwords and keys are masked in every Oracle result.** Ends #2313.
 - **Why.** The Oracle handed on what its stores hold. Only the `oracle_query` tool was covered, by the tool executor; the text put into a crew member's prompt, the chain lookups, the direct-message lookup, `GET /oracle` and the shared rows of `/search` were not.
 - **Change.** The Oracle masks each result, metadata included, as its last step, with the ship's one masker (AD-1337). A masked result is read once more, and withheld when a held value is still in it. A value that a store's 200-character cut split is masked too. The labels go with the result, so the tool's audit event still names them. If the pass fails, or startup has not built the masker yet, each result says that it was withheld.
