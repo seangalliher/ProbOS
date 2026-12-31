@@ -993,7 +993,7 @@ class TestProactiveTrustSignal:
         await loop._think_for_agent(agent, Rank.LIEUTENANT, 0.7)
 
         rt.trust_network.record_outcome.assert_called_once_with(
-            "scout-1", success=True, weight=0.1, intent_type="proactive_think",
+            "scout-1", success=True, weight=0.1, intent_type="proactive_think", source="proactive_think",
         )
 
     @pytest.mark.asyncio
@@ -1016,7 +1016,7 @@ class TestProactiveTrustSignal:
         await loop._think_for_agent(agent, Rank.LIEUTENANT, 0.7)
 
         rt.trust_network.record_outcome.assert_called_once_with(
-            "scout-1", success=True, weight=0.2, intent_type="proactive_think",
+            "scout-1", success=True, weight=0.2, intent_type="proactive_think", source="proactive_think",
         )
 
     @pytest.mark.asyncio
@@ -1038,7 +1038,7 @@ class TestProactiveTrustSignal:
         await loop._think_for_agent(agent, Rank.LIEUTENANT, 0.7)
 
         rt.trust_network.record_outcome.assert_called_once_with(
-            "scout-1", success=True, weight=0.05, intent_type="proactive_no_response",
+            "scout-1", success=True, weight=0.05, intent_type="proactive_no_response", source="proactive_silence",
         )
 
     @pytest.mark.asyncio
@@ -1135,7 +1135,7 @@ class TestProactiveTrustSignal:
         # AD-558: Event emission now happens inside record_outcome via callback.
         # Verify record_outcome was called with correct args.
         rt.trust_network.record_outcome.assert_called_once_with(
-            "scout-1", success=True, weight=0.1, intent_type="proactive_think",
+            "scout-1", success=True, weight=0.1, intent_type="proactive_think", source="proactive_think",
         )
 
     @pytest.mark.asyncio

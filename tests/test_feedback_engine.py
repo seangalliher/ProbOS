@@ -140,7 +140,7 @@ class TestApplyExecutionPositive:
 
         await eng.apply_execution_feedback(dag, positive=True, original_text="read x")
 
-        trust.record_outcome.assert_called_once_with("agent-1", success=True)
+        trust.record_outcome.assert_called_once_with("agent-1", success=True, source="captain_feedback")
 
     @pytest.mark.asyncio
     async def test_stores_feedback_episode(self):
@@ -226,7 +226,7 @@ class TestApplyExecutionNegative:
 
         await eng.apply_execution_feedback(dag, positive=False, original_text="r")
 
-        trust.record_outcome.assert_called_once_with("agent-1", success=False)
+        trust.record_outcome.assert_called_once_with("agent-1", success=False, source="captain_feedback")
 
     @pytest.mark.asyncio
     async def test_negative_episode_tag(self):
@@ -283,7 +283,7 @@ class TestApplyExecutionEdgeCases:
 
         assert result.agents_updated == ["agent-1"]
         # Trust called once per unique agent
-        trust.record_outcome.assert_called_once_with("agent-1", success=True)
+        trust.record_outcome.assert_called_once_with("agent-1", success=True, source="captain_feedback")
 
     @pytest.mark.asyncio
     async def test_busy_trust_preserves_hebbian_episode_and_omits_trust_event(self):
@@ -391,7 +391,7 @@ class TestApplyExecutionEdgeCases:
 
         # BF-907: the busy observation was attempted on the slot id of the one active agent of the type (it was
         # keyed by the type); without this assertion the test passes without testing anything.
-        trust.record_outcome.assert_called_once_with("agent-1-slot", success=True)
+        trust.record_outcome.assert_called_once_with("agent-1-slot", success=True, source="captain_correction")
         assert result.agents_updated == ["agent-1"]
         assert result.episode_stored is True
         hebbian.record_interaction.assert_called_once()

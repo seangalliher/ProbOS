@@ -1294,6 +1294,7 @@ class WardRoomRouter:
                                 success=success,
                                 weight=0.05,  # Light signal — social endorsement
                                 intent_type="ward_room_endorsement",
+                                source="ward_room_endorsement",
                                 verifier_id=agent_id,
                             )
                         except RuntimeError as exc:

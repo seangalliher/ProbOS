@@ -400,10 +400,10 @@ def test_record_outcome_accepts_source_parameter():
 
 
 def test_record_outcome_default_source():
-    """record_outcome() defaults source to 'verification'."""
+    """AD-1439: a caller that names no source is recorded as unnamed, not as a verification that nobody made."""
     import inspect
     sig = inspect.signature(TrustNetwork.record_outcome)
-    assert sig.parameters["source"].default == "verification"
+    assert sig.parameters["source"].default == "unnamed"
 
 
 # ---------------------------------------------------------------------------

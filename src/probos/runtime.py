@@ -5167,6 +5167,7 @@ class ProbOSRuntime:
                             intent_type=intent,
                             episode_id=msg.id,
                             verifier_id=combined_verifier_id,
+                            source="red_team_verification",
                         )
                         trust_updated = True
                     except RuntimeError as exc:
@@ -7299,7 +7300,7 @@ class ProbOSRuntime:
                     trust_updated = False
                     try:
                         self.trust_network.record_outcome(
-                            aid, success=test["passed"], weight=weight,
+                            aid, success=test["passed"], weight=weight, source="system_qa",
                         )
                         trust_updated = True
                     except RuntimeError as exc:
