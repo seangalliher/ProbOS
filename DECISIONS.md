@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1190 -- a second press of Save Note before the answer does not save the note twice (2026-12-31, #2034)
+- **The rule.** In Personnel's Clinical view, Save Note sends one request at a time for each crew member. The mark is set at the press and ends with the request: an OK answer, a refusal or an exception. A save for one crew member does not hold the button of another.
+- **Two marks.** A ref holds the crew members whose save runs, and refuses a press before the page has drawn the one before it. A value kept by crew member (`useMemberState`) draws the button. `submitNote` sets both and one `finally` ends both.
+- **The button** is the shared one with its pending marks: dimmed, busy and focusable while its box is not empty (an empty box keeps the native `disabled`, also during a save), with the same words. The box stays editable while a save runs.
+- **What it does not cover.** The marks last while the Clinical view is mounted: another Personnel tab or a reload drops them with the text, while the request goes on; the list that is read on return leaves the note out if it was read before the vessel stored it. There is no time limit: a request that never ends keeps that crew member's button busy until then. A failed-save line does not prove that nothing was stored: if the connection ends after the vessel stored the note, the next press stores it again (as before). Two browser windows do not know of each other's saves (as before). After a saved note whose box is then empty the button is off, and a focus on it is expected, by reading, to fall to the page (as before).
+
 ### AD-1440 -- a look into a room is the lookup by id, asked with a name (2026-12-31, #2338)
 
 **Decision.** `ward_room_lookup` takes the name of an open Ward Room channel in place of an id and lists its newest threads. It is the same action, the same key and the same one step in a think, so a think makes a lookup or a look and never both. It is off until the Captain turns `ward_room.room_listing_enabled` on; while off, the two analysis prompts are the ones from before, and a name is answered as a malformed id.
