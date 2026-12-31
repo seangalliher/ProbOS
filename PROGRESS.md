@@ -1,5 +1,13 @@
 # ProbOS Progress
 
+**AD-1444 (2026-12-31), #2316 -- the review prompt can say how old each item is, and that a source could not be read.** Slice A1; #2316 stays open.
+- **Why.** Ward Room items, alerts and events reached a crew member's prompt without a time, and a failed read looked like a quiet ship.
+- **Change.** Each item shows its age ("4m 12s ago"), computed by code from the item's own time when the context is gathered. A source whose read failed is named under its heading. Both forms of the proactive prompt use one helper, `cognitive/context_ages.py`.
+- **Setting.** `proactive_cognitive.context_ages_enabled`, off by default; off, those sections are unchanged.
+- **Limits.** Wall-clock age, as of the gather. It does not say how much of a source was seen. The prompt that answers a Ward Room message is not changed.
+- **Left on the issue.** "Complete up to" and the check before a reply (A2); tool readings, qualities, sent and seen (B).
+- **Shown by.** `tests/test_ad1444_context_ages.py`.
+
 **AD-1443 (2026-12-31), #2320 -- a Ward Room reply can name its source, and an edit keeps the earlier text.** #2320 stays open for a source that is an event.
 - **Why.** A reader could not tell a claim that was read somewhere from one that was made up, and an edit overwrote what a reply had said.
 - **Change.** `posts.origin_ref` holds `post:<id>` or `record:<path>@<revision>`. `ward_room_lookup` of a reply shows the source and its text, or that none was given. The table `post_earlier_bodies` keeps what a reply said before each edit; a trigger writes it with the edit, and another removes it with the reply. The prune archives both.

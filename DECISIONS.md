@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1444 -- an age is written once, where the item is gathered, and a failed read is said (2026-12-31, #2316)
+
+**Decision.** The proactive loop writes an item's age when it gathers the item, as now minus the item's own time in wall-clock time. The renderers print it and look at no clock. A time that cannot be used gives "age unknown", never a number.
+
+**A failed read is said, a whole picture is not claimed.** The prompt names a source whose read failed. It does not say up to when a source is complete, because that needs the read positions of #2312.
+
+**Wall-clock time is shown; active time is for thresholds,** and this slice has none, so the vessel clock is not used.
+
+**Rejected.** An age computed in each renderer; a second format for durations; active time beside the age.
+
 ### AD-1443 -- a reply's source is guarded by the rules of what it names, and the database keeps an earlier text (2026-12-31, #2320)
 
 **Decision.** A Ward Room reply stores at most one source, `post:<id>` or `record:<path>@<revision>`. `WardRoomRecordLookup` answers what a reader sees under a reference, for the author when the reply is written and for each reader afterwards. There is no visibility number on a post, and AD-679's router stays unused.
