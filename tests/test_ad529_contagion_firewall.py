@@ -589,7 +589,7 @@ class TestDefenseOrdering:
             CREATE TABLE posts (
                 id TEXT PRIMARY KEY, thread_id TEXT, parent_id TEXT,
                 author_id TEXT, body TEXT, created_at REAL,
-                author_callsign TEXT DEFAULT ''
+                author_callsign TEXT DEFAULT '', origin_ref TEXT
             );
             CREATE TABLE credibility (
                 agent_id TEXT PRIMARY KEY, total_posts INTEGER DEFAULT 0,

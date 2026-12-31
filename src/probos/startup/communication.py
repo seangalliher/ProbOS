@@ -911,6 +911,17 @@ async def init_communication(
         registry=registry,
         ontology=ontology,
     )
+    if ward_room is not None and records_store is not None and ontology is not None:
+        # AD-1443 (#2320): a reply can name a record as its source, read under BF-679's reader identity.
+        from probos.cognitive.oracle_service import make_reader_identity_resolver
+        from probos.ward_room.origins import RecordOrigins
+
+        ward_room.attach_record_origins(
+            RecordOrigins(
+                records=records_store,
+                reader_of=make_reader_identity_resolver(registry=registry, ontology=ontology),
+            ),
+        )
     _register_publish_finding_tool(
         tool_registry=tool_registry,
         enabled=config.agentic_tools.publish_finding_enabled,

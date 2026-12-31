@@ -924,6 +924,8 @@ Ward Room communication fabric configuration (AD-407).
 | `dm_pair_exchange_budget` | `int` | `8` | — |  |
 | `message_receipts_enabled` | `bool` | `False` | — |  |
 | `room_listing_enabled` | `bool` | `False` | — | AD-1440: when on, the analysis step of a crew member's think may name an open Ward Room channel in place of a record id, and the one lookup of that think then lists the channel's newest threads. The look itself makes no model call; the thread and situation analysis prompts gain about 420 characters. Off: neither prompt offers it, and a channel name is answered as a malformed id. |
+| `reply_source_enabled` | `bool` | `False` | — | AD-1443: when on, a crew member whose proactive think decided to reply in the Ward Room is told how to name the post or record its claim comes from. It adds one paragraph to that one prompt and no model call. Off: that prompt is unchanged. The lookup of a reply shows its source, or that none was given, either way. |
+| `must_know_kinds` | `tuple[Literal['alert', 'all_hands', 'captain_announcement', 'arrival', 'departure', 'major_decision'], ...]` | `('alert', 'all_hands', 'captain_announcement', 'arrival', 'departure', 'major_decision')` | — | AD-1442: the Captain's must-know list: the kinds of Ward Room thread that everyone aboard must know. Set in the config file only; the settings API refuses it. An unknown or repeated kind is refused when the file loads. The default is the recommended start, which the Captain has not approved. No code acts on the list yet; the audit log notes a changed list at the next start. |
 
 ## `group_chat`
 
@@ -1196,6 +1198,7 @@ Proactive Cognitive Loop — periodic idle-think (Phase 28b).
 | `standing_interest_max_ttl_hours` | `int` | `168` | ≥ 1, ≤ 720 | AD-1228: ceiling on a standing interest's lifetime. A longer request is clamped, not rejected; expires_at is NOT NULL in the standing_interests schema. |
 | `standing_interest_min_fire_interval_seconds` | `int` | `3600` | ≥ 60, ≤ 86400 | AD-1228: the shortest time between two notices from one standing interest. |
 | `ward_room_read_positions` | `Literal['off', 'count', 'saved']` | `'off'` | — | AD-1438: off counts nothing. count records, per think, how many Ward Room posts an agent's read marker passed without the agent being shown them, in the cognitive journal's ward_room_reads table (read it at /api/journal/ward-room-reads). It changes no marker and no prompt. BF-1174: saved counts too, and reads each channel from the agent's saved position, says how many posts were left out, and saves the position only after the think has answered. |
+| `context_ages_enabled` | `bool` | `False` | — | AD-1444: when on, each Ward Room item, bridge alert and system event in a crew member's proactive review prompt shows how long ago it was made, and a source whose read failed is named under its heading. It adds one short mark per item and no model call. Off: those sections are unchanged and a failed read leaves no trace in the prompt. |
 
 ## `proactive_cognitive.duty_schedule`
 

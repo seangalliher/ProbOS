@@ -3287,6 +3287,16 @@ class ProactiveCognitiveConfig(BaseModel):
             "only after the think has answered."
         ),
     )
+    context_ages_enabled: bool = Field(
+        default=False,
+        strict=True,
+        description=(
+            "AD-1444: when on, each Ward Room item, bridge alert and system event in a crew member's proactive review "
+            "prompt shows how long ago it was made, and a source whose read failed is named under its heading. It adds "
+            "one short mark per item and no model call. Off: those sections are unchanged and a failed read leaves no "
+            "trace in the prompt."
+        ),
+    )
 
 
 class ProactiveScanConfig(BaseModel):

@@ -35,7 +35,7 @@ _THREAD_COLUMNS = (
 )
 _POST_COLUMNS = (
     "id", "parent_id", "author_id", "author_callsign", "body", "created_at", "edited_at", "deleted",
-    "delete_reason", "deleted_by", "net_score",
+    "delete_reason", "deleted_by", "net_score", "origin_ref",
 )
 _ENDORSEMENT_COLUMNS = ("target_id", "target_type", "voter_id", "direction", "created_at")
 #: BF-1180: a thread the pass may move. It binds the cutoff of every thread, then the one of a thread voted up.
@@ -57,6 +57,12 @@ _POSTS_SQL = (
     "SELECT thread_id, " + ", ".join(_POST_COLUMNS) + " FROM posts WHERE thread_id IN ({ids}) ORDER BY created_at, id"
 )
 _ENDORSEMENTS_SQL = "SELECT id, " + ", ".join(_ENDORSEMENT_COLUMNS) + " FROM endorsements WHERE target_id IN ({ids})"
+_EARLIER_BODY_COLUMNS = ("body", "written_at", "replaced_at")
+#: AD-1443 (#2320): what the posts said before their edits, oldest first. An edit moves ``_THREAD_STATE`` by its time.
+_EARLIER_BODIES_SQL = (
+    "SELECT post_id, " + ", ".join(_EARLIER_BODY_COLUMNS)
+    + " FROM post_earlier_bodies WHERE post_id IN ({ids}) ORDER BY post_id, id"
+)
 
 
 class _PruneSelection(NamedTuple):
@@ -1123,10 +1129,15 @@ class ThreadManager:
             }
             states.append(state)
         thread_of = {thread_id: thread_id for thread_id in records}  # an endorsement's target -> its thread
+        post_of: dict[str, dict[str, Any]] = {}  # AD-1443: a post's id -> its archive entry
         for row in await self._rows_in(_POSTS_SQL, list(records)):
             post = dict(zip(_POST_COLUMNS, row[1:]))
             records[row[0]]["posts"].append(post)
             thread_of[post["id"]] = row[0]
+            post_of[post["id"]] = post
+        for row in await self._rows_in(_EARLIER_BODIES_SQL, list(post_of)):  # AD-1443: a post without any has no key
+            earlier = dict(zip(_EARLIER_BODY_COLUMNS, row[1:]))
+            post_of[row[0]].setdefault("earlier_bodies", []).append(earlier)
         for row in await self._rows_in(_ENDORSEMENTS_SQL, list(thread_of)):
             endorsement = {"endorsement_id": row[0], **dict(zip(_ENDORSEMENT_COLUMNS, row[1:]))}
             records[thread_of[endorsement["target_id"]]]["endorsements"].append(endorsement)

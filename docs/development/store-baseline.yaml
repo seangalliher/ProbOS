@@ -189,6 +189,7 @@ undeclared_stores:
   - endorsements
   - memberships
   - mod_actions
+  - post_earlier_bodies
   - posts
   - prune_state
   - threads

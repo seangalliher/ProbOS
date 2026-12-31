@@ -4596,6 +4596,51 @@ def _wire_crew_attention_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
     return shadow
 
 
+#: AD-1442 (#2336): the audit category of the must-know list.
+MUST_KNOW_AUDIT_CATEGORY = "must_know_list"
+
+
+def _record_must_know_list(*, runtime: Any, config: "SystemConfig") -> None:
+    """AD-1442 (#2336): append an audit entry when the Captain's must-know list differs from the newest one noted.
+
+    The entry holds the kinds, in the vocabulary's order, and whether the list is the default or comes from the config
+    file; a change of either is a difference. The newest entry is looked for among those the log holds in memory. The
+    entry says that the list changed between two starts, not who edited the file. Without an audit log, or when this
+    raises, the list applies all the same: a warning is logged and the start goes on.
+    """
+    import json
+
+    from probos.config_models.crew import MUST_KNOW_KINDS
+
+    try:
+        audit_log = runtime.audit_log
+        if audit_log is None:
+            logger.warning(
+                "AD-1442: the audit log is off, so the must-know list leaves no trace; the list itself applies"
+            )
+            return
+        ward_room = config.ward_room
+        listed = ward_room.must_know_kinds
+        source = "file" if "must_know_kinds" in ward_room.model_fields_set else "default"
+        detail = json.dumps({"kinds": [kind for kind in MUST_KNOW_KINDS if kind in listed], "source": source})
+        newest = next(
+            (entry for entry in reversed(audit_log.entries) if entry.category == MUST_KNOW_AUDIT_CATEGORY), None,
+        )
+        if newest is not None and newest.detail == detail:
+            return
+        if not audit_log.durable_stream_open():
+            logger.warning(
+                "AD-1442: no store takes audit entries, so the must-know list is noted in memory only until the ship stops"
+            )
+        noted = audit_log.append(category=MUST_KNOW_AUDIT_CATEGORY, detail=detail)
+        logger.info("AD-1442: the must-know list is %s (audit entry %d)", detail, noted.sequence)
+    except Exception:  # AD-1442: log and degrade; the trace must not stop a start
+        logger.warning(
+            "AD-1442: the must-know list could not be noted in the audit log; the list applies and the start goes on",
+            exc_info=True,
+        )
+
+
 async def finalize_startup(
     *,
     runtime: Any,  # ProbOSRuntime — passed as Any to avoid circular import
@@ -4871,6 +4916,7 @@ async def finalize_startup(
         proactive_loop.set_ward_room_read_shadow(_ward_room_reads)  # AD-1438: None (the default setting) counts nothing
         # BF-1174 (#2312): only "saved" reads from the saved position; it does not need the counter to be there.
         proactive_loop.set_read_from_saved_position(config.proactive_cognitive.ward_room_read_positions == "saved")
+        proactive_loop.set_context_ages(config.proactive_cognitive.context_ages_enabled)  # AD-1444 (#2316)
         await proactive_loop.start()
         logger.info("proactive-cognitive-loop started (interval=%ss)", config.proactive_cognitive.interval_seconds)
 
@@ -5249,6 +5295,8 @@ async def finalize_startup(
                 exc_info=True,
             )
             runtime.audit_log_persistence = None
+
+    _record_must_know_list(runtime=runtime, config=config)  # AD-1442 (#2336): after the earlier entries are loaded
 
     # AD-456b: Runtime Sandboxing
     if config.security_infra.sandbox_enabled:
