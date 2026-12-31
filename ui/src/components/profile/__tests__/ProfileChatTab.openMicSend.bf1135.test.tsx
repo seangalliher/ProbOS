@@ -1,5 +1,5 @@
 /** BF-1135 (#2034 F286, F269, F282, F283, F270): in conversation mode the 1:1 chat sends each spoken turn through the
- *  composer's own send path.
+ *  composer's own send path. BF-1194 (the last describe): an answer whose `response` is not text is no reply.
  *
  *  Real ProfileChatTab, conversation controller, barge-in detector and mic arbiter. Doubles only at the edges: the
  *  network, the speech-to-text and voice-activity taps, speech output (a bus on which `stopSpeaking` ends what plays) and
@@ -1009,5 +1009,103 @@ describe('BF-1138 words the open mic holds are never lost or sent to the wrong c
     expect(said()).toEqual(['one']);
     expect(noticeText()).toBe(MOVED);
     expect(composer().value).toBe('typed draft');
+  });
+});
+
+describe('BF-1194 an answer whose response is not text is no reply', () => {
+  /** The requests this case may make, each once. */
+  let planned: string[];
+  /** The case's chat answers, each naming `thread`, and its requests: the reads of a tab that opens, the two reads of the
+   *  thread it shows, and one send for each answer. */
+  const plan = (thread: string, ...answers: JsonValue[]): void => {
+    chatAnswers = answers.map((answer) => ok({ ...answer, thread_id: thread }));
+    planned = [
+      'GET /api/voice/health',
+      'GET /api/config',
+      `GET /api/agent/${AGENT_ID}/chat/history`,
+      `GET /api/agent/${AGENT_ID}/profile`,
+      `GET /api/threads/${thread}`,
+      `GET /api/threads/${thread}/messages?limit=200`,
+      ...answers.map(() => `POST ${CHAT_URL}`),
+    ];
+  };
+  /** Every request that is not a read. */
+  const writes = (): string[] => vi.mocked(global.fetch).mock.calls
+    .filter(([, init]) => (init?.method ?? 'GET') !== 'GET').map(([input]) => String(input));
+
+  beforeEach(() => {
+    planned = [];
+    const double = vi.mocked(global.fetch);
+    // The file's double answers any request, so one outside the plan is looked for here, in the double's own record. This
+    // runs after the file's `afterEach`: the tab is gone by then, and a failure here skips none of that teardown.
+    return () => {
+      const left = [...planned];
+      const outside = double.mock.calls
+        .map(([input, init]) => `${init?.method ?? 'GET'} ${String(input)}`)
+        .filter((request) => {
+          const at = left.indexOf(request);
+          if (at !== -1) left.splice(at, 1);
+          return at === -1;
+        });
+      expect(outside, 'requests outside the plan').toEqual([]);
+    };
+  });
+
+  it.each([
+    ['a number', 42],
+    ['true', true],
+    ['an object', { text: 'Noted.' }],
+    ['an array', ['Noted.']],
+  ] as Array<[string, unknown]>)('T-1 [%s] nothing of it is stored, drawn or spoken, and the line says so', async (_kind, response) => {
+    plan(OPEN, { response });
+    await mount(OPEN, { tts: true });
+    await expect(send('Report.', false), 'the page still draws after the answer').resolves.toBeUndefined();
+
+    expect(writes(), 'premise: one message was sent, and nothing else').toEqual([CHAT_URL]);
+    expect(rows(OPEN)).toEqual([{ role: 'user', text: 'Report.' }]);
+    expect(conversation()).toEqual([{ role: 'user', text: 'Report.' }]);
+    expect(screen.getByTestId('chat-transcript').textContent).toContain('Report.');
+    expect(redLine(NOT_HANDLED)).toBe(NOT_HANDLED);
+    expect([composer().value, composer().disabled]).toEqual(['', false]);
+    expect(mocks.speakResponse).not.toHaveBeenCalled();
+  });
+
+  it('T-2 in a chat that had no thread, the next message goes to the thread the answer named, with his words alone as history', async () => {
+    plan('dm-new', { response: 42 }, { response: 'Noted.' });
+    await mount(null);
+    await send('Report.', false);
+    expect(writes(), 'premise: the first message was sent').toEqual([CHAT_URL]);
+    expect(conversation()).toEqual([{ role: 'user', text: 'Report.' }]);
+    expect(draftOf('dm-new')?.error).toBe(NOT_HANDLED);
+
+    await send('Again.', false);
+    expect(chatPosts()).toHaveLength(2);
+    expect(chatPosts()[1]).toMatchObject({
+      message: 'Again.', thread_id: 'dm-new', history: [{ role: 'user', text: 'Report.' }],
+    });
+    expect(conversation()).toEqual([
+      { role: 'user', text: 'Report.' }, { role: 'user', text: 'Again.' }, { role: 'agent', text: 'Noted.' },
+    ]);
+    expect(draftOf('dm-new')?.error ?? null).toBeNull();
+  });
+
+  it('T-3 a vessel note that is not text is not stored either', async () => {
+    plan(OPEN, { system: true, response: 42 });
+    await mount(OPEN);
+    await send('/personality formal', true);
+    expect(writes(), 'premise: one message was sent').toEqual([CHAT_URL]);
+    expect(conversation()).toEqual([{ role: 'user', text: '/personality formal' }]);
+    expect(redLine(NOT_HANDLED)).toBe(NOT_HANDLED);
+  });
+
+  it.each([
+    ['missing', {}],
+    ['null', { response: null }],
+  ] as Array<[string, JsonValue]>)('T-4 [%s] an answer without a response is still the agent\'s empty reply, with no line', async (_kind, fields) => {
+    plan(OPEN, fields);
+    await mount(OPEN);
+    await send('Report.', false);
+    expect(rows(OPEN)).toEqual([{ role: 'user', text: 'Report.' }, { role: 'agent', text: '(no response)' }]);
+    expect(draftOf(OPEN)?.error ?? null).toBeNull();
   });
 });
