@@ -1,6 +1,7 @@
 /** BF-1184 (#2034): in the Clinical view, what is typed, saved and read about one crew member stays with that one. The panel is real
  * and its `fetchImpl` is doubled: each answer is a new object with the fields the vessel sends (src/probos/routers/counselor.py),
- * made when the request is made. A request that is not listed fails the case. */
+ * made when the request is made. A request that is not listed fails the case. BF-1190 (the last describe): one save at a time for
+ * each crew member. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -260,5 +261,112 @@ describe('BF-1184: what is entered and read about one crew member stays with tha
     expect(screen.queryByTestId(LOADING)).toBeNull();
     expect(duties()).toContain('0 executions');
     expect(screen.getByTestId('clinical-notes-empty').textContent).toBe('No notes recorded');
+  });
+});
+
+describe('BF-1190: Save Note sends one request at a time for each crew member', () => {
+  const AMBER = 'rgb(240, 176, 96)';
+  const DIM = 'rgb(102, 102, 128)';
+  const save = (): HTMLButtonElement => screen.getByTestId<HTMLButtonElement>(SAVE);
+  const busy = (): string | null => save().getAttribute('aria-busy');
+  const marks = (): unknown[] => [busy(), save().getAttribute('aria-disabled'), save().disabled, save().style.color];
+
+  it('S-1 a second press before the answer sends nothing', async () => {
+    const give = hold(X_SAVE);
+    await open();
+    await select('x');
+    type('Slept badly.');
+    await press(SAVE);
+    expect(writes, 'premise: one save was sent').toEqual([{ at: X_SAVE, sent: { body: 'Slept badly.' } }]);
+    await press(SAVE);
+    expect(writes).toHaveLength(1);
+    await give();
+    expect([box(), listed()]).toEqual(['', ['Slept badly.', OLD_X]]);
+  });
+
+  it.each([
+    { what: 'refused', failed: (): Answer => answer({ detail: 'clinical_notes_unavailable' }, 503) },
+    {
+      what: 'broken off',
+      failed: (): Answer => ({ ok: true, status: 200, json: () => Promise.reject(new TypeError('network error')) }),
+    },
+  ])('S-2 [$what] a save that fails keeps the text, and the next press sends it', async ({ failed }) => {
+    const works = routes.get(X_SAVE) as Route;
+    routes.set(X_SAVE, failed);
+    const give = hold(X_SAVE);
+    await open();
+    await select('x');
+    type('Slept badly.');
+    await press(SAVE);
+    expect(writes, 'premise: one save was sent').toHaveLength(1);
+    expect(busy()).toBe('true');
+
+    await give();
+    expect([box(), screen.getByTestId(ERROR).textContent]).toEqual(['Slept badly.', 'Failed to save note. Try again.']);
+    expect(busy()).toBeNull();
+    routes.set(X_SAVE, works);
+    await press(SAVE);
+    expect(writes).toHaveLength(2);
+    expect([box(), listed()]).toEqual(['', ['Slept badly.', OLD_X]]);
+  });
+
+  it('S-3 a save for one crew member does not hold the button of another, and still runs when the first is selected again', async () => {
+    const give = hold(X_SAVE);
+    await open();
+    await select('x');
+    type('Slept badly.');
+    await press(SAVE);
+    expect(writes, 'premise: one save was sent, for X').toHaveLength(1);
+
+    await select('y');
+    type('Fit for duty.');
+    expect(busy()).toBeNull();
+    await press(SAVE);
+    expect(writes[1]).toEqual({ at: Y_SAVE, sent: { body: 'Fit for duty.' } });
+    expect([box(), listed()]).toEqual(['', ['Fit for duty.', OLD_Y]]);
+
+    await select('x');
+    expect([box(), busy()]).toEqual(['Slept badly.', 'true']);
+    await press(SAVE);
+    expect(writes).toHaveLength(2);
+    await give();
+    expect([box(), busy(), listed()]).toEqual(['', null, ['Slept badly.', OLD_X]]);
+  });
+
+  it('S-4 while a save runs the button is busy, dim and focusable; after it the next note can be saved', async () => {
+    const give = hold(X_SAVE);
+    await open();
+    await select('x');
+    type('Slept badly.');
+    save().focus();
+    expect(marks(), 'premise: the button is ready').toEqual([null, null, false, AMBER]);
+    await press(SAVE);
+    expect(marks()).toEqual(['true', 'true', false, DIM]);
+    expect(document.activeElement).toBe(save());
+
+    await give();
+    expect(marks()).toEqual([null, null, true, DIM]);
+    type('Ate well.');
+    expect(marks()).toEqual([null, null, false, AMBER]);
+    await press(SAVE);
+    expect(writes).toHaveLength(2);
+    expect(listed()).toEqual(['Ate well.', 'Slept badly.', OLD_X]);
+  });
+
+  it('S-5 two presses before the page has drawn the first send one request', async () => {
+    const give = hold(X_SAVE);
+    const drawn: (string | null)[] = [];
+    await open();
+    await select('x');
+    type('Slept badly.');
+    await act(async () => {
+      save().click();
+      drawn.push(busy());
+      save().click();
+    });
+    expect(drawn, 'premise: the first press was not drawn when the second came').toEqual([null]);
+    expect(writes).toHaveLength(1);
+    await give();
+    expect(listed()).toEqual(['Slept badly.', OLD_X]);
   });
 });

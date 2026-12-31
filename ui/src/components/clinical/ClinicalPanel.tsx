@@ -34,6 +34,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { useMemberState } from '../personnel/useMemberState';
+import { Button } from '../ui/Button';
 import { Sparkline } from './Sparkline';
 import { ZoneStrip, zoneColor } from './ZoneStrip';
 
@@ -281,6 +282,9 @@ export default function ClinicalPanel({
   // BF-1184: a note's text and its failed save are kept by the crew member they are for. The box shows only while one is selected.
   const [noteText, setNoteText] = useMemberState<string>(selectedId ?? '', '');
   const [noteError, setNoteError] = useMemberState<string>(selectedId ?? '', '');
+  // BF-1190: one save at a time for each crew member. `saving` refuses a press at once; `notePending` (1 while it runs) draws it.
+  const saving = useRef(new Set<string>());
+  const [notePending, setNotePending] = useMemberState<number>(selectedId ?? '', 0);
   // BF-1184: the newest selection, so that a late answer can tell whether what it is for is still shown.
   const selection = useRef<{ id: string } | null>(null);
 
@@ -364,6 +368,9 @@ export default function ClinicalPanel({
     if (!selectedId) return;
     const body = noteText.trim();
     if (!body) return;
+    if (saving.current.has(selectedId)) return;
+    saving.current.add(selectedId);
+    setNotePending(1);
     setNoteError('');
     try {
       const resp = await doFetch(`/api/counselor/notes/${encodeURIComponent(selectedId)}`, {
@@ -393,6 +400,9 @@ export default function ClinicalPanel({
       setNoteText(current => (current === noteText ? '' : current));
     } catch {
       setNoteError('Failed to save note. Try again.');
+    } finally { // BF-1190: also after a refusal or an error
+      saving.current.delete(selectedId);
+      setNotePending(0);
     }
   }, [doFetch, selectedId, noteText]);
 
@@ -422,6 +432,7 @@ export default function ClinicalPanel({
     );
   }
 
+  const canSave = noteText.trim().length > 0 && notePending === 0;
   const s = streams ?? EMPTY_STREAMS;
   const latestZone = s.zones.length > 0 ? s.zones[s.zones.length - 1].zone : null;
   const latestSim =
@@ -748,26 +759,26 @@ export default function ClinicalPanel({
                 }}
               />
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <button
-                  type="button"
+                <Button
                   data-testid="clinical-note-submit"
                   aria-label="Save clinical note"
                   disabled={noteText.trim().length === 0}
+                  pending={notePending === 1}
                   onClick={() => void submitNote()}
                   style={{
                     fontSize: 11,
                     fontWeight: 700,
                     letterSpacing: 0.5,
-                    color: noteText.trim().length === 0 ? DIM : AMBER,
+                    color: canSave ? AMBER : DIM,
                     background: 'transparent',
-                    border: `1px solid ${noteText.trim().length === 0 ? DIM : AMBER}55`,
+                    border: `1px solid ${canSave ? AMBER : DIM}55`,
                     borderRadius: 4,
                     padding: '5px 12px',
-                    cursor: noteText.trim().length === 0 ? 'default' : 'pointer',
+                    cursor: canSave ? 'pointer' : 'default',
                   }}
                 >
                   Save Note
-                </button>
+                </Button>
               </div>
             </div>
           </div>
