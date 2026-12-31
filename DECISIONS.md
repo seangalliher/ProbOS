@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1184 -- a clinical note typed about one crew member stays with that crew member (2026-12-31, #2034)
+- **The rule.** In Personnel's Clinical view, the note's text and its failed save are kept by crew member (`useMemberState`). An answer changes only what is its own, except a 403 on a read (below).
+- **Late answers.** The panel remembers its newest selection. A read is applied only if its selection is still the newest one; before, a slow read could show one crew member's streams and confidential notes under another's name. A saved note is added to the list only while its crew member is shown, and once; the list is read again at each selection. A 403 on a read still swaps the whole panel, because for the Captain's page it is about the caller and not about the crew member; a 403 on a save shows that crew member's failed-save line, as before.
+- **The box.** A save's answer empties it only if the crew member's current text still equals the text in the box at the press (the untrimmed text, not the trimmed one that is sent).
+- **What it does not cover.** The texts and errors last while the Clinical view is mounted: another Personnel tab, a reload, or opening Personnel for a named crew member (Manage access in Personnel, which shows the Roster tab) drops them. While another crew member is shown, nothing tells the Captain that a note is unsent or that its save failed; both show when that crew member is selected again. A failed save's line stays at its crew member until the next Save Note for them (before, a new selection cleared it). If the list of a crew member was read before the vessel stored a note, and that note's save is answered before that read is, the note shows only at the next selection of that crew member (as before).
+
 ### AD-1439 -- a trust score is saved together with the rows that explain it (2026-12-31, #2344)
 
 **Decision.** `trust.db` keeps an append-only history of trust changes. The rows wait in memory and go into the transaction of the scores, under the rule that BF-1179 set for its marks. The table explains the score and does not replace it: `trust_scores` stays the value that the ship reads.
