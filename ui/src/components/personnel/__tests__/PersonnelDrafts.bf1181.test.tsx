@@ -1,7 +1,8 @@
 /** BF-1181 (#2034 F332): what the Captain enters for one crew member in Personnel stays with that one. The console, the Service
  * Record and its panels are real and `fetch` is doubled: each answer is a new object with the fields the page reads
  * (src/probos/routers/crew.py), and a request that is not listed fails the case. A write is held for the page's lifetime, by its
- * crew member, so each case has its own crew. BF-1199 (the last describe): Acquire sends only a skill that its list shows. */
+ * crew member, so each case has its own crew. BF-1199 (the last describe): Acquire sends only a skill that its list shows.
+ * BF-1204 (its last three cases): the list offers nothing until the skill records are read. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -247,5 +248,81 @@ describe('BF-1199: Acquire sends only a skill that its list shows', () => {
     expect(screen.getByTestId(ACQUIRE)).toBeEnabled();
     await press(ACQUIRE);
     expect(writes).toEqual([acquired(x)]);
+  });
+
+  it('T-7 after a failed read of the skill records nothing is offered or sent; after Retry the list leaves out what is held, and the pick is back', async () => {
+    const [x, y] = aboard('t7');
+    const records = `GET /api/crew/${x}/skills`;
+    routes.set(records, () => holds('astrogation'));
+    await open();
+    await select(x);
+    enter(PICK, 'first-aid');
+    expect(options(), 'premise: astrogation is held').toEqual(['', 'first-aid']);
+    expect(value(PICK), 'premise: the other skill was picked').toBe('first-aid');
+
+    routes.set(records, () => answer({ detail: 'down' }, 503));
+    await select(y);
+    await select(x);
+    const retry = screen.getByRole('button', { name: 'Retry Skill records' });
+    expect(options()).toEqual(['']);
+    expect(value(PICK)).toBe('');
+    expect(screen.getByTestId(ACQUIRE)).toBeDisabled();
+    await press(ACQUIRE);
+    expect(writes).toEqual([]);
+
+    routes.set(records, () => holds('astrogation'));
+    await act(async () => { fireEvent.click(retry); });
+    expect(options()).toEqual(['', 'first-aid']);
+    expect(value(PICK)).toBe('first-aid');
+    expect(screen.getByTestId(ACQUIRE)).toBeEnabled();
+    await press(ACQUIRE);
+    expect(writes).toEqual([acquired(x)]);
+  });
+
+  it('T-8 while the skill records of the crew member now selected are being read, nothing is offered or sent', async () => {
+    const [x, y] = aboard('t8');
+    let give = (): void => {};
+    const held = new Promise<void>((resolve) => { give = resolve; });
+    routes.set(`GET /api/crew/${y}/skills`, async () => { await held; return holds('first-aid'); });
+    await open();
+    await select(x);
+    expect(options(), 'premise: X holds nothing, and the whole catalog is offered').toEqual(['', 'first-aid', 'astrogation']);
+    try {
+      await select(y);
+      expect(screen.getByText('Skill records: Loading.'), 'premise: the read for Y runs').toBeInTheDocument();
+      expect(options()).toEqual(['']);
+      expect(screen.getByTestId(ACQUIRE)).toBeDisabled();
+      await press(ACQUIRE);
+      expect(writes).toEqual([]);
+    } finally {
+      await act(async () => { give(); });
+    }
+    expect(options()).toEqual(['', 'astrogation']);
+  });
+
+  it('T-9 the list stays while the skill records are read again after a confirmed Acquire', async () => {
+    const [x] = aboard('t9');
+    let rereads = 0;
+    let give = (): void => {};
+    const held = new Promise<void>((resolve) => { give = resolve; });
+    routes.set(`POST /api/crew/${x}/skills`, (sent) => {
+      routes.set(`GET /api/crew/${x}/skills`, async () => { rereads += 1; await held; return holds('first-aid'); });
+      return answer({ skill_id: sent.skill_id });
+    });
+    await open();
+    await select(x);
+    enter(PICK, 'first-aid');
+    expect(value(PICK), 'premise: the skill was picked').toBe('first-aid');
+    try {
+      await press(ACQUIRE);
+      expect(writes, 'premise: one Acquire was sent').toEqual([acquired(x)]);
+      expect(value(PICK), 'premise: it was confirmed').toBe('');
+      expect(rereads, 'premise: the records are being read again').toBe(1);
+      expect(options()).toEqual(['', 'first-aid', 'astrogation']);
+    } finally {
+      await act(async () => { give(); });
+    }
+    expect(options()).toEqual(['', 'astrogation']);
+    expect(writes).toHaveLength(1);
   });
 });
