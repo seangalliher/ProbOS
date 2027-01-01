@@ -24,16 +24,20 @@ interface SourceBindingsState {
   /** Persisted per-agent → list[source] bindings mirrored from backend.
    *  Absent key means "default: see all sources" (server-side default). */
   bindings: Record<string, string[]>;
+  /** BF-1215 (#2034 F503): each member's lists that were sent and wait for an answer, in the order of the presses. A confirmed one
+   *  takes the earlier ones with it. */
+  unanswered: Record<string, string[][]>;
   loaded: boolean;
   refresh: () => Promise<void>;
-  /** Toggle a single source for an agent; POST updated list. */
+  /** Ask for the opposite of what this source's button shows; POST the updated list. */
   toggleSource: (agentId: string, source: SourceName) => Promise<void>;
   /** Set the binding to an explicit list of sources. */
   setSources: (agentId: string, sources: string[]) => Promise<void>;
 }
 
 /** BF-1201: "did not confirm", because the vessel may hold a change that it answered with an error, or did not answer. The same press
- * sends the same list again while that member's bindings have not changed, either through a read or through a confirmed write. */
+ * asks for the same choice again while that member's bindings have not changed, either through a read or through a confirmed write.
+ * The other source in its list can differ: it follows the changes that wait (BF-1215). */
 const RETRY = 'If the buttons do not show your choice, press again.';
 const unconfirmed = (status: number): string => `The vessel did not confirm the change of sources (${status}). ${RETRY}`;
 const UNANSWERED = `The change of sources got no answer from the vessel. ${RETRY}`;
@@ -41,6 +45,7 @@ const UNANSWERED = `The change of sources got no answer from the vessel. ${RETRY
 export const useSourceBindingsStore = create<SourceBindingsState>((set, get) => ({
   bindings: {},
   lastChange: {},
+  unanswered: {},
   loaded: false,
   refresh: async () => {
     try {
@@ -71,6 +76,10 @@ export const useSourceBindingsStore = create<SourceBindingsState>((set, get) => 
     const change: SourcesChange = { note: null };
     const put = (next: SourcesChange): void => set((state) => ({ lastChange: { ...state.lastChange, [agentId]: next } }));
     put(change);
+    const wait = (next: (lists: string[][]) => string[][]): void => set((state) => ({
+      unanswered: { ...state.unanswered, [agentId]: next(state.unanswered[agentId] ?? []) },
+    }));
+    wait((lists) => [...lists, sources]);
     let note = UNANSWERED;
     try {
       const resp = await fetch('/api/perception/sources/binding', {
@@ -84,18 +93,23 @@ export const useSourceBindingsStore = create<SourceBindingsState>((set, get) => 
         set((state) => ({
           bindings: { ...state.bindings, [agentId]: json.sources as string[] },
         }));
+        // BF-1215: the earlier lists go with this one. If a later one has already taken it along, all that wait are newer, and stay.
+        wait((lists) => lists.slice(lists.indexOf(sources) + 1));
         return; // confirmed: this change has no note
       }
     } catch {
       // Tier-2: no answer, or one that is not JSON. `note` says which, and the binding stays.
     }
+    wait((lists) => lists.filter((list) => list !== sources));
     if (get().lastChange[agentId] === change) put({ note }); // a newer change speaks for itself
   },
   toggleSource: async (agentId, source) => {
-    const current = get().bindings[agentId] ?? [...ALL_SOURCES];
-    const next = current.includes(source)
-      ? current.filter((s) => s !== source)
-      : [...current, source];
-    await get().setSources(agentId, next);
+    // BF-1215: the button shows the list that was confirmed or read last, or both sources when none is known. The press turns over
+    // what it shows. The other sources stay as the newest change that waits has them, or as the buttons show them when none waits.
+    const { bindings, unanswered } = get();
+    const shown = bindings[agentId] ?? [...ALL_SOURCES];
+    const newest = unanswered[agentId]?.slice(-1)[0] ?? shown;
+    const others = newest.filter((s) => s !== source);
+    await get().setSources(agentId, shown.includes(source) ? others : [...others, source]);
   },
 }));
