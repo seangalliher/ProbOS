@@ -45,6 +45,7 @@ export default function PerceptionLivePanel() {
   const mode = usePerceptionModeStore((s) => s.mode);
   const modeTransitions = usePerceptionModeStore((s) => s.transitions);
   const setPerceptionMode = usePerceptionModeStore((s) => s.setMode);
+  const modeNote = usePerceptionModeStore((s) => s.lastChange?.note); // BF-1201
   const perAgent = usePerceptionModeStore((s) => s.perAgent);
 
   // AD-742c-6: camera multiplexer bindings + browser-enumerated devices.
@@ -64,6 +65,7 @@ export default function PerceptionLivePanel() {
   const sourceBindings = useSourceBindingsStore((s) => s.bindings);
   const refreshSourceBindings = useSourceBindingsStore((s) => s.refresh);
   const toggleSourceForAgent = useSourceBindingsStore((s) => s.toggleSource);
+  const sourceChanges = useSourceBindingsStore((s) => s.lastChange); // BF-1201
   // AD-733-2: screen subsystem state (separate slice from camera).
   const screenActive = useScreenStore((s) => s.active);
   const screenError = useScreenStore((s) => s.error);
@@ -250,6 +252,7 @@ export default function PerceptionLivePanel() {
             </button>
           ))}
         </div>
+        {modeNote && <div role="alert" style={{ fontSize: 9, color: '#e07060', lineHeight: 1.4, marginBottom: 6 }}>{modeNote}</div>}
         {modeTransitions.length > 0 && (
           <div
             data-testid="perception-mode-transitions"
@@ -435,6 +438,7 @@ export default function PerceptionLivePanel() {
               const missing = bound ? missingCameraOption(deviceId, devices) : null;
               const notes = bound ? bindingNotes(agentId, deviceId, vision, live) : [];
               const failure = lastChange[agentId]?.note;
+              const sourcesNote = sourceChanges[agentId]?.note;
               return (
                 <div
                   key={agentId}
@@ -569,6 +573,7 @@ export default function PerceptionLivePanel() {
                       );
                     })}
                   </div>
+                  {sourcesNote && <div role="alert" style={{ color: '#e07060', lineHeight: 1.4 }}>{sourcesNote}</div>}
                 </div>
               );
             })}

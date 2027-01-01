@@ -26,7 +26,12 @@ export interface PerceptionPreset {
   baseline_max_age_seconds: number;
 }
 
+/** BF-1201: one change of the mode by its buttons. `note` is set when the vessel did not confirm it. */
+interface ModeChange { note: string | null }
+
 interface PerceptionModeState {
+  /** BF-1201 (#2034 F489): the newest change in this page load. A new one takes its place at once, and its note with it. */
+  lastChange: ModeChange | null;
   mode: PerceptionMode | null;
   since: number | null;
   lastDmActivity: number | null;
@@ -51,7 +56,13 @@ interface PerceptionModeState {
   noteSpeechEvent: () => void;
 }
 
-export const usePerceptionModeStore = create<PerceptionModeState>((set) => ({
+/** BF-1201: no advice to press again. A request that reaches the MODE handler after the crew-scope check gets 503 when startup left no
+ * controller (perception off). */
+const unconfirmed = (status: number): string => `The vessel did not confirm the change of mode (${status}).`;
+const UNANSWERED = 'The change of mode got no answer from the vessel.';
+
+export const usePerceptionModeStore = create<PerceptionModeState>((set, get) => ({
+  lastChange: null,
   mode: null,
   since: null,
   lastDmActivity: null,
@@ -96,21 +107,25 @@ export const usePerceptionModeStore = create<PerceptionModeState>((set) => ({
     }
   },
   setMode: async (mode: PerceptionMode) => {
+    const change: ModeChange = { note: null };
+    set({ lastChange: change });
+    let note = UNANSWERED;
     try {
       const resp = await fetch('/api/perception/mode', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode }),
       });
-      if (resp.ok) {
-        const json = await resp.json();
-        if (json.mode) {
-          set({ mode: json.mode as PerceptionMode });
-        }
+      note = unconfirmed(resp.status);
+      const json = resp.ok ? await resp.json() : null;
+      if (json?.mode) {
+        set({ mode: json.mode as PerceptionMode });
+        return; // confirmed: this change has no note
       }
     } catch {
-      // Tier-2: silent fail; operator can retry.
+      // Tier-2: no answer, or one that is not JSON. `note` says which, and the mode stays.
     }
+    if (get().lastChange === change) set({ lastChange: { note } }); // a newer change speaks for itself
   },
   noteSpeechEvent: () => {
     set({ lastSpeechAt: Date.now() });
