@@ -2,7 +2,7 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-31
 
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6) and the HXI orchestrator, 2027-01-01, in four rounds of the contract review and two brake decisions: revision 1 after round 1 (one P2 regression, two P3 and six P4), revision 2 after round 2 (one P2 regression and three P4: the snapshot clears the list as the base does and reads it again), and revision 3, a redesign decided at the round-three brake (#2034, comment `8275607699`) after round 3 (one P2 regression): the board and the Work tab read the templates every time they are opened, which closes the class that the three P2 findings shared, in 53 hunks, with seven test files changed. Round 4, the one more round that a redesign grants, reviewed the whole candidate; the presence proof held, and it left one P3 (a test double that stays held when a loading assertion of one case fails: injected-only by the Architect's reading, and filed as a follow-up) and one P4 text finding. The second brake decision (#2034) landed the candidate with its blocks as revision 3 has them, and the orchestrator corrected the text under it: the catalog can differ from the base's when an added read sees another catalog than the list held, with or without overlap, the parked BF-1205 and the suite predictions, and the follow-up row of section 9.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6) and the HXI orchestrator, 2027-01-01, in four rounds of the contract review and two brake decisions: revision 1 after round 1 (one P2 regression, two P3 and six P4), revision 2 after round 2 (one P2 regression and three P4: the snapshot clears the list as the base does and reads it again), and revision 3, a redesign decided at the round-three brake (#2034, comment `8275607699`) after round 3 (one P2 regression): the board and the Work tab read the templates every time they are opened, which closes the class that the three P2 findings shared, in 53 hunks, with seven test files changed. Round 4, the one more round that a redesign grants, reviewed the whole candidate; the presence proof held, and it left one P3 (a test double that stays held when a loading assertion of one case fails: injected-only by the Architect's reading, and filed as a follow-up) and one P4 text finding. The second brake decision (#2034) landed the candidate with its blocks as revision 3 has them, and the orchestrator corrected the text under it: the catalog can differ from the base's when an added read sees another catalog than the list held, with or without overlap, the parked BF-1205 and the suite predictions, and the follow-up row of section 9. After the code review of the built candidate (round 1: READY for every property but one P4 comment finding, which the orchestrator verified), the orchestrator corrected the comment of TN-1, which said that a snapshot reads the templates whenever the store holds a list although a snapshot that carries templates reads none, and the note of TN-7 that named its wording; no block of code changes.
 
 **Status:** revision 3, after round 4 of the contract review and the second brake decision (#2034): final
 **Issue:** #2034 (F412, its templates part). The issue and the row stay open.
@@ -154,7 +154,7 @@ The cases go into TA. It mounts the real Work tab on the real store and already 
  *        the answers a case planned, one each; after them the built-in types and `field_repair` (BF-1149)
  *   GET  /api/templates
  *        the answers a case planned, one each; after them an empty list. Each mount of the board or the Work tab asks for
- *        it, and so does a state snapshot while the store holds a list (BF-1208)
+ *        it, and so does a state snapshot that clears a held list (BF-1208)
 >>>>>>> REPLACE
 ```
 
@@ -213,7 +213,7 @@ The cases go into TA. It mounts the real Work tab on the real store and already 
 >>>>>>> REPLACE
 ```
 
-**TN-7.** The header names the other double. TN-1's "while the store holds a list" is the moment when the snapshot arrives.
+**TN-7.** The header names the other double. TN-1's "a held list" is the list that the store holds when the snapshot arrives.
 
 ```
 <<<<<<< SEARCH
