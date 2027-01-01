@@ -3,17 +3,18 @@
  * Renders in a user-selectable corner of every HXI view when
  * ``useCameraStore.active === true``. Per HXI Design Principle #9
  * (alert-driven layout): the indicator surfaces above other UI when active
- * and disappears entirely when nothing is live and the camera store holds no error (BF-1178) — never decorative clutter.
+ * and disappears entirely when nothing is live and neither store holds an error (BF-1178, BF-1198) — never decorative clutter.
  * The four-corner snap (BF-301) lets the Captain move it out of whatever menu is currently active. Position persists in
  * localStorage.
  *
  * BF-1178: the camera store's `error` shows here too: in the CAMERA LIVE bar while the camera is live, else in a bar of its own in
- * the same place, with DISMISS.
+ * the same place, with DISMISS. BF-1198: the screen store's `error` shows in such a bar in the screen's place. A live share has
+ * none: its start clears the text, and a 503 sets one only after the stop.
  *
  * Compact and Mobile mount it in the `flow` placement (BF-1153, BF-1161): a strip in the page's column, with the same badges
  * and REVOKE. There it has no corner to move to, no preview panel to open, and publishes no rect, because it covers nothing.
  */
-import type { CSSProperties } from 'react';
+import type { CSSProperties, RefObject } from 'react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useCameraStore, type IndicatorCorner } from '../../store/useCameraStore';
 import { useCameraMultiplexerStore } from '../../store/useCameraMultiplexerStore';
@@ -70,6 +71,8 @@ export default function CameraLiveIndicator({ placement = 'corner', touch = fals
   const setError = useCameraStore((s) => s.setError);
   // AD-733-2: screen subsystem state — independent lifecycle from camera.
   const screenActive = useScreenStore((s) => s.active);
+  const screenError = useScreenStore((s) => s.error);
+  const setScreenError = useScreenStore((s) => s.setError);
   const corner = useCameraStore((s) => s.indicatorCorner);
   const cycleCorner = useCameraStore((s) => s.cycleIndicatorCorner);
   const previewEnabled = useCameraStore((s) => s.previewEnabled);
@@ -127,7 +130,7 @@ export default function CameraLiveIndicator({ placement = 'corner', touch = fals
   // AD-1308 S3c-D11 (F32): the two indicators publish their union as `camera`, with the edge of their corner, so the room, the
   // Bridge and the Navigate list clear them. Above the early return below, so every render reaches it.
   useInsetProducer('camera', corner === 'tl' || corner === 'tr' ? 'top' : 'bottom', () => (flow ? [] : [cameraRef.current, screenRef.current]));
-  if (!active && !screenActive && cameraError === null) return null;
+  if (!active && !screenActive && cameraError === null && screenError === null) return null;
   // AD-733c-5-4: when 2+ agents are registered with the
   // PerceptionEngagementRegistry, render compact per-agent badges in place
   // of the single MODE badge. Single-agent / unconfigured deployments keep
@@ -147,20 +150,19 @@ export default function CameraLiveIndicator({ placement = 'corner', touch = fals
   }
   const place = (at: CSSProperties): CSSProperties => (flow ? { flexWrap: 'wrap' } : { position: 'fixed', ...at, zIndex: 999 });
   // BF-1178: in a corner the text is one line, so that the bar fits the 36 px step of the stack; the title holds all of it. In a
-  // strip it wraps. The call's camera button shows the same text without a role.
+  // strip it wraps. The call's camera button and the chat's composer (BF-1198) show the same texts without a role.
   const errorStyle: CSSProperties = flow
     ? { fontSize: 10, color: '#e0a0a0', minWidth: 0, overflowWrap: 'anywhere' }
     : { fontSize: 10, color: '#e0a0a0', maxWidth: 'min(460px, 45vw)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
-  const errorText = cameraError !== null && (
-    <span role="alert" title={cameraError} style={errorStyle}>{cameraError}</span>
+  const errorText = (text: string) => (
+    <span role="alert" title={text} style={errorStyle}>{text}</span>
   );
-  const bars = (
-    <>
-    {!active && errorText && (
+  // The bar of an error, where the live bar of the same source stands: the camera's (BF-1178) or the screen's (BF-1198).
+  const errorBar = (text: string, ref: RefObject<HTMLDivElement | null>, testId: string, at: CSSProperties, dismiss: () => void) => (
       <div
-        ref={cameraRef} data-testid="camera-error-bar"
+        ref={ref} data-testid={testId}
         style={{
-          ...place(cornerStyle),
+          ...place(at),
           display: 'flex',
           alignItems: 'center',
           gap: 8,
@@ -171,9 +173,9 @@ export default function CameraLiveIndicator({ placement = 'corner', touch = fals
           fontFamily: "'JetBrains Mono', monospace",
         }}
       >
-        {errorText}
+        {errorText(text)}
         <button
-          onClick={() => setError(null)} style={{ ...target,
+          onClick={dismiss} style={{ ...target,
             fontSize: 9,
             padding: '2px 6px',
             background: 'transparent',
@@ -187,7 +189,10 @@ export default function CameraLiveIndicator({ placement = 'corner', touch = fals
           DISMISS
         </button>
       </div>
-    )}
+  );
+  const bars = (
+    <>
+    {!active && cameraError !== null && errorBar(cameraError, cameraRef, 'camera-error-bar', cornerStyle, () => setError(null))}
     {active && (
     <div
       ref={cameraRef}
@@ -223,7 +228,7 @@ export default function CameraLiveIndicator({ placement = 'corner', touch = fals
       >
         CAMERA LIVE
       </span>
-      {errorText}{/* BF-1178 */}
+      {cameraError !== null && errorText(cameraError)}{/* BF-1178 */}
       {mode && !showPerAgent && (
         <span
           data-testid="perception-mode-badge"
@@ -451,6 +456,8 @@ export default function CameraLiveIndicator({ placement = 'corner', touch = fals
       </button>
     </div>
     )}
+    {/* BF-1198: after the live camera's bar, so that in a strip the camera keeps its place. */}
+    {screenError !== null && errorBar(screenError, screenRef, 'screen-error-bar', screenCornerStyle, () => setScreenError(null))}
     {/* AD-733-2: SCREEN LIVE indicator. Renders independently of the camera
         panel — distinct lifecycle, identical HXI motion language. */}
     {screenActive && (

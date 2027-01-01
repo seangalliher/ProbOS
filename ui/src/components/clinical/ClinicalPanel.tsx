@@ -269,7 +269,9 @@ export default function ClinicalPanel({
   fetchImpl,
   authorized = true,
 }: { fetchImpl?: typeof fetch; authorized?: boolean } = {}) {
-  const doFetch: typeof fetch = fetchImpl ?? ((...a) => fetch(...a));
+  // BF-1197 (#2034 F466): the fallback is the page's own `fetch`, the same function on every render. The roster effect below depends
+  // on it, and every answer renders again, so a function made here would start the next read after each answer.
+  const doFetch: typeof fetch = fetchImpl ?? fetch;
 
   const [roster, setRoster] = useState<RosterRow[]>([]);
   const [rosterLoaded, setRosterLoaded] = useState(false);
