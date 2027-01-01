@@ -3280,7 +3280,8 @@ class ProactiveCognitiveConfig(BaseModel):
     ward_room_read_positions: Literal["off", "count", "saved"] = Field(
         default="off",
         description=(
-            "AD-1438: off counts nothing. count records, per think, how many Ward Room posts an agent's read marker "
+            "AD-1438: off counts nothing, unless perception_receipts_enabled is on, which needs the counts. "
+            "count records, per think, how many Ward Room posts an agent's read marker "
             "passed without the agent being shown them, in the cognitive journal's ward_room_reads table (read it at "
             "/api/journal/ward-room-reads). It changes no marker and no prompt. BF-1174: saved counts too, and reads "
             "each channel from the agent's saved position, says how many posts were left out, and saves the position "
@@ -3295,6 +3296,18 @@ class ProactiveCognitiveConfig(BaseModel):
             "prompt shows how long ago it was made, and a source whose read failed is named under its heading. It adds "
             "one short mark per item and no model call. Off: those sections are unchanged and a failed read leaves no "
             "trace in the prompt."
+        ),
+    )
+    perception_receipts_enabled: bool = Field(
+        default=False,
+        strict=True,
+        description=(
+            "AD-1454: when on, each proactive think of a crew member leaves a receipt in the cognitive journal's "
+            "ward_room_reads table: for the Ward Room, the bridge alerts and the system events, when each was read, "
+            "whether the read failed, and how many items were shown and left out. Ids, times and counts, never text. "
+            "Read them at /api/journal/perception-receipts. A receipt is one write per think. Where "
+            "ward_room_read_positions is off, this setting also runs that counter, with its reads and its own write. It "
+            "adds no model call and changes no prompt."
         ),
     )
 

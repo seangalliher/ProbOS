@@ -33,7 +33,13 @@ from probos.config import format_trust
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_PROACTIVE, active_stop
 from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_PROACTIVE, observe_attention  # AD-1393 S3a
-from probos.cognitive.context_ages import add_ages, note_not_read  # AD-1444 (#2316)
+from probos.cognitive.context_ages import (  # AD-1444, AD-1453 (#2316); AD-1454 (#2325)
+    NOT_READ_KEY,
+    READINGS_KEY,
+    SourceReadings,
+    add_ages,
+)
+from probos.execution.workspace_results import await_result_task  # BF-1180: the shared wait that outlasts a cancel
 from probos.cognitive.ward_room_read_shadow import (  # AD-1438 (#2311)
     READ_FAILED,
     READ_SKIPPED,
@@ -82,10 +88,12 @@ if TYPE_CHECKING:
     from probos.cognitive.belief_shadow import BeliefShadowRecorder
     from probos.cognitive.divergence_conflicts import DivergenceConflicts
     from probos.cognitive.novelty_gate import NoveltyGate
+    from probos.cognitive.perception_receipts import PerceptionReceipts
     from probos.cognitive.standing_interests import StandingInterestService
     from probos.config import DutyScheduleConfig, ProactiveCognitiveConfig, WardRoomConfig
     from probos.knowledge.store import KnowledgeStore
     from probos.runtime import ProbOSRuntime
+    from probos.substrate.vessel_clock import VesselClock
     from probos.ward_room_pipeline import PostBudget
 
 logger = logging.getLogger(__name__)
@@ -821,6 +829,7 @@ class ProactiveCognitiveLoop:
         # behavior does not extinguish on a silent failure).
         self._gc_coaching: dict[str, str] = {}
         self._standing_interests = None  # AD-1228: set_standing_interests()
+        self._source_readings = SourceReadings()  # AD-1453 (#2316): empty until an answer with ages or receipts on
         self._belief_shadow: "BeliefShadowRecorder | None" = None  # AD-1426: set_belief_shadow()
         self._divergence_conflicts: "DivergenceConflicts | None" = None  # AD-1427 S2a: set_divergence_conflicts()
         self._llm_failure_count: int = 0  # BF-069: consecutive proactive failures
@@ -874,12 +883,31 @@ class ProactiveCognitiveLoop:
         """BF-1174: turn the read from the saved position on or off. Public setter (LoD)."""
         self._from_saved_position = enabled
 
+    #: AD-1454 (#2325): writes a receipt of what each think was given; None (the default) writes none.
+    _perception_receipts: PerceptionReceipts | None = None
+
+    def set_perception_receipts(self, receipts: PerceptionReceipts | None) -> None:
+        """AD-1454: attach the writer of perception receipts (None detaches). Public setter (LoD)."""
+        self._perception_receipts = receipts
+
+    @property
+    def _notes_readings(self) -> bool:
+        """AD-1454: the gather notes when each source was read, for the line of a failed one (AD-1453) or a receipt."""
+        return self._context_ages or self._perception_receipts is not None
+
     #: AD-1444 (#2316): give each gathered item its age and note a source that could not be read; False adds neither.
     _context_ages: bool = False
 
     def set_context_ages(self, enabled: bool) -> None:
         """AD-1444: turn the ages and the lines for a failed source on or off. Public setter (LoD)."""
         self._context_ages = enabled
+
+    #: AD-1453 (#2316): tells how long the ship ran since an item was made; None (the default) leaves that out.
+    _vessel_clock: VesselClock | None = None
+
+    def set_vessel_clock(self, clock: VesselClock | None) -> None:
+        """AD-1453: attach the ship's vessel clock (None detaches). Public setter (LoD)."""
+        self._vessel_clock = clock
 
     async def _gather_unread_ward_room(
         self, context: dict[str, Any], agent: Any, channels: tuple[tuple[Any, str, int], ...], own: set[str], router: Any,
@@ -970,9 +998,36 @@ class ProactiveCognitiveLoop:
         shed = (getattr(result, "metadata", None) or {}).get(SHED_METADATA_KEY) is True
         return bool(result and result.success and result.result) and not shed
 
+    async def _write_receipt(
+        self, agent_id: str, readings: dict[Any, Any], context_parts: dict[str, Any], read: ReadUpTo | None, result: Any,
+    ) -> dict[str, Any] | None:
+        """AD-1454 (#2325): write the receipt of one think; returns the columns that its other rows share.
+
+        None while receipts are off, and for a think whose gather read none of the sources.
+        """
+        if self._perception_receipts is None or not readings:
+            return None
+        return await self._perception_receipts.record(
+            agent_id, readings=readings, context_parts=context_parts, read=read,
+            outcome=READ_THOUGHT if self._was_answered(result) else READ_FAILED,
+            cycle_id=result_cycle_id(result),
+        )
+
+    async def _record_think(
+        self, agent: Any, marks: dict[str, float] | None, readings: dict[Any, Any], context_parts: dict[str, Any],
+        read: ReadUpTo | None, result: Any,
+    ) -> None:
+        """AD-1454 (#2325): the records of a think that has ended: its receipt, then the counter's rows (AD-1438)."""
+        receipt = await self._write_receipt(agent.id, readings, context_parts, read, result)
+        if marks is not None:  # AD-1438: a think without an answer showed nothing
+            await self._settle_ward_room_reads(
+                agent, marks, READ_THOUGHT if self._was_answered(result) else READ_FAILED, context_parts,
+                read=read, receipt=receipt,
+            )
+
     async def _settle_ward_room_reads(
         self, agent: Any, marks: dict[str, float], outcome: str, context_parts: dict[str, Any],
-        *, read: ReadUpTo | None = None,
+        *, read: ReadUpTo | None = None, receipt: dict[str, Any] | None = None,
     ) -> None:
         """AD-1438: hand the counter what this think showed: the context's posts, or none when no answer came.
 
@@ -986,6 +1041,7 @@ class ProactiveCognitiveLoop:
             shown={item["post_id"] for item in activity if item.get("post_id")},
             router=getattr(self._runtime, "ward_room_router", None),
             left_out=told.left_out, not_waiting=told.not_waiting, floors=told.floors,
+            receipt=receipt,  # AD-1454 (#2325): None while receipts are off, and for a think that was skipped
         )
 
     def set_qualification_config(self, config: Any) -> None:
@@ -1572,6 +1628,10 @@ class ProactiveCognitiveLoop:
         context_parts = await self._gather_context(agent, trust_score)
         # BF-1174 (#2312): how far that read reached; saved below, once the think has answered.
         _read = context_parts.pop(self._READ_UP_TO, None) if self._from_saved_position else None
+        # AD-1453 (#2316): when each source was read; kept below, once the think has answered.
+        _readings = context_parts.pop(READINGS_KEY, {}) if self._notes_readings else {}
+        if self._notes_readings and not self._context_ages:
+            context_parts.pop(NOT_READ_KEY, None)  # AD-1454: noted for the receipt; only the ages tell the agent
 
         # AD-419: Check duty schedule
         duty = None
@@ -1657,6 +1717,9 @@ class ProactiveCognitiveLoop:
                 await asyncio.sleep(_backoff)
                 result = await agent.handle_intent(intent)
 
+            # AD-1453 (#2316): kept before the next await, so that a think that is cancelled there keeps what it had.
+            if _readings and self._was_answered(result):  # a think without an answer had no reading
+                self._source_readings.keep(agent.id, _readings)
             standing_settled = await self._settle_standing_interest_notices(agent.id, standing_taken, result)
             if _read is not None and self._was_answered(result):  # BF-1174: [NO_RESPONSE] is an answer, a shed think is not
                 await self._save_read_positions(agent.id, _read)
@@ -1664,11 +1727,11 @@ class ProactiveCognitiveLoop:
             # AD-1228 (A-6): a think that raised, or whose settle did not finish, returns its notices.
             if not standing_settled:
                 self._standing_interests.restore_notices(agent.id, standing_taken)
-            if _marks is not None:  # AD-1438: a think without an answer showed nothing
-                await self._settle_ward_room_reads(
-                    agent, _marks, READ_THOUGHT if self._was_answered(result) else READ_FAILED, context_parts,
-                    read=_read,
-                )
+            _records = self._record_think(agent, _marks, _readings, context_parts, _read, result)
+            if self._perception_receipts is None:
+                await _records
+            else:  # AD-1454 (#2325): a stop of this loop waits here until the receipt and the counts are written
+                await await_result_task(asyncio.create_task(_records, name="ad1454-think-records"))
         # AD-1360 (#1828): the think's cycle has ended; what this method posts for it below runs with the cycle's id
         # bound again (cycle_scope), so the Ward Room records each post's episode against that cycle.
         _cycle_id = result_cycle_id(result)
@@ -2487,6 +2550,9 @@ class ProactiveCognitiveLoop:
             except Exception:
                 logger.debug("AD-462d: Social memory check failed", exc_info=True)
 
+        # AD-1453 (#2316): one time for the three sources below, taken before the first of them is read.
+        _read_at = time.time() if self._notes_readings else 0.0
+
         # 2. Recent bridge alerts
         if hasattr(rt, 'bridge_alerts') and rt.bridge_alerts:
             try:
@@ -2501,11 +2567,16 @@ class ProactiveCognitiveLoop:
                         for a in alerts
                     ]
                     if self._context_ages:  # AD-1444: the alerts' ages
-                        add_ages(context["recent_alerts"], [a.timestamp for a in alerts], time.time())
+                        add_ages(
+                            context["recent_alerts"], [a.timestamp for a in alerts], time.time(),
+                            clock=self._vessel_clock,  # AD-1453: for the alerts
+                        )
+                if self._notes_readings:  # AD-1453: the alerts were read
+                    self._source_readings.note(context, agent.id, "alerts", _read_at, failed=False)
             except Exception:
                 logger.debug("Bridge alerts fetch failed", exc_info=True)
-                if self._context_ages:  # AD-1444: the alerts were not read
-                    note_not_read(context, "alerts")
+                if self._notes_readings:  # AD-1444: the alerts were not read
+                    self._source_readings.note(context, agent.id, "alerts", _read_at, failed=True)
 
         # AD-440: Active chain-of-command orders for this agent
         order_mgr = getattr(rt, "order_manager", None)
@@ -2523,6 +2594,9 @@ class ProactiveCognitiveLoop:
         # 3. Recent system events
         if hasattr(rt, 'event_log') and rt.event_log:
             try:
+                # AD-1453: a log that is not open answers with no events, which would count as a good reading.
+                if self._notes_readings and not rt.event_log.is_open:
+                    raise RuntimeError("the event log is not open")
                 # AD-1195: durable routed rows are forensic records, not recent system activity.
                 events = await rt.event_log.query(limit=10, exclude_category=ROUTED_CATEGORY)
                 if events:
@@ -2535,11 +2609,16 @@ class ProactiveCognitiveLoop:
                         for e in events[:10]
                     ]
                     if self._context_ages:  # AD-1444: the events' ages
-                        add_ages(context["recent_events"], [e.get("timestamp") for e in events[:10]], time.time())
+                        add_ages(
+                            context["recent_events"], [e.get("timestamp") for e in events[:10]], time.time(),
+                            clock=self._vessel_clock,  # AD-1453: for the events
+                        )
+                if self._notes_readings:  # AD-1453: the events were read
+                    self._source_readings.note(context, agent.id, "events", _read_at, failed=False)
             except Exception:
                 logger.debug("Event log query failed", exc_info=True)
-                if self._context_ages:  # AD-1444: the events were not read
-                    note_not_read(context, "events")
+                if self._notes_readings:  # AD-1444: the events were not read
+                    self._source_readings.note(context, agent.id, "events", _read_at, failed=True)
 
         # 4. Recent Ward Room activity in agent's department (AD-413)
         if hasattr(rt, 'ward_room') and rt.ward_room:
@@ -2680,10 +2759,13 @@ class ProactiveCognitiveLoop:
                             await rt.ward_room.update_last_seen(agent.id, rec_ch.id)
                         except Exception:
                             logger.debug("update_last_seen failed", exc_info=True)
+
+                    if self._notes_readings:  # AD-1453: the Ward Room was read; an agent without a department reads none
+                        self._source_readings.note(context, agent.id, "ward_room", _read_at, failed=False)
             except Exception:
                 logger.debug("Ward Room context fetch failed for %s", agent.id, exc_info=True)
-                if self._context_ages:  # AD-1444: the Ward Room was not read in full
-                    note_not_read(context, "ward_room")
+                if self._notes_readings:  # AD-1444: the Ward Room was not read in full
+                    self._source_readings.note(context, agent.id, "ward_room", _read_at, failed=True)
 
         # AD-577: Sort ward_room_activity by source timestamp and assign sequence indices
         if context.get("ward_room_activity"):
@@ -2692,7 +2774,10 @@ class ProactiveCognitiveLoop:
                 item["sequence_index"] = idx
             if self._context_ages:  # AD-1444: the posts' ages
                 wr_items = context["ward_room_activity"]
-                add_ages(wr_items, [item.get("created_at") for item in wr_items], time.time())
+                add_ages(
+                    wr_items, [item.get("created_at") for item in wr_items], time.time(),
+                    clock=self._vessel_clock,  # AD-1453: for the posts
+                )
 
         # BF-110: Inject active game state so agent can see the board and know it's their turn
         rec_svc = getattr(rt, 'recreation_service', None)
