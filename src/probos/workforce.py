@@ -1419,7 +1419,7 @@ CREATE TABLE IF NOT EXISTS work_items (
     schedule TEXT NOT NULL DEFAULT '{}',
     ttl_seconds INTEGER,
     template_id TEXT,
-    -- AD-1176: appended last so a fresh CREATE TABLE and the ALTER TABLE
+    -- AD-1176: appended last so a fresh table and the ALTER TABLE
     -- migration below produce an identical column order.
     project_id TEXT,
     steps_control TEXT,
