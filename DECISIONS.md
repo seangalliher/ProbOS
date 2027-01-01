@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1212 -- The group's call button says when the vessel did not confirm it, and "Meeting ended" follows a confirmed end (2027-01-01, #2034 F501)
+- **The rule.** The vessel's answer to a press decides. A press that it does not confirm shows an alert under the header's controls. The "Meeting ended" line is posted only after an End that the vessel confirmed.
+- **It reverses AD-923's Decision C.** AD-923 posted the line before the write, so that a failed post could not block the End. A failed End then left "Meeting ended" in the chat of a running meeting. The End still does not wait for the post.
+- **When it says nothing.** If the write fails and the page already shows the state he asked for, as after another tab's End, there is no note and this tab posts no line. An answer that still carries the old state does show the note.
+- **When the note goes.** At the next press, or when the call reaches the state that the press asked for, whoever caused it.
+- **The words.** They name the button as it is then, "Start call" or "End call". The end of a 1:1 call uses the same sentence.
+- **What it does not cover.** A line whose own post fails is lost without a word. An End whose answer is lost has no line until an End is confirmed. Two confirmed Ends post two lines. A request that never ends shows nothing. Renaming the chat, and adding or removing crew members in the header, still say nothing when their write fails.
+
 ### BF-1211 -- A refused bill activation says why (2027-01-01, #2034 F504)
 - **The rule.** After SET CONDITION, the bill's own card shows an alert when the vessel refuses, does not confirm, does not answer, or answers something that the page cannot read. It also shows one when the HXI could not build the request: that one says that nothing was activated.
 - **Which words.** The route's `error` text shows for its 400, 404 and 503, which it sends before it activates and stores the instance. A request that the HXI could not build says that it could not be sent and that nothing was activated. A recognized crew-scope refusal shows its own text, which says that nothing was sent. An OK answer that the page cannot read says so, and that the bill may still have been activated. The remaining HTTP and network failures say that the vessel did not confirm it or did not answer, and that the bill may still have been activated. That holds for the 500 too: the vessel stores the instance before it sends its events. Among these, an answer that names a reason in `detail` shows that reason in place of the last sentence. This route sends neither a crew-scope refusal nor such a reason for what the page sends.
