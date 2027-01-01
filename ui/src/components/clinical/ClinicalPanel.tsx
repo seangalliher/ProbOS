@@ -33,8 +33,12 @@ import {
   type ReactNode,
   type KeyboardEvent,
 } from 'react';
+import { isRosterPayload, ROSTER_URL } from '../personnel/crewReads';
 import { useMemberState } from '../personnel/useMemberState';
 import { Button } from '../ui/Button';
+import { ResourceStatus } from '../ui/ResourceStatus';
+import { idleResource, loadingResource, requestResource } from '../../utils/resourceState';
+import type { ResourceState } from '../../utils/resourceState';
 import { Sparkline } from './Sparkline';
 import { ZoneStrip, zoneColor } from './ZoneStrip';
 
@@ -93,10 +97,17 @@ interface ClinicalNote {
 
 interface RosterRow {
   agent_id: string;
-  callsign?: string;
+  callsign?: string | null;
   agent_type?: string;
   department?: string | null;
 }
+
+interface RosterData {
+  crew: RosterRow[];
+}
+
+/** BF-1206: every read of the roster starts here, with no list, so a failed read never looks like an empty crew. */
+const LOADING_ROSTER: ResourceState<RosterData> = loadingResource(idleResource<RosterData>(ROSTER_URL), ROSTER_URL);
 
 const EMPTY_STREAMS: ClinicalStreams = {
   trust: { events: [], raw: null },
@@ -273,8 +284,11 @@ export default function ClinicalPanel({
   // on it, and every answer renders again, so a function made here would start the next read after each answer.
   const doFetch: typeof fetch = fetchImpl ?? fetch;
 
-  const [roster, setRoster] = useState<RosterRow[]>([]);
-  const [rosterLoaded, setRosterLoaded] = useState(false);
+  const [rosterRead, setRosterRead] = useState(LOADING_ROSTER);
+  const [rosterAttempt, setRosterAttempt] = useState(0);
+  const railRef = useRef<HTMLDivElement>(null);
+  // BF-1206 (#2034 F496): null unless a read gave the list; the picker then draws how the read stands, with Retry when that can help.
+  const roster = rosterRead.data?.crew ?? null;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [unauthorized, setUnauthorized] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -294,27 +308,15 @@ export default function ClinicalPanel({
   // BEFORE any network call — the unauthorized presentation must never fetch.
   useEffect(() => {
     if (authorized === false) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const resp = await doFetch('/api/crew/roster');
-        if (!resp.ok) {
-          if (!cancelled) setRoster([]);
-          return;
-        }
-        const data = await resp.json();
-        if (!cancelled) setRoster(Array.isArray(data?.crew) ? data.crew : []);
-      } catch {
-        // Tier-1 honest-degrade — an empty picker beats a crashed shell.
-        if (!cancelled) setRoster([]);
-      } finally {
-        if (!cancelled) setRosterLoaded(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [authorized, doFetch]);
+    const reading = new AbortController();
+    setRosterRead(LOADING_ROSTER);
+    void requestResource<RosterData>(
+      ROSTER_URL, LOADING_ROSTER, isRosterPayload, () => false, reading.signal, doFetch,
+    ).then(next => {
+      if (next !== null && !reading.signal.aborted) setRosterRead(next);
+    });
+    return () => reading.abort();
+  }, [authorized, doFetch, rosterAttempt]);
 
   const selectAgent = useCallback(
     async (id: string) => {
@@ -449,6 +451,9 @@ export default function ClinicalPanel({
     >
       {/* ── Picker rail ── */}
       <div
+        ref={railRef}
+        tabIndex={-1}
+        data-hxi-focus=""
         data-testid="clinical-picker"
         style={{
           width: 200,
@@ -470,8 +475,13 @@ export default function ClinicalPanel({
         >
           Crew
         </div>
-        {!rosterLoaded ? (
-          <div style={{ fontSize: 11, color: DIM }}>Loading roster...</div>
+        {roster === null ? (
+          <ResourceStatus
+            label="Crew roster"
+            state={rosterRead}
+            // Retry's button goes when the read starts, so the focus moves to the rail first.
+            onRetry={() => { railRef.current?.focus(); setRosterAttempt(attempt => attempt + 1); }}
+          />
         ) : roster.length === 0 ? (
           <div data-testid="clinical-roster-empty" style={{ fontSize: 11, color: DIM }}>
             No crew aboard
