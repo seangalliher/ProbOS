@@ -31,6 +31,20 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "workforce.work-items declaration for the BF-826/#1290 escape path "
             "that depends on these being two files with two locks."
         ),
+        declared_changes=(
+            (
+                "chat_thread_messages", "delete", "probos.threads:ChatThreadStore.purge_thread", 1,
+                "The retention pass. The same transaction writes a tombstone first (AD-986d), without the messages.",
+            ),
+            (
+                "chat_thread_messages", "delete", "probos.threads:ChatThreadStore.delete_thread", 1,
+                "Filed in #2333: AD-1456 R3, no marker stays.",
+            ),
+            (
+                "chat_thread_messages", "delete", "probos.threads:ProjectStore.delete_project", 1,
+                "Filed in #2333: AD-1456 R3, no marker stays.",
+            ),
+        ),
         table_records=(
             ("chat_threads", "current-state", "No history is named."),
             ("chat_thread_messages", "history", "Rows are added and removed. No SQL statement rewrites one."),

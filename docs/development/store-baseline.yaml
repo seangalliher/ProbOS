@@ -11,6 +11,9 @@
 # current-state, or current-state from <a history of this module>. A new
 # table gets a blank one, which fails --check: read the statements that
 # change it, then write the kind here.
+#
+# A row answers under changes for each statement that removes rows of a
+# history of its module (AD-1456): table, verb, place, statements, reason.
 schema_version: 1
 baseline_id: ad-1256-store-inventory-v1
 tracking_issue: 1302
@@ -22,6 +25,12 @@ undeclared_stores:
 - module: probos.artifacts
   tables:
     artifacts: history with removals
+  changes:
+  - table: artifacts
+    verb: delete
+    place: probos.artifacts:ArtifactStore.delete
+    statements: 1
+    reason: 'Filed in #2333: AD-1456 R1, no marker stays.'
 - module: probos.assignment
   tables:
     assignment_members: current-state
@@ -133,6 +142,12 @@ undeclared_stores:
     archive_vetoes: history
     generations: history
     nature_clearances: history
+  changes:
+  - table: archive
+    verb: delete
+    place: probos.knowledge.archive_store:ArchiveStore.erase_entry
+    statements: 1
+    reason: An erase by the Captain (AD-754). The same transaction writes a marker without content to archive_erasures first.
 - module: probos.knowledge.edges
   tables:
     knowledge_edges: current-state

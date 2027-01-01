@@ -296,6 +296,7 @@ def test_preflight_contains_import_origin_generated_and_compile_checks(
         "seam-contracts",
         "architecture-fitness",
         "store-registry",
+        "store-traces",
         "compile",
     ]
     assert "scripts/gen_config_reference.py" in flattened
@@ -305,6 +306,7 @@ def test_preflight_contains_import_origin_generated_and_compile_checks(
     assert "scripts/check_seam_contracts.py" in flattened
     assert "scripts/check_architecture_principles.py" in flattened
     assert "scripts/check_store_registry.py" in flattened
+    assert "scripts/check_store_traces.py" in flattened
     assert "compileall" in flattened
     assert "probos.__file__" in " ".join(specs[0].command)
 

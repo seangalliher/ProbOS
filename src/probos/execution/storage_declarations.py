@@ -24,6 +24,12 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "No DELETE statements: admissions, grants, effect operations, attempts, "
             "and transitions are governance evidence."
         ),
+        declared_changes=(
+            (
+                "authority_meta_v1", "drop", "probos.execution.authority:_WitnessSchema._migrate_v1_to_v2", 1,
+                "A migration. Its row was copied to the new layout before, in the same transaction.",
+            ),
+        ),
         table_records=(
             ("authority_meta", "current-state", "No history is named."),
             ("admission_attempts", "current-state", "No history is named."),

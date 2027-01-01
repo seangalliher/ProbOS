@@ -61,6 +61,26 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "lifecycle."
         ),
         companion_schema_modules=("probos.economic_calibration",),
+        declared_changes=(
+            (
+                "booking_timestamps", "delete", "probos.workforce:WorkItemStore.delete_work_item", 1,
+                "Filed in #2333: AD-1456 R2, no marker stays.",
+            ),
+            (
+                "booking_journals", "delete", "probos.workforce:WorkItemStore.delete_work_item", 1,
+                "Filed in #2333: AD-1456 R2, no marker stays.",
+            ),
+            (
+                "completion_value_resolutions_legacy", "drop",
+                "probos.economic_calibration:_CompletionCalibrationMigrator._migrate_value_resolutions", 1,
+                "A migration. Each row was copied to the new layout before, in the same savepoint.",
+            ),
+            (
+                "completion_calibration_spends_legacy", "drop",
+                "probos.economic_calibration:_CompletionCalibrationMigrator._migrate_spends", 1,
+                "A migration. The rows were copied to the new layout before, in the same savepoint.",
+            ),
+        ),
         table_records=(
             ("work_items", "current-state", "No history is named."),
             ("bookings", "current-state", "From booking_timestamps."),

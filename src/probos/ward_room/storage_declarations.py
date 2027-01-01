@@ -39,6 +39,21 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "in this slice measures or prunes them."
         ),
         companion_schema_modules=("probos.ward_room.models",),
+        declared_changes=(
+            (
+                "post_earlier_bodies", "delete",
+                "probos.ward_room.models:trigger posts_delete_takes_earlier_bodies", 1,
+                "Filed in #2333: AD-1456 R6, a marker is not certain.",
+            ),
+            (
+                "post_earlier_bodies", "delete", "probos.ward_room.models:trigger mod_actions_erase_takes_the_text", 1,
+                "The Captain's erase (AD-754), which comes first. The row in mod_actions that fires it stays.",
+            ),
+            (
+                "{}", "update", "probos.ward_room.messages:MessageStore.endorse", 1,
+                "The table is threads or posts, and both are current states.",
+            ),
+        ),
         table_records=(
             ("channels", "current-state", "No history: a channel is archived in place."),
             (
