@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1208 -- After a state snapshot the page reads the work templates again (2027-01-01, #2034 F412)
+- **The rule.** The event stream's snapshot carries no work templates and clears the list. If a list was held until then, the handler starts one read of it. The board and the Work tab read the list every time they are opened, also while one is held. A snapshot that carries templates replaces the list and starts no read.
+- **Why both parts.** The handler's read fills a picker that stayed open. The two components used to skip their read while a list was held. Kept beside the handler's read, that condition made the page worse in one order: the list that the handler had brought back stopped an opening from reading, the next snapshot cleared it, and when that snapshot's read failed the picker stayed empty. Three rounds of the contract review each found such an order, so the condition went.
+- **The comparison with the older code.** Whenever the older code would hold a list, this one holds a list too: it clears at the same moments and makes every read that the older code made. Which list it is can differ when an added read sees another catalog than the list held, as after a restart of the vessel, whether or not reads overlap, or when an OK answer carries no usable list.
+- **Where the handler's read stands.** After the clearing, in the snapshot handler: the page reports the connection before the snapshot arrives, and a read that starts then can be cleared by it. When two reads overlap, the answer that arrives last is the list. By reading, the vessel fills its templates only when its store is built, so two answers of one vessel process are the same.
+- **Cost.** One request for each snapshot that clears a held list, and one for each opening while a list is held.
+- **What it does not cover.** The picker is empty while the handler's read runs. If that read fails, it stays empty with no sign until another read fills it; the next opening of the board or the tab starts one. If an answer from before a restart of the vessel arrives after one from after it, the older list stays until another read succeeds, the next snapshot or a page reload. Every snapshot still empties the bookings and the bookable resources; that part stays on F412.
+
 ### BF-1207 -- Compact's title bar names the current conversation (2027-01-01, #2034 F89)
 - **The rule.** The title names the conversation below it. Where the chat falls back to Yeo (no open thread, one that the store does not hold, or one without participants), so does the title.
 - **How.** It uses the function that names the room in the chat's own header: the callsigns of the crew, or the name that the Captain gave the thread. A long name is one line, cut with an ellipsis, with the whole name as its tooltip.
