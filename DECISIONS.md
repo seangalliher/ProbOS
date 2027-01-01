@@ -40,6 +40,24 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 **Rejected.** The file inside the data directory; a second database; the OS keyring; a ship that refuses to start; a central register of who is where.
 
+### BF-1209 -- a knowledge view that is switched off in configuration is not "Degraded" (2027-01-01, #2034 F183)
+- **The rule.** The Knowledge Browser's "Degraded" line counts a view that was refused, is unavailable or failed, when another view was read. A view that is off in configuration does not count.
+- **Why.** The Knowledge Browser ships switched off, so the line stood over every list that was read and named a fault that was none.
+- **No new text.** A switched-off view says "Disabled. Review configuration with the operator." when it is shown.
+- **What it does not cover.** From the list, nothing says that Graph and Timeline are switched off. The System view's "Integration checks degraded." still counts an integration that is off. What the Approvals count should say while skill requests are off is an open design question.
+
+### BF-1206 -- the Clinical view says that its crew roster could not be read, with Retry (2027-01-01, #2034 F496)
+- **The rule.** The crew picker of Personnel's Clinical view says "No crew aboard" only for a list that the vessel sent empty. A failed read shows the shared status line: with Retry when the roster was unavailable or the request failed, and without it when access was denied or the answer calls the roster disabled. BF-1197's entry names this as what it did not cover.
+- **How.** The roster effect reads through `requestResource` with the panel's own `fetch`, and Retry starts it again. `usePanelRead`, which the neighbouring views use, takes no injected `fetch` and would also read for the unauthorized presentation.
+- **Focus.** Retry first moves the focus to the picker, which carries the HXI focus ring.
+- **What it does not cover.** After a good read there is no Retry, so a crew member who comes aboard later is listed when the view is chosen again. After "Access denied" or "Disabled" the view must be chosen again too. A read that takes more than 15 s now counts as failed, and one malformed entry fails the whole list, as in the neighbouring pickers.
+
+### BF-1204 -- Personnel offers no skill to acquire until the crew member's skill records are read (2027-01-01, #2034 F498)
+- **The rule.** The list of skills to acquire leaves out what the crew member holds, so it offers nothing until the page knows that: not while the skill records are read, and not after that read failed. BF-1199's entry names this as what it did not cover.
+- **How.** The list is empty while there are no records, and the pick and the Acquire button follow from the list. The choice is kept, and shows again once the catalog and the records are read, if the list still offers it. While the records are read again after a confirmed write, the list stays as it was.
+- **What it prevents.** The page took missing records for none held and offered the whole catalog. A press then sent a held skill at level 1, and by reading the vessel writes a new record over the held one.
+- **What it does not cover.** While the read keeps failing, nothing can be acquired on this page. Until the records are read again after an Acquire, the list still offers that skill. It also still offers a skill that another writer acquired after the last read: another window, a Roles Apply in this console, or the vessel itself. The vessel still replaces the record of a held skill.
+
 ### BF-1202 -- New Chat from an empty chat goes when the room changes to another crew member (2027-01-01, #2034 F305)
 - **The rule.** A New Chat that was opened with Add people belongs to the crew member it was opened for. When the room changes to another crew member it goes, as after a Cancel, and the next one is seeded with the crew member on screen.
 - **How.** The component draws its body with the crew member's id as its key, the form that the avatar window has. The rule stands in the component, so each place that mounts it has it.
