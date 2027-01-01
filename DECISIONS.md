@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1447 -- an event named in a reply is read by the event log's own rule, and a later event is not the source (2027-01-01, #2320)
+
+**Decision.** `GovernedEventLogRead.read_event` reads one event by its id with the rule, the bounds and the audit of the window read. A reply's source uses it for the caller that the reader's own `event_log_query` would have: the identity of an agentic run and the permission that the tool registry finds. Who may read the event log is unchanged; widening it stays the Captain's decision (#1982).
+
+**The time of the reply guards the id.** Within one file the log uses no id twice, but a soft reset deletes `events.db` and keeps the Ward Room, and the new log counts from 1. An event that is later than the reply that names it is therefore no source of it.
+
+**A lookup can write one row.** A governed read gives no event without a committed audit row, so a lookup of a reply whose source is an event adds at most one audit row to the event log, also when the reader is refused. It adds none when the reader is no registered agent, the vessel has no reader of events, the log is not open or the append fails, and none for any other reply. A crew reply that names an event is checked at most twice, the second time only if the first accepted it, with at most one row for each check.
+
+**Rejected.** A key for the id in the tool's shared request; the event's text or time stored with the reply; `get_event_chain`, which asks no rule; a setting of its own.
+
 ### AD-1446 -- a text finds Ward Room records and never erases them, and only the list is cut (2027-01-01, #2359)
 
 **Decision.** The Captain searches the Ward Room by a text and gets ids. Erasing stays a second act, by one id (AD-1445).

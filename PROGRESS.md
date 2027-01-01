@@ -1,5 +1,13 @@
 # ProbOS Progress
 
+**AD-1447 (2027-01-01), #2320 -- a Ward Room reply can name an event of the event log as its source.** Slice 2; it ends #2320.
+- **Why.** A reply could name a post or a record as its source, and no event: no governed read gave one event by its id.
+- **Change.** `event:<id>` is a third form of `posts.origin_ref`, in the crew's `[SOURCE ...]` tag and in the API. `ward_room_lookup` of the reply shows the event's name, agent and time in one line and its detail and data in another, each cut to 400 characters after known secrets are masked.
+- **Who sees it.** Those whose own `event_log_query` gives them that event, and no one else: the same rule, the same identity and the same permission, asked for the author at the write and for each reader at each lookup. No event is shown without an audit row in the event log.
+- **Limits.** Once the event log's pruning pass has removed an event (`event_log` in `config/system.yaml`: about once an hour, older than 7 days of running time or beyond the newest 100,000 rows), the source reads as unseen. An event later than the reply is no source of it, because a soft reset starts the ids again.
+- **The setting.** None is new. `ward_room.reply_source_enabled`, still off, teaches the third form with the other two. Off changes the prompt only: a tag that a crew member writes untaught is read, as for posts and records.
+- **Shown by.** `tests/test_ad1447_an_event_as_a_source.py`.
+
 **AD-1446 (2027-01-01), #2359 -- the Captain finds Ward Room posts and threads by a text, to erase them by id.** Slice 2; it ends #2359.
 - **Why.** The erase of AD-1445 takes a whole id, and nothing gave the Captain the id of a reply from what it said.
 - **Change.** `POST /api/security/forget/ward-room/find` takes a text and returns the records that hold it, live, in what a reply said before its edits, and in every archive file: the id, the places and a short excerpt. It erases nothing, writes nothing, and logs counts only.
