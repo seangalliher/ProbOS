@@ -1985,6 +1985,24 @@ async def test_identity_key_store_declaration_matches_companion_lifecycle(tmp_pa
             "probos.identity_transfer_marks.TransferMarks, through the registry's writer, only when "
             "federation.peer_admission_enabled; its schema is declared here because identity.db has one declaration."
         ),
+        "table_records": [  # AD-1452: what each of its three tables is
+            [
+                "identity_key_events",
+                "history",
+                "One row for each key event of a DID. No SQL statement changes or removes one.",
+            ],
+            [
+                "identity_signatures",
+                "history",
+                "One row for each signed certificate. No SQL statement changes or removes one.",
+            ],
+            [
+                "transfer_marks",
+                "history",
+                "One row for each judgement that changed the recorded standing of an incoming transfer certificate, "
+                "or its reason. No SQL statement changes or removes one.",
+            ],
+        ],
     }
     assert declaration_errors(declaration) == ()
     assert registry.by_canonical_path("identity.db") is declaration

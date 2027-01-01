@@ -5,7 +5,8 @@ difference is a model change: a new row, a notice beside her start orientation, 
 alert for each different change. It changes nothing else: no skill, trust, memory, setting or choice of model.
 
 The start that finds a change already runs on the new model, so nobody can be told before it. No text here may say
-that she was examined: nothing is tested in this slice.
+that she was examined, or promise that she will be: each is still read after the test, which has texts of its own
+(``crew_model_checks``, AD-1451).
 """
 
 from __future__ import annotations
@@ -98,7 +99,9 @@ def member_notice(record: CrewModelRecord) -> str:
         "The ship learned of it at that start, so it did not tell you before.",
         "For this change the ship altered nothing else about you: not your identity, memories, skills, trust or "
         "orders.",
-        "The ship has not tested what the new model changes in how you remember, reason or speak. "
+        "This record comes from comparing the names of models. That comparison has not tested how you remember, "
+        "reason or speak. If the ship tests you because of it, each prompt says that it is a test, and the result is "
+        "a text of its own. "
         "If you notice a difference, you may tell the Captain or the Counselor.",
     ))
 
@@ -112,7 +115,10 @@ def counselor_entry(records: Iterable[CrewModelRecord], aboard: Mapping[str, Any
     return "\n".join((
         "MODEL CHANGE RECORD FOR THE COUNSELOR (from the ship):",
         *lines,
-        "They have a notice in their own context. The ship has not tested what the new model changes in them.",
+        "They have a notice in their own context. The ship compared the names of models; that has not tested anything "
+        "in them.",
+        "If the ship tests a member because of it, each prompt says that it is a test, and the result comes in an "
+        "entry of its own.",
         "This is for your information. It assigns you no duty.",
     ))
 
@@ -131,8 +137,9 @@ def model_change_alert(group: list[CrewModelRecord], aboard: Mapping[str, Any]) 
             f"At its start on {_when(group[0].found_at)} the ship found a different model set than the one on record "
             f"for {names}: {change_text(group[0])}. The ship had no word of it before that start, so nobody was told "
             f"beforehand. {told} of {len(group)} were given a notice of it in their own context. For this change the "
-            "ship altered nothing else: no skill, trust, memory or setting. The ship has not tested what the new "
-            "model changes in them, and no test follows by itself: that part is not built (#1946). If nobody meant "
+            "ship altered nothing else: no skill, trust, memory or setting. It compared the names of models; that "
+            "has not tested what the new model changes in them. If the ship tests a member because of it, each prompt "
+            "says that it is a test, and an alert of its own brings the result. If nobody meant "
             "this change, look at the model settings in the configuration file: cognitive.llm_model_fast, "
             "llm_model_standard and llm_model_deep, and a member's own models under model_routing."
         ),

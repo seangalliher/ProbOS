@@ -2,8 +2,10 @@
 // SEPARATE file from GroupChatHeader.meeting.test.tsx (keeps the AD-920 count
 // stable). Mocks the threadApi wrappers (incl. appendMessage) and seeds the
 // REAL store (BF-287). Covers: End appends a deterministic role:'system'
-// marker AND clears meeting_active; the append fires BEFORE the clear; Start
+// marker AND clears meeting_active; the append fires AFTER the write (BF-1212
+// reversed AD-923's order: a failed End left "Meeting ended" in the chat); Start
 // does NOT append; and the HXI no-emoji guard on the composed marker body.
+// GroupChatHeader.meetingWrites.bf1212.test.tsx covers the writes that fail.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { useStore, type AD791aChatThreadView } from '../../../store/useStore';
@@ -89,7 +91,7 @@ describe('AD-923 GroupChatHeader transcript writeback', () => {
     await waitFor(() => expect(setMeetingActive).toHaveBeenCalledWith('t1', false));
   });
 
-  it('append fires BEFORE the meeting flag is cleared', async () => {
+  it('BF-1212: append fires AFTER the write that clears the meeting flag', async () => {
     // AD-1058: the GroupChatHeader call toggle is GROUP-only now (a 1:1 uses the
     // CallMenu), so the End-marker logic is exercised on a 2-crew group.
     seed(
@@ -104,8 +106,8 @@ describe('AD-923 GroupChatHeader transcript writeback', () => {
 
     fireEvent.click(screen.getByTestId('meeting-toggle'));
 
-    await waitFor(() => expect(setMeetingActive).toHaveBeenCalled());
-    expect(vi.mocked(appendMessage).mock.invocationCallOrder[0]).toBeLessThan(
+    await waitFor(() => expect(appendMessage).toHaveBeenCalled());
+    expect(vi.mocked(appendMessage).mock.invocationCallOrder[0]).toBeGreaterThan(
       vi.mocked(setMeetingActive).mock.invocationCallOrder[0],
     );
   });

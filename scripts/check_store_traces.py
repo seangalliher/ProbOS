@@ -8,6 +8,9 @@ that with the SQL of ``src/`` and writes ``docs/development/store-trace-report.m
 **It runs in shadow.** A finding changes no exit code while ``SHADOW`` is True. ``--check`` exits 1 for one reason
 only: the report no longer matches the tree.
 
+Source that the run finds it cannot read ends it with 2, whatever ``SHADOW`` says: no counts are shown, and no report is
+written (AD-1452). What it cannot find out is in ``_unseen_lines``.
+
 Usage::
 
     python scripts/check_store_traces.py            # the counts
@@ -18,8 +21,9 @@ How a statement is found
 ------------------------
 Each string of the source is read where it is written, passed to ``execute`` or not: as a constant, an f-string, a
 ``+``, a ``%`` or a ``.format``, with a placeholder in each gap. A constant that stands alone as a statement, as a
-docstring does, is not read. A string is split at ``;`` without its ``--`` comments, and a statement counts when the
-text begins with its verb. A trigger's body is read as changes that the trigger makes. What this misses is printed in
+docstring does, is not read. Comments are taken out, and a string is split at each ``;`` that is not inside quotes. A
+statement counts when the text begins with its verb, or with ``WITH`` and then its verb. Words inside quotes are no words
+of a statement. A trigger's body is read as changes that the trigger makes. What this misses is printed in
 the report, by ``_unseen_lines``.
 
 The tables and the declarations come from ``check_store_registry.py``, so the two scripts cannot disagree on what a
@@ -44,7 +48,7 @@ _ROOT = Path(__file__).absolute().parent.parent
 _SRC = _ROOT / "src"
 REPORT = _ROOT / "docs" / "development" / "store-trace-report.md"
 
-#: While True, findings are reported and fail nothing. Slice 2 of #2327 sets it to False.
+#: While True, findings are reported and fail nothing. Slice 6 of #2327 sets it to False.
 SHADOW = True
 
 HISTORY = "history"
@@ -55,21 +59,46 @@ UNDECLARED = "undeclared"
 _DECLARATION_MODULE = "storage_declarations"
 _EXECUTE = frozenset({"execute", "executemany", "executescript"})
 
-#: A module without any of these words holds no change and no call that could make one.
-_WORDS = re.compile(r"UPDATE|DELETE|REPLACE|DROP|execute", re.IGNORECASE)
-_COMMENT = re.compile(r"--[^\n]*")
-_HOLE = re.compile(r"\{[A-Za-z0-9_.]*\}")
-_LEAD = re.compile(r"^(?:\s|\{\})+")
+#: Quoted texts and names, and both sorts of comment. Whichever begins first holds the other, as in SQL.
+_QUOTED = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`[^`]*`|\[[^\]\n]*\]"
+_COMMENT = r"--[^\n]*|/\*.*?(?:\*/|\Z)"
+_PARTS = re.compile(_QUOTED + "|" + _COMMENT, re.DOTALL)
+#: A gap: a field of ``.format``, with others inside it or not, or a form of ``%``. Comments are taken out before.
+_FIELD = r"\{[^{}\n]*(?:\{[^{}\n]*\}[^{}\n]*)*\}"
+_PERCENT = r"%(?:\([^()\n]*\))?[#0 +.*\d-]*[A-Za-z]"
+_HOLE = re.compile(_FIELD + "|" + _PERCENT)
+#: Where a word of SQL begins and ends. A name can hold ``$``, and that of a parameter follows ``:``, ``@`` or ``$``.
+_WORD_STARTS = r"(?<![\w$:@])"
+_WORD_ENDS = r"(?![\w$])"
+#: A verb, and the space that each pattern of ``_CHANGES`` needs after it.
+_VERB = r"(?:DELETE|INSERT|UPDATE|REPLACE\s+INTO)\s"
+#: SQLite takes only a SELECT inside a WITH, so the first verb that is a word of its own is the statement's.
+_WITH = r"(?:WITH\b.*?" + _WORD_STARTS + r"(?=" + _VERB + r"))?"
+#: What stands before the verb of a statement.
+_LEAD = re.compile(r"^(?:\s|\{\})*" + _WITH, re.IGNORECASE | re.DOTALL)
+#: One name, to its end quote if it has one.
+_ONE = r"(?:\"(?:[^\"]|\"\")+\"|'(?:[^']|'')+'|`[^`]+`|\[[^\]]+\]|(?:\{\}|[\w$])++)"
+#: The table of a statement. A database in front is not the table.
+_NAME = r"(?:" + _ONE + r"\s*\.\s*)?(?P<table>" + _ONE + r")"
+_OR = r"(?:OR\s+\w+\s+)?"
+_ALIAS = r"(?:\s+AS\s+" + _ONE + r")?"
+_INDEX = r"(?:\s+INDEXED\s+BY\s+" + _ONE + r")?(?:\s+NOT\s+INDEXED)?"
 _TRIGGER = re.compile(
-    r"CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?(?P<name>\w+).*?\bBEGIN\b",
+    r"CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?"
+    + _NAME + r".*?" + _WORD_STARTS + r"BEGIN" + _WORD_ENDS,
     re.IGNORECASE | re.DOTALL,
 )
-_NAME = r"[\"'`\[]?(?P<table>(?:\{\}|[A-Za-z0-9_])+)"
 _CHANGES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("delete", re.compile(r"DELETE\s+FROM\s+" + _NAME, re.IGNORECASE)),
-    ("update", re.compile(r"UPDATE\s+(?:OR\s+[A-Za-z]+\s+)?" + _NAME + r"[\"'`\]]?\s+SET\b", re.IGNORECASE)),
+    ("update", re.compile(r"UPDATE\s+" + _OR + _NAME + _ALIAS + _INDEX + r"\s+SET\b", re.IGNORECASE)),
     ("replace", re.compile(r"(?:INSERT\s+OR\s+)?REPLACE\s+INTO\s+" + _NAME, re.IGNORECASE)),
-    ("upsert", re.compile(r"INSERT\s+INTO\s+" + _NAME + r".*?\bDO\s+UPDATE\b", re.IGNORECASE | re.DOTALL)),
+    (
+        "upsert",
+        re.compile(
+            r"INSERT\s+" + _OR + r"INTO\s+" + _NAME + r".*?\bDO\s+UPDATE" + _WORD_ENDS,
+            re.IGNORECASE | re.DOTALL,
+        ),
+    ),
     ("drop", re.compile(r"DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?" + _NAME, re.IGNORECASE)),
 )
 
@@ -95,6 +124,7 @@ class Scan:
     unseen: list[Change] = field(default_factory=list)
     handed_over: Counter[str] = field(default_factory=Counter)
     mismatches: list[str] = field(default_factory=list)
+    unread: list[str] = field(default_factory=list)
 
 
 # -- Reading ----------------------------------------------------------------------------------------------------------
@@ -113,16 +143,23 @@ def _registry_checker() -> ModuleType:
 
 
 def scan(src_root: Path) -> Scan:
-    """Read the declarations and every module under ``src_root``. What the registry check refuses is left to it."""
+    """Read the declarations and every module under ``src_root``.
+
+    ``unread`` names what could not be read. With an entry there the other counts are of a part of the source only.
+    Without one they still are when a part was lost in a way that ``_unseen_lines`` names.
+    """
     registry = _registry_checker()
     index = registry.build_symbol_index(src_root)
     found = Scan(stores=registry.detect_stores(index))
-    names, _ = registry.read_declaration_modules(src_root)
-    declarations, _ = registry.read_declarations(names, index, src_root)
+    names, registry_problems = registry.read_declaration_modules(src_root)
+    declarations, declaration_problems = registry.read_declarations(names, index, src_root)
+    if not index.sources:
+        found.unread.append(f"no module was read under {src_root}")
+    found.unread += [*index.unread, *registry_problems, *declaration_problems]
     for declaration in declarations:
         _take_records(found, declaration)
     for module, source in index.sources.items():
-        if module.rsplit(".", 1)[-1] != _DECLARATION_MODULE and _WORDS.search(source):
+        if module.rsplit(".", 1)[-1] != _DECLARATION_MODULE:
             _read_module(found, module, ast.parse(source))
     found.changes.sort()
     found.unseen.sort()
@@ -161,12 +198,12 @@ def _take_records(found: Scan, declaration: dict[str, Any]) -> None:
 
 def _read_module(found: Scan, module: str, tree: ast.Module) -> None:
     for where, text in _texts(tree, ""):
-        for statement, trigger in _statements(text):
+        for statement, words, trigger in _statements(text):
             place = f"trigger {trigger}" if trigger else where or "module level"
             for verb, pattern in _CHANGES:
-                match = pattern.match(statement)
+                match = pattern.match(words)
                 if match is not None:
-                    change = Change(match["table"], verb, module, place)
+                    change = Change(_named(statement, match), verb, module, place)
                     (found.unseen if "{}" in change.table else found.changes).append(change)
                     break
     for node in ast.walk(tree):
@@ -218,7 +255,7 @@ def _render(node: ast.AST, holes: list[ast.AST]) -> str | None:
         if text is None:
             return None
         holes.append(node.right)
-        return text.replace("%s", "{}")
+        return text
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
         text = _render(node.func.value, holes)
         if text is not None:
@@ -227,18 +264,53 @@ def _render(node: ast.AST, holes: list[ast.AST]) -> str | None:
     return None
 
 
-def _statements(sql: str) -> Iterator[tuple[str, str]]:
-    """Each statement of ``sql`` from its first word on, with the name of the trigger whose body holds it, or ''."""
-    trigger = ""
-    for part in _HOLE.sub("{}", _COMMENT.sub(" ", sql)).split(";"):
-        statement = _LEAD.sub("", part)
-        opened = _TRIGGER.match(statement)
+def _plain(part: re.Match[str]) -> str:
+    """One space for a comment. A quoted text stays as it is, apart from the words beside it."""
+    text = part[0]
+    return " " if text.startswith(("--", "/*")) else f" {text} "
+
+
+def _covered(part: re.Match[str]) -> str:
+    """What ``_plain`` gives, with an ``x`` for each sign between the quotes."""
+    text = _plain(part)
+    return text if text == " " else f"{text[:2]}{'x' * (len(text) - 4)}{text[-2:]}"
+
+
+def _readings(sql: str) -> tuple[str, str]:
+    """``sql`` without comments and with ``{}`` for each gap, and the same with the quoted texts covered.
+
+    Both have one length, so a place in one is that place in the other. Words are looked for in the covered one, where
+    a quoted text cannot pass for a word of the statement; names are read from the other.
+    """
+    text, cover = _PARTS.sub(_plain, sql), _PARTS.sub(_covered, sql)
+    for gap in reversed(list(_HOLE.finditer(text))):  # from the end, so that the places before it stay true
+        text = text[:gap.start()] + "{}" + text[gap.end():]
+        cover = cover[:gap.start()] + "{}" + cover[gap.end():]
+    return text, cover
+
+
+def _named(text: str, found: re.Match[str]) -> str:
+    """The name that ``found`` points at in ``text``, without its quotes."""
+    name = text[found.start("table"):found.end("table")]
+    quoted = name[0] in "\"'`["
+    return name[1:-1] if quoted else name
+
+
+def _statements(sql: str) -> Iterator[tuple[str, str, str]]:
+    """Each statement of ``sql`` from its verb on, the same covered, and the trigger whose body holds it, or ''."""
+    text, cover = _readings(sql)
+    trigger, start = "", 0
+    for part in cover.split(";"):
+        end = start + len(part)
+        words = _LEAD.sub("", part)
+        opened = _TRIGGER.match(words)
         if opened is not None:
-            trigger = opened["name"]
-            statement = _LEAD.sub("", statement[opened.end():])
-        elif statement.strip().upper() == "END":
+            trigger = _named(text[end - len(words):end], opened)
+            words = _LEAD.sub("", words[opened.end():])
+        elif words.strip().upper() == "END":
             trigger = ""
-        yield statement, trigger
+        yield text[end - len(words):end], words, trigger
+        start = end + 1
 
 
 # -- Comparing --------------------------------------------------------------------------------------------------------
@@ -324,21 +396,24 @@ def _unseen_lines(found: Scan) -> list[str]:
         "that is a string of this source is read where it is written, so it is in the tables above. One that comes "
         "from a file, a database or a person is not.",
         "",
-        "**Not counted, and not seen:**",
+        "**Not counted, and not seen, as far as it is known:**",
         "",
-        "- a statement whose verb is in a variable, whose words are joined from a list, or that follows WITH;",
-        "- an UPDATE whose SET does not follow the table's name at once: after an alias, INDEXED BY, NOT INDEXED, a "
-        "database in front, or a quoted name with a space or another sign;",
-        "- the table of any other change that names its database in front: the scan takes the database for the table, "
-        "so the change shows for a table that no code creates, or for one that has the database's name;",
-        "- a statement with a `/* */` comment before or between its first words; the rest of a line after a `--` "
-        "inside a quoted text; a DO UPDATE after a `;` inside one;",
-        "- a table that is filled in by `%(name)s` or another form than `%s`, or by a `.format` field with a "
-        "conversion, a format or an index;",
-        "- an INSERT OR IGNORE, OR ABORT, OR FAIL or OR ROLLBACK that ends in DO UPDATE;",
-        "- the first change in the body of a trigger whose name is quoted;",
-        "- a change put together from parts of words, in a module that holds none of UPDATE, DELETE, REPLACE, DROP and "
-        "execute;",
+        "- a statement whose verb is in a variable, or whose words are joined from a list;",
+        "- a statement that is put together by separate assignments, as with `+=`: each string is read on its own, so "
+        "a table or a SET that comes with a later one is missed;",
+        "- an UPDATE whose SET is in a variable, or follows an alias without AS;",
+        "- a statement that is filled in by a field with `--` or `/*` in it, as `%(a--b)s` or `{day:%Y--%m}`: from "
+        "there on it is read as a comment, unless the sign stands in square brackets;",
+        "- the first change in the body of a trigger that names a column `begin` without quotes: the body is read from "
+        "that name on;",
+        "- a parameter written as `$name(text)` whose text holds words of a statement: they are read as such words;",
+        "- the kind of a table whose quoted name holds a sign other than a letter, a digit or `_`: the registry reads "
+        "such a name up to that sign, so a change of it shows for a table that no code creates;",
+        "- source that is lost without a refusal: a tracked file that is missing from the disk, and a member of "
+        "`DECLARATION_MODULES` or a field of a declaration that is no literal (such a `table_records` shows as a "
+        "record that does not match);",
+        "- the statements of a `.sql` file: only the tables that it creates are known, and nothing of one that cannot "
+        "be read;",
         "- a constant string that stands alone as a statement: nothing receives it, except a docstring through "
         "`__doc__`;",
         "- rows that a foreign key removes;",
@@ -394,6 +469,7 @@ def render(found: Scan) -> str:
         "## Tables with a kind",
         "",
         "A basis speaks of SQL statements: `probos reset` can delete the whole file, and a restore can replace it. "
+        "\"One row for each\" says what a row is, and not that each such thing has one. "
         "\"No history\" means that no table keeps one; an event of the same change may be emitted, or archived "
         "elsewhere.",
         "",
@@ -431,6 +507,14 @@ def main(argv: list[str] | None = None) -> int:
 
     report = Path(args.report)
     found = scan(Path(args.src_root))
+    if found.unread:
+        for reason in found.unread:
+            print(f"UNREAD: {reason}", file=sys.stderr)
+        print(
+            "store traces: the source was not read whole, so no counts are shown and no report was written",
+            file=sys.stderr,
+        )
+        return 2
     text = render(found)
     counts = findings(found)
     if args.write:

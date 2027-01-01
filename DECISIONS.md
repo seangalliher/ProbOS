@@ -34,6 +34,58 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 **Rejected.** A line for each good reading; the record in a table, because the receipts of #2325 will hold it; one record for the whole ship; a second setting.
 
+### AD-1451 -- a model change is followed by an announced test, and its result is a record with no power ([date], #1946)
+
+**Decision.** A member's latest change without a result gets one check, by itself, in the background. The qualification harness runs it in an announced session: an identity test that compares her own words with the ship's record, the character test against her seed, recall and confabulation, and the tests of her department. The states are `waiting`, `passed`, `not passed` and `incomplete`.
+
+**Not measured is never a pass.** A test that raised, ran out of time, was skipped or lost a reply says nothing about her. A model call that failed comes back as an empty success; the check counts it as a lost reply and not as a wrong answer. When her reply gives each fact about her and says more, the identity part is not measured either, because the ship cannot read what the rest means. When nothing was measured there is no result, and the next start tries again.
+
+**The result acts on nothing.** It is written in a table of its own and not in the qualification store, where the billet registry, the drift check and the first baseline would use it. No skill is lowered: "proven" of AD-1379 is not built.
+
+**A test prompt is no evidence about her elsewhere.** She is tested in her ordinary turn, and the marker `_qualification_test` keeps it out of the Counselor's record of her, the self-model drift event, the procedures, the weights of strategies and the "task complete" event, for each qualification test of the ship. The same marker keeps it away from the three fields in which another turn of hers can have evidence or a finished build waiting; her other turns go on beside a test, and what else her turns share stays shared (the contract's 2.5). Its rows in the journal and in the shadow records of AD-1346, a used skill counted as practice and an episode counted as recalled stay.
+
+**Her prompt is the measure of what she could know.** A question that an attention budget left out of her prompt measured nothing, and a fact that it left out is not counted. AD-1357's manifest says which.
+
+**The Captain decides after a `not passed`.** Her old model in her own profile, or the new one under supervision. The ship has no supervised mode, and the text says so. It is never a silent downgrade.
+
+**Compared with her own earlier check only.** The stored baselines are kept by post and, by default, were measured without the announcement. The difference is shown and does not decide the state.
+
+**Rejected.** A check inside the start; a command or a setting for it; several runs of each test; results in the qualification store; a supervised mode as a part of this issue; an alert for each member.
+
+### AD-1452 -- a scan that cannot read its source says so, and a declaration records without approving (2027-01-01, #2327)
+
+**Decision.** The trace scan ends with 2 and writes no report when it finds a part of the source that it cannot read, in shadow or not. A count over a part of the source is no count. Three ways to lose source without a refusal are known; they come before the gate.
+
+**Kinds that a test can hold come first.** The 36 tables of declared stores that no statement changes are histories, and a test compares each history's own words with the statements of `src/`. What one row is needs a reader in each case, and was read from the writers. The tables that are changed also need a reader for each change and are the next slice.
+
+**"No history" is a record and no approval.** A table that is updated in place without one is declared as it is. Where a trace is lost that the principle of #2327 wants, it is an item of #2333.
+
+**The gate will be a test.** When each finding has an answer, `SHADOW` is turned off and a test runs the script over the committed tree. The gate's preflight stays as it is.
+
+**Rejected.** A SQL parser; all 92 tables in one review; a second baseline of findings; kinds outside the declaration modules.
+
+### BF-1213 -- End call says when the vessel did not confirm the end of the call (2027-01-01, #2034 F500)
+- **The rule.** If a 1:1 call is still live in this tab after the answer to an End, the page says "The vessel did not confirm the end of the call. Press End call to try again." on the chat's own 1:1 call bar, beside the button, where the note of a failed Start stands (BF-1200). The end of a group call uses the same sentence.
+- **Its own slot.** The End's note and the Start's are kept apart, so an End in one chat leaves the note of a Start that failed late in another.
+- **The camera still stops.** He asked to end, so the camera goes off after any answer. The note does not mention it; the call view's own button shows it.
+- **When the note goes.** At the next press of End call, or when that call is over, on screen or by the time he comes back to it. A live call in another chat does not clear it, as it does for a Start's note. If another tab has already ended the call when the failed answer arrives, there is no note.
+- **What it does not cover.** There is one End note at a time: an End pressed in another chat clears or replaces it. It is lost when the chat is unmounted. If a second crew member joins the chat, before or after the answer, the note is hidden with the 1:1 call bar and kept: it can show again if the chat is 1:1 again while the call is still live in this tab. An End that never gets an answer shows no note, and the button stays disabled. The End does not stop the camera before the answer, so a running camera goes on unless something else stops it: a camera control, or another tab's End that reaches this tab while the call is on screen.
+
+### BF-1212 -- The group's call button says when the vessel did not confirm it, and "Meeting ended" follows a confirmed end (2027-01-01, #2034 F501)
+- **The rule.** The vessel's answer to a press decides. A press that it does not confirm shows an alert under the header's controls. The "Meeting ended" line is posted only after an End that the vessel confirmed.
+- **It reverses AD-923's Decision C.** AD-923 posted the line before the write, so that a failed post could not block the End. A failed End then left "Meeting ended" in the chat of a running meeting. The End still does not wait for the post.
+- **When it says nothing.** If the write fails and the page already shows the state he asked for, as after another tab's End, there is no note and this tab posts no line. An answer that still carries the old state does show the note.
+- **When the note goes.** At the next press, or when the call reaches the state that the press asked for, whoever caused it.
+- **The words.** They name the button as it is then, "Start call" or "End call". The end of a 1:1 call uses the same sentence.
+- **What it does not cover.** A line whose own post fails is lost without a word. An End whose answer is lost has no line until an End is confirmed. Two confirmed Ends post two lines. A request that never ends shows nothing. Renaming the chat, and adding or removing crew members in the header, still say nothing when their write fails.
+
+### BF-1211 -- A refused bill activation says why (2027-01-01, #2034 F504)
+- **The rule.** After SET CONDITION, the bill's own card shows an alert when the vessel refuses, does not confirm, does not answer, or answers something that the page cannot read. It also shows one when the HXI could not build the request: that one says that nothing was activated.
+- **Which words.** The route's `error` text shows for its 400, 404 and 503, which it sends before it activates and stores the instance. A request that the HXI could not build says that it could not be sent and that nothing was activated. A recognized crew-scope refusal shows its own text, which says that nothing was sent. An OK answer that the page cannot read says so, and that the bill may still have been activated. The remaining HTTP and network failures say that the vessel did not confirm it or did not answer, and that the bill may still have been activated. That holds for the 500 too: the vessel stores the instance before it sends its events. Among these, an answer that names a reason in `detail` shows that reason in place of the last sentence. This route sends neither a crew-scope refusal nor such a reason for what the page sends.
+- **One request at a time.** That bill's button sends nothing until the answer is read. It keeps the focus.
+- **The answer does not wait for the list.** An accepted answer has the list read as soon as its headers are there, as before. The new instance is selected and the button is free as soon as the body is read, whatever the list does.
+- **What it does not cover.** The note goes when the Captain leaves BILLS. A request or an answer that never ends holds its one button until then. A failed read of the bills or of the instances is still silent. BILLS has no control to end an active bill, and with the shipped limit the vessel refuses an activation while ten are active.
+
 ### AD-1450 -- a model change is an event of her service record, and she is told of it (2027-01-01, #1946)
 
 **Decision.** A crew member's models are the names that her calls ask for first, one per text tier, by the same router functions that the model client asks; a tier that the cost ceiling refuses is passed over as the client does. A start that finds other names than her record holds writes a row in `acm.db`, puts a notice beside her start orientation, gives the Counselor an entry without a duty, and posts one Bridge alert for each different change. Two spellings of one name are no change.

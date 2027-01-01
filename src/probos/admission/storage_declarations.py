@@ -54,5 +54,12 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "probos.admission.recorder.ShadowRecorder and read by probos.admission.report. No probos reset "
             "tier deletes it."
         ),
+        table_records=(
+            (
+                "schema_version",
+                "history",
+                "One row with the version of the layout, written once. No SQL statement changes or removes one.",
+            ),
+        ),
     ),
 )

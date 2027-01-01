@@ -64,6 +64,14 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "reconstructible."
         ),
         notes="Verified unbounded: git grep 'DELETE FROM' finds nothing here.",
+        table_records=(
+            (
+                "eviction_audit",
+                "history",
+                "One row for each attempt to evict or overwrite an episode, and one for each tier from 2 up that a "
+                "reset reached. No SQL statement changes or removes one.",
+            ),
+        ),
     ),
     StoreDeclaration(
         id="cognitive.journal",
@@ -194,6 +202,28 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "(startup/finalize.py). Inert until AD-1288 commissions attempts; a default runtime "
             "never creates the file."
         ),
+        table_records=(
+            (
+                "elastic_team_specs",
+                "history",
+                "One row for each revision of a team. No SQL statement changes or removes one, and triggers refuse it.",
+            ),
+            (
+                "elastic_worker_slots",
+                "history",
+                "One row for each slot of a revision. No SQL statement changes or removes one, and triggers refuse it.",
+            ),
+            (
+                "elastic_worker_attempts",
+                "history",
+                "One row for each attempt. No SQL statement changes or removes one, and triggers refuse it.",
+            ),
+            (
+                "elastic_attempt_outcomes",
+                "history",
+                "One row for each outcome. No SQL statement changes or removes one, and triggers refuse it.",
+            ),
+        ),
     ),
     StoreDeclaration(
         id="cognitive.repair-evidence",
@@ -218,6 +248,20 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "so a default runtime never creates the file (lifecycle_owner is the 'unowned' sentinel). "
             "Detection only: a writer with ProbOS's OS identity can delete the file, which resets the "
             "first trusted digests (D-B2)."
+        ),
+        table_records=(
+            (
+                "repair_evidence_first_digests",
+                "history",
+                "One row for each candidate, kind and evidence reference: the first trusted digest. No SQL statement "
+                "changes or removes one, and triggers refuse it.",
+            ),
+            (
+                "repair_evidence_digest_changes",
+                "history",
+                "One row for each candidate, kind and evidence reference whose digest changed: the first different "
+                "one. No SQL statement changes or removes one, and triggers refuse it.",
+            ),
         ),
     ),
     StoreDeclaration(
@@ -249,6 +293,28 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "does not verify is refused, except that a learned attempt whose stored profile differs from the one "
             "named is refused as a conflict without verifying that row; a missing row, or a store stamp rewritten "
             "within range, is not detected, and evaluators are not authenticated."
+        ),
+        table_records=(
+            (
+                "execution_profiles",
+                "history",
+                "One row for each registered profile. No SQL statement changes or removes one, and triggers refuse it.",
+            ),
+            (
+                "profile_evaluations",
+                "history",
+                "One row for each evaluation run. No SQL statement changes or removes one, and triggers refuse it.",
+            ),
+            (
+                "profile_invalidations",
+                "history",
+                "One row for each invalidation. No SQL statement changes or removes one, and triggers refuse it.",
+            ),
+            (
+                "profile_outcomes",
+                "history",
+                "One row for each learned outcome. No SQL statement changes or removes one, and triggers refuse it.",
+            ),
         ),
     ),
     StoreDeclaration(
@@ -288,6 +354,19 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "with their evidence (challenger_missing, champion_inactive); with the service disabled the "
             "ledger is left as restored and routing still follows the rule above. A ledger newer than "
             "procedures.db leaves the older routing in place."
+        ),
+        table_records=(
+            (
+                "procedure_comparisons",
+                "history",
+                "One row for each comparison with the champion. No SQL statement changes or removes one.",
+            ),
+            (
+                "procedure_challenge_cycles",
+                "history",
+                "One row for each dream cycle that judged, deferred or decided something. No SQL statement changes or "
+                "removes one.",
+            ),
         ),
     ),
     StoreDeclaration(
@@ -341,6 +420,19 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "calendar store stop'). Schema version in PRAGMA user_version; a file this code cannot "
             "read is never written. Reset tier 2 removes it; a soft reset keeps it."
         ),
+        table_records=(
+            (
+                "drill_event",
+                "history",
+                "One row for each change of a drill. No SQL statement changes or removes one.",
+            ),
+            (
+                "drill_notice",
+                "history",
+                "One row for each missed drill whose notice was delivered; the first stays. No SQL statement changes "
+                "or removes one.",
+            ),
+        ),
     ),
     StoreDeclaration(
         id="cognitive.qualification",
@@ -369,6 +461,19 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "AD-1374 S2b's qualification_session_trace is created at start when missing too: one "
             "row per qualification session of an agent with a sovereign id, append-only, no probe "
             "text; its one reader is qualification.session_trace_line."
+        ),
+        table_records=(
+            (
+                "drift_check_run",
+                "history",
+                "One row for each crew-wide check that ended. No SQL statement changes or removes one.",
+            ),
+            (
+                "qualification_session_trace",
+                "history",
+                "One row for each session where the agent's sovereign id matched at the start and at the end. No SQL "
+                "statement changes or removes one.",
+            ),
         ),
     ),
     StoreDeclaration(
