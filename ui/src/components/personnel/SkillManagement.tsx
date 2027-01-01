@@ -239,9 +239,10 @@ export default function SkillManagement({ agentId }: Props) {
   const skills = skillsView.data?.skills ?? [];
   const catalog = catalogState.data?.skills ?? [];
   const held = new Set(skills.map(s => s.skill_id));
-  const acquirable = catalog.filter(c => !held.has(c.skill_id));
+  // BF-1204 (#2034 F498): without the skill records (a read that runs, or failed) the page cannot tell what is held, so it offers nothing.
+  const acquirable = skillsView.data === null ? [] : catalog.filter(c => !held.has(c.skill_id));
   // BF-1199 (#2034 F474): the kept choice is the pick only while the list offers it, so Acquire sends what the select shows.
-  // It is kept, and is the pick again when the catalog is back, if the list still offers it.
+  // It is kept, and is the pick again when the catalog and the skill records are read, if the list still offers it.
   const pick = acquirable.some(c => c.skill_id === keptPick) ? keptPick : '';
 
   return (
