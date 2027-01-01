@@ -3569,6 +3569,7 @@ export const useStore = create<HXIState>((set, get) => ({
         // Hydrate workforce from snapshot (AD-497); #1375: work items upsert and never remove.
         if ((data as any).workforce) {
           const wf = (data as any).workforce;
+          const hadTemplates = get().workTemplates !== null;
           set({
             workBookings: wf.bookings?.length ? wf.bookings : null,
             bookableResources: wf.resources?.length ? wf.resources : null,
@@ -3577,6 +3578,9 @@ export const useStore = create<HXIState>((set, get) => ({
             ...(Array.isArray(wf.work_types) ? { workTypeDefinitions: wf.work_types } : {}),
             workTemplates: wf.templates?.length ? wf.templates : null,
           });
+          // BF-1208 (#2034 F412): the event stream's snapshot carries no templates, and a board or a Work tab that is open reads
+          // them only when it mounts. So a list that was held is read again here. Until the answer, a mount still reads.
+          if (hadTemplates && get().workTemplates === null) void get().fetchWorkTemplates();
           workItemReconciler.applySnapshotRows(wf.work_items);
         }
         // AD-526b: Rehydrate active game on page refresh
