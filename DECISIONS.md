@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1211 -- A refused bill activation says why (2027-01-01, #2034 F504)
+- **The rule.** After SET CONDITION, the bill's own card shows an alert when the vessel refuses, does not confirm, does not answer, or answers something that the page cannot read. It also shows one when the HXI could not build the request: that one says that nothing was activated.
+- **Which words.** The route's `error` text shows for its 400, 404 and 503, which it sends before it activates and stores the instance. A request that the HXI could not build says that it could not be sent and that nothing was activated. A recognized crew-scope refusal shows its own text, which says that nothing was sent. An OK answer that the page cannot read says so, and that the bill may still have been activated. The remaining HTTP and network failures say that the vessel did not confirm it or did not answer, and that the bill may still have been activated. That holds for the 500 too: the vessel stores the instance before it sends its events. Among these, an answer that names a reason in `detail` shows that reason in place of the last sentence. This route sends neither a crew-scope refusal nor such a reason for what the page sends.
+- **One request at a time.** That bill's button sends nothing until the answer is read. It keeps the focus.
+- **The answer does not wait for the list.** An accepted answer has the list read as soon as its headers are there, as before. The new instance is selected and the button is free as soon as the body is read, whatever the list does.
+- **What it does not cover.** The note goes when the Captain leaves BILLS. A request or an answer that never ends holds its one button until then. A failed read of the bills or of the instances is still silent. BILLS has no control to end an active bill, and with the shipped limit the vessel refuses an activation while ten are active.
+
 ### AD-1450 -- a model change is an event of her service record, and she is told of it (2027-01-01, #1946)
 
 **Decision.** A crew member's models are the names that her calls ask for first, one per text tier, by the same router functions that the model client asks; a tier that the cost ceiling refuses is passed over as the client does. A start that finds other names than her record holds writes a row in `acm.db`, puts a notice beside her start orientation, gives the Counselor an entry without a duty, and posts one Bridge alert for each different change. Two spellings of one name are no change.
