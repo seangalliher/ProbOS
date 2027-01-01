@@ -9,7 +9,7 @@ import json
 import logging
 import re
 import weakref
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -146,6 +146,29 @@ async def _episode_copies(store: Any | None) -> AsyncIterator[Any]:
         return
     async for copy in store.iter_episode_copies():
         yield copy
+
+
+async def episodes_naming(
+    memory: Any | None, knowledge_store: Any | None, record_ids: Iterable[str],
+) -> dict[str, list[str]]:
+    """AD-1445 (#2359): for each id, the episodes whose record holds it, live, archived or copied. Reads only.
+
+    It reads every episode, as an erasure by agent does. A failed read is raised, and so is a missing memory, whose
+    episodes and archive nobody can list then: a short list never passes for a whole one. A copy in the knowledge store
+    is written without anchors, so it is matched by its other fields only. A module function, so ``ErasureManager`` stays
+    within its 15-method SRP trigger.
+    """
+    found: dict[str, dict[str, None]] = {record_id: {} for record_id in record_ids}
+    if memory is None:
+        raise LookupError("no episodic memory: what it and its archive hold cannot be listed")
+    for episodes in (_live_episodes(memory), memory.iter_archived_episodes(), _episode_copies(knowledge_store)):
+        async for episode in episodes:
+            record = dataclasses.asdict(episode) if dataclasses.is_dataclass(episode) else vars(episode)
+            text = json.dumps(record, sort_keys=True, default=str)
+            for record_id, ids in found.items():
+                if record_id in text:
+                    ids[str(episode.id)] = None
+    return {record_id: list(ids) for record_id, ids in found.items()}
 
 
 async def _erase_copy(store: Any | None, episode_id: str) -> bool:

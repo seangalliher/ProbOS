@@ -183,6 +183,7 @@ STORE_WRITE_FILES: Final[dict[str, Pending | System | OutsideRuntime]] = {
     "src/probos/tools/action_approvals.py": System(SHIP, "action approvals"),
     "src/probos/tools/permissions.py": System(SHIP, "tool permissions"),
     "src/probos/tools/work_permits.py": System(SHIP, "work permits"),
+    "src/probos/ward_room/erase.py": System(SHIP, "the marker of the Captain's erase in the Ward Room (AD-1445)"),
     # The operator's command line (D167).
     "src/probos/__main__.py": OutsideRuntime("probos reset's eviction audit row"),
 }

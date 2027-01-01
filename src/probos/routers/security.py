@@ -26,12 +26,14 @@ from probos.credential_store import crew_scope_token
 from probos.knowledge.archive_promotion import exit_note_citations
 from probos.knowledge.archive_store import ArchiveStore
 from probos.knowledge.erasure import ArchiveCitationsBlockErasure, ErasureManager
-from probos.knowledge.erasure import ExitNotesBlockErasure
+from probos.knowledge.erasure import ExitNotesBlockErasure, episodes_naming
 from probos.knowledge.records_store import RecordsStore
 from probos.knowledge.store import KnowledgeStore
 from probos.routers.auth import require_crew_scope
 from probos.routers.deps import get_runtime
 from probos.security.audit_log import AuditLog
+from probos.ward_room.erase import NOT_COVERED, EraseIncomplete, EraseRefused
+from probos.ward_room.lookup import KIND_POST, KIND_THREAD
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +96,7 @@ async def _pending_exit_note_citations(runtime: Any, archive: Any) -> dict[str, 
     return await exit_note_citations(records, archive if isinstance(archive, ArchiveStore) else None)
 
 
-@router.post("/forget")
+@router.post("/forget", dependencies=[Depends(require_crew_scope)])  # AD-1445: guarded as the archive routes are
 async def request_erasure(
     request: ForgetRequest,
     runtime: Any = Depends(get_runtime),
@@ -397,3 +399,136 @@ async def restore_archived_episode(
         raise HTTPException(status_code=500, detail="episode_archive_restore_failed") from exc
     logger.info("AD-1340 S2b: archive restore of %r completed", episode.id)
     return {"episode_id": episode.id, "restored": True}
+
+
+#: AD-1445: a whole Ward Room id, as ``str(uuid.uuid4())`` makes it.
+_FULL_ID = r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+_REPEATED_MEMBER_IN_BODY = "repeated_member_in_body"
+
+
+class ForgetWardRoomRequest(BaseModel):
+    """AD-1445 (#2359): one whole id. The start of an id, a list, a text and a reason are refused.
+
+    A name given twice never reaches this model as two values; ``_refuse_a_repeated_member`` refuses that body.
+    """
+
+    model_config = {"extra": "forbid"}  # AD-1445: another field is an error, never ignored
+
+    post_id: str | None = Field(default=None, pattern=_FULL_ID)
+    thread_id: str | None = Field(default=None, pattern=_FULL_ID)
+
+    @model_validator(mode="after")
+    def _validate_target(self) -> "ForgetWardRoomRequest":
+        if (self.post_id is None) == (self.thread_id is None):
+            raise ValueError("exactly one of post_id/thread_id is required")
+        return self
+
+
+async def _refuse_a_repeated_member(request: Request) -> None:
+    """AD-1445: 422 for a body that gives one name twice. The framework's parser keeps the last value and says nothing.
+
+    For the Ward Room's erase only. It reads the body that the framework already cached. What was parsed from it no
+    longer has the pairs, so the text is parsed once more. The answer does not repeat the body.
+    """
+    repeated: list[bool] = []
+
+    def notes(pairs: list[tuple[str, Any]]) -> None:
+        repeated.append(len(dict(pairs)) != len(pairs))
+
+    try:
+        json.loads(await request.body(), object_pairs_hook=notes)
+    except ValueError:
+        return  # AD-1445: a body that is no JSON is the framework's to refuse
+    if any(repeated):
+        raise HTTPException(status_code=422, detail=_REPEATED_MEMBER_IN_BODY)
+
+
+async def _episodes_naming_the_record(
+    runtime: Any, kind: str, record_id: str, thread_id: str,
+) -> dict[str, list[str] | None] | None:
+    """AD-1445: the episodes that name the erased record, and those that name its thread.
+
+    None when they could not all be read. When only the marker of a reply is left, its thread is not known, and the
+    thread's list alone is None: a list that could not be made is never an empty one.
+    """
+    copies = getattr(runtime, "_knowledge_store", None)
+    names = {f"naming_the_{what}": one for what, one in ((KIND_THREAD, thread_id), (kind, record_id))}
+    try:
+        found = await episodes_naming(
+            getattr(runtime, "episodic_memory", None),
+            copies if isinstance(copies, KnowledgeStore) else None,
+            [one for one in names.values() if one],
+        )
+    except Exception as exc:  # AD-1445: the erase is done; the answer says that the list is missing
+        logger.warning("AD-1445: the episodes that name %s %s could not be read (%s)", kind, record_id, type(exc).__name__)
+        return None
+    return {label: found.get(one) for label, one in names.items()}
+
+
+@router.post(
+    "/forget/ward-room",  # AD-1445: guarded as /forget is
+    dependencies=[Depends(require_crew_scope), Depends(_refuse_non_finite_numbers), Depends(_refuse_a_repeated_member)],
+)
+async def erase_ward_room_record(
+    request: ForgetWardRoomRequest,
+    runtime: Any = Depends(get_runtime),
+) -> dict[str, Any]:
+    """AD-1445 (#2359): the Captain erases one Ward Room reply or one thread, live and in every archive file.
+
+    It takes one whole id and follows no quote and no source. An opening post is erased with its thread. The answer says
+    what was removed, which episodes name the record (``/forget`` erases those) and what is not covered. A list of episodes
+    that could not be made is null, never empty.
+
+    404: no such record. 409: refused, and nothing was erased (an archive line without a record's shape, for one;
+    ``where`` names it). 503 with ``erased`` "in part": the live text is gone, and the same request does the rest. A plain
+    500 (an error of the database, or of the statistics that are counted last) does not say what was done; the same
+    request does what is left. A request can be repeated; each one that is accepted leaves one marker with ids, a time and
+    a set reason.
+    """
+    ward_room = getattr(runtime, "ward_room", None)
+    if ward_room is None or not ward_room.is_started:
+        raise HTTPException(status_code=503, detail="ward_room_unavailable")
+    kind = KIND_POST if request.post_id else KIND_THREAD
+    record_id = request.post_id or request.thread_id or ""
+    try:
+        report = await ward_room.erase_record(kind, record_id)
+    except EraseRefused as exc:
+        logger.warning("AD-1445: the erase of %s %s was refused: %s", kind, record_id, exc)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": exc.code,
+                "where": exc.where,
+                "erased": "nothing",
+                "next": "set right what is named here, then send the same request again",
+            },
+        ) from exc
+    except EraseIncomplete as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"error": exc.code, "erased": "in part", "next": "send the same request again"},
+        ) from exc
+    if report is None:
+        raise HTTPException(
+            status_code=404,
+            detail="no such Ward Room record; an opening post has its thread's id, so give that as thread_id",
+        )
+    logger.info(
+        "AD-1445: the Captain erased %s %s: %d thread(s), %d post(s), %d earlier text(s) live; %d record(s) in %d "
+        "archive file(s)",
+        kind, record_id, report.threads, report.posts, report.earlier_texts, report.archive_records, report.archive_files,
+    )
+    return {
+        "kind": kind,
+        "id": record_id,
+        "marker_id": report.marker_id,
+        "live": {
+            "threads": report.threads,
+            "posts": report.posts,
+            "earlier_texts": report.earlier_texts,
+            "votes": report.votes,
+        },
+        "archive": {"files": report.archive_files, "records": report.archive_records},
+        "episodes": await _episodes_naming_the_record(runtime, kind, record_id, report.thread_id),
+        "not_covered": list(NOT_COVERED),
+    }

@@ -180,6 +180,7 @@ FILE_WRITE_FILES: Final[dict[str, Pending | OutsideRuntime | System]] = {
     "src/probos/tools/browser/recording_reaper.py": System(SHIP, "RecordingReaper._reap_sync deletes recordings past retention or over the size cap: no text"),
     "src/probos/tools/code_execution_tool.py": System(SHIP, "a code run's work directory: its sandbox helper, staged thread attachments and its removal"),
     "src/probos/ward_room/threads.py": System(SHIP, "the Ward Room JSONL archive: prune_old_threads appends copies of the thread and post rows it prunes (D218)"),
+    "src/probos/ward_room/erase.py": System(SHIP, "the Captain's erase (AD-1445): rewrite_archive writes a Ward Room archive file again without the text of one record"),
     # AD-1346 M3e4c3c: the ship's (D239, D264).
     "src/probos/cognitive/agent_patcher.py": System(SHIP, "AgentPatcher._patch_skill deletes the temporary file it loaded the patched skill source from: no text"),
     "src/probos/cognitive/builder.py": System(SHIP, "execute_approved_build writes the content, or its text after replacement, with no author id (D239); _restore_pre_build_files restores saved bytes and deletes created files"),
