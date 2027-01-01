@@ -1,7 +1,8 @@
 /**
  * AD-562: KnowledgeBrowserPanel tests.
  *
- * Mocks heavy children (RecordsGraphView pulls react-force-graph-3d).
+ * Mocks heavy children (RecordsGraphView pulls react-force-graph-3d). Every case that reads doubles `fetch`.
+ * BF-1209 (the last describe): a view that is switched off in configuration is not "Degraded".
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react';
@@ -467,5 +468,72 @@ describe('KnowledgeBrowserPanel (AD-562)', () => {
     expect(useStore.getState().knowledgeBrowserOpen).toBe(true);
     expect(useStore.getState().knowledgeBrowserSelectedPath).toBe('x.md');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+/* A view that a case does not list gets a good answer. `mockReads` turns a request it does not know into a failed read, so each case
+ * checks the requests that were made and the state that each one left. The bodies with an `availability` are the vessel's
+ * (records.py, readiness.py). L-3's 401 is not one of its answers: it guards how the page classes a refusal. L-2's Timeline
+ * gets no answer at all. */
+describe('the "Degraded" line (BF-1209)', () => {
+  type Answers = Partial<Record<KnowledgeResource, () => Response | Promise<Response>>>;
+
+  beforeEach(reset);
+  afterEach(() => { cleanup(); reset(); vi.restoreAllMocks(); });
+
+  const OFF = 'Disabled. Review configuration with the operator.';
+  const notRead = (status: number, error: string, state: string, code: string, message: string, retryable: boolean): Response =>
+    jsonResp({ error, availability: { state, code, message, retryable } }, status);
+  const recordsOff = (): Response =>
+    notRead(503, "Ship's Records not available", 'disabled', 'records.disabled', OFF, false);
+  const browserOff = (): Response =>
+    notRead(503, 'Knowledge Browser not available', 'disabled', 'knowledge_browser.disabled', OFF, false);
+  const browserDown = (): Response =>
+    notRead(503, 'Knowledge Browser not available', 'unavailable', 'knowledge_browser.unavailable', 'Unavailable. Retry the request.', true);
+  const graphFailed = (): Response =>
+    notRead(500, 'graph assembly failed', 'failed', 'knowledge_browser.graph_failed', 'graph assembly failed', true);
+
+  const asked = (fetchMock: ReturnType<typeof mockReads>): string[] =>
+    fetchMock.mock.calls.map(call => routeResource(String(call[0]))).sort();
+  const states = (...resources: KnowledgeResource[]): string[] =>
+    resources.map(resource => useStore.getState().knowledgeBrowserResources[resource].status);
+  const line = (): HTMLElement | null => screen.queryByLabelText('Knowledge partial results');
+
+  it('L-1 with the list read and the Knowledge Browser switched off there is no line, and a switched-off view says so when it is shown', async () => {
+    const answers: Answers = { graph: browserOff, timeline: browserOff, backlinks: browserOff };
+    const fetchMock = mockReads(resource => answers[resource]?.());
+    await openPanel();
+    expect(asked(fetchMock), 'premise: the three reads of a refresh').toEqual(['browse', 'graph', 'timeline']);
+    expect(states('browse', 'graph', 'timeline'), 'premise: what each read left').toEqual(['ready', 'disabled', 'disabled']);
+    expect(line()).toBeNull();
+
+    fireEvent.click(screen.getByTestId('knowledge-tab-graph'));
+    expect(screen.getByRole('status', { name: 'Graph status' })).toHaveTextContent(`Graph: ${OFF}`);
+    expect(screen.queryByRole('button', { name: 'Retry Graph' })).toBeNull();
+
+    await act(async () => { await useStore.getState().selectKnowledgeBrowserEntry('x.md'); });
+    expect(asked(fetchMock), 'premise: the entry adds two reads').toEqual(['backlinks', 'browse', 'document', 'graph', 'timeline']);
+    expect(states('document', 'backlinks'), 'premise: what each read left').toEqual(['ready', 'disabled']);
+    expect(screen.getByRole('status', { name: 'Backlinks status' })).toHaveTextContent(`Backlinks: ${OFF}`);
+    expect(line()).toBeNull();
+  });
+
+  it.each<[string, Answers, string[], boolean]>([
+    ['L-2 the Graph is switched off and the Timeline gets no answer: the line shows',
+      { graph: browserOff, timeline: () => Promise.reject(new TypeError('Failed to fetch')) }, ['ready', 'disabled', 'unavailable'], true],
+    ['L-3 the Graph is refused: the line shows',
+      { graph: () => jsonResp({ detail: 'denied' }, 401) }, ['ready', 'unauthorized', 'ready'], true],
+    ['L-4 the Graph failed: the line shows',
+      { graph: graphFailed }, ['ready', 'failed', 'ready'], true],
+    ['L-5 no view was read, with Records switched off and the others unavailable: no line',
+      { browse: recordsOff, graph: browserDown, timeline: browserDown }, ['disabled', 'unavailable', 'unavailable'], false],
+    ['L-6 every view is switched off: no line',
+      { browse: recordsOff, graph: browserOff, timeline: browserOff }, ['disabled', 'disabled', 'disabled'], false],
+  ])('%s', async (_title, answers, left, shown) => {
+    const fetchMock = mockReads(resource => answers[resource]?.());
+    await openPanel();
+    expect(asked(fetchMock), 'premise: the three reads of a refresh').toEqual(['browse', 'graph', 'timeline']);
+    expect(states('browse', 'graph', 'timeline'), 'premise: what each read left').toEqual(left);
+    expect(line() !== null).toBe(shown);
   });
 });

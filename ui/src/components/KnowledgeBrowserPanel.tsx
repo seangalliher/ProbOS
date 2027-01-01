@@ -81,8 +81,9 @@ export default function KnowledgeBrowserPanel() {
   const loading = useStore(s => s.knowledgeBrowserLoading);
   const resources = useStore(s => s.knowledgeBrowserResources);
   const resourceValues = Object.values(resources);
+  // BF-1209 (#2034 F183): a view that is switched off in configuration is not degraded; the view says so itself.
   const degraded = resourceValues.some(state => state.status === 'ready' || state.status === 'empty')
-    && resourceValues.some(state => ['disabled', 'unauthorized', 'unavailable', 'failed'].includes(state.status));
+    && resourceValues.some(state => ['unauthorized', 'unavailable', 'failed'].includes(state.status));
 
   const triggerRefresh = useCallback(() => { void refresh(); }, [refresh]);
 
