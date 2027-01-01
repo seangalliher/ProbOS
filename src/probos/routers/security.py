@@ -33,6 +33,7 @@ from probos.routers.auth import require_crew_scope
 from probos.routers.deps import get_runtime
 from probos.security.audit_log import AuditLog
 from probos.ward_room.erase import NOT_COVERED, EraseIncomplete, EraseRefused
+from probos.ward_room.find import FIND_NOTES, find_pattern
 from probos.ward_room.lookup import KIND_POST, KIND_THREAD
 
 logger = logging.getLogger(__name__)
@@ -427,7 +428,7 @@ class ForgetWardRoomRequest(BaseModel):
 async def _refuse_a_repeated_member(request: Request) -> None:
     """AD-1445: 422 for a body that gives one name twice. The framework's parser keeps the last value and says nothing.
 
-    For the Ward Room's erase only. It reads the body that the framework already cached. What was parsed from it no
+    For the two Ward Room routes below. It reads the body that the framework already cached. What was parsed from it no
     longer has the pairs, so the text is parsed once more. The answer does not repeat the body.
     """
     repeated: list[bool] = []
@@ -481,7 +482,7 @@ async def erase_ward_room_record(
 
     404: no such record. 409: refused, and nothing was erased (an archive line without a record's shape, for one;
     ``where`` names it). 503 with ``erased`` "in part": the live text is gone, and the same request does the rest. A plain
-    500 (an error of the database, or of the statistics that are counted last) does not say what was done; the same
+    500 (an error of the database) does not say what was done; the same
     request does what is left. A request can be repeated; each one that is accepted leaves one marker with ids, a time and
     a set reason.
     """
@@ -531,4 +532,68 @@ async def erase_ward_room_record(
         "archive": {"files": report.archive_files, "records": report.archive_records},
         "episodes": await _episodes_naming_the_record(runtime, kind, record_id, report.thread_id),
         "not_covered": list(NOT_COVERED),
+    }
+
+
+class FindWardRoomTextRequest(BaseModel):
+    """AD-1446 (#2359): the text to look for. ``find_pattern`` owns its limits."""
+
+    model_config = {"extra": "forbid"}  # AD-1446: another field is an error, never ignored
+
+    text: str
+
+    @model_validator(mode="after")
+    def _validate_text(self) -> "FindWardRoomTextRequest":
+        find_pattern(self.text)
+        return self
+
+
+@router.post(
+    "/forget/ward-room/find",
+    dependencies=[
+        Depends(require_crew_scope),  # AD-1446: guarded as the erase is
+        Depends(_refuse_non_finite_numbers),
+        Depends(_refuse_a_repeated_member),  # AD-1446: as the erase
+    ],
+)
+async def find_ward_room_text(
+    request: FindWardRoomTextRequest,
+    runtime: Any = Depends(get_runtime),
+) -> dict[str, Any]:
+    """AD-1446 (#2359): the Ward Room replies and threads that hold a text, with the ids that the erase above takes.
+
+    It erases nothing and writes nothing. The text is taken from the body, never from the URL, and the log has counts
+    only. Every record and every archive file is read; the list is cut at a number, and ``found`` counts all. When
+    ``complete`` is false, ``not_read`` names what could not be searched, so an empty list does not say that it is clean.
+    """
+    ward_room = getattr(runtime, "ward_room", None)
+    if ward_room is None or not ward_room.is_started:
+        raise HTTPException(status_code=503, detail="ward_room_unavailable")
+    report = await ward_room.find_records_by_text(request.text)
+    logger.info(  # AD-1446: counts only, never the text or an excerpt
+        "AD-1446: the Captain searched the Ward Room by a text: %d record(s) found, %d listed; %d archive file(s), "
+        "%d place(s) not read",
+        report.found, len(report.records), report.archive_files, report.unread,
+    )
+    return {
+        "records": [
+            {
+                "kind": one.kind,
+                "id": one.record_id,
+                "thread_id": one.thread_id,
+                "channel": one.channel,
+                "author": one.author,
+                "written_at": one.written_at,
+                "found_in": one.found_in,
+                "places": one.places,
+                "excerpt": one.excerpt,
+            }
+            for one in report.records
+        ],
+        "found": report.found,
+        "listed": len(report.records),
+        "archive_files": report.archive_files,
+        "complete": report.unread == 0,
+        "not_read": {"count": report.unread, "first": list(report.unread_places)},
+        "notes": list(FIND_NOTES),
     }

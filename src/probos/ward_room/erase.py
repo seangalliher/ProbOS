@@ -3,7 +3,7 @@
 ``ThreadManager.erase_record`` calls ``erase_from_ward_room`` while it holds the prune's lock, so no thread moves from the
 live store to an archive file meanwhile. The steps, in order:
 
-1. Read every archive file to its end. A line without a record's shape (``_record_of``) refuses the request, and nothing
+1. Read every archive file to its end. A line without a record's shape (``record_of``) refuses the request, and nothing
    has changed.
 2. Write one row in ``mod_actions``. The trigger ``mod_actions_erase_takes_the_text`` (``models.py``) takes the live text in
    the same statement, so no other writer's commit falls between the marker and the erase.
@@ -127,28 +127,37 @@ class EraseReport:
     archive_records: int
 
 
-def _record_of(line: bytes) -> dict[str, Any] | None:
+def _is_id(value: Any) -> bool:
+    return type(value) is str and value != ""
+
+
+def record_of(line: bytes) -> dict[str, Any] | None:
     """One archive line as its record, or None without the shape that the prune writes: an object, its ids, its replies.
 
-    Each id must be a text. An empty one passes; the prune writes none.
+    Each id must be a text that is not empty, as the prune writes it (AD-1446). The finder reads by this rule too.
     """
     try:
         record = json.loads(line)
     except (ValueError, RecursionError):
         return None
-    if type(record) is not dict or not all(type(record.get(key)) is str for key in ("thread_id", "channel_id")):
+    if type(record) is not dict or not all(_is_id(record.get(key)) for key in ("thread_id", "channel_id")):
         return None
     posts = record.get("posts")
-    if type(posts) is not list or not all(type(post) is dict and type(post.get("id")) is str for post in posts):
+    if type(posts) is not list or not all(type(post) is dict and _is_id(post.get("id")) for post in posts):
         return None
     return record
+
+
+def archive_files(root: Path) -> list[Path]:
+    """Every monthly archive file of ``root``, oldest first. ``OSError`` when it cannot be listed."""
+    return sorted(path for path in root.iterdir() if path.match(ARCHIVE_GLOB))
 
 
 def _records(path: Path) -> Iterator[tuple[bytes, dict[str, Any]]]:
     """Each line of an archive file and its record. A line without that shape is refused, not skipped: it could hold the text."""
     with open(path, "rb") as handle:
         for number, line in enumerate(handle, 1):
-            record = _record_of(line)
+            record = record_of(line)
             if record is None:
                 raise EraseRefused(ARCHIVE_UNREADABLE, f"{path.name} line {number}")
             yield line, record
@@ -180,7 +189,7 @@ def read_archive(archive_dir: Any, kind: str, record_id: str) -> ArchiveCopies:
     """What the archive holds of one record, every file read to its end. Synchronous; run it off the loop.
 
     The lookup's limits on files, bytes and the length of a line do not apply. Raises ``EraseRefused`` for a directory
-    that is not known, a file that cannot be read and a line without a record's shape (``_record_of``).
+    that is not known, a file that cannot be read and a line without a record's shape (``record_of``).
     """
     if archive_dir is None:
         raise EraseRefused(ARCHIVE_UNKNOWN)
@@ -192,7 +201,7 @@ def read_archive(archive_dir: Any, kind: str, record_id: str) -> ArchiveCopies:
     thread_id = channel_id = ""
     where = root.name
     try:
-        paths = sorted(path for path in root.iterdir() if path.match(ARCHIVE_GLOB))
+        paths = archive_files(root)
         for path in paths:
             where, before = path.name, copies
             for _line, record in _records(path):
