@@ -109,8 +109,9 @@ def test_every_file_with_a_sql_write_statement_is_a_row_and_every_row_is_one() -
     assert sorted(found - STORE_WRITE_FILES.keys() - scoped) == []
     assert sorted((STORE_WRITE_FILES.keys() | scoped) - found) == []
     kinds = Counter(_kind(cover) for cover in STORE_WRITE_FILES.values())
-    assert kinds == {"System": 70, "OutsideRuntime": 1}, kinds  # BF-1018: substrate/vessel_clock.py; AD-628i: cognitive/drill_calendar_store.py; AD-1426: cognitive/belief_shadow_store.py; AD-1428: cognitive/deliberation_shadow_store.py
-    assert len(found) == 83 and len(scoped) == 12, (len(found), sorted(scoped))
+    # AD-1445 (#2359): ward_room/erase.py is one more file, the ship's (System 70 -> 71, files 83 -> 84).
+    assert kinds == {"System": 71, "OutsideRuntime": 1}, kinds  # BF-1018: substrate/vessel_clock.py; AD-628i: cognitive/drill_calendar_store.py; AD-1426: cognitive/belief_shadow_store.py; AD-1428: cognitive/deliberation_shadow_store.py
+    assert len(found) == 84 and len(scoped) == 12, (len(found), sorted(scoped))
     points = {(path, scope) for path, scope, _line in sql_write_points() if path in scoped}
     assert sorted(points - STORE_WRITE_SCOPES.keys()) == []
     assert sorted(STORE_WRITE_SCOPES.keys() - points) == []

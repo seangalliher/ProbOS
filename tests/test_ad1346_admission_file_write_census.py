@@ -164,9 +164,10 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
     found = file_write_files()
     assert sorted(found - FILE_WRITE_FILES.keys()) == []
     assert sorted(FILE_WRITE_FILES.keys() - found) == []
-    assert len(found) == 79, len(found)  # AD-1378: 74 on main after S0; S1's hearing listener, S2's recording store and S2b L6b1's skill nature ledger each add one file; BF-1017 S4 (#1909) adds bridge_alert_state.py; AD-1332 S1 (#1535) adds swe_harness/apply_patch.py
+    # AD-1445 (#2359): ward_room/erase.py is one more file, the ship's (79 -> 80, System 74 -> 75).
+    assert len(found) == 80, len(found)  # AD-1378: 74 on main after S0; S1's hearing listener, S2's recording store and S2b L6b1's skill nature ledger each add one file; BF-1017 S4 (#1909) adds bridge_alert_state.py; AD-1332 S1 (#1535) adds swe_harness/apply_patch.py
     kinds = Counter(_kind(cover) for cover in FILE_WRITE_FILES.values())
-    assert kinds == {"Pending M3e4d": 3, "System": 74, "OutsideRuntime": 2}, kinds  # AD-1378 S1 (#1935), S2 L2 and S2b L6b1: System 69 -> 72; BF-1017 S4: 72 -> 73; AD-1332 S1: 73 -> 74
+    assert kinds == {"Pending M3e4d": 3, "System": 75, "OutsideRuntime": 2}, kinds  # AD-1378 S1 (#1935), S2 L2 and S2b L6b1: System 69 -> 72; BF-1017 S4: 72 -> 73; AD-1332 S1: 73 -> 74
     assert Counter(name for _path, _scope, _line, name in file_write_points()) == {
         # #1805: commit_write's one-step write: write_text -1; unlink, replace and open (its "x" create) +1 each.
         # AD-1378 S0 M3 (music/host_client.py): rmtree +2, open +1.
@@ -182,14 +183,15 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
         # "xb" temporary file).
         # BF-1018 S2 (#1927) (__main__.py): unlink +1 (the record-stasis command removes its pidfile).
         # AD-1340 S1b (#1568) (knowledge/store.py): unlink +1 (KnowledgeStore.erase_episode deletes an erased episode's copy).
-        "unlink": 76,
+        # AD-1445 (#2359) (ward_room/erase.py): unlink, replace and open +1 each (rewrite_archive's draft).
+        "unlink": 77,
         "rmtree": 16,
         "copy2": 2,
         "copyfile": 1,
         "copytree": 1,
-        "replace": 29,
+        "replace": 30,
         "rename": 2,
-        "open": 25,
+        "open": 26,
         "fdopen": 10,
         "write": 2,
         "link": 4,

@@ -223,6 +223,20 @@ CREATE TABLE IF NOT EXISTS mod_actions (
     created_at REAL NOT NULL
 );
 
+-- AD-1445 (#2359): the Captain's erase. The marker's row takes the text in the same statement, because all writers share
+-- one connection and its commits. The order matters: blanking a body makes posts_edit_keeps_the_earlier_body copy it, so
+-- the copies go after it. A thread's delete takes its posts, votes and earlier texts by the triggers above.
+CREATE TRIGGER IF NOT EXISTS mod_actions_erase_takes_the_text AFTER INSERT ON mod_actions
+WHEN NEW.action = 'erase'
+BEGIN
+    UPDATE posts
+        SET body = '', origin_ref = NULL, deleted = 1,
+            deleted_by = NEW.moderator_id, delete_reason = NEW.reason
+        WHERE NEW.target_type = 'post' AND id = NEW.target_id;
+    DELETE FROM post_earlier_bodies WHERE NEW.target_type = 'post' AND post_id = NEW.target_id;
+    DELETE FROM threads WHERE NEW.target_type = 'thread' AND id = NEW.target_id;
+END;
+
 CREATE INDEX IF NOT EXISTS idx_threads_channel ON threads(channel_id);
 CREATE INDEX IF NOT EXISTS idx_posts_thread ON posts(thread_id);
 CREATE INDEX IF NOT EXISTS idx_posts_author ON posts(author_id);

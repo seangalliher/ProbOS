@@ -537,7 +537,7 @@ async def test_seam_step12_lookup_restore_recall_forget(tmp_path: Path) -> None:
             assert eid in [episode.id for episode in await em.recall_for_agent("agent-a", recall_query, k=6)]
             assert _access_rows(tmp_path, eid) == [(_ACCESSOR, "lookup"), (_CAPTAIN, "restore")]  # in id order, not time
 
-            forgotten = await _post(client, _FORGET, {"episode_id": eid})  # the AD-754 route
+            forgotten = await _post(client, _FORGET, {"episode_id": eid}, headers=_AUTH)  # the AD-754 route; AD-1445: guarded
             assert forgotten.status_code == 200, forgotten.text
             assert forgotten.json()["deleted_count"] == 1
             assert forgotten.json()["deleted_episode_ids"] == [eid]

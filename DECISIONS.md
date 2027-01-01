@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1445 -- the Ward Room erases one record by its id, and the marker's own statement takes the text (2026-12-31, #2359)
+
+**Decision.** The unit of the Captain's erase in the Ward Room is one reply or one thread, by its whole id. A text, an agent or the start of an id never deletes.
+
+**One statement.** The marker is a `mod_actions` row, and its trigger takes the live text. All writers share one connection and its commits, so two statements could be committed apart.
+
+**Live first, then the archive files, then the log.** Every archive file is read before anything changes, so a file that cannot be read, or a line without the shape of a record, refuses the erase with nothing changed. That reading does not foresee a later failure, such as a file that cannot be replaced. Each later step can be repeated, and the same request does what a failed step left, once the cause is gone.
+
+**`secure_delete` is not enough with a write-ahead log.** The log's older pages hold the text until it is emptied, so the erase empties it.
+
+**Rejected.** Erasing by agent or by text; following quotes and sources; refusing to open the Ward Room without `secure_delete`; `VACUUM` after each erase.
+
 ### BF-1199 -- Acquire sends only a skill that its list shows (2026-12-31, #2034 F474)
 - **The rule.** In Personnel's Skill records the page keeps what the Captain chose for a crew member, and that choice is the pick only while the list offers it. The select, the handler and the Acquire button all use the pick, so a press sends what the select shows.
 - **Why it is derived and not cleared.** The list is empty while the catalog is read again, and that happens each time another crew member is selected. A choice that was cleared then would be lost; the kept one shows again when the catalog is back, if the list still offers it.

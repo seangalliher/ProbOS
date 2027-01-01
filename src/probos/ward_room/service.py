@@ -22,6 +22,7 @@ from probos.visiting_officers import (
     require_visitor_capability,
 )
 from probos.ward_room.channels import ChannelManager
+from probos.ward_room.erase import EraseReport, empty_log
 from probos.ward_room.lookup import LookupGrounding, LookupResult, WardRoomRecordLookup, lookup_grounding
 from probos.ward_room.origins import ORIGIN_REFUSED, RecordOriginReader
 from probos.ward_room.messages import MessageStore
@@ -112,6 +113,8 @@ class WardRoomService(EventEmitterMixin):
                     )
                 else:
                     logger.debug("Ward Room DB: WAL mode enabled")
+            # AD-1445 (#2359): freed bytes are overwritten. An erase asks whether this holds, and is refused if not.
+            await self._db.execute("PRAGMA secure_delete=ON")
             await self._db.execute("PRAGMA foreign_keys = ON")
             self._db.row_factory = aiosqlite.Row
             await self._db.executescript(_SCHEMA)
@@ -490,6 +493,19 @@ class WardRoomService(EventEmitterMixin):
         if result["status"] == "completed":
             self._last_stats = await self._build_stats()
         return result
+
+    async def erase_record(self, kind: str, record_id: str) -> EraseReport | None:
+        """AD-1445 (#2359): the Captain's erase of one reply or one thread by its whole id. None: no such record.
+
+        ``kind`` is ``lookup.KIND_POST`` or ``KIND_THREAD``. Raises ``EraseRefused`` when nothing was erased, and
+        ``EraseIncomplete`` when the live text is gone and the same request must do the rest. An error of the statistics
+        that are counted last is raised as it is, with the erase done.
+        """
+        report = await self._threads.erase_record(kind, record_id)
+        if report is not None:
+            await empty_log(self._connection_factory, self.db_path)
+            self._last_stats = await self._build_stats()
+        return report
 
     async def prune_report(self) -> dict[str, Any]:
         """BF-1180: what the next retention pass would move. Reads only."""
