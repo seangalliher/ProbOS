@@ -209,7 +209,9 @@ export function ProfileServiceTab({ agentId, deps }: Props) {
       </Button>
       <ToolAccessSection agentId={agentId} fetcher={deps?.fetchToolAccess} />
       <CapabilityPanel agentId={agentId} deps={deps} mode="inspect" />
-      <InstructionsSection agentId={agentId} fetcher={deps?.fetchInstructions} />
+      {/* BF-1214 (#2034 F506): this section does not check whose answer it holds. The key gives each crew member a new
+          one, so the earlier one's text goes with him, and an answer for him that comes late changes nothing. */}
+      <InstructionsSection key={agentId} agentId={agentId} fetcher={deps?.fetchInstructions} />
     </div>
   );
 }
