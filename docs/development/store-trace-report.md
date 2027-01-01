@@ -11,9 +11,9 @@ Each table of the ship is to be declared as one of three kinds, with `table_reco
 | What | Count |
 |---|---|
 | modules that create a table | 78 |
-| tables | 188 |
-| tables with a kind | 20 |
-| tables without a kind | 168 |
+| tables | 189 |
+| tables with a kind | 56 |
+| tables without a kind | 133 |
 | changes of a history | 17 |
 | changes of a table that no code creates | 3 |
 | records that do not match the code | 0 |
@@ -51,29 +51,65 @@ None.
 
 ## Tables with a kind
 
-A basis speaks of SQL statements: `probos reset` can delete the whole file, and a restore can replace it. "No history" means that no table keeps one; an event of the same change may be emitted, or archived elsewhere.
+A basis speaks of SQL statements: `probos reset` can delete the whole file, and a restore can replace it. "One row for each" says what a row is, and not that each such thing has one. "No history" means that no table keeps one; an event of the same change may be emitted, or archived elsewhere.
 
 | Table | Kind | Store | Changes in code | Basis |
 |---|---|---|---|---|
+| agent_work_notices | history | workforce.work-items | none | One row for each claim to act once for a work item: to send a notice, to decline it, or to use an approval. No SQL statement changes or removes one. |
+| agent_work_watchers | history | workforce.work-items | none | One row for each watcher of a work item, with the time. No SQL statement changes or removes one. |
 | causal_templates | history | cognitive.journal | delete 2 | One row for each template. The retention pass leaves no marker. |
 | chain_traces | history | cognitive.journal | delete 2 | One row for each chain step. The retention pass leaves no marker. |
 | channels | current-state | ward-room.threads | update 1 | No history: a channel is archived in place. |
+| command_approval_uses | history | execution.command-approvals | none | One row for each run that an approval admitted. No SQL statement changes or removes one. |
+| completion_calibration_outcomes | history | workforce.work-items | none | One row for each recorded outcome of a work item. No SQL statement changes or removes one. |
+| completion_calibration_spends | history | workforce.work-items | none | One row for each model request of an outcome. No SQL statement changes or removes one. A migration copies the rows of an older layout to a new table and drops the old copy. |
+| completion_value_resolutions | history | workforce.work-items | none | One row for each confirmed value band. No SQL statement changes or removes one. A migration copies the rows of an older layout to a new table and drops the old copy. |
 | credibility | current-state | ward-room.threads | update 3, upsert 2 | From posts and endorsements for the totals. No history of the restrictions. |
 | crew_attention_shadow | working-record | cognitive.journal | delete 2 | A shadow measurement (AD-1393). It decides nothing and can be measured again. |
 | cycle_causes | history | cognitive.journal | delete 2 | One row for each cycle. The retention pass leaves no marker. |
 | cycle_posts | history | cognitive.journal | delete 2 | One row for each post of a cycle. The retention pass leaves no marker. |
+| drift_check_run | history | cognitive.qualification | none | One row for each crew-wide check that ended. No SQL statement changes or removes one. |
+| drill_event | history | cognitive.drill-calendar | none | One row for each change of a drill. No SQL statement changes or removes one. |
+| drill_notice | history | cognitive.drill-calendar | none | One row for each missed drill whose notice was delivered; the first stays. No SQL statement changes or removes one. |
+| effect_transitions | history | execution.protected-authority | none | One row for each transition of an effect. No SQL statement changes or removes one. |
+| elastic_attempt_outcomes | history | cognitive.elastic-teams | none | One row for each outcome. No SQL statement changes or removes one, and triggers refuse it. |
+| elastic_team_specs | history | cognitive.elastic-teams | none | One row for each revision of a team. No SQL statement changes or removes one, and triggers refuse it. |
+| elastic_worker_attempts | history | cognitive.elastic-teams | none | One row for each attempt. No SQL statement changes or removes one, and triggers refuse it. |
+| elastic_worker_slots | history | cognitive.elastic-teams | none | One row for each slot of a revision. No SQL statement changes or removes one, and triggers refuse it. |
 | endorsements | current-state | ward-room.threads | delete 2, upsert 1 | No history: a vote is changed or withdrawn in place, and goes with its thread. |
 | events | history | substrate.event-log | delete 2 | One row for each event, in a hash chain. The retention pass removes the oldest rows and leaves the truncation anchor (BF-942); wipe() empties the log. |
 | events_truncation_anchor | current-state | substrate.event-log | delete 1, replace 1 | From events: the last row that the last retention pass removed. Each pass overwrites the one before, so earlier passes have no history here. |
+| eviction_audit | history | cognitive.eviction-audit | none | One row for each attempt to evict or overwrite an episode, and one for each tier from 2 up that a reset reached. No SQL statement changes or removes one. |
+| execution_manifests | history | execution.protected-authority | none | One row for each manifest. No SQL statement changes or removes one. |
+| execution_profiles | history | cognitive.profile-qualifications | none | One row for each registered profile. No SQL statement changes or removes one, and triggers refuse it. |
+| identity_key_events | history | identity.key-binding | none | One row for each key event of a DID. No SQL statement changes or removes one. |
+| identity_mapping | history | acm.agent-capital | none | The first id of a slot stays. No SQL statement changes or removes one. |
+| identity_signatures | history | identity.key-binding | none | One row for each signed certificate. No SQL statement changes or removes one. |
 | journal | history | cognitive.journal | delete 3 | One row for each model call. The retention pass removes old rows and leaves no marker; wipe() empties the table. |
+| lifecycle_transitions | history | acm.agent-capital | none | One row for each lifecycle transition, and one for each commissioning or new commissioning of an agent, where the state stays. No SQL statement changes or removes one. |
+| manifest_sources | history | execution.protected-authority | none | One row for each source of a manifest. No SQL statement changes or removes one. |
 | memberships | current-state | ward-room.threads | delete 1, update 2, upsert 1 | No history: role and last_seen are set in place, and leaving a channel removes the row (#2312, #2325). |
 | mod_actions | history | ward-room.threads | none | One row for each erase: ids, a time and a set reason, no text. No SQL statement changes or removes one; a full reset (tier 3) copies the database to archives/ and deletes it. |
 | optimization_decisions | history | cognitive.journal | none | One row for each watchdog observation. No SQL statement changes or removes one; a reset of tier 2 or 3 deletes the database. |
 | optimization_proposals | current-state | cognitive.journal | replace 1 | From optimization_decisions for what the watchdog decided. Otherwise no history: a proposal is replaced whole as it is decided, applied or reverted. |
+| owned_steps_journal | history | workforce.work-items | none | One row for each record of a parent's owned steps. No SQL statement changes or removes one. |
+| owned_steps_observations | history | workforce.work-items | none | One row for each different observation of a parent's steps. No SQL statement changes or removes one. |
+| owned_steps_retired_children | history | workforce.work-items | none | One row for each child that was retired. No SQL statement changes or removes one. |
 | post_earlier_bodies | history | ward-room.threads | delete 2 | A trigger adds a row at each edit. Rows go with their post, and by the Captain's erase, which comes first (AD-754). |
 | posts | current-state | ward-room.threads | delete 1, update 2 | From post_earlier_bodies for an earlier text. An erase blanks the post and leaves a row in mod_actions, without content (AD-754). |
+| procedure_challenge_cycles | history | cognitive.procedure-challenges | none | One row for each dream cycle that judged, deferred or decided something. No SQL statement changes or removes one. |
+| procedure_comparisons | history | cognitive.procedure-challenges | none | One row for each comparison with the champion. No SQL statement changes or removes one. |
+| profile_evaluations | history | cognitive.profile-qualifications | none | One row for each evaluation run. No SQL statement changes or removes one, and triggers refuse it. |
+| profile_invalidations | history | cognitive.profile-qualifications | none | One row for each invalidation. No SQL statement changes or removes one, and triggers refuse it. |
+| profile_outcomes | history | cognitive.profile-qualifications | none | One row for each learned outcome. No SQL statement changes or removes one, and triggers refuse it. |
 | prune_state | current-state | ward-room.threads | upsert 1 | No history: one row with the time of the last completed retention pass. |
+| qualification_session_trace | history | cognitive.qualification | none | One row for each session where the agent's sovereign id matched at the start and at the end. No SQL statement changes or removes one. |
+| repair_evidence_digest_changes | history | cognitive.repair-evidence | none | One row for each candidate, kind and evidence reference whose digest changed: the first different one. No SQL statement changes or removes one, and triggers refuse it. |
+| repair_evidence_first_digests | history | cognitive.repair-evidence | none | One row for each candidate, kind and evidence reference: the first trusted digest. No SQL statement changes or removes one, and triggers refuse it. |
+| schema_version | history | admission.shadow-decisions | none | One row with the version of the layout, written once. No SQL statement changes or removes one. |
+| stasis_interval | history | substrate.vessel-clock | none | One row for each stasis that a start inferred or an operator added. No SQL statement changes or removes one. |
 | threads | current-state | ward-room.threads | delete 2, update 3 | No history of its flags and counters. Title and body are written once. A retention pass can archive a thread before it goes; an erase leaves a row in mod_actions and no text. |
+| transfer_marks | history | identity.key-binding | none | One row for each judgement that changed the recorded standing of an incoming transfer certificate, or its reason. No SQL statement changes or removes one. |
 | ward_room_reads | history | cognitive.journal | delete 2 | One row for each read. The retention pass leaves no marker. |
 
 ## Tables without a kind
@@ -81,10 +117,7 @@ A basis speaks of SQL statements: `probos reset` can delete the whole file, and 
 | Table | Module | Store | Changes in code |
 |---|---|---|---|
 | commissioning_records | probos.acm | acm.agent-capital | update 1 |
-| identity_mapping | probos.acm | acm.agent-capital | none |
 | lifecycle | probos.acm | acm.agent-capital | update 1 |
-| lifecycle_transitions | probos.acm | acm.agent-capital | none |
-| schema_version | probos.admission.store | admission.shadow-decisions | none |
 | shadow_aggregates | probos.admission.store | admission.shadow-decisions | delete 2, upsert 1 |
 | shadow_disagreements | probos.admission.store | admission.shadow-decisions | delete 1 |
 | shadow_markers | probos.admission.store | admission.shadow-decisions | delete 2, upsert 1 |
@@ -111,32 +144,15 @@ A basis speaks of SQL statements: `probos reset` can delete the whole file, and 
 | deliberation_shadow_event | probos.cognitive.deliberation_shadow_store | cognitive.deliberation-shadow | delete 2 |
 | independence_shadow_event | probos.cognitive.deliberation_shadow_store | cognitive.deliberation-shadow | delete 1 |
 | retraction_shadow_event | probos.cognitive.deliberation_shadow_store | cognitive.deliberation-shadow | delete 1 |
-| drill_event | probos.cognitive.drill_calendar_store | cognitive.drill-calendar | none |
-| drill_notice | probos.cognitive.drill_calendar_store | cognitive.drill-calendar | none |
-| elastic_attempt_outcomes | probos.cognitive.elastic_team_store | cognitive.elastic-teams | none |
-| elastic_team_specs | probos.cognitive.elastic_team_store | cognitive.elastic-teams | none |
-| elastic_worker_attempts | probos.cognitive.elastic_team_store | cognitive.elastic-teams | none |
-| elastic_worker_slots | probos.cognitive.elastic_team_store | cognitive.elastic-teams | none |
 | archive_access | probos.cognitive.episode_archive | cognitive.episode-archive | delete 1 |
 | episode_archive | probos.cognitive.episode_archive | cognitive.episode-archive | delete 1, upsert 1 |
 | episode_fts | probos.cognitive.episodic | cognitive.episode-fts | delete 2 |
-| eviction_audit | probos.cognitive.eviction_audit | cognitive.eviction-audit | none |
 | intent_access_grants | probos.cognitive.intent_grants | not declared | update 1 |
 | episode_participants | probos.cognitive.participant_index | not declared | delete 1 |
-| procedure_challenge_cycles | probos.cognitive.procedure_challenges | cognitive.procedure-challenges | none |
 | procedure_challenges | probos.cognitive.procedure_challenges | cognitive.procedure-challenges | update 2 |
-| procedure_comparisons | probos.cognitive.procedure_challenges | cognitive.procedure-challenges | none |
 | procedure_lineage_parents | probos.cognitive.procedure_store | not declared | delete 1 |
 | procedure_records | probos.cognitive.procedure_store | not declared | delete 1, replace 1, update 20 |
-| execution_profiles | probos.cognitive.profile_qualification_store | cognitive.profile-qualifications | none |
-| profile_evaluations | probos.cognitive.profile_qualification_store | cognitive.profile-qualifications | none |
-| profile_invalidations | probos.cognitive.profile_qualification_store | cognitive.profile-qualifications | none |
-| profile_outcomes | probos.cognitive.profile_qualification_store | cognitive.profile-qualifications | none |
-| drift_check_run | probos.cognitive.qualification | cognitive.qualification | none |
 | qualification_results | probos.cognitive.qualification | cognitive.qualification | update 2 |
-| qualification_session_trace | probos.cognitive.qualification | cognitive.qualification | none |
-| repair_evidence_digest_changes | probos.cognitive.repair_evidence_store | cognitive.repair-evidence | none |
-| repair_evidence_first_digests | probos.cognitive.repair_evidence_store | cognitive.repair-evidence | none |
 | retrieval_schedules | probos.cognitive.retrieval_practice | not declared | upsert 1 |
 | schema_versions | probos.cognitive.schema_versions | not declared | replace 1 |
 | agent_probes | probos.cognitive.self_distillation.prober | not declared | none |
@@ -153,25 +169,19 @@ A basis speaks of SQL statements: `probos reset` can delete the whole file, and 
 | trust_scores | probos.consensus.trust | not declared | delete 2, replace 1, upsert 1 |
 | trust_snapshots | probos.consensus.trust | not declared | none |
 | continue_extension_permits | probos.continue_extension_permits | approvals.continue-extension-permits | update 9 |
+| crew_model_checks | probos.crew_model_records | acm.agent-capital | update 1 |
 | crew_model_records | probos.crew_model_records | acm.agent-capital | update 2 |
 | crew_profiles | probos.crew_profile | not declared | replace 1 |
 | decision_pre_clearances | probos.decision_pre_clearance | approvals.decision-pre-clearances | update 2 |
 | directives | probos.directive_store | not declared | replace 1 |
 | order_flags | probos.directive_store | not declared | update 1, upsert 1 |
-| completion_calibration_outcomes | probos.economic_calibration | workforce.work-items | none |
-| completion_calibration_spends | probos.economic_calibration | workforce.work-items | none |
 | completion_calibration_stats | probos.economic_calibration | workforce.work-items | update 1 |
-| completion_value_resolutions | probos.economic_calibration | workforce.work-items | none |
 | admission_attempts | probos.execution.authority | execution.protected-authority | update 4 |
 | authority_meta | probos.execution.authority | execution.protected-authority | update 2 |
 | effect_attempts | probos.execution.authority | execution.protected-authority | update 3 |
 | effect_delegation_bindings | probos.execution.authority | execution.protected-authority | update 1 |
 | effect_operations | probos.execution.authority | execution.protected-authority | update 8 |
-| effect_transitions | probos.execution.authority | execution.protected-authority | none |
 | execution_grants | probos.execution.authority | execution.protected-authority | update 3 |
-| execution_manifests | probos.execution.authority | execution.protected-authority | none |
-| manifest_sources | probos.execution.authority | execution.protected-authority | none |
-| command_approval_uses | probos.execution.command_approvals | execution.command-approvals | none |
 | command_approvals | probos.execution.command_approvals | execution.command-approvals | update 1 |
 | fault_issue_filings | probos.fault_issue_filings | fault.issue-filings | update 1, upsert 2 |
 | fault_reports | probos.fault_report | not declared | update 2 |
@@ -191,9 +201,6 @@ A basis speaks of SQL statements: `probos reset` can delete the whole file, and 
 | ship_birth_certificate | probos.identity | not declared | none |
 | slot_mappings | probos.identity | not declared | replace 2 |
 | transfer_certificates | probos.identity | not declared | replace 1 |
-| identity_key_events | probos.identity_key_binding | identity.key-binding | none |
-| identity_signatures | probos.identity_key_binding | identity.key-binding | none |
-| transfer_marks | probos.identity_key_binding | identity.key-binding | none |
 | department_tool_grants | probos.integrations.mcp_bridge.department_grants | not declared | update 1 |
 | mcp_tool_risk | probos.integrations.mcp_bridge.risk | not declared | delete 1, upsert 1 |
 | mcp_servers | probos.integrations.mcp_bridge.store | not declared | delete 1, update 1 |
@@ -222,7 +229,6 @@ A basis speaks of SQL statements: `probos reset` can delete the whole file, and 
 | skill_decay_shadow | probos.skill_framework | not declared | update 1 |
 | skill_definitions | probos.skill_framework | not declared | delete 1, replace 1 |
 | skill_requests | probos.skill_request | not declared | update 3 |
-| stasis_interval | probos.substrate.vessel_clock | substrate.vessel-clock | none |
 | vessel_alive | probos.substrate.vessel_clock | substrate.vessel-clock | update 1, upsert 1 |
 | vessel_run | probos.substrate.vessel_clock | substrate.vessel-clock | update 1, upsert 1 |
 | task_session_runs | probos.task_sessions | not declared | update 1 |
@@ -234,17 +240,12 @@ A basis speaks of SQL statements: `probos reset` can delete the whole file, and 
 | action_approvals | probos.tools.action_approvals | tools.action-approvals | update 1 |
 | tool_access_grants | probos.tools.permissions | not declared | update 1 |
 | work_permits | probos.tools.work_permits | not declared | update 1 |
-| agent_work_notices | probos.workforce | workforce.work-items | none |
-| agent_work_watchers | probos.workforce | workforce.work-items | none |
 | booking_journals | probos.workforce | workforce.work-items | delete 1 |
 | booking_timestamps | probos.workforce | workforce.work-items | delete 1 |
 | bookings | probos.workforce | workforce.work-items | delete 1, update 9 |
 | crew_delivery_outbox | probos.workforce | workforce.work-items | update 1 |
 | crew_trust_outbox | probos.workforce | workforce.work-items | update 1 |
-| owned_steps_journal | probos.workforce | workforce.work-items | none |
-| owned_steps_observations | probos.workforce | workforce.work-items | none |
 | owned_steps_proposals | probos.workforce | workforce.work-items | update 3 |
-| owned_steps_retired_children | probos.workforce | workforce.work-items | none |
 | promoted_report_outbox | probos.workforce | workforce.work-items | update 2 |
 | resource_requirements | probos.workforce | workforce.work-items | delete 2, update 1 |
 | work_items | probos.workforce | workforce.work-items | delete 2, update 38 |
@@ -259,16 +260,17 @@ A basis speaks of SQL statements: `probos reset` can delete the whole file, and 
 
 **The statement is handed over in a name or by an expression: 263 calls of execute, executemany or executescript, in 92 modules.** Some are no database calls. A statement that is a string of this source is read where it is written, so it is in the tables above. One that comes from a file, a database or a person is not.
 
-**Not counted, and not seen:**
+**Not counted, and not seen, as far as it is known:**
 
-- a statement whose verb is in a variable, whose words are joined from a list, or that follows WITH;
-- an UPDATE whose SET does not follow the table's name at once: after an alias, INDEXED BY, NOT INDEXED, a database in front, or a quoted name with a space or another sign;
-- the table of any other change that names its database in front: the scan takes the database for the table, so the change shows for a table that no code creates, or for one that has the database's name;
-- a statement with a `/* */` comment before or between its first words; the rest of a line after a `--` inside a quoted text; a DO UPDATE after a `;` inside one;
-- a table that is filled in by `%(name)s` or another form than `%s`, or by a `.format` field with a conversion, a format or an index;
-- an INSERT OR IGNORE, OR ABORT, OR FAIL or OR ROLLBACK that ends in DO UPDATE;
-- the first change in the body of a trigger whose name is quoted;
-- a change put together from parts of words, in a module that holds none of UPDATE, DELETE, REPLACE, DROP and execute;
+- a statement whose verb is in a variable, or whose words are joined from a list;
+- a statement that is put together by separate assignments, as with `+=`: each string is read on its own, so a table or a SET that comes with a later one is missed;
+- an UPDATE whose SET is in a variable, or follows an alias without AS;
+- a statement that is filled in by a field with `--` or `/*` in it, as `%(a--b)s` or `{day:%Y--%m}`: from there on it is read as a comment, unless the sign stands in square brackets;
+- the first change in the body of a trigger that names a column `begin` without quotes: the body is read from that name on;
+- a parameter written as `$name(text)` whose text holds words of a statement: they are read as such words;
+- the kind of a table whose quoted name holds a sign other than a letter, a digit or `_`: the registry reads such a name up to that sign, so a change of it shows for a table that no code creates;
+- source that is lost without a refusal: a tracked file that is missing from the disk, and a member of `DECLARATION_MODULES` or a field of a declaration that is no literal (such a `table_records` shows as a record that does not match);
+- the statements of a `.sql` file: only the tables that it creates are known, and nothing of one that cannot be read;
 - a constant string that stands alone as a statement: nothing receives it, except a docstring through `__doc__`;
 - rows that a foreign key removes;
 - a file that is deleted or replaced as a whole, as `probos reset` and a restore do;

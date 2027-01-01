@@ -2608,7 +2608,8 @@ Rules for MODIFY blocks:
     async def decide(self, observation: dict) -> dict:
         """Short-circuit LLM call when Transporter has already produced results."""
         result = getattr(self, "_transporter_result", None)
-        if result:
+        # AD-1451 (#1946): a qualification probe leaves it for the build, which can be at work beside the probe.
+        if result and observation.get("params", {}).get("_qualification_test") is not True:
             self._transporter_result = None  # Consume once
             return result
         return await super().decide(observation)

@@ -284,6 +284,11 @@ class SymbolIndex:
     #: The root this index was built from, so non-Python store shapes under it
     #: (rule (c)) can be found without threading the path through every caller.
     src_root: Path | None = None
+    #: Each file that could not be read or parsed, with its reason. ``check``
+    #: leaves them to the ``compile`` phase; ``check_store_traces.py`` refuses a
+    #: tree that has one (AD-1452). A tracked file that is missing from the disk
+    #: is not listed.
+    unread: list[str] = field(default_factory=list)
 
 
 def _module_dotted_path(py_file: Path, src_root: Path) -> str | None:
@@ -357,7 +362,8 @@ def build_symbol_index(src_root: Path) -> SymbolIndex:
         try:
             source = py_file.read_text(encoding="utf-8")
             tree = ast.parse(source)
-        except (SyntaxError, UnicodeDecodeError, OSError):
+        except (SyntaxError, UnicodeDecodeError, OSError) as exc:
+            index.unread.append(f"{py_file.as_posix()}: {exc}")
             continue
         names: set[str] = set()
         classes: dict[str, set[str]] = {}

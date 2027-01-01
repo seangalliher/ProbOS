@@ -76,5 +76,9 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "session_last.json; a soft reset keeps both. Started by Phase 4 "
             "(init_cognitive_services) and stopped by shutdown()."
         ),
+        table_records=(
+            ("stasis_interval", "history", "One row for each stasis that a start inferred or an operator added. No SQL "
+             "statement changes or removes one."),
+        ),
     ),
 )
