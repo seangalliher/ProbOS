@@ -10,6 +10,36 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1196 -- a test patches a time limit it does not ask about, and the test of the limit keeps its own (2027-01-01, #1523)
+
+**Decision.** A test whose subject is not the limit of the live-call read gives that read 30 s. The product keeps 1.0 s, because a hung read must not hold a frame, and the test of the late read keeps its short limit.
+
+**Connections in a row get an identity each.** From reading, the cluster harness's proxy does not take a connection whose identity another one still holds, and a sender cannot see when the proxy has let one go.
+
+**Rejected.** A longer limit in the product; a patch for the whole test suite; `ROUTER_HANDOVER` on the proxy; the mark `process_timing`.
+
+### AD-1447 -- an event named in a reply is read by the event log's own rule, and a later event is not the source (2027-01-01, #2320)
+
+**Decision.** `GovernedEventLogRead.read_event` reads one event by its id with the rule, the bounds and the audit of the window read. A reply's source uses it for the caller that the reader's own `event_log_query` would have: the identity of an agentic run and the permission that the tool registry finds. Who may read the event log is unchanged; widening it stays the Captain's decision (#1982).
+
+**The time of the reply guards the id.** Within one file the log uses no id twice, but a soft reset deletes `events.db` and keeps the Ward Room, and the new log counts from 1. An event that is later than the reply that names it is therefore no source of it.
+
+**A lookup can write one row.** A governed read gives no event without a committed audit row, so a lookup of a reply whose source is an event adds at most one audit row to the event log, also when the reader is refused. It adds none when the reader is no registered agent, the vessel has no reader of events, the log is not open or the append fails, and none for any other reply. A crew reply that names an event is checked at most twice, the second time only if the first accepted it, with at most one row for each check.
+
+**Rejected.** A key for the id in the tool's shared request; the event's text or time stored with the reply; `get_event_chain`, which asks no rule; a setting of its own.
+
+### AD-1446 -- a text finds Ward Room records and never erases them, and only the list is cut (2027-01-01, #2359)
+
+**Decision.** The Captain searches the Ward Room by a text and gets ids. Erasing stays a second act, by one id (AD-1445).
+
+**No bound stops the search.** A bound on bytes, files or time would leave the older archive files out of reach, because there is no way to go on from it. Every record and file is read; the list in the answer is cut, and the whole number stands beside it.
+
+**What cannot be read is named, and the search goes on.** The erase refuses at such a line; a preview that refused would hide what it found.
+
+**A read by construction.** The live store is read over a connection that refuses writes, before the archive files and without the prune's lock: the prune writes a thread to a file before it deletes the row.
+
+**Rejected.** A full-text index (one more copy of the text to erase); a refusal while no token is configured (the routes under `/api/wardroom` give the same texts without a guard); erasing from the finder.
+
 ### AD-1445 -- the Ward Room erases one record by its id, and the marker's own statement takes the text (2026-12-31, #2359)
 
 **Decision.** The unit of the Captain's erase in the Ward Room is one reply or one thread, by its whole id. A text, an agent or the start of an id never deletes.

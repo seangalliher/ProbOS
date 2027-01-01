@@ -409,6 +409,46 @@ class GovernedEventLogRead:
             returned_count=int(output["returned_count"]),
             truncated=bool(output["truncated"]),
         )
+        return await self._audited(audit, output)
+
+    async def read_event(self, event_id: int, *, caller: EventLogCaller) -> EventLogReadResult:
+        """AD-1447 (#2320): one event by its id for ``caller``, by the rule, the bounds and the audit of ``read``.
+
+        The output is ``{"event": row}``, the row as ``read`` gives it, or ``{"event": None}`` when the log holds no such
+        event. The rule is asked before the row, so a refusal says nothing about what exists.
+        """
+        denied = event_log_refusal(caller.department, caller.rank, caller.held)
+        if denied is not None:
+            await self._record_attempt(caller, "denied", ("event_id",))
+            return EventLogReadResult.refused("denied", denied)
+        try:
+            batch = await self._reader.query_governed_event(event_id)
+            if not batch.available:
+                return EventLogReadResult.failed("unavailable", "the EventLog has not started")
+            row = _row_to_output(batch.rows[0]) if batch.rows else None
+        except Exception as exc:
+            logger.warning(
+                "AD-1447: the governed read of one event did not complete (%s); no event is returned",
+                type(exc).__name__,
+            )
+            await self._record_attempt(caller, "failed", ("event_id",))
+            return EventLogReadResult.failed("failed", f"the EventLog query did not complete ({type(exc).__name__})")
+        audit = EventLogQueryAudit(
+            actor_id=caller.actor_id,
+            department=caller.department,
+            rank=caller.rank,
+            outcome="success",
+            parameter_names=("event_id",),
+            window_seconds=None,
+            aggregate="none",
+            matched_count=batch.matched_count,
+            returned_count=len(batch.rows),
+            truncated=batch.truncated,
+        )
+        return await self._audited(audit, {"event": row})
+
+    async def _audited(self, audit: EventLogQueryAudit, output: dict[str, object]) -> EventLogReadResult:
+        """``output`` once its audit is recorded. Without that record the rows are withheld."""
         try:
             if await self._audit_sink.audit_governed_query(audit) is not True:
                 raise RuntimeError("governance audit did not commit")

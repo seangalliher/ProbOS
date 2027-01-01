@@ -266,7 +266,8 @@ async def test_a_source_that_goes_before_the_write_does_not_cost_the_crew_its_re
         pytest.param(
             "It runs hot.\n[SOURCE post:51d91a7d]\n[SOURCE post:61d91a7d]", "It runs hot.", "post:51d91a7d", id="two",
         ),
-        pytest.param("It runs hot. [SOURCE event:42]", "It runs hot. [SOURCE event:42]", None, id="event"),
+        pytest.param("It runs hot. [SOURCE event:42]", "It runs hot.", "event:42", id="event"),  # AD-1447
+        pytest.param("It runs hot. [SOURCE memory:42]", "It runs hot. [SOURCE memory:42]", None, id="another-kind"),
         pytest.param("It runs hot [source needed].", "It runs hot [source needed].", None, id="ordinary-text"),
     ],
 )
@@ -598,9 +599,9 @@ def test_the_setting_is_off_and_takes_only_a_boolean() -> None:
 def test_the_note_teaches_only_forms_that_are_taken() -> None:
     origins = _origins()
     forms = re.findall(r"\[SOURCE [^\]]+\]", origins.REPLY_SOURCE_NOTE)
-    assert len(forms) == 2
+    assert len(forms) == 3  # AD-1447 adds the event
     for form in forms:
-        tag = form.replace("<id>", "51d91a7d").replace("<path>", RECORD)
+        tag = form.replace("event:<id>", "event:42").replace("<id>", "51d91a7d").replace("<path>", RECORD)
         body, source = origins.take_source(f"Relay 4 is down.\n{tag}")
         assert body == "Relay 4 is down." and origins.parse_origin(source) is not None, form
 

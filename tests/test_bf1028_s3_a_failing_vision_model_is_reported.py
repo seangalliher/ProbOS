@@ -194,9 +194,11 @@ async def test_the_captains_mute_holds_it_back(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("missing", ["bridge_alerts", "ward_room_router"])
 async def test_without_an_alert_path_the_frames_go_on(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, missing: str,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, missing: str,
 ) -> None:
     """A6: the control."""
+    # BF-1196: as in T7 of slice 1, a late read of the live calls would log exception info.
+    monkeypatch.setattr("probos.perception.consumer._CALL_READ_LIMIT_S", 30.0)
     ship = await _ship(tmp_path, JUNK, JUNK, JUNK, JUNK, MUG)
     setattr(ship.runtime, missing, None)
     with caplog.at_level(logging.WARNING, logger="probos.perception.consumer"):

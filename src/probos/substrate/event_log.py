@@ -388,6 +388,73 @@ def _fit_row_to_byte_cap(
     )
 
 
+#: AD-1447: the columns of a governed read, each cut in SQL before it is loaded. A condition follows.
+_GOVERNED_SELECT = (
+    "SELECT id, "
+    "substr(timestamp, 1, 65) AS timestamp, "
+    "substr(category, 1, 129) AS category, "
+    "substr(event, 1, 129) AS event, "
+    "substr(agent_id, 1, 257) AS agent_id, "
+    "substr(agent_type, 1, 129) AS agent_type, "
+    "substr(pool, 1, 129) AS pool, "
+    "substr(detail, 1, 513) AS detail, "
+    "substr(correlation_id, 1, 257) AS correlation_id, "
+    "parent_event_id, "
+    "CASE "
+    "WHEN data IS NULL THEN NULL "
+    f"WHEN length(CAST(data AS BLOB)) <= {_MAX_RAW_DATA_BYTES} THEN data "
+    "ELSE '{\"_truncated\":true}' END AS data "
+    "FROM events WHERE "
+)
+
+
+def _governed_row(raw_row: tuple[object, ...]) -> tuple[EventLogQueryRow, object, bool]:
+    """AD-1447: one row of ``_GOVERNED_SELECT``, bounded and redacted; its decoded data; and whether it was cut."""
+    if len(raw_row) != 11:
+        raise ValueError("event_log_query_invalid:stored_row")
+    row_id = raw_row[0]
+    parent_event_id = raw_row[9]
+    if type(row_id) is not int:
+        raise ValueError("event_log_query_invalid:stored_id")
+    if parent_event_id is not None and type(parent_event_id) is not int:
+        raise ValueError("event_log_query_invalid:stored_parent_id")
+    category, category_truncated = _bounded_redacted_text(raw_row[2], 128)
+    event, event_truncated = _bounded_redacted_text(raw_row[3], 128)
+    agent_id, agent_id_truncated = _bounded_optional_text(raw_row[4], 256)
+    agent_type, agent_type_truncated = _bounded_optional_text(raw_row[5], 128)
+    pool, pool_truncated = _bounded_optional_text(raw_row[6], 128)
+    detail, detail_truncated = _bounded_optional_text(raw_row[7], 512)
+    correlation_id, correlation_truncated = _bounded_optional_text(raw_row[8], 256)
+    decoded, data, data_truncated = _decode_event_data(raw_row[10])
+    row = EventLogQueryRow(
+        id=row_id,
+        timestamp=_parse_stored_timestamp(raw_row[1]),
+        category=category,
+        event=event,
+        agent_id=agent_id,
+        agent_type=agent_type,
+        pool=pool,
+        detail=detail,
+        correlation_id=correlation_id,
+        parent_event_id=parent_event_id,
+        data=data,
+    )
+    row, row_truncated = _fit_row_to_byte_cap(row)
+    return row, decoded, any(
+        (
+            category_truncated,
+            event_truncated,
+            agent_id_truncated,
+            agent_type_truncated,
+            pool_truncated,
+            detail_truncated,
+            correlation_truncated,
+            data_truncated,
+            row_truncated,
+        )
+    )
+
+
 def _validate_governed_spec(
     spec: EventLogQuerySpec,
 ) -> tuple[datetime, datetime, int]:
@@ -994,21 +1061,7 @@ class EventLog:
                 params.append(value)
         direction = "DESC" if spec.order == "newest_first" else "ASC"
         sql = (
-            "SELECT id, "
-            "substr(timestamp, 1, 65) AS timestamp, "
-            "substr(category, 1, 129) AS category, "
-            "substr(event, 1, 129) AS event, "
-            "substr(agent_id, 1, 257) AS agent_id, "
-            "substr(agent_type, 1, 129) AS agent_type, "
-            "substr(pool, 1, 129) AS pool, "
-            "substr(detail, 1, 513) AS detail, "
-            "substr(correlation_id, 1, 257) AS correlation_id, "
-            "parent_event_id, "
-            "CASE "
-            "WHEN data IS NULL THEN NULL "
-            f"WHEN length(CAST(data AS BLOB)) <= {_MAX_RAW_DATA_BYTES} THEN data "
-            "ELSE '{\"_truncated\":true}' END AS data "
-            "FROM events WHERE "
+            _GOVERNED_SELECT
             + " AND ".join(conditions)
             + f" ORDER BY timestamp {direction}, id {direction} LIMIT ?"
         )
@@ -1028,51 +1081,8 @@ class EventLog:
         valid_signature_rows = 0
 
         for raw_row in usable_rows:
-            if len(raw_row) != 11:
-                raise ValueError("event_log_query_invalid:stored_row")
-            row_id = raw_row[0]
-            parent_event_id = raw_row[9]
-            if type(row_id) is not int:
-                raise ValueError("event_log_query_invalid:stored_id")
-            if parent_event_id is not None and type(parent_event_id) is not int:
-                raise ValueError("event_log_query_invalid:stored_parent_id")
-            category, category_truncated = _bounded_redacted_text(raw_row[2], 128)
-            event, event_truncated = _bounded_redacted_text(raw_row[3], 128)
-            agent_id, agent_id_truncated = _bounded_optional_text(raw_row[4], 256)
-            agent_type, agent_type_truncated = _bounded_optional_text(raw_row[5], 128)
-            pool, pool_truncated = _bounded_optional_text(raw_row[6], 128)
-            detail, detail_truncated = _bounded_optional_text(raw_row[7], 512)
-            correlation_id, correlation_truncated = _bounded_optional_text(
-                raw_row[8], 256
-            )
-            decoded, data, data_truncated = _decode_event_data(raw_row[10])
-            row = EventLogQueryRow(
-                id=row_id,
-                timestamp=_parse_stored_timestamp(raw_row[1]),
-                category=category,
-                event=event,
-                agent_id=agent_id,
-                agent_type=agent_type,
-                pool=pool,
-                detail=detail,
-                correlation_id=correlation_id,
-                parent_event_id=parent_event_id,
-                data=data,
-            )
-            row, row_truncated = _fit_row_to_byte_cap(row)
-            truncated = truncated or any(
-                (
-                    category_truncated,
-                    event_truncated,
-                    agent_id_truncated,
-                    agent_type_truncated,
-                    pool_truncated,
-                    detail_truncated,
-                    correlation_truncated,
-                    data_truncated,
-                    row_truncated,
-                )
-            )
+            row, decoded, row_truncated = _governed_row(raw_row)
+            truncated = truncated or row_truncated
             if spec.aggregate == "none":
                 projected_rows.append(row)
             else:
@@ -1113,6 +1123,30 @@ class EventLog:
             scanned_count=scanned_count,
             truncated=truncated,
             aggregate=aggregate,
+        )
+
+    async def query_governed_event(self, event_id: int) -> EventLogQueryBatch:
+        """AD-1447 (#2320): the event with this id as ``query_governed`` gives a row, or a batch without rows.
+
+        It asks no access rule, as ``query_governed`` asks none: ``GovernedEventLogRead`` stands in front of both.
+        """
+        if type(event_id) is not int or not 1 <= event_id <= _INT64_MAX:
+            raise ValueError("event_log_query_invalid:event_id")
+        rows: tuple[EventLogQueryRow, ...] = ()
+        truncated = False
+        if self._db is not None:
+            async with self._db.execute(_GOVERNED_SELECT + "id = ?", (event_id,)) as cursor:
+                raw_row = await cursor.fetchone()
+            if raw_row is not None:
+                row, _, truncated = _governed_row(tuple(raw_row))
+                rows = (row,)
+        return EventLogQueryBatch(
+            available=self._db is not None,
+            rows=rows,
+            matched_count=len(rows),
+            scanned_count=len(rows),
+            truncated=truncated,
+            aggregate=None,
         )
 
     async def audit_governed_query(self, audit: EventLogQueryAudit) -> bool:

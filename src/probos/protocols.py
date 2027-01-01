@@ -178,6 +178,8 @@ class EventLogQueryAudit:
 class EventLogReaderProtocol(Protocol):
     async def query_governed(self, spec: EventLogQuerySpec) -> EventLogQueryBatch: ...
 
+    async def query_governed_event(self, event_id: int) -> EventLogQueryBatch: ...  # AD-1447 (#2320)
+
 
 @runtime_checkable
 class EventLogQueryAuditSink(Protocol):

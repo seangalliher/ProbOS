@@ -192,8 +192,12 @@ async def test_junk_from_a_forced_frame_leaves_the_baseline(tmp_path: Path) -> N
     assert ship.model.await_count == 2
 
 
-async def test_a_strategy_without_a_baseline_goes_on(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+async def test_a_strategy_without_a_baseline_goes_on(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """T7: ``always`` compares nothing and has nothing to forget."""
+    # BF-1196: this test does not ask how long the read of the live calls may take; a late one logs exception info.
+    monkeypatch.setattr(consumer_module, "_CALL_READ_LIMIT_S", 30.0)
     ship = await _ship(tmp_path, JUNK, MUG, strategy="always")
     with caplog.at_level(logging.WARNING, logger="probos.perception.consumer"):
         await _frame(ship)

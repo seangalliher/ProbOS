@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from probos.protocols import EventLogQueryAuditSink, EventLogReaderProtocol
     from probos.security.secret_masking import SecretMasker
     from probos.substrate.registry import AgentRegistry
+    from probos.tools.event_log_access import EventLogCaller
     from probos.tools.registry import ToolRegistry
     from probos.tools.work_item_pull_tool import PullResourceResolver
     from probos.workforce import BookableResource, WorkItemStore
@@ -82,6 +83,79 @@ def _register_event_log_query_tool(
         ],
         allowed_departments=EVENT_LOG_DEPARTMENTS,
         default_permissions=dict(EVENT_LOG_RANK_PERMISSIONS),
+    )
+
+
+def _event_log_caller_of(
+    *, registry: "AgentRegistry", ontology: Any, trust_network: Any, tool_registry: "ToolRegistry",
+) -> "Callable[[str], EventLogCaller | None]":
+    """AD-1447 (#2320): who a Ward Room id is to the EventLog, or None for one that is no registered agent.
+
+    The department and the rank are those of an agentic run, and the permission is the one that the tool registry finds
+    on ``event_log_query``, the Captain's grants and switch-offs included: what the agent's own call of that tool has.
+    """
+    from probos.cognitive.agentic_dispatch import AgenticIdentityUnresolved, resolve_agentic_identity
+    from probos.tools.event_log_access import EventLogCaller
+
+    def caller_of(agent_id: str) -> EventLogCaller | None:
+        try:
+            identity = resolve_agentic_identity(
+                agent_id=agent_id, agent_registry=registry, ontology=ontology, trust_network=trust_network,
+            )
+        except AgenticIdentityUnresolved:
+            return None
+        held = tool_registry.resolve_permission(
+            agent_id, "event_log_query",
+            agent_department=identity.department, agent_rank=identity.rank, agent_types=[identity.agent_type],
+        )
+        return EventLogCaller(actor_id=agent_id, department=identity.department, rank=identity.rank, held=held)
+
+    return caller_of
+
+
+def _attach_reply_sources(
+    *,
+    ward_room: Any,
+    tool_registry: "ToolRegistry",
+    event_log_reader: "EventLogReaderProtocol | None",
+    event_log_audit_sink: "EventLogQueryAuditSink | None",
+    records_store: Any,
+    registry: "AgentRegistry",
+    ontology: Any,
+    trust_network: Any,
+) -> None:
+    """AD-1443, AD-1447 (#2320): give the Ward Room what a reply can name as its source beside a post.
+
+    A record is read under BF-679's reader identity. An event is read by the governed read, for the caller that the
+    reader's own ``event_log_query`` would see; on a vessel without that tool no event can be named.
+    """
+    if ward_room is None or ontology is None:
+        return
+    from probos.cognitive.oracle_service import make_reader_identity_resolver
+    from probos.tools.event_log_query_tool import GovernedEventLogRead
+    from probos.ward_room.origins import EventOrigins, RecordOrigins
+
+    events: EventOrigins | None = None
+    if (
+        event_log_reader is not None
+        and event_log_audit_sink is not None
+        and trust_network is not None
+        and tool_registry.get("event_log_query") is not None
+    ):
+        events = EventOrigins(
+            read=GovernedEventLogRead(reader=event_log_reader, audit_sink=event_log_audit_sink).read_event,
+            caller_of=_event_log_caller_of(
+                registry=registry, ontology=ontology, trust_network=trust_network, tool_registry=tool_registry,
+            ),
+        )
+    if records_store is None and events is None:
+        return
+    ward_room.attach_record_origins(
+        RecordOrigins(
+            records=records_store,
+            reader_of=make_reader_identity_resolver(registry=registry, ontology=ontology),
+            events=events,
+        ),
     )
 
 
@@ -393,6 +467,7 @@ async def init_communication(
     ] | None = None,
     admission: object = None,  # AD-1346 M3e4d6 (D322): the shadow admission service or None, handed to the capability request store and, from AD-1346 M3e4d8 (D336), to the work item store
     vessel_clock: Any = None,  # BF-1180 (#2337): the runtime's VesselClock, for the Ward Room's retention age
+    trust_network: Any = None,  # AD-1447 (#2320): the rank of a reader of events; None: no reply can name an event
 ) -> CommunicationResult:
     """Start communication services, scheduling, and identity commissioning.
 
@@ -911,17 +986,16 @@ async def init_communication(
         registry=registry,
         ontology=ontology,
     )
-    if ward_room is not None and records_store is not None and ontology is not None:
-        # AD-1443 (#2320): a reply can name a record as its source, read under BF-679's reader identity.
-        from probos.cognitive.oracle_service import make_reader_identity_resolver
-        from probos.ward_room.origins import RecordOrigins
-
-        ward_room.attach_record_origins(
-            RecordOrigins(
-                records=records_store,
-                reader_of=make_reader_identity_resolver(registry=registry, ontology=ontology),
-            ),
-        )
+    _attach_reply_sources(
+        ward_room=ward_room,
+        tool_registry=tool_registry,
+        event_log_reader=event_log_reader,
+        event_log_audit_sink=event_log_audit_sink,
+        records_store=records_store,
+        registry=registry,
+        ontology=ontology,
+        trust_network=trust_network,  # AD-1447: from the runtime
+    )
     _register_publish_finding_tool(
         tool_registry=tool_registry,
         enabled=config.agentic_tools.publish_finding_enabled,

@@ -19,7 +19,8 @@ live table and from the archive scan, a safety bound that service-made uuid4 ids
 reach; visibility is checked before anything is counted, and ``MAX_LISTED`` of the visible
 matches are listed. The newest ``MAX_ARCHIVE_FILES`` files, ``MAX_ARCHIVE_BYTES`` read in
 all and ``MAX_LINE_BYTES`` per record, its newline included; ``MAX_RENDER_CHARS`` of text.
-A search that stops at a bound says so. Read-only: it writes nothing and emits no event.
+A search that stops at a bound says so. Read-only: it writes nothing and emits no event, save at most one audit row in
+the EventLog for a reply whose source is an event (AD-1447).
 
 AD-1440 (#2338): ``list_room`` lists the newest live threads of one room by the room's name: id, author, times, reply
 count and title, and no post text. A room is a channel that is neither a DM nor archived. ``_visible`` decides about
@@ -38,6 +39,9 @@ its reader, which ``WardRoomService`` adds to the content firewall's context for
 AD-1443 (#2320): a found reply shows its source above its text, and what it said before its edits below it. The source is
 asked for as this reader, by the rules that guard a post or a record (``_origin_of``): one the reader may not see and one
 that is gone give the same line. ``readable_origin`` is the same question for an author who names a source.
+
+AD-1447 (#2320): a source can be an event. The EventLog's governed read decides, and it leaves at most one audit row in
+the EventLog for each such read. An event later than the reply that names it is no source of it.
 """
 
 from __future__ import annotations
@@ -57,6 +61,7 @@ from typing import Any, BinaryIO, Protocol
 
 from probos.visiting_officers import is_visiting_identity
 from probos.ward_room.origins import (
+    ORIGIN_EVENT,
     ORIGIN_NONE,
     ORIGIN_POST,
     ORIGIN_SHOWN,
@@ -151,7 +156,12 @@ _REPLY_PREVIEWS = (
 )
 _REPLIES_LATER = "{count} replies; they are listed when this thread is looked up from the start."
 _RENDER_STOP = "[The lookup's text stops here at its size limit; the rest is not shown.]"
-# AD-1443 (#2320): a reply's source, above its text, and its earlier texts, below it.
+#: AD-1447: an event this much later than a reply is not yet later. The EventLog rounds its time to a microsecond, and a
+#: reply's time is a float, so two times of one clock tick can differ either way.
+_SAME_MOMENT_SECONDS = 0.001
+
+# AD-1443 (#2320): a reply's source, above its text, and its earlier texts, below it. AD-1447: an event counts as a record
+# in the line of an unseen source, so that line does not say which kind was given.
 _SOURCE_NONE = "Source: none given."
 _SOURCE_UNSEEN = "Source: one was given, but no post or record you can see matches it."
 _EARLIER_HEAD = (
@@ -995,7 +1005,7 @@ class WardRoomRecordLookup:
         self._channels = channels
         self._members = members
         self._identity_registry = identity_registry
-        self._records = records  # AD-1443: None: no record can be named or shown as a source
+        self._records = records  # AD-1443, AD-1447: None: no record and no event can be named or shown as a source
 
     async def lookup(self, requester_id: object, ref: object, *, archive_dir: Any = None) -> LookupResult:
         """The record ``ref`` names, if ``requester_id`` may see it. A bad input is a typed outcome, never a raise."""
@@ -1097,16 +1107,24 @@ class WardRoomRecordLookup:
         reply = _found_reply(result)
         if reply is None or reply.deleted:
             return result
-        return replace(result, origin=await self._origin_of(requester, reply.origin_ref, archive_dir))
+        named_at = reply.created_at or 0.0  # AD-1447: without a time no event can be shown to be earlier
+        return replace(result, origin=await self._origin_of(requester, reply.origin_ref, archive_dir, named_at))
 
-    async def _origin_of(self, reader: str, origin_ref: object, archive_dir: Any) -> OriginView:
-        """What ``reader`` sees under ``origin_ref``. Hidden, gone and malformed are one answer."""
+    async def _origin_of(
+        self, reader: str, origin_ref: object, archive_dir: Any, named_at: float = math.inf,
+    ) -> OriginView:
+        """What ``reader`` sees under ``origin_ref``. Hidden, gone and malformed are one answer.
+
+        ``named_at`` is when the reply that holds it was written; a reply that is being written now gives none.
+        """
         if not origin_ref:
             return OriginView(ORIGIN_NONE)
         asked = parse_origin(origin_ref)
         view: OriginView | None = None
         if asked is not None and asked.kind == ORIGIN_POST:
             view = await self._post_origin(reader, asked.key, archive_dir)
+        elif asked is not None and asked.kind == ORIGIN_EVENT:
+            view = await self._event_origin(reader, int(asked.key), named_at)
         elif asked is not None:
             view = await self._record_origin(reader, asked.key, asked.revision)
         return view if view is not None else OriginView(ORIGIN_UNSEEN)
@@ -1156,6 +1174,27 @@ class WardRoomRecordLookup:
             ref=f"record:{path}@{cited}",
             place=place,
             text=record.text,
+        )
+
+    async def _event_origin(self, reader: str, event_id: int, named_at: float) -> OriginView | None:
+        """AD-1447: the event with this id as ``reader`` may read it now, if it is not later than ``named_at``.
+
+        A soft reset deletes the EventLog and keeps the Ward Room. The new log counts from 1 again, so an old reply's id
+        can come to name another event, and that one is later than the reply.
+        """
+        event = await self._records.read_event(reader, event_id) if self._records is not None else None
+        if event is None or event.written_at - named_at > _SAME_MOMENT_SECONDS:
+            return None
+        who = f", agent {event.agent_id}" if event.agent_id else ""
+        return OriginView(
+            ORIGIN_SHOWN,
+            ref=f"{ORIGIN_EVENT}:{event_id}",
+            # Nothing is cut here: ``masked_lookup`` masks the line first, and ``_origin_lines`` cuts it after that.
+            place=(
+                f"event {event_id} ({event.name}){who}, at {_utc(event.written_at)}. "
+                "The event log has the whole row."
+            ),
+            text=event.text,
         )
 
     async def _visible(self, requester: str, candidates: list[LookupCandidate]) -> list[LookupMatch]:

@@ -179,6 +179,16 @@ def _request(tag: str) -> bytes:
     return json.dumps({"type": "intent_request", "message_id": tag}).encode()
 
 
+def _send_from_its_own_peer(proxy: WireProxy, payload: bytes) -> None:
+    """BF-1196: ``payload`` on lane ``1to2``, from a connection whose identity is the payload's own ``message_id``.
+
+    The proxy's front ROUTER takes nothing from a connection that claims an identity another one still holds, and
+    ``_send_raw`` returns when its payload is flushed, not when the relay has let the connection go. So two sends in a
+    row under one identity can lose the second payload.
+    """
+    _send_raw(proxy.front_port("1to2"), payload, json.loads(payload)["message_id"].encode())
+
+
 def _sink_payloads(sink: zmq.Socket[bytes], count: int) -> list[bytes]:
     """The payloads of the next ``count`` messages the ROUTER ``sink`` receives, each within 10 s."""
     payloads: list[bytes] = []
@@ -233,13 +243,13 @@ def test_g5_the_proxy_marks_each_copy_it_sends_and_no_payload_it_drops() -> None
     proxy: WireProxy | None = None
     try:
         proxy = WireProxy({"1to2": sink.bind_to_random_port("tcp://127.0.0.1")})
-        _send_raw(proxy.front_port("1to2"), first, b"node-1")
+        _send_from_its_own_peer(proxy, first)
         assert _sink_payloads(sink, 1) == [first]  # relayed before the duplicate is armed
         proxy.duplicate_next("1to2")
-        _send_raw(proxy.front_port("1to2"), second, b"node-1")
+        _send_from_its_own_peer(proxy, second)
         assert _sink_payloads(sink, 2) == [second, second]
         proxy.set_drop(True)
-        _send_raw(proxy.front_port("1to2"), dropped, b"node-1")
+        _send_from_its_own_peer(proxy, dropped)
         # The relay reads the drop flag under the same lock as it records the payload, so once it is recorded the
         # drop has been decided.
         assert proxy.wait_seen("1to2", "intent_request", 3, timeout=10.0) == 3
@@ -253,6 +263,32 @@ def test_g5_the_proxy_marks_each_copy_it_sends_and_no_payload_it_drops() -> None
         if proxy is not None:
             proxy.close()
         sink.close(linger=0)
+        context.term()
+
+
+def test_bf1196_a_send_from_its_own_peer_arrives_while_another_holds_node_1() -> None:
+    """BF-1196 (#1523): the proxy records a payload sent by ``_send_from_its_own_peer`` while another connection holds
+    the identity ``node-1``. The holder stays connected until the end, so the identity is held during the send whatever
+    the timing. The test does not ask what becomes of a second ``node-1``. No node runs; the back port is not listening
+    (port 9)."""
+    held, own = (_request(tag) for tag in ("held", "own"))
+    context = zmq.Context()
+    holder = context.socket(zmq.DEALER)
+    holder.setsockopt(zmq.LINGER, 0)
+    holder.setsockopt(zmq.IDENTITY, b"node-1")
+    proxy: WireProxy | None = None
+    try:
+        proxy = WireProxy({"1to2": 9})
+        holder.connect(f"tcp://127.0.0.1:{proxy.front_port('1to2')}")
+        holder.send(held)
+        assert proxy.wait_seen("1to2", "intent_request", 1, timeout=10.0) == 1, "premise: the holder has the identity"
+        _send_from_its_own_peer(proxy, own)
+        assert proxy.wait_seen("1to2", "intent_request", 2, timeout=10.0) == 2
+        assert proxy.seen("1to2") == [held, own]
+    finally:
+        if proxy is not None:
+            proxy.close()
+        holder.close(linger=0)
         context.term()
 
 

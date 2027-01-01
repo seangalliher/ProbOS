@@ -46,6 +46,15 @@ from tests.test_bf932_s1_scene_refresh_background import _StuckConsumer
 SESSION = "session-1"
 
 
+@pytest.fixture(autouse=True)
+def _time_for_the_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BF-1196: a read of the live calls that is late counts as no call, and most tests here ask what a call changes.
+
+    D14, the test of the late read, sets a short limit of its own afterwards.
+    """
+    monkeypatch.setattr(consumer_module, "_CALL_READ_LIMIT_S", 30.0)
+
+
 def _call(ship: SimpleNamespace, tmp_path: Path, *members: str) -> str:
     """The Captain starts a call with ``members``. Returns the thread's id."""
     if not isinstance(ship.runtime.chat_thread_store, ChatThreadStore):

@@ -3271,11 +3271,11 @@ class EpisodicMemory:
         async for record in archive.iter_records(page_size=page_size):
             try:
                 episode = self._metadata_to_episode(record.episode_id, record.document, dict(record.metadata))
-            except Exception:
+            except Exception as exc:  # AD-1446 (#2359): no traceback, because a conversion error can quote a stored value
                 unrehydrated += 1
                 logger.warning(
-                    "AD-1340: archived episode %s could not be rehydrated; erasure cascades cannot match it",
-                    record.episode_id, exc_info=True,
+                    "AD-1340: archived episode %s could not be rehydrated (%s); erasure cascades cannot match it",
+                    record.episode_id, type(exc).__name__,
                 )
                 continue
             yield episode

@@ -1,5 +1,28 @@
 # ProbOS Progress
 
+**BF-1196 (2027-01-01), #1523 -- two flaky tests no longer share one connection identity or a one-second read limit.** Tests and the gate flake record only; nothing under `src/` changes.
+- **Flake 1, once in CI.** A test of the cluster harness's proxy sent three payloads in a row under one ZeroMQ identity. From reading: a connection whose identity is still held is not taken, so a payload can be lost. Each send now has its own identity, and a new test shows that such a send is recorded while another connection holds `node-1`. The loss itself is not tested there; the contract's mutant M1 asks about it.
+- **Flake 2, once in gate `ad1440`.** A vision test that asks for no logged exception failed when the consumer's read of the live calls took longer than 1.0 s. The limit is 30 s in that test. The same patch stands in three more test files that a late read could fail; none of them has been seen to.
+- **Record.** `docs/development/gate-flake-record.json` holds the pair of flake 2 as class A, repaired.
+- **Not reproduced.** Both causes are readings of the code and of one failure each.
+
+**AD-1447 (2027-01-01), #2320 -- a Ward Room reply can name an event of the event log as its source.** Slice 2; it ends #2320.
+- **Why.** A reply could name a post or a record as its source, and no event: no governed read gave one event by its id.
+- **Change.** `event:<id>` is a third form of `posts.origin_ref`, in the crew's `[SOURCE ...]` tag and in the API. `ward_room_lookup` of the reply shows the event's name, agent and time in one line and its detail and data in another, each cut to 400 characters after known secrets are masked.
+- **Who sees it.** Those whose own `event_log_query` gives them that event, and no one else: the same rule, the same identity and the same permission, asked for the author at the write and for each reader at each lookup. No event is shown without an audit row in the event log.
+- **Limits.** Once the event log's pruning pass has removed an event (`event_log` in `config/system.yaml`: about once an hour, older than 7 days of running time or beyond the newest 100,000 rows), the source reads as unseen. An event later than the reply is no source of it, because a soft reset starts the ids again.
+- **The setting.** None is new. `ward_room.reply_source_enabled`, still off, teaches the third form with the other two. Off changes the prompt only: a tag that a crew member writes untaught is read, as for posts and records.
+- **Shown by.** `tests/test_ad1447_an_event_as_a_source.py`.
+
+**AD-1446 (2027-01-01), #2359 -- the Captain finds Ward Room posts and threads by a text, to erase them by id.** Slice 2; it ends #2359.
+- **Why.** The erase of AD-1445 takes a whole id, and nothing gave the Captain the id of a reply from what it said.
+- **Change.** `POST /api/security/forget/ward-room/find` takes a text and returns the records that hold it, live, in what a reply said before its edits, and in every archive file: the id, the places and a short excerpt. It erases nothing, writes nothing, and logs counts only.
+- **Honest limits.** The list is cut at 50 records and the whole number is given. What could not be read is named, and `complete` is then `false`. Episodes, the journal, the chat transcripts, the logs and the backups are not searched.
+- **Repaired with it.** Three gaps of AD-1445: an archive line with an empty id refuses an erase, an archived episode that cannot be made again is logged without its stored value, and a failed count of the statistics no longer hides a finished erase. A count that began before an erase ended is not kept after it.
+- **Recorded.** Three fault cases of the finder, in #2333.
+- **For the Captain.** While no crew-scope token is configured and the credential store can be read, an agent's shell command, and its `run_python` where that is enabled, can reach both routes; an enabled browser may.
+- **Shown by.** `tests/test_ad1446_ward_room_text_finder.py`.
+
 **AD-1445 (2026-12-31), #2359 -- the Captain can erase one Ward Room post or thread by its id, live and in every archive file.** Slice 1; #2359 stays open for the text finder.
 - **Why.** `/forget` never reached the Ward Room, so `probos rebuild-episodic` could bring a forgotten text back.
 - **Change.** `POST /api/security/forget/ward-room` takes one whole `post_id` or `thread_id`. A reply keeps an empty row marked deleted; a thread goes with its replies. Every monthly archive file is read and, where needed, written again. One `mod_actions` row with ids and a time is left, and no text. `/forget` now asks for the crew-scope token too, when one is configured.

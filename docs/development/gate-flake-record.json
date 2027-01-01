@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "last_reviewed": "2026-12-28",
+  "last_reviewed": "2026-12-31",
   "schema_notes": [
     "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
     "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
@@ -1038,6 +1038,37 @@
             "started_at": "2026-11-09T00:15:53.475137+00:00",
             "head": "95d6f4805fb11a55526db44a47168ab52f64118f",
             "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf1028_junk_vision_output_is_discarded.py::test_a_strategy_without_a_baseline_goes_on",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "BF-1196"
+      ],
+      "issue": 1523,
+      "mechanism": "Failed at 4 workers in gate ad1440 and passed in ad1440r2 on the same tree. The consumer reads the live calls in a worker thread and waits at most 1.0 s (_CALL_READ_LIMIT_S, src/probos/perception/consumer.py:55 and :1425). The read did not finish in time, so the consumer logged its declared BF-1026 warning with exception info and handled the frame as if no call ran. The test asserts that no record carries exception info, to show that the always strategy raises nothing, so an unrelated timeout failed it. Why the read was late is not measured: the load of the host is a reading, and the read's first call also imports probos.cognitive.live_call inside the timed window, which may add to the delay. BF-1196 gives this test a limit of 30 s; the product constant stays at 1.0 s, and the late read keeps its own test (test_a_read_that_hangs_does_not_cost_the_frame).",
+      "evidence": [
+        {
+          "tree": "b244b704979182f4f8382e627d075d3ae817f63d",
+          "failed": {
+            "manifest": "20261231T114128.660272Z-ad1440-a77721e4294f-p25696-98cc8809.json",
+            "label": "ad1440",
+            "started_at": "2026-12-31T11:41:28.689313+00:00",
+            "head": "a77721e4294f39cfc54ee37e839e665352a0c803",
+            "workers": 4,
+            "message": "assert [<LogRecord: ...if none ran\">] == []\n  \n  Left contains one more item: \u001b[0m<LogRecord: probos.perception.consumer, \u001b[94m30\u001b[39;49;00m, G:\\tmp\\.probos-gate-w6sb3m9b\\src\\probos\\perception\\consumer.py, \u001b[94m1427\u001b[39;49;00m, \u001b[33m\"\u001b[39;49;00m\u001b[33mBF-1026: the live calls could not be read within \u001b[39;49;00m\u001b[33m%.1f\u001b[39;49;00m\u001b[33ms; this frame is handled as if none ran\u001b[39;49;00m\u001b[33m\"\u001b[39;49;00m>\u001b[90m\u001b[39;49;00m\n  Use -v to get more diff"
+          },
+          "passed": {
+            "manifest": "20261231T142947.474890Z-ad1440r2-a77721e4294f-p32336-3decd55f.json",
+            "label": "ad1440r2",
+            "started_at": "2026-12-31T14:29:47.505739+00:00",
+            "head": "a77721e4294f39cfc54ee37e839e665352a0c803",
+            "workers": 4
           }
         }
       ]

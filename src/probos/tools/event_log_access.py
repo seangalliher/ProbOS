@@ -1,7 +1,8 @@
 """AD-1400 slice A (#1982): who may read the EventLog, and what a governed read of it answers.
 
 The access rule has this one source. ``startup/communication.py`` registers ``event_log_query`` from it, and
-``GovernedEventLogRead`` checks it again for every caller of ``OracleService.read_event_log``.
+``GovernedEventLogRead`` checks it again for every caller of ``OracleService.read_event_log``, and each time it is asked
+for an event that a Ward Room reply names as its source (AD-1447).
 """
 
 from __future__ import annotations

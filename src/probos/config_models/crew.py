@@ -353,8 +353,9 @@ class WardRoomConfig(BaseModel):
         strict=True,
         description=(
             "AD-1443: when on, a crew member whose proactive think decided to reply in the Ward Room is told how to name "
-            "the post or record its claim comes from. It adds one paragraph to that one prompt and no model call. Off: "
-            "that prompt is unchanged. The lookup of a reply shows its source, or that none was given, either way."
+            "the post, record or event its claim comes from. It adds one paragraph to that one prompt and no model "
+            "call. Off: that prompt is unchanged. The lookup of a reply shows its source, or that none was given, "
+            "either way."
         ),
     )
     must_know_kinds: tuple[MustKnowKind, ...] = Field(

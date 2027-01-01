@@ -23,6 +23,7 @@ from probos.visiting_officers import (
 )
 from probos.ward_room.channels import ChannelManager
 from probos.ward_room.erase import EraseReport, empty_log
+from probos.ward_room.find import FindReport, find_in_ward_room
 from probos.ward_room.lookup import LookupGrounding, LookupResult, WardRoomRecordLookup, lookup_grounding
 from probos.ward_room.origins import ORIGIN_REFUSED, RecordOriginReader
 from probos.ward_room.messages import MessageStore
@@ -79,6 +80,7 @@ class WardRoomService(EventEmitterMixin):
         self._threads: ThreadManager | None = None
         self._messages: MessageStore | None = None
         self._last_stats: dict[str, Any] | None = None
+        self._stats_version = 0  # AD-1446: goes up when rows may have gone; see _drop_stats
         self._receipt_facts: DmReceiptFacts | None = None  # AD-1229: built in start()
         self._visiting_officers: Any = None  # BF-903: AD-701's registry, attached by finalize when it is on
         self._archive_dir: Any = None  # AD-1347 S4: where the prune writes its archive; set by start_prune_loop
@@ -248,6 +250,7 @@ class WardRoomService(EventEmitterMixin):
                     "oldest_thread_at": None, "db_size_bytes": 0}
 
         import os
+        began = self._stats_version  # AD-1446: read before the first count
         stats: dict[str, Any] = {}
 
         async with self._db.execute("SELECT COUNT(*) FROM threads") as cur:
@@ -267,8 +270,17 @@ class WardRoomService(EventEmitterMixin):
         else:
             stats["db_size_bytes"] = 0
 
-        self._last_stats = stats
+        if began == self._stats_version:  # AD-1446: else rows may have gone meanwhile, and these counts are older
+            self._last_stats = stats
         return stats
+
+    def _drop_stats(self) -> None:
+        """AD-1446 (#2359): rows may have gone. The kept count goes, and a count that is under way will not be kept.
+
+        The erase and both retention methods call it in a ``finally``, so it never waits.
+        """
+        self._stats_version += 1
+        self._last_stats = None
 
     # ------------------------------------------------------------------
     # Late-init wiring
@@ -468,10 +480,13 @@ class WardRoomService(EventEmitterMixin):
         self, retention_days: int = 7, retention_days_endorsed: int = 30,
         retention_days_captain: int = 0, archive_path: str | None = None,
     ) -> dict[str, Any]:
-        result = await self._threads.prune_old_threads(
-            retention_days, retention_days_endorsed, retention_days_captain, archive_path,
-        )
-        self._last_stats = await self._build_stats()
+        try:
+            result = await self._threads.prune_old_threads(
+                retention_days, retention_days_endorsed, retention_days_captain, archive_path,
+            )
+        finally:
+            self._drop_stats()  # AD-1446: however this pass ended, for its batches are committed one by one
+        await self._build_stats()  # AD-1446: after this pass
         return result
 
     async def count_pruneable(
@@ -489,23 +504,35 @@ class WardRoomService(EventEmitterMixin):
 
     async def run_prune(self, *, approve_up_to: int | None = None) -> dict[str, Any]:
         """BF-1180 (#2337): one retention pass now, or why there was none. ``ThreadManager.run_prune`` says how."""
-        result = await self._threads.run_prune(approve_up_to=approve_up_to)
+        try:
+            result = await self._threads.run_prune(approve_up_to=approve_up_to)
+        finally:
+            self._drop_stats()  # AD-1446: however the pass ended, a held one too
         if result["status"] == "completed":
-            self._last_stats = await self._build_stats()
+            await self._build_stats()  # AD-1446: after a completed pass
         return result
 
     async def erase_record(self, kind: str, record_id: str) -> EraseReport | None:
         """AD-1445 (#2359): the Captain's erase of one reply or one thread by its whole id. None: no such record.
 
         ``kind`` is ``lookup.KIND_POST`` or ``KIND_THREAD``. Raises ``EraseRefused`` when nothing was erased, and
-        ``EraseIncomplete`` when the live text is gone and the same request must do the rest. An error of the statistics
-        that are counted last is raised as it is, with the erase done.
+        ``EraseIncomplete`` when the live text is gone and the same request must do the rest.
         """
-        report = await self._threads.erase_record(kind, record_id)
+        try:
+            report = await self._threads.erase_record(kind, record_id)
+        finally:
+            self._drop_stats()  # AD-1446: however it ended, and without counting here
         if report is not None:
             await empty_log(self._connection_factory, self.db_path)
-            self._last_stats = await self._build_stats()
         return report
+
+    async def find_records_by_text(self, text: str) -> FindReport:
+        """AD-1446 (#2359): the Captain's search for the ids that his erase takes, live and in every archive file.
+
+        For his guarded route only: it asks nobody whether a reader may see a record. Reads only, over a connection of
+        its own. ValueError for a text that ``find_pattern`` refuses.
+        """
+        return await find_in_ward_room(self._connection_factory, self.db_path, self._archive_dir, text)
 
     async def prune_report(self) -> dict[str, Any]:
         """BF-1180: what the next retention pass would move. Reads only."""
