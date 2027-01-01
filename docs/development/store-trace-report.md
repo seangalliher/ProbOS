@@ -147,8 +147,8 @@ A basis speaks of SQL statements: `probos reset` can delete the whole file, and 
 | elastic_worker_attempts | history | cognitive.elastic-teams | none | One row for each attempt. No SQL statement changes or removes one, and triggers refuse it. |
 | elastic_worker_slots | history | cognitive.elastic-teams | none | One row for each slot of a revision. No SQL statement changes or removes one, and triggers refuse it. |
 | endorsements | current-state | ward-room.threads | delete 2, upsert 1 | No history: a vote is changed or withdrawn in place, and goes with its thread. |
-| entities | current-state | probos.knowledge.semantic_store | replace 1 | No history is named. |
-| entities_fts | current-state | probos.knowledge.semantic_store | replace 1 | No history is named. |
+| entities | current-state | probos.knowledge.semantic_store | upsert 1 | No history is named. |
+| entities_fts | current-state | probos.knowledge.semantic_store | drop 1, replace 1 | No history is named. |
 | entity_links | history | probos.knowledge.semantic_store | none | Rows are added. No SQL statement changes or removes one. |
 | envelope_send_epoch | current-state | federation.envelope-replay | upsert 1 | No history is named. |
 | envelope_senders | current-state | federation.envelope-replay | delete 1, update 1, upsert 1 | No history is named. |
@@ -275,7 +275,7 @@ None.
 |---|---|---|---|---|---|
 | {} | update | probos.ward_room.messages | MessageStore.endorse | 1 | The table is threads or posts, and both are current states. |
 
-**The statement is handed over in a name or by an expression: 264 calls of execute, executemany or executescript, in 92 modules.** Some are no database calls. A statement that is a string of this source is read where it is written, so it is in the tables above. One that comes from a file, a database or a person is not.
+**The statement is handed over in a name or by an expression: 263 calls of execute, executemany or executescript, in 92 modules.** Some are no database calls. A statement that is a string of this source is read where it is written, so it is in the tables above. One that comes from a file, a database or a person is not.
 
 **Not counted, and not seen, as far as it is known:**
 

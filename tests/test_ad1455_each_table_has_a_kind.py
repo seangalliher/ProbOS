@@ -25,7 +25,7 @@ _SAMPLE = ("working-record", "A sample of telemetry. Only the newest rows are ke
 _SHADOW = ("working-record", "A shadow measurement. A write removes the rows past their age.")
 
 #: What a reader decided: the tables that only lose rows, AD-1451's table, each history that is named, and the text
-#: index ``entities_fts``, where ``INSERT OR REPLACE`` meets no unique key and adds a row.
+#: index ``entities_fts``, whose rows are those of ``entities`` (BF-1203).
 _BY_READING: dict[str, tuple[str, str]] = {
     **dict.fromkeys(
         (

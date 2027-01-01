@@ -12,6 +12,7 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 import uuid
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -43,13 +44,6 @@ CREATE INDEX IF NOT EXISTS idx_entities_type   ON entities (entity_type);
 CREATE INDEX IF NOT EXISTS idx_entities_owner  ON entities (owner_id);
 CREATE INDEX IF NOT EXISTS idx_entities_mtime  ON entities (modified_at);
 
-CREATE VIRTUAL TABLE IF NOT EXISTS entities_fts USING fts5(
-    id UNINDEXED,
-    content,
-    payload,
-    tokenize = 'unicode61'
-);
-
 CREATE TABLE IF NOT EXISTS entity_links (
     source_id   TEXT NOT NULL,
     target_id   TEXT NOT NULL,
@@ -61,6 +55,41 @@ CREATE TABLE IF NOT EXISTS entity_links (
 CREATE INDEX IF NOT EXISTS idx_links_source ON entity_links (source_id);
 CREATE INDEX IF NOT EXISTS idx_links_target ON entity_links (target_id);
 """
+
+#: The text index (BF-1203). A row has the rowid of its entity: FTS5 replaces a row only where the rowids meet.
+_INDEX_TABLE = """
+CREATE VIRTUAL TABLE IF NOT EXISTS entities_fts USING fts5(
+    id UNINDEXED,
+    content,
+    payload,
+    tokenize = 'unicode61'
+);
+"""
+
+#: An upsert, because a REPLACE would give the entity a new rowid.
+_WRITE_ENTITY = """INSERT INTO entities
+    (id, entity_type, owner_id, created_at, modified_at, content, payload)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+        entity_type = excluded.entity_type,
+        owner_id = excluded.owner_id,
+        created_at = excluded.created_at,
+        modified_at = excluded.modified_at,
+        content = excluded.content,
+        payload = excluded.payload"""
+
+_WRITE_INDEX = """INSERT OR REPLACE INTO entities_fts (rowid, id, content, payload)
+    SELECT rowid, id, content, payload FROM entities WHERE id = ?"""
+
+_FILL_INDEX = """INSERT INTO entities_fts (rowid, id, content, payload)
+    SELECT rowid, id, content, payload FROM entities"""
+
+#: The index is right when the three counts are equal.
+_COUNT_INDEX = """SELECT
+    (SELECT COUNT(*) FROM entities) AS entity_rows,
+    (SELECT COUNT(*) FROM entities_fts) AS index_rows,
+    (SELECT COUNT(*) FROM entities e JOIN entities_fts f ON f.rowid = e.rowid
+        WHERE f.id = e.id) AS matched_rows"""
 
 
 # ------------------------------------------------------------------
@@ -75,8 +104,8 @@ class _StoreBackend(Protocol):
         """Initialize schema."""
         ...
 
-    def run(self, sql: str, params: tuple = ()) -> None:
-        """Execute a write statement and commit."""
+    def run_all(self, statements: list[tuple[str, tuple]]) -> None:
+        """Execute write statements in order as one transaction: all of them, or none when one fails."""
         ...
 
     def run_many(self, sql: str, params_seq: list[tuple]) -> None:
@@ -105,15 +134,15 @@ class _SQLiteBackend:
             self._conn.executescript(schema_sql)
             self._conn.commit()
 
-    def run(self, sql: str, params: tuple = ()) -> None:
-        with self._lock:
-            self._conn.execute(sql, params)
-            self._conn.commit()
+    def run_all(self, statements: list[tuple[str, tuple]]) -> None:
+        # The connection as a context commits at the end and rolls back on an error.
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN")  # sqlite3 opens no transaction before a DROP
+            for sql, params in statements:
+                self._conn.execute(sql, params)
 
     def run_many(self, sql: str, params_seq: list[tuple]) -> None:
-        with self._lock:
-            self._conn.executemany(sql, params_seq)
-            self._conn.commit()
+        self.run_all([(sql, params) for params in params_seq])
 
     def query(self, sql: str, params: tuple = ()) -> list[Any]:
         with self._lock:
@@ -257,10 +286,39 @@ class SemanticStore:
         self._owner_id = owner_id
         self._semantic_search_fn = semantic_search_fn
         self._backend: _StoreBackend = backend or _SQLiteBackend(db_path)
-        self._backend.setup(_SCHEMA)
+        self._backend.setup(_SCHEMA + _INDEX_TABLE)
+        self._repair_index()
         logger.info(
             "SemanticStore initialised for owner=%s db=%s", owner_id, db_path
         )
+
+    def _repair_index(self) -> None:
+        """Rebuild the text index unless each entity has its one row there, under its own rowid (BF-1203).
+
+        It compares counts and ids, not texts. The constructor calls it, so the start waits for it. After a failure
+        the index stays as it was, and a search can repeat an entity or miss one.
+        """
+        started = time.perf_counter()
+        try:
+            counts = self._backend.query(_COUNT_INDEX)[0]
+            entities, rows, matched = counts["entity_rows"], counts["index_rows"], counts["matched_rows"]
+            if entities == rows == matched:
+                logger.info(
+                    "SemanticStore: the text index is right for %d entities (%.0f ms)",
+                    entities, (time.perf_counter() - started) * 1000,
+                )
+                return
+            self._backend.run_all([("DROP TABLE entities_fts", ()), (_INDEX_TABLE, ()), (_FILL_INDEX, ())])
+            logger.info(
+                "SemanticStore: text index rebuilt; the check found %d entities, %d rows, %d of them right (%.0f ms)",
+                entities, rows, matched, (time.perf_counter() - started) * 1000,
+            )
+        except Exception:  # the start goes on
+            logger.warning(
+                "SemanticStore: the text index could not be checked or rebuilt and stays as it was; until a later "
+                "start repairs it, a search can repeat an entity or miss one",
+                exc_info=True,
+            )
 
     # ------------------------------------------------------------------
     # Write operations
@@ -270,21 +328,11 @@ class SemanticStore:
         """Add or update a task/meeting/commitment/thread in the store."""
         row = _entity_to_row(entity)
         loop = asyncio.get_running_loop()
+        # One call and one transaction: a caller that is cancelled leaves both writes or neither.
         await loop.run_in_executor(
             None,
-            self._backend.run,
-            """INSERT OR REPLACE INTO entities
-               (id, entity_type, owner_id, created_at, modified_at, content, payload)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            row,
-        )
-        # Update FTS index
-        await loop.run_in_executor(
-            None,
-            self._backend.run,
-            """INSERT OR REPLACE INTO entities_fts (id, content, payload)
-               VALUES (?, ?, ?)""",
-            (entity.id, entity.content, row[-1]),
+            self._backend.run_all,
+            [(_WRITE_ENTITY, row), (_WRITE_INDEX, (entity.id,))],
         )
         logger.debug(
             "SemanticStore: inserted %s id=%s", entity.entity_type, entity.id
