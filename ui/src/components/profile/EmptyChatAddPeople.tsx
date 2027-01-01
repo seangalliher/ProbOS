@@ -20,7 +20,13 @@ interface EmptyChatAddPeopleProps {
   agentId: string;
 }
 
+/** BF-1202 (#2034 F305): an open New Chat belongs to the crew member it was opened for. The chat tab keeps this component
+ *  when the crew member changes, so the key unmounts the body, and New Chat with it, which New Chat takes for a Cancel. */
 export function EmptyChatAddPeople({ agentId }: EmptyChatAddPeopleProps) {
+  return <ParticipantAddPeople key={agentId} agentId={agentId} />;
+}
+
+function ParticipantAddPeople({ agentId }: EmptyChatAddPeopleProps) {
   const agent = useStore((s) => s.agents.get(agentId));
   const [hovered, setHovered] = useState(false);
   // AD-937: the seeded picker overlays the profile chat area when opened.
