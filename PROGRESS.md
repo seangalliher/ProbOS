@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1196 (2027-01-01), #1523 -- two flaky tests no longer share one connection identity or a one-second read limit.** Tests and the gate flake record only; nothing under `src/` changes.
+- **Flake 1, once in CI.** A test of the cluster harness's proxy sent three payloads in a row under one ZeroMQ identity. From reading: a connection whose identity is still held is not taken, so a payload can be lost. Each send now has its own identity, and a new test shows that such a send is recorded while another connection holds `node-1`. The loss itself is not tested there; the contract's mutant M1 asks about it.
+- **Flake 2, once in gate `ad1440`.** A vision test that asks for no logged exception failed when the consumer's read of the live calls took longer than 1.0 s. The limit is 30 s in that test. The same patch stands in three more test files that a late read could fail; none of them has been seen to.
+- **Record.** `docs/development/gate-flake-record.json` holds the pair of flake 2 as class A, repaired.
+- **Not reproduced.** Both causes are readings of the code and of one failure each.
+
 **AD-1447 (2027-01-01), #2320 -- a Ward Room reply can name an event of the event log as its source.** Slice 2; it ends #2320.
 - **Why.** A reply could name a post or a record as its source, and no event: no governed read gave one event by its id.
 - **Change.** `event:<id>` is a third form of `posts.origin_ref`, in the crew's `[SOURCE ...]` tag and in the API. `ward_room_lookup` of the reply shows the event's name, agent and time in one line and its detail and data in another, each cut to 400 characters after known secrets are masked.

@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1196 -- a test patches a time limit it does not ask about, and the test of the limit keeps its own (2027-01-01, #1523)
+
+**Decision.** A test whose subject is not the limit of the live-call read gives that read 30 s. The product keeps 1.0 s, because a hung read must not hold a frame, and the test of the late read keeps its short limit.
+
+**Connections in a row get an identity each.** From reading, the cluster harness's proxy does not take a connection whose identity another one still holds, and a sender cannot see when the proxy has let one go.
+
+**Rejected.** A longer limit in the product; a patch for the whole test suite; `ROUTER_HANDOVER` on the proxy; the mark `process_timing`.
+
 ### AD-1447 -- an event named in a reply is read by the event log's own rule, and a later event is not the source (2027-01-01, #2320)
 
 **Decision.** `GovernedEventLogRead.read_event` reads one event by its id with the rule, the bounds and the audit of the window read. A reply's source uses it for the caller that the reader's own `event_log_query` would have: the identity of an agentic run and the permission that the tool registry finds. Who may read the event log is unchanged; widening it stays the Captain's decision (#1982).
