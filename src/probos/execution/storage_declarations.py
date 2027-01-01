@@ -24,6 +24,23 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "No DELETE statements: admissions, grants, effect operations, attempts, "
             "and transitions are governance evidence."
         ),
+        table_records=(
+            (
+                "execution_manifests",
+                "history",
+                "One row for each manifest. No SQL statement changes or removes one.",
+            ),
+            (
+                "manifest_sources",
+                "history",
+                "One row for each source of a manifest. No SQL statement changes or removes one.",
+            ),
+            (
+                "effect_transitions",
+                "history",
+                "One row for each transition of an effect. No SQL statement changes or removes one.",
+            ),
+        ),
     ),
     StoreDeclaration(
         id="execution.command-approvals",
@@ -44,6 +61,13 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "Constructed only when execution.command_policy has rules. Rows are written only "
             "from a Captain decision on a run_command action request; a run is recorded "
             "before the command starts."
+        ),
+        table_records=(
+            (
+                "command_approval_uses",
+                "history",
+                "One row for each run that an approval admitted. No SQL statement changes or removes one.",
+            ),
         ),
     ),
 )

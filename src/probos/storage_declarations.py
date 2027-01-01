@@ -61,6 +61,51 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "lifecycle."
         ),
         companion_schema_modules=("probos.economic_calibration",),
+        table_records=(
+            (
+                "owned_steps_journal",
+                "history",
+                "One row for each record of a parent's owned steps. No SQL statement changes or removes one.",
+            ),
+            (
+                "owned_steps_observations",
+                "history",
+                "One row for each different observation of a parent's steps. No SQL statement changes or removes one.",
+            ),
+            (
+                "owned_steps_retired_children",
+                "history",
+                "One row for each child that was retired. No SQL statement changes or removes one.",
+            ),
+            (
+                "agent_work_watchers",
+                "history",
+                "One row for each watcher of a work item, with the time. No SQL statement changes or removes one.",
+            ),
+            (
+                "agent_work_notices",
+                "history",
+                "One row for each claim to act once for a work item: to send a notice, to decline it, or to use an "
+                "approval. No SQL statement changes or removes one.",
+            ),
+            (
+                "completion_value_resolutions",
+                "history",
+                "One row for each confirmed value band. No SQL statement changes or removes one. A migration copies "
+                "the rows of an older layout to a new table and drops the old copy.",
+            ),
+            (
+                "completion_calibration_outcomes",
+                "history",
+                "One row for each recorded outcome of a work item. No SQL statement changes or removes one.",
+            ),
+            (
+                "completion_calibration_spends",
+                "history",
+                "One row for each model request of an outcome. No SQL statement changes or removes one. A migration "
+                "copies the rows of an older layout to a new table and drops the old copy.",
+            ),
+        ),
     ),
     StoreDeclaration(
         id="fault.issue-filings",
@@ -180,6 +225,24 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "probos.identity_transfer_marks.TransferMarks, through the registry's writer, only when "
             "federation.peer_admission_enabled; its schema is declared here because identity.db has one declaration."
         ),
+        table_records=(
+            (
+                "identity_key_events",
+                "history",
+                "One row for each key event of a DID. No SQL statement changes or removes one.",
+            ),
+            (
+                "identity_signatures",
+                "history",
+                "One row for each signed certificate. No SQL statement changes or removes one.",
+            ),
+            (
+                "transfer_marks",
+                "history",
+                "One row for each judgement that changed the recorded standing of an incoming transfer certificate, "
+                "or its reason. No SQL statement changes or removes one.",
+            ),
+        ),
     ),
     StoreDeclaration(
         id="federation.envelope-replay",
@@ -236,6 +299,15 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "and write lock."
         ),
         companion_schema_modules=("probos.crew_model_records",),
+        table_records=(
+            ("identity_mapping", "history", "The first id of a slot stays. No SQL statement changes or removes one."),
+            (
+                "lifecycle_transitions",
+                "history",
+                "One row for each lifecycle transition, and one for each commissioning or new commissioning of an "
+                "agent, where the state stays. No SQL statement changes or removes one.",
+            ),
+        ),
     ),
     StoreDeclaration(
         id="agent-stop.captain-orders",
