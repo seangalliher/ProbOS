@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1216 -- The System view does not say "degraded" for an integration that is off in configuration (2027-01-01, #2034 F509)
+- **The rule.** When the latest read succeeded and its six observations are valid, the line above the integrations, in the System view and in the Bridge's System section, says "Integration checks degraded." if an integration is in any state but initialized, ready or disabled. One that is off in configuration does not count. After a failed read, or when the observations are missing or not valid, the line says what it said before this change.
+- **Why.** The Knowledge Browser, skill requests and the Spatial Explorer ship switched off, so the line named a fault even when everything that is switched on worked. BF-1209 settled the same question for the Knowledge Browser's own line.
+- **No new text.** After such a read, with some integrations off and none at fault, the line says "Scoped integration observations available." The count still includes a switched-off integration, because the vessel reports it.
+- **What it does not cover.** The line alone does not say that something is off. The list under it does, for each integration.
+
 ### BF-1214 -- The Service tab does not show the previous crew member's instructions (2027-01-01, #2034 F506)
 - **The rule.** The Instructions and Model sections of the Service tab belong to the crew member on screen. When he changes, they start again at the loading line. An answer or a failure for the crew member before changes nothing, whenever it comes.
 - **How.** `InstructionsSection` is keyed by the crew member, as three other tabs of the crew panel are. Keeping the answer with its crew member, as the tool access does, would also need a guard against a late answer.
