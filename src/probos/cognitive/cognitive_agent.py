@@ -1908,6 +1908,17 @@ class CognitiveAgent(BaseAgent):
         """AD-567g / BF-113: Set orientation text and context (public setter for LoD)."""
         self._orientation_rendered = rendered
         self._orientation_context = context
+        self._orientation_notes = ""  # AD-1450: a new orientation drops the notes of the one before
+
+    def add_orientation_note(self, note: str) -> None:
+        """AD-1450 (#1946): adds a text of the ship that her prompts offer until it stops or she is oriented again.
+
+        The notes are kept beside the orientation and not in it, so that they have a rank and a size of their own where
+        an attention budget decides. The chain has no such budget: ANALYZE and COMPOSE get them with the orientation,
+        and EVALUATE and REFLECT, which read no orientation, by themselves.
+        """
+        notes = getattr(self, "_orientation_notes", "")
+        self._orientation_notes = f"{notes}\n\n{note}" if notes else note
 
     def set_sub_task_executor(self, executor) -> None:
         """AD-632a: Wire sub-task executor for Level 3 reasoning."""
@@ -6789,7 +6800,13 @@ class CognitiveAgent(BaseAgent):
         # AD-646: Universal cognitive baseline — always runs
         _context_parts = _params.get("context_parts", {})
         _cognitive_state = self._build_cognitive_state(_context_parts, observation=observation)
+        # AD-1450 (#1946): a reused observation carries no older note forward (the BF-934 rule above).
+        observation.pop("_temporal_context", None)
+        observation.pop("_ship_note_section", None)
         observation.update(_cognitive_state)
+        notes = getattr(self, "_orientation_notes", "")
+        if notes:  # AD-1450 (#1946): EVALUATE and REFLECT read no orientation; they get the ship's notes alone
+            observation["_ship_note_section"] = f"\n\n## Note from the ship to the author of this draft\n\n{notes}"
 
         # AD-644 Phase 3: Situation awareness — environmental perception
         # Only runs when context_parts available (proactive path)
@@ -9796,9 +9813,10 @@ class CognitiveAgent(BaseAgent):
     # ------------------------------------------------------------------
 
     def _sensorium_temporal_context(self, observation: dict) -> str:
-        """AD-723 dispatch wrapper for ``_build_temporal_context``."""
+        """AD-723 dispatch wrapper for ``_build_temporal_context``, with the ship's notes after it (AD-1450)."""
         del observation
-        return self._build_temporal_context()
+        notes = getattr(self, "_orientation_notes", "")
+        return "\n\n".join(text for text in (self._build_temporal_context(), notes) if text)
 
     def _sensorium_working_memory(self, observation: dict) -> str:
         """AD-723 dispatch wrapper for the working-memory render.
@@ -11522,6 +11540,12 @@ class CognitiveAgent(BaseAgent):
                 if head_to_head_ctx:
                     _emit("head_to_head", [head_to_head_ctx, ""])
 
+            # AD-1450 (#1946): the ship's notes, at their real size. They are offered last before the Captain's words,
+            # so a finite budget takes his words first, then the notes, then the sections above.
+            _ship_notes = getattr(self, "_orientation_notes", "")
+            if _ship_notes:
+                _emit("ship_note", ["--- Note from the ship ---", _ship_notes, "---", ""])
+
             # AD-1374 S1 (#1929): a qualification probe's notice (qualification_notice.render_notice) leads the
             # message in the same bid, so an attention budget keeps or drops both together. Shown only for an
             # intent marked _qualification_test; without a notice the bid is the base's.
@@ -11831,6 +11855,12 @@ class CognitiveAgent(BaseAgent):
                 if _skill_segments:
                     _emit("skill_injection", list(_skill_segments))
 
+            # AD-1450 (#1946): the ship's notes, ranked as in a direct message: after the words of this turn, which
+            # start here, and before the rest. "Posted the above" below still means the last post.
+            _ship_notes = getattr(self, "_orientation_notes", "")
+            if _ship_notes:
+                _emit("ship_note", ["", "--- Note from the ship ---", _ship_notes, "---"])
+
             if context:
                 _emit("thread_context", [f"\nConversation so far:\n{context}"])
 
@@ -11908,6 +11938,10 @@ class CognitiveAgent(BaseAgent):
                 pt_parts.append(temporal_ctx)
                 pt_parts.append("---")
                 pt_parts.append("")
+
+            _ship_notes = getattr(self, "_orientation_notes", "")
+            if _ship_notes:  # AD-1450 (#1946)
+                pt_parts += ["--- Note from the ship ---", _ship_notes, "---", ""]
 
             # AD-573: Working memory — supplements proactive context
             _wm = getattr(self, '_working_memory', None)

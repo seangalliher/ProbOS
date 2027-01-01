@@ -136,6 +136,7 @@ STORE_WRITE_FILES: Final[dict[str, Pending | System | OutsideRuntime]] = {
     "src/probos/task_sessions/__init__.py": System(SHIP, "task sessions and their runs"),
     # System (D221).
     "src/probos/acm.py": System(SHIP, "lifecycle and commissioning records"),
+    "src/probos/crew_model_records.py": System(SHIP, "the models each crew member was found with at a start (AD-1450)"),
     "src/probos/admission/store.py": System(SHIP, "admission_shadow.db; the admission service's own record is not checked (D218)"),
     "src/probos/agent_stop.py": System(SHIP, "the Captain's stop orders; the stop service's own record is not checked (D218)"),
     "src/probos/approval_authority.py": System(SHIP, "approval authority records"),
