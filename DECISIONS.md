@@ -10,6 +10,24 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1202 -- New Chat from an empty chat goes when the room changes to another crew member (2027-01-01, #2034 F305)
+- **The rule.** A New Chat that was opened with Add people belongs to the crew member it was opened for. When the room changes to another crew member it goes, as after a Cancel, and the next one is seeded with the crew member on screen.
+- **How.** The component draws its body with the crew member's id as its key, the form that the avatar window has. The rule stands in the component, so each place that mounts it has it.
+- **What it prevents.** The open New Chat stayed over the new room with the first crew member still picked, so that Start made the group for the wrong room, and a group whose creation ended after the change was opened over the new room.
+- **What it does not cover.** Going back to the first crew member does not bring the New Chat back. A group whose creation was running at the change is kept but not opened, and if that creation fails, nothing says so, as after a Cancel.
+
+### BF-1201 -- A SOURCES or MODE press that the vessel did not confirm says so under its buttons (2027-01-01, #2034 F489)
+- **The rule.** In Settings, Perception, the page keeps each member's newest change of sources and the newest change of the mode. When the vessel does not confirm that change, an alert under the buttons says so, with the status, or that no answer came. The buttons keep their last state.
+- **The words.** "Did not confirm", as for the camera: after a 500 the running vessel holds the sources although they were not written. The sources note adds "If the buttons do not show your choice, press again": the same press sends the same list while that member's bindings have not changed, either through a read or through a confirmed write, and after such a change the buttons can already show the choice. The mode note gives no advice: a vessel that started with perception off refuses every press.
+- **The order.** A new change takes the old note away when it starts. A late failure of an earlier change says nothing, and a late confirmation of an earlier change leaves the newer note. Members do not share notes.
+- **What it does not cover.** A note stays until the next change of the same kind (for the sources: of that member) or a reload of the page; a read does not clear it. After a 500 the buttons can show a choice that is gone after a restart. A request that never ends says nothing, and nothing marks a change that is under way. With two changes under way, the buttons show the one that was confirmed last, and two quick presses of different SOURCES buttons can lose the first. The sources note shows only in the open table, while the member is in it. The mode note does not say that perception is off.
+
+### BF-1200 -- A call whose start the vessel did not confirm starts no camera and no greeting, and says so (2027-01-01, #2034 F471)
+- **The rule.** In a 1:1 chat, the camera and the crew member's greeting follow a Start only if the vessel's answer says that the call is live. Otherwise the page says "The vessel did not confirm the call. Press Call to try again." beside the Call button. The same note shows when the chat has no thread and none was obtained.
+- **Why it names no cause.** The page gets the same answer from its own request code for a refusal and for a failed request. A lost answer can hide a call that did start, so the note says "did not confirm". By reading, pressing Call again is safe: the vessel keeps the start of a running call.
+- **Whose note it is.** It belongs to one crew member and one thread. It goes at the next press and when a live call comes on screen, and it does not come back when that call ends. A Start that fails after he has changed to another chat leaves its note in the chat it was pressed in, unless that thread has become live in this tab by then.
+- **What it does not cover.** There is one note at a time, and a change of page loses it. A Start that never gets an answer shows no note, and the Call button stays disabled. End call and the group's meeting toggle still say nothing when their write fails.
+
 ### BF-1196 -- a test patches a time limit it does not ask about, and the test of the limit keeps its own (2027-01-01, #1523)
 
 **Decision.** A test whose subject is not the limit of the live-call read gives that read 30 s. The product keeps 1.0 s, because a hung read must not hold a frame, and the test of the late read keeps its short limit.
