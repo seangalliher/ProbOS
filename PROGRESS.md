@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**AD-1448 (2027-01-01), #2327 -- each table says whether it is a history, and a shadow scan reports what changes one.** Slice 1; #2327 stays open for slice 2.
+- **Why.** History is to be appended and not rewritten, and no table said whether it is one, so no check could tell a loss from an ordinary update.
+- **Change.** A store declaration (AD-1256) has a new field, `table_records`: a table, its kind (`history`, `current-state`, `working-record`) and the basis. The Ward Room, the event log and the cognitive journal are declared, 20 tables; two stores leave the baseline. A SQL comment in `workforce.py` is reworded, because the registry's reader took a word of it for a table.
+- **The report.** `scripts/check_store_traces.py` compares the kinds with the SQL of `src/` and writes `docs/development/store-trace-report.md`: tables without a kind, changes of a history, and what the scan cannot see.
+- **Shadow.** A finding fails nothing, and no step of the gate runs the script. One test fails when the report is out of date; `python scripts/check_store_traces.py --write` renews it.
+- **Shown by.** `tests/test_ad1448_store_trace_report.py`.
+
 **AD-1449 (2027-01-01), #1949 -- a copy from before a transfer is refused, and the Captain is told of a second instance.** Slice 2 of AD-1383; it ends #1949.
 - **Why.** The departure of a transferred crew member was a row of `identity.db` only. An older copy of the data brought her back, and she would have acted on two ships.
 - **Change.** Each departure is also in a small file beside the data directory (`<data_dir>.departures.json`: ids, times, hashes). It is written before the certificate is signed. At each start a departure that the database has lost is refused and written again.

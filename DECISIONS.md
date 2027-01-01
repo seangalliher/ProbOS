@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1448 -- the kind of a record belongs to the table, and the check reports before it refuses (2027-01-01, #2327)
+
+**Decision.** Each table is declared as a history, a current state or a working record, in the store declaration of AD-1256. The kind is on the table, because one file holds more than one. There is no second manifest.
+
+**A current state without a history says so.** Its basis names the history it comes from, or begins with "No history": no table keeps one, though an event may have been emitted. That makes the gap visible; it does not excuse it. A basis speaks of SQL statements; a reset deletes the whole file all the same.
+
+**Shadow first.** The scan is a script of its own, so the registry step of the gate keeps its exit code and its time. `SHADOW = False` turns its findings into a failure, once each has an answer.
+
+**An erase is a change of a history and is meant to be there.** It leaves a marker and no content (AD-754). The scan reports it like any other.
+
+**Rejected.** Kinds in the baseline; a rule inside the registry check now; a SQL parser; triggers that refuse a change, before it is known which histories are never pruned.
+
 ### AD-1449 -- the witness of a departure lies outside what a restore brings back (2027-01-01, #1949)
 
 **Decision.** A departure is kept twice: in `identity.db`, and in a file beside the data directory. Snapshots hold databases only, and an older data directory replaces only itself, so the file survives both kinds of restore.
