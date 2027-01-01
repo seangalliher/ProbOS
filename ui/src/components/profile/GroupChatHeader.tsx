@@ -4,7 +4,7 @@
 // 2nd crew participant is what turns a 1:1 into a group (see ProfileChatTab's
 // send-routing branch). HXI #3 — inline-SVG glyphs only (UserPlus / Close),
 // amber/dim palette, no emoji.
-import { useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { useStore } from '../../store/useStore';
 import type { Agent } from '../../store/types';
 import { AgentAvatarBadge } from '../AgentAvatarBadge';
@@ -16,6 +16,12 @@ import { chatDisplayName } from '../chats/chatFilters';
 // of the inline mutate path, so converting a 1:1 mints a SEPARATE group thread.
 import { NewChatModal } from '../chats/NewChatModal';
 import { useFocusReturnOnClose } from '../ui/overlay';
+
+/** BF-1212 (#2034 F501): what the header says of a press that the vessel did not confirm. Each names the button as it is then. */
+const UNCONFIRMED = {
+  start: 'The vessel did not confirm the call. Press Start call to try again.',
+  end: 'The vessel did not confirm the end of the call. Press End call to try again.',
+} as const;
 
 interface GroupChatHeaderProps {
   threadId: string;
@@ -46,6 +52,16 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
   useFocusReturnOnClose(pickerOpen, () => addRef.current);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
+  // AD-920: meeting-mode flag (persisted on the shared thread). The toggle
+  // flips metadata.meeting_active via the scoped set_meeting_active writer.
+  const meetingActive = !!thread?.metadata?.meeting_active;
+  // BF-1212 (#2034 F501): the last press that the vessel did not confirm. Cleared, not hidden, at the next press and when the
+  // call reaches the state that the press asked for, by any cause, so that it does not come back later. A change away from that
+  // state keeps it: an answer that puts the old flag back also sets the note, and this effect runs after both.
+  // PC keys this header by its thread, so the note belongs to one chat.
+  const [unconfirmed, setUnconfirmed] = useState<keyof typeof UNCONFIRMED | null>(null);
+  useEffect(() => { setUnconfirmed((note) => ((note === 'start') === meetingActive ? null : note)); }, [meetingActive]);
+
   // Empty/cold-start: no thread yet -> render nothing (HXI: the control bar
   // appears only once a thread exists).
   if (!thread) return null;
@@ -57,10 +73,6 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
     .filter((id) => id !== 'captain')
     .map((id) => ({ id, agent: agents.get(id) }))
     .filter((p): p is { id: string; agent: Agent } => !!p.agent && p.agent.isCrew);
-
-  // AD-920: meeting-mode flag (persisted on the shared thread). The toggle
-  // flips metadata.meeting_active via the scoped set_meeting_active writer.
-  const meetingActive = !!(thread.metadata as Record<string, unknown> | undefined)?.meeting_active;
 
   // AD-969: the add-control's branch key. ONLY the Captain's 1:1 home DM
   // (metadata.is_default) mints a SEPARATE group thread when adding a peer (the
@@ -106,29 +118,39 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
   // AD-920: start/end meeting mode. Flips the persisted flag and reflects
   // the returned thread back into the store so the gallery mounts/unmounts.
   // AD-923: ending a meeting writes a deterministic end-of-meeting marker into
-  // the thread transcript (the thread IS the transcript) BEFORE the flag is
-  // cleared. The marker is client-side + deterministic (no LLM, no backend
-  // change): role:'system' reuses the existing append endpoint and skips the
-  // AD-914 role=="captain" fan-out gate. Honest-degrade: appendMessage -> null
-  // never blocks End.
+  // the thread transcript (the thread IS the transcript). The marker is
+  // client-side + deterministic (no LLM, no backend change): role:'system'
+  // reuses the existing append endpoint and skips the AD-914 role=="captain"
+  // fan-out gate.
+  // BF-1212 (#2034 F501): the marker follows an End that the vessel confirmed. AD-923 posted it first, so a failed End left
+  // "Meeting ended" in the chat of a running meeting. A marker whose own post fails is lost without a word.
   async function handleToggleMeeting() {
-    if (meetingActive) {
-      const n = crewParticipants.length;
-      const names = crewParticipants.map((p) => p.agent.callsign).join(', ');
-      const marker = names
-        ? `Meeting ended — ${n} participant${n === 1 ? '' : 's'}: ${names}.`
-        : `Meeting ended — ${n} participants.`;
-      await appendMessage(threadId, {
-        author_id: 'system',
-        role: 'system',
-        body: marker,
-        metadata: { meeting_end: true, participant_count: n },
-      });
-    }
-    const updated = await setMeetingActive(threadId, !meetingActive);
+    const wanted = !meetingActive;
+    setUnconfirmed(null); // BF-1212: a new press
+    const updated = await setMeetingActive(threadId, wanted);
+    const confirmed = !!updated && Boolean(updated.metadata?.meeting_active) === wanted;
     // BF-1027 (#1961, review round 1): starting the call here is the Captain choosing this tab to play it.
-    if (updated && !meetingActive && updated.metadata?.meeting_active) onCallStarted?.(threadId);
+    if (confirmed && wanted) onCallStarted?.(threadId);
     if (updated) setChatThread(updated);
+    if (!confirmed) {
+      // The store can show what he asked for by now, as after another tab's notice: then there is nothing to try again.
+      const live = Boolean(useStore.getState().chatThreads.get(threadId)?.metadata?.meeting_active);
+      if (live !== wanted) setUnconfirmed(wanted ? 'start' : 'end');
+      return; // no marker without a confirmed End
+    }
+    if (wanted) return;
+    // The crew that was in the room at the press.
+    const n = crewParticipants.length;
+    const names = crewParticipants.map((p) => p.agent.callsign).join(', ');
+    const marker = names
+      ? `Meeting ended — ${n} participant${n === 1 ? '' : 's'}: ${names}.`
+      : `Meeting ended — ${n} participants.`;
+    await appendMessage(threadId, {
+      author_id: 'system',
+      role: 'system',
+      body: marker,
+      metadata: { meeting_end: true, participant_count: n },
+    });
   }
 
   return (
@@ -359,6 +381,15 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
           seedParticipantId={crewParticipants[0]?.id}
           onClose={() => setConvertOpen(false)}
         />
+      )}
+      {/* BF-1212: last, and on a line of its own, so that no control moves. */}
+      {unconfirmed !== null && (
+        <div
+          role="alert" data-testid="group-call-note"
+          style={{ flex: '0 0 100%', minWidth: 0, color: '#e07060', fontSize: 11, lineHeight: '14px', overflowWrap: 'anywhere' }}
+        >
+          {UNCONFIRMED[unconfirmed]}
+        </div>
       )}
     </div>
   );

@@ -18,8 +18,19 @@ const STATUS_COLORS: Record<string, string> = {
 // ── Bill Definition Card ──────────────────────────────────────────
 function BillCard({ defn, onActivate }: {
   defn: BillDefinitionView;
-  onActivate: (billId: string) => void;
+  onActivate: (billId: string) => Promise<string | null>;
 }) {
+  // BF-1211 (#2034 F504): while this bill's request runs, a press sends nothing. Then the card shows the note, if there is one.
+  const [sending, setSending] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const press = async () => {
+    if (sending) return;
+    setSending(true);
+    setNote(null);
+    setNote(await onActivate(defn.bill_id));
+    setSending(false);
+  };
+
   return (
     <div style={{
       background: '#1a1a2e', border: '1px solid #333', borderRadius: 6,
@@ -28,10 +39,13 @@ function BillCard({ defn, onActivate }: {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span style={{ fontWeight: 600, color: '#e0e0e0' }}>{defn.title}</span>
         <button
-          onClick={(e) => { e.stopPropagation(); onActivate(defn.bill_id); }}
+          onClick={(e) => { e.stopPropagation(); void press(); }}
+          aria-disabled={sending || undefined} // not `disabled`: the button keeps the focus
+          aria-busy={sending || undefined}
           style={{
             background: '#304060', border: '1px solid #5090d0', borderRadius: 4,
-            color: '#5090d0', padding: '4px 12px', cursor: 'pointer', fontSize: 12,
+            color: '#5090d0', padding: '4px 12px', fontSize: 12,
+            cursor: sending ? 'default' : 'pointer', opacity: sending ? 0.5 : 1,
           }}
         >
           SET CONDITION
@@ -42,6 +56,9 @@ function BillCard({ defn, onActivate }: {
         {defn.role_count} roles · {defn.step_count} steps
         {defn.activation?.trigger ? ` · trigger: ${defn.activation.trigger}` : ''}
       </div>
+      {note && (
+        <div role="alert" style={{ color: '#d05050', fontSize: 12, marginTop: 8 }}>{note}</div>
+      )}
     </div>
   );
 }
@@ -189,9 +206,10 @@ export default function BillDashboard() {
         : ['completed', 'failed', 'cancelled'].includes(i.status)
       );
 
-  const handleActivate = async (billId: string) => {
-    const inst = await activate(billId);
-    if (inst) selectInstance(inst.id);
+  const handleActivate = async (billId: string): Promise<string | null> => {
+    const { instance, note } = await activate(billId);
+    if (instance) selectInstance(instance.id);
+    return note;
   };
 
   return (

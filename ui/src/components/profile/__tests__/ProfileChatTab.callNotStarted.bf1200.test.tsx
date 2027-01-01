@@ -1,5 +1,7 @@
 /** BF-1200 (#2034 F471): a Start that the vessel does not confirm starts no camera, asks for no greeting and says so beside the Call button.
- * The chat, the call menu, the stores and the thread requests are real. The voice, the camera and the call view are replaced.
+ * BF-1213 (#2034 F500): an End that the vessel does not confirm says so beside the End call button, and still stops the camera.
+ * The chat, the call menu, the stores and the thread requests are real. Replaced: the voice, the speech input, the meeting
+ * voice, the camera, the call view and `fetch` (`ad1378Routes`).
  * `uninstallRoutes` fails a case that asked for an unlisted request. */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,7 +34,10 @@ const X = 'bf1200-x';
 const Y = 'bf1200-y';
 const T_X = 'bf1200-thread-x';
 const T_X2 = 'bf1200-thread-x2';
-const NOTE = 'The vessel did not confirm the call. Press Call to try again.';
+const NOTES = {
+  start: 'The vessel did not confirm the call. Press Call to try again.',
+  end: 'The vessel did not confirm the end of the call. Press End call to try again.',
+} as const;
 const GREETING = 'Hello, Captain.';
 const PATCH = `PATCH /api/threads/${T_X}`;
 const MAKE_X = `POST /api/agent/${X}/thread`;
@@ -48,10 +53,15 @@ function mkAgent(id: string): Agent {
   } as Agent;
 }
 
+/** `ChatThread.to_dict` (`src/probos/threads/__init__.py:180-196`): a Start sets both call keys, an End takes both out. */
 function mkThread(id: string, isLive: boolean): AD791aChatThreadView {
   return {
-    id, title: id, participants: ['captain', X], created_at: 1, last_active_at: 1,
-    metadata: { ...(id === T_X ? { is_default: true } : {}), ...(isLive ? { meeting_active: true } : {}) },
+    id, title: id, participants: ['captain', X], project_id: null, task_id: null, pinned: false, archived: false,
+    personality_override: null, workspace_root: null, created_at: 1, last_active_at: 1, preprompt: null, model: null,
+    metadata: {
+      ...(id === T_X ? { is_default: true } : {}),
+      ...(isLive ? { meeting_active: true, meeting_started_after: 0 } : {}),
+    },
   };
 }
 
@@ -138,15 +148,15 @@ function otherTabSays(isLive: boolean): void {
 }
 
 /** The note stands first in the bar, before the Call button. */
-function expectNote(): void {
-  const note = screen.getByTestId('call-start-note');
-  expect(note.textContent).toBe(NOTE);
+function expectNote(kind: keyof typeof NOTES = 'start'): void {
+  const note = screen.getByTestId(`call-${kind}-note`);
+  expect(note.textContent).toBe(NOTES[kind]);
   expect(note).toHaveAttribute('role', 'alert');
   expect(screen.getByTestId('chat-call-bar').firstElementChild).toBe(note);
 }
 
 function expectNoNote(): void {
-  expect(screen.queryByTestId('call-start-note')).toBeNull();
+  expect(screen.queryByTestId(/^call-(start|end)-note$/)).toBeNull();
 }
 
 function expectNothingStarted(): void {
@@ -332,5 +342,217 @@ describe('BF-1200: a Start that the vessel does not confirm', () => {
     ]);
     expect(spoken()).toContain(GREETING);
     expectNoNote();
+  });
+});
+
+const START = { meeting_active: true };
+const END = { meeting_active: false };
+const PATCH_X2 = `PATCH /api/threads/${T_X2}`;
+/** What each Start or End of `T_X` sent, in order. */
+const writes = (): unknown[] => callsTo(PATCH).map((call) => call.body);
+
+const UNCONFIRMED_ENDS: ReadonlyArray<[string, RouteHandler]> = [
+  ['503', FAILING['503']],
+  ['null', FAILING.null],
+  ['no answer', FAILING['no answer']],
+  // By reading, the vessel answers this only when another press falls between its write and its read of the thread.
+  ['still live', { body: mkThread(T_X, true) }],
+];
+const ended = (): RouteSpec => {
+  live.delete(T_X);
+  return { body: mkThread(T_X, false) };
+};
+
+function expectCall(isLive: boolean): void {
+  expect(screen.queryAllByTestId('meeting-view-stub'), 'the call view').toHaveLength(isLive ? 1 : 0);
+  expect(screen.getByTestId(isLive ? 'call-end' : 'call-start'), 'the call button').toBeEnabled();
+}
+
+/** X's chat, with its call live here and at the vessel. */
+async function openLive(): Promise<void> {
+  seed(true);
+  otherTabSays(true);
+  await open();
+  expectCall(true);
+}
+
+async function pressEnd(): Promise<void> {
+  fireEvent.click(screen.getByTestId('call-end'));
+  await pass();
+}
+
+/** X's other thread, or with `null` the one of the call. */
+async function showThread(threadId: string | null): Promise<void> {
+  act(() => { useStore.setState({ activeProfileThreadId: threadId }); });
+  await pass();
+}
+
+/** The next write to `key` waits; the returned function refuses it. */
+function hold(key = PATCH): () => Promise<void> {
+  let answer: () => void = () => {};
+  const held = new Promise<RouteSpec>((resolve) => { answer = () => { resolve(REFUSED); }; });
+  installed().route(key, () => held);
+  return async () => {
+    answer();
+    await pass();
+  };
+}
+
+describe('BF-1213: an End that the vessel does not confirm', () => {
+  it.each(UNCONFIRMED_ENDS)('E-1 [%s] says so, and the camera still stops', async (_label, handler) => {
+    await openLive();
+    installed().route(PATCH, handler);
+    await pressEnd();
+    expect(writes(), 'premise: one End was sent').toEqual([END]);
+
+    expect(mocks.stopCameraStream, 'the camera stops').toHaveBeenCalledTimes(1);
+    expectNote('end');
+    expectCall(true);
+    expectNothingStarted();
+  });
+
+  it('E-2 a confirmed End says nothing', async () => {
+    await openLive();
+    installed().route(PATCH, ended);
+    await pressEnd();
+    expect(writes()).toEqual([END]);
+
+    expect(mocks.stopCameraStream).toHaveBeenCalled();
+    expectCall(false);
+    expectNoNote();
+  });
+
+  it('E-3 goes at the next press and comes back if that one fails too; a Start that fails later has its own note', async () => {
+    await openLive();
+    await pressEnd();
+    expect(writes(), 'premise: one End was sent').toEqual([END]);
+    expectNote('end');
+
+    const refuse = hold();
+    try {
+      await pressEnd();
+      expect(writes(), 'premise: the second End is waiting').toEqual([END, END]);
+      expect(screen.getByTestId('call-end')).toBeDisabled();
+      expectNoNote();
+    } finally {
+      await refuse();
+    }
+    expectNote('end');
+
+    installed().route(PATCH, ended);
+    await pressEnd();
+    expectCall(false);
+    expectNoNote();
+
+    installed().route(PATCH, REFUSED);
+    await press('Audio');
+    expect(writes()).toEqual([END, END, END, START]);
+    expectNote('start');
+  });
+
+  it('E-4 goes when another tab ends the call, and stays away when the call starts again', async () => {
+    await openLive();
+    await pressEnd();
+    expect(writes(), 'premise: one End was sent').toEqual([END]);
+    expectNote('end');
+
+    otherTabSays(false);
+    await pass();
+    expectCall(false);
+    expectNoNote();
+
+    otherTabSays(true);
+    await pass();
+    expectCall(true);
+    expectNoNote();
+  });
+
+  it('E-5 says nothing when another tab has ended the call by the time the write fails', async () => {
+    await openLive();
+    const refuse = hold();
+    try {
+      await pressEnd();
+      expect(writes(), 'premise: the End is waiting').toEqual([END]);
+      otherTabSays(false);
+    } finally {
+      await refuse();
+    }
+    expectCall(false);
+    expectNoNote();
+  });
+
+  it('E-6 belongs to the chat it was pressed in, also when the write fails after he has left it, and a Start that fails elsewhere leaves it', async () => {
+    await openLive();
+    const refuse = hold();
+    try {
+      await pressEnd();
+      expect(writes(), 'premise: the End is waiting').toEqual([END]);
+      await showThread(T_X2);
+      expect(callsTo(`GET /api/threads/${T_X2}/messages`), 'premise: the other thread is open').not.toHaveLength(0);
+    } finally {
+      await refuse();
+    }
+    expectCall(false);
+    expectNoNote();
+    expect(mocks.stopCameraStream, 'the camera stops').toHaveBeenCalledTimes(1);
+
+    await showThread(null);
+    expectCall(true);
+    expectNote('end');
+
+    await showThread(T_X2);
+    expectCall(false);
+    expectNoNote();
+    installed().route(PATCH_X2, REFUSED);
+    await press('Audio');
+    expect(callsTo(PATCH_X2), 'premise: a Start was sent there').toHaveLength(1);
+    expectNote('start');
+    await showThread(null);
+    expectCall(true);
+    expectNote('end');
+  });
+
+  it('E-7 goes for good when the call ends while another thread is on screen', async () => {
+    await openLive();
+    await pressEnd();
+    expect(writes(), 'premise: one End was sent').toEqual([END]);
+    expectNote('end');
+
+    await showThread(T_X2);
+    otherTabSays(false);
+    await showThread(null);
+    expectCall(false);
+    expectNoNote();
+
+    otherTabSays(true);
+    await pass();
+    expectCall(true);
+    expectNoNote();
+  });
+
+  it('E-8 a confirmed End leaves the note of a Start that failed late in another chat', async () => {
+    await openLive();
+    await showThread(T_X2);
+    expectCall(false);
+    const refuse = hold(PATCH_X2);
+    try {
+      await press('Audio');
+      expect(callsTo(PATCH_X2).map((call) => call.body), 'premise: the Start is waiting').toEqual([START]);
+      await showThread(null);
+    } finally {
+      await refuse();
+    }
+    expectCall(true);
+    expectNoNote();
+
+    installed().route(PATCH, ended);
+    await pressEnd();
+    expect(writes(), 'premise: one End was sent').toEqual([END]);
+    expectCall(false);
+    expectNoNote();
+
+    await showThread(T_X2);
+    expectCall(false);
+    expectNote('start');
   });
 });

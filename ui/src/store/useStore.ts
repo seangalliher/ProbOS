@@ -47,6 +47,8 @@ import {
   type CommunicationsSettings, type RankChange, type RankSetting,
 } from './communicationsSettings';
 import { EMPTY_WORK_TAB_FORMS, postWorkItem, type WorkItemOutcome, type WorkTabForms } from './workTabForms';
+import { jsonPost, readJson } from '../utils/crewScopeFetch';
+import { BILL_NOT_SENT, billActivation, type BillActivation } from './billActivation';
 
 // AD-562: Knowledge Browser types
 import type {
@@ -1122,7 +1124,7 @@ export interface HXIState {
   // Bill System actions (AD-618d)
   fetchBillDefinitions: () => Promise<void>;
   fetchBillInstances: (status?: string) => Promise<void>;
-  activateBill: (billId: string, context?: Record<string, unknown>) => Promise<any>;
+  activateBill: (billId: string, context?: Record<string, unknown>) => Promise<BillActivation>;
   selectBillInstance: (instanceId: string | null) => void;
 }
 
@@ -3319,20 +3321,24 @@ export const useStore = create<HXIState>((set, get) => ({
     } catch { /* log-and-degrade */ }
   },
 
+  // BF-1211 (#2034 F504): gives the new instance's id, or the text that the bill's card shows, and does not reject. The headers
+  // of an OK answer start the list read, before the body is read: a body that hangs does not keep the list back. The list is
+  // not awaited: one that fails or hangs does not hold back the answer.
   activateBill: async (billId: string, context?: Record<string, unknown>) => {
+    let sending: Promise<Response>;
     try {
-      const res = await fetch('/api/bills/activate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bill_id: billId, context: context ?? {} }),
-      });
-      if (res.ok) {
-        await get().fetchBillInstances();
-        const instance = await res.json();
-        return instance;
-      }
-    } catch { /* log-and-degrade */ }
-    return null;
+      sending = jsonPost('/api/bills/activate', { bill_id: billId, context: context ?? {} });
+    } catch {
+      return BILL_NOT_SENT; // thrown before the request, as for a `context` that is not JSON
+    }
+    let response: Response;
+    try {
+      response = await sending;
+    } catch {
+      return billActivation({ ok: false, status: null, body: null });
+    }
+    if (response.ok) void get().fetchBillInstances();
+    return billActivation({ ok: response.ok, status: response.status, body: await readJson(response) });
   },
 
   selectBillInstance: (instanceId: string | null) => {
