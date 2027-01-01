@@ -2,7 +2,7 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-31
 
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2027-01-01: after round 1 of the contract review (three findings, which the Architect held true against the tree: a request ledger for each new case, the settlement of E-2's held request and queued answer on a failing path, and the focus statements); the production block, the mutation rows and the red table are as first written. Round 2, of the delta, was READY with no finding.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6), 2027-01-01: after round 1 of the contract review (three findings, which the Architect held true against the tree: a request ledger for each new case, the settlement of E-2's held request and queued answer on a failing path, and the focus statements); the production block, the mutation rows and the red table are as first written. Round 2, of the delta, was READY with no finding. After the code review (round 1, one P4 finding, verified by the orchestrator) the comment that TA-1 adds and one sentence of section 4 say that E-2 also gives New Chat a recording presenter.
 
 **Status:** revision 1, after round 2 of the contract review
 **Issue:** #2034 (F305). It stays open.
@@ -94,7 +94,7 @@ The body keeps its hooks, their order and everything it draws.
 
 ## 4. Tests
 
-All three blocks are in TA, the component's own file. It has the real store and the real New Chat, with only `createThread` doubled. Each SEARCH occurs once.
+All three blocks are in TA, the component's own file. It has the real store and the real New Chat, with `createThread` doubled and, in E-2 only, a recording destination presenter. Each SEARCH occurs once.
 
 **TA-1.**
 
@@ -104,6 +104,7 @@ All three blocks are in TA, the component's own file. It has the real store and 
 =======
 // the locked host chip, modal close, clickability, and the HXI no-emoji guard.
 // BF-1202 (the last describe): New Chat goes when the room changes to another crew member.
+// Only E-2 also gives New Chat a recording DestinationPresenter; the rest of the file doubles only createThread.
 >>>>>>> REPLACE
 ```
 
