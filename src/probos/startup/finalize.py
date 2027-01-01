@@ -4561,7 +4561,9 @@ def _wire_ward_room_read_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
     from probos.cognitive.journal import CognitiveJournal
     from probos.cognitive.ward_room_read_shadow import WardRoomReadShadow
 
-    if config.proactive_cognitive.ward_room_read_positions not in ("count", "saved"):
+    # AD-1454 (#2325): a perception receipt takes the rows of the channels from this counter, so it is wanted then too.
+    wanted = config.proactive_cognitive
+    if wanted.ward_room_read_positions not in ("count", "saved") and wanted.perception_receipts_enabled is not True:
         return None
     journal = getattr(runtime, "cognitive_journal", None)
     if not runtime.ward_room or not issubclass(type(journal), CognitiveJournal):
@@ -4569,6 +4571,24 @@ def _wire_ward_room_read_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
         return None
     logger.info("AD-1438: counting Ward Room posts marked read but never shown (/api/journal/ward-room-reads)")
     return WardRoomReadShadow(journal=journal, ward_room=runtime.ward_room)
+
+
+def _wire_perception_receipts(*, runtime: Any, config: "SystemConfig") -> Any:
+    """AD-1454 (#2325): the writer of receipts, when ``proactive_cognitive.perception_receipts_enabled`` is True.
+
+    Needs a real ``CognitiveJournal`` (a mock is not one). Returns None otherwise, and then no receipt is written.
+    """
+    from probos.cognitive.journal import CognitiveJournal
+    from probos.cognitive.perception_receipts import PerceptionReceipts
+
+    if config.proactive_cognitive.perception_receipts_enabled is not True:
+        return None
+    journal = getattr(runtime, "cognitive_journal", None)
+    if not issubclass(type(journal), CognitiveJournal):
+        logger.warning("AD-1454: perception receipts are on, but there is no cognitive journal; none are written")
+        return None
+    logger.info("AD-1454: each proactive think leaves a perception receipt (/api/journal/perception-receipts)")
+    return PerceptionReceipts(journal=journal)
 
 
 def _wire_crew_attention_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
@@ -4914,9 +4934,12 @@ async def finalize_startup(
             build_divergence_conflicts(config.belief_revision, registry=runtime.registry)
         )
         proactive_loop.set_ward_room_read_shadow(_ward_room_reads)  # AD-1438: None (the default setting) counts nothing
+        # AD-1454 (#2325): None (the default setting) writes no receipt.
+        proactive_loop.set_perception_receipts(_wire_perception_receipts(runtime=runtime, config=config))
         # BF-1174 (#2312): only "saved" reads from the saved position; it does not need the counter to be there.
         proactive_loop.set_read_from_saved_position(config.proactive_cognitive.ward_room_read_positions == "saved")
         proactive_loop.set_context_ages(config.proactive_cognitive.context_ages_enabled)  # AD-1444 (#2316)
+        proactive_loop.set_vessel_clock(getattr(runtime, "vessel_clock", None))  # AD-1453 (#2316)
         await proactive_loop.start()
         logger.info("proactive-cognitive-loop started (interval=%ss)", config.proactive_cognitive.interval_seconds)
 

@@ -91,6 +91,7 @@ Limit: the first pattern sees a subtraction from `time.time()`, `now` or `_now` 
 | `src/probos/substrate/event_log.py` | `prune`, the age limit of events (`retention_cutoff`) | BF-1180 |
 | `src/probos/cognitive/journal.py` | `prune`, the age limit of all seven tables it prunes | BF-1180 |
 | `src/probos/ward_room/threads.py` | `_select_pruneable`, the age limit of threads; the interval between passes stays calendar time | BF-1180 |
+| `src/probos/cognitive/context_ages.py` | `item_age`, how long the ship ran since an item of the review prompt was made, said beside its wall-clock age when recorded stops overlap that age by a second or more | AD-1453 |
 
 ## Found by other searches (not in the tripwire)
 

@@ -10,6 +10,30 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1454 -- a perception receipt is a set of rows in the table that counts Ward Room reads (2027-01-01, #2325)
+
+**Decision.** What a proactive think was given is recorded in `ward_room_reads`: one row for each source, and the counter's row for each channel. The rows of a think share the agent and the time of the read, and carry the cycle's id. There is no second table. A think that was skipped has no receipt; its counts are read beside the receipts, in a part of their own.
+
+**It is a record and no proof.** No hash is stored, and no fingerprint. The Ward Room has no hash chain, so a log of chain heads alone would not tell two views of it apart. The last slice of the issue takes the newest item of each source and computes a label from those when a receipt is read: equal for equal views, not stored, and no proof.
+
+**It claims no completeness.** A full list is marked as full, and what stands behind it is not counted. Without saved read positions, a channel's row says where the marker stands and how many posts it passed unshown.
+
+**Ids, times and counts, never text.** An erase has nothing to take from a receipt. No crew tool reads it.
+
+**Rejected.** A table of its own; a second read that counts older alerts and events; the ids of the posts shown; a measure of use, which is left to the epic (#2310).
+
+### AD-1453 -- "complete up to" is the time of a reading, and a reading counts once a think has answered (2027-01-01, #2316)
+
+**Decision.** For each agent and source the proactive loop keeps when the last reading without an error was taken that an answered think had. A source that fails says how old that reading is. The time is taken before the first read, and a reading that ended in no answer does not count, as a read position does not move (BF-1174). It is kept before the think awaits anything else, so that a pause of the loop does not lose it.
+
+**It is no claim of completeness.** The record says when a source was read. What was left out of it, and how far a Ward Room channel was read, stays with the read positions of #2312.
+
+**A store that is not open was not read.** The event log answers with an empty list when it has no connection, and the gather counts that as a failure.
+
+**Active time appears where it differs.** An age stays wall-clock time. An age that overlaps a recorded stop of the ship by a second or more also says how long the ship ran since then. Where the two would read the same, both are told to the second.
+
+**Rejected.** A line for each good reading; the record in a table, because the receipts of #2325 will hold it; one record for the whole ship; a second setting.
+
 ### AD-1451 -- a model change is followed by an announced test, and its result is a record with no power ([date], #1946)
 
 **Decision.** A member's latest change without a result gets one check, by itself, in the background. The qualification harness runs it in an announced session: an identity test that compares her own words with the ship's record, the character test against her seed, recall and confabulation, and the tests of her department. The states are `waiting`, `passed`, `not passed` and `incomplete`.

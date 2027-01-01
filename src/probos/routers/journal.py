@@ -93,8 +93,9 @@ async def journal_ward_room_reads(
     ``never_shown`` is ``missed`` minus ``recovered``: passed in this window and not shown or pushed up to now. A
     correction counts in the window of its miss. ``missed_no_think`` is the part of ``missed`` from thinks that were
     skipped or failed, before any correction. A think counts at most the newest 500 items of a channel, so a marker that
-    passed more of them is undercounted. ``mode`` is the setting now: ``off`` adds no count, so zeros under it mean
-    nothing. Rows made before it was turned off stay in the journal until it prunes them as usual, but only the rows it
+    passed more of them is undercounted. ``mode`` is the setting now: ``off`` adds no count unless perception receipts
+    are on (AD-1454), so zeros under it mean nothing without them. Rows made before it was turned off stay in the
+    journal until it prunes them as usual, but only the rows it
     still holds from the last ``hours`` are reported. ``available`` is False without a started journal or when its read
     raises an Exception.
     """
@@ -116,6 +117,46 @@ async def journal_ward_room_reads(
     return {
         **base, "available": True, "items": sum(row["items"] for row in rows),
         "never_shown": sum(row["never_shown"] for row in rows), "channels": rows,
+    }
+
+
+@router.get("/perception-receipts")
+async def journal_perception_receipts(
+    hours: int = Query(24, ge=1, le=MAX_WINDOW_HOURS),
+    agent_id: str = Query("", max_length=200),
+    limit: int = Query(200, ge=1, le=1000),
+    runtime: Any = Depends(get_runtime),
+) -> dict[str, Any]:
+    """AD-1454 (#2325): what each proactive think of the last ``hours`` (1 to 168, default 24) was given, newest first.
+
+    In ``receipts`` a think has one row for each source that was read (``source``, an empty ``channel_id``) and one for
+    each Ward Room channel with posts that waited. ``read_up_to`` of a source is its last reading without an error, and of
+    a channel where the read marker stands; ``missed`` says what that marker passed unshown. ``at_limit`` is 1 when the
+    list was full, so that older items may stand behind it, and null when the row cannot say. ``cycle_id`` is the
+    ``correlation_id`` of the journal's model calls.
+
+    ``without_receipt`` holds the counter's other rows, which are no receipts: of a think that was skipped or that ended
+    while receipts were off, and corrections (``recovery``), whose ``recovered`` takes misses back at the time of the row
+    that recorded them. The channel rows of both parts, summed per agent and channel, are the numbers of
+    /ward-room-reads for the same window, as long as ``limit_reached`` is False: ``limit`` counts the rows of both parts,
+    and True means that older ones may be missing.
+
+    ``enabled`` is the setting now. ``available`` is False without a started journal, without the columns of a receipt,
+    or when the read raises.
+    """
+    until = time.time()
+    since = until - hours * 3600.0
+    journal = runtime.cognitive_journal
+    rows = await journal.get_perception_rows(since, until, agent_id=agent_id, limit=limit) if journal else None
+    found = rows or []
+    return {
+        "hours": hours,
+        "window": {"since": since, "until": until},
+        "enabled": runtime.config.proactive_cognitive.perception_receipts_enabled,
+        "available": rows is not None,
+        "limit_reached": len(found) >= limit,
+        "receipts": [row for row in found if row["read_at"] is not None],
+        "without_receipt": [row for row in found if row["read_at"] is None],
     }
 
 

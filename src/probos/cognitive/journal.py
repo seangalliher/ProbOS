@@ -290,6 +290,18 @@ CREATE INDEX IF NOT EXISTS idx_ward_room_reads_at ON ward_room_reads(at);
 _WARD_ROOM_READ_COLUMNS = (
     "at", "agent_id", "channel_id", "outcome", "items", "shown", "left_out", "pushed", "missed", "recovered",
 )
+# AD-1454 (#2325): what a perception receipt adds to that table, which then holds rows for other sources than the Ward
+# Room too: the column, the statement that adds it, and its value in a row that belongs to no receipt. Ids, times, flags
+# and one of three words; no text of a post, an alert or an event. ``start`` adds them to a new table and to an older one.
+_RECEIPT_COLUMNS: tuple[tuple[str, str, Any], ...] = (
+    ("source", "ALTER TABLE ward_room_reads ADD COLUMN source TEXT NOT NULL DEFAULT 'ward_room'", "ward_room"),
+    ("cycle_id", "ALTER TABLE ward_room_reads ADD COLUMN cycle_id TEXT NOT NULL DEFAULT ''", ""),
+    ("read_at", "ALTER TABLE ward_room_reads ADD COLUMN read_at REAL", None),
+    ("read_up_to", "ALTER TABLE ward_room_reads ADD COLUMN read_up_to REAL", None),
+    ("read_failed", "ALTER TABLE ward_room_reads ADD COLUMN read_failed INTEGER NOT NULL DEFAULT 0", 0),
+    ("at_limit", "ALTER TABLE ward_room_reads ADD COLUMN at_limit INTEGER", None),
+)
+_RECEIPT_DEFAULTS: dict[str, Any] = {name: default for name, _statement, default in _RECEIPT_COLUMNS}
 
 
 class CognitiveJournal:
@@ -297,6 +309,8 @@ class CognitiveJournal:
 
     #: AD-1438 (#2311): True once start() has made the ward_room_reads table; without it nothing is written or pruned there.
     _has_ward_room_reads = False
+    #: AD-1454 (#2325): True once that table has the columns of a perception receipt; without them none is written.
+    _has_receipt_columns = False
 
     def __init__(self, db_path: str | None = None, connection_factory: ConnectionFactory | None = None) -> None:
         self.db_path = db_path
@@ -383,7 +397,30 @@ class CognitiveJournal:
             self._has_ward_room_reads = True
         except Exception:
             logger.warning("AD-1438: the ward_room_reads table could not be made; no read is counted", exc_info=True)
+        await self._add_receipt_columns()
         await self._db.commit()
+
+    async def _add_receipt_columns(self) -> None:
+        """AD-1454 (#2325): give ward_room_reads the columns of a perception receipt that it does not have yet.
+
+        A new journal and an older one take the same steps, and ``start`` commits. On a failure the journal goes on
+        starting: the read counts of AD-1438 are written as before, and no receipt is.
+        """
+        self._has_receipt_columns = False
+        if not self._has_ward_room_reads:
+            return
+        try:
+            cursor = await self._db.execute("PRAGMA table_info(ward_room_reads)")
+            present = {row[1] for row in await cursor.fetchall()}
+            for name, statement, _default in _RECEIPT_COLUMNS:
+                if name not in present:
+                    await self._db.execute(statement)
+            self._has_receipt_columns = True
+        except Exception:
+            logger.warning(
+                "AD-1454: ward_room_reads could not take the columns of a receipt; no perception receipt is written",
+                exc_info=True,
+            )
 
     async def _migrate_ad700b(self) -> None:
         """AD-700b: Add level + level_rank columns to journal if missing."""
@@ -780,16 +817,53 @@ class CognitiveJournal:
         without a started journal or its table, without rows, or when the write raised, which is logged at DEBUG)."""
         if not self._db or not self._has_ward_room_reads or not rows:
             return 0
-        one_row = "(" + ", ".join("?" * len(_WARD_ROOM_READ_COLUMNS)) + ")"
-        head = "INSERT INTO ward_room_reads (" + ", ".join(_WARD_ROOM_READ_COLUMNS) + ") VALUES "
+        columns: tuple[str, ...] = _WARD_ROOM_READ_COLUMNS
+        if self._has_receipt_columns and any(_RECEIPT_DEFAULTS.keys() & row.keys() for row in rows):
+            columns += tuple(_RECEIPT_DEFAULTS)  # AD-1454: at least one of the rows belongs to a receipt
+            rows = [{**_RECEIPT_DEFAULTS, **row} for row in rows]
+        one_row = "(" + ", ".join("?" * len(columns)) + ")"
+        head = "INSERT INTO ward_room_reads (" + ", ".join(columns) + ") VALUES "
         try:
-            values = [row[column] for row in rows for column in _WARD_ROOM_READ_COLUMNS]
+            values = [row[column] for row in rows for column in columns]
             await self._db.execute(head + ", ".join([one_row] * len(rows)), values)
             await self._db.commit()
         except Exception:
             logger.debug("AD-1438: the Ward Room read counts were not recorded", exc_info=True)
             return 0
         return len(rows)
+
+    async def record_perception_receipts(self, rows: list[dict[str, Any]]) -> int:
+        """AD-1454 (#2325): append one think's receipt, a row for each source, in one statement; returns how many rows
+        were written. As ``record_ward_room_reads``, and 0 when the table does not have the columns of a receipt."""
+        return await self.record_ward_room_reads(rows) if self._has_receipt_columns else 0
+
+    async def get_perception_rows(
+        self, since: float, until: float, *, agent_id: str = "", limit: int = 200,
+    ) -> list[dict[str, Any]] | None:
+        """AD-1454 (#2325): the rows of ward_room_reads of ``since`` to ``until``, the newest first.
+
+        The rows of one receipt share ``agent_id`` and ``read_at``. A row without a channel is one source, and a row with
+        one is a Ward Room channel, from the counter (AD-1438). A row whose ``read_at`` is None belongs to no receipt: a
+        think that was skipped, or that ended while receipts were off, or a correction. ``agent_id`` "" means every agent.
+        ``limit`` counts rows, so the last receipt can be cut. None without a started journal, without the columns of a
+        receipt, or when the SELECT raises (logged at DEBUG).
+        """
+        if not self._db or not self._has_receipt_columns:
+            return None
+        try:
+            cursor = await self._db.execute(
+                """SELECT at, agent_id, cycle_id, outcome, source, channel_id, read_at, read_up_to, read_failed, items,
+                          shown, left_out, at_limit, pushed, missed, recovered
+                   FROM ward_room_reads
+                   WHERE at >= ? AND at < ? AND (? = '' OR agent_id = ?)
+                   ORDER BY at DESC, rowid ASC
+                   LIMIT ?""",
+                (since, until, agent_id, agent_id, limit),
+            )
+            return [dict(row) for row in await cursor.fetchall()]
+        except Exception:
+            logger.debug("AD-1454: the perception receipts query failed; they are given as unavailable", exc_info=True)
+            return None
 
     async def get_ward_room_read_totals(self, since: float, until: float) -> list[dict[str, Any]] | None:
         """AD-1438 (#2311): the read counts of ``since`` to ``until`` summed per agent and channel.
@@ -805,7 +879,7 @@ class CognitiveJournal:
                           SUM(pushed) AS pushed, SUM(missed) AS missed, SUM(recovered) AS recovered,
                           SUM(CASE WHEN outcome = 'thought' THEN 0 ELSE missed END) AS missed_no_think
                    FROM ward_room_reads
-                   WHERE at >= ? AND at < ?
+                   WHERE at >= ? AND at < ? AND channel_id != ''
                    GROUP BY agent_id, channel_id
                    ORDER BY agent_id, channel_id""",
                 (since, until),

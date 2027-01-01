@@ -21,7 +21,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Final
 
-from probos.ward_room.unread import ResponseLog, awaiting_items
+from probos.ward_room.unread import MAX_WINDOW_ITEMS, ResponseLog, awaiting_items
 
 if TYPE_CHECKING:
     from probos.cognitive.journal import CognitiveJournal
@@ -44,10 +44,13 @@ MAX_CORRECTIONS: Final = 64
 _COUNTS: Final = ("items", "shown", "left_out", "pushed", "missed", "recovered")
 
 
-def _row(at: float, agent_id: str, channel_id: str, outcome: str, **counts: int) -> dict[str, Any]:
-    """One row for ``CognitiveJournal.record_ward_room_reads``; a count that is not given is 0."""
+def read_row(at: float, agent_id: str, channel_id: str, outcome: str, **values: Any) -> dict[str, Any]:
+    """One row for ``CognitiveJournal.record_ward_room_reads``; a count that is not given is 0.
+
+    AD-1454: ``values`` can also hold columns of a perception receipt.
+    """
     ids = {"at": at, "agent_id": agent_id, "channel_id": channel_id, "outcome": outcome}
-    return {**ids, **dict.fromkeys(_COUNTS, 0), **counts}
+    return {**ids, **dict.fromkeys(_COUNTS, 0), **values}
 
 
 class WardRoomReadShadow:
@@ -94,6 +97,7 @@ class WardRoomReadShadow:
         left_out: Collection[str] = frozenset(),
         not_waiting: Collection[str] = frozenset(),
         floors: Mapping[str, tuple[float, str]] | None = None,
+        receipt: Mapping[str, Any] | None = None,
     ) -> None:
         """Count what each marker passed since ``before``, and write the corrections that wait, of any agent.
 
@@ -104,6 +108,10 @@ class WardRoomReadShadow:
         forgotten answers. So BF-1174 also hands over what its own list held: ``not_waiting``, the posts that did not
         wait for the agent then, and ``floors``, channel id -> the time and id of the oldest item of a full list; the
         agent was told that nothing older was counted. Neither kind is counted. Any other post still is.
+
+        ``receipt`` (AD-1454, #2325) holds the columns that the rows of this think's perception receipt share. Each row
+        then also says where the marker stands now, and whether the list was full, here or in the gather (``floors``), so
+        that older items were not counted. None, and a correction, leave those columns at their defaults.
         """
         try:
             for post_id in shown:
@@ -127,7 +135,11 @@ class WardRoomReadShadow:
                 if not waiting:
                     continue
                 counts, unseen = self._tally(agent_id, waiting, shown, left_out)
-                rows.append(_row(now, agent_id, channel_id, outcome, **counts))
+                place = {} if receipt is None else {
+                    **receipt, "read_up_to": new,
+                    "at_limit": int(floor is not None or len(items) >= MAX_WINDOW_ITEMS),
+                }
+                rows.append(read_row(now, agent_id, channel_id, outcome, **counts, **place))
                 missed.update({(agent_id, post_id): (channel_id, now) for post_id in unseen})
             await self._write(rows)
             for post, miss in missed.items():
@@ -143,7 +155,7 @@ class WardRoomReadShadow:
         taken = [self._recovered.popitem(last=False) for _ in range(min(len(self._recovered), MAX_CORRECTIONS))]
         sums = Counter((agent_id, channel_id, at) for (agent_id, _post_id), (channel_id, at) in taken)
         rows = rows + [
-            _row(at, agent_id, channel_id, READ_RECOVERY, recovered=count)
+            read_row(at, agent_id, channel_id, READ_RECOVERY, recovered=count)
             for (agent_id, channel_id, at), count in sums.items()
         ]
         if not rows:
