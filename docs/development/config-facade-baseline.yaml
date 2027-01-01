@@ -3516,7 +3516,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: dcad3f561506945592e11a6db87326d9df1f20f595ff9deb74c0e92e7bc7af93
+    schema_sha256: b321ffd26d1ce8a6dd7ec0a790bedbcc65d072fbf31c6f5711270abc1fde844a
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
@@ -3913,7 +3913,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 63307fa2a188d15f7b71570994ad33b9b0953679b07c3f5c52ae551564749c2a
+    schema_sha256: aaee04ea2d38d07ec567994e50713c03fc1b3864c443b3c0e41af84537f8f558
     fields:
     - {default: 'False', name: enabled}
     - {default: '5', name: max_agent_rounds}

@@ -3478,6 +3478,7 @@ class ProbOSRuntime:
             secret_masker_fn=lambda: secret_masker_of(self),  # BF-1139 (#1754): None until finalize builds the masker
             notebook_quality_engine=self._notebook_quality_engine,  # AD-1140
             vessel_clock=self.vessel_clock,  # BF-1180: the Ward Room's retention age; started in Phase 4
+            trust_network=self.trust_network,  # AD-1447 (#2320): the rank of a reader of events
             pull_resource_resolver=self.resolve_workforce_pull_resource,
             admission=self.admission_service,  # AD-1346 M3e4d6 (D322): handed to the capability request store's constructor and, from AD-1346 M3e4d8 (D336), the work item store's; None checks nothing
         )

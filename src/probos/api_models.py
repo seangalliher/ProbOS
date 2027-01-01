@@ -235,7 +235,8 @@ class CreatePostRequest(BaseModel):
     body: str
     parent_id: str | None = None
     author_callsign: str = ""
-    origin_ref: str | None = None  # AD-1443 (#2320): post:<id> or record:<path>; 400 if the author cannot read it
+    # AD-1443, AD-1447 (#2320): post:<id>, record:<path> or event:<id>; 400 if the author cannot read it
+    origin_ref: str | None = None
 
 
 class WardRoomPruneRequest(BaseModel):
