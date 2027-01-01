@@ -7,6 +7,10 @@
  * host shapes) and restore it in afterEach. Also verifies the existing System
  * view (heading + ServicesGrid header) is unaffected, and that the System view
  * stays reachable via the engineering-system station launch.
+ *
+ * BF-1216 (its own describe): what the line above the integrations says. Its
+ * doubles are `fetch` and the fake clock. A request that it does not list fails
+ * the case.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup, waitFor, act, fireEvent, within } from '@testing-library/react';
@@ -388,6 +392,106 @@ describe.each([['BridgeSystem', BridgeSystem], ['FullSystem', FullSystem]] as co
     expect(serviceFetch).toHaveBeenCalledTimes(3);
     expect(row()).toHaveTextContent('Connected.');
     expect(region()).not.toHaveTextContent('Integration checks degraded.');
+  });
+});
+
+/* BF-1216 (#2034 F509): an integration that is off in configuration does not make the line say "degraded". The rows have the shape
+ * that `integration_availability` builds (src/probos/routers/readiness.py:67-108). That function never answers `unauthorized` or
+ * `failed`, and never `disabled` for the ontology graph: [failed], [refused] and [six off] guard what the page does with them. */
+describe('the integration summary (BF-1216)', () => {
+  type State = 'initialized' | 'ready' | 'disabled' | 'unauthorized' | 'unavailable' | 'failed';
+  const IDS = ['records', 'knowledge_browser', 'skill_requests', 'ontology_graph', 'spatial_layout', 'nats'];
+  const SERVICES = 'GET /api/system/services';
+  const STATUS = 'GET /api/desktop/status';
+  const ACTIVITY = 'GET /api/wardroom/activity?limit=25&sort=recent';
+  const AVAILABLE = 'Scoped integration observations available.';
+  const DEGRADED = 'Integration checks degraded.';
+  const DRAWN: Record<State, string> = {
+    initialized: 'Initialized. Read operations have not been checked.',
+    ready: 'Connected. JetStream operations have not been checked.',
+    disabled: 'Disabled. Review configuration with the operator.',
+    unauthorized: 'Access denied. Request appropriate access.',
+    unavailable: 'Unavailable. Retry the request.',
+    failed: 'Request failed. Retry the request.',
+  };
+
+  function observation(id: string, state: State) {
+    const feature = id === 'spatial_layout' ? 'spatial_explorer' : id;
+    const disconnected = id === 'nats' && state === 'unavailable';
+    return {
+      state,
+      code: disconnected ? 'nats.disconnected' : state === 'ready' ? 'nats.connected' : `${feature}.${state}`,
+      message: disconnected ? 'Connection unavailable. Retry the request.' : DRAWN[state],
+      retryable: state === 'unavailable',
+      id,
+      scope: id === 'nats' ? 'connection' : 'initialization',
+    };
+  }
+
+  let integrations: ReturnType<typeof observation>[] = [];
+  let asked: string[] = [];
+  let unexpected: string[] = [];
+
+  const network = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const key = `${init?.method ?? 'GET'} ${String(input)}`;
+    asked.push(key);
+    if (key === SERVICES) return res({ services: servicePayload().services, integrations });
+    if (key === STATUS) return res(DESKTOP_OFF);
+    if (key === ACTIVITY) return res({ threads: [] });
+    unexpected.push(key);
+    return res({ detail: 'Not Found' }, false, 404);
+  };
+
+  beforeEach(() => {
+    asked = [];
+    unexpected = [];
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', network);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    expect(unexpected).toEqual([]);
+  });
+
+  /** Mounts the view over the six states, in the order of IDS, and checks the requests and the rows before a case reads the line. */
+  async function open(View: typeof BridgeSystem, states: State[], requests: string[]): Promise<HTMLElement> {
+    integrations = IDS.map((id, index) => observation(id, states[index]));
+    render(<View />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect([...asked].sort(), 'premise: the requests that the view made').toEqual(requests);
+    const region = screen.getByRole('region', { name: 'System services' });
+    expect(
+      within(region).getAllByRole('listitem').map(item => item.textContent?.split('): ')[1]),
+      'premise: what each row says',
+    ).toEqual(states.map(state => DRAWN[state]));
+    return region;
+  }
+
+  const line = (region: HTMLElement): string | undefined => within(region).getByRole('status').textContent?.trim();
+
+  it.each<[string, typeof BridgeSystem, string[]]>([
+    ['BridgeSystem', BridgeSystem, [SERVICES]],
+    ['FullSystem', FullSystem, [STATUS, SERVICES, ACTIVITY]],
+  ])('V-1 [%s] with the shipped settings, three integrations off and the others good, the line does not say degraded', async (_name, View, requests) => {
+    const region = await open(View, ['initialized', 'disabled', 'disabled', 'initialized', 'disabled', 'ready'], requests);
+    expect(line(region)).toBe(AVAILABLE);
+    expect(region).toHaveTextContent('Integration observations: 5 initialization checks, 1 current connection check.');
+  });
+
+  it.each<[string, State[], string]>([
+    ['nothing off', ['initialized', 'initialized', 'initialized', 'initialized', 'initialized', 'ready'], AVAILABLE],
+    ['five off', ['disabled', 'disabled', 'disabled', 'initialized', 'disabled', 'disabled'], AVAILABLE],
+    ['six off', ['disabled', 'disabled', 'disabled', 'disabled', 'disabled', 'disabled'], AVAILABLE],
+    ['nats down', ['initialized', 'disabled', 'disabled', 'initialized', 'disabled', 'unavailable'], DEGRADED],
+    ['no service', ['initialized', 'unavailable', 'disabled', 'initialized', 'disabled', 'ready'], DEGRADED],
+    ['failed', ['failed', 'disabled', 'disabled', 'initialized', 'disabled', 'ready'], DEGRADED],
+    ['refused', ['unauthorized', 'disabled', 'disabled', 'initialized', 'disabled', 'ready'], DEGRADED],
+  ])('V-2 [%s] the line follows the states', async (_label, states, expected) => {
+    expect(line(await open(BridgeSystem, states, [SERVICES]))).toBe(expected);
   });
 });
 

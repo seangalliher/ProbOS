@@ -134,9 +134,10 @@ export function useServiceStatus(): ServiceStatusResult {
     return { id, label: LABELS[id], scope: id === 'nats' ? 'connection' : 'initialization', state, message: integrationMessage(state) };
   });
   const successful = resource.status === 'ready' || resource.status === 'empty';
+  // BF-1216 (#2034 F509): an integration that is off in configuration is not degraded; its own row says "Disabled."
   const summary = !successful ? resourceMessage(resource.status)
     : !observations ? 'Integration readiness unknown.'
-      : observations.some(entry => entry.state !== 'initialized' && entry.state !== 'ready')
+      : observations.some(entry => entry.state !== 'initialized' && entry.state !== 'ready' && entry.state !== 'disabled')
         ? 'Integration checks degraded.' : 'Scoped integration observations available.';
   return {
     resource, services, integrations, summary, paused,
