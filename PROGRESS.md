@@ -1,5 +1,14 @@
 # ProbOS Progress
 
+**AD-1453 (2027-01-01), #2316 -- a source that could not be read says how old the agent's last reading is, and an age shows a stop of the ship.** Slice A2a; #2316 stays open.
+- **Why.** After AD-1444 a failed source had the same line after one minute and after three hours, an event log that was not open looked like a quiet ship, and an age after a stasis read as neglect.
+- **Change.** The line of a failed source gives the age of the last reading that an answered think of that agent had, or says that there is none since the ship started. An event log that is not open counts as a failed read. An age that overlaps a recorded stop by a second or more also says how long the ship ran since then.
+- **Setting.** `proactive_cognitive.context_ages_enabled`, as before, off by default; off at the start of the ship, the prompts are unchanged.
+- **Limits.** It says when a source was read, and not that the agent saw all of it. The record is in memory and starts again with the ship.
+- **Also.** An integer time that no float can hold gives "age unknown" and no error (found in AD-1444).
+- **Left on the issue.** The check before a reply and the time the thinking took (A2b); tool readings (B1); the five qualities, sent and seen (B2); the live count.
+- **Shown by.** `tests/test_ad1453_source_readings.py`.
+
 **AD-1450 (2027-01-01), #1946 -- a crew member's model change is found at the start, recorded and told.** Slice 1 of two; #1946 stays open for the battery.
 - **Why.** A line in the configuration file gave a crew member another model, and neither she, her service record nor the Captain was told.
 - **Change.** Each start compares the models that her calls ask for first with her latest row in `crew_model_records` (`acm.db`). A difference is a new row with both names, a notice in her own context, an entry for the Counselor, and one Bridge alert for each different change that names everybody it concerns.

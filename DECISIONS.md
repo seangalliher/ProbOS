@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1453 -- "complete up to" is the time of a reading, and a reading counts once a think has answered (2027-01-01, #2316)
+
+**Decision.** For each agent and source the proactive loop keeps when the last reading without an error was taken that an answered think had. A source that fails says how old that reading is. The time is taken before the first read, and a reading that ended in no answer does not count, as a read position does not move (BF-1174). It is kept before the think awaits anything else, so that a pause of the loop does not lose it.
+
+**It is no claim of completeness.** The record says when a source was read. What was left out of it, and how far a Ward Room channel was read, stays with the read positions of #2312.
+
+**A store that is not open was not read.** The event log answers with an empty list when it has no connection, and the gather counts that as a failure.
+
+**Active time appears where it differs.** An age stays wall-clock time. An age that overlaps a recorded stop of the ship by a second or more also says how long the ship ran since then. Where the two would read the same, both are told to the second.
+
+**Rejected.** A line for each good reading; the record in a table, because the receipts of #2325 will hold it; one record for the whole ship; a second setting.
+
 ### AD-1450 -- a model change is an event of her service record, and she is told of it (2027-01-01, #1946)
 
 **Decision.** A crew member's models are the names that her calls ask for first, one per text tier, by the same router functions that the model client asks; a tier that the cost ceiling refuses is passed over as the client does. A start that finds other names than her record holds writes a row in `acm.db`, puts a notice beside her start orientation, gives the Counselor an entry without a duty, and posts one Bridge alert for each different change. Two spellings of one name are no change.
