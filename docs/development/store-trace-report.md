@@ -257,7 +257,7 @@ A basis speaks of SQL statements: `probos reset` can delete the whole file, and 
 |---|---|---|---|---|
 | {} | update | probos.ward_room.messages | MessageStore.endorse | 1 |
 
-**The statement is handed over in a name or by an expression: 263 calls of execute, executemany or executescript, in 92 modules.** Some are no database calls. A statement that is a string of this source is read where it is written, so it is in the tables above. One that comes from a file, a database or a person is not.
+**The statement is handed over in a name or by an expression: 264 calls of execute, executemany or executescript, in 92 modules.** Some are no database calls. A statement that is a string of this source is read where it is written, so it is in the tables above. One that comes from a file, a database or a person is not.
 
 **Not counted, and not seen:**
 
