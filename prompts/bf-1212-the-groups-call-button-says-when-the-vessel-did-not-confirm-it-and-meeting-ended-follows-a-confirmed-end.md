@@ -2,9 +2,9 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2027-01-01
 
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6) and the HXI orchestrator, 2027-01-01, in two rounds of the contract review. Revision 1 (32 hunks) after round 1 (eight findings: two P2, two P3 and four P4, each held true by the orchestrator and against the tree by the Architect): the mutation table had no File column, which the campaign's runner needs; the note that a reply sets was cleared by the effect of the same flag change, so a note now clears only when the flag reaches the state that the press asked for (the new case L-3 and the new row 17; the order of React's updates was settled by reading the installed source in round 2); a sixth test file imports the header (Run B counts 73); "a body that is not a thread" became "not JSON or has no string `id`"; the test file's header names both doubles; two censuses were recounted (15 vessel lines, four browser specs); the layout text names the longest word and the conversion modal; "share no changed production or test file". Revision 2 after round 2 (two P4 text findings, repaired by the orchestrator: the vessel also answers 503 when its store is unavailable, and closing the conversion modal does not bring back a note that was cleared meanwhile), and a third P4 text repair by the orchestrator, found with BF-1213's round 2: an answer that holds only an `id` is stored under the `id` that it carries.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6) and the HXI orchestrator, 2027-01-01, in two rounds of the contract review and one round of the code review. Revision 1 (32 hunks) after round 1 (eight findings: two P2, two P3 and four P4, each held true by the orchestrator and against the tree by the Architect): the mutation table had no File column, which the campaign's runner needs; the note that a reply sets was cleared by the effect of the same flag change, so a note now clears only when the flag reaches the state that the press asked for (the new case L-3 and the new row 17; the order of React's updates was settled by reading the installed source in round 2); a sixth test file imports the header (Run B counts 73); "a body that is not a thread" became "not JSON or has no string `id`"; the test file's header names both doubles; two censuses were recounted (15 vessel lines, four browser specs); the layout text names the longest word and the conversion modal; "share no changed production or test file". Revision 2 after round 2 (two P4 text findings, repaired by the orchestrator: the vessel also answers 503 when its store is unavailable, and closing the conversion modal does not bring back a note that was cleared meanwhile), and a third P4 text repair by the orchestrator, found with BF-1213's round 2: an answer that holds only an `id` is stored under the `id` that it carries. Revision 3 (15 hunks, in the new test file TA and in the text: the code of the header does not change) after round 1 of the code review (one P3 finding, about the new test file): 12 of the 19 runs that pass the recording `onCallStarted` did not look at what it recorded, so a confirmed End that told PC of a started call would have passed; each of them now asserts it, and row 18 is new.
 
-**Status:** revision 2, after round 2 of the contract review: final
+**Status:** revision 3, after round 1 of the code review
 **Issue:** #2034 (F501, and the test gap F95). It stays open.
 **Depends on:** BF-1027 (the notice between tabs) and BF-1200 (the form of the note), both merged.
 **Tests:** 20 new runs in 1 new file. One existing case is reversed.
@@ -31,7 +31,7 @@ The group button shows only an icon. "Start call" and "End call" are its accessi
 
 | Blocks | New runs | On the base | Mutation rows | Whole suite, this change alone on the read tree |
 |---|---|---|---|---|
-| GH-1 to GH-6, TT-1 to TT-3, TA | 20 | 17 fail, 3 pass; the reversed case of TT fails | 1 to 17 | 632 files, 7,875 passed, 1 skipped (predicted) |
+| GH-1 to GH-6, TT-1 to TT-3, TA | 20 | 17 fail, 3 pass; the reversed case of TT fails | 1 to 18 | 632 files, 7,875 passed, 1 skipped (predicted) |
 
 ## 1. Problem
 
@@ -307,7 +307,7 @@ interface GroupChatHeaderProps {
 
 **Why a new file.** The four `GroupChatHeader*.test.tsx` files replace TH with a module double, each with its own list of functions. The new cases need the real TH over real answers, and a ledger of the requests.
 
-**Its two doubles.** `fetch`, and a recording `onCallStarted`. The second stands for PC's `claimStartedCall` (PC:1215-1220). It leaves out the checks of the mount and of the open thread, and it takes no call.
+**Its two doubles.** `fetch`, and a recording `onCallStarted`. The second stands for PC's `claimStartedCall` (PC:1215-1220). It leaves out the checks of the mount and of the open thread, and it takes no call. Every case that passes it asserts what it recorded: one call in S-2, none in the others. H-1 does not pass it. On the base an End does not call it either (GH:130), so these assertions hold there too.
 
 ```tsx
 /** BF-1212 (#2034 F501): the group's call button says what the vessel did not confirm, and "Meeting ended" follows a confirmed End.
@@ -464,6 +464,7 @@ describe('BF-1212: the call button of a group', () => {
     expect(ledger(), 'no line in the chat').toEqual([END]);
     expectNote(END_NOTE);
     expectButton(true);
+    expect(started).toEqual([]);
   });
 
   it.each([['kept', appended], ['refused', REFUSED]] as const)('E-2 [line %s] a confirmed End is written first, then the line', async (_label, answer) => {
@@ -474,6 +475,7 @@ describe('BF-1212: the call button of a group', () => {
     expect(ledger()).toEqual([END, LINE]);
     expectButton(false);
     expectNoNote();
+    expect(started).toEqual([]);
   });
 
   it.each(['503', 'null', 'no answer', 'unchanged'] as const)('S-1 [%s] a Start that is not confirmed says so', async (failure) => {
@@ -519,6 +521,7 @@ describe('BF-1212: the call button of a group', () => {
     expectNoNote();
     expectButton(false);
     expect(ledger()).toEqual([END, END, END, LINE]);
+    expect(started).toEqual([]);
   });
 
   it.each([['End', true], ['Start', false]] as const)('L-1 [%s] the note goes when another tab does it, and stays away when that is undone', async (_label, live) => {
@@ -533,6 +536,7 @@ describe('BF-1212: the call button of a group', () => {
     otherTabSays(live);
     expectNoNote();
     expect(ledger()).toEqual([live ? END : START]);
+    expect(started).toEqual([]);
   });
 
   it.each([['End', true], ['Start', false]] as const)('L-2 [%s] says nothing when another tab has done it by the time the write fails', async (_label, live) => {
@@ -548,6 +552,7 @@ describe('BF-1212: the call button of a group', () => {
     expect(ledger()).toEqual([live ? END : START]);
     expectNoNote();
     expectButton(!live);
+    expect(started).toEqual([]);
   });
 
   it.each([['End', true], ['Start', false]] as const)('L-3 [%s] says so when the answer still carries the old state, although another tab had done it', async (_label, live) => {
@@ -578,6 +583,7 @@ describe('BF-1212: the call button of a group', () => {
     }
     expect(ledger()).toEqual([END, LINE]);
     expect(shownLive()).toBe(false);
+    expect(started).toEqual([]);
   });
 
   it('H-1 (F95) the header of a chat that arrives later works, and its picker gives the focus back', () => {
@@ -643,7 +649,7 @@ Of the tests that render GH through PC, a search for `getByTestId('meeting-toggl
 
 ## 6. Mutation table
 
-17 rows, all in GH. Each `old` occurs once in the final file. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
+18 rows, all in GH. Each `old` occurs once in the final file. Killers are by reading: a named case fails with its row applied, and others may fail too. A red from a transform error is not a kill. Report a survivor to the Architect and do not weaken a test.
 
 | Row | File | `old` | `new` | Killed by |
 |---|---|---|---|---|
@@ -664,10 +670,12 @@ Of the tests that render GH through PC, a search for `getByTestId('meeting-toggl
 | 15 | GH | `useFocusReturnOnClose(convertOpen, () => addRef.current);` | `if (thread) useFocusReturnOnClose(convertOpen, () => addRef.current);` | H-1 |
 | 16 | GH | `useEffect(() => { setUnconfirmed((note) => ((note === 'start') === meetingActive ? null : note)); }, [meetingActive]);` | `if (thread) useEffect(() => { setUnconfirmed((note) => ((note === 'start') === meetingActive ? null : note)); }, [meetingActive]);` | H-1 |
 | 17 | GH | `useEffect(() => { setUnconfirmed((note) => ((note === 'start') === meetingActive ? null : note)); }, [meetingActive]);` | `useEffect(() => { setUnconfirmed(null); }, [meetingActive]);` | L-3 [End], L-3 [Start] |
+| 18 | GH | `if (confirmed && wanted) onCallStarted?.(threadId);` | `if (confirmed) onCallStarted?.(threadId);` | E-2 [line kept], E-2 [line refused], C-1, U-1 |
 
 - **Row 8** posts the line when the store already shows the meeting ended, although this End failed.
 - **Rows 14 to 16** do what a hook below `if (!thread) return null;` does: the second render has more hooks than the first, and React throws.
 - **Row 17** clears the note at every change of the flag, so the answer that puts the flag back loses its own note.
+- **Row 18** tells PC of a confirmed End as if a call had started. It calls the recorder once for each confirmed press, and it adds no request and no state write.
 - **Bounded.** No row changes the dependencies of an effect, and none adds a state write to an effect or to a render. Row 17 changes what the effect writes: it still runs only at the mount and when the flag changes, and its write does not change the flag. A request starts only at a press. So none can loop.
 - The note's style is not asserted, because jsdom has no layout.
 
@@ -698,7 +706,7 @@ Each run is guarded: one worker, the lane's memory cap and time limit. Count the
 | M1 | TA and TT-1 to TT-3 on the base; Run A | 24 run, 18 fail and 6 pass, each fail at the assertion of section 4, no hang |
 | M2 | GH-1 to GH-6; Runs A and B | A 24 passed; B as on the base (73 predicted), 0 failed |
 | Review, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only); the orchestrator commits | |
-| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign | exit 0; section 12's counts; 17 rows killed |
+| Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign | exit 0; section 12's counts; 18 rows killed |
 | M3 | the documents, after merging `origin/main`; commit 2 | the ledger check exits 0 |
 
 If a case is red or green against this table, stop and report the first failing assertion. Do not change an assertion to fit.
@@ -739,7 +747,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 2. The line is posted only after an answer to this End that has a string `id` and no live flag.
 3. A press that is not confirmed shows its note, unless the answer is `null` and the store shows the state he asked for by then. An answer that carries the old flag shows the note, also when another tab's notice had moved the flag.
 4. The note goes at the next press and when the call reaches the state that the press asked for, and does not come back by itself. No order of two presses leaves a note that contradicts the button.
-5. A confirmed Start does what it did before, in the same order.
+5. A confirmed Start does what it did before, in the same order. No other press calls `onCallStarted`, and every run of TA that passes the recorder asserts what it recorded.
 6. The 17 red runs of TA and the reversed case of TT fail on the base at the named assertion. No run makes a request that is not listed, and none leaves a held answer behind.
 7. The files compile under `strict`, and each `old` of section 6 occurs once in the final file.
 8. The comments, the Limits, the pull request's text and the documents say what the code does.
@@ -793,7 +801,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 ## 13. Acceptance criteria
 
 1. Every case of section 4 behaves as its table says, on the base and on the candidate.
-2. All 17 mutation rows are killed.
+2. All 18 mutation rows are killed.
 3. `npx tsc -b` exits 0, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
 4. The two sentences equal BF-1213's.
 5. No file changes but those of sections 3, 4 and 11.
