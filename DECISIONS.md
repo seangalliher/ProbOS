@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1202 -- New Chat from an empty chat goes when the room changes to another crew member (2027-01-01, #2034 F305)
+- **The rule.** A New Chat that was opened with Add people belongs to the crew member it was opened for. When the room changes to another crew member it goes, as after a Cancel, and the next one is seeded with the crew member on screen.
+- **How.** The component draws its body with the crew member's id as its key, the form that the avatar window has. The rule stands in the component, so each place that mounts it has it.
+- **What it prevents.** The open New Chat stayed over the new room with the first crew member still picked, so that Start made the group for the wrong room, and a group whose creation ended after the change was opened over the new room.
+- **What it does not cover.** Going back to the first crew member does not bring the New Chat back. A group whose creation was running at the change is kept but not opened, and if that creation fails, nothing says so, as after a Cancel.
+
 ### BF-1201 -- A SOURCES or MODE press that the vessel did not confirm says so under its buttons (2027-01-01, #2034 F489)
 - **The rule.** In Settings, Perception, the page keeps each member's newest change of sources and the newest change of the mode. When the vessel does not confirm that change, an alert under the buttons says so, with the status, or that no answer came. The buttons keep their last state.
 - **The words.** "Did not confirm", as for the camera: after a 500 the running vessel holds the sources although they were not written. The sources note adds "If the buttons do not show your choice, press again": the same press sends the same list while that member's bindings have not changed, either through a read or through a confirmed write, and after such a change the buttons can already show the choice. The mode note gives no advice: a vessel that started with perception off refuses every press.
