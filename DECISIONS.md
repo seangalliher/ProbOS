@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1203 -- a row of the text index has the rowid of its entity (2027-01-01, #2372)
+
+**Decision.** FTS5 replaces a row only where the rowids meet. The semantic work store writes an entity by an upsert, which keeps its rowid, and its index row under the same rowid, in one transaction.
+
+**The start checks and repairs.** Three counts have to be equal: the entities, the index rows, and the entities whose rowid holds their own id in the index. Otherwise the index is dropped and filled again in one transaction. There is no version marker, so a file that an older version wrote to is repaired too. A repair that fails is logged and does not stop the start.
+
+**Rejected.** A delete by id before each insert: that column is not indexed, so each start would read the index once for each entity. A DISTINCT in the search: it hides the growth.
+
 ### AD-1456 -- a change of a history needs an answer, and a loss is filed and not excused (2027-01-01, #2327)
 
 **Decision.** The trace scan fails the build. A statement that changes a history needs an answer of the store that has it, in `declared_changes` or in the store's row of the baseline. The scan is a step of the gate's preflight, before pytest.

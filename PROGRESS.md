@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1203 (2027-01-01), #2372 -- each entity of the semantic work store has one row in the text index.** Ends #2372.
+- **What was wrong.** Each start wrote one more row into the text index for every entity, so a search returned an entity once for each start, and an old text still found it.
+- **Now.** An index row has the rowid of its entity, and the two are written in one transaction. A start checks the index and rebuilds it if it is not right; the log says what the check found and how long it took, or warns that the repair did not complete.
+- **Limit.** The file does not get smaller; its free pages are used again.
+- **Shown by.** `tests/test_bf1203_one_index_row_for_each_entity.py`.
+
 **AD-1456 (2027-01-01), #2327 -- a change of a history without an answer fails the build.** Slice 4, the last; #2327 ends.
 - **What fails from now on.** A new table without a kind, and a statement that changes a history, a table that no code creates or a table whose name is in a variable, when its store does not answer for it. The gate asks before pytest (`store-traces`), and CI in the suite.
 - **What an answer is.** `declared_changes` in the declaration of the store, or `changes` in its row of `docs/development/store-baseline.yaml`: the table, the verb, the place, the number of statements and a reason.
