@@ -654,9 +654,9 @@ class AgentWorkRunner:
                     runtime=self._runtime, failure_scope=item.id,
                     work_item_id_provider=lambda: item.id, confinement=confinement,
                 )
-            except AgentStopped:
+            except AgentStopped as refused:  # AD-1449: by an order, or because the claimant left
                 if record.kind == KIND_REQUEST:
-                    await self._store.unassign_work_item(item.id, reason="the claimant was stopped by the Captain")
+                    await self._store.unassign_work_item(item.id, reason=f"the claimant {refused.record.cause}")
                 return
             # BF-947 A2 (F2): a call in flight when the item ended was recorded after the terminal event dropped the
             # item's results; no call of this run is in flight now.
