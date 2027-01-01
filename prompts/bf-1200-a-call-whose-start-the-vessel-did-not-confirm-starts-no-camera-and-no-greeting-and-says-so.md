@@ -2,7 +2,7 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2026-12-31
 
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6) and the HXI orchestrator, 2027-01-01: after round 1 of the contract review (seven findings, which the Architect held true against the tree: the wrapped note could lie under the open menu, so the call bar now aligns its items to the bottom (the new block PC-6) and the page gains a narrow-chat step; the clearing claim did not match the effect; a Start that never gets an answer leaves the Call button disabled (now a Limit and a follow-up row); the focus limit; the greeting description; the action premises of four cases; the count of the duplicate search) and, by the orchestrator, after round 2 (three P4 text findings, each verified against the code: the focus request and the disabled field, the late failure and the live-thread guard, and the speech predicate; one comment of PC-4 follows the same finding; no round 3, under the lane's rule for text-only repairs). The mutation rows and the other blocks are as the Architect first wrote them.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6) and the HXI orchestrator, 2027-01-01: after round 1 of the contract review (seven findings, which the Architect held true against the tree: the wrapped note could lie under the open menu, so the call bar now aligns its items to the bottom (the new block PC-6) and the page gains a narrow-chat step; the clearing claim did not match the effect; a Start that never gets an answer leaves the Call button disabled (now a Limit and a follow-up row); the focus limit; the greeting description; the action premises of four cases; the count of the duplicate search) and, by the orchestrator, after round 2 (three P4 text findings, each verified against the code: the focus request and the disabled field, the late failure and the live-thread guard, and the speech predicate; one comment of PC-4 follows the same finding; no round 3, under the lane's rule for text-only repairs). After the code review (round 1, one P4 finding, verified by the orchestrator) one line of the test file moved: L-2 enters its `try` before `open()`, so that its held answer is settled when the setup fails. The mutation rows and the other blocks are as the Architect first wrote them.
 
 **Status:** revision 2, after round 2 of the contract review
 **Issue:** #2034 (F471). It stays open.
@@ -461,8 +461,8 @@ describe('BF-1200: a Start that the vessel does not confirm', () => {
     let answer: () => void = () => {};
     const held = new Promise<RouteSpec>((resolve) => { answer = () => { resolve(REFUSED); }; });
     installed().route(PATCH, () => held);
-    await open();
     try {
+      await open();
       await press('Video');
       expect(callsTo(PATCH), 'premise: the Start is waiting').toHaveLength(1);
       otherTabSays(true);
