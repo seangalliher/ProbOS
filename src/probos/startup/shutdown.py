@@ -1922,6 +1922,16 @@ async def shutdown(
             logger.warning("BF-1009: records_history_watch.stop() failed", exc_info=True)
         runtime.records_history_watch = None
 
+    # AD-1449 (#1949): stop the alerts of second instances before the Ward Room that they post to. A delivery in progress is
+    # cancelled; what the start found and nobody was told stays owed in the witness. getattr, as its neighbours.
+    instance_alerts = getattr(runtime, "instance_alerts", None)
+    if instance_alerts is not None:
+        try:
+            await instance_alerts.stop()
+        except Exception:
+            logger.warning("AD-1449: instance_alerts.stop() failed", exc_info=True)
+        runtime.instance_alerts = None
+
     # AD-628i S2 (#1928): stop the drill due check before the Ward Room it posts to and the store it writes. A
     # pass in progress is cancelled; a drill it was executing stays scheduled.
     _drill_due_checker = getattr(runtime, "drill_due_checker", None)

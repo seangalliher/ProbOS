@@ -165,9 +165,10 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
     assert sorted(found - FILE_WRITE_FILES.keys()) == []
     assert sorted(FILE_WRITE_FILES.keys() - found) == []
     # AD-1445 (#2359): ward_room/erase.py is one more file, the ship's (79 -> 80, System 74 -> 75).
-    assert len(found) == 80, len(found)  # AD-1378: 74 on main after S0; S1's hearing listener, S2's recording store and S2b L6b1's skill nature ledger each add one file; BF-1017 S4 (#1909) adds bridge_alert_state.py; AD-1332 S1 (#1535) adds swe_harness/apply_patch.py
+    # AD-1449 (#1949): identity_instances.py is one more file, the ship's (80 -> 81, System 75 -> 76).
+    assert len(found) == 81, len(found)  # AD-1378: 74 on main after S0; S1's hearing listener, S2's recording store and S2b L6b1's skill nature ledger each add one file; BF-1017 S4 (#1909) adds bridge_alert_state.py; AD-1332 S1 (#1535) adds swe_harness/apply_patch.py
     kinds = Counter(_kind(cover) for cover in FILE_WRITE_FILES.values())
-    assert kinds == {"Pending M3e4d": 3, "System": 75, "OutsideRuntime": 2}, kinds  # AD-1378 S1 (#1935), S2 L2 and S2b L6b1: System 69 -> 72; BF-1017 S4: 72 -> 73; AD-1332 S1: 73 -> 74
+    assert kinds == {"Pending M3e4d": 3, "System": 76, "OutsideRuntime": 2}, kinds  # AD-1378 S1 (#1935), S2 L2 and S2b L6b1: System 69 -> 72; BF-1017 S4: 72 -> 73; AD-1332 S1: 73 -> 74
     assert Counter(name for _path, _scope, _line, name in file_write_points()) == {
         # #1805: commit_write's one-step write: write_text -1; unlink, replace and open (its "x" create) +1 each.
         # AD-1378 S0 M3 (music/host_client.py): rmtree +2, open +1.
@@ -189,9 +190,10 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
         "copy2": 2,
         "copyfile": 1,
         "copytree": 1,
-        "replace": 30,
+        # AD-1449 (#1949) (identity_instances.py): replace and open +1 each (DepartureWitness.write's draft).
+        "replace": 31,
         "rename": 2,
-        "open": 26,
+        "open": 27,
         "fdopen": 10,
         "write": 2,
         "link": 4,
