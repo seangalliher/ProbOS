@@ -1,5 +1,14 @@
 # ProbOS Progress
 
+**AD-1450 (2027-01-01), #1946 -- a crew member's model change is found at the start, recorded and told.** Slice 1 of two; #1946 stays open for the battery.
+- **Why.** A line in the configuration file gave a crew member another model, and neither she, her service record nor the Captain was told.
+- **Change.** Each start compares the models that her calls ask for first with her latest row in `crew_model_records` (`acm.db`). A difference is a new row with both names, a notice in her own context, an entry for the Counselor, and one Bridge alert for each different change that names everybody it concerns.
+- **First start after this change.** It writes one row per crew member and tells nobody.
+- **Limits.** She is told after the change, not before: the start that finds it already runs on the new model. Other weights behind an unchanged name are not seen. Nothing is tested, and each text says so.
+- **Where she reads it.** Direct messages, Ward Room turns, proactive turns and the four model steps of her chain. A finite attention budget takes the words of the turn first and the notice next, at its real size: a turn whose words fill the budget goes without it, and the next one with room has it.
+- **Unchanged.** Skills, trust, memory, routing and the choice of a model. A start writes nothing and says nothing when every member aboard already has a row, no model changed, and no delivery is unfinished. No setting.
+- **Shown by.** `tests/test_ad1450_crew_model_changes.py`.
+
 **AD-1448 (2027-01-01), #2327 -- each table says whether it is a history, and a shadow scan reports what changes one.** Slice 1; #2327 stays open for slice 2.
 - **Why.** History is to be appended and not rewritten, and no table said whether it is one, so no check could tell a loss from an ordinary update.
 - **Change.** A store declaration (AD-1256) has a new field, `table_records`: a table, its kind (`history`, `current-state`, `working-record`) and the basis. The Ward Room, the event log and the cognitive journal are declared, 20 tables; two stores leave the baseline. A SQL comment in `workforce.py` is reworded, because the registry's reader took a word of it for a table.

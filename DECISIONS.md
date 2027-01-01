@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1450 -- a model change is an event of her service record, and she is told of it (2027-01-01, #1946)
+
+**Decision.** A crew member's models are the names that her calls ask for first, one per text tier, by the same router functions that the model client asks; a tier that the cost ceiling refuses is passed over as the client does. A start that finds other names than her record holds writes a row in `acm.db`, puts a notice beside her start orientation, gives the Counselor an entry without a duty, and posts one Bridge alert for each different change. Two spellings of one name are no change.
+
+**The kind is `unannounced`.** A start cannot tell a planned change from a forced one, so the record does not guess. `planned` and `forced` are kept for changes that the ship is told of beforehand.
+
+**The notice has a rank and a price of its own.** It is a section apart from her orientation, offered right before the words of the turn and counted at its real size. A finite attention budget takes the words first, then the notice, then the rest. It is not pinned: the Captain's message is not either, and a pin is counted before it. EVALUATE and REFLECT, which read no orientation, get the note as a section. `told_at` says that the notice was put there, not that she read it.
+
+**No claim without a test.** Nothing is examined in this slice, and each text says so. Nothing about her is changed: no skill, trust, memory or setting. The battery, her state after it and the failed case are slice 2.
+
+**Deferred: a calendar of vendor retirements.** It needs a source of dates and somebody who keeps it. It is taken up when a vendor gives a date for a model that the configuration names, or when the configuration names models of a second vendor. Telling her beforehand belongs there.
+
+**Rejected.** A row in `lifecycle_transitions`; a database of its own; working memory as the channel; an alert for each member; an event type; comparing the names in the providers' replies.
+
 ### AD-1448 -- the kind of a record belongs to the table, and the check reports before it refuses (2027-01-01, #2327)
 
 **Decision.** Each table is declared as a history, a current state or a working record, in the store declaration of AD-1256. The kind is on the table, because one file holds more than one. There is no second manifest.
