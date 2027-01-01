@@ -2,7 +2,9 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2027-01-01
 
-**Status:** revision 2, after round 2 of the contract review
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6) and the HXI orchestrator, 2027-01-01, in three rounds of the contract review and the round-three brake. Revision 1 (24 hunks) after round 1 (nine findings: two P2, five P3 and two P4): the statements about lifetime and older lists were restated for the queue of waiting lists and not for the buttons; F503 is amended and left open, with no new row and no tick; the claim that the vessel most likely stores the writes in the order of the presses was dropped; three Limits and three promises got their conditions; the base cell of row 7 is `[]`; a fifth P-1 form starts from the camera alone (12 new runs, 11 red, TA 31, suite 7,928); TA-1's header names the doubles; and the F491 amendment carries its classification. Revision 2 (25 hunks, text only: the production and test blocks are unchanged) after round 2 (five P3 findings of the text): an older reply's promise needs a confirmation and no read or confirmation in between; the carry-forward holds for a press of the other button while the first change is the newest that waits; the Captain's optional check states its result conditionally and treats reopening as an attempt; "can still lose" was restored; and the Problem's premise names reads and other confirmations. Revision 3 (10 hunks) after round 3 (six findings: four P3 and two P4, all of the text) and the round-three brake, which the Architect decided as a rescope with the design line "holds", without a fourth round: the running vessel's memory of a refused list is stated at the handler's return; the Reach says when a press differs from the base's; the second list is computed from what the buttons show when the first was refused; the pull request's text and DC-1 carry their conditions; the Captain's check restores one button at a time and reads again; and the comment of SS-7 names the read list and the fallback (the only change to a production block: two comment lines, no logic). The repairs of revision 3 have no review of their own: the code review of the built candidate and the documents audit are asked to read them (the ten hunks are in the brake answer, `architect-brake-r3.ans.txt`).
+
+**Status:** revision 3, after round 3 of the contract review and its brake (rescope): final
 **Issue:** #2034. It stays open.
 **Closed by this change:** no row. It repairs the first part of F503, which stays open for its second part (section 9).
 **Depends on:** BF-1201 (the same store and test file; merged) and batch 15 (the tree only).
@@ -32,9 +34,9 @@ Both buttons show on. He presses CAMERA and then SCREEN before the first answer 
 
 **The host, by reading**
 - **The buttons** show the list that was last confirmed or read, or both sources when none is known (PL:437, 549-555). Between a press and its answer they change only if a read or another confirmation lands. Nothing marks a change under way.
-- **The vessel** takes the list as a whole (RP:771-824). It removes blanks and duplicates. An unknown source gets 400, no profile store 503, an unknown member 404, and a failed write 500. After that 500 the running vessel still holds the new list in memory (RP:805-815). Otherwise it answers with the stored list. The handler has no `await`, so each one runs whole, in the order in which the requests reach it.
+- **The vessel** takes the list as a whole (RP:771-824). It removes blanks and duplicates. An unknown source gets 400, no profile store 503, an unknown member 404, and a failed write 500. When the handler returns that 500, the running vessel holds the new list in memory (RP:805-815); a later write can replace it, also before the page gets the 500. Otherwise it answers with the stored list. The handler has no `await`, so each one runs whole, in the order in which the requests reach it.
 
-**Reach.** Ordinary, not measured in a browser. PL is mounted only in Settings (`SettingsMain.tsx:305`), in the full HXI (`App.tsx:149`). It needs a press for a member while an earlier change of his other button has no answer yet, so a slow vessel or a slow connection makes it likelier.
+**Reach.** Ordinary, not measured in a browser. PL is mounted only in Settings (`SettingsMain.tsx:305`), in the full HXI (`App.tsx:149`). For the same buttons, a press sends another list than the base's only while an earlier change for that member waits (section 2), so a slow vessel or a slow connection makes it likelier.
 
 ## 2. Solution
 
@@ -65,12 +67,12 @@ Each row starts with CAMERA and SCREEN shown on. No list waits, and no read or a
 - **Sending:** the page sends the writes in the order of the presses. Each later list takes the other sources from the newest list that still waits, or from the buttons if none waits. The pressed source follows its button: while CAMERA shows off, a CAMERA press asks for on. If the vessel handles the writes in the order of the presses and no other page writes, it ends with the last list that it stored. That can be one that it answered with a 500 (section 1).
 - **If the vessel stores two writes in the other order,** it ends with the older list, which can lack the newer choice. This implementation does not settle the order.
 - **The answers can arrive in another order than the stores.** The page cannot tell in which order the vessel stored the writes.
-- **The buttons show the list that was confirmed or read last,** as on the base. P-6 pins that for the page's order of two confirmations only. If the older write is confirmed last while the vessel holds a newer, different list, the buttons disagree with the vessel until a read or another confirmation puts them right (F491's class; by reading, not measured).
+- **The buttons show the list that was confirmed or read last,** or both sources when none is known, as on the base. P-6 pins that for the page's order of two confirmations only. If the older write is confirmed last while the vessel holds a newer, different list, the buttons disagree with the vessel until a read or another confirmation puts them right (F491's class; by reading, not measured).
 
 ### Limits
 
 - Two writes that the vessel stores in the other order can still lose the newer choice, and answers in another order than the stores can leave the buttons wrong, as above.
-- A press of the other button, made while the first change is the newest that waits, carries the first along in its list. If the first is then refused and the second is confirmed, the vessel has stored both choices, and no note tells of the refusal. A second press of the same button follows its button instead: if a read has turned it over in between, the press asks for the opposite of the first choice. If the first is refused before the second press and nothing waits, the second list is computed from the buttons, without the refused choice unless a read has brought it (possible after a 500).
+- A press of the other button, made while the first change is the newest that waits, carries the first along in its list. If the first is then refused and the second is confirmed, the vessel has stored both choices, and no note tells of the refusal. A second press of the same button follows its button instead: if the button has turned over in between, the press asks for the opposite of the first choice. If the first is refused before the second press and nothing waits, the second list is computed from what the buttons show then.
 - The list of a write that never ends waits until a later one for that member is confirmed or the page is reloaded. A press starts from it only while no newer list waits: with both shown on and CAMERA hanging, SCREEN sends `[]`, and while that list waits it is the start. If the newer one is refused, the hanging one is the start again.
 - While a list waits, the other sources of a press do not take in what a read has brought from another page or window. The pressed source does, because it follows its button: CAMERA waits with `[screen]`, a read brings `[]`, and SCREEN then sends `[screen]`, for its button now shows off.
 - When no list is known and nothing waits, a press still sends a list computed from both sources. If the vessel stores it, it replaces his stored choice (section 9).
@@ -186,8 +188,8 @@ All blocks are in SS. Each SEARCH occurs once.
       : [...current, source];
     await get().setSources(agentId, next);
 =======
-    // BF-1215: the button shows the confirmed list, or both sources when none is known. The press turns over what it shows, and the
-    // other sources stay as the newest change that waits has them.
+    // BF-1215: the button shows the list that was confirmed or read last, or both sources when none is known. The press turns over
+    // what it shows. The other sources stay as the newest change that waits has them, or as the buttons show them when none waits.
     const { bindings, unanswered } = get();
     const shown = bindings[agentId] ?? [...ALL_SOURCES];
     const newest = unanswered[agentId]?.slice(-1)[0] ?? shown;
@@ -480,7 +482,7 @@ If a case is red or green against this table, stop and report the first failing 
 
 - The request: its address, method, header and the form of its body. The vessel.
 - How the list of a press is computed when no list waits: from what the buttons show.
-- Where the buttons get their state (the list that was last confirmed or read), the notes and their texts, and the two reads at opening.
+- Where the buttons get their state (the list that was last confirmed or read, or both sources when none is known), the notes and their texts, and the two reads at opening.
 - `toggleSource`, `setSources`, `refresh`, `bindings`, `lastChange` and `loaded`: names and types. The store gains `unanswered`.
 - PL, the camera select and the MODE buttons.
 
@@ -526,7 +528,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 ### BF-1215 -- A SOURCES press keeps the changes that have no answer yet (<date>, #2034 F503)
 - **The rule.** In Settings, Perception, a SOURCES press asks for the opposite of what its button shows at that moment. The other sources go into the list as the newest waiting list has them, or as the buttons show them if none waits. So a press of the other button, made while the first change is the newest that waits, sends a list that holds the first choice. The same button pressed twice asks for the same thing twice, unless a read or a confirmation in between has turned it over.
 - **What waits.** The page keeps, for each member, the sent lists that can still start a press. A list leaves when its request ends, or already when a later list is confirmed. This is about the waiting lists only: if an older request is confirmed after that, the buttons show its list, as before, until another confirmation or a read replaces it; if it is refused or lost, they stay as they are. When nothing waits, a press starts from what the buttons show at that moment.
-- **The order.** The buttons show the list that was confirmed or read last, as before. The page cannot tell in which order the vessel stored two writes, and the answers can arrive in another order than the stores, so the buttons can then disagree with the vessel (by reading, not measured). This implementation does not settle the order. Hiding an older confirmation would not settle it either, because it could hide what the vessel holds.
+- **The order.** The buttons show the list that was confirmed or read last, or both sources when none is known, as before. The page cannot tell in which order the vessel stored two writes, and the answers can arrive in another order than the stores, so the buttons can then disagree with the vessel (by reading, not measured). This implementation does not settle the order. Hiding an older confirmation would not settle it either, because it could hide what the vessel holds.
 - **What it does not cover.** Two writes that the vessel stores in the other order can still lose the newer choice. If the other button is pressed while the first change is the newest that waits, and the first is then refused and the second confirmed, the vessel has stored both choices and no note tells of the refusal. The list of a write that never ends waits until a later one for that member is confirmed or the page is reloaded, and a press starts from it only while no newer list waits. While a list waits, the other sources of a press do not take in what a read has brought from another page; the pressed source follows its button, which shows what was confirmed or read last. When no list is known for a member and nothing waits, a press still sends a list computed from both sources, and if the vessel stores it, it replaces his stored choice (F503 stays open for this).
 >>>>>>> REPLACE
 ```
@@ -546,8 +548,8 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
   2. `Add the Build notes, the PROGRESS entry and the DECISIONS entry of BF-1215 (#2034)`
 - The body says:
   - The Captain rebuilds `ui/dist` (`cd ui; npm run build`, then Ctrl+Shift+R). No vessel restart.
-  - In Settings, Perception, pressing CAMERA and then SCREEN for one crew member before the first answer came sent a second list without the first change, unless the page had read that change back in between. When the vessel stored both lists in that order, the first choice was undone without a word.
-  - Now the list of the second press holds the first change. The buttons still change only when the vessel has confirmed a change or when the page reads the stored sources again.
+  - In Settings, Perception, pressing CAMERA and then SCREEN for one crew member before the first answer came sent a second list without the first change, unless the buttons already showed that change by then. When the vessel stored and confirmed both lists in that order, the first choice was undone without a word.
+  - Now, if the first change still waits for its answer when SCREEN is pressed, the second list holds it. The buttons still change only when the vessel has confirmed a change or when the page reads the stored sources again.
   - What it does not do: it does not settle the order of two requests. If the vessel stores them in the other order, it keeps the older list, which can lack the newer choice. If the older request is confirmed last, the buttons show the older list until another confirmation or a read replaces it. When the page knows no stored sources for a crew member (not read yet, or missing from the last read) and no change of his waits, a press still starts from both sources.
   - Tested in jsdom, not in a browser.
 - `npx tsc -b` on the batch tree: this slot stays empty until it is measured.
@@ -559,7 +561,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 2. Set the network to a slow profile. Press CAMERA and then SCREEN for him before the first answer comes, and wait until both writes (`/api/perception/sources/binding`) have answered.
 3. If both writes were confirmed and the buttons show both off, the page did what this change intends. If a write was refused, or a button still shows on, the check decides nothing.
 4. To try to read again, press SOURCE BINDINGS twice. Trust the buttons as the vessel's state only if that read was sent after both writes had answered, and has itself answered with this crew member in it. A read that fails keeps the old buttons, and one that leaves him out shows both on.
-5. To restore, set the network back to normal. Press one button that is off, wait until its write is confirmed and it shows on, and only then press the other.
+5. To restore, set the network back to normal. Press only a button that shows off, one at a time, and wait until its write is confirmed and it shows on. When both show on, press no more and read again as in step 4. He is restored if that read has answered with him in it and both still show on. If one shows off, press that one and read again.
 
 ## 13. Acceptance criteria
 
