@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1206 -- the Clinical view says that its crew roster could not be read, with Retry (2027-01-01, #2034 F496)
+- **The rule.** The crew picker of Personnel's Clinical view says "No crew aboard" only for a list that the vessel sent empty. A failed read shows the shared status line: with Retry when the roster was unavailable or the request failed, and without it when access was denied or the answer calls the roster disabled. BF-1197's entry names this as what it did not cover.
+- **How.** The roster effect reads through `requestResource` with the panel's own `fetch`, and Retry starts it again. `usePanelRead`, which the neighbouring views use, takes no injected `fetch` and would also read for the unauthorized presentation.
+- **Focus.** Retry first moves the focus to the picker, which carries the HXI focus ring.
+- **What it does not cover.** After a good read there is no Retry, so a crew member who comes aboard later is listed when the view is chosen again. After "Access denied" or "Disabled" the view must be chosen again too. A read that takes more than 15 s now counts as failed, and one malformed entry fails the whole list, as in the neighbouring pickers.
+
 ### BF-1204 -- Personnel offers no skill to acquire until the crew member's skill records are read (2027-01-01, #2034 F498)
 - **The rule.** The list of skills to acquire leaves out what the crew member holds, so it offers nothing until the page knows that: not while the skill records are read, and not after that read failed. BF-1199's entry names this as what it did not cover.
 - **How.** The list is empty while there are no records, and the pick and the Acquire button follow from the list. The choice is kept, and shows again once the catalog and the records are read, if the list still offers it. While the records are read again after a confirmed write, the list stays as it was.
