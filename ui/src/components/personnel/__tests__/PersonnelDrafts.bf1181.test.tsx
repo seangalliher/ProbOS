@@ -1,7 +1,7 @@
 /** BF-1181 (#2034 F332): what the Captain enters for one crew member in Personnel stays with that one. The console, the Service
  * Record and its panels are real and `fetch` is doubled: each answer is a new object with the fields the page reads
  * (src/probos/routers/crew.py), and a request that is not listed fails the case. A write is held for the page's lifetime, by its
- * crew member, so each case has its own crew. */
+ * crew member, so each case has its own crew. BF-1199 (the last describe): Acquire sends only a skill that its list shows. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -154,5 +154,98 @@ describe('BF-1181: what is entered for one crew member stays with that one', () 
     await select(x);
     expect(value(field)).toBe('');
     expect(writes).toHaveLength(1);
+  });
+});
+
+describe('BF-1199: Acquire sends only a skill that its list shows', () => {
+  const CATALOG = 'GET /api/skills/registry';
+  const answer = (body: unknown, status = 200): Promise<Answer> => (
+    Promise.resolve({ ok: status === 200, status, json: () => Promise.resolve(body) })
+  );
+  const holds = (skillId: string): Promise<Answer> => answer({
+    skills: [{ skill_id: skillId, name: skillId, category: 'acquired', proficiency: 1, proficiency_label: 'follow', suspended: false }],
+  });
+  const acquired = (agentId: string): object => ({
+    at: `POST /api/crew/${agentId}/skills`, sent: { skill_id: 'first-aid', proficiency: 1 },
+  });
+  const options = (): string[] => (
+    Array.from((screen.getByTestId(PICK) as HTMLSelectElement).options, (option) => option.value)
+  );
+
+  it('T-4 a picked skill that the crew member holds by now is not the pick, and Acquire sends nothing', async () => {
+    const [x, y] = aboard('t4');
+    // The vessel stores the skill, and the page gets no answer.
+    routes.set(`POST /api/crew/${x}/skills`, () => {
+      routes.set(`GET /api/crew/${x}/skills`, () => holds('first-aid'));
+      return Promise.reject(new TypeError('Failed to fetch'));
+    });
+    await open();
+    await select(x);
+    enter(PICK, 'first-aid');
+    await press(ACQUIRE);
+    expect(writes, 'premise: one Acquire was sent').toEqual([acquired(x)]);
+    expect(screen.getByTestId('skill-acquire-error').textContent, 'premise: the page heard no answer')
+      .toBe('Acquire got no answer from the vessel. The skill may still have been acquired.');
+    expect(value(PICK), 'premise: it can be tried again').toBe('first-aid');
+    expect(screen.getByTestId(ACQUIRE), 'premise: it can be tried again').toBeEnabled();
+
+    await select(y);
+    await select(x);
+    expect(screen.getByTestId('skill-row-first-aid'), 'premise: the new read lists it as held').toBeInTheDocument();
+    expect(options(), 'premise: the list leaves it out').toEqual(['', 'astrogation']);
+    expect(value(PICK)).toBe('');
+    expect(screen.getByTestId(ACQUIRE)).toBeDisabled();
+    await press(ACQUIRE);
+    expect(writes).toHaveLength(1);
+  });
+
+  it('T-5 while the catalog is read again, and after that read failed, Acquire sends nothing; with the catalog the pick is back', async () => {
+    const [x, y] = aboard('t5');
+    const listed = routes.get(CATALOG) as Route;
+    let give = (): void => {};
+    const held = new Promise<void>((resolve) => { give = resolve; });
+    await open();
+    await select(x);
+    enter(PICK, 'first-aid');
+    expect(value(PICK), 'premise: the skill was picked').toBe('first-aid');
+    await select(y);
+    routes.set(CATALOG, async () => { await held; return answer({ detail: 'down' }, 503); });
+    try {
+      await select(x);
+      expect(options(), 'premise: the catalog is being read').toEqual(['']);
+      expect(value(PICK)).toBe('');
+      expect(screen.getByTestId(ACQUIRE)).toBeDisabled();
+      await press(ACQUIRE);
+    } finally {
+      await act(async () => { give(); });
+    }
+    const retry = screen.getByRole('button', { name: 'Retry Skill catalog' });
+    expect(screen.getByTestId(ACQUIRE)).toBeDisabled();
+    await press(ACQUIRE);
+    expect(writes).toEqual([]);
+
+    routes.set(CATALOG, listed);
+    await act(async () => { fireEvent.click(retry); });
+    expect(value(PICK)).toBe('first-aid');
+    expect(screen.getByTestId(ACQUIRE)).toBeEnabled();
+    await press(ACQUIRE);
+    expect(writes).toEqual([acquired(x)]);
+  });
+
+  it('T-6 a pick that the list still offers stays, and is sent, when the new read lists another skill as held', async () => {
+    const [x, y] = aboard('t6');
+    await open();
+    await select(x);
+    enter(PICK, 'first-aid');
+    expect(value(PICK), 'premise: the skill was picked').toBe('first-aid');
+    routes.set(`GET /api/crew/${x}/skills`, () => holds('astrogation'));
+
+    await select(y);
+    await select(x);
+    expect(options(), 'premise: the list was read again').toEqual(['', 'first-aid']);
+    expect(value(PICK)).toBe('first-aid');
+    expect(screen.getByTestId(ACQUIRE)).toBeEnabled();
+    await press(ACQUIRE);
+    expect(writes).toEqual([acquired(x)]);
   });
 });

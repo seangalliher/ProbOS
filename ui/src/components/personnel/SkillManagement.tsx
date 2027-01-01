@@ -121,7 +121,7 @@ export default function SkillManagement({ agentId }: Props) {
   const [attempt, setAttempt] = useState(0);
   const regionRef = useRef<HTMLElement>(null);
   const live = useRef<{ controller: AbortController; agentId: string } | null>(null);
-  const [pick, setPick] = useMemberState<string>(agentId, '');
+  const [keptPick, setPick] = useMemberState<string>(agentId, '');
   // BF-1128: a confirmation is keyed as its write is, by crew member and skill, so it never shows armed under another member.
   const [confirmDownKey, setConfirmDownKey] = useState<string | null>(null);
   const [confirmSuspendKey, setConfirmSuspendKey] = useState<string | null>(null);
@@ -240,6 +240,9 @@ export default function SkillManagement({ agentId }: Props) {
   const catalog = catalogState.data?.skills ?? [];
   const held = new Set(skills.map(s => s.skill_id));
   const acquirable = catalog.filter(c => !held.has(c.skill_id));
+  // BF-1199 (#2034 F474): the kept choice is the pick only while the list offers it, so Acquire sends what the select shows.
+  // It is kept, and is the pick again when the catalog is back, if the list still offers it.
+  const pick = acquirable.some(c => c.skill_id === keptPick) ? keptPick : '';
 
   return (
     <div data-testid="skill-management">

@@ -52,6 +52,24 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 **Rejected.** Erasing by agent or by text; following quotes and sources; refusing to open the Ward Room without `secure_delete`; `VACUUM` after each erase.
 
+### BF-1199 -- Acquire sends only a skill that its list shows (2026-12-31, #2034 F474)
+- **The rule.** In Personnel's Skill records the page keeps what the Captain chose for a crew member, and that choice is the pick only while the list offers it. The select, the handler and the Acquire button all use the pick, so a press sends what the select shows.
+- **Why it is derived and not cleared.** The list is empty while the catalog is read again, and that happens each time another crew member is selected. A choice that was cleared then would be lost; the kept one shows again when the catalog is back, if the list still offers it.
+- **What it prevents.** After an Acquire that the vessel stored and the page did not hear, the skill leaves the list once it is read as held. A press then sent it again at level 1, and by reading the vessel writes a new record over the held one.
+- **What it does not cover.** While the skill records are not read, the list offers held skills too. Until the list is read again after an Acquire without an answer, a second press sends the skill again. The vessel still replaces the record of a held skill.
+
+### BF-1198 -- an error of the live screen share shows in the chat and in the screen's live place (2026-12-31, #2034 F469)
+- **The rule.** The screen store's `error` shows in three places: Settings, a bar with DISMISS where SCREEN LIVE stands, and a line under the chat's composer row, which describes the screen control. The bar's text is the one `role="alert"` of a screen error; no spoken announcement is promised.
+- **The order.** After a 503 the share stops first and its text is set afterwards. Every other stop still clears the text, and so does the next start. A 503 whose body is `null` gives a text too.
+- **One bar for two sources.** The camera's error bar and the screen's are drawn by one function of the indicator, each in its own step of the corner stack. The hearing block steps clear of both.
+- **What it does not cover.** The texts keep their technical words, and a picker that he dismisses is expected to read as a refusal. There is one share and one text for the page, so the line shows in every open chat. A chat that was left while sharing asks again when it is opened, so a text can show there without a press. A share that ends because the browser reports it leaves no text. After DISMISS the focus falls to the page (by reading).
+
+### BF-1197 -- the Clinical view reads the crew roster once, not without end (2026-12-31, #2034 F466)
+- **The rule.** Personnel's Clinical view reads `/api/crew/roster` once each time it is mounted, that is, each time the view is chosen. Its fallback is the page's own `fetch`, by BF-1176's rule for components that take an injected `fetch`; a passed `fetchImpl` is still used in its place.
+- **Why one read.** The Role picker and Tool Certifications beside it read their roster when they are first shown. The loop was no design: each answer started the next read, after a failed read as well, and by reading it went on while Personnel was shut with Clinical chosen.
+- **What it does not cover.** A crew member who comes aboard while the view is mounted is not listed until the view is chosen again. After a failed read "No crew aboard" stays, with no Retry, where the loop could replace it. Choosing another Personnel view and then Clinical, or reloading the page, reads again; shutting Personnel and opening it again does not by itself.
+- **The search for the class** found no other fallback function made in a component's body that an effect which reads the vessel depends on.
+
 ### AD-1444 -- an age is written once, where the item is gathered, and a failed read is said (2026-12-31, #2316)
 
 **Decision.** The proactive loop writes an item's age when it gathers the item, as now minus the item's own time in wall-clock time. The renderers print it and look at no clock. A time that cannot be used gives "age unknown", never a number.
