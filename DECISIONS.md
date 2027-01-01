@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1455 -- the baseline of undeclared stores says what each of its tables is (2027-01-01, #2327)
+
+**Decision.** A store without a declaration has the kinds of its tables in the baseline of the store registry (AD-1256). This takes back AD-1448's choice to keep kinds out of it. The baseline still shrinks: a row goes with its kinds when the store is declared. The issue asks for a kind, and not for an owner, a retention and a backup disposition of 44 modules.
+
+**A basis is a set text.** A history says whether rows are removed, a current state names a history or says that none is named, and only a working record gives a reason in words. Tests compare the texts with the statements of `src/`. Prose that nobody can test had said more than the code does.
+
+**A blank kind fails.** `--update-baseline` keeps the kind that a row gives and gives a new table a blank. It leaves a file that does not parse or is no mapping as it is. It does not guess, because a table that only loses rows can be any of the three, and because a REPLACE into a table without a unique key adds a row.
+
+**A kind approves nothing.** A history that loses rows is declared as one, and each such removal is a finding for the last slice.
+
+**A current state is there for what is the case now.** It was described as updated in place. That is a statement about the writer, and the text index whose REPLACE adds rows shows that it need not hold.
+
+**Rejected.** Declarations for all 44 modules now; a kind taken from the scan at run time; the episodes' text index as disposable, since nobody has shown a way to build it again.
+
 ### AD-1454 -- a perception receipt is a set of rows in the table that counts Ward Room reads (2027-01-01, #2325)
 
 **Decision.** What a proactive think was given is recorded in `ward_room_reads`: one row for each source, and the counter's row for each channel. The rows of a think share the agent and the time of the read, and carry the cycle's id. There is no second table. A think that was skipped has no receipt; its counts are read beside the receipts, in a part of their own.

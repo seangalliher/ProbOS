@@ -1,5 +1,13 @@
 # ProbOS Progress
 
+**AD-1455 (2027-01-01), #2327 -- every table has a kind, and the baseline of undeclared stores holds theirs.** Slice 3 of four; #2327 stays open.
+- **Why.** The issue asks for a kind for each table in production code. 133 had none, and 76 of them are in modules that have no store declaration.
+- **Where.** 57 tables got theirs in the declaration of their store. The 76 got theirs in `docs/development/store-baseline.yaml`, which the store registry already keeps; a row still goes when its store is declared.
+- **What a kind rests on.** A table that no statement changes is a history, and one with an UPDATE, a REPLACE or an upsert is not: a test compares both with the SQL of `src/`. The 23 tables that only lose rows, and one text index whose REPLACE adds rows, were decided by reading. The bases are set texts that claim no more.
+- **Held from now on.** A table without a kind fails a test. A blank kind, a key given twice or a merge key in the baseline fails the registry step of the gate.
+- **Shadow.** Findings of the trace scan still fail nothing. Ten more removals from histories are listed, and the last slice answers them.
+- **Shown by.** `tests/test_ad1455_each_table_has_a_kind.py`.
+
 **AD-1454 (2027-01-01), #2325 -- each proactive think can leave a receipt of what the crew member was shown.** Slice S1; #2325 stays open.
 - **Why.** The journal kept a hash of each prompt. It did not say which sources a crew member was shown, how far they were read, or what was left out.
 - **Change.** Six columns in `ward_room_reads` (AD-1438) and one row for each source of a think: when it was read and up to when, whether the read failed, how many items were shown and left out, whether the list was full, and the cycle. The Ward Room's channel rows are the counter's. Ids, times and counts, never text.
