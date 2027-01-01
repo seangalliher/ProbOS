@@ -1,5 +1,15 @@
 # ProbOS Progress
 
+**AD-1454 (2027-01-01), #2325 -- each proactive think can leave a receipt of what the crew member was shown.** Slice S1; #2325 stays open.
+- **Why.** The journal kept a hash of each prompt. It did not say which sources a crew member was shown, how far they were read, or what was left out.
+- **Change.** Six columns in `ward_room_reads` (AD-1438) and one row for each source of a think: when it was read and up to when, whether the read failed, how many items were shown and left out, whether the list was full, and the cycle. The Ward Room's channel rows are the counter's. Ids, times and counts, never text.
+- **Setting.** `proactive_cognitive.perception_receipts_enabled`, off by default. It changes no prompt. It also turns the counter of #2311 on.
+- **Read it at** `GET /api/journal/perception-receipts`. Beside the receipts it gives the counter's rows that belong to none (a skipped think, a correction), so that the count of #2311 comes from one answer.
+- **Cost.** One write for each think, and, where `ward_room_read_positions` is off, that counter's reads and its write. A stop of the loop waits for both writes.
+- **Limits.** Proactive thinks and three sources only. Older alerts and events behind a full list are not counted. No fingerprint and no proof.
+- **Left on the issue.** The other thinks (S2); memories, orders and notices as sources, and a label that is equal for equal views (S3, the last).
+- **Shown by.** `tests/test_ad1454_perception_receipts.py`.
+
 **AD-1453 (2027-01-01), #2316 -- a source that could not be read says how old the agent's last reading is, and an age shows a stop of the ship.** Slice A2a; #2316 stays open.
 - **Why.** After AD-1444 a failed source had the same line after one minute and after three hours, an event log that was not open looked like a quiet ship, and an age after a stasis read as neglect.
 - **Change.** The line of a failed source gives the age of the last reading that an answered think of that agent had, or says that there is none since the ship started. An event log that is not open counts as a failed read. An age that overlaps a recorded stop by a second or more also says how long the ship ran since then.
