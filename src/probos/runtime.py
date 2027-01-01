@@ -3989,6 +3989,12 @@ class ProbOSRuntime:
 
         await report_crew_model_changes(runtime=self)
 
+        # AD-1451 (#1946): a change without a result gets its announced test, in the background and once the ship has
+        # settled. The shutdown sweep cancels that task, and waits a few seconds for it, before ACM stops.
+        from probos.crew_model_checks import start_continuity_checks
+
+        await start_continuity_checks(runtime=self, spawn=self._spawn_background)
+
         from probos.avatars.telemetry import build_telemetry_snapshot
         from probos.startup.federation_telemetry import (
             start_federation_avatar_telemetry,

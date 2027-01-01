@@ -10,7 +10,9 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from probos.cognitive.episodic import resolve_sovereign_id
 from probos.cognitive.qualification import CREW_AGENT_ID
+from probos.crew_model_records import CrewModelRecords
 from probos.utils import format_duration
 
 if TYPE_CHECKING:
@@ -223,6 +225,14 @@ async def _run(runtime: Any, console: Console, harness: Any, store: Any, target:
     )
 
 
+async def _model_change_state(runtime: Any, agent: Any) -> str:
+    """AD-1451 (#1946): the agent's state after its latest model change; "" without one, or without ACM's table."""
+    records = getattr(getattr(runtime, "acm", None), "model_records", None)
+    if not isinstance(records, CrewModelRecords):
+        return ""
+    return await records.change_state(resolve_sovereign_id(agent))
+
+
 async def _agent_summary(runtime: Any, console: Console, store: Any, identifier: str) -> None:
     """Show summary for a specific agent."""
     agent = _resolve_agent(runtime, identifier)
@@ -242,6 +252,10 @@ async def _agent_summary(runtime: Any, console: Console, store: Any, identifier:
         f"Baseline: {'[green]set[/green]' if summary['baseline_set'] else '[dim]not set[/dim]'}",
         title="Agent Qualification Summary",
     ))
+
+    state = await _model_change_state(runtime, agent)
+    if state:
+        console.print(f"  State after the latest model change: [cyan]{state}[/cyan]")
 
     latest = summary.get("latest_results", {})
     if latest:

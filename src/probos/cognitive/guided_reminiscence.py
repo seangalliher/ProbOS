@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 import time
 from collections.abc import Awaitable, Callable
@@ -308,7 +309,8 @@ class GuidedReminiscenceEngine:
                 for token in score_text.split():
                     try:
                         val = float(token.strip(".,"))
-                        return RecallScore(max(0.0, min(1.0, val)))
+                        if math.isfinite(val):  # AD-1451 (#1946): "nan" and "inf" came out as 1.0
+                            return RecallScore(max(0.0, min(1.0, val)))
                     except ValueError:
                         continue
                 return RecallScore(0.5, "judge returned unparseable output")  # LLM returned unparseable — uncertain

@@ -11,9 +11,9 @@ Each table of the ship is to be declared as one of three kinds, with `table_reco
 | What | Count |
 |---|---|
 | modules that create a table | 78 |
-| tables | 188 |
+| tables | 189 |
 | tables with a kind | 56 |
-| tables without a kind | 132 |
+| tables without a kind | 133 |
 | changes of a history | 17 |
 | changes of a table that no code creates | 3 |
 | records that do not match the code | 0 |
@@ -169,6 +169,7 @@ A basis speaks of SQL statements: `probos reset` can delete the whole file, and 
 | trust_scores | probos.consensus.trust | not declared | delete 2, replace 1, upsert 1 |
 | trust_snapshots | probos.consensus.trust | not declared | none |
 | continue_extension_permits | probos.continue_extension_permits | approvals.continue-extension-permits | update 9 |
+| crew_model_checks | probos.crew_model_records | acm.agent-capital | update 1 |
 | crew_model_records | probos.crew_model_records | acm.agent-capital | update 2 |
 | crew_profiles | probos.crew_profile | not declared | replace 1 |
 | decision_pre_clearances | probos.decision_pre_clearance | approvals.decision-pre-clearances | update 2 |

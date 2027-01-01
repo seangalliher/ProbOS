@@ -285,7 +285,8 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "per state change, one per BF-906 commissioning and one per BF-917 role-template re-commissioning, "
             "kept as the agent's record. Growth is bounded by crew size, HR actions and role-template changes. "
             "crew_model_records (AD-1450) gets one row for the first start that saw a member and one for each change "
-            "of her models, and loses none. "
+            "of her models, and loses none. crew_model_checks (AD-1451) gets at most one row for each such change "
+            "(PRIMARY KEY), and loses none. "
             "`probos reset` (tier 2, Recommissioning) deletes the whole file."
         ),
         backup="included",
@@ -295,7 +296,8 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "stopped in startup/shutdown.py. Opened through the ConnectionFactory. Tables: lifecycle, "
             "lifecycle_transitions, identity_mapping and commissioning_records (BF-906, additive; older code "
             "ignores it). The probos doctor crew_enrollment check reads it with the adapter's read_only open. "
-            "crew_model_records (AD-1450, additive) is made by probos.crew_model_records over the same connection "
+            "crew_model_records (AD-1450) and crew_model_checks (AD-1451), both additive, are made by "
+            "probos.crew_model_records over the same connection "
             "and write lock."
         ),
         companion_schema_modules=("probos.crew_model_records",),

@@ -2005,6 +2005,9 @@ class CognitiveAgent(BaseAgent):
         Returns a decision dict if a procedure was replayed successfully,
         or None to fall through to the LLM path.
         """
+        params = observation.get("params", {})
+        if isinstance(params, dict) and params.get("_qualification_test") is True:
+            return None  # AD-1451 (#1946): her own answer is wanted; the field below can hold another turn's note
         self._last_fallback_info = None  # AD-534b: reset for this cycle
 
         store = self._procedure_store
@@ -2012,7 +2015,6 @@ class CognitiveAgent(BaseAgent):
             return None
 
         # Extract query text from observation
-        params = observation.get("params", {})
         query = ""
         if isinstance(params, dict):
             query = params.get("message", "") or params.get("query", "")
@@ -4057,6 +4059,9 @@ class CognitiveAgent(BaseAgent):
         # an earlier run's text (a skill since switched Off). Whatever this decide loads
         # below is this run's, so a chain's fallback still reuses the chain's own load.
         observation.pop("_augmentation_skill_instructions", None)
+        _asked = observation.get("params")
+        if isinstance(_asked, dict) and _asked.get("_qualification_test") is True:
+            observation["_probe_skills_used"] = []  # AD-1451 (#1946): apart from those of another turn of hers
         _restore_oracle_context_before_lookup(observation)
         if not self._llm_client:
             return {"action": "error", "reason": "No LLM client available"}
@@ -4207,7 +4212,11 @@ class CognitiveAgent(BaseAgent):
 
         # Record strategy outcomes (AD-384)
         applied_strategy_ids = decision.pop("_applied_strategy_ids", [])
-        if applied_strategy_ids and self._strategy_advisor:
+        # AD-1451 (#1946): a qualification probe says nothing about what a strategy is worth.
+        if (
+            applied_strategy_ids and self._strategy_advisor
+            and observation.get("params", {}).get("_qualification_test") is not True
+        ):
             for sid in applied_strategy_ids:
                 self._strategy_advisor.record_outcome(
                     sid, self.agent_type, success=True
@@ -4309,7 +4318,11 @@ class CognitiveAgent(BaseAgent):
         # so _build_user_message() can frame tasks with skill instructions.
         # Skip if already loaded by decide() for chain activation (AD-632f).
         if "_augmentation_skill_instructions" not in observation:
+            _held_skills = getattr(self, "_augmentation_skills_used", None)
             _aug_instructions = self._load_augmentation_skills(observation.get("intent", ""))
+            if "_probe_skills_used" in observation:  # AD-1451 (#1946): the shared list goes back as it was
+                observation["_probe_skills_used"] = getattr(self, "_augmentation_skills_used", None)
+                self._augmentation_skills_used = _held_skills
             if _aug_instructions:
                 observation["_augmentation_skill_instructions"] = _aug_instructions
 
@@ -8123,7 +8136,10 @@ class CognitiveAgent(BaseAgent):
             decision["duty"] = observation["params"]["duty"]
 
         # AD-568e: Post-decision faithfulness verification
-        _faithfulness = self._check_response_faithfulness(decision, observation)
+        # AD-1451 (#1946): a reply to a qualification probe is no clinical evidence. The checks below feed the
+        # Counselor's record of the agent and the self-model drift event, so neither runs for one.
+        _probed = intent.params.get("_qualification_test") is True
+        _faithfulness = None if _probed else self._check_response_faithfulness(decision, observation)
         if _faithfulness is not None:
             observation["_faithfulness"] = _faithfulness
             if not _faithfulness.grounded:
@@ -8153,7 +8169,7 @@ class CognitiveAgent(BaseAgent):
                 logger.debug("AD-568e: Counselor faithfulness update failed", exc_info=True)
 
         # AD-589: Post-decision introspective faithfulness verification
-        _intro_faith = self._check_introspective_faithfulness(decision)
+        _intro_faith = None if _probed else self._check_introspective_faithfulness(decision)
         if _intro_faith is not None:
             observation["_introspective_faithfulness"] = _intro_faith
             if not _intro_faith.grounded:
@@ -8218,7 +8234,7 @@ class CognitiveAgent(BaseAgent):
                     logger.debug("AD-596c: Exercise recording task creation failed", exc_info=True)
 
         # AD-626: Record exercises for augmentation skills
-        _aug_used = getattr(self, '_augmentation_skills_used', None)
+        _aug_used = observation.get("_probe_skills_used", getattr(self, '_augmentation_skills_used', None))
         if _aug_used:
             _bridge = getattr(self, '_skill_bridge', None)
             if _bridge:
@@ -8230,7 +8246,8 @@ class CognitiveAgent(BaseAgent):
                         )
                     except Exception:
                         logger.debug("AD-626: Aug skill exercise recording failed", exc_info=True)
-            self._augmentation_skills_used = []
+            if "_probe_skills_used" not in observation:  # AD-1451 (#1946): else it is another turn's
+                self._augmentation_skills_used = []
 
         # AD-534c: compound procedure dispatch
         if decision.get("compound") and decision.get("procedure"):
@@ -8490,7 +8507,7 @@ class CognitiveAgent(BaseAgent):
 
         # AD-532e: Reactive trigger — emit task completion for procedure evolution monitoring
         _rt = getattr(self, '_runtime', None)
-        if _rt and hasattr(_rt, 'emit_event'):
+        if _rt and hasattr(_rt, 'emit_event') and not _probed:  # AD-1451 (#1946): a probe is no task
             try:
                 _rt.emit_event(EventType.TASK_EXECUTION_COMPLETE, {
                     "agent_id": self.id,
@@ -8504,7 +8521,8 @@ class CognitiveAgent(BaseAgent):
                 pass  # Fire-and-forget, never block the intent pipeline
 
         # AD-534b: Emit fallback learning event for dream-time processing
-        if success and self._last_fallback_info is not None:
+        # AD-1451 (#1946): for a qualification probe this is the note of another turn of hers, which sends it itself.
+        if success and not _probed and self._last_fallback_info is not None:
             if _rt and hasattr(_rt, 'emit_event'):
                 try:
                     from probos.config import MAX_FALLBACK_RESPONSE_CHARS
