@@ -1,7 +1,8 @@
 /** BF-1184 (#2034): in the Clinical view, what is typed, saved and read about one crew member stays with that one. The panel is real
  * and its `fetchImpl` is doubled: each answer is a new object with the fields the vessel sends (src/probos/routers/counselor.py),
  * made when the request is made. A request that is not listed fails the case. BF-1190 (the second describe): one save at a time for
- * each crew member. BF-1197 (the last describe): the roster is read once, also through the page's own `fetch`. */
+ * each crew member. BF-1197 (the third describe): the roster is read once, also through the page's own `fetch`. BF-1206 (the last
+ * describe): a roster that could not be read says so, with Retry. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -431,13 +432,14 @@ describe('BF-1197: the roster is read once for each mount', () => {
   it.each([
     { what: 'an error (500)', reply: (): Promise<Answer> => Promise.resolve(answer({}, 500)) },
     { what: 'no answer', reply: (): Promise<Answer> => Promise.reject(new TypeError('Failed to fetch')) },
-  ])('R-2 [$what] a failed read shows the empty line and is not repeated', async ({ reply }) => {
+  ])('R-2 [$what] a failed read does not show the empty line and is not repeated', async ({ reply }) => {
     serve(reply);
     render(<ClinicalPanel />);
     await turns();
     expect(asked[0], 'premise: the page\'s own fetch was used').toBe(ROSTER);
     expect(asked).toEqual([ROSTER]);
-    expect(screen.queryByTestId('clinical-roster-empty')?.textContent).toBe('No crew aboard');
+    // Until BF-1206 this required 'No crew aboard', the false line of F496. What a failed read says is in the last describe.
+    expect(screen.queryByTestId('clinical-roster-empty')).toBeNull();
 
     await turns();
     expect(asked).toEqual([ROSTER]);
@@ -453,5 +455,92 @@ describe('BF-1197: the roster is read once for each mount', () => {
     await turns();
     expect(passed).toEqual([ROSTER, ROSTER]);
     expect(asked).toEqual([]);
+  });
+});
+
+describe('BF-1206: a roster that could not be read says so', () => {
+  const ROSTER = 'GET /api/crew/roster';
+  const FAILED = 'Crew roster: Request failed. Retry the request.';
+  const UNAVAILABLE = 'Crew roster: Unavailable. Retry the request.';
+  let reads = 0;
+
+  /** The answers to the reads of the roster, in order. A further read fails the case. */
+  const serve = (...replies: Route[]): void => {
+    routes.set(ROSTER, (body) => {
+      const reply = replies[reads];
+      reads += 1;
+      if (reply !== undefined) return reply(body);
+      unexpected.push(`${ROSTER}, read ${reads}`);
+      return answer({}, 503);
+    });
+  };
+  const serverError: Route = () => ({ ok: false, status: 500, json: () => Promise.reject(new SyntaxError('not JSON')) });
+  const noAnswer: Route = () => Promise.reject(new TypeError('Failed to fetch'));
+
+  const line = (): string | null => screen.queryByRole('status', { name: 'Crew roster status' })?.textContent ?? null;
+  const emptyLine = (): string | null => screen.queryByTestId('clinical-roster-empty')?.textContent ?? null;
+  const retry = (): HTMLElement | null => screen.queryByRole('button', { name: 'Retry Crew roster' });
+  const aboard = (): (string | null)[] => screen.queryAllByTestId(/^clinical-agent-row-/).map((row) => row.textContent);
+  const pressRetry = async (): Promise<void> => {
+    const button = screen.getByRole('button', { name: 'Retry Crew roster' });
+    button.focus();
+    expect(document.activeElement, 'premise: Retry has the focus').toBe(button);
+    await act(async () => { fireEvent.click(button); });
+  };
+
+  beforeEach(() => { reads = 0; });
+
+  it.each<{ what: string; reply: Route; says: string }>([
+    { what: 'an error (500)', reply: serverError, says: FAILED },
+    { what: 'unavailable (503)', reply: () => answer({ detail: 'Service Unavailable' }, 503), says: UNAVAILABLE },
+    { what: 'no answer', reply: noAnswer, says: UNAVAILABLE },
+    { what: 'no crew list', reply: () => answer({ count: 0 }), says: FAILED },
+    { what: 'a null body', reply: () => answer(null), says: FAILED },
+  ])('N-1 [$what] a failed read says so, with Retry, and not that no crew is aboard', async ({ reply, says }) => {
+    serve(reply);
+    await open();
+    expect(reads, 'premise: the roster was read').toBe(1);
+    expect(emptyLine()).toBeNull();
+    expect(line()).toBe(says);
+    expect(retry()).not.toBeNull();
+  });
+
+  it('N-2 Retry reads again: a second failure says so again, and an answer lists the crew and selects no one', async () => {
+    const works = routes.get(ROSTER) as Route;
+    serve(noAnswer, serverError, works);
+    await open();
+    expect([reads, emptyLine(), line()]).toEqual([1, null, UNAVAILABLE]);
+
+    await pressRetry();
+    expect([reads, emptyLine(), line()]).toEqual([2, null, FAILED]);
+
+    const give = hold(ROSTER);
+    await pressRetry();
+    expect([reads, emptyLine(), line()]).toEqual([3, null, 'Crew roster: Loading.']);
+    expect(retry()).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('clinical-picker'));
+
+    await give();
+    expect([reads, line(), aboard()]).toEqual([3, null, ['x', 'y']]);
+    expect(screen.queryByTestId('clinical-empty')).not.toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('clinical-picker'));
+  });
+
+  it.each([401, 403])('N-3 [%i] a refused roster says so, without Retry, and does not swap the panel', async (status) => {
+    serve(() => answer({ detail: 'Forbidden' }, status));
+    await open();
+    expect(reads, 'premise: the roster was read').toBe(1);
+    expect(emptyLine()).toBeNull();
+    expect(line()).toBe('Crew roster: Access denied. Request appropriate access.');
+    expect(retry()).toBeNull();
+    expect(screen.queryByTestId('clinical-unauthorized')).toBeNull();
+  });
+
+  it('N-4 a list that the vessel sent empty still says that no crew is aboard', async () => {
+    serve(() => answer({ crew: [], count: 0 }));
+    await open();
+    expect(reads, 'premise: the roster was read').toBe(1);
+    expect([emptyLine(), line()]).toEqual(['No crew aboard', null]);
+    expect(retry()).toBeNull();
   });
 });
