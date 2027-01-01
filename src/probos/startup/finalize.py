@@ -6690,6 +6690,12 @@ async def finalize_startup(
         logger.warning("AD-583f/583g: Setup failed: %s — continuing without", e)
         runtime._observable_state_verifier = None
 
+    # AD-1449 (#1949): what the identity registry found at its start, and what arrives later, told to the Captain.
+    # It waits for nothing, so the runtime holds it before the first alert; shutdown() stops it before the Ward Room.
+    from probos.identity_instances import start_instance_alerts
+
+    runtime.instance_alerts = start_instance_alerts(runtime.identity_registry, alerts=runtime.bridge_alerts, router=ward_room_router)
+
     # BF-125: Subscribe to GAME_COMPLETED to clean both players' working memory
     from probos.events import EventType
 

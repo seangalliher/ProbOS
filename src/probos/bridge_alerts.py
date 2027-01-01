@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from probos import bridge_alert_state
 
 if TYPE_CHECKING:
+    from probos.identity_instances import InstanceFinding
     from probos.knowledge.records_git_reading import RecordsGitReading
 
 logger = logging.getLogger(__name__)
@@ -1266,6 +1267,28 @@ class BridgeAlertService:
             detail="\n".join([*shown, "Type /orders review for the whole list. ProbOS changes none of these orders."]),
             department=None,
             dedup_key="order_reviews",
+        )
+        self._record(a)
+        return [a]
+
+    def check_second_instance(self, finding: InstanceFinding) -> list[BridgeAlert]:
+        """AD-1449 (#1949): a crew identity may act in two places, or the record that would show it cannot be read.
+
+        ``InstanceAlerts`` (``probos.identity_instances``) asks once per finding; ``_should_emit`` applies AD-580 and the
+        cooldown. The text is the finding's: ids, a time and what to do.
+        """
+        key = f"second_instance:{finding.kind}:{finding.did}"
+        if not self._should_emit(key):
+            return []
+        a = BridgeAlert(
+            id=str(uuid.uuid4()),
+            severity=AlertSeverity.ALERT,  # AD-1449: the Captain decides about a fork
+            source="identity_instances",
+            alert_type=f"second_instance_{finding.kind}",
+            title=finding.title,
+            detail=finding.detail,
+            department=None,
+            dedup_key=key,
         )
         self._record(a)
         return [a]

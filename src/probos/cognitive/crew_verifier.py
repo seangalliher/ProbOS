@@ -2190,9 +2190,8 @@ class SubtaskVerifier:
                 # of that admission, and is said so here.
                 if correction_permit is not None:
                     logger.warning(
-                        "AD-1343: correction %d of child %s was admitted but not executed: its producer %s is "
-                        "stopped by the Captain's order",
-                        attempt_index, current.work_item_id, current.agent_id,
+                        "AD-1343: correction %d of child %s was admitted but not executed: its producer %s %s",
+                        attempt_index, current.work_item_id, current.agent_id, stop_refusal.record.cause,
                     )
                     # N1 (F-177): told apart, so the owner's resume keeps this session blocked; a retry would replay the
                     # kept permit and fail closed as correction_execution_defect.

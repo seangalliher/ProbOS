@@ -20,6 +20,8 @@ that reports an order to the Captain.
 AD-1383: the seams get the same answer for a crew member who was transferred to another
 ship. That is no order: ``issued_by`` is ``identity_transfer``, the record is the identity
 registry's (``probos.identity_departure``), nothing is written here and nobody lifts it here.
+AD-1449: a transfer that was begun and not finished refuses in the same way, and that one the
+Captain lifts: ``lift_stop`` has the registry end it.
 A Captain's order for the same agent comes first while it stands.
 
 The EventLog is told of each order and lift, best effort: the store is authoritative.
@@ -55,6 +57,7 @@ CAPTAIN: Final = "captain"
 STOP_REASON_CODE: Final = "agent_stopped"
 STOP_METADATA_KEY: Final = "agent_stop"
 MAX_REASON_CHARS: Final = 500
+UNFINISHED_ID: Final = "unfinished-"  # AD-1449: how the id of an unfinished transfer begins; a departure's is ``transfer-``
 
 # The EventLog pair, as module constants bound once so the AD-1195 census resolves
 # ('agent_stop', 'agent_stop_issued') and ('agent_stop', 'agent_stop_lifted').
@@ -150,6 +153,11 @@ def _utc(timestamp: float) -> str:
     return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat(timespec="seconds")
 
 
+def _away(stop_id: str) -> str:
+    """What is said of a crew member whose record is no order (AD-1383, AD-1449)."""
+    return "has an unfinished transfer to another ship" if stop_id.startswith(UNFINISHED_ID) else "was transferred to another ship"
+
+
 def _valid_reason(reason: object) -> str:
     if type(reason) is not str or not reason.strip() or len(reason) > MAX_REASON_CHARS:
         raise ValueError(f"AD-1343: a reason of 1..{MAX_REASON_CHARS} characters is required")
@@ -243,11 +251,16 @@ class StopRecord:
     issued_by: str
     issued_at: float
 
+    @property
+    def cause(self) -> str:
+        """AD-1449: what stops the agent, to follow a name or "the colleague". Never the Captain's reason."""
+        return _away(self.stop_id) if self.issued_by == IDENTITY_TRANSFER else "is stopped by the Captain's order"
+
     def sender_text(self) -> str:
         """What a sender is told. Names the order, never the Captain's reason."""
         if self.issued_by == IDENTITY_TRANSFER:  # AD-1383: a departure, not an order
             return (
-                f"Not delivered: the crew member at {self.agent_id} was transferred to another ship "
+                f"Not delivered: the crew member at {self.agent_id} {_away(self.stop_id)} "
                 f"({self.stop_id}, since {_utc(self.issued_at)}) and no longer acts on this one. Nothing was started "
                 "and nothing is queued for later."
             )
@@ -271,7 +284,7 @@ class StopRecord:
         """One line for a thread that addressed the stopped agent: the order and its start, never the reason."""
         if self.issued_by == IDENTITY_TRANSFER:  # AD-1383: a departure, not an order
             return (
-                f"{callsign} was transferred to another ship ({self.stop_id}, since {_utc(self.issued_at)}) and no "
+                f"{callsign} {_away(self.stop_id)} ({self.stop_id}, since {_utc(self.issued_at)}) and no "
                 "longer acts on this one. New messages here are not delivered to them; "
                 "a reply already in progress may still post."
             )
@@ -317,11 +330,12 @@ def _transferred(agent_id: str, departure: object) -> StopRecord | None:
     if type(departure) is not IdentityDeparture:
         return None
     return StopRecord(
-        stop_id=f"transfer-{departure.certificate_hash[:16]}",
+        stop_id=f"{UNFINISHED_ID if departure.unfinished else 'transfer-'}{departure.certificate_hash[:16]}",
         agent_id=agent_id,
         reason=(
-            f"{departure.did} was transferred to {departure.target_instance_did} "
+            f"{departure.did} {departure.how} to {departure.target_instance_did} "
             f"(certificate {departure.certificate_hash})"
+            + (". Lift it only if that certificate reached no other ship." if departure.unfinished else "")
         ),
         issued_by=IDENTITY_TRANSFER,
         issued_at=departure.departed_at,
@@ -333,7 +347,7 @@ def lift_note(standing: StopRecord | None) -> str:
     if standing is None or standing.issued_by != IDENTITY_TRANSFER:
         return LIFT_NOTE
     return (
-        "The Captain's order is lifted, but dispatch is not restored: this crew member was transferred to another ship "
+        f"The Captain's order is lifted, but dispatch is not restored: this crew member {_away(standing.stop_id)} "
         "and no longer acts on this one. Work refused while the agent was stopped is not replayed; "
         "refused_while_stopped counts it by seam since the last start."
     )
@@ -512,6 +526,17 @@ class AgentStopService:
             record = self.stop_for(agent_id)
             if record is None:
                 raise StopNotFound(agent_id)
+            if record.stop_id.startswith(UNFINISHED_ID) and self._departures is not None:  # AD-1449: no certificate of it is known here
+                self._departures.end_unfinished(agent_id)  # raises when the witness cannot be written: the agent stays refused
+                ended_at, counted = self._clock(), self._refused.pop(record.stop_id, {})
+                logger.warning(
+                    "AD-1449: the Captain ended the unfinished transfer of %s (%s); it acts on this ship again",
+                    agent_id, record.stop_id,
+                )
+                cancellation = await self._record_lifted(record, ended_at, counted)
+                if cancellation is not None:
+                    raise cancellation
+                return StopLifted(record, ended_at, counted)
             if record.issued_by == IDENTITY_TRANSFER:  # AD-1383: lifting it would let two instances act as one person
                 raise ValueError(
                     f"AD-1383: {agent_id} is not under the Captain's stop: its identity was transferred to another "

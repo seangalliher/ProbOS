@@ -167,8 +167,12 @@ async def boot_infrastructure(
 
             transfer_marks = TransferMarks()
 
+        # AD-1449: the witness of departures, beside the data directory. Its file is made at the first departure.
+        from probos.identity_instances import DepartureWitness, InstanceWatch
+
         identity_registry = AgentIdentityRegistry(
             data_dir=data_dir, key_binding=identity_key_binding, transfer_marks=transfer_marks,
+            instance_watch=InstanceWatch(DepartureWitness.beside(data_dir)),
         )
         await identity_registry.start()
         logger.info("identity registry started")

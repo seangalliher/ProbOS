@@ -10,6 +10,22 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1449 -- the witness of a departure lies outside what a restore brings back (2027-01-01, #1949)
+
+**Decision.** A departure is kept twice: in `identity.db`, and in a file beside the data directory. Snapshots hold databases only, and an older data directory replaces only itself, so the file survives both kinds of restore.
+
+**The file comes first.** It has the entry before the ship's key signs. A process that ends in between leaves a person who is refused here, and never one who may act twice.
+
+**Refused, not relabelled.** A copy from before a transfer is not made a new person. The ship refuses it, tells the Captain and deletes nothing; a fork is his decision.
+
+**An unfinished transfer is no departure.** The Captain may lift it with the route of his stop orders. A complete departure is never lifted.
+
+**One worker tells the Captain.** The ship holds it before it sends anything. An arriving certificate only sets its flag, and the ship's stop ends it before the Ward Room.
+
+**Limit.** One ship cannot see a copy that never makes contact with it. That would need a party that both ask.
+
+**Rejected.** The file inside the data directory; a second database; the OS keyring; a ship that refuses to start; a central register of who is where.
+
 ### BF-1202 -- New Chat from an empty chat goes when the room changes to another crew member (2027-01-01, #2034 F305)
 - **The rule.** A New Chat that was opened with Add people belongs to the crew member it was opened for. When the room changes to another crew member it goes, as after a Cancel, and the next one is seeded with the crew member on screen.
 - **How.** The component draws its body with the crew member's id as its key, the form that the avatar window has. The rule stands in the component, so each place that mounts it has it.

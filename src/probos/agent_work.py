@@ -380,8 +380,8 @@ class AgentWorkService:
                     department=member.department, assignee=member.slot_id, spawned_from=spawned_from,
                 )
             if target.department == member.department and target.chief_slot_id == member.slot_id:
-                if self._stopped_now(target.slot_id):
-                    return AgentWorkRefusal(REFUSAL_ASSIGNEE_STOPPED, "the colleague is stopped by the Captain's order")
+                if (stopped := self._stopped_now(target.slot_id)) is not None:  # AD-1449: an order, or a departure
+                    return AgentWorkRefusal(REFUSAL_ASSIGNEE_STOPPED, f"the colleague {stopped.cause}")
                 if not self._holds_tool(target, tool_id):
                     return AgentWorkRefusal(REFUSAL_ASSIGNEE_NOT_ELIGIBLE, f"{target.slot_id} cannot use {tool_id}")
                 return await self._commit(
@@ -535,9 +535,9 @@ class AgentWorkService:
         shadow_at(self._admission_service, presented_id=slot_id, work_kind="agent_work", seam=SEAM_AGENT_WORK, origin="agent", origin_id=slot_id, refused=stopped is not None)
         return stopped
 
-    def _stopped_now(self, slot_id: str) -> bool:
-        """AD-1343: whether a colleague is stopped; asked of many candidates, so nothing is counted."""
-        return standing_stop(self._stop_gate, slot_id) is not None
+    def _stopped_now(self, slot_id: str) -> StopRecord | None:
+        """AD-1343: what stops a colleague, or None; asked of many candidates, so nothing is counted."""
+        return standing_stop(self._stop_gate, slot_id)
 
     def _holds_tool(self, member: CrewMember, tool_id: str) -> bool:
         """The registry's own answer for this member: department scope, restricted_to, rank, the Captain's grants."""
