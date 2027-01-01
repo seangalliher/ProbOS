@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1213 -- End call says when the vessel did not confirm the end of the call (2027-01-01, #2034 F500)
+- **The rule.** If a 1:1 call is still live in this tab after the answer to an End, the page says "The vessel did not confirm the end of the call. Press End call to try again." on the chat's own 1:1 call bar, beside the button, where the note of a failed Start stands (BF-1200). The end of a group call uses the same sentence.
+- **Its own slot.** The End's note and the Start's are kept apart, so an End in one chat leaves the note of a Start that failed late in another.
+- **The camera still stops.** He asked to end, so the camera goes off after any answer. The note does not mention it; the call view's own button shows it.
+- **When the note goes.** At the next press of End call, or when that call is over, on screen or by the time he comes back to it. A live call in another chat does not clear it, as it does for a Start's note. If another tab has already ended the call when the failed answer arrives, there is no note.
+- **What it does not cover.** There is one End note at a time: an End pressed in another chat clears or replaces it. It is lost when the chat is unmounted. If a second crew member joins the chat, before or after the answer, the note is hidden with the 1:1 call bar and kept: it can show again if the chat is 1:1 again while the call is still live in this tab. An End that never gets an answer shows no note, and the button stays disabled. The End does not stop the camera before the answer, so a running camera goes on unless something else stops it: a camera control, or another tab's End that reaches this tab while the call is on screen.
+
 ### BF-1212 -- The group's call button says when the vessel did not confirm it, and "Meeting ended" follows a confirmed end (2027-01-01, #2034 F501)
 - **The rule.** The vessel's answer to a press decides. A press that it does not confirm shows an alert under the header's controls. The "Meeting ended" line is posted only after an End that the vessel confirmed.
 - **It reverses AD-923's Decision C.** AD-923 posted the line before the write, so that a failed post could not block the End. A failed End then left "Meeting ended" in the chat of a running meeting. The End still does not wait for the post.
