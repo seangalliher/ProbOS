@@ -579,6 +579,7 @@ class EvaluateHandler:
         system_prompt, user_prompt = builder(
             context, prior_results, callsign, department,
         )
+        user_prompt += context.get("_ship_note_section", "")  # AD-1450 (#1946): her draft may speak of it
 
         # LLM call
         try:

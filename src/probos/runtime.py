@@ -3983,6 +3983,12 @@ class ProbOSRuntime:
         # commissioning; a breach is an ERROR naming the agents, never silent.
         await report_crew_invariant(runtime=self)
 
+        # AD-1450 (#1946): is each crew member's model still the one on her record? Here, because she has her
+        # orientation, and the model router and the Ward Room router are wired. It never fails the start.
+        from probos.crew_model_changes import report_crew_model_changes
+
+        await report_crew_model_changes(runtime=self)
+
         from probos.avatars.telemetry import build_telemetry_snapshot
         from probos.startup.federation_telemetry import (
             start_federation_avatar_telemetry,
