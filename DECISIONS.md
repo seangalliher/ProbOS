@@ -10,6 +10,24 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1451 -- a model change is followed by an announced test, and its result is a record with no power ([date], #1946)
+
+**Decision.** A member's latest change without a result gets one check, by itself, in the background. The qualification harness runs it in an announced session: an identity test that compares her own words with the ship's record, the character test against her seed, recall and confabulation, and the tests of her department. The states are `waiting`, `passed`, `not passed` and `incomplete`.
+
+**Not measured is never a pass.** A test that raised, ran out of time, was skipped or lost a reply says nothing about her. A model call that failed comes back as an empty success; the check counts it as a lost reply and not as a wrong answer. When her reply gives each fact about her and says more, the identity part is not measured either, because the ship cannot read what the rest means. When nothing was measured there is no result, and the next start tries again.
+
+**The result acts on nothing.** It is written in a table of its own and not in the qualification store, where the billet registry, the drift check and the first baseline would use it. No skill is lowered: "proven" of AD-1379 is not built.
+
+**A test prompt is no evidence about her elsewhere.** She is tested in her ordinary turn, and the marker `_qualification_test` keeps it out of the Counselor's record of her, the self-model drift event, the procedures, the weights of strategies and the "task complete" event, for each qualification test of the ship. The same marker keeps it away from the three fields in which another turn of hers can have evidence or a finished build waiting; her other turns go on beside a test, and what else her turns share stays shared (the contract's 2.5). Its rows in the journal and in the shadow records of AD-1346, a used skill counted as practice and an episode counted as recalled stay.
+
+**Her prompt is the measure of what she could know.** A question that an attention budget left out of her prompt measured nothing, and a fact that it left out is not counted. AD-1357's manifest says which.
+
+**The Captain decides after a `not passed`.** Her old model in her own profile, or the new one under supervision. The ship has no supervised mode, and the text says so. It is never a silent downgrade.
+
+**Compared with her own earlier check only.** The stored baselines are kept by post and, by default, were measured without the announcement. The difference is shown and does not decide the state.
+
+**Rejected.** A check inside the start; a command or a setting for it; several runs of each test; results in the qualification store; a supervised mode as a part of this issue; an alert for each member.
+
 ### AD-1452 -- a scan that cannot read its source says so, and a declaration records without approving (2027-01-01, #2327)
 
 **Decision.** The trace scan ends with 2 and writes no report when it finds a part of the source that it cannot read, in shadow or not. A count over a part of the source is no count. Three ways to lose source without a refusal are known; they come before the gate.

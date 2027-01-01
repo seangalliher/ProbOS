@@ -1,5 +1,15 @@
 # ProbOS Progress
 
+**AD-1451 ([date]), #1946 -- a crew member is tested after a model change, as an announced trial, and the Captain is told the result.** Slice 2 of two; it ends #1946.
+- **Why.** Since AD-1450 a model change was recorded and told, and nobody looked whether she still says who she is, acts like herself, remembers, and can do what her post asks.
+- **Change.** A member whose latest change has no result gets one check, in the background, once the ship has settled: identity (new, without a judge), character, memory and the skills of her department, each test once. Every prompt says that it is a test (AD-1374).
+- **Result.** `passed`, `not passed` or `incomplete`, in `crew_model_checks` (`acm.db`). A test that did not run, or that measured nothing, is never a pass. She gets a note, the Counselor an entry, the Captain one alert for each run; `/qualify agent` shows the state.
+- **When she does not pass.** The Captain decides: her old model while its vendor offers it, or the new one under supervision. The ship changes nothing by itself, and it has no supervised mode; the alert says so.
+- **Limits.** Operations has no test of skills, so that part is not measured there. The first check has nothing of hers to compare with. Which model answered is not checked.
+- **For each qualification test.** Its prompts no longer reach the Counselor's record of a member, the procedures, the weights of strategies or the "task complete" event. They leave alone three fields in which another turn of hers can have evidence or a finished build waiting; what else they do to shared fields is accepted and listed in 2.5 of the contract. A judge that answers "nan" or "inf" to a recall measured nothing.
+- **Unchanged.** The choice of a model, routing, levels of skills, trust, billets, baselines. "Proven" skills are not built (#1945), so none drops. No setting.
+- **Shown by.** `tests/test_ad1451_continuity_checks.py`.
+
 **AD-1452 (2027-01-01), #2327 -- the trace scan reads what it missed, and 36 append-only tables are declared.** Slice 2 of six; #2327 stays open.
 - **Why.** The scan of AD-1448 missed some forms of SQL, and source that it could not read looked like source without findings. A declaration that says "no statement changes this table" could not rest on it, and no check can gate on it.
 - **The scan.** It knows quoted texts, both sorts of comment, the common forms of a gap, a database in front of a table, index words, aliases after AS, the other conflict words and WITH. Words inside quotes are no statement. Source that it finds it cannot read ends the run with 2, and no report is written. What it still misses is in the report and on #2333.
