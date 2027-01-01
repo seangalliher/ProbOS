@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1207 -- Compact's title bar names the current conversation (2027-01-01, #2034 F89)
+- **The rule.** The title names the conversation below it. Where the chat falls back to Yeo (no open thread, one that the store does not hold, or one without participants), so does the title.
+- **How.** It uses the function that names the room in the chat's own header: the callsigns of the crew, or the name that the Captain gave the thread. A long name is one line, cut with an ellipsis, with the whole name as its tooltip.
+- **Why not Mobile's rule.** Mobile shows the stored title first. The vessel can name an unlocked 1:1 from its first message, so Yeo's own chats could lose his name in Compact.
+- **What it does not cover.** The dot still says that Yeo is aboard, not who is shown. Before the roster arrives, and for a thread that has participants, none of them crew, the bar shows the thread's stored title, or "Chat" when that is blank; a thread without participants keeps the name Yeo. Mobile keeps its own rule. A room whose first participant is the Captain's own entry still has its chat bound to that entry.
+
 ### AD-1449 -- the witness of a departure lies outside what a restore brings back (2027-01-01, #1949)
 
 **Decision.** A departure is kept twice: in `identity.db`, and in a file beside the data directory. Snapshots hold databases only, and an older data directory replaces only itself, so the file survives both kinds of restore.
