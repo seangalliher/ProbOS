@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1456 -- a change of a history needs an answer, and a loss is filed and not excused (2027-01-01, #2327)
+
+**Decision.** The trace scan fails the build. A statement that changes a history needs an answer of the store that has it, in `declared_changes` or in the store's row of the baseline. The scan is a step of the gate's preflight, before pytest.
+
+**An answer is for a number of statements.** Without it, one more `DELETE` in a function that has an answer would pass.
+
+**Two sorts of answer.** A reason, if the code leaves something that says that rows went, or if the store says in writing that the loss costs nothing. Otherwise `Filed in #N`, whoever asked for the removal: the erase comes first (AD-754), and it leaves a marker. A trace that a setting or a failed write can take away is no reason. Filed ones are counted apart.
+
+**An answer that fits no statement fails too,** so that it goes with its statement.
+
+**Rejected.** Repairing the filed removals in the same slice: each needs a design for its marker. A count of open issues in the build, which would need the network.
+
 ### AD-1455 -- the baseline of undeclared stores says what each of its tables is (2027-01-01, #2327)
 
 **Decision.** A store without a declaration has the kinds of its tables in the baseline of the store registry (AD-1256). This takes back AD-1448's choice to keep kinds out of it. The baseline still shrinks: a row goes with its kinds when the store is declared. The issue asks for a kind, and not for an owner, a retention and a backup disposition of 44 modules.
