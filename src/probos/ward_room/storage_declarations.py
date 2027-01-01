@@ -38,5 +38,54 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "record of that is this note rather than a field, because nothing "
             "in this slice measures or prunes them."
         ),
+        companion_schema_modules=("probos.ward_room.models",),
+        table_records=(
+            ("channels", "current-state", "No history: a channel is archived in place."),
+            (
+                "threads",
+                "current-state",
+                "No history of its flags and counters. Title and body are written once. A retention pass can archive a "
+                "thread before it goes; an erase leaves a row in mod_actions and no text.",
+            ),
+            (
+                "posts",
+                "current-state",
+                "From post_earlier_bodies for an earlier text. An erase blanks the post and leaves a row in "
+                "mod_actions, without content (AD-754).",
+            ),
+            (
+                "endorsements",
+                "current-state",
+                "No history: a vote is changed or withdrawn in place, and goes with its thread.",
+            ),
+            (
+                "memberships",
+                "current-state",
+                "No history: role and last_seen are set in place, and leaving a channel removes the row "
+                "(#2312, #2325).",
+            ),
+            (
+                "credibility",
+                "current-state",
+                "From posts and endorsements for the totals. No history of the restrictions.",
+            ),
+            (
+                "prune_state",
+                "current-state",
+                "No history: one row with the time of the last completed retention pass.",
+            ),
+            (
+                "post_earlier_bodies",
+                "history",
+                "A trigger adds a row at each edit. Rows go with their post, and by the Captain's erase, which comes "
+                "first (AD-754).",
+            ),
+            (
+                "mod_actions",
+                "history",
+                "One row for each erase: ids, a time and a set reason, no text. No SQL statement changes or removes "
+                "one; a full reset (tier 3) copies the database to archives/ and deletes it.",
+            ),
+        ),
     ),
 )

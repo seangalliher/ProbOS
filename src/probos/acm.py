@@ -22,6 +22,7 @@ from typing import Any
 
 from probos.commissioning import commission_chain
 from probos.config import format_trust
+from probos.crew_model_records import CrewModelRecords, open_model_records
 
 from probos.protocols import ConnectionFactory, DatabaseConnection
 
@@ -193,6 +194,7 @@ class AgentCapitalService:
         self._data_dir = Path(data_dir)
         self._db: DatabaseConnection | None = None
         self._identity_registry: Any = None  # AD-441
+        self.model_records: CrewModelRecords | None = None  # AD-1450 (#1946): set by start(); None without the table
         # BF-906 A3: every write section of acm.db holds this lock from its first
         # statement to its commit or rollback. ACM's writers share one connection,
         # so one SQLite transaction: without it, another writer's commit could make
@@ -214,6 +216,7 @@ class AgentCapitalService:
         await self._db.execute("PRAGMA foreign_keys = ON")
         await self._db.executescript(_SCHEMA)
         await _add_template_fingerprint_column(self._db)
+        self.model_records = await open_model_records(self._db, self._write_lock)
         await self._db.commit()
 
     async def stop(self) -> None:

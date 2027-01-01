@@ -945,6 +945,9 @@ def test_the_ast_and_import_paths_agree_on_every_declaration(
                 assert isinstance(value, list)
                 assert row.get(key) == tuple(value), f"{row['id']}.{key}"
                 continue
+            if key == "table_records":  # AD-1448
+                assert row.get(key) == tuple(tuple(record) for record in value), f"{row['id']}.{key}"
+                continue
             assert row.get(key, "") == value, f"{row['id']}.{key}"
 
 

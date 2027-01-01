@@ -14,6 +14,41 @@ from probos.storage.declarations import (
 
 STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
     StoreDeclaration(
+        id="substrate.event-log",
+        title="Event log",
+        owner_module="probos.substrate.event_log",
+        owner_symbol="EventLog",
+        canonical_path="events.db",
+        criticality=StoreCriticality.REQUIRED,
+        lifecycle_owner="probos.startup.infrastructure.boot_infrastructure",
+        retention=StoreRetention.BOUNDED,
+        backup="included",
+        restore="point-in-time",
+        retention_note=(
+            "event_log.retention_days (default 7, in days the ship ran) and "
+            "event_log.max_rows (default 100,000), by EventLog.prune about "
+            "once an hour while the ship runs."
+        ),
+        notes=(
+            "Reset tier 1 (a soft reset) removes the file, and the ids of the "
+            "new log start again at 1."
+        ),
+        table_records=(
+            (
+                "events",
+                "history",
+                "One row for each event, in a hash chain. The retention pass removes the oldest rows and leaves the "
+                "truncation anchor (BF-942); wipe() empties the log.",
+            ),
+            (
+                "events_truncation_anchor",
+                "current-state",
+                "From events: the last row that the last retention pass removed. Each pass overwrites the one before, "
+                "so earlier passes have no history here.",
+            ),
+        ),
+    ),
+    StoreDeclaration(
         id="substrate.vessel-clock",
         title="Vessel clock stasis ledger",
         owner_module="probos.substrate.vessel_clock",

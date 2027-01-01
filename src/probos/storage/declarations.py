@@ -26,6 +26,10 @@ startup ordering, no degradation policy, and no error handler reads
 store declared ``REQUIRED`` boots exactly the way it boots today; the vessel's
 byte-level behaviour is unchanged by this module's existence.
 
+AD-1448 (#2327): ``table_records`` has one reader, and it is no part of the ship.
+``scripts/check_store_traces.py`` compares the kinds with the SQL of the source
+and writes a report.
+
 That is a decision, not an omission. BF-756 (#1213) was reverted because moving
 three stores into a boot path silently made them boot-critical — measured as
 ``DatabaseError: file is not a database`` taking down a vessel that had only
@@ -54,6 +58,7 @@ from typing import Any, Final
 
 __all__ = [
     "BACKUP_DISPOSITIONS",
+    "RECORD_KINDS",
     "RESTORE_DISPOSITIONS",
     "UNOWNED_LIFECYCLE",
     "StoreCriticality",
@@ -102,6 +107,13 @@ RESTORE_DISPOSITIONS: Final[frozenset[str]] = frozenset(
     {"point-in-time", "reconstructed", "unknown"}
 )
 
+#: AD-1448 (#2327): what a table is. ``history`` is appended and not rewritten; its basis says what removes rows.
+#: ``current-state`` is updated in place; its basis names the history it comes from, or says that there is none.
+#: ``working-record`` is disposable; its basis says why.
+RECORD_KINDS: Final[frozenset[str]] = frozenset(
+    {"history", "current-state", "working-record"}
+)
+
 #: Sentinel ``lifecycle_owner`` meaning "nothing calls start()/stop()".
 #: A declaration must opt into this **by name**: a blank ``lifecycle_owner`` is
 #: an error, because an unowned lifecycle recorded as a blank is
@@ -122,6 +134,10 @@ class StoreDeclaration:
     ``companion_schema_modules`` names modules that contribute tables through
     this store owner's connection and transaction. A companion does not own
     the canonical path, connection, transaction, or lifecycle.
+
+    ``table_records`` says what each table of the store is: ``(table, kind,
+    basis)``, with a kind of ``RECORD_KINDS`` (AD-1448). Plain texts, so that a
+    script can read them without an import. Empty means not yet declared.
     """
 
     id: str
@@ -138,6 +154,7 @@ class StoreDeclaration:
     reconstruction: str = ""
     notes: str = ""
     companion_schema_modules: tuple[str, ...] = ()
+    table_records: tuple[tuple[str, str, str], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Render as a JSON-safe mapping."""
@@ -160,6 +177,8 @@ class StoreDeclaration:
             payload["companion_schema_modules"] = list(
                 self.companion_schema_modules
             )
+        if self.table_records:
+            payload["table_records"] = [list(record) for record in self.table_records]
         return payload
 
     @property
@@ -177,6 +196,29 @@ _REQUIRED_TEXT_FIELDS: Final[tuple[str, ...]] = (
     "canonical_path",
     "lifecycle_owner",
 )
+
+
+def _table_record_problems(where: str, records: object) -> list[str]:
+    """AD-1448: every schema problem with a declaration's ``table_records``."""
+    if not isinstance(records, tuple):
+        return [f"{where}: 'table_records' must be a tuple of (table, kind, basis)"]
+    problems: list[str] = []
+    seen: set[str] = set()
+    for record in records:
+        if (
+            not isinstance(record, tuple)
+            or len(record) != 3
+            or any(not isinstance(text, str) or not text.strip() for text in record)
+        ):
+            problems.append(f"{where}: table record {record!r} must be three texts that are not blank")
+            continue
+        table, kind, _basis = record
+        if kind not in RECORD_KINDS:
+            problems.append(f"{where}: table {table!r} has the kind {kind!r}, not one of {sorted(RECORD_KINDS)}")
+        if table in seen:
+            problems.append(f"{where}: table {table!r} is declared twice")
+        seen.add(table)
+    return problems
 
 
 def declaration_errors(declaration: StoreDeclaration) -> tuple[str, ...]:
@@ -264,4 +306,5 @@ def declaration_errors(declaration: StoreDeclaration) -> tuple[str, ...]:
                     f"{where}: owner_module {companion!r} cannot also be its "
                     "own companion schema module"
                 )
+    problems.extend(_table_record_problems(where, declaration.table_records))
     return tuple(problems)

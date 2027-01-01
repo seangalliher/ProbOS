@@ -88,6 +88,36 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "excluding it from backup: the journal IS the record, and there is "
             "no upstream to replay it from."
         ),
+        table_records=(
+            (
+                "journal",
+                "history",
+                "One row for each model call. The retention pass removes old rows and leaves no marker; wipe() empties "
+                "the table.",
+            ),
+            ("chain_traces", "history", "One row for each chain step. The retention pass leaves no marker."),
+            ("causal_templates", "history", "One row for each template. The retention pass leaves no marker."),
+            (
+                "optimization_proposals",
+                "current-state",
+                "From optimization_decisions for what the watchdog decided. Otherwise no history: a proposal is "
+                "replaced whole as it is decided, applied or reverted.",
+            ),
+            (
+                "optimization_decisions",
+                "history",
+                "One row for each watchdog observation. No SQL statement changes or removes one; a reset of tier 2 "
+                "or 3 deletes the database.",
+            ),
+            ("cycle_causes", "history", "One row for each cycle. The retention pass leaves no marker."),
+            ("cycle_posts", "history", "One row for each post of a cycle. The retention pass leaves no marker."),
+            (
+                "crew_attention_shadow",
+                "working-record",
+                "A shadow measurement (AD-1393). It decides nothing and can be measured again.",
+            ),
+            ("ward_room_reads", "history", "One row for each read. The retention pass leaves no marker."),
+        ),
     ),
     StoreDeclaration(
         id="cognitive.episode-fts",
