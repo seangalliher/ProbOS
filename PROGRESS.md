@@ -1,5 +1,13 @@
 # ProbOS Progress
 
+**AD-1452 (2027-01-01), #2327 -- the trace scan reads what it missed, and 36 append-only tables are declared.** Slice 2 of six; #2327 stays open.
+- **Why.** The scan of AD-1448 missed some forms of SQL, and source that it could not read looked like source without findings. A declaration that says "no statement changes this table" could not rest on it, and no check can gate on it.
+- **The scan.** It knows quoted texts, both sorts of comment, the common forms of a gap, a database in front of a table, index words, aliases after AS, the other conflict words and WITH. Words inside quotes are no statement. Source that it finds it cannot read ends the run with 2, and no report is written. What it still misses is in the report and on #2333.
+- **The declarations.** 36 tables in 14 stores are histories that no SQL statement changes or removes a row of. Ten of them refuse it by trigger.
+- **Held from now on.** A test compares what each history says with the statements of `src/`, so a new change of one of them, in a form that the scan reads, fails.
+- **Shadow.** Findings still fail nothing, and no step of the gate runs the script.
+- **Shown by.** `tests/test_ad1452_store_trace_reading.py`.
+
 **AD-1450 (2027-01-01), #1946 -- a crew member's model change is found at the start, recorded and told.** Slice 1 of two; #1946 stays open for the battery.
 - **Why.** A line in the configuration file gave a crew member another model, and neither she, her service record nor the Captain was told.
 - **Change.** Each start compares the models that her calls ask for first with her latest row in `crew_model_records` (`acm.db`). A difference is a new row with both names, a notice in her own context, an entry for the Counselor, and one Bridge alert for each different change that names everybody it concerns.

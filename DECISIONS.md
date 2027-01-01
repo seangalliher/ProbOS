@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1452 -- a scan that cannot read its source says so, and a declaration records without approving (2027-01-01, #2327)
+
+**Decision.** The trace scan ends with 2 and writes no report when it finds a part of the source that it cannot read, in shadow or not. A count over a part of the source is no count. Three ways to lose source without a refusal are known; they come before the gate.
+
+**Kinds that a test can hold come first.** The 36 tables of declared stores that no statement changes are histories, and a test compares each history's own words with the statements of `src/`. What one row is needs a reader in each case, and was read from the writers. The tables that are changed also need a reader for each change and are the next slice.
+
+**"No history" is a record and no approval.** A table that is updated in place without one is declared as it is. Where a trace is lost that the principle of #2327 wants, it is an item of #2333.
+
+**The gate will be a test.** When each finding has an answer, `SHADOW` is turned off and a test runs the script over the committed tree. The gate's preflight stays as it is.
+
+**Rejected.** A SQL parser; all 92 tables in one review; a second baseline of findings; kinds outside the declaration modules.
+
 ### AD-1450 -- a model change is an event of her service record, and she is told of it (2027-01-01, #1946)
 
 **Decision.** A crew member's models are the names that her calls ask for first, one per text tier, by the same router functions that the model client asks; a tier that the cost ceiling refuses is passed over as the client does. A start that finds other names than her record holds writes a row in `acm.db`, puts a notice beside her start orientation, gives the Counselor an entry without a duty, and posts one Bridge alert for each different change. Two spellings of one name are no change.
