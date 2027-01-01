@@ -2,9 +2,9 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2027-01-01
 
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6) and the HXI orchestrator, 2027-01-01, in three rounds of the contract review. Revision 1 (43 hunks) after round 1 (thirteen findings: two P2, six P3 and five P4, each held true by the orchestrator and against the tree by the Architect): the list read that follows an accepted activation waited for the answer's body, so a body that hangs would have kept the list back (the regression: the answer's headers now start the read, and only the body's read waits); a request that cannot be built is a result and not a rejection; the new activation gives only the validated id; every held case releases and drains in a `finally`; one killer label matched two runs (`[500:]`); and the fallback wording, the reach of BILLS, the limit of ten active instances, the description of the vessel, the count of URL lines and the optional check were corrected to say what the code does. Revision 2 (7 hunks, text only: the code and the tests are unchanged) after round 2 (two P3 findings): a failed or pending list read after an activation does not prove that the new instance is absent, because another read may already have supplied it, and the description of the other failures now separates the result for a request that could not be built, a recognized crew-scope refusal and an OK answer that cannot be read from the remaining HTTP and network failures. Round 3, by a fresh reviewer, found no blocker and no size finding.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6) and the HXI orchestrator, 2027-01-01, in three rounds of the contract review and one round of the code review. Revision 1 (43 hunks) after round 1 (thirteen findings: two P2, six P3 and five P4, each held true by the orchestrator and against the tree by the Architect): the list read that follows an accepted activation waited for the answer's body, so a body that hangs would have kept the list back (the regression: the answer's headers now start the read, and only the body's read waits); a request that cannot be built is a result and not a rejection; the new activation gives only the validated id; every held case releases and drains in a `finally`; one killer label matched two runs (`[500:]`); and the fallback wording, the reach of BILLS, the limit of ten active instances, the description of the vessel, the count of URL lines and the optional check were corrected to say what the code does. Revision 2 (7 hunks, text only: the code and the tests are unchanged) after round 2 (two P3 findings): a failed or pending list read after an activation does not prove that the new instance is absent, because another read may already have supplied it, and the description of the other failures now separates the result for a request that could not be built, a recognized crew-scope refusal and an OK answer that cannot be read from the remaining HTTP and network failures. Round 3, by a fresh reviewer, found no blocker and no size finding. Revision 3 (7 hunks: one line in the new test file TB and text; the code is unchanged) after round 1 of the code review (two findings: one P3 in the text, one P4 in the test): the table of outcomes named a `?token=` that a header cannot carry as a cause for which the base does nothing, but the base does not read the token and sent the request, so the row is split in two, with the base's behaviour for each; the page's token as `Authorization` is named among what `crewScopeFetch` adds, and a new limit says that such an address can no longer activate a bill; and case B-8 now asserts first that its context is not JSON.
 
-**Status:** revision 2, after round 3 of the contract review: final
+**Status:** revision 3, after round 1 of the code review
 **Issue:** #2034 (F504). It stays open.
 **Depends on:** batches 13 and 14 (the tree only, no behaviour).
 **Tests:** 15 new runs in 1 existing file. No existing case changes.
@@ -57,7 +57,8 @@ The route has no crew-scope check, so it sends no 401 or 403 of its own. A 422 (
 | 401 or 403 with a code of the crew-scope check; this route has no such check | nothing | the text of `crewScopeRefusal` for that code, which ends "Nothing was sent." | no | no |
 | any other status, or one of these five without that `error` or code | nothing | "The vessel did not confirm SET CONDITION (500). The bill may still have been activated.", with the status that came. If `detail` is a nonempty string, or an object with a nonempty string `code`, the note is "The vessel did not confirm SET CONDITION (500: <that string>)." and has no second sentence | no | no |
 | no answer | nothing | "SET CONDITION got no answer from the vessel. The bill may still have been activated." | no | no |
-| the request cannot be built: a `context` that is not JSON, or a `?token=` in the page's address with a character that a header cannot carry. The page passes no `context` | nothing | "The HXI could not send SET CONDITION. Nothing was activated." | no | no |
+| the request cannot be built: a `context` that is not JSON. The page passes no `context` | nothing | "The HXI could not send SET CONDITION. Nothing was activated." | no | no |
+| the page's address has a `?token=` with a character that a header cannot carry, so the request cannot be built now | no failure: the base does not read the token. The request goes out, and the row of its answer applies | "The HXI could not send SET CONDITION. Nothing was activated." | no | no |
 | none yet: the request runs | nothing | none yet | no | no |
 | OK headers, and a body that has not ended | the list is read, nothing is selected | none yet | not yet | yes, at the headers |
 | the headers of any other status, and a body that has not ended | nothing | none yet | no | no |
@@ -73,7 +74,7 @@ In the last three rows the button is held. In the others it is free again when t
 - **`role="alert"`.** The press removes the old note and the answer inserts a new one, so the same text twice is two insertions. Nothing moves the focus.
 - **Existing tokens:** `#d05050` and 12 px, as a failed step uses the colour (BD:120). No shared primitive is adopted here.
 
-**The request itself** is the same but for what `crewScopeFetch` adds (`ui/src/utils/crewScopeFetch.ts:20-25`): same origin, no redirect, no cache, and the page's token when its address has one.
+**The request itself** is the same but for what `crewScopeFetch` adds (`ui/src/utils/crewScopeFetch.ts:20-25`): same origin, no redirect, no cache, and the page's token as `Authorization` when its address has one. The base sets none of these. This route reads no token (by reading), so a token that can be sent does not change its answer.
 
 ### Limits
 
@@ -81,6 +82,7 @@ In the last three rows the button is held. In the others it is free again when t
 - A request that never ends holds that one button until he leaves BILLS. So does an answer of any status whose body never ends. No note comes then, and the page does not select the new instance, though the list may show it. On the base the button stayed free.
 - The list read after an accepted activation can fail or hang. A read that fails keeps the list as it was (US:3311-3320). The new instance is then selected, and its detail shows only if the current list contains the selected id. If it does not, nothing says so. Another read may already have supplied it: the mount's, or one that any of the eight Bill events starts (US:4359-4367) while the event stream is up. On the base the same held after a failed read, and a hung one selected nothing.
 - Under the COMPLETED filter the new instance does not show while it is active, even when the list contains it, as on the base (BD:185-190).
+- A page whose `?token=` has a character that a header cannot carry cannot activate a bill, and the note says that the HXI could not send it. On the base that activation went out, because the base does not read the token. Such an address fails every request that goes through `crewScopeFetch`, and no header can carry such a token to the vessel.
 - The note has a contrast of about 4 to 1 on the card, by calculation: the dashboard's own error colour.
 
 ### Rejected
@@ -582,6 +584,7 @@ describe('BILLS says what became of SET CONDITION (BF-1211)', () => {
   it('B-8 a context that is not JSON gives a note, sends nothing and does not reject', async () => {
     const loop: Record<string, unknown> = {};
     loop.self = loop;
+    expect(() => JSON.stringify({ bill_id: 'general_quarters', context: loop }), 'premise: the context is not JSON').toThrow(TypeError);
     await expect(useStore.getState().activateBill('general_quarters', loop)).resolves.toEqual({
       instance: null, note: 'The HXI could not send SET CONDITION. Nothing was activated.',
     });
@@ -678,7 +681,7 @@ If a case is red or green against this table, stop and report the first failing 
 
 ## 8. What does not change
 
-- The activation's URL, method and body, and the vessel.
+- The activation's URL, method, body and `Content-Type`, and the vessel. Section 2 names what the request gains.
 - The two reads of BILLS, its filter, its instance cards and their selection by hand.
 - `unconfirmedNote`, `sendWrite` and their other callers.
 - The reads that the event stream starts.
@@ -810,6 +813,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 | no test mocks BW or `crewScopeFetch` as a module | `vi\.mock\(.*(bridgeWrites\|crewScopeFetch)` over `ui/src` (`\|` stands for the bar) | 0 |
 | no test reads US or BD as text, but one guard that reads the sources for other names | `useStore(\.ts)?\?raw`, `import\.meta\.glob` and `readdirSync` over the tests of `ui/src` | `singleEntry.guard.ad1308.test.ts:9`, in Run B |
 | nothing starts a step | `start_step` over `src/probos` | `sop/runtime.py:210`, the definition |
+| the base's activation does not read the page's token, and the route reads none (read at `4f4917299e7a`) | `Authorization`, `pageToken`, `crewScopeFetch` and `jsonPost` over the whole of US at that commit; `token` and `header`, in either case, over `src/probos/routers/bills.py` | 0; 0 |
 | BF-1208 changes none of these regions | the bill names in US of `speech-hxi-f223`, and its lines 3318-3341 and 3560-3589 | the same lines up to 3336; the events four lines lower |
 | the number is not used | `BF-1211` and `bf1211` over `prompts`, `ui/src`, `docs/development` and the two trackers; `git log --all --grep=BF-1211` | 0; 0 |
 | the anchors of the two trackers occur once | `^## Era V ` in `DECISIONS.md`; `^# ProbOS Progress` in `PROGRESS.md` | line 11 only; line 1 only |
