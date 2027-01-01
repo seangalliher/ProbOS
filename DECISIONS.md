@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1204 -- Personnel offers no skill to acquire until the crew member's skill records are read (2027-01-01, #2034 F498)
+- **The rule.** The list of skills to acquire leaves out what the crew member holds, so it offers nothing until the page knows that: not while the skill records are read, and not after that read failed. BF-1199's entry names this as what it did not cover.
+- **How.** The list is empty while there are no records, and the pick and the Acquire button follow from the list. The choice is kept, and shows again once the catalog and the records are read, if the list still offers it. While the records are read again after a confirmed write, the list stays as it was.
+- **What it prevents.** The page took missing records for none held and offered the whole catalog. A press then sent a held skill at level 1, and by reading the vessel writes a new record over the held one.
+- **What it does not cover.** While the read keeps failing, nothing can be acquired on this page. Until the records are read again after an Acquire, the list still offers that skill. It also still offers a skill that another writer acquired after the last read: another window, a Roles Apply in this console, or the vessel itself. The vessel still replaces the record of a held skill.
+
 ### BF-1202 -- New Chat from an empty chat goes when the room changes to another crew member (2027-01-01, #2034 F305)
 - **The rule.** A New Chat that was opened with Add people belongs to the crew member it was opened for. When the room changes to another crew member it goes, as after a Cancel, and the next one is seeded with the crew member on screen.
 - **How.** The component draws its body with the crew member's id as its key, the form that the avatar window has. The rule stands in the component, so each place that mounts it has it.
