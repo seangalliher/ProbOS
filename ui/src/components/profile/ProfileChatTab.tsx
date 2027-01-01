@@ -1476,6 +1476,15 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const [callBusy, setCallBusy] = useState(false);
   // BF-1200 (#2034 F471): the chat whose last Start the vessel did not confirm. One slot, as one Start runs at a time here.
   const [unconfirmedCall, setUnconfirmedCall] = useState<{ agentId: string; threadId: string | undefined } | null>(null);
+  // BF-1213 (#2034 F500): the thread whose last End the vessel did not confirm. Its own slot, so that an End in one chat
+  // leaves the note of a Start that failed in another.
+  const [unconfirmedEnd, setUnconfirmedEnd] = useState<string | null>(null);
+  // The note of the chat on screen.
+  const callNote = unconfirmedEnd === activeThreadId
+    ? 'end'
+    : unconfirmedCall !== null && unconfirmedCall.agentId === agentId && unconfirmedCall.threadId === activeThreadId
+      ? 'start'
+      : null;
   // AD-1062: proactive call-open greeting. ``greetedThreadsRef`` makes it once-per-call — the thread id is
   // recorded when the call's greeting is decided and cleared on End and, since BF-1027 review round 2, at a Start
   // pressed while this view's copy of the thread is not live, so a new call decides again but a mid-call re-render
@@ -1495,6 +1504,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       : null;
     liveCallThreadRef.current = meetingActive && activeThreadId ? activeThreadId : null;
     if (meetingActive) setUnconfirmedCall(null); // BF-1200: cleared, not hidden, so that it stays away after the call
+    // BF-1213: an End's note goes when its own call is over, also if that happened while another chat was on screen.
+    setUnconfirmedEnd((threadId) => (!meetingActive && threadId === activeThreadId ? null : threadId));
     if (ended === null) return;
     void stopCameraStream(); // BF-1027 R1: as this view's own End stops it
   }, [meetingActive, activeThreadId]);
@@ -1588,16 +1599,20 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const handleEndCall = useCallback(async () => {
     if (callBusy || !activeThreadId) return;
     setCallBusy(true);
+    setUnconfirmedEnd(null); // BF-1213: a new press
     try {
       const updated = await setMeetingActive(activeThreadId, false);
       if (updated) useStore.getState().setChatThread(updated);
-      void stopCameraStream();
+      // BF-1213 (#2034 F500): a call that this tab still holds as live has no confirmed end. Another tab's notice can have
+      // ended it by now: then there is nothing to say.
+      if (isCallLiveNow(activeThreadId)) setUnconfirmedEnd(activeThreadId);
+      void stopCameraStream(); // BF-1213: whatever the answer was, as he asked to end
       // AD-1062: clear the once-per-call flag, so the next call decides its greeting again (BF-1023).
       greetedThreadsRef.current.delete(activeThreadId);
     } finally {
       setCallBusy(false);
     }
-  }, [activeThreadId, callBusy]);
+  }, [activeThreadId, callBusy, isCallLiveNow]);
   // The call control shows for a 1:1 crew chat (groups keep the GroupChatHeader
   // toggle). A 1:1 has <2 crew participants (0 before its thread exists).
   const showCallMenu = !!agentsMap.get(agentId)?.isCrew && meetingParticipantIds.length < 2;
@@ -2819,12 +2834,14 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           padding: '6px 12px', borderBottom: '1px solid rgba(255,255,255,0.04)',
           flexShrink: 0,
         }}>
-          {unconfirmedCall !== null && unconfirmedCall.agentId === agentId && unconfirmedCall.threadId === activeThreadId && (
+          {callNote !== null && (
             <span
-              role="alert" data-testid="call-start-note"
+              role="alert" data-testid={`call-${callNote}-note`}
               style={{ flex: 1, alignSelf: 'center', minWidth: 0, marginRight: 8, color: '#e07060', fontSize: 11, lineHeight: '14px', overflowWrap: 'anywhere' }}
             >
-              The vessel did not confirm the call. Press Call to try again.
+              {callNote === 'end'
+                ? 'The vessel did not confirm the end of the call. Press End call to try again.'
+                : 'The vessel did not confirm the call. Press Call to try again.'}
             </span>
           )}
           <CallMenu
