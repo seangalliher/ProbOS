@@ -7,13 +7,18 @@
  *        from `items`; every item is unmanaged
  *   GET  /api/work-types
  *        the answers a case planned, one each; after them the built-in types and `field_repair` (BF-1149)
+ *   GET  /api/templates
+ *        the answers a case planned, one each; after them an empty list. Each mount of the board or the Work tab asks for
+ *        it, and so does a state snapshot that clears a held list (BF-1208)
  *   GET  /api/recreation/active
  *        no game; a state snapshot asks for it
  *   GET  /api/build/queue
  *        no build; a state snapshot asks for it (BF-1155)
  *   GET  /api/agent/{id}/workspace
  *        code execution is off
- * Any other request, and a POST for which nothing is planned, gets a 404 and is kept in `unexpected`. */
+ * Any other request, and a POST for which nothing is planned, gets a 404 and is kept in `unexpected`.
+ * It also filters `console.error`: the store's lines about a work-item request, a read of the work types or a read of the
+ * templates that failed are dropped, and any other line is printed. */
 import { act } from '@testing-library/react';
 import { vi } from 'vitest';
 import type { WorkItemView } from '../../store/types';
@@ -31,6 +36,8 @@ export interface WorkItemNetwork {
   plan(...answers: PlannedAnswer[]): void;
   /** Answers for the next reads of the work types, one each. */
   planTypes(...answers: PlannedAnswer[]): void;
+  /** Answers for the next reads of the templates, one each. */
+  planTemplates(...answers: PlannedAnswer[]): void;
   /** The next POST stays unanswered until the returned function is called. */
   hold(): (response: Response) => void;
   /** The vessel takes the change: the item is patched and served. */
@@ -79,6 +86,7 @@ export function installWorkItemNetwork(seed: readonly WorkItemView[]): WorkItemN
   const items = new Map(seed.map(item => [item.id, item]));
   const planned: PlannedAnswer[] = [];
   const plannedTypes: PlannedAnswer[] = [];
+  const plannedTemplates: PlannedAnswer[] = [];
   const posts: Array<[string, unknown]> = [];
   const reads: string[] = [];
   const unexpected: string[] = [];
@@ -99,6 +107,7 @@ export function installWorkItemNetwork(seed: readonly WorkItemView[]): WorkItemN
     reads.push(url);
     if (WORKSPACE_ROUTE.test(url)) return Response.json({ enabled: false });
     if (url === '/api/work-types') return (plannedTypes.shift() ?? typesAnswer([...BUILTIN_TYPES, FIELD_REPAIR]))();
+    if (url === '/api/templates') return (plannedTemplates.shift() ?? (() => Response.json({ templates: [] })))();
     if (url === '/api/recreation/active') return Response.json({ game: null });
     if (url === '/api/build/queue') return Response.json({ status: 'ok', items: [], active_count: 0 });
     if (LIST_ROUTE.test(url)) {
@@ -128,7 +137,7 @@ export function installWorkItemNetwork(seed: readonly WorkItemView[]): WorkItemN
   // The store logs each request that failed. Only those logs are taken away; any other error is printed.
   const print = console.error;
   vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-    if (!/^(Work item request failed|Failed to fetch work types)/.test(String(args[0]))) print(...args);
+    if (!/^(Work item request failed|Failed to fetch (work types|templates))/.test(String(args[0]))) print(...args);
   });
   useStore.setState({
     workItems: [...items.values()], workBookings: [], bookableResources: [], workTemplates: [], scheduledTasks: [],
@@ -139,6 +148,7 @@ export function installWorkItemNetwork(seed: readonly WorkItemView[]): WorkItemN
     items, posts, reads, unexpected,
     plan: (...answers) => { planned.push(...answers); },
     planTypes: (...answers) => { plannedTypes.push(...answers); },
+    planTemplates: (...answers) => { plannedTemplates.push(...answers); },
     hold: () => {
       let release!: (response: Response) => void;
       const answer = new Promise<Response>((resolve) => { release = resolve; });

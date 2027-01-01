@@ -600,7 +600,9 @@ describe('issue #1375 work surfaces (M3)', () => {
     render(<WorkBoard />);
     await act(() => workItemReconciler.whenIdle());
 
-    expect(urls).toEqual(BUCKET_TEMPLATES);
+    // BF-1208: the board also reads the templates when it mounts, once. It asks for nothing else.
+    expect(urls.filter(url => url !== '/api/templates')).toEqual(BUCKET_TEMPLATES);
+    expect(urls.filter(url => url === '/api/templates')).toHaveLength(1);
     expect(columnTitles('BACKLOG')).toEqual([expect.stringMatching(/^Work a/)]);
     expect(columnTitles('DONE')).toEqual([expect.stringMatching(/^Work b/)]);
   });

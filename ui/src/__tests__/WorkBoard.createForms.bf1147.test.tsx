@@ -24,6 +24,7 @@ let net: WorkItemNetwork;
 beforeEach(async () => {
   net = installWorkItemNetwork([]);
   useStore.setState({ workTemplates: [WEEKLY] });
+  net.planTemplates(() => Response.json({ templates: [WEEKLY] })); // BF-1208: the board reads them when it mounts
   render(<WorkBoard />);
   await settled();
 });

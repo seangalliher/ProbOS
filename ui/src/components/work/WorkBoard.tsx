@@ -287,7 +287,8 @@ export default function WorkBoard() {
   const scopes = useWorkItemScopes();
   const cacheState = workItemCacheState(scopes);
   useEffect(() => {
-    if (!workTemplates) fetchWorkTemplates();
+    // BF-1208 (#2034 F412): also while a list is held. The next snapshot clears that list, and its own read can fail.
+    void fetchWorkTemplates();
   }, []);
 
   // 401/403 drops the content (I5); scaffold rows are UI bindings, not work (I6).
