@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1200 -- A call whose start the vessel did not confirm starts no camera and no greeting, and says so (2027-01-01, #2034 F471)
+- **The rule.** In a 1:1 chat, the camera and the crew member's greeting follow a Start only if the vessel's answer says that the call is live. Otherwise the page says "The vessel did not confirm the call. Press Call to try again." beside the Call button. The same note shows when the chat has no thread and none was obtained.
+- **Why it names no cause.** The page gets the same answer from its own request code for a refusal and for a failed request. A lost answer can hide a call that did start, so the note says "did not confirm". By reading, pressing Call again is safe: the vessel keeps the start of a running call.
+- **Whose note it is.** It belongs to one crew member and one thread. It goes at the next press and when a live call comes on screen, and it does not come back when that call ends. A Start that fails after he has changed to another chat leaves its note in the chat it was pressed in, unless that thread has become live in this tab by then.
+- **What it does not cover.** There is one note at a time, and a change of page loses it. A Start that never gets an answer shows no note, and the Call button stays disabled. End call and the group's meeting toggle still say nothing when their write fails.
+
 ### BF-1196 -- a test patches a time limit it does not ask about, and the test of the limit keeps its own (2027-01-01, #1523)
 
 **Decision.** A test whose subject is not the limit of the live-call read gives that read 30 s. The product keeps 1.0 s, because a hung read must not hold a frame, and the test of the late read keeps its short limit.
