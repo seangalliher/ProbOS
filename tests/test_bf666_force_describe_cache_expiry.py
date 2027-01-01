@@ -849,6 +849,7 @@ async def test_unexpected_postcheck_error_warns_preserves_and_returns_descriptio
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(consumer_module, "_CALL_READ_LIMIT_S", 30.0)  # BF-1196: a late read would log a second record
     runtime = _RuntimeHarness(tmp_path, description="Completed before postcheck error.")
     consumer = _consumer(runtime)
     real, sha, _blob = await _store_frame(runtime)
