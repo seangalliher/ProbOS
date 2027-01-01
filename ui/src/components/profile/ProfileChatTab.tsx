@@ -1472,8 +1472,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // ``handleStartCall`` ensures the canonical 1:1 thread (get-or-create: the SAME
   // thread the first DM resolves to, so nothing forks), flips meeting_active, and
   // — for a video call — starts the shared camera; ``handleEndCall`` clears the
-  // flag + stops the camera. Honest-degrade: a null thread aborts quietly.
+  // flag + stops the camera. BF-1200: a Start that brings no live call starts no camera, asks for no greeting and says so.
   const [callBusy, setCallBusy] = useState(false);
+  // BF-1200 (#2034 F471): the chat whose last Start the vessel did not confirm. One slot, as one Start runs at a time here.
+  const [unconfirmedCall, setUnconfirmedCall] = useState<{ agentId: string; threadId: string | undefined } | null>(null);
   // AD-1062: proactive call-open greeting. ``greetedThreadsRef`` makes it once-per-call — the thread id is
   // recorded when the call's greeting is decided and cleared on End and, since BF-1027 review round 2, at a Start
   // pressed while this view's copy of the thread is not live, so a new call decides again but a mid-call re-render
@@ -1492,6 +1494,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       ? liveCallThreadRef.current
       : null;
     liveCallThreadRef.current = meetingActive && activeThreadId ? activeThreadId : null;
+    if (meetingActive) setUnconfirmedCall(null); // BF-1200: cleared, not hidden, so that it stays away after the call
     if (ended === null) return;
     void stopCameraStream(); // BF-1027 R1: as this view's own End stops it
   }, [meetingActive, activeThreadId]);
@@ -1547,11 +1550,15 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const handleStartCall = useCallback(async (video: boolean) => {
     if (callBusy) return;
     setCallBusy(true);
+    setUnconfirmedCall(null); // BF-1200: a new press
     try {
       let tid = activeThreadId;
       if (!tid) {
         const thread = await getOrCreateAgentThread(agentId);
-        if (!thread) return;
+        if (!thread) {
+          setUnconfirmedCall({ agentId, threadId: activeThreadId });
+          return;
+        }
         useStore.getState().setChatThread(thread);
         useStore.getState().setThreadForAgent(agentId, thread.id);
         tid = thread.id;
@@ -1565,6 +1572,11 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       // that thread (review round 1). Before the store update, which renders the call live.
       if (updated && updated.metadata?.meeting_active) claimStartedCall(tid);
       if (updated) useStore.getState().setChatThread(updated);
+      if (!updated?.metadata?.meeting_active) {
+        // Another tab's notice can have made the call live by now: that thread needs no note.
+        if (!isCallLiveNow(tid)) setUnconfirmedCall({ agentId, threadId: tid });
+        return; // BF-1200: not confirmed, so no camera and no greeting
+      }
       if (video) void startCameraStream();
       // AD-1062: greet once the call surface is live (1:1 only — the CallMenu
       // that invokes this is gated to <2 crew participants).
@@ -2802,10 +2814,19 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           a Video/Audio call straight from a fresh chat (no message first). */}
       {showCallMenu && (
         <div data-testid="chat-call-bar" style={{
-          display: 'flex', justifyContent: 'flex-end', alignItems: 'center',
+          // BF-1200: at the bottom, so that the Call menu opens below a note of several lines and not over it.
+          display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-end',
           padding: '6px 12px', borderBottom: '1px solid rgba(255,255,255,0.04)',
           flexShrink: 0,
         }}>
+          {unconfirmedCall !== null && unconfirmedCall.agentId === agentId && unconfirmedCall.threadId === activeThreadId && (
+            <span
+              role="alert" data-testid="call-start-note"
+              style={{ flex: 1, alignSelf: 'center', minWidth: 0, marginRight: 8, color: '#e07060', fontSize: 11, lineHeight: '14px', overflowWrap: 'anywhere' }}
+            >
+              The vessel did not confirm the call. Press Call to try again.
+            </span>
+          )}
           <CallMenu
             active={meetingActive}
             busy={callBusy}
