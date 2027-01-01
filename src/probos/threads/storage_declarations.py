@@ -31,5 +31,11 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "workforce.work-items declaration for the BF-826/#1290 escape path "
             "that depends on these being two files with two locks."
         ),
+        table_records=(
+            ("chat_threads", "current-state", "No history is named."),
+            ("chat_thread_messages", "history", "Rows are added and removed. No SQL statement rewrites one."),
+            ("chat_thread_tombstones", "current-state", "No history is named."),
+            ("projects", "current-state", "No history is named."),
+        ),
     ),
 )

@@ -77,6 +77,8 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "(init_cognitive_services) and stopped by shutdown()."
         ),
         table_records=(
+            ("vessel_run", "current-state", "No history is named."),
+            ("vessel_alive", "current-state", "No history is named."),
             ("stasis_interval", "history", "One row for each stasis that a start inferred or an operator added. No SQL "
              "statement changes or removes one."),
         ),

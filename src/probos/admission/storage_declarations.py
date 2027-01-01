@@ -55,6 +55,15 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "tier deletes it."
         ),
         table_records=(
+            ("shadow_aggregates", "current-state", "No history is named."),
+            ("shadow_samples", "working-record", "A sample of telemetry. Only the newest rows are kept."),
+            ("shadow_markers", "current-state", "No history is named."),
+            ("shadow_parity", "current-state", "No history is named."),
+            ("shadow_disagreements", "working-record", "A sample of telemetry. Only the newest rows are kept."),
+            ("ticket_findings", "current-state", "No history is named."),
+            ("ticket_samples", "working-record", "A sample of telemetry. Only the newest rows are kept."),
+            ("ticket_missing_samples", "working-record", "A sample of telemetry. Only the newest rows are kept."),
+            ("ticket_markers", "current-state", "No history is named."),
             (
                 "schema_version",
                 "history",

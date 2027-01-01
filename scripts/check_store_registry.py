@@ -45,8 +45,10 @@ Gating rules
     under ``src/probos/`` that ``DECLARATION_MODULES`` does not name, or names
     a module that does not exist. The explicit-tuple pattern is chosen over a
     glob deliberately; this rule is what stops it falling silently behind.
-8.  ``baseline-schema`` -- the baseline document is malformed, or its
-    ``review`` block has a blank ``owner``/``rationale``/``review_by``.
+8.  ``baseline-schema`` -- the baseline document is malformed, or has a key
+    twice or one that is no text (the merge key ``<<`` is one), its ``review``
+    block has a blank ``owner``/``rationale``/``review_by``, or a table has no
+    kind that ``baseline_record`` reads (AD-1455).
 9.  ``undeclared-store`` -- a module holding a detected ``CREATE TABLE`` that
     is in neither the declarations nor the baseline.
 10. ``stale-baseline-row`` -- a baseline row whose module no longer holds a
@@ -957,16 +959,40 @@ def _valid_companion_schema_modules(
     return companions
 
 
+class _BaselineLoader(yaml.SafeLoader):
+    """A safe loader that refuses a key given twice in one mapping (AD-1455).
+
+    PyYAML keeps the last one and says nothing, so a blank kind before it would
+    be lost. A key that is no text is refused too: behind the merge key ``<<``
+    a key given twice would not be seen here.
+    """
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen: set[str] = set()
+        for key, _ in node.value:
+            if not isinstance(key, yaml.ScalarNode) or key.tag != self.DEFAULT_SCALAR_TAG:
+                problem = "found a key that is no text, as the merge key `<<` is"
+            elif key.value in seen:
+                problem = f"found the key {key.value!r} twice"
+            else:
+                seen.add(key.value)
+                continue
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping", node.start_mark, problem, key.start_mark
+            )
+        return super().construct_mapping(node, deep=deep)
+
+
 def load_baseline(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
     """Load and shape-check the baseline document."""
     if not path.is_file():
         return None, [
-            f"[baseline-schema] {path.as_posix()} does not exist; generate it "
+            f"[baseline-schema] {path.as_posix()} does not exist or is no file; generate it "
             "with python scripts/check_store_registry.py --update-baseline and "
             "review every row before committing"
         ]
     try:
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=_BaselineLoader)
     except yaml.YAMLError as exc:
         return None, [f"[baseline-schema] {path.name}: does not parse as YAML: {exc}"]
     if not isinstance(document, dict):
@@ -998,6 +1024,40 @@ def load_baseline(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
     return document, errors
 
 
+#: AD-1455 (#2327): what a row can say of a table, with the kind and the basis
+#: that it stands for. The texts are set, so that a row claims no more than a
+#: test can hold. A ``working-record`` needs a reason, and so a declaration.
+_BASELINE_RECORDS: dict[str, tuple[str, str]] = {
+    "history": ("history", "Rows are added. No SQL statement changes or removes one."),
+    "history with removals": ("history", "Rows are added and removed. No SQL statement rewrites one."),
+    "current-state": ("current-state", "No history is named."),
+}
+_FROM_HISTORY_RE = re.compile(r"current-state from (\w+)")
+
+
+def baseline_record(text: object) -> tuple[str, str] | None:
+    """The kind and the basis that ``text`` stands for, or None (AD-1455)."""
+    if not isinstance(text, str):
+        return None
+    named = _FROM_HISTORY_RE.fullmatch(text)
+    if named is not None:
+        return "current-state", f"From {named[1]}."
+    return _BASELINE_RECORDS.get(text)
+
+
+def baseline_kinds(document: dict[str, Any]) -> dict[tuple[str, str], Any]:
+    """What the baseline says of each table, as it stands there, by module and table.
+
+    Rows of another shape are passed over: ``baseline_rows`` reports them.
+    """
+    kinds: dict[tuple[str, str], Any] = {}
+    rows = document.get("undeclared_stores")
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and isinstance(row.get("module"), str) and isinstance(row.get("tables"), dict):
+            kinds.update({(row["module"], table): kind for table, kind in row["tables"].items()})
+    return kinds
+
+
 def baseline_rows(
     document: dict[str, Any], label: str
 ) -> tuple[dict[str, tuple[str, ...]], list[str]]:
@@ -1027,16 +1087,25 @@ def baseline_rows(
                 f"[baseline-schema] {label}: duplicate row for module {module!r}"
             )
             continue
-        tables = raw.get("tables") or []
-        if not isinstance(tables, list) or any(
+        tables = raw.get("tables")
+        if not isinstance(tables, dict) or any(
             not isinstance(item, str) for item in tables
         ):
             errors.append(
-                f"[baseline-schema] {label}[{module}]: tables must be a list of "
-                "strings"
+                f"[baseline-schema] {label}[{module}]: tables must give each "
+                "table its kind, as in `orders: history`"
             )
-            tables = []
-        rows[module] = tuple(sorted(str(item) for item in tables))
+            tables = {}
+        for table, kind in tables.items():
+            if baseline_record(kind) is None:
+                errors.append(
+                    f"[baseline-schema] {label}[{module}]: {table} has {kind!r} "
+                    "for its kind. Read the statements that change the table and "
+                    f"write one of {sorted(_BASELINE_RECORDS)}, or `current-state "
+                    "from <a history of this module>`. A working-record needs a "
+                    "declaration, which gives its reason"
+                )
+        rows[module] = tuple(sorted(tables))
     return rows, errors
 
 
@@ -1269,7 +1338,11 @@ def render_baseline(
 ) -> str:
     """Render the baseline YAML, preserving reviewed metadata.
 
-    New rows carry only evidence -- the module and the tables it creates. The
+    A table keeps the kind that its row gives it (AD-1455). A new one gets a
+    blank, which fails ``--check``: a kind is read from the statements, and this
+    script does not guess it.
+
+    Beside that a row carries only evidence -- the module and its tables. The
     review fields live once at document level: every row here means the same
     thing (a store that predates the registry), so per-row rationales would be
     fifty copies of one sentence, and a field that is always the same sentence
@@ -1277,6 +1350,7 @@ def render_baseline(
     fails ``--check`` on purpose.
     """
     previous = previous or {}
+    kinds = baseline_kinds(previous)
     review = previous.get("review")
     if not isinstance(review, dict):
         review = {"owner": "", "rationale": "", "review_by": ""}
@@ -1290,7 +1364,10 @@ def render_baseline(
             "review_by": review.get("review_by") or "",
         },
         "undeclared_stores": [
-            {"module": module, "tables": list(detected[module])}
+            {
+                "module": module,
+                "tables": {table: kinds.get((module, table)) or "" for table in detected[module]},
+            }
             for module in sorted(set(detected) - declared_modules)
         ],
     }
@@ -1303,6 +1380,11 @@ def render_baseline(
         "#   python scripts/check_store_registry.py --update-baseline\n"
         "# A blank review.owner/rationale/review_by fails --check on purpose.\n"
         "# Declaring a store means DELETING its row here in the same commit.\n"
+        "#\n"
+        "# Each table has its kind (AD-1455): history, history with removals,\n"
+        "# current-state, or current-state from <a history of this module>. A new\n"
+        "# table gets a blank one, which fails --check: read the statements that\n"
+        "# change it, then write the kind here.\n"
     )
     body = yaml.safe_dump(
         document,
@@ -1367,7 +1449,16 @@ def main(argv: list[str] | None = None) -> int:
         index = build_symbol_index(src_root)
         detected = detect_stores(index)
         declared = _declared_modules_for_baseline(src_root, index)
-        document, _ = load_baseline(baseline_path)
+        document, problems = load_baseline(baseline_path)
+        if document is None and baseline_path.is_file():
+            # It does not parse or is no mapping. A new one would lose each kind and the review block (AD-1455).
+            for problem in problems:
+                print(f"  - {problem}", file=sys.stderr)
+            print(
+                f"{baseline_path.as_posix()} was left as it is; repair it and run this again",
+                file=sys.stderr,
+            )
+            return 1
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         baseline_path.write_text(
             render_baseline(detected, declared, document), encoding="utf-8"

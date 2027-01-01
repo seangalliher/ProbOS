@@ -5,6 +5,9 @@ The principle is that nothing on the ship changes without a trace. A store decla
 ``table_records`` whether a table is a ``history``, a ``current-state`` or a ``working-record``. This script compares
 that with the SQL of ``src/`` and writes ``docs/development/store-trace-report.md``.
 
+A store without a declaration has the kinds of its tables in ``docs/development/store-baseline.yaml``, in the set words
+that ``baseline_record`` of ``check_store_registry.py`` reads (AD-1455). The file is looked for beside ``src``.
+
 **It runs in shadow.** A finding changes no exit code while ``SHADOW`` is True. ``--check`` exits 1 for one reason
 only: the report no longer matches the tree.
 
@@ -48,7 +51,7 @@ _ROOT = Path(__file__).absolute().parent.parent
 _SRC = _ROOT / "src"
 REPORT = _ROOT / "docs" / "development" / "store-trace-report.md"
 
-#: While True, findings are reported and fail nothing. Slice 6 of #2327 sets it to False.
+#: While True, findings are reported and fail nothing. Slice 4 of #2327 sets it to False.
 SHADOW = True
 
 HISTORY = "history"
@@ -158,6 +161,7 @@ def scan(src_root: Path) -> Scan:
     found.unread += [*index.unread, *registry_problems, *declaration_problems]
     for declaration in declarations:
         _take_records(found, declaration)
+    _take_baseline(found, registry, src_root)
     for module, source in index.sources.items():
         if module.rsplit(".", 1)[-1] != _DECLARATION_MODULE:
             _read_module(found, module, ast.parse(source))
@@ -194,6 +198,31 @@ def _take_records(found: Scan, declaration: dict[str, Any]) -> None:
             found.mismatches.append(f"{store}: {table} is declared twice")
         else:
             found.records.update({(home, table): (kind, basis) for home in homes})
+
+
+def _take_baseline(found: Scan, registry: ModuleType, src_root: Path) -> None:
+    """Take the kinds of the stores without a declaration, and note each row that does not match the code (AD-1455)."""
+    path = src_root.parent / "docs" / "development" / "store-baseline.yaml"
+    try:
+        if not path.exists():
+            return  # its tables show without a kind, and the registry check refuses the tree
+        document, problems = registry.load_baseline(path)
+    except (OSError, UnicodeDecodeError) as exc:
+        found.unread.append(f"{path.as_posix()} cannot be read: {exc}")
+        return
+    if document is None:
+        found.unread += problems
+        return
+    declared = set(found.owners)
+    for (module, table), text in registry.baseline_kinds(document).items():
+        record = registry.baseline_record(text)
+        if record is None:
+            found.mismatches.append(f"baseline of {module}: {table} has the unknown kind {text!r}")
+        elif module in declared or table not in found.stores.get(module, ()):
+            found.mismatches.append(f"baseline of {module}: {table} is in a declared module, or no code there creates it")
+        else:
+            found.owners[module] = module
+            found.records[(module, table)] = record
 
 
 def _read_module(found: Scan, module: str, tree: ast.Module) -> None:
@@ -438,7 +467,8 @@ def render(found: Scan) -> str:
         "",
         "Each table of the ship is to be declared as one of three kinds, with `table_records` in the "
         "`storage_declarations.py` beside its owner: a `history` is appended and not rewritten, a `current-state` is "
-        "updated in place, a `working-record` is disposable.",
+        "there for what is the case now (however a statement writes it), a `working-record` is disposable. A store "
+        "without a declaration has the kinds of its tables in `store-baseline.yaml`.",
         "",
         "**This is a shadow report: its findings fail nothing.**" if SHADOW else "**Its findings fail the check.**",
         "",
@@ -467,6 +497,14 @@ def render(found: Scan) -> str:
         *([f"- {line}" for line in found.mismatches] or ["None."]),
         "",
         "## Tables with a kind",
+        "",
+        "Some bases are set texts. \"Rows are added\", with what the statements do to them, comes from the statements "
+        "alone and does not say what one row is. \"No history is named\" does not say that there is none. \"From\" "
+        "names a history of the same module that gets rows about changes of this table; it does not say that each "
+        "change has one. A store without a declaration is shown by its module.",
+        "",
+        "Changes are counted by the words of the statement. A `replace` rewrites a row where a unique key meets the new "
+        "one; in a table without such a key, as an FTS5 index can be, it adds one.",
         "",
         "A basis speaks of SQL statements: `probos reset` can delete the whole file, and a restore can replace it. "
         "\"One row for each\" says what a row is, and not that each such thing has one. "

@@ -43,6 +43,9 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "Gated on config.dreaming.activation_enabled. The single largest "
             "backup decision in AD-1265 by bytes."
         ),
+        table_records=(
+            ("episode_access_log", "history", "Rows are added and removed. No SQL statement rewrites one."),
+        ),
     ),
     StoreDeclaration(
         id="cognitive.eviction-audit",
@@ -151,6 +154,7 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "it would be the kind of assumed-derived reasoning that loses "
             "data. Promotion condition: AD-1266 demonstrates a rebuild."
         ),
+        table_records=(("episode_fts", "current-state", "No history is named."),),
     ),
     StoreDeclaration(
         id="cognitive.standing-interests",
@@ -175,6 +179,7 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "Ward Room and a tool registry exist. Pending notices and edge/debounce state are in "
             "memory; resume() re-queues work-item notices after a restart."
         ),
+        table_records=(("standing_interests", "current-state", "No history is named."),),
     ),
     StoreDeclaration(
         id="cognitive.elastic-teams",
@@ -356,6 +361,7 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "procedures.db leaves the older routing in place."
         ),
         table_records=(
+            ("procedure_challenges", "current-state", "No history is named."),
             (
                 "procedure_comparisons",
                 "history",
@@ -394,6 +400,10 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "opened only if it already exists (so erasure can clear it) and is never created. Backed up "
             "as INCLUDED; erased content persists in earlier snapshots until they age out, as ChromaDB's "
             "does. Never read by default recall."
+        ),
+        table_records=(
+            ("episode_archive", "current-state", "No history is named."),
+            ("archive_access", "history", "Rows are added and removed. No SQL statement rewrites one."),
         ),
     ),
     StoreDeclaration(
@@ -463,6 +473,7 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "text; its one reader is qualification.session_trace_line."
         ),
         table_records=(
+            ("qualification_results", "current-state", "No history is named."),
             (
                 "drift_check_run",
                 "history",
@@ -502,6 +513,9 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "version-0 file holding schema objects, is never written. Reset tier 2 removes it; a soft reset "
             "keeps it."
         ),
+        table_records=(
+            ("belief_shadow_event", "working-record", "A shadow measurement. A write removes the rows past their age."),
+        ),
     ),
     StoreDeclaration(
         id="cognitive.deliberation-shadow",
@@ -529,6 +543,23 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "whose deliberation table lacks a column the store's statements name is never written; start() adds the "
             "retraction table to a version-1 file written before AD-1428 S3b. The retraction reading only reads the "
             "event log. Reset tier 2 removes it; a soft reset keeps it."
+        ),
+        table_records=(
+            (
+                "deliberation_shadow_event",
+                "working-record",
+                "A shadow measurement. A write removes the rows past their age.",
+            ),
+            (
+                "retraction_shadow_event",
+                "working-record",
+                "A shadow measurement. A write removes the rows past their age.",
+            ),
+            (
+                "independence_shadow_event",
+                "working-record",
+                "A shadow measurement. A write removes the rows past their age.",
+            ),
         ),
     ),
 )

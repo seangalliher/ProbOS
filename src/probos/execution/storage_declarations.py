@@ -25,6 +25,12 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "and transitions are governance evidence."
         ),
         table_records=(
+            ("authority_meta", "current-state", "No history is named."),
+            ("admission_attempts", "current-state", "No history is named."),
+            ("execution_grants", "current-state", "No history is named."),
+            ("effect_operations", "current-state", "From effect_transitions."),
+            ("effect_attempts", "current-state", "From effect_transitions."),
+            ("effect_delegation_bindings", "current-state", "No history is named."),
             (
                 "execution_manifests",
                 "history",
@@ -63,6 +69,7 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "before the command starts."
         ),
         table_records=(
+            ("command_approvals", "current-state", "From command_approval_uses."),
             (
                 "command_approval_uses",
                 "history",

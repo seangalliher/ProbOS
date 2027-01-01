@@ -40,5 +40,6 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "new direct connect under src/ fails the architecture gate as a "
             "NEW VIOLATION."
         ),
+        table_records=(("action_approvals", "current-state", "No history is named."),),
     ),
 )

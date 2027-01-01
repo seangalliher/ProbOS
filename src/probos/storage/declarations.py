@@ -108,8 +108,8 @@ RESTORE_DISPOSITIONS: Final[frozenset[str]] = frozenset(
 )
 
 #: AD-1448 (#2327): what a table is. ``history`` is appended and not rewritten; its basis says what removes rows.
-#: ``current-state`` is updated in place; its basis names the history it comes from, or says that there is none.
-#: ``working-record`` is disposable; its basis says why.
+#: ``current-state`` is there for what is the case now, however it is written; its basis names the history it comes
+#: from, or says that there is none or that none is named. ``working-record`` is disposable; its basis says why.
 RECORD_KINDS: Final[frozenset[str]] = frozenset(
     {"history", "current-state", "working-record"}
 )
