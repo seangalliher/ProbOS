@@ -144,7 +144,8 @@ export function ProfileWorkTab({ agentId }: Props) {
   }, [template, templateVars, templateSending, agentUuid, createFromTemplate, patchForms]);
 
   useEffect(() => {
-    if (!workTemplates) fetchWorkTemplates();
+    // BF-1208 (#2034 F412): also while a list is held. The next snapshot clears that list, and its own read can fail.
+    void fetchWorkTemplates();
   }, []);
 
   // BF-1149 (#2034 F394): a blocked or failed card offers what its work type allows. The types are read when the list gets its

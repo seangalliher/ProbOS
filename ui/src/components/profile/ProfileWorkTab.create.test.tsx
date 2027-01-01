@@ -26,14 +26,16 @@ function resetStore() {
   });
 }
 
+/** BF-1208: the answer to a read of the templates is the very list that the store holds, so nothing is drawn again. */
+const heldTemplates = () => ({ ok: true, json: async () => ({ templates: useStore.getState().workTemplates }) });
+
 beforeEach(() => {
   createWorkItem.mockClear();
   resetStore();
-  // The component reads its agent's work on mount; stub every list page as empty.
-  global.fetch = vi.fn(async () => ({
-    ok: true,
-    json: async () => ({ work_items: [], count: 0 }),
-  })) as unknown as typeof fetch;
+  // The component reads the templates and its agent's work on mount; stub every list page of work as empty.
+  global.fetch = vi.fn(async (url: RequestInfo | URL) => (String(url) === '/api/templates'
+    ? heldTemplates()
+    : { ok: true, json: async () => ({ work_items: [], count: 0 }) })) as unknown as typeof fetch;
 });
 
 afterEach(() => {
@@ -113,9 +115,10 @@ describe('ProfileWorkTab create forms keep what was typed (BF-1120, #2034 F84)',
       createWorkItem: useStore.getInitialState().createWorkItem,
       workTemplates: [template('tpl-weekly', 'Weekly report', ['topic']), template('tpl-health', 'Crew health check', [])],
     });
-    global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => (init?.method === 'POST'
-      ? posts(String(url), JSON.parse(String(init.body)))
-      : Response.json({ work_items: [], count: 0 }))) as unknown as typeof fetch;
+    global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') return posts(String(url), JSON.parse(String(init.body)));
+      return String(url) === '/api/templates' ? heldTemplates() : Response.json({ work_items: [], count: 0 });
+    }) as unknown as typeof fetch;
   });
 
   function typeTask(): void {

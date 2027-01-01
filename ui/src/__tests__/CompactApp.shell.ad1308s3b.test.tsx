@@ -10,6 +10,12 @@
  *
  * What the pane shows is read from `compact-conversation`'s data-agent-id and data-thread-id and, where the stub is
  * mounted, checked against what the stub was given. The store, the address and localStorage are put back after each case.
+ *
+ * Also doubled: the camera cleanup (stopCameraStream) and the empty greeting in every case, `scrollIntoView` in 6.9-3
+ * and `clientWidth` in 6.9-5.
+ *
+ * BF-1207 (the last describe): the title bar names the conversation that is open. It adds no double. Each of its cases
+ * lists the reads that Compact makes and fails on any other request.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -595,5 +601,123 @@ describe('CompactApp as a conversation shell (AD-1308 S3b)', () => {
     expect(useStore.getState().threadIdByAgent.has('alpha')).toBe(false);
     expect(useStore.getState().activeThreadId).toBeNull();
     expect(shown()).toEqual({ agent: 'yeo', thread: '' });
+  });
+});
+
+describe('BF-1207 the title bar names the conversation that is open', () => {
+  /** The reads Compact makes here: the sidebar's two lists, the hearing state and the artifacts of an open thread. */
+  const READS = /^GET \/api\/(?:(?:threads|projects)\?include_archived=false&limit=100|hearing\/state|artifacts\/thread\/[\w-]+\?limit=1001)$/;
+  const surprises = (net: ReturnType<typeof installNetwork>): string[] =>
+    net.requests.map((request) => request.key).filter((key) => !READS.test(key));
+
+  const fullHxi = (): HTMLElement => screen.getByRole('button', { name: 'FULL HXI' });
+  /** The dot and the title, beside the button. The dot has no text. */
+  const lead = (): HTMLElement => fullHxi().previousElementSibling as HTMLElement;
+  const title = (): string => lead().textContent ?? '';
+
+  /** As the vessel sends them: a crew member has a role in displayName, and Yeo, who has no profile file, has none. */
+  const bones = (callsign = 'Bones'): Agent => ({ ...mkAgent('bones', callsign), displayName: 'Diagnostician' });
+  const aboard = (doctor: Agent = bones()): Map<string, Agent> => roster().set('bones', doctor);
+
+  async function change(write: () => void): Promise<void> {
+    await act(async () => { write(); await tick(); });
+  }
+
+  async function open(threads: AD791aChatThreadView[], agents: Map<string, Agent> = aboard()) {
+    useStore.setState({
+      agents,
+      chatThreads: new Map(threads.map((thread): [string, AD791aChatThreadView] => [thread.id, thread])),
+    });
+    const net = installNetwork();
+    await change(() => { render(<CompactApp />); });
+    return net;
+  }
+
+  const choose = (threadId: string): Promise<void> =>
+    change(() => { fireEvent.click(screen.getByTestId(`thread-row-${threadId}`)); });
+
+  it('T-1 a picked crew member is named by callsign, Yeo again on his own thread, and a crew link names its member', async () => {
+    useStore.setState({ threadIdByAgent: new Map([['bones', 'bones-dm']]) });
+    const net = await open([mkThread('yeo-dm', ['yeo'], 'Morning brief'), mkThread('bones-dm', ['bones'], 'A headache')]);
+    expect(shown(), 'premise: no thread is open').toEqual({ agent: 'yeo', thread: '' });
+    expect(title()).toBe('Yeo');
+
+    await choose('bones-dm');
+    expect(shown(), "premise: the chat is Bones's").toEqual({ agent: 'bones', thread: 'bones-dm' });
+    expect(title()).toBe('Bones');
+
+    await choose('yeo-dm');
+    expect(shown(), "premise: the chat is Yeo's").toEqual({ agent: 'yeo', thread: 'yeo-dm' });
+    expect(title()).toBe('Yeo');
+
+    await hashChange('#compact&view=crew&agent=bones');
+    expect(shown(), 'premise: the link was followed').toEqual({ agent: 'bones', thread: 'bones-dm' });
+    expect(title()).toBe('Bones');
+    expect(surprises(net)).toEqual([]);
+  });
+
+  it('T-2 a room is named by its crew, without the Captain, and a name that he gave it wins', async () => {
+    const named = { ...mkThread('named', ['alpha', 'bones', 'captain'], 'Launch Planning'), metadata: { title_locked: true } };
+    const net = await open([mkThread('room', ['alpha', 'bones', 'captain'], 'Hello Alpha'), named]);
+
+    await choose('room');
+    expect(shown(), 'premise: the room is open').toEqual({ agent: 'alpha', thread: 'room' });
+    expect(title()).toBe('Alpha, Bones');
+
+    await choose('named');
+    expect(shown(), 'premise: the named room is open').toEqual({ agent: 'alpha', thread: 'named' });
+    expect(title()).toBe('Launch Planning');
+    expect(surprises(net)).toEqual([]);
+  });
+
+  it('T-3 where the chat falls back to Yeo, so does the title: a thread without participants, and one the store does not hold', async () => {
+    const log = { ...mkThread('log', [], 'Ship log'), metadata: { title_locked: true } };
+    const net = await open([log]);
+
+    await choose('log');
+    expect(shown(), "premise: the chat is Yeo's").toEqual({ agent: 'yeo', thread: 'log' });
+    expect(title()).toBe('Yeo');
+
+    await change(() => { useStore.setState({ activeThreadId: 'gone' }); });
+    expect(useStore.getState().chatThreads.has('gone'), 'premise: the store does not hold it').toBe(false);
+    expect(shown(), "premise: the chat is Yeo's").toEqual({ agent: 'yeo', thread: 'gone' });
+    expect(title()).toBe('Yeo');
+    expect(surprises(net)).toEqual([]);
+  });
+
+  it('T-4 the title follows the roster, a callsign and the members while the same thread stays open', async () => {
+    const net = await open([mkThread('bones-dm', ['bones'], 'A headache')], new Map());
+    await choose('bones-dm');
+    expect(shown(), 'premise: the thread is open, and nobody is aboard yet').toEqual({ agent: 'bones', thread: 'bones-dm' });
+    expect(title()).toBe('A headache');
+
+    await change(() => { useStore.setState({ agents: aboard() }); });
+    expect(title()).toBe('Bones');
+    await change(() => { useStore.setState({ agents: aboard(bones('McCoy')) }); });
+    expect(title()).toBe('McCoy');
+    await change(() => { useStore.getState().setChatThread(mkThread('bones-dm', ['bones', 'alpha'], 'A headache')); });
+    expect(title()).toBe('McCoy, Alpha');
+    expect(shown(), 'the same thread is open').toEqual({ agent: 'bones', thread: 'bones-dm' });
+    expect(surprises(net)).toEqual([]);
+  });
+
+  it('T-5 a long title is one line cut with an ellipsis, with its whole text in title, and the dot and FULL HXI keep their size', async () => {
+    const net = await open([mkThread('room', ['alpha', 'bones', 'beta'], 'Hello')]);
+    await choose('room');
+    expect(shown(), 'premise: the room is open').toEqual({ agent: 'alpha', thread: 'room' });
+    expect(title()).toBe('Alpha, Bones, Beta');
+
+    // jsdom has no layout: this pins the styles; the lab probe measures the pixels.
+    const dot = lead().firstElementChild as HTMLElement;
+    const label = lead().lastElementChild as HTMLElement;
+    expect(label.getAttribute('title')).toBe('Alpha, Bones, Beta');
+    expect(label.style.minWidth).toBe('0px');
+    expect(label.style.overflow).toBe('hidden');
+    expect(label.style.textOverflow).toBe('ellipsis');
+    expect(label.style.whiteSpace).toBe('nowrap');
+    expect(lead().style.minWidth).toBe('0px');
+    expect(dot.style.flexShrink).toBe('0');
+    expect(fullHxi().style.flexShrink).toBe('0');
+    expect(surprises(net)).toEqual([]);
   });
 });

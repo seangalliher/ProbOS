@@ -27,6 +27,7 @@ import CameraLiveIndicator from './components/perception/CameraLiveIndicator';
 import HearingStatus from './components/perception/HearingStatus';
 import { useSettingsStore } from './store/useSettingsStore';
 import { NewChatModal } from './components/chats/NewChatModal';
+import { chatDisplayName } from './components/chats/chatFilters';
 import { conversationAgentOf, createShellPresenter, installConversationShellReaders } from './navigation/conversationShell';
 import { DestinationPresenterContext } from './navigation/presenterContext';
 
@@ -82,6 +83,13 @@ export default function CompactApp(): ReactElement {
     () => conversationAgentOf(activeThreadId, chatThreads, yeoId),
     [activeThreadId, chatThreads, yeoId],
   );
+
+  // BF-1207 (#2034 F89): the title names the conversation below it. Where the lookup above falls back to Yeo (no open
+  // thread, one that the store does not hold, or one without participants), the title is Yeo's too.
+  const titleThread = activeThreadId ? chatThreads.get(activeThreadId) : undefined;
+  const conversationTitle = titleThread && titleThread.participants.length > 0
+    ? chatDisplayName(titleThread, agents)
+    : yeo?.displayName || yeo?.callsign || 'Yeo';
 
   const artifactThreadId = useStore(state => derivedAgentId
     ? resolveProfileThreadId(activeThreadId ?? undefined, state.activeProfileThreadId, state.threadIdByAgent, derivedAgentId)
@@ -180,21 +188,23 @@ export default function CompactApp(): ReactElement {
         overflow: 'hidden',
       }}
     >
-      {/* Slim title bar — agent identity + switch-to-full link. */}
+      {/* Slim title bar — the open conversation's name + switch-to-full link. The dot says whether Yeo is aboard. */}
       <div
         style={{
           flex: '0 0 auto',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          gap: 8,
           padding: '8px 12px',
           borderBottom: '1px solid rgba(240, 176, 96, 0.15)',
           background: 'rgba(10, 10, 18, 0.92)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           <span
             style={{
+              flexShrink: 0, // a long title does not squeeze the dot
               width: 8,
               height: 8,
               borderRadius: '50%',
@@ -202,8 +212,14 @@ export default function CompactApp(): ReactElement {
               boxShadow: yeo ? `0 0 6px ${AMBER}` : undefined,
             }}
           />
-          <span style={{ fontSize: 13, fontWeight: 600, letterSpacing: 1 }}>
-            {yeo?.displayName || yeo?.callsign || 'Yeo'}
+          <span
+            title={conversationTitle}
+            style={{
+              fontSize: 13, fontWeight: 600, letterSpacing: 1,
+              minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}
+          >
+            {conversationTitle}
           </span>
         </div>
         <button
@@ -211,6 +227,7 @@ export default function CompactApp(): ReactElement {
           onClick={switchToFull}
           title="Switch to the full HXI experience"
           style={{
+            flexShrink: 0, // and the button keeps its size
             background: 'transparent',
             border: '1px solid rgba(240, 176, 96, 0.3)',
             color: AMBER,

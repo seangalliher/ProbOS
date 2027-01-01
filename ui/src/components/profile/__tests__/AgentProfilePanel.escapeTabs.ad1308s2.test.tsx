@@ -117,6 +117,9 @@ function stubFetch(): void {
     if (path === '/api/hearing/state') return Response.json({ agents: [], input: null });
     if (path === `/api/agent/${ALPHA}/profile`) return Response.json(profilePayload());
     if (path === `/api/agent/${ALPHA}/voice-profile/propose`) return Response.json(PROPOSAL);
+    // BF-1208: the Work tab reads the templates on mount. The answer is the very list that the store holds, so nothing is
+    // drawn again.
+    if (path === '/api/templates') return { ok: true, json: async () => ({ templates: useStore.getState().workTemplates }) };
     // The Work tab reads its agent's work on mount; every list page is empty.
     return Response.json({ work_items: [], count: 0 });
   }));

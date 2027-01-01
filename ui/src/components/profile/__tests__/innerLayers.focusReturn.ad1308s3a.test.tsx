@@ -103,7 +103,7 @@ function seedAgents(list: Agent[]): void {
   useStore.setState({ agents: new Map(list.map((a) => [a.id, a])), chatThreads: new Map(), threadIdByAgent: new Map() });
 }
 
-/** The work tab reads these on mount; empty templates keep it from fetching them. */
+/** What the work tab draws from. It reads the templates on mount (BF-1208), and the answer here carries none. */
 function seedWork(): void {
   useStore.setState({ workItems: [], workBookings: [], bookableResources: [], agents: new Map(), scheduledTasks: [], workTemplates: [] });
 }
