@@ -1,5 +1,16 @@
 # ProbOS Progress
 
+**AD-1449 (2027-01-01), #1949 -- a copy from before a transfer is refused, and the Captain is told of a second instance.** Slice 2 of AD-1383; it ends #1949.
+- **Why.** The departure of a transferred crew member was a row of `identity.db` only. An older copy of the data brought her back, and she would have acted on two ships.
+- **Change.** Each departure is also in a small file beside the data directory (`<data_dir>.departures.json`: ids, times, hashes). It is written before the certificate is signed. At each start a departure that the database has lost is refused and written again.
+- **Alerts.** A Bridge alert for a departure that came back in this way, for a transfer that was begun and not finished, for a certificate about somebody born here that peer admission lets through, and for a file that cannot be read.
+- **The Captain's way out.** An unfinished transfer is refused until he lifts it with `POST /api/stops/{agent}/lift`. A complete departure is still never lifted.
+- **Words.** Three texts that named the Captain for every stop now say "was transferred" or "has an unfinished transfer" where that is the cause.
+- **Cannot be seen.** A copy on another machine or in another folder that never makes contact, a restore of the folder that holds both the data directory and the file, and a file that was lost (in a container, one that lies outside the volume).
+- **Today.** No code issues a transfer yet, so the file, the restore and the first two alerts have nothing to act on. An arriving certificate raises its alert only on a ship with `federation.peer_admission_enabled` (off by default), from a pinned peer and in that peer's own name; without admission the bridge does not ask the registry. This ship's own certificate that comes back is refused before that, without an alert. One task sends the alerts, and the ship's stop ends it.
+- **Recorded, not repaired.** Five limits that take a fault to reach, and the container: #2333, "From AD-1449".
+- **Shown by.** `tests/test_ad1449_a_second_instance.py`.
+
 **BF-1196 (2027-01-01), #1523 -- two flaky tests no longer share one connection identity or a one-second read limit.** Tests and the gate flake record only; nothing under `src/` changes.
 - **Flake 1, once in CI.** A test of the cluster harness's proxy sent three payloads in a row under one ZeroMQ identity. From reading: a connection whose identity is still held is not taken, so a payload can be lost. Each send now has its own identity, and a new test shows that such a send is recorded while another connection holds `node-1`. The loss itself is not tested there; the contract's mutant M1 asks about it.
 - **Flake 2, once in gate `ad1440`.** A vision test that asks for no logged exception failed when the consumer's read of the live calls took longer than 1.0 s. The limit is 30 s in that test. The same patch stands in three more test files that a late read could fail; none of them has been seen to.
