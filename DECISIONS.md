@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1214 -- The Service tab does not show the previous crew member's instructions (2027-01-01, #2034 F506)
+- **The rule.** The Instructions and Model sections of the Service tab belong to the crew member on screen. When he changes, they start again at the loading line. An answer or a failure for the crew member before changes nothing, whenever it comes.
+- **How.** `InstructionsSection` is keyed by the crew member, as three other tabs of the crew panel are. Keeping the answer with its crew member, as the tool access does, would also need a guard against a late answer.
+- **What it does not cover.** A failed read still says "Instructions unavailable." without a reason or a Retry, and a read that hangs keeps the loading line until it answers or fails, the Captain leaves the tab, or he chooses another crew member; choosing another tab and coming back reads again. The Self-image tab still shows the previous crew member's telemetry until the first answer for the new one.
+
 ### AD-1451 -- a model change is followed by an announced test, and its result is a record with no power ([date], #1946)
 
 **Decision.** A member's latest change without a result gets one check, by itself, in the background. The qualification harness runs it in an announced session: an identity test that compares her own words with the ship's record, the character test against her seed, recall and confabulation, and the tests of her department. The states are `waiting`, `passed`, `not passed` and `incomplete`.
