@@ -2,19 +2,19 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.6), 2027-01-01
 
-**Revised by:** `claude-architect` (Claude Code, Opus 5.6) and the HXI orchestrator, 2027-01-01, in three rounds of the contract review and the round-three brake. Revision 1 (43 hunks) after round 1 (seven findings of ordinary reach, two P2, four P3 and one P4, and two items, one injected-only and one of the fault alone): the clearing effect of GH-3 depends on `[thread, agents]`, because a rename's check also reads the crew list (a new case N-8 and a new mutation row 18; 25 runs, 633 files and 7,941 passed); the fixed-sleep helper `pass()` keeps the merged sibling's pattern, with a true comment; nine runs got their request premise; the sentences on two overlapping writes, on a late line and on the second post got their conditions; what counts as confirmed is stated for each of the five calls (a truthy body without an id counts for the line, recorded as a P4 follow-up row); and a 404 is no proof that nothing was stored. Revision 2 (20 hunks, comments and text only) after round 2 (five findings of the text, four P3 and one P4): the call note's wanted-state exception and the late line; a typed name that another waiting write can replace; the displayed-name fallback; the summary of the malformed answer; and row 18's explanation. Revision 3 (14 hunks, comments and text only) after round 3 (four findings of the text, three P3 and one P4) and the round-three brake, which the Architect decided as a rescope with the design line "holds", without a fourth round: the header that is unmounted and the one that draws nothing because its cached thread is gone (and a remove's note, which can be lost while the store does not hold the chat: a limit that the Architect found while repairing), the table's assumptions and the title that can be reopened, the nonempty callsigns of the name on screen, and the sidebar's other optimistic write. The production blocks and the tests are unchanged since revision 1; the comments of three production blocks (GH-3, GH-4 and GH-5) changed in revisions 2 and 3.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.6) and the HXI orchestrator, 2027-01-01, in three rounds of the contract review and the round-three brake. Revision 1 (43 hunks) after round 1 (seven findings of ordinary reach, two P2, four P3 and one P4, and two items, one injected-only and one of the fault alone): the clearing effect of GH-3 depends on `[thread, agents]`, because a rename's check also reads the crew list (a new case N-8 and a new mutation row 18; 25 runs, 633 files and 7,941 passed); the fixed-sleep helper `pass()` keeps the merged sibling's pattern, with a true comment; nine runs got their request premise; the sentences on two overlapping writes, on a late line and on the second post got their conditions; what counts as confirmed is stated for each of the five calls (a truthy body without an id counts for the line, recorded as a P4 follow-up row); and a 404 is no proof that nothing was stored. Revision 2 (20 hunks, comments and text only) after round 2 (five findings of the text, four P3 and one P4): the call note's wanted-state exception and the late line; a typed name that another waiting write can replace; the displayed-name fallback; the summary of the malformed answer; and row 18's explanation. Revision 3 (14 hunks, comments and text only) after round 3 (four findings of the text, three P3 and one P4) and the round-three brake, which the Architect decided as a rescope with the design line "holds", without a fourth round: the header that is unmounted and the one that draws nothing because its cached thread is gone (and a remove's note, which can be lost while the store does not hold the chat: a limit that the Architect found while repairing), the table's assumptions and the title that can be reopened, the nonempty callsigns of the name on screen, and the sidebar's other optimistic write. The production logic and the new tests are unchanged since revision 1; the comments of three production blocks (GH-3, GH-4 and GH-5) changed in revisions 2 and 3. After the code review of the built candidate (two findings of ordinary reach, one P3 and one P4, each verified against the code), the Architect made revision 4 (13 hunks): the Remove case of the existing file GroupChatHeader.a11y awaits its press (the new block TA-1, no assertion changed), and one comment of GH-5 and two sentences of the text say what the page shows and not that the typed name is held nowhere else; no production code line, no run of TW and no mutation row changed.
 
-**Status:** revision 3, after round 3 of the contract review and its round-three brake (rescope): final
+**Status:** revision 4, after round 1 of the code review of the built candidate: final
 **Issue:** #2034 (F517 and F518). It stays open.
 **Depends on:** BF-1212 (the header's first note), merged. Batch 17 is cut from the merge of batch 16.
-**Tests:** 25 new runs in 1 new file. No existing case changes.
-**Tree of every anchor:** `HEAD:ui` = `94ab162caa42830ff4288a648efa22d431a512b3` (read at `7a197de60f82c0379c8677339084c57bd2aa8887`). Blob of GH: `230b34e762ee212d8274c964c48ad9c6f51db08d`. The orchestrator re-anchors on the tree the batch is built on, and records the sha256 of GH and TW.
+**Tests:** 25 new runs in 1 new file. One existing case (two runs) now awaits its press (TA-1). No existing assertion changes.
+**Tree of every anchor:** `HEAD:ui` = `94ab162caa42830ff4288a648efa22d431a512b3` (read at `7a197de60f82c0379c8677339084c57bd2aa8887`). Blob of GH: `230b34e762ee212d8274c964c48ad9c6f51db08d`. The orchestrator re-anchors on the tree the batch is built on, and records the sha256 of GH, TW and TA.
 
 ## 0. Scope
 
 The header of a chat: its title, its crew strip, its add control and the line that follows an End. UI only.
 
-**Short names:** **GH** `ui/src/components/profile/GroupChatHeader.tsx`; **TW** `ui/src/components/profile/__tests__/GroupChatHeader.otherWrites.bf1219.test.tsx`. Read only: **TG** `ui/src/components/profile/__tests__/GroupChatHeader.meetingWrites.bf1212.test.tsx`; **TH** `ui/src/components/sidebar/threadApi.ts`; **PC** `ui/src/components/profile/ProfileChatTab.tsx`. GH changes, TW is a new file, and TG, TH and PC do not change.
+**Short names:** **GH** `ui/src/components/profile/GroupChatHeader.tsx`; **TW** `ui/src/components/profile/__tests__/GroupChatHeader.otherWrites.bf1219.test.tsx`; **TA** `ui/src/components/profile/__tests__/GroupChatHeader.a11y.test.tsx`. Read only: **TG** `ui/src/components/profile/__tests__/GroupChatHeader.meetingWrites.bf1212.test.tsx`; **TH** `ui/src/components/sidebar/threadApi.ts`; **PC** `ui/src/components/profile/ProfileChatTab.tsx`. GH and TA change, TW is a new file, and TG, TH and PC do not change.
 
 "A change" is a rename, an add or a remove that GH sends. A title that is empty or the stored one is not sent, so it clears no note. "The line" is the "Meeting ended" message in the chat. "The call note" is BF-1212's alert. "The write note" is the new one.
 
@@ -24,11 +24,11 @@ The header of a chat: its title, its crew strip, its add control and the line th
 
 | Blocks | New runs | On the base | Mutation rows | Whole suite, this change alone on the read tree |
 |---|---|---|---|---|
-| GH-1 to GH-8, TW | 25 | 18 fail, 7 pass | 1 to 18 | 633 files, 7,941 passed, 1 skipped (predicted) |
+| GH-1 to GH-8, TW, TA-1 | 25 | 18 fail, 7 pass | 1 to 18 | 633 files, 7,941 passed, 1 skipped (predicted) |
 
 ## 1. Problem
 
-- **A change that fails says nothing.** Each handler puts a confirmed answer in the store and does not say when there is none (GH:94-116). For these three writes TH gives `null` for an answer that is not OK, for a request that fails, and for a body that is not JSON or has no string `id` (TH:564-590, 707-746). The rename closes its editor before the request (GH:96), so the typed name is gone as well.
+- **A change that fails says nothing.** Each handler puts a confirmed answer in the store and does not say when there is none (GH:94-116). For these three writes TH gives `null` for an answer that is not OK, for a request that fails, and for a body that is not JSON or has no string `id` (TH:564-590, 707-746). The rename closes its editor before the request (GH:96), so the page no longer shows the typed name, and opening the editor again starts from the name on screen (GH:90).
 - **A line whose post fails is lost.** `appendMessage` gives `null` for an answer that is not OK, for a request that fails and for a body that is not JSON (TH:764-775), and GH drops its result (GH:148-153).
 
 **Reach.** Ordinary, by reading. PC mounts GH for every chat that has a thread (PC:2885). PC is the chat of the crew panel (`AgentProfilePanel.tsx:879`), of Compact (`CompactApp.tsx:277`) and of Mobile (`MobileShell.tsx:268`). Not measured in a browser.
@@ -219,7 +219,7 @@ interface GroupChatHeaderProps {
   }
 =======
     await save(patchThread(threadId, { title: next, title_locked: true }), {
-      // The editor is closed by now, so the note is the only place that still holds the typed name.
+      // Include the submitted name because sending closes the editor.
       text: `The vessel did not confirm the new name "${next}".`,
       // The name on screen, not the stored title. A locked title with text is shown as it is. Otherwise the header shows the
       // nonempty callsigns that the page has for the chat's crew; if there are none, the trimmed stored title, then `Chat`.
@@ -732,13 +732,37 @@ describe('BF-1219: the "Meeting ended" line', () => {
 - **Timers.** GH and its four requests start none on the read tree. The only ones are the zero-delay ones of `pass`. BF-1218 adds a deadline to the call button's write, which each answer clears. L-2 settles its held answer at once.
 - **Focus.** No case asserts it. H-1 of TG covers the picker's focus return.
 
+**TA-1.** The existing Remove case (two runs) awaits its press. Its name, its runs and its assertions stay.
+
+```
+<<<<<<< SEARCH
+import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+=======
+import { act, render, screen, fireEvent, cleanup } from '@testing-library/react';
+>>>>>>> REPLACE
+```
+
+```
+<<<<<<< SEARCH
+    fireEvent.click(screen.getByRole('button', { name: 'remove Vex' }));
+=======
+    // BF-1219: this double confirms nothing, so the header sets its note after the press; the awaited act covers it.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'remove Vex' })); });
+>>>>>>> REPLACE
+```
+
+- **Why.** The double of `removeParticipant` gives `undefined` and the store still holds the member, so GH now sets its note in a microtask after the press. Without the edit that update falls outside `act`. On the base this press made no update.
+- **Why it is enough,** by reading (React 19.2.4, Testing Library 16.3.2). `save` awaits a value that is already there, so it goes on in the first microtask after the press. The async `act` closes its scope in a later one (`react.development.js:839-849`), and React reports an update only while no such scope is open (`react-dom-client.development.js:18754-18763`).
+- **No other existing test needs it,** by reading. In `GroupChatHeader.test` each write is confirmed. In `GroupChatHeader.meeting` the line gets `undefined`, but the case is then in `waitFor`, which turns React's report off and lets the waiting microtasks run first (`pure.js:83-101`). In `GroupChatHeader.transcript` the post gives `{}`. In TG each write settles in its own `act`. The cases of `innerLayers.focusReturn.ad1308s3a` and `NewChatModal.presenter.ad1308s3b` only open the picker or the New Chat modal from the header.
+- **Tests that draw GH through PC:** `rg -n "group-chat-title|add-participant-button|remove-participant-|meeting-toggle|Rename room|add participant|remove Vex" ui/src --glob "*.test.tsx"` finds, beside the seven files below, one press, `ProfileChatTab.bf1027.test.tsx:708`, a confirmed Start inside `act`. Its three lines in `ProfileChatTab.groupReplyIdentity.test.tsx` are the name of a scenario that writes the store in `act`.
+
 **The test files that import GH** (`rg -n "GroupChatHeader'" ui/src`, the import lines): seven on the base. PC is the only production importer.
 
 | File | Runs | What it says about these writes |
 |---|---|---|
 | `GroupChatHeader.test` | 9 | a confirmed rename, add and remove, and an empty title. Replaces TH |
 | `GroupChatHeader.meeting` | 11 | the call button. Its `appendMessage` gives `undefined`, so its End case now sets the line's note, which it does not check |
-| `GroupChatHeader.a11y` | 6 | the title and the strip as controls |
+| TA | 6 | the title and the strip as controls. Its Remove gets `undefined`, so its two runs now also set the write note, which they do not check (TA-1) |
 | `GroupChatHeader.transcript` | 4 | the line, always posted |
 | TG | 20 | the call note. E-2 [line refused] now also draws the line's note. Its assertions look at the call note only, so they hold |
 | `innerLayers.focusReturn.ad1308s3a` | 15 | the focus return of the picker and the modal |
@@ -796,7 +820,7 @@ One Builder delegation, about 12 tool calls; stop and report at 18. Apply blocks
 **Before M1,** the orchestrator:
 
 1. **Re-anchors.** A hunk in GH, or in the route helper, since the tree in the header goes to the Architect. BF-1218's hunks in TH and TG are expected.
-2. **Applies all blocks** in a scratch tree, records the two sha256, and runs `npx tsc -b`, M1 and M2. A type message or a count that differs goes to the Architect before the Builder starts.
+2. **Applies all blocks** in a scratch tree, records the three sha256 (GH, TW, TA), and runs `npx tsc -b`, M1 and M2. A type message or a count that differs goes to the Architect before the Builder starts.
 3. **Measures the base counts** of Run B.
 
 | Run | Files |
@@ -806,12 +830,12 @@ One Builder delegation, about 12 tool calls; stop and report at 18. Apply blocks
 
 Run B is 97 runs on the read tree, predicted, and 100 once BF-1218 is in (TG 23).
 
-Each run is guarded: one worker, the lane's memory cap and time limit. Count the `not wrapped in act` lines of each file in both streams, on the base and on the candidate. TW is expected to read 0. More than 0 there, or a rise in any other file, goes to the Architect. Silence nothing.
+Each run is guarded: one worker, the lane's memory cap and time limit. Count the `not wrapped in act` lines of each file in both streams, on the base and on the candidate. TW is expected to read 0. TA, with TA-1 on the candidate and without it on the base, is expected to read the same on both, or lower on the candidate. More than 0 in TW, or a rise in any other file, TA included, goes to the Architect. Silence nothing.
 
 | Step | Do | Oracle |
 |---|---|---|
 | M1 | TW on the base; Run A | 25 run, 18 fail and 7 pass, each failure at the assertion of section 4, no hang |
-| M2 | GH-1 to GH-8; Runs A and B | A 25 passed; B as on the base, 0 failed |
+| M2 | GH-1 to GH-8 and TA-1; Runs A and B | A 25 passed; B as on the base, 0 failed |
 | Review, commit 1 | a fresh `Diff Reviewer` (`gpt-6.1-sol`, read-only); the orchestrator commits | |
 | Host free | the orchestrator: `npx tsc -b`, the whole UI suite, the campaign | exit 0; section 12's counts; 18 rows killed |
 | M3 | the documents, after merging `origin/main`; commit 2 | the ledger check exits 0 |
@@ -911,7 +935,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 1. Every case of section 4 behaves as its table says, on the base and on the candidate.
 2. All 18 mutation rows are killed.
 3. `npx tsc -b` exits 0, the whole UI suite passes with the counts of section 12, and the broad gate is green on the pushed tree.
-4. No file changes but GH, TW, this prompt and the trackers of section 11.
+4. No file changes but GH, TW, TA (TA-1 only), this prompt and the trackers of section 11.
 5. The ledger check exits 0.
 6. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
@@ -921,7 +945,7 @@ Verify these properties. Class each finding as ordinary reach or injected-only.
 
 **Blind spots that the rows do not name**
 
-- The typed name is lost with the editor.
+- The page no longer shows the typed name once the editor closes.
 - The stored title and the name on screen can differ, so a title that was only opened can send a rename (N-7).
 - The name on screen can change with the crew list while the thread stays the same (N-8; found by the contract review).
 - The wanted state can arrive before the failure does (N-3).
