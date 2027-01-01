@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1446 -- a text finds Ward Room records and never erases them, and only the list is cut (2027-01-01, #2359)
+
+**Decision.** The Captain searches the Ward Room by a text and gets ids. Erasing stays a second act, by one id (AD-1445).
+
+**No bound stops the search.** A bound on bytes, files or time would leave the older archive files out of reach, because there is no way to go on from it. Every record and file is read; the list in the answer is cut, and the whole number stands beside it.
+
+**What cannot be read is named, and the search goes on.** The erase refuses at such a line; a preview that refused would hide what it found.
+
+**A read by construction.** The live store is read over a connection that refuses writes, before the archive files and without the prune's lock: the prune writes a thread to a file before it deletes the row.
+
+**Rejected.** A full-text index (one more copy of the text to erase); a refusal while no token is configured (the routes under `/api/wardroom` give the same texts without a guard); erasing from the finder.
+
 ### AD-1445 -- the Ward Room erases one record by its id, and the marker's own statement takes the text (2026-12-31, #2359)
 
 **Decision.** The unit of the Captain's erase in the Ward Room is one reply or one thread, by its whole id. A text, an agent or the start of an id never deletes.

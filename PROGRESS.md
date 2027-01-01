@@ -1,5 +1,14 @@
 # ProbOS Progress
 
+**AD-1446 (2027-01-01), #2359 -- the Captain finds Ward Room posts and threads by a text, to erase them by id.** Slice 2; it ends #2359.
+- **Why.** The erase of AD-1445 takes a whole id, and nothing gave the Captain the id of a reply from what it said.
+- **Change.** `POST /api/security/forget/ward-room/find` takes a text and returns the records that hold it, live, in what a reply said before its edits, and in every archive file: the id, the places and a short excerpt. It erases nothing, writes nothing, and logs counts only.
+- **Honest limits.** The list is cut at 50 records and the whole number is given. What could not be read is named, and `complete` is then `false`. Episodes, the journal, the chat transcripts, the logs and the backups are not searched.
+- **Repaired with it.** Three gaps of AD-1445: an archive line with an empty id refuses an erase, an archived episode that cannot be made again is logged without its stored value, and a failed count of the statistics no longer hides a finished erase. A count that began before an erase ended is not kept after it.
+- **Recorded.** Three fault cases of the finder, in #2333.
+- **For the Captain.** While no crew-scope token is configured and the credential store can be read, an agent's shell command, and its `run_python` where that is enabled, can reach both routes; an enabled browser may.
+- **Shown by.** `tests/test_ad1446_ward_room_text_finder.py`.
+
 **AD-1445 (2026-12-31), #2359 -- the Captain can erase one Ward Room post or thread by its id, live and in every archive file.** Slice 1; #2359 stays open for the text finder.
 - **Why.** `/forget` never reached the Ward Room, so `probos rebuild-episodic` could bring a forgotten text back.
 - **Change.** `POST /api/security/forget/ward-room` takes one whole `post_id` or `thread_id`. A reply keeps an empty row marked deleted; a thread goes with its replies. Every monthly archive file is read and, where needed, written again. One `mod_actions` row with ids and a time is left, and no text. `/forget` now asks for the crew-scope token too, when one is configured.
