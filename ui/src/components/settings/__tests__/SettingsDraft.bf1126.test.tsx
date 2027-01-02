@@ -1,6 +1,8 @@
 /** BF-1126 (#2034 F197, F192): an edit made while an APPLY runs stays in the draft, the APPLY shows that it runs, and a page
- * with an unsaved draft refuses beforeunload, so the browser asks. The real band, panel and store, with fetch stubbed. The
- * answers have the shapes of src/probos/routers/config.py. */
+ * with an unsaved draft refuses beforeunload, so the browser asks. The real band, panel and store. The doubles: an empty
+ * CommercialOverlayBadge; fetch, with a queue of answers for the reads and one for the saves and records of both; and held
+ * answers, which a case gives by hand. The answers have the shapes of src/probos/routers/config.py.
+ * BF-1241 (#2034 F326) adds the S cases: what the strip and the status bar say about a discard while an APPLY runs. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
@@ -251,6 +253,99 @@ describe('BF-1126: an APPLY that runs', () => {
       await held.release();
     }
     await waitFor(() => expect(applyButton()).toBeDisabled());
+  });
+});
+
+describe('BF-1241: a discard while an APPLY runs', () => {
+  const RUNNING = 'APPLY in progress…';
+  const DISCARDED = 'APPLY in progress… Discarding does not stop it.';
+  const GOES_ON = ' An APPLY is running; discarding does not stop it.';
+  const SENT = [{ system: { name: 'Renamed' } }];
+
+  const press = (testId: string): void => { fireEvent.click(screen.getByTestId(testId)); };
+  /** The strip's accessible name, which is its message; empty when no strip is shown. */
+  const stripName = (): string => screen.queryByTestId('settings-close-confirm')?.getAttribute('aria-label') ?? '';
+  /** Every `fetch` call, for any address. */
+  const asked = (): string[] => vi.mocked(fetch).mock.calls.map(([input, init]) => `${init?.method ?? 'GET'} ${String(input)}`);
+  const READ = 'GET /api/config';
+  const READ_AND_SAVE = [READ, 'POST /api/config'];
+
+  /** Edits the name, presses APPLY, runs `during` while the save is out, and then lets the save end with `response`. */
+  async function whileApplyRuns(response: Response, during: () => void | Promise<void>): Promise<void> {
+    await mountSettings();
+    edit('system.name', 'Renamed');
+    const held = hold(response);
+    saveAnswers.push(held.answer);
+    try {
+      press('settings-topbar-apply');
+      await waitFor(() => expect(saves).toEqual(SENT));
+      expect(asked()).toEqual(READ_AND_SAVE);
+      expect(statusText()).toBe(RUNNING);
+      await during();
+    } finally {
+      await held.release();
+    }
+    await waitFor(() => expect(applyButton()).not.toHaveAttribute('aria-busy'));
+    expect(saves).toEqual(SENT);
+    expect(asked()).toEqual(READ_AND_SAVE);
+  }
+
+  it('S-1 DISCARD says that the APPLY goes on, until the next edit or the outcome', async () => {
+    await whileApplyRuns(restart(), () => {
+      press('settings-topbar-discard');
+      expect(store().draftCount).toBe(0);
+      expect(statusText()).toBe(DISCARDED);
+
+      edit('system.name', 'Again');
+      expect(store().draft).toEqual({ 'system.name': 'Again' });
+      expect(statusText()).toBe(RUNNING);
+
+      press('settings-topbar-discard');
+      expect(store().draftCount).toBe(0);
+      expect(statusText()).toBe(DISCARDED);
+    });
+    expect(statusText()).toBe(RESTART);
+  });
+
+  it('S-2 the close strip says it before Discard and close, and the status bar when Settings is opened again', async () => {
+    await whileApplyRuns(restart(), async () => {
+      press('settings-topbar-close');
+      expect(stripName()).toBe(`Discard 1 unsaved change?${GOES_ON}`);
+
+      press('settings-close-confirm-confirm');
+      expect(screen.queryByTestId('settings-panel')).toBeNull();
+      expect(store().draftCount).toBe(0);
+      await openSettings();
+      expect(stripName()).toBe('');
+      expect(statusText()).toBe(DISCARDED);
+    });
+    expect(statusText()).toBe(RESTART);
+  });
+
+  it.each<[string, () => Response]>([
+    ['saved', restart],
+    ['refused', () => json({ error: 'write_failed' }, 500)],
+  ])('S-3 [%s] a strip that is still open when the APPLY ends no longer says it', async (_outcome, response) => {
+    await whileApplyRuns(response(), () => {
+      edit('system.name', 'Again');
+      press('settings-topbar-close');
+      expect(stripName()).toBe(`Discard 1 unsaved change?${GOES_ON}`);
+    });
+    expect(stripName()).toBe('Discard 1 unsaved change?');
+  });
+
+  it('S-4 with no APPLY running, the strip only asks and DISCARD leaves no message', async () => {
+    await mountSettings();
+    edit('system.name', 'Renamed');
+    expect(store().applying).toBe(false);
+    expect(asked()).toEqual([READ]);
+
+    press('settings-topbar-close');
+    expect(stripName()).toBe('Discard 1 unsaved change?');
+    press('settings-topbar-discard');
+    expect(store().draftCount).toBe(0);
+    expect([stripName(), statusText()]).toEqual(['', '']);
+    expect(asked()).toEqual([READ]);
   });
 });
 
