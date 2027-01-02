@@ -1,6 +1,7 @@
 /** BF-1150 (#2034 F316): the main chat shows the vessel's answer to what its cards send. The component and the store are
  * real. `fetch` is doubled: READS and WRITES list its routes, and a request for anything else fails the case.
- * BF-1186 (#2034 F418, F421) adds the E cases (the enriched text) and the X cases (Approve Build). */
+ * BF-1186 (#2034 F418, F421) adds the E cases (the enriched text) and the X cases (Approve Build).
+ * BF-1223 (#2034 F420) adds the K cases (Skip and Reject). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { IntentSurface } from '../components/IntentSurface';
@@ -714,5 +715,117 @@ describe('BF-1186: Approve Build shows the refusal of the vessel once', () => {
 
     expect(sent).toHaveLength(1);
     expect([running, waiting, locked(APPROVE)]).toEqual(['true', 'true', null]);
+  });
+});
+
+describe('BF-1223: Skip and Reject say only what the press did', () => {
+  const REST = 'This sent nothing to the vessel, and a request that was already sent is not taken back.';
+
+  const PRESSES = [
+    { name: 'agent', show: showAgent, approve: 'Build Agent', control: '\u2014 Skip', line: `Agent proposal skipped here. ${REST}` },
+    { name: 'design', show: showDesign, approve: '\u2609 Approve & Build', control: 'Reject', line: `Design proposal rejected here. ${REST}` },
+    {
+      name: 'build', approve: '\u2B22 Approve Build', control: 'Reject', line: `Build proposal rejected here. ${REST}`,
+      show: () => frame('build_generated', {
+        build_id: 'b-7', title: 'Add a cache', description: 'A small cache', ad_number: 0, change_count: 1, llm_output: '',
+        file_changes: [{ path: 'src/cache.py', content: 'CACHE = {}\n', mode: 'create', after_line: null }],
+        builder_source: 'native', message: "Generated 1 file(s) for 'Add a cache' \u2014 review and approve to apply.",
+      }),
+    },
+  ];
+  /** The two cards whose request the vessel can take, each with what CARDS says about that request. */
+  const TAKEN = [{ ...PRESSES[0], card: CARDS[0] }, { ...PRESSES[1], card: CARDS[1] }];
+
+  /** How often `fetch` was called, the reads that `network` answers without a record included. */
+  const asked = (): number => vi.mocked(fetch).mock.calls.length;
+
+  afterEach(async () => { await pause(200); }); // the timers of the opened chat end here, as after the E cases
+
+  /** Opens the chat with the card and checks the start: one such button, an open approval, no write. Returns the lines. */
+  async function start({ show, control, approve }: (typeof PRESSES)[number]): Promise<string[]> {
+    await mount();
+    show();
+    expect(screen.getAllByText(control)).toHaveLength(1);
+    expect(locked(approve)).toBeNull();
+    expect(sent).toEqual([]);
+    return lines();
+  }
+
+  it.each(PRESSES)('K-1 [$name] on a card that sent nothing, each press adds its line and sends nothing', async (entry) => {
+    const { control, line } = entry;
+    const earlier = await start(entry);
+    const before = asked();
+
+    press(control);
+    press(control);
+    await turns();
+
+    expect(lines()).toEqual([...earlier, line, line]);
+    expect(page()).toContain(line);
+    expect(asked()).toBe(before);
+    expect(sent).toEqual([]);
+  });
+
+  it.each(TAKEN)('K-2 [$name] after the vessel took the request, the line does not deny it', async (entry) => {
+    const { control, line, card } = entry;
+    const request = { url: card.url, body: card.body, token: null };
+    const approve = card.again ? null : 'true';
+    replies = [() => json(card.taken)];
+    const earlier = await start(entry);
+    press(card.control);
+    await turns();
+    expect(sent).toEqual([request]);
+    expect(lines()).toEqual([...earlier, ...card.before]);
+    expect(locked(card.control)).toBe(approve);
+    const before = asked();
+
+    press(control);
+    await turns();
+
+    expect(lines()).toEqual([...earlier, ...card.before, line]);
+    expect(asked()).toBe(before);
+    expect(sent).toEqual([request]);
+    expect(locked(card.control)).toBe(approve);
+  });
+
+  it('K-3 while Build Agent waits for its answer, Skip adds its line and the request goes on', async () => {
+    const [entry] = TAKEN;
+    const { control, line, card } = entry;
+    const held = hold();
+    replies = [held.reply];
+    const earlier = await start(entry);
+    press(card.control);
+    await turns();
+    expect(sent).toHaveLength(1);
+    expect(locked(card.control)).toBe('true');
+    const before = asked();
+
+    press(control);
+    await turns();
+
+    expect(lines()).toEqual([...earlier, ...card.before, line]);
+    expect(asked()).toBe(before);
+    expect(locked(card.control)).toBe('true');
+    held.settle(json(card.taken));
+    await turns();
+    expect(locked(card.control)).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
+  it.each(TAKEN)('K-4 [$name] after the press, the card can still send its request', async (entry) => {
+    const { control, card } = entry;
+    replies = [() => json(card.taken)];
+    await start(entry);
+    const before = asked();
+
+    press(control);
+    await turns();
+    expect(asked()).toBe(before);
+    expect(sent).toEqual([]);
+    expect(locked(card.control)).toBeNull();
+
+    press(card.control);
+    await turns();
+    expect(sent).toEqual([{ url: card.url, body: card.body, token: null }]);
   });
 });
