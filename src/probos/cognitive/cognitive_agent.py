@@ -40,6 +40,13 @@ from probos.cognitive.proposal_block import parse_proposal_block  # BF-934
 from probos.cognitive.context_ages import age_mark, not_read_lines  # AD-1444 (#2316)
 from probos.cognitive.cycle_cause import OUTCOME_ERROR, classify_cause, cycle_outcome, record_cycle_cause  # AD-1393 S1a
 from probos.cognitive.view_note import without_note  # AD-1457
+from probos.cognitive.added_sources import (  # AD-1459 (#2325)
+    AddedSources,
+    current_added,
+    note_perceived,
+    note_recalled,
+    noting_added,
+)
 from probos.cognitive.tiered_knowledge import TieredKnowledgeLoader
 from probos.dm_reply import ToolInvocations  # AD-1295 (#1087)
 from probos.recreation import history as game_history  # AD-1358 S1
@@ -8039,8 +8046,9 @@ class CognitiveAgent(BaseAgent):
         ``bind_cycle`` and, once it has returned, the ``finally`` resets it. A read before the bind raises only under an
         injected getter or clock; nothing is bound then, no lifecycle runs, and the exception goes on.
 
-        AD-1457 (#2325): while ``runtime.perception_receipts`` is there, the cycle then leaves the receipt of what came
-        with it, also after a raise or a cancellation, which goes on once that write is done. The journal and the writer
+        AD-1457 (#2325): while ``runtime.perception_receipts`` is there, the cycle then writes the receipt of what came
+        with it and of what it added (AD-1459), also after a raise or a cancellation, which goes on once that write has
+        ended. What a write that fails can leave is said in ``perception_receipts``. The journal and the writer
         are there before the first agent is made. The writer is looked up at the end, because the stop of the ship takes
         it away before the journal stops: a cycle that ends after that writes no receipt.
         """
@@ -8052,10 +8060,16 @@ class CognitiveAgent(BaseAgent):
         result: IntentResult | None = None
         journal = getattr(getattr(self, "_runtime", None), "cognitive_journal", None)
         started_at = time.time()
+        # AD-1459 (#2325): what the agent adds itself. A proactive think counts into the record that its loop opened.
+        added = current_added()
+        if cause.intent != "proactive_think":
+            on = perception_receipts_of(getattr(self, "_runtime", None)) is not None
+            added = AddedSources(started_at) if on else None
         token = bind_cycle(cycle_id)
         try:
             try:
-                with own_stages():  # AD-1390 (#1966): not the stages of a turn this cycle may run inside
+                # AD-1390 (#1966), AD-1459: not the stages, nor the record, of a turn that this cycle may run inside
+                with own_stages(), noting_added(added):
                     result = await self._run_cognitive_lifecycle(intent, cognitive_skill_instructions, skill_entries)
             except Exception:
                 await record_cycle_cause(
@@ -8075,7 +8089,7 @@ class CognitiveAgent(BaseAgent):
             if receipts is not None:  # AD-1457
                 await receipts.record_turn(
                     self.id, cause=cause, params=getattr(intent, "params", None), cycle_id=cycle_id,
-                    started_at=started_at, result=result,
+                    started_at=started_at, result=result, added=added,
                 )
 
     async def _run_cognitive_lifecycle(
@@ -8104,6 +8118,7 @@ class CognitiveAgent(BaseAgent):
             return await self._run_recreation_turn(intent)
         _t_perceive = time.perf_counter()  # BF-932, AD-1390: log-only stamps; the stages start where perceive ends
         observation = await self.perceive(intent)
+        note_perceived(observation, getattr(intent, "context", ""))  # AD-1459: nothing while receipts are off
         _t_recall = time.perf_counter()
         if recreation_turn is not None:
             observation["_recreation_turn"] = recreation_turn
@@ -8148,6 +8163,7 @@ class CognitiveAgent(BaseAgent):
         if _spine is not None and _spine.has_organs:
             _spine.drive_cycle(observation)
 
+        note_recalled(observation)  # AD-1459: nothing while receipts are off
         decision = await self.decide(observation)
         decision["intent"] = intent.intent  # AD-398: propagate intent name to act()
         # BF-177: propagate duty info so domain agents can distinguish duty-triggered thinks

@@ -136,17 +136,23 @@ async def journal_perception_receipts(
     list was full, so that older items may stand behind it, and null when the row cannot say. ``cycle_id`` is the
     ``correlation_id`` of the journal's model calls.
 
-    AD-1457: a think outside the proactive loop has one row. Its ``source`` is ``thread`` (a Ward Room notice: the opening
-    and the last replies), ``history`` (a direct message or a chat) or ``request`` (nothing came with it). ``read_up_to``
-    is then when that was read, or when the request was made, and ``read_at`` when the think began. ``left_out`` is 0 with
-    a null ``at_limit`` when nobody counted what was left out. Memories and orders are not named.
+    AD-1457: a think outside the proactive loop has a row for what came with it. Its ``source`` is ``thread`` (a Ward Room
+    notice: the opening and the last replies), ``history`` (a direct message or a chat) or ``request`` (nothing came).
+    ``read_up_to`` is then when that was read, or when the request was made, and ``read_at`` when the think began.
+    ``left_out`` is 0 with a null ``at_limit`` when nobody counted what was left out.
+
+    AD-1459: what the agent added itself has a row for each source that gave something: ``memories``, ``lookups`` (the
+    ship's records, another chat), ``own`` (its own reads, counted as 1), ``orders`` and ``notices``. ``read_up_to`` is
+    there the time at which the agent began; it read them then or later. ``label`` is equal in two rows of one ``source``
+    that were shown the same items, by id; the labels of a receipt, source by source, are the fingerprint of the view. It
+    is null where nothing was shown or no ids are known, as for a chat on an agent's page and for added sources.
 
     With receipts on, such a think has its receipt if the ship still has the writer of receipts when it ends: the writer
     is there before the first agent is made, and the stop of the ship takes it away just before it stops the journal. A
-    write that fails leaves no receipt and is logged. What set a think off is a row of its own in ``cycle_causes`` under
-    the same ``cycle_id``, written before and without regard to the writer. There is none when the think was cancelled
-    while it ran, when it ended after the journal stopped, or when that write failed. So a missing receipt says nothing
-    about the cause.
+    write that fails is logged: it was not confirmed, and its rows may be there all the same. What set a think off is a
+    row of its own in ``cycle_causes`` under the same ``cycle_id``, written before and without regard to the writer. There
+    is none when the think was cancelled while it ran or ended after the journal stopped, and there may be none when that
+    write failed or a cancellation landed in it. So a missing receipt says nothing about the cause.
 
     ``without_receipt`` holds the counter's other rows, which are no receipts: of a think that was skipped or that ended
     while receipts were off, and corrections (``recovery``), whose ``recovered`` takes misses back at the time of the row

@@ -5,18 +5,28 @@ once the think has ended. ``record`` writes one row for each source: when it was
 failed, how many items were shown, how many were left out, and whether the list was full. The rows of the Ward Room's
 channels come from the counter (``WardRoomReadShadow``, AD-1438), which ``record`` gives the columns that they share.
 
-A receipt holds ids, times, counts and flags, and no title, text or author, so that an erase has nothing to take from it.
+A receipt holds ids (of the agent, a channel, the cycle), times, counts, flags and labels, and no title, text or author,
+so that an erase has nothing to take from it.
 It does not say that the agent was shown all that was in a source: what stands behind a full list is not counted, and
 ``at_limit`` says that the list was full. It changes no prompt.
 
-AD-1457: each other think (the answer to a Ward Room notice, a direct message, a game's move) has one row, which
-``record_turn`` writes where the agent's cycle ends. Its source is the ``thread`` or the ``history`` that came with it, or
-``request`` when nothing did. What the agent adds itself (memories, orders, its own reads) is not named.
+AD-1457: each other think (the answer to a Ward Room notice, a direct message, a game's move) has a row for what came with
+it, which ``record_turn`` writes where the agent's cycle ends. Its source is the ``thread`` or the ``history``, or
+``request`` when nothing came.
+
+AD-1459: a receipt has one more row for each source that the agent added itself and that gave something: ``memories``,
+``lookups``, ``own``, ``orders`` and ``notices`` (``added_sources``). They say how many and not which. ``label`` is equal
+for two receipts that were shown the same items of a source (``items_label``), so the labels of a receipt, source by
+source, are the fingerprint of the view.
 
 Such a think has its receipt if the runtime still has the writer when it ends: ``ProbOSRuntime.start`` sets the writer
 before the first agent is made, and ``shutdown`` takes it away, waits up to ``DRAIN_SECONDS`` for the writes that are
-under way (``drain``) and then stops the journal. A write that fails leaves no receipt and is logged. The cause of the
-think is a row of its own, written before and without regard to the writer: a missing receipt says nothing about it.
+under way (``drain``) and then stops the journal. The cause of the think is a row of its own, written before and without
+regard to the writer: a missing receipt says nothing about it.
+
+A write that fails is a write that was not confirmed. It is logged and the think goes on. Its rows may be there all the
+same: the writers of the journal share one connection and none of them rolls back, so the commit of another writer can
+keep what this one could not commit.
 """
 
 from __future__ import annotations
@@ -24,11 +34,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
+from probos.cognitive.added_sources import AddedSources
 from probos.cognitive.context_ages import ContextSource, SourceReading
-from probos.cognitive.view_note import ViewNote
+from probos.cognitive.view_note import ViewNote, items_label
 from probos.cognitive.ward_room_read_shadow import READ_FAILED, READ_THOUGHT, read_row
 from probos.execution.workspace_results import await_result_task
 
@@ -73,6 +84,7 @@ def _source_values(
         "shown": gathered if answered else 0,
         "left_out": waiting if answered else 0,
         "at_limit": at_limit,
+        "label": reading.label if answered else None,
     }
 
 
@@ -82,7 +94,7 @@ DRAIN_SECONDS: Final = 5.0
 
 
 def _turn_values(cause: CycleCause, params: object, *, answered: bool) -> dict[str, Any]:
-    """AD-1457: the columns of the one row of a think outside the proactive loop.
+    """AD-1457: the columns of the row for what came with a think outside the proactive loop.
 
     ``left_out`` and ``at_limit`` are the sender's word (``ViewNote``). Without a note, or with one that does not fit the
     list that came, nothing is known of what was left out: 0 and None.
@@ -106,14 +118,25 @@ def _turn_values(cause: CycleCause, params: object, *, answered: bool) -> dict[s
         "shown": shown if answered else 0,
         "left_out": behind if answered else 0,
         "at_limit": None if note is None or note.at_limit is None else int(note.at_limit),
+        "label": note.label if note is not None and answered else None,
     }
+
+
+def _added_values(added: AddedSources | None, *, answered: bool) -> list[dict[str, Any]]:
+    """AD-1459: the columns of one row for each source that the agent added itself and that gave something."""
+    if added is None:
+        return []
+    return [
+        {"source": source, "read_up_to": added.began_at, "items": count, "shown": count if answered else 0}
+        for source, count in added.counts.items() if count
+    ]
 
 
 class ReceiptJournal(Protocol):
     """What the writer needs of the cognitive journal."""
 
     async def record_perception_receipts(self, rows: list[dict[str, Any]]) -> int:
-        """Append the rows; returns how many were kept."""
+        """Append the rows; returns how many were confirmed."""
         ...
 
 
@@ -135,8 +158,10 @@ class PerceptionReceipts:
         read: ReadUpTo | None,
         outcome: str,
         cycle_id: str,
+        added: AddedSources | None = None,
     ) -> dict[str, Any]:
-        """Write one row for each of ``readings`` (at least one); returns the columns that the think's rows share.
+        """Write one row for each of ``readings`` (at least one) and, in the same statement, for each source in ``added``
+        (AD-1459); returns the columns that the think's rows share.
 
         ``outcome`` is READ_THOUGHT or READ_FAILED of the counter; a think without an answer was shown nothing. An
         ``Exception`` of the write is contained: the first is logged at WARNING and later ones at DEBUG.
@@ -145,15 +170,14 @@ class PerceptionReceipts:
         try:
             now = self._clock()
             answered = outcome == READ_THOUGHT
-            rows = [
-                read_row(
-                    now, agent_id, "", outcome, **shared,
-                    **_source_values(source, reading, context_parts, read, answered=answered),
-                )
+            values = [
+                _source_values(source, reading, context_parts, read, answered=answered)
                 for source, reading in readings.items()
             ]
+            values += _added_values(added, answered=answered)
+            rows = [read_row(now, agent_id, "", outcome, **shared, **columns) for columns in values]
             if await self._journal.record_perception_receipts(rows) != len(rows):
-                raise RuntimeError("the journal did not keep the rows")
+                raise RuntimeError("the journal did not confirm the rows")
         except Exception:
             self._warn(agent_id)
         return shared
@@ -167,8 +191,10 @@ class PerceptionReceipts:
         cycle_id: str,
         started_at: float,
         result: IntentResult | None,
+        added: AddedSources | None = None,
     ) -> None:
-        """AD-1457 (#2325): write the one row of a cycle that ended; a proactive think is left to ``record``.
+        """AD-1457 (#2325): write the receipt of a cycle that ended: what came with it and what it ``added`` (AD-1459).
+        A proactive think is left to ``record``.
 
         ``result`` is None when the cycle raised or was cancelled. An ``Exception`` of the write is contained, as in
         ``record``. A cancellation that lands here goes on only after the write is done.
@@ -176,7 +202,7 @@ class PerceptionReceipts:
         if cause.intent == "proactive_think":
             return
         answered = result is not None and bool(result.success and result.result)
-        write = self._write_turn(agent_id, cause, params, cycle_id, started_at, answered)
+        write = self._write_turn(agent_id, cause, params, cycle_id, started_at, answered, added)
         task = asyncio.create_task(write, name="ad1457-turn-receipt")
         self._writes.add(task)
         task.add_done_callback(self._writes.discard)
@@ -195,14 +221,19 @@ class PerceptionReceipts:
 
     async def _write_turn(
         self, agent_id: str, cause: CycleCause, params: object, cycle_id: str, started_at: float, answered: bool,
+        added: AddedSources | None,
     ) -> None:
         try:
-            row = read_row(
-                self._clock(), agent_id, "", READ_THOUGHT if answered else READ_FAILED, cycle_id=cycle_id,
-                read_at=started_at, **_turn_values(cause, params, answered=answered),
-            )
-            if await self._journal.record_perception_receipts([row]) != 1:
-                raise RuntimeError("the journal did not keep the row")
+            now, outcome = self._clock(), READ_THOUGHT if answered else READ_FAILED
+            rows = [
+                read_row(now, agent_id, "", outcome, cycle_id=cycle_id, read_at=started_at, **columns)
+                for columns in (
+                    _turn_values(cause, params, answered=answered),
+                    *_added_values(added, answered=answered),
+                )
+            ]
+            if await self._journal.record_perception_receipts(rows) != len(rows):
+                raise RuntimeError("the journal did not confirm the rows of this turn")
         except Exception:
             self._warn(agent_id)
 
@@ -210,7 +241,7 @@ class PerceptionReceipts:
         """Log the exception that is handled now: the first at WARNING, later ones at DEBUG."""
         log = logger.debug if self._failed else logger.warning
         self._failed = True
-        log("AD-1454: the perception receipt of %s was not written; the think goes on", agent_id, exc_info=True)
+        log("AD-1454: the perception receipt of %s was not confirmed; the think goes on", agent_id, exc_info=True)
 
 
 def perception_receipts_of(runtime: object) -> PerceptionReceipts | None:
@@ -219,8 +250,14 @@ def perception_receipts_of(runtime: object) -> PerceptionReceipts | None:
     return found if isinstance(found, PerceptionReceipts) else None
 
 
-def history_note(runtime: object, *, shown: int, left_out: int, at_limit: bool | None = None) -> dict[str, Any]:
-    """AD-1457: the parameter that says how a history was cut just now, or nothing while receipts are off."""
+def history_note(
+    runtime: object, *, shown: int, left_out: int, at_limit: bool | None = None, ids: Iterable[object] | None = None,
+) -> dict[str, Any]:
+    """AD-1457: the parameter that says how a history was cut just now, or nothing while receipts are off.
+
+    AD-1459: ``ids`` are those of the entries that are shown, or None when the sender has none.
+    """
     if perception_receipts_of(runtime) is None:
         return {}
-    return ViewNote(shown=shown, left_out=left_out, read_at=time.time(), at_limit=at_limit).as_param()
+    label = None if ids is None else items_label(ids)
+    return ViewNote(shown=shown, left_out=left_out, read_at=time.time(), at_limit=at_limit, label=label).as_param()

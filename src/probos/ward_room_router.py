@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_WARD_ROOM, active_stop
 from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_WARD_ROOM, observe_attention  # AD-1393 S3a
-from probos.cognitive.view_note import ViewNote
+from probos.cognitive.view_note import ViewNote, items_label
 from probos.crew_utils import is_crew_agent
 from probos.knowledge.claim_currency import ClaimCurrencyMonitor, context_read_now, note_context_read  # AD-1458
 from probos.mesh.intent import IntentAuthorizationDenied
@@ -655,6 +655,10 @@ class WardRoomRouter:
                         left_out=total - len(recent_posts),
                         read_at=thread_read_at,
                         at_limit=False if type(stored) is int else None,
+                        label=items_label([thread_id, *(  # AD-1459: the opening and the replies that are shown
+                            post.get("id") if isinstance(post, dict) else getattr(post, "id", None)
+                            for post in recent_posts
+                        )]),
                     )
                 notice = earlier_replies_notice(len(recent_posts), total)
                 if notice:

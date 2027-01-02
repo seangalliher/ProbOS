@@ -18,7 +18,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import aiosqlite
 import pytest
@@ -54,6 +54,7 @@ WRITER = "probos.cognitive.perception_receipts"
 #: What the columns of a receipt hold in a row that belongs to none.
 NO_RECEIPT = {
     "source": "ward_room", "cycle_id": "", "read_at": None, "read_up_to": None, "read_failed": 0, "at_limit": None,
+    "label": None,
 }
 COUNTS = ("items", "shown", "left_out", "pushed", "missed", "recovered")
 COUNTER_INSERT = (
@@ -155,6 +156,7 @@ async def test_a_think_writes_one_row_for_each_source_and_channel(
                 "at": read_at, "agent_id": AGENT, "channel_id": channel_id, "outcome": "thought", "items": 1, "shown": 1,
                 "left_out": 0, "pushed": 0, "missed": 0, "recovered": 0, "source": source, "cycle_id": "cycle-1",
                 "read_at": read_at, "read_up_to": read_up_to, "read_failed": 0, "at_limit": limit,
+                "label": None if channel_id else ANY,  # AD-1459: tests/test_ad1459_labels_and_added_sources.py
             }
 
         assert await _rows(ship) == [

@@ -64,7 +64,9 @@ WRITER = "probos.cognitive.perception_receipts"
 SRC = Path(finalize_module.__file__).parents[1]
 WRITTEN = 1_798_000_000.0
 #: A sender's note as it stands in the parameters of an intent.
-NOTE: dict[str, Any] = {"shown": 6, "left_out": 3, "read_at": 1_797_999_000.5, "at_limit": False}
+NOTE: dict[str, Any] = {
+    "shown": 6, "left_out": 3, "read_at": 1_797_999_000.5, "at_limit": False, "label": "00112233aabbccdd",
+}
 HISTORY = [{"role": "captain", "text": f"turn {number}"} for number in range(4)]
 
 
@@ -195,7 +197,7 @@ async def test_a_turn_writes_one_row_that_says_what_it_was_given(
             "left_out": left_out, "pushed": 0, "missed": 0, "recovered": 0, "source": source,
             "cycle_id": result.metadata["correlation_id"], "read_at": cause["started_at"],
             "read_up_to": NOTE["read_at"] if noted else intent.created_at.timestamp(), "read_failed": 0,
-            "at_limit": at_limit,
+            "at_limit": at_limit, "label": NOTE["label"] if noted else None,
         }
         assert row["cycle_id"] == cause["cycle_id"] and row["cycle_id"]
 
@@ -589,6 +591,7 @@ async def test_a_notice_says_what_it_shows_of_its_thread(
     notice = await _noticed(crew, replies)
     note = dict(notice.params["_view_note"])
     assert before <= note.pop("read_at") <= time.time()
+    assert re.fullmatch(r"[0-9a-f]{16}", note.pop("label"))  # AD-1459
     assert note == {"shown": shown, "left_out": left_out, "at_limit": False}
 
 
@@ -656,7 +659,7 @@ def test_the_chat_route_says_what_its_cut_left_out(
     before = time.time()
     note = dict(_posted()["_view_note"])
     assert before <= note.pop("read_at") <= time.time()
-    assert note == {"shown": shown, "left_out": left_out, "at_limit": None}
+    assert note == {"shown": shown, "left_out": left_out, "at_limit": None, "label": None}
 
 
 @pytest.mark.parametrize(("case", "at_limit"), [
@@ -697,6 +700,7 @@ async def test_the_group_chat_says_what_its_cut_left_out(
     for params in seen:
         note = dict(params["_view_note"])
         assert before <= note.pop("read_at") <= time.time()
+        assert re.fullmatch(r"[0-9a-f]{16}", note.pop("label"))  # AD-1459
         assert note == {"shown": 20, "left_out": 5, "at_limit": at_limit}
 
 

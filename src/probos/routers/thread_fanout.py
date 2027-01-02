@@ -615,6 +615,7 @@ async def _fan_one_round(
         runtime, shown=len(session_history),
         left_out=len(prior) - len(session_history),
         at_limit=len(prior) >= _FANOUT_PRIOR_LIMIT,
+        ids=(message.id for message in prior[-_FANOUT_HISTORY_LIMIT:]),  # AD-1459: as _build_session_history cuts
     )
     # AD-915: facilitator decides WHO/ORDER; _send_one still does the
     # dispatch+persist (DRY). Tier-2: any facilitation failure degrades to the
