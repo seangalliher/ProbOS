@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**AD-1461 (2027-01-02), #2345 -- a report shows each crew member's score under other rules and after a recalibration.** Slice 1 of two; the issue stays open for the recalibration itself.
+- **Why.** Before the Captain changes the trust rules (#2342) or lowers the certainty of old scores, he needs to see what either would do to each member.
+- **Now.** `scripts/trust_shadow_report.py` reads the data folder and changes no score. It shows the score and rank now, without the credits of named sources, and how many failures would cost the rank now and after a recalibration.
+- **An estimate.** The history does not hold what a replay needs, so the report prints a range. What a record held before its history began cannot be split by source, and the report shows that share.
+- **For the Captain.** Run it, then choose N. Slice 2 asks for that.
+- **Shown by.** `tests/test_ad1461_trust_shadow_report.py`.
+
 **BF-1210 (2027-01-02), #2165 -- the recall of a proactive think can go by the live rank.** The line K3 of #2165; the issue stays open.
 - **What was wrong.** A crew member's rank counted for how much it recalls in a direct message, and never in a proactive think, because that path read an attribute that no code sets.
 - **Now.** With `proactive_cognitive.recall_rank: live` a proactive think takes its recall tier from the live rank, as a direct message does. The default, `unranked`, is the recall as it was.

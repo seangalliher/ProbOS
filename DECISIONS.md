@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1461 -- other trust rules are shown as an estimate with a range, from a script that only reads (2027-01-02, #2345)
+
+**Decision.** A script on the data folder, not a route: it works with the ship stopped, on an older version or on a copy. The credits of the named sources count 0, and every other outcome counts as it was recorded. A replay would need the dampening state, which is not stored, so the report prints the bounds of what one could give.
+
+**What is opaque.** The split by source begins after a member's newest history row that is no outcome. The share before it is printed and nothing is left out of it.
+
+**A recalibration is shown on a scaled pair,** with the prior in the count, and the real trust network counts how many failures then cost the rank. How it is approved, run and undone is slice 2's.
+
+**Rejected.** A route, JSON, and a generated file in the repository, which would publish the crew's scores.
+
 ### BF-1210 -- a proactive recall goes by the live rank only when the Captain sets it (2027-01-02, #2165)
 
 **Decision.** The live rank comes from the trust score that the think already runs with. It counts behind `proactive_cognitive.recall_rank: live`; the default keeps the recall as it was.
