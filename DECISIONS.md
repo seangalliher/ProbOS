@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1459 -- the fingerprint of a view is the set of labels in its receipt (2027-01-02, #2325)
+
+**Decision.** Each source in a receipt has a label made of the ids of the items that were shown. Two views are equal where their labels are equal, source by source. There is no number for the whole view: the newest events differ between nearly all thinks, so one number would differ too and would not say where.
+
+**All ids and not the newest.** A view that lost its older post has the same newest item and is another view. The ids are in hand where the cut is made, so this costs no read.
+
+**What an agent adds itself is named by count.** Memories, look-ups, orders, notices and its own reads have a row each when they gave something. The count is taken in the lifecycle, just before the decision, and goes to the receipt in a context variable, because that method is replaced by many tests and has no parameter for it. A cycle inside another one has its own record.
+
+**No content.** A label comes from ids and a row holds counts, so an erase has nothing to take. A label that comes with a request is taken only if it is 16 hex digits.
+
+**A failed write was not confirmed.** The writers of the cognitive journal share one connection and none rolls back, so another commit can keep what a failed one left. The texts say that now.
+
+**Rejected.** A hash of the texts; the head of a chained log, which the Ward Room has no read for; a row for each key of the context, which would make many more rows; a second setting.
+
 ### AD-1458 -- a reply is a use of what was read, so the claim currency monitor checks it (2027-01-01, #2316)
 
 **Decision.** What a context showed of a thread is a claim with a time. `ClaimCurrencyMonitor` checks it directly before the attempt to post the reply, with its own dispositions, tally and way to contain a failure. There is no second checker and no second monitor on the runtime. Each kind of claim has its own setting.

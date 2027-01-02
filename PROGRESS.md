@@ -1,5 +1,15 @@
 # ProbOS Progress
 
+**AD-1459 (2027-01-02), #2325 -- a receipt names what the agent added itself, and equal views have equal labels.** Slice S3 of three, the last; it ends #2325.
+- **Why.** A receipt said how many posts a think was shown and not whether two thinks were shown the same ones. It was silent about memories, orders and what an agent reads for itself.
+- **Label.** One new column, `label`: equal for two receipts that were shown the same items of a source, by id. The labels of a receipt, source by source, are the fingerprint of the view. It is made of ids, never of text, and is no proof.
+- **Added sources.** One more row for each that gave something: `memories`, `lookups`, `own`, `orders`, `notices`. They say how many, and not which.
+- **Setting.** The same: `proactive_cognitive.perception_receipts_enabled`, off by default. It changes no prompt.
+- **Cost.** No read, no model call and no second write. The rows share the table with the counts of #2311, and with them the 500,000 rows that a prune aims at.
+- **Words.** Texts that said a failed write of the journal leaves no row now say that it was not confirmed.
+- **Limits.** No label for a chat on an agent's page, whose entries have no ids, and none for added sources. An item that is edited in place keeps its label. What is handed to the model is counted, not what it used.
+- **Shown by.** `tests/test_ad1459_labels_and_added_sources.py`, which also follows one cycle from its receipt to its cause, its model call and its post.
+
 **AD-1458 (2027-01-01), #2316 -- a reply is checked for newer posts before it goes out, and the count is kept.** The first half of slice A2b; #2316 stays open.
 - **Why.** A thread can get new posts while a crew member thinks. Nothing asked about them before the answer was posted, and nobody knew how often that happens.
 - **Change.** The AD-1302 claim currency monitor takes a second kind of claim: what a context showed of a thread, as of the time it was read. Directly before the attempt to post a reply it counts the newer posts of others in that thread; a post under either id of the agent is its own. A check writes one row to the cognitive journal, unless it fails, which is logged: the outcome, the count, the time of the read, the cycle. Never a text.
