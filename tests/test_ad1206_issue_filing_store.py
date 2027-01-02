@@ -574,6 +574,7 @@ async def test_registered_filing_store_metadata_matches_real_journal_lifecycle(
             "lifecycle. Retention describes journal only. Backup inclusion is "
             "conditional on enabled snapshots; restore behavior is unverified."
         ),
+        "table_records": [["fault_issue_filings", "current-state", "No history is named."]],  # AD-1455
     }
     assert declaration_errors(declaration) == ()
     assert registry.by_canonical_path("fault_reports.db") is declaration

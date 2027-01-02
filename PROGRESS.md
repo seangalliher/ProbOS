@@ -1,5 +1,26 @@
 # ProbOS Progress
 
+**BF-1203 (2027-01-01), #2372 -- each entity of the semantic work store has one row in the text index.** Ends #2372.
+- **What was wrong.** Each start wrote one more row into the text index for every entity, so a search returned an entity once for each start, and an old text still found it.
+- **Now.** An index row has the rowid of its entity, and the two are written in one transaction. A start checks the index and rebuilds it if it is not right; the log says what the check found and how long it took, or warns that the repair did not complete.
+- **Limit.** The file does not get smaller; its free pages are used again.
+- **Shown by.** `tests/test_bf1203_one_index_row_for_each_entity.py`.
+
+**AD-1456 (2027-01-01), #2327 -- a change of a history without an answer fails the build.** Slice 4, the last; #2327 ends.
+- **What fails from now on.** A new table without a kind, and a statement that changes a history, a table that no code creates or a table whose name is in a variable, when its store does not answer for it. The gate asks before pytest (`store-traces`), and CI in the suite.
+- **What an answer is.** `declared_changes` in the declaration of the store, or `changes` in its row of `docs/development/store-baseline.yaml`: the table, the verb, the place, the number of statements and a reason.
+- **What is not excused.** Of the 27 removals from histories 19 leave no trace in the ship's data, and 2 leave one only while a setting is on. Their answers say "Filed in #2333" and the report counts them apart; the other 6 have a reason.
+- **The scan.** A gap with a comment sign in it, a statement between two quoted braces, a declaration that is no literal, a tracked file that is missing and the statements of a `.sql` file no longer pass unseen.
+- **Shown by.** `tests/test_ad1456_a_change_of_a_history_needs_an_answer.py`.
+
+**AD-1455 (2027-01-01), #2327 -- every table has a kind, and the baseline of undeclared stores holds theirs.** Slice 3 of four; #2327 stays open.
+- **Why.** The issue asks for a kind for each table in production code. 133 had none, and 76 of them are in modules that have no store declaration.
+- **Where.** 57 tables got theirs in the declaration of their store. The 76 got theirs in `docs/development/store-baseline.yaml`, which the store registry already keeps; a row still goes when its store is declared.
+- **What a kind rests on.** A table that no statement changes is a history, and one with an UPDATE, a REPLACE or an upsert is not: a test compares both with the SQL of `src/`. The 23 tables that only lose rows, and one text index whose REPLACE adds rows, were decided by reading. The bases are set texts that claim no more.
+- **Held from now on.** A table without a kind fails a test. A blank kind, a key given twice or a merge key in the baseline fails the registry step of the gate.
+- **Shadow.** Findings of the trace scan still fail nothing. Ten more removals from histories are listed, and the last slice answers them.
+- **Shown by.** `tests/test_ad1455_each_table_has_a_kind.py`.
+
 **AD-1454 (2027-01-01), #2325 -- each proactive think can leave a receipt of what the crew member was shown.** Slice S1; #2325 stays open.
 - **Why.** The journal kept a hash of each prompt. It did not say which sources a crew member was shown, how far they were read, or what was left out.
 - **Change.** Six columns in `ward_room_reads` (AD-1438) and one row for each source of a think: when it was read and up to when, whether the read failed, how many items were shown and left out, whether the list was full, and the cycle. The Ward Room's channel rows are the counter's. Ids, times and counts, never text.

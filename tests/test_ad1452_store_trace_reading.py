@@ -286,7 +286,7 @@ def test_the_registry_check_still_passes_over_such_a_file(tmp_path: Path) -> Non
 
 
 def test_the_committed_tree_is_read_whole() -> None:
-    """As far as the scan can tell. It reads no statement of a ``.sql`` file, so there is to be none."""
+    """As far as the scan can tell. It reads a ``.sql`` file too (AD-1456), and ``src/`` has none."""
     assert _real().unread == []
     assert list(_SRC.rglob("*.sql")) == []
 

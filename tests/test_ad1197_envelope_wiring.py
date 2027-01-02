@@ -402,6 +402,11 @@ def test_envelope_store_declaration_matches_its_owner(monkeypatch: pytest.Monkey
             "it forgets every hold and every recorded key id (the next envelope from each sender is a first contact), "
             "and a sender that lost its own copy restarts at epoch 1 until it rotates its key."
         ),
+        "table_records": [  # AD-1455
+            ["envelope_senders", "current-state", "No history is named."],
+            ["envelope_windows", "current-state", "No history is named."],
+            ["envelope_send_epoch", "current-state", "No history is named."],
+        ],
     }
     assert declaration_errors(declaration) == ()
     assert registry.by_canonical_path(ENVELOPE_DB_NAME) is declaration

@@ -945,7 +945,7 @@ def test_the_ast_and_import_paths_agree_on_every_declaration(
                 assert isinstance(value, list)
                 assert row.get(key) == tuple(value), f"{row['id']}.{key}"
                 continue
-            if key == "table_records":  # AD-1448
+            if key in {"table_records", "declared_changes"}:  # AD-1448, AD-1456
                 assert row.get(key) == tuple(tuple(record) for record in value), f"{row['id']}.{key}"
                 continue
             assert row.get(key, "") == value, f"{row['id']}.{key}"
@@ -1283,7 +1283,7 @@ def test_a_baselined_sql_file_store_does_not_fire(
         },
     )
     baseline = tmp_path / "store-baseline.yaml"
-    _write_baseline(baseline, rows=[{"module": "probos.vault", "tables": ["ledger"]}])
+    _write_baseline(baseline, rows=[{"module": "probos.vault", "tables": {"ledger": "history"}}])
     result = checker.check(baseline_path=baseline, src_root=src)
     assert result.errors == [], result.errors
 
@@ -1299,7 +1299,7 @@ def test_a_baselined_store_does_not_fire(
         },
     )
     baseline = tmp_path / "store-baseline.yaml"
-    _write_baseline(baseline, [{"module": "probos.old_store", "tables": ["legacy"]}])
+    _write_baseline(baseline, [{"module": "probos.old_store", "tables": {"legacy": "history"}}])
     result = checker.check(baseline_path=baseline, src_root=src)
     assert result.errors == [], result.errors
 
@@ -1340,9 +1340,9 @@ def test_a_changed_table_set_on_a_baselined_store_fires(
         },
     )
     baseline = tmp_path / "store-baseline.yaml"
-    _write_baseline(baseline, [{"module": "probos.old_store", "tables": ["legacy"]}])
+    _write_baseline(baseline, [{"module": "probos.old_store", "tables": {"legacy": "history"}}])
     result = checker.check(baseline_path=baseline, src_root=src)
-    assert "baseline-table-drift" in _rules_fired(result.errors), result.errors
+    assert _rules_fired(result.errors) == {"baseline-table-drift"}, result.errors
 
 
 def test_an_unregistered_declaration_module_fires(

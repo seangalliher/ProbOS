@@ -33,6 +33,17 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "Reset tier 1 (a soft reset) removes the file, and the ids of the "
             "new log start again at 1."
         ),
+        declared_changes=(
+            (
+                "events", "delete", "probos.substrate.event_log:EventLog._delete_head", 1,
+                "The retention pass. The same transaction writes the truncation anchor first (BF-942): the last row "
+                "that goes. Only the last pass is kept there.",
+            ),
+            (
+                "events", "delete", "probos.substrate.event_log:EventLog.wipe", 1,
+                "Filed in #2333: AD-1456 R4, no marker stays.",
+            ),
+        ),
         table_records=(
             (
                 "events",
@@ -77,6 +88,8 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "(init_cognitive_services) and stopped by shutdown()."
         ),
         table_records=(
+            ("vessel_run", "current-state", "No history is named."),
+            ("vessel_alive", "current-state", "No history is named."),
             ("stasis_interval", "history", "One row for each stasis that a start inferred or an operator added. No SQL "
              "statement changes or removes one."),
         ),

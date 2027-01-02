@@ -307,6 +307,7 @@ def test_findings_do_not_fail_the_run_until_the_switch_is_turned(
             traces.main(["--write", "--src-root", str(src), "--report", str(src.parent / "report.md")]) for src in trees
         ]
 
+    monkeypatch.setattr(traces, "SHADOW", True)  # AD-1456: it is off in the committed script
     assert run() == [0, 0]
     assert "| changes of a history | 1 |" in (tmp_path / "found" / "report.md").read_text(encoding="utf-8")
     monkeypatch.setattr(traces, "SHADOW", False)
@@ -316,7 +317,7 @@ def test_findings_do_not_fail_the_run_until_the_switch_is_turned(
 def test_a_stale_report_fails_only_when_asked(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     traces = _traces()
     report = tmp_path / "report.md"
-    where = ["--src-root", str(_build(tmp_path, DELETE)), "--report", str(report)]
+    where = ["--src-root", str(_build(tmp_path)), "--report", str(report)]
     assert traces.main(["--check", *where]) == 1  # none yet
     assert not report.exists()
     assert traces.main(["--write", *where]) == 0

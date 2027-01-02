@@ -10,6 +10,40 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1203 -- a row of the text index has the rowid of its entity (2027-01-01, #2372)
+
+**Decision.** FTS5 replaces a row only where the rowids meet. The semantic work store writes an entity by an upsert, which keeps its rowid, and its index row under the same rowid, in one transaction.
+
+**The start checks and repairs.** Three counts have to be equal: the entities, the index rows, and the entities whose rowid holds their own id in the index. Otherwise the index is dropped and filled again in one transaction. There is no version marker, so a file that an older version wrote to is repaired too. A repair that fails is logged and does not stop the start.
+
+**Rejected.** A delete by id before each insert: that column is not indexed, so each start would read the index once for each entity. A DISTINCT in the search: it hides the growth.
+
+### AD-1456 -- a change of a history needs an answer, and a loss is filed and not excused (2027-01-01, #2327)
+
+**Decision.** The trace scan fails the build. A statement that changes a history needs an answer of the store that has it, in `declared_changes` or in the store's row of the baseline. The scan is a step of the gate's preflight, before pytest.
+
+**An answer is for a number of statements.** Without it, one more `DELETE` in a function that has an answer would pass.
+
+**Two sorts of answer.** A reason, if the code leaves something that says that rows went, or if the store says in writing that the loss costs nothing. Otherwise `Filed in #N`, whoever asked for the removal: the erase comes first (AD-754), and it leaves a marker. A trace that a setting or a failed write can take away is no reason. Filed ones are counted apart.
+
+**An answer that fits no statement fails too,** so that it goes with its statement.
+
+**Rejected.** Repairing the filed removals in the same slice: each needs a design for its marker. A count of open issues in the build, which would need the network.
+
+### AD-1455 -- the baseline of undeclared stores says what each of its tables is (2027-01-01, #2327)
+
+**Decision.** A store without a declaration has the kinds of its tables in the baseline of the store registry (AD-1256). This takes back AD-1448's choice to keep kinds out of it. The baseline still shrinks: a row goes with its kinds when the store is declared. The issue asks for a kind, and not for an owner, a retention and a backup disposition of 44 modules.
+
+**A basis is a set text.** A history says whether rows are removed, a current state names a history or says that none is named, and only a working record gives a reason in words. Tests compare the texts with the statements of `src/`. Prose that nobody can test had said more than the code does.
+
+**A blank kind fails.** `--update-baseline` keeps the kind that a row gives and gives a new table a blank. It leaves a file that does not parse or is no mapping as it is. It does not guess, because a table that only loses rows can be any of the three, and because a REPLACE into a table without a unique key adds a row.
+
+**A kind approves nothing.** A history that loses rows is declared as one, and each such removal is a finding for the last slice.
+
+**A current state is there for what is the case now.** It was described as updated in place. That is a statement about the writer, and the text index whose REPLACE adds rows shows that it need not hold.
+
+**Rejected.** Declarations for all 44 modules now; a kind taken from the scan at run time; the episodes' text index as disposable, since nobody has shown a way to build it again.
+
 ### AD-1454 -- a perception receipt is a set of rows in the table that counts Ward Room reads (2027-01-01, #2325)
 
 **Decision.** What a proactive think was given is recorded in `ward_room_reads`: one row for each source, and the counter's row for each channel. The rows of a think share the agent and the time of the read, and carry the cycle's id. There is no second table. A think that was skipped has no receipt; its counts are read beside the receipts, in a part of their own.

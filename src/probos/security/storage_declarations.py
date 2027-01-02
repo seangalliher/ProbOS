@@ -33,5 +33,6 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "exists->declared checker sees it only through the "
             "execute-argument rule."
         ),
+        table_records=(("assistant_audit_log", "current-state", "No history is named."),),
     ),
 )
