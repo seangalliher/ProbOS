@@ -395,7 +395,7 @@ export default function PerceptionLivePanel() {
           >
             <button
               data-testid="perception-camera-bindings-refresh"
-              onClick={() => { void refreshBindings(); setVisionReads((n) => n + 1); }}
+              onClick={() => { void refreshBindings(); void refreshSourceBindings(); setVisionReads((n) => n + 1); }}
               style={{
                 fontSize: 9,
                 fontWeight: 700,
@@ -432,9 +432,9 @@ export default function PerceptionLivePanel() {
             )}
             {Object.entries(bindings).map(([agentId, deviceId]) => {
               const bound = Boolean(deviceId);
-              // AD-746 Layer 2: per-agent source bindings. Default
-              // (absent key) = both sources; matches backend default.
-              const agentSources = sourceBindings[agentId] ?? [...ALL_SOURCES];
+              // AD-746 Layer 2: per-agent source bindings. BF-1222 (#2034 F503): undefined when the page knows no list for the
+              // member. His row then says so and has no buttons.
+              const agentSources = sourceBindings[agentId];
               const missing = bound ? missingCameraOption(deviceId, devices) : null;
               const notes = bound ? bindingNotes(agentId, deviceId, vision, live) : [];
               const failure = lastChange[agentId]?.note;
@@ -545,7 +545,8 @@ export default function PerceptionLivePanel() {
                     <span style={{ color: STROKE_DIM, marginRight: 4 }}>
                       SOURCES:
                     </span>
-                    {ALL_SOURCES.map((src) => {
+                    {!agentSources && <span style={{ color: STROKE_DIM }}>not known. Press REFRESH DEVICES.</span>}
+                    {agentSources && ALL_SOURCES.map((src) => {
                       const isBound = agentSources.includes(src);
                       return (
                         <button

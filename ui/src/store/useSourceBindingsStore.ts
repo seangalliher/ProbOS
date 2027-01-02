@@ -22,14 +22,14 @@ interface SourceBindingsState {
   /** BF-1201 (#2034 F489): each member's newest change in this page load. A new one takes its place at once, and its note with it. */
   lastChange: Record<string, SourcesChange>;
   /** Persisted per-agent → list[source] bindings mirrored from backend.
-   *  Absent key means "default: see all sources" (server-side default). */
+   *  BF-1222 (#2034 F503): undefined for a member means that the page knows no list for him. It is not the vessel's default. */
   bindings: Record<string, string[]>;
   /** BF-1215 (#2034 F503): each member's lists that were sent and wait for an answer, in the order of the presses. A confirmed one
    *  takes the earlier ones with it. */
   unanswered: Record<string, string[][]>;
   loaded: boolean;
   refresh: () => Promise<void>;
-  /** Ask for the opposite of what this source's button shows; POST the updated list. */
+  /** Ask for the opposite of what this source's button shows; POST the updated list. With no list known for the member, send nothing. */
   toggleSource: (agentId: string, source: SourceName) => Promise<void>;
   /** Set the binding to an explicit list of sources. */
   setSources: (agentId: string, sources: string[]) => Promise<void>;
@@ -104,10 +104,12 @@ export const useSourceBindingsStore = create<SourceBindingsState>((set, get) => 
     if (get().lastChange[agentId] === change) put({ note }); // a newer change speaks for itself
   },
   toggleSource: async (agentId, source) => {
-    // BF-1215: the button shows the list that was confirmed or read last, or both sources when none is known. The press turns over
-    // what it shows. The other sources stay as the newest change that waits has them, or as the buttons show them when none waits.
+    // BF-1215: the press turns over what the button shows. The other sources stay as the newest change that waits has them, or as
+    // the buttons show them when none waits.
+    // BF-1222 (#2034 F503): with no list known for the member the panel draws no button for him, and nothing is sent.
     const { bindings, unanswered } = get();
-    const shown = bindings[agentId] ?? [...ALL_SOURCES];
+    const shown = bindings[agentId];
+    if (!shown) return;
     const newest = unanswered[agentId]?.slice(-1)[0] ?? shown;
     const others = newest.filter((s) => s !== source);
     await get().setSources(agentId, shown.includes(source) ? others : [...others, source]);

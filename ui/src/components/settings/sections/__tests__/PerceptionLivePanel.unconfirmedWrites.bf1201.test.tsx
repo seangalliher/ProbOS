@@ -1,5 +1,6 @@
 /** BF-1201 (#2034 F489): a SOURCES press or a MODE press that the vessel did not confirm says so under its buttons. BF-1215 (F503): a
- * SOURCES press keeps the changes that have no answer yet. The panel and the stores are real; the settings snapshot is seeded.
+ * SOURCES press keeps the changes that have no answer yet. BF-1222 (F503): a member whose list is not known has no SOURCES buttons.
+ * The panel and the stores are real; the settings snapshot is seeded.
  * The doubles: `installRoutes` stands in for `fetch`, with fixed answers, the sources in `stored`, and `bind` and `setMode` for the
  * two writes; `hold` keeps an answer back until the case or the teardown lets it go; the clock is vitest's fake one.
  * `uninstallRoutes` fails a case that asked for an unlisted request. */
@@ -325,18 +326,19 @@ describe('BF-1215: a SOURCES press keeps the changes that have no answer yet', (
     return held.give;
   }
 
-  it.each<[string, string[] | undefined, string[], string[]]>([
+  // BF-1222: a fifth form, [no list known], expected a press without a list to send one computed from both sources. There is no such
+  // press now (L-1 and L-2).
+  it.each<[string, string[], string[], string[]]>([
     ['off and off', BOTH, ['screen'], []],
     ['on and on', [], ['camera'], ['camera', 'screen']],
     ['on and off', ['screen'], ['screen', 'camera'], ['camera']],
     ['off and on', ['camera'], [], ['screen']],
-    ['no list known', undefined, ['screen'], []],
   ])('P-1 [%s] the second of two quick presses holds the first', async (_name, start, one, two) => {
-    stored = start === undefined ? { 'ezri-1': BOTH } : { ...stored, 'yeo-1': start };
+    stored = { ...stored, 'yeo-1': start };
     render(<PerceptionLivePanel />);
     await press(TABLE);
     expect(useSourceBindingsStore.getState().bindings['yeo-1'], 'premise: his list, as read').toEqual(start);
-    expect([on(), sourceNotes()], 'premise: what the buttons show').toEqual([start ?? BOTH, []]);
+    expect([on(), sourceNotes()], 'premise: what the buttons show').toEqual([start, []]);
 
     const first = await pressHeld('camera', confirmed(one));
     const second = await pressHeld('screen', confirmed(two));
@@ -460,6 +462,126 @@ describe('BF-1215: a SOURCES press keeps the changes that have no answer yet', (
     await first();
     await second();
     expect(on()).toEqual([]);
+  });
+});
+
+describe('BF-1222: a member whose list of sources is not known', () => {
+  const ROSTER = 'GET /api/crew/roster';
+  const REFRESH = 'perception-camera-bindings-refresh';
+  /** The whole text of a SOURCES row: without a list, and with the two buttons. */
+  const UNKNOWN = 'SOURCES:not known. Press REFRESH DEVICES.';
+  const BUTTONS = 'SOURCES:CAMERASCREEN';
+  const FAILED: RouteSpec = { status: 500, body: { detail: 'x' } };
+  const WITHOUT_HIM: RouteSpec = { body: { bindings: { 'ezri-1': ['camera'] } } };
+
+  const row = (id = 'yeo-1'): string | null => screen.getByTestId(`perception-source-bindings-row-${id}`).textContent;
+  const known = (): string[] | undefined => useSourceBindingsStore.getState().bindings['yeo-1'];
+  /** A read of the sources has ended, with lists or without. */
+  const ended = (): boolean => useSourceBindingsStore.getState().loaded;
+  /** How often each was asked for: the cameras, the sources, the roster and a write of sources. */
+  const asked = (): number[] => [READ_CAMERAS, READ_SOURCES, ROSTER, SOURCES].map((key) => installed().callsTo(key).length);
+
+  async function openRows(): Promise<void> {
+    render(<PerceptionLivePanel />);
+    await press(TABLE);
+  }
+
+  it.each<[string, () => RouteHandler, boolean]>([
+    ['no answer yet', () => hold({ body: { bindings: stored } }).route, false],
+    ['refused', () => FAILED, true],
+    ['not JSON', () => ({ text: '<html>' }), true],
+    ['no answer', () => lost, true],
+    ['left out', () => WITHOUT_HIM, true],
+  ])('L-1 [%s] his row says so and has no button', async (_name, answer, done) => {
+    installed().route(READ_SOURCES, answer());
+    await openRows();
+    expect([asked(), ended(), known()], 'premise: one read, which waits or has ended, and no list').toEqual([[1, 1, 1, 0], done, undefined]);
+
+    expect([row(), sourceNotes()]).toEqual([UNKNOWN, []]);
+  });
+
+  it('L-2 without a list the store sends nothing', async () => {
+    expect(useSourceBindingsStore.getState().bindings, 'premise: no list').toEqual({});
+    await act(async () => { await useSourceBindingsStore.getState().toggleSource('yeo-1', 'camera'); });
+    expect(asked()).toEqual([0, 0, 0, 0]);
+  });
+
+  it('L-3 the other members keep their buttons', async () => {
+    installed().route(READ_SOURCES, WITHOUT_HIM);
+    await openRows();
+    expect(asked(), 'premise: one read').toEqual([1, 1, 1, 0]);
+    expect([row(), row('ezri-1'), on('ezri-1')]).toEqual([UNKNOWN, BUTTONS, ['camera']]);
+
+    await pressSource('screen', 'ezri-1');
+    expect(bodies(SOURCES)).toEqual([{ agent_id: 'ezri-1', sources: ['camera', 'screen'] }]);
+    expect([asked(), row(), row('ezri-1'), on('ezri-1')]).toEqual([[1, 1, 1, 1], UNKNOWN, BUTTONS, ['camera', 'screen']]);
+  });
+
+  it('L-4 the buttons come with the list, and a press starts from it', async () => {
+    stored = { ...stored, 'yeo-1': ['camera'] };
+    const first = hold({ body: { bindings: stored } });
+    installed().route(READ_SOURCES, first.route);
+    await openRows();
+    expect([asked(), row()], 'premise: the read has no answer yet').toEqual([[1, 1, 1, 0], UNKNOWN]);
+
+    await first.give();
+    expect([row(), on()]).toEqual([BUTTONS, ['camera']]);
+    await pressSource('camera');
+    expect([asked(), bodies(SOURCES)]).toEqual([[1, 1, 1, 1], [{ agent_id: 'yeo-1', sources: [] }]]);
+    expect([row(), on()]).toEqual([BUTTONS, []]);
+  });
+
+  it('L-5 an empty list is a list', async () => {
+    stored = { ...stored, 'yeo-1': [] };
+    await openRows();
+    expect([asked(), known()], 'premise: an empty list was read').toEqual([[1, 1, 1, 0], []]);
+    expect([row(), on()]).toEqual([BUTTONS, []]);
+
+    await pressSource('screen');
+    expect([asked(), bodies(SOURCES)]).toEqual([[1, 1, 1, 1], [{ agent_id: 'yeo-1', sources: ['screen'] }]]);
+    expect(on()).toEqual(['screen']);
+  });
+
+  it('L-6 REFRESH DEVICES reads the sources again', async () => {
+    stored = { ...stored, 'yeo-1': ['camera'] };
+    installed().route(READ_SOURCES, FAILED);
+    await openRows();
+    expect([asked(), row()], 'premise: the first read failed').toEqual([[1, 1, 1, 0], UNKNOWN]);
+
+    installed().route(READ_SOURCES, { body: { bindings: stored } });
+    await press(REFRESH);
+    expect(asked()).toEqual([2, 2, 2, 0]);
+    expect([row(), on()]).toEqual([BUTTONS, ['camera']]);
+  });
+
+  it.each<[string, RouteHandler, string]>([
+    ['refused', FAILED, BUTTONS],
+    ['no answer', lost, BUTTONS],
+    ['left out', WITHOUT_HIM, UNKNOWN],
+  ])('L-7 [%s] what a later read does to a known list', async (_name, answer, text) => {
+    await openTable();
+    installed().route(READ_SOURCES, answer);
+    useSourceBindingsStore.setState({ loaded: false }); // the next read sets it when it ends
+    await press(REFRESH);
+    expect([asked(), ended()], 'premise: the sources were read again, and that read ended').toEqual([[2, 2, 2, 0], true]);
+    expect([row(), sourceNotes()]).toEqual([text, []]);
+  });
+
+  it.each<[string, RouteSpec, string, string[] | undefined, string[]]>([
+    ['confirmed', { body: { ok: true, ...CAMERA_OFF } }, BUTTONS, ['screen'], []],
+    ['refused', NO_STORE, UNKNOWN, undefined, [sourcesText(503)]],
+  ])('L-10 [%s] a press that waits while a read leaves him out', async (_name, answer, text, list, notes) => {
+    await openTable();
+    const write = hold(answer);
+    installed().route(SOURCES, write.route);
+    await pressSource('camera');
+    installed().route(READ_SOURCES, WITHOUT_HIM);
+    await press(REFRESH);
+    expect([asked(), bodies(SOURCES)], 'premise: one write waits, and the sources were read again').toEqual([[2, 2, 2, 1], [CAMERA_OFF]]);
+    expect([row(), sourceNotes()]).toEqual([UNKNOWN, []]);
+
+    await write.give();
+    expect([asked(), row(), known(), sourceNotes()]).toEqual([[2, 2, 2, 1], text, list, notes]);
   });
 });
 
