@@ -891,8 +891,10 @@ export function AgentProfilePanel() {
         {effectiveTab === 'service' && isCrew && <ProfileServiceTab agentId={agentId} />}
         {effectiveTab === 'health' && <ProfileHealthTab profileData={profileData} agent={agent} onRefresh={refreshProfile} />}
         {effectiveTab === 'memory' && <ProfileMemoryTab key={agentId} agentId={agentId} subjectId={profileData?.sovereignId || profileData?.memoryCountMetadata?.subjectId || undefined} />}
+        {/* BF-1220 (#2034): the tab and its divergence history do not check whose answer they hold. The key gives each
+            crew member a new tab, so the earlier one's values, history and error line go with him. */}
         {effectiveTab === 'self_image' && isCrew && (
-          <SelfImageTab agentId={agentId} isActive={effectiveTab === 'self_image'} />
+          <SelfImageTab key={agentId} agentId={agentId} isActive={effectiveTab === 'self_image'} />
         )}
         {effectiveTab === 'lessons' && lessonsVisible && (
           <ProfileLessonsTab key={agentId} agentId={agentId} threadId={artifactThreadId ?? null} callsign={callsign} />
