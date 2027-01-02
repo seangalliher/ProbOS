@@ -10,6 +10,22 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1457 -- the receipt of a think is written where its cycle ends, for each way it can start (2027-01-01, #2325)
+
+**Decision.** A think outside the proactive loop leaves one row in `ward_room_reads`, written by the method that binds the cycle's id and records its cause. That method stands around each start of a think; a test lists the calls. There is no writer for each path, no second table and no second setting.
+
+**A think with nothing before it has a receipt too.** Its source is `request`. So with receipts on a missing one does not mean that there was nothing to say: the think ended after the stop of the ship had taken the writer away, or its write failed, which is logged, or the process was killed before. It says nothing about the cause, which is a row of its own, written before and without regard to the writer. A notice whose thread was gone when the router looked is a `request` too.
+
+**What was left out is the sender's word.** The router, the chat route and the group chat cut a thread or a history before the think starts, so each of them says in one parameter of the intent what it cut, only while receipts are on. Without that word, or when it does not fit the list, the receipt says that it is not known. That parameter stops where the turn perceives its intent, so no prompt and no key of a kept decision holds it.
+
+**A cancellation does not keep a think from its receipt while the writer is there.** It goes on after the write is done. A think that was cancelled while it ran still has no row for its cause (AD-1393); one that is cancelled later can have both.
+
+**The journal opens before the first agent is made, and the writer with it.** It opened in the communication phase, when the vitals monitor, a peer's request, a stored task or the crew's own check could already have set off a think. Now none of them can come before it, with the setting on or off. So the model calls of the start are recorded as later ones are, with the setting off too, and those that are recorded count for the hourly token limit of an agent where one is set; that limit counted too little before.
+
+**The stop is not limited, and a missing receipt is no missing cause.** The order is: the crew's own check, the writer, the writes that are under way, the journal. The stop waits up to 5 s for those writes, then goes on. This limits that one wait and not the stop: a turn that the stop cancels first finishes the write of its receipt, and the stop of the journal waits for SQL that is under way, neither with a limit of its own. A write that takes longer than the 5 s may still be kept, or may fail when the journal stops, which is logged. A think that ends between the writer and the journal can have its cause and has no receipt; one that ends after both has neither. The stop does not wait for such a turn, and did not before.
+
+**Rejected.** A journal that opens early only while receipts are on: two orders of the start, and a token limit that goes on counting too little when they are off. A list in memory of receipts that come before the journal: it needs a bound, and the causes and the model calls stay lost. A stop that waits for each turn. The thread's id in the receipt, because the cycle's cause has it; a second read that counts what a browser did not send; counts read out of the text of a prompt.
+
 ### BF-1203 -- a row of the text index has the rowid of its entity (2027-01-01, #2372)
 
 **Decision.** FTS5 replaces a row only where the rowids meet. The semantic work store writes an entity by an upsert, which keeps its rowid, and its index row under the same rowid, in one transaction.
