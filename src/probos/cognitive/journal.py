@@ -292,7 +292,7 @@ _WARD_ROOM_READ_COLUMNS = (
 )
 # AD-1454 (#2325): what a perception receipt adds to that table, which then holds rows for other sources than the Ward
 # Room too: the column, the statement that adds it, and its value in a row that belongs to no receipt. Ids, times, flags
-# and one of three words; no text of a post, an alert or an event. ``start`` adds them to a new table and to an older one.
+# and one of six words (AD-1457); no text of anything that was read. ``start`` adds them to a new table and an older one.
 _RECEIPT_COLUMNS: tuple[tuple[str, str, Any], ...] = (
     ("source", "ALTER TABLE ward_room_reads ADD COLUMN source TEXT NOT NULL DEFAULT 'ward_room'", "ward_room"),
     ("cycle_id", "ALTER TABLE ward_room_reads ADD COLUMN cycle_id TEXT NOT NULL DEFAULT ''", ""),

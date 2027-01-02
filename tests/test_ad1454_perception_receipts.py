@@ -667,4 +667,5 @@ def test_startup_hands_the_writer_to_the_loop_before_it_starts() -> None:
         if getattr(node.func, "attr", None) == "start" and getattr(node.func.value, "id", None) == "proactive_loop"
     ]
     assert len(given) == 1 and given[0].lineno < starts[0].lineno
-    assert ast.unparse(given[0].args[0]) == "_wire_perception_receipts(runtime=runtime, config=config)"
+    # AD-1457 (#2325): the runtime's own writer, which the other thinks have too when the loop is off.
+    assert ast.unparse(given[0].args[0]) == "_receipts"

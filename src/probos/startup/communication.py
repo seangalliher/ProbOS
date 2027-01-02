@@ -795,21 +795,13 @@ async def init_communication(
     tool_registry = ToolRegistry()
     # Ontology seeding deferred until after VesselOntologyService init below
 
-    # --- Cognitive Journal (AD-431) ---
-    cognitive_journal = None
+    # --- Cognitive Journal (AD-431): its prune loop. ``ProbOSRuntime.start`` opens it before the first agent (AD-1457) ---
     if config.cognitive_journal.enabled:
-        from probos.cognitive.journal import CognitiveJournal
-
-        cognitive_journal = CognitiveJournal(
-            db_path=str(data_dir / "cognitive_journal.db"),
-        )
-        await cognitive_journal.start()
         _journal_task = asyncio.create_task(
             journal_prune_loop_fn(), name="cognitive-journal-prune-loop"
         )
         if background_register is not None:
             background_register(_journal_task)
-        logger.info("cognitive-journal started")
 
     # --- Knowledge Edge Store (AD-687) ---
     knowledge_edges = None
@@ -1088,7 +1080,6 @@ async def init_communication(
         ward_room=ward_room,
         assignment_service=assignment_service,
         bridge_alerts=bridge_alerts,
-        cognitive_journal=cognitive_journal,
         knowledge_edges=knowledge_edges,
         skill_registry=skill_registry,
         skill_service=skill_service,

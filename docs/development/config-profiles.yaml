@@ -188,15 +188,17 @@ flags:
 - path: proactive_cognitive.perception_receipts_enabled
   kind: consent-gate
   profiles: []
-  evidence_to_promote: Not promotable by a test. Arming it keeps a record of what each crew member was
-    shown in each proactive think. That is one write for each think and, where
-    ward_room_read_positions is off, the reads and the write of that counter too. Whether the record
-    is worth its size on the running ship is for the Captain, who reads it on issue 2325.
-    tests/test_ad1454_perception_receipts.py shows that nothing is written and no prompt changes while
-    it is off, and what each think leaves while it is on.
+  evidence_to_promote: Not promotable by a test. Arming it keeps a record of what each agent was given in
+    each think that ends while the ship has the writer of receipts. The writer is there before the first
+    agent is made, and the stop of the ship takes it away just before it stops the cognitive journal.
+    That is one write for each think and, for a proactive think where ward_room_read_positions is off,
+    the reads and the write of that counter too. Whether the record is worth its size on the running
+    ship is for the Captain, who reads it on issue 2325. tests/test_ad1454_perception_receipts.py shows
+    that no receipt is written and no prompt changes while it is off, and what each proactive think
+    leaves while it is on. tests/test_ad1457_turn_receipts.py shows the same for thinks outside the
+    proactive loop, also on a ship with proactive_cognitive.enabled off.
   external_dependency: null
-  requires:
-  - proactive_cognitive.enabled
+  requires: []
   conflicts_with: []
 - path: protected_execution.enabled
   kind: security-control

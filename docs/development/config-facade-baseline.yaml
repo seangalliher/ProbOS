@@ -2924,7 +2924,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 81812e405869c555931d3e01a2fec6e34b9ae3ee6a28ae9a2d0b510497b334a1
+    schema_sha256: 76076ac4bb6e74ddf2c55deb848c378739f030240f9ac78997c599b6952d8bf0
     fields:
     - {default: 'False', name: enabled}
     - {default: '120.0', name: interval_seconds}
@@ -3517,7 +3517,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 43f8eb72bd52a902f9f7db1d736b4722baa67dc5456603c19496c6fccb5c38e7
+    schema_sha256: 1ac198231b956ca726067b3fc6443de9f2b13a76a8cd4776c01c93ac509ec48f
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

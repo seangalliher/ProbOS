@@ -39,6 +39,7 @@ from probos.cognitive.action_billets import WITHDRAWN_MARKER, decision_billet  #
 from probos.cognitive.proposal_block import parse_proposal_block  # BF-934
 from probos.cognitive.context_ages import age_mark, not_read_lines  # AD-1444 (#2316)
 from probos.cognitive.cycle_cause import OUTCOME_ERROR, classify_cause, cycle_outcome, record_cycle_cause  # AD-1393 S1a
+from probos.cognitive.view_note import without_note  # AD-1457
 from probos.cognitive.tiered_knowledge import TieredKnowledgeLoader
 from probos.dm_reply import ToolInvocations  # AD-1295 (#1087)
 from probos.recreation import history as game_history  # AD-1358 S1
@@ -3284,7 +3285,7 @@ class CognitiveAgent(BaseAgent):
         if isinstance(intent, IntentMessage):
             observation = {
                 "intent": intent.intent,
-                "params": intent.params,
+                "params": without_note(intent.params),  # AD-1457: how a list was cut is for the receipt alone
                 "context": intent.context,
                 "intent_id": intent.id,  # AD-432: Preserve for journal traceability
                 "correlation_id": correlation_id,  # AD-492
@@ -8029,14 +8030,23 @@ class CognitiveAgent(BaseAgent):
         AD-1393 S1a (#1973): the cycle's cause (``cycle_cause.classify_cause``, taken before the lifecycle runs) is
         written to the journal's ``cycle_causes`` under the same id when the lifecycle returns (with what it returned)
         or raises an Exception (``error``; the exception goes on). A cycle cancelled while its lifecycle runs writes no
-        row, and nothing is awaited after the cancellation. A cancellation that lands while the row is being written
-        still goes on and may leave that row, which is true of the cycle (the lifecycle had returned or raised). The
+        row; with receipts off nothing is awaited after the cancellation. A cancellation that lands while the row is
+        written still goes on and may leave that row, which is true of the cycle (the lifecycle had returned or raised). The
         cause, the journal and the start time are read before the bind, so ``try`` is the statement after
         ``bind_cycle`` and, once it has returned, the ``finally`` resets it. A read before the bind raises only under an
         injected getter or clock; nothing is bound then, no lifecycle runs, and the exception goes on.
+
+        AD-1457 (#2325): while ``runtime.perception_receipts`` is there, the cycle then leaves the receipt of what came
+        with it, also after a raise or a cancellation, which goes on once that write is done. The journal and the writer
+        are there before the first agent is made. The writer is looked up at the end, because the stop of the ship takes
+        it away before the journal stops: a cycle that ends after that writes no receipt.
         """
         cycle_id = self._issue_cycle_id()
         cause = classify_cause(intent)
+        # AD-1457: imported at use, because it loads the Ward Room's package.
+        from probos.cognitive.perception_receipts import perception_receipts_of
+
+        result: IntentResult | None = None
         journal = getattr(getattr(self, "_runtime", None), "cognitive_journal", None)
         started_at = time.time()
         token = bind_cycle(cycle_id)
@@ -8058,6 +8068,12 @@ class CognitiveAgent(BaseAgent):
             return result
         finally:
             unbind_cycle(token)
+            receipts = perception_receipts_of(getattr(self, "_runtime", None))
+            if receipts is not None:  # AD-1457
+                await receipts.record_turn(
+                    self.id, cause=cause, params=getattr(intent, "params", None), cycle_id=cycle_id,
+                    started_at=started_at, result=result,
+                )
 
     async def _run_cognitive_lifecycle(
         self,

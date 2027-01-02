@@ -3754,6 +3754,12 @@ async def _agent_chat_impl(
         "session": bool(req.history),
         "session_history": req.history[-10:] if req.history else [],
     }
+    # AD-1457 (#2325): what this cut left out, for the receipt of the turn. What the browser did not send is not known.
+    from probos.cognitive.perception_receipts import history_note
+
+    _params.update(history_note(
+        runtime, shown=min(10, len(req.history)), left_out=max(0, len(req.history) - 10),
+    ))
     # AD-730: thread vision messages through to the agent's LLM-call site.
     # When present, the agent routes to attachments.vision_tier with
     # LLMRequest(messages=vision_messages); otherwise the standard text path.

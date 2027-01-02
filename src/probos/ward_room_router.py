@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_WARD_ROOM, active_stop
 from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_WARD_ROOM, observe_attention  # AD-1393 S3a
+from probos.cognitive.view_note import ViewNote
 from probos.crew_utils import is_crew_agent
 from probos.mesh.intent import IntentAuthorizationDenied
 
@@ -94,6 +95,8 @@ class WardRoomRouter:
     _attention_shadow: "CrewAttentionShadow | None" = None
     # AD-1438 (#2311): the counter of posts marked read but never shown; None (the class default) is told nothing.
     _read_shadow: "WardRoomReadShadow | None" = None
+    # AD-1457 (#2325): True while perception receipts are on: a notice then says how its thread was cut.
+    _note_views: bool = False
 
     def __init__(
         self,
@@ -114,6 +117,7 @@ class WardRoomRouter:
         admission: "AdmissionService | None" = None,
         attention_shadow: "CrewAttentionShadow | None" = None,
         read_shadow: "WardRoomReadShadow | None" = None,
+        note_views: bool = False,
     ) -> None:
         self._ward_room = ward_room
         self._registry = registry
@@ -131,6 +135,7 @@ class WardRoomRouter:
         self._admission = admission
         self._attention_shadow = attention_shadow
         self._read_shadow = read_shadow
+        self._note_views = note_views
 
         # State
         self._cooldowns: dict[str, float] = {}  # agent_id -> last_response_timestamp
@@ -521,6 +526,7 @@ class WardRoomRouter:
             # Captain follow-ups in the same thread.
             self._clear_round_posts_for_thread(thread_id)
 
+        thread_read_at = time.time() if self._note_views else 0.0  # AD-1457: before either read of the thread
         # --- Get channel info ---
         channel_id = data.get("channel_id", "")
         thread_detail = None
@@ -617,6 +623,7 @@ class WardRoomRouter:
         # --- Build thread context ---
         title = data.get("title", "")
         thread_context = ""
+        view: ViewNote | None = None
         if thread_id:
             if not thread_detail:
                 thread_detail = await self._ward_room.get_thread(thread_id)
@@ -634,6 +641,13 @@ class WardRoomRouter:
                 recent_posts = replies[-_CONTEXT_REPLIES:]
                 stored = thread_detail.get("total_post_count")
                 total = stored if type(stored) is int and stored >= len(replies) else len(replies)
+                if self._note_views:  # AD-1457: the opening and these replies are shown; each stored reply is counted
+                    view = ViewNote(
+                        shown=1 + len(recent_posts),
+                        left_out=total - len(recent_posts),
+                        read_at=thread_read_at,
+                        at_limit=False if type(stored) is int else None,
+                    )
                 notice = earlier_replies_notice(len(recent_posts), total)
                 if notice:
                     thread_context += "\n" + notice
@@ -697,7 +711,7 @@ class WardRoomRouter:
                 mentioned_agent_ids, channel, thread_id, channel_id,
                 event_type, title, author_id, data, thread_context,
                 cooldown, current_round, round_participants, thread_detail,
-                responder_cap=responder_cap,
+                responder_cap=responder_cap, view=view,
             )
         finally:
             # BF-188: Signal Captain delivery complete (even on error)
@@ -710,7 +724,7 @@ class WardRoomRouter:
         mentioned_agent_ids, channel, thread_id, channel_id,
         event_type, title, author_id, data, thread_context,
         cooldown, current_round, round_participants, thread_detail=None,
-        *, responder_cap: int = 0,
+        *, responder_cap: int = 0, view: ViewNote | None = None,
     ):
         """Route intents to target agents — extracted for BF-188 try/finally.
 
@@ -817,6 +831,7 @@ class WardRoomRouter:
                     "is_captain": is_captain,  # AD-654b: For Priority.classify()
                     "is_dm_channel": getattr(channel, 'channel_type', '') == "dm",
                     "trigger_post_id": trigger_post_id,  # AD-1393 S1b (#1973)
+                    **({} if view is None else view.as_param()),  # AD-1457
                 },
                 context=thread_context,
                 target_agent_id=agent_id,

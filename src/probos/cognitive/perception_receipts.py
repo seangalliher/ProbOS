@@ -8,19 +8,33 @@ channels come from the counter (``WardRoomReadShadow``, AD-1438), which ``record
 A receipt holds ids, times, counts and flags, and no title, text or author, so that an erase has nothing to take from it.
 It does not say that the agent was shown all that was in a source: what stands behind a full list is not counted, and
 ``at_limit`` says that the list was full. It changes no prompt.
+
+AD-1457: each other think (the answer to a Ward Room notice, a direct message, a game's move) has one row, which
+``record_turn`` writes where the agent's cycle ends. Its source is the ``thread`` or the ``history`` that came with it, or
+``request`` when nothing did. What the agent adds itself (memories, orders, its own reads) is not named.
+
+Such a think has its receipt if the runtime still has the writer when it ends: ``ProbOSRuntime.start`` sets the writer
+before the first agent is made, and ``shutdown`` takes it away, waits up to ``DRAIN_SECONDS`` for the writes that are
+under way (``drain``) and then stops the journal. A write that fails leaves no receipt and is logged. The cause of the
+think is a row of its own, written before and without regard to the writer: a missing receipt says nothing about it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from probos.cognitive.context_ages import ContextSource, SourceReading
-from probos.cognitive.ward_room_read_shadow import READ_THOUGHT, read_row
+from probos.cognitive.view_note import ViewNote
+from probos.cognitive.ward_room_read_shadow import READ_FAILED, READ_THOUGHT, read_row
+from probos.execution.workspace_results import await_result_task
 
 if TYPE_CHECKING:
+    from probos.cognitive.cycle_cause import CycleCause
+    from probos.types import IntentResult
     from probos.ward_room.unread import ReadUpTo
 
 logger = logging.getLogger(__name__)
@@ -62,6 +76,39 @@ def _source_values(
     }
 
 
+#: AD-1457: the longest that ``drain`` waits for the receipts that are being written, in seconds. It limits that one wait
+#: and not the stop of the ship.
+DRAIN_SECONDS: Final = 5.0
+
+
+def _turn_values(cause: CycleCause, params: object, *, answered: bool) -> dict[str, Any]:
+    """AD-1457: the columns of the one row of a think outside the proactive loop.
+
+    ``left_out`` and ``at_limit`` are the sender's word (``ViewNote``). Without a note, or with one that does not fit the
+    list that came, nothing is known of what was left out: 0 and None.
+    """
+    note = ViewNote.from_params(params)
+    history = params.get("session_history") if type(params) is dict else None
+    source, shown = "request", 1
+    if cause.intent == "ward_room_notification" and note is not None:
+        source, shown = "thread", note.shown
+    elif cause.intent == "direct_message" and type(history) is list and history:
+        source, shown = "history", len(history)
+        if note is not None and note.shown != shown:  # the list was changed after the note was written
+            note = None
+    else:
+        note = None
+    behind = note.left_out if note is not None else 0
+    return {
+        "source": source,
+        "read_up_to": note.read_at if note is not None else cause.intent_created_at or None,
+        "items": shown + behind,
+        "shown": shown if answered else 0,
+        "left_out": behind if answered else 0,
+        "at_limit": None if note is None or note.at_limit is None else int(note.at_limit),
+    }
+
+
 class ReceiptJournal(Protocol):
     """What the writer needs of the cognitive journal."""
 
@@ -71,12 +118,13 @@ class ReceiptJournal(Protocol):
 
 
 class PerceptionReceipts:
-    """Writes the receipt of each proactive think."""
+    """Writes the receipt of each think: ``record`` for the proactive loop, ``record_turn`` for every other cycle."""
 
     def __init__(self, *, journal: ReceiptJournal, clock: Callable[[], float] = time.time) -> None:
         self._journal = journal
         self._clock = clock
         self._failed = False
+        self._writes: set[asyncio.Task[None]] = set()  # AD-1457: the turns' receipts that are being written, for ``drain``
 
     async def record(
         self,
@@ -107,7 +155,72 @@ class PerceptionReceipts:
             if await self._journal.record_perception_receipts(rows) != len(rows):
                 raise RuntimeError("the journal did not keep the rows")
         except Exception:
-            log = logger.debug if self._failed else logger.warning
-            self._failed = True
-            log("AD-1454: the perception receipt of %s was not written; the think goes on", agent_id, exc_info=True)
+            self._warn(agent_id)
         return shared
+
+    async def record_turn(
+        self,
+        agent_id: str,
+        *,
+        cause: CycleCause,
+        params: object,
+        cycle_id: str,
+        started_at: float,
+        result: IntentResult | None,
+    ) -> None:
+        """AD-1457 (#2325): write the one row of a cycle that ended; a proactive think is left to ``record``.
+
+        ``result`` is None when the cycle raised or was cancelled. An ``Exception`` of the write is contained, as in
+        ``record``. A cancellation that lands here goes on only after the write is done.
+        """
+        if cause.intent == "proactive_think":
+            return
+        answered = result is not None and bool(result.success and result.result)
+        write = self._write_turn(agent_id, cause, params, cycle_id, started_at, answered)
+        task = asyncio.create_task(write, name="ad1457-turn-receipt")
+        self._writes.add(task)
+        task.add_done_callback(self._writes.discard)
+        await await_result_task(task)
+
+    async def drain(self) -> None:
+        """AD-1457: wait for the turns' receipts that are being written, at most ``DRAIN_SECONDS``.
+
+        ``shutdown`` calls it once the runtime no longer has the writer and before the journal stops. No turn adds a write
+        then: a cycle looks the writer up and calls ``record_turn``, which adds the task, without an await in between. A
+        write that takes longer is not cancelled: it may still be kept, or may fail when the journal stops, and is then
+        logged as any other. This limits the one wait here; the stop of the journal waits for its SQL without a limit.
+        """
+        if self._writes:
+            await asyncio.wait(self._writes, timeout=DRAIN_SECONDS)
+
+    async def _write_turn(
+        self, agent_id: str, cause: CycleCause, params: object, cycle_id: str, started_at: float, answered: bool,
+    ) -> None:
+        try:
+            row = read_row(
+                self._clock(), agent_id, "", READ_THOUGHT if answered else READ_FAILED, cycle_id=cycle_id,
+                read_at=started_at, **_turn_values(cause, params, answered=answered),
+            )
+            if await self._journal.record_perception_receipts([row]) != 1:
+                raise RuntimeError("the journal did not keep the row")
+        except Exception:
+            self._warn(agent_id)
+
+    def _warn(self, agent_id: str) -> None:
+        """Log the exception that is handled now: the first at WARNING, later ones at DEBUG."""
+        log = logger.debug if self._failed else logger.warning
+        self._failed = True
+        log("AD-1454: the perception receipt of %s was not written; the think goes on", agent_id, exc_info=True)
+
+
+def perception_receipts_of(runtime: object) -> PerceptionReceipts | None:
+    """AD-1457: the runtime's writer, or None while receipts are off (a stand-in of another type is none)."""
+    found = getattr(runtime, "perception_receipts", None)
+    return found if isinstance(found, PerceptionReceipts) else None
+
+
+def history_note(runtime: object, *, shown: int, left_out: int, at_limit: bool | None = None) -> dict[str, Any]:
+    """AD-1457: the parameter that says how a history was cut just now, or nothing while receipts are off."""
+    if perception_receipts_of(runtime) is None:
+        return {}
+    return ViewNote(shown=shown, left_out=left_out, read_at=time.time(), at_limit=at_limit).as_param()

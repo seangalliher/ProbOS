@@ -127,13 +127,25 @@ async def journal_perception_receipts(
     limit: int = Query(200, ge=1, le=1000),
     runtime: Any = Depends(get_runtime),
 ) -> dict[str, Any]:
-    """AD-1454 (#2325): what each proactive think of the last ``hours`` (1 to 168, default 24) was given, newest first.
+    """AD-1454 (#2325): the receipts of thinks of the last ``hours`` (1 to 168, default 24), newest first.
 
     In ``receipts`` a think has one row for each source that was read (``source``, an empty ``channel_id``) and one for
     each Ward Room channel with posts that waited. ``read_up_to`` of a source is its last reading without an error, and of
     a channel where the read marker stands; ``missed`` says what that marker passed unshown. ``at_limit`` is 1 when the
     list was full, so that older items may stand behind it, and null when the row cannot say. ``cycle_id`` is the
     ``correlation_id`` of the journal's model calls.
+
+    AD-1457: a think outside the proactive loop has one row. Its ``source`` is ``thread`` (a Ward Room notice: the opening
+    and the last replies), ``history`` (a direct message or a chat) or ``request`` (nothing came with it). ``read_up_to``
+    is then when that was read, or when the request was made, and ``read_at`` when the think began. ``left_out`` is 0 with
+    a null ``at_limit`` when nobody counted what was left out. Memories and orders are not named.
+
+    With receipts on, such a think has its receipt if the ship still has the writer of receipts when it ends: the writer
+    is there before the first agent is made, and the stop of the ship takes it away just before it stops the journal. A
+    write that fails leaves no receipt and is logged. What set a think off is a row of its own in ``cycle_causes`` under
+    the same ``cycle_id``, written before and without regard to the writer. There is none when the think was cancelled
+    while it ran, when it ended after the journal stopped, or when that write failed. So a missing receipt says nothing
+    about the cause.
 
     ``without_receipt`` holds the counter's other rows, which are no receipts: of a think that was skipped or that ended
     while receipts were off, and corrections (``recovery``), whose ``recovered`` takes misses back at the time of the row

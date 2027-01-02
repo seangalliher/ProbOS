@@ -1213,6 +1213,7 @@ class ProbOSRuntime:
 
         # --- Cognitive Journal (AD-431) ---
         self.cognitive_journal: CognitiveJournal | None = None
+        self.perception_receipts: Any = None  # AD-1457: PerceptionReceipts | None, set once the journal is open
 
         # --- Cycle-id registry (AD-1360, #1828) ---
         # The AD-492 ids this process issued, which EpisodicMemory.store() checks an episode's correlation id
@@ -2956,6 +2957,19 @@ class ProbOSRuntime:
         # AD-1195: Phase 1 opened the EventLog; durable rows are written on this loop.
         self.durable_events.bind_loop(self._dispatch_loop)
 
+        # AD-1457 (#2325): the cognitive journal (AD-431) opens before the first agent is made (Phase 2), and the writer
+        # of receipts is set with it. A think during this start finds both, whoever sets it off: the vitals monitor, a
+        # peer's request, a stored task, the crew's own check.
+        if self.config.cognitive_journal.enabled:
+            from probos.cognitive.journal import CognitiveJournal
+
+            self.cognitive_journal = CognitiveJournal(db_path=str(self._data_dir / "cognitive_journal.db"))
+            await self.cognitive_journal.start()
+            logger.info("cognitive-journal started")
+        from probos.startup.finalize import publish_perception_receipts
+
+        publish_perception_receipts(runtime=self, config=self.config)
+
         # Phase 1b: NATS event bus (AD-637)
         from probos.startup.nats import init_nats
 
@@ -3598,7 +3612,6 @@ class ProbOSRuntime:
         if isinstance(self.artifact_store, ArtifactStore):  # AD-1346 M3e4d7 (D329): the artifact store's two checks; None checks nothing
             self.artifact_store.set_admission(self.admission_service)
         self.tool_permission_store = comm.tool_permission_store
-        self.cognitive_journal = comm.cognitive_journal
         self.knowledge_edges = comm.knowledge_edges  # AD-687
         # AD-688: Stitch Tier 6 onto Oracle now that the knowledge graph exists.
         if self._oracle_service is not None and self.knowledge_edges is not None:
