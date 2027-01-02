@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1223 -- Skip and Reject on a proposal card of the main chat say only what the press did (2027-01-02, #2034)
+- **The rule.** A button that only adds a line to the chat says what the press did, and claims nothing about the vessel's work. Skip on an agent card and Reject on a build card or a design card now say that the proposal was skipped or rejected here, that this sent nothing to the vessel, and that a request that was already sent is not taken back. This closes F420 on #2034.
+- **How.** The three handlers keep their one chat line and still send nothing. The line does not depend on the card's state, and it is true in each. It no longer says "by Captain", the words the vessel uses when it really rejects a queued build.
+- **What it does not cover.** The press sends no request and takes none back. The Captain's next message can carry the line to the vessel's language step, in the chat's last 10 lines. An agent card can still start several designs (F419: P3, ordinary reach; by reading; size: no).
+
 ### BF-1222 -- A member whose list of sources is not known has no SOURCES buttons (2027-01-02, #2034 F503)
 - **The rule.** In Settings, Perception, the page does not guess a crew member's sources. While it knows no list for him, his row says "not known. Press REFRESH DEVICES." in place of CAMERA and SCREEN, and nothing is sent. An empty list is a list. The vessel's default is a list of both sources, so a missing list is not that default.
 - **Reading again.** REFRESH DEVICES reads the sources too.
