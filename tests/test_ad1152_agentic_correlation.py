@@ -296,6 +296,8 @@ async def _off_observation(
     assert config["proactive_cognitive"].pop("context_ages_enabled") is False
     # AD-1454 (#2325) adds the switch for perception receipts, off, after this capture.
     assert config["proactive_cognitive"].pop("perception_receipts_enabled") is False
+    # BF-1210 (#2165) adds the rank that a proactive recall goes by, after this capture. The default is as before.
+    assert config["proactive_cognitive"].pop("recall_rank") == "unranked"
     # AD-1229's inert ward_room flag was added after this capture too.
     assert config["ward_room"].pop("message_receipts_enabled") is False
     # AD-1440 (#2338) adds the switch of the room listing after this capture. Off, no prompt changes.

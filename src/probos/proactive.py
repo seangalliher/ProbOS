@@ -2283,6 +2283,8 @@ class ProactiveCognitiveLoop:
                 from probos.earned_agency import effective_recall_tier, resolve_billet_clearance, resolve_active_grants, RecallTier
                 from probos.cognitive.episodic import resolve_recall_tier_params
                 _rank = getattr(agent, 'rank', None)
+                if self._config is not None and self._config.recall_rank == "live":  # BF-1210 (#2165)
+                    _rank = Rank.from_trust(trust_score)  # as CognitiveAgent._recall_relevant_memories has it (BF-263)
                 _billet_clearance = resolve_billet_clearance(
                     getattr(agent, 'agent_type', ''),
                     getattr(rt, 'ontology', None),
