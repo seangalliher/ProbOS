@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1220 -- The Self-image tab does not show the previous crew member's telemetry (2027-01-01, #2034)
+- **The rule.** The Self-image tab, with its divergence history and its error line, belongs to the crew member on screen. When he changes, it starts again at the loading line. This closes the row of the Self-image tab on #2034, which is filed after the merge of batch 16.
+- **How.** The tab is keyed by the crew member at its mount, as the Profile, Memory and Lessons tabs are. The Work tab is not keyed: it also holds the lines of changes that the vessel did not confirm, which must still be there when the Captain comes back to that crew member with the tab still open.
+- **What it does not cover.** The loading line shows at each change of crew member, and his history is read only after his first snapshot or error. A divergence history read that fails with anything but a 503 still says nothing. The Work tab's ownership error still stays for the next crew member (F507).
+
 ### BF-1219 -- The group header says when a rename, an add or a remove of a crew member, or its "Meeting ended" line did not go through (2027-01-01, #2034 F517 and F518)
 - **The rule.** A rename, an add, a remove or a "Meeting ended" line that comes back unconfirmed shows an alert under the controls, while the chat header is mounted and the page's store holds the chat. It names the new name, the crew member or the line. The note of a rename holds the typed name, because sending it closes the editor.
 - **When it says nothing.** For a rename, an add or a remove: if the header already shows what he asked for. For a rename that is the name on screen, not the stored title. A locked title with text is shown as it is. Otherwise the header shows the nonempty callsigns that the page has for the chat's crew; if there are none, the trimmed stored title, then "Chat".
