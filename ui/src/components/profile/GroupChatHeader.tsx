@@ -49,7 +49,8 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
   const meetingChatVisible = useStore((s) => s.meetingChatVisible);
   const setMeetingChatVisible = useStore((s) => s.setMeetingChatVisible);
 
-  const [editing, setEditing] = useState(false);
+  // BF-1240 (#2034 F526): the name that the title editor opened with. A commit or Escape sets it back to null.
+  const [editing, setEditing] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   // AD-937: seeded-picker overlay for the 1:1 -> group non-destructive convert.
@@ -102,8 +103,9 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
   // name). Extracted so the click handler and the keyboard (Enter/Space)
   // handler open the editor from one place.
   const beginEdit = () => {
-    setTitleDraft(chatDisplayName(thread, agents));
-    setEditing(true);
+    const name = chatDisplayName(thread, agents);
+    setTitleDraft(name);
+    setEditing(name);
   };
 
   // BF-1219: a rename, an add or a remove. One that is not confirmed says so, unless the header already shows what it asked for.
@@ -124,11 +126,10 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
 
   async function commitTitle() {
     const next = titleDraft.trim();
-    setEditing(false);
-    // No-op on an empty or unchanged title (no PATCH). Read the freshest
-    // title from the store snapshot (avoids closure staleness).
-    const currentTitle = useStore.getState().chatThreads.get(threadId)?.title ?? '';
-    if (!next || next === currentTitle) return;
+    setEditing(null);
+    // No PATCH for an empty title, or for the name that the editor opened with (BF-1240). Not the stored title: the name on
+    // screen can differ from it, and sending a name that he did not change can lock it. Spaces around a name do not count.
+    if (!next || next === editing?.trim()) return;
     // ``title_locked`` routes through set_title(lock=True) so first-turn
     // auto-naming skips this thread after a manual rename.
     await save(patchThread(threadId, { title: next, title_locked: true }), {
@@ -215,7 +216,7 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
       }}
     >
       {/* Editable room title (click-to-edit; Enter/blur commits, Esc cancels) */}
-      {editing ? (
+      {editing !== null ? (
         <input
           data-testid="group-chat-title-input"
           autoFocus
@@ -224,7 +225,7 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
           onBlur={() => { void commitTitle(); }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') { e.preventDefault(); void commitTitle(); }
-            else if (e.key === 'Escape') { e.preventDefault(); setEditing(false); }
+            else if (e.key === 'Escape') { e.preventDefault(); setEditing(null); }
           }}
           style={{
             flex: 1,
