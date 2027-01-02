@@ -1565,9 +1565,15 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     try {
       let tid = activeThreadId;
       if (!tid) {
-        const thread = await getOrCreateAgentThread(agentId);
+        // BF-1218 (#2034 F502): with a deadline of its own, as the write below has in `setMeetingActive`.
+        const thread = await requestProgressThread(
+          (signal) => getOrCreateAgentThread(agentId, signal), new AbortController().signal, RESOURCE_TIMEOUT_MS,
+        );
         if (!thread) {
-          setUnconfirmedCall({ agentId, threadId: activeThreadId });
+          // BF-1218: a message that he sent meanwhile can have given the chat its thread. The note is then that thread's, and a
+          // call that is live there by now needs none.
+          const known = useStore.getState().threadIdByAgent.get(agentId);
+          if (!isCallLiveNow(known)) setUnconfirmedCall({ agentId, threadId: known });
           return;
         }
         useStore.getState().setChatThread(thread);
@@ -1600,13 +1606,15 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     if (callBusy || !activeThreadId) return;
     setCallBusy(true);
     setUnconfirmedEnd(null); // BF-1213: a new press
+    // BF-1218 (#2034 F502): the camera stops whatever the answer will be (BF-1213), and before the wait: it is the page's one
+    // camera, so a stop after the wait could be that of a later call in another chat.
+    void stopCameraStream(); // BF-1218: as he asked to end
     try {
       const updated = await setMeetingActive(activeThreadId, false);
       if (updated) useStore.getState().setChatThread(updated);
       // BF-1213 (#2034 F500): a call that this tab still holds as live has no confirmed end. Another tab's notice can have
       // ended it by now: then there is nothing to say.
       if (isCallLiveNow(activeThreadId)) setUnconfirmedEnd(activeThreadId);
-      void stopCameraStream(); // BF-1213: whatever the answer was, as he asked to end
       // AD-1062: clear the once-per-call flag, so the next call decides its greeting again (BF-1023).
       greetedThreadsRef.current.delete(activeThreadId);
     } finally {
