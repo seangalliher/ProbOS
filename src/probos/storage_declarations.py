@@ -61,7 +61,37 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "lifecycle."
         ),
         companion_schema_modules=("probos.economic_calibration",),
+        declared_changes=(
+            (
+                "booking_timestamps", "delete", "probos.workforce:WorkItemStore.delete_work_item", 1,
+                "Filed in #2333: AD-1456 R2, no marker stays.",
+            ),
+            (
+                "booking_journals", "delete", "probos.workforce:WorkItemStore.delete_work_item", 1,
+                "Filed in #2333: AD-1456 R2, no marker stays.",
+            ),
+            (
+                "completion_value_resolutions_legacy", "drop",
+                "probos.economic_calibration:_CompletionCalibrationMigrator._migrate_value_resolutions", 1,
+                "A migration. Each row was copied to the new layout before, in the same savepoint.",
+            ),
+            (
+                "completion_calibration_spends_legacy", "drop",
+                "probos.economic_calibration:_CompletionCalibrationMigrator._migrate_spends", 1,
+                "A migration. The rows were copied to the new layout before, in the same savepoint.",
+            ),
+        ),
         table_records=(
+            ("work_items", "current-state", "No history is named."),
+            ("bookings", "current-state", "From booking_timestamps."),
+            ("booking_timestamps", "history", "Rows are added and removed. No SQL statement rewrites one."),
+            ("booking_journals", "history", "Rows are added and removed. No SQL statement rewrites one."),
+            ("resource_requirements", "current-state", "No history is named."),
+            ("owned_steps_proposals", "current-state", "No history is named."),
+            ("crew_delivery_outbox", "current-state", "No history is named."),
+            ("crew_trust_outbox", "current-state", "No history is named."),
+            ("promoted_report_outbox", "current-state", "No history is named."),
+            ("completion_calibration_stats", "current-state", "From completion_calibration_outcomes."),
             (
                 "owned_steps_journal",
                 "history",
@@ -130,6 +160,7 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "lifecycle. Retention describes journal only. Backup inclusion is "
             "conditional on enabled snapshots; restore behavior is unverified."
         ),
+        table_records=(("fault_issue_filings", "current-state", "No history is named."),),
     ),
     StoreDeclaration(
         id="approvals.approval-authority",
@@ -152,6 +183,7 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "expires_at is NOT NULL: neither a First Officer delegation nor a "
             "Captain-unavailable mark can be issued without an expiry."
         ),
+        table_records=(("approval_authority", "current-state", "No history is named."),),
     ),
     StoreDeclaration(
         id="approvals.decision-pre-clearances",
@@ -176,6 +208,7 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "an expiry or with a wildcard. It stops a notification; it confers "
             "no authority. Offers are in memory only."
         ),
+        table_records=(("decision_pre_clearances", "current-state", "No history is named."),),
     ),
     StoreDeclaration(
         id="approvals.continue-extension-permits",
@@ -198,6 +231,7 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "continue_or_ask are all enabled with a token budget and promotion. A permit "
             "is activated only by an approver other than the asking agent and spent once."
         ),
+        table_records=(("continue_extension_permits", "current-state", "No history is named."),),
     ),
     StoreDeclaration(
         id="identity.key-binding",
@@ -269,6 +303,11 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "it forgets every hold and every recorded key id (the next envelope from each sender is a first contact), "
             "and a sender that lost its own copy restarts at epoch 1 until it rotates its key."
         ),
+        table_records=(
+            ("envelope_senders", "current-state", "No history is named."),
+            ("envelope_windows", "current-state", "No history is named."),
+            ("envelope_send_epoch", "current-state", "No history is named."),
+        ),
     ),
     StoreDeclaration(
         id="acm.agent-capital",
@@ -302,6 +341,10 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
         ),
         companion_schema_modules=("probos.crew_model_records",),
         table_records=(
+            ("lifecycle", "current-state", "From lifecycle_transitions."),
+            ("commissioning_records", "current-state", "No history is named."),
+            ("crew_model_records", "current-state", "No history is named."),
+            ("crew_model_checks", "current-state", "No history is named."),
             ("identity_mapping", "history", "The first id of a slot stays. No SQL statement changes or removes one."),
             (
                 "lifecycle_transitions",
@@ -333,5 +376,6 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "in-memory view. Opened through the ConnectionFactory. Table: agent_stops, with a partial unique "
             "index allowing one active stop per agent. Inside the BF-758 file-read floor (the data directory)."
         ),
+        table_records=(("agent_stops", "current-state", "No history is named."),),
     ),
 )

@@ -26,9 +26,10 @@ startup ordering, no degradation policy, and no error handler reads
 store declared ``REQUIRED`` boots exactly the way it boots today; the vessel's
 byte-level behaviour is unchanged by this module's existence.
 
-AD-1448 (#2327): ``table_records`` has one reader, and it is no part of the ship.
-``scripts/check_store_traces.py`` compares the kinds with the SQL of the source
-and writes a report.
+AD-1448 and AD-1456 (#2327): ``table_records`` and ``declared_changes`` have two
+readers, and neither is a part of the ship. ``scripts/check_store_registry.py``
+checks their form. ``scripts/check_store_traces.py`` compares them with the SQL
+of the source, and a change of a history without an answer fails the build.
 
 That is a decision, not an omission. BF-756 (#1213) was reverted because moving
 three stores into a boot path silently made them boot-critical — measured as
@@ -58,6 +59,7 @@ from typing import Any, Final
 
 __all__ = [
     "BACKUP_DISPOSITIONS",
+    "CHANGE_VERBS",
     "RECORD_KINDS",
     "RESTORE_DISPOSITIONS",
     "UNOWNED_LIFECYCLE",
@@ -108,10 +110,15 @@ RESTORE_DISPOSITIONS: Final[frozenset[str]] = frozenset(
 )
 
 #: AD-1448 (#2327): what a table is. ``history`` is appended and not rewritten; its basis says what removes rows.
-#: ``current-state`` is updated in place; its basis names the history it comes from, or says that there is none.
-#: ``working-record`` is disposable; its basis says why.
+#: ``current-state`` is there for what is the case now, however it is written; its basis names the history it comes
+#: from, or says that there is none or that none is named. ``working-record`` is disposable; its basis says why.
 RECORD_KINDS: Final[frozenset[str]] = frozenset(
     {"history", "current-state", "working-record"}
+)
+
+#: AD-1456 (#2327): how a statement can change a table, as ``scripts/check_store_traces.py`` names it.
+CHANGE_VERBS: Final[frozenset[str]] = frozenset(
+    {"delete", "drop", "replace", "update", "upsert"}
 )
 
 #: Sentinel ``lifecycle_owner`` meaning "nothing calls start()/stop()".
@@ -138,6 +145,13 @@ class StoreDeclaration:
     ``table_records`` says what each table of the store is: ``(table, kind,
     basis)``, with a kind of ``RECORD_KINDS`` (AD-1448). Plain texts, so that a
     script can read them without an import. Empty means not yet declared.
+
+    ``declared_changes`` answers for statements that change a history, a table
+    that no code creates, or a table whose name is in a variable (written with
+    ``{}``): ``(table, verb, place, statements, reason)``, with a verb of
+    ``CHANGE_VERBS``, a place as ``module:Class.method`` and the number of
+    statements there (AD-1456). A reason that begins with ``Filed in #N: ``
+    names a loss that is on record and not repaired.
     """
 
     id: str
@@ -155,6 +169,7 @@ class StoreDeclaration:
     notes: str = ""
     companion_schema_modules: tuple[str, ...] = ()
     table_records: tuple[tuple[str, str, str], ...] = ()
+    declared_changes: tuple[tuple[str, str, str, int, str], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Render as a JSON-safe mapping."""
@@ -179,6 +194,8 @@ class StoreDeclaration:
             )
         if self.table_records:
             payload["table_records"] = [list(record) for record in self.table_records]
+        if self.declared_changes:
+            payload["declared_changes"] = [list(change) for change in self.declared_changes]
         return payload
 
     @property
@@ -218,6 +235,36 @@ def _table_record_problems(where: str, records: object) -> list[str]:
         if table in seen:
             problems.append(f"{where}: table {table!r} is declared twice")
         seen.add(table)
+    return problems
+
+
+def _declared_change_problems(where: str, changes: object) -> list[str]:
+    """AD-1456: every schema problem with a declaration's ``declared_changes``."""
+    if not isinstance(changes, tuple):
+        return [f"{where}: 'declared_changes' must be a tuple of (table, verb, place, statements, reason)"]
+    problems: list[str] = []
+    answered: set[tuple[str, str, str]] = set()
+    for change in changes:
+        if (
+            not isinstance(change, tuple)
+            or len(change) != 5
+            or any(not isinstance(text, str) or not text.strip() for text in (*change[:3], change[4]))
+            or type(change[3]) is not int
+            or change[3] < 1
+        ):
+            problems.append(
+                f"{where}: declared change {change!r} must be a table, a verb, a place, a count from 1 and a reason"
+            )
+            continue
+        table, verb, place, _statements, _reason = change
+        if verb not in CHANGE_VERBS:
+            problems.append(f"{where}: table {table!r} has the verb {verb!r}, not one of {sorted(CHANGE_VERBS)}")
+        if not all(part.strip() for part in place.partition(":")):
+            problems.append(f"{where}: table {table!r} has the place {place!r}, not one as module:Class.method")
+        key = (table, verb, place)
+        if key in answered:
+            problems.append(f"{where}: table {table!r} has two answers for {verb} in {place}")
+        answered.add(key)
     return problems
 
 
@@ -307,4 +354,5 @@ def declaration_errors(declaration: StoreDeclaration) -> tuple[str, ...]:
                     "own companion schema module"
                 )
     problems.extend(_table_record_problems(where, declaration.table_records))
+    problems.extend(_declared_change_problems(where, declaration.declared_changes))
     return tuple(problems)

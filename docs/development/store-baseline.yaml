@@ -6,6 +6,14 @@
 #   python scripts/check_store_registry.py --update-baseline
 # A blank review.owner/rationale/review_by fails --check on purpose.
 # Declaring a store means DELETING its row here in the same commit.
+#
+# Each table has its kind (AD-1455): history, history with removals,
+# current-state, or current-state from <a history of this module>. A new
+# table gets a blank one, which fails --check: read the statements that
+# change it, then write the kind here.
+#
+# A row answers under changes for each statement that removes rows of a
+# history of its module (AD-1456): table, verb, place, statements, reason.
 schema_version: 1
 baseline_id: ad-1256-store-inventory-v1
 tracking_issue: 1302
@@ -16,165 +24,177 @@ review:
 undeclared_stores:
 - module: probos.artifacts
   tables:
-  - artifacts
+    artifacts: history with removals
+  changes:
+  - table: artifacts
+    verb: delete
+    place: probos.artifacts:ArtifactStore.delete
+    statements: 1
+    reason: 'Filed in #2333: AD-1456 R1, no marker stays.'
 - module: probos.assignment
   tables:
-  - assignment_members
-  - assignments
+    assignment_members: current-state
+    assignments: current-state
 - module: probos.capability_request
   tables:
-  - capability_requests
+    capability_requests: current-state
 - module: probos.clearance_grants
   tables:
-  - clearance_grants
+    clearance_grants: current-state
 - module: probos.cognitive.circuit_breaker_history_store
   tables:
-  - circuit_breaker_history
+    circuit_breaker_history: history
 - module: probos.cognitive.clinical_audit_store
   tables:
-  - clinical_audit
+    clinical_audit: history
 - module: probos.cognitive.clinical_notes_store
   tables:
-  - clinical_notes
+    clinical_notes: history
 - module: probos.cognitive.counselor
   tables:
-  - assessments
-  - cognitive_profiles
+    assessments: history
+    cognitive_profiles: current-state
 - module: probos.cognitive.intent_grants
   tables:
-  - intent_access_grants
+    intent_access_grants: current-state
 - module: probos.cognitive.participant_index
   tables:
-  - episode_participants
+    episode_participants: current-state
 - module: probos.cognitive.procedure_store
   tables:
-  - procedure_lineage_parents
-  - procedure_records
+    procedure_lineage_parents: current-state
+    procedure_records: current-state
 - module: probos.cognitive.retrieval_practice
   tables:
-  - retrieval_schedules
+    retrieval_schedules: current-state
 - module: probos.cognitive.schema_versions
   tables:
-  - schema_versions
+    schema_versions: current-state
 - module: probos.cognitive.self_distillation.prober
   tables:
-  - agent_probes
+    agent_probes: history
 - module: probos.cognitive.skill_catalog
   tables:
-  - cognitive_skill_catalog
+    cognitive_skill_catalog: current-state
 - module: probos.cognitive.skill_grants
   tables:
-  - skill_access_grants
+    skill_access_grants: current-state
 - module: probos.cognitive.workflow_cron
   tables:
-  - workflow_cron_triggers
+    workflow_cron_triggers: current-state
 - module: probos.cognitive.working_memory_store
   tables:
-  - working_memory
+    working_memory: current-state
 - module: probos.consensus.trust
   tables:
-  - trust_counted_episodes
-  - trust_counting_start
-  - trust_history
-  - trust_key_merges
-  - trust_outcome_receipts
-  - trust_scores
-  - trust_snapshots
+    trust_counted_episodes: history
+    trust_counting_start: history
+    trust_history: history
+    trust_key_merges: history
+    trust_outcome_receipts: history
+    trust_scores: current-state from trust_history
+    trust_snapshots: history
 - module: probos.crew_profile
   tables:
-  - crew_profiles
+    crew_profiles: current-state
 - module: probos.directive_store
   tables:
-  - directives
-  - order_flags
+    directives: current-state
+    order_flags: current-state
 - module: probos.fault_report
   tables:
-  - fault_reports
+    fault_reports: current-state
 - module: probos.federation.hebbian_map
   tables:
-  - federation_hebbian_weights
+    federation_hebbian_weights: current-state
 - module: probos.holodeck.scenarios
   tables:
-  - scenario_gap_links
+    scenario_gap_links: current-state
 - module: probos.holodeck.team_simulations
   tables:
-  - team_simulation_debriefs
-  - team_simulation_records
+    team_simulation_debriefs: current-state
+    team_simulation_records: current-state
 - module: probos.identity
   tables:
-  - asset_tags
-  - birth_certificates
-  - foreign_birth_certificates
-  - foreign_chains
-  - identity_departures
-  - identity_ledger
-  - ship_birth_certificate
-  - slot_mappings
-  - transfer_certificates
+    asset_tags: history
+    birth_certificates: history
+    foreign_birth_certificates: current-state
+    foreign_chains: current-state
+    identity_departures: history
+    identity_ledger: history
+    ship_birth_certificate: history
+    slot_mappings: current-state
+    transfer_certificates: current-state
 - module: probos.integrations.mcp_bridge.department_grants
   tables:
-  - department_tool_grants
+    department_tool_grants: current-state
 - module: probos.integrations.mcp_bridge.risk
   tables:
-  - mcp_tool_risk
+    mcp_tool_risk: current-state
 - module: probos.integrations.mcp_bridge.store
   tables:
-  - mcp_servers
+    mcp_servers: current-state
 - module: probos.knowledge.archive_store
   tables:
-  - archive
-  - archive_erasures
-  - archive_snapshots
-  - archive_vetoes
-  - generations
-  - nature_clearances
+    archive: history with removals
+    archive_erasures: history
+    archive_snapshots: current-state
+    archive_vetoes: history
+    generations: history
+    nature_clearances: history
+  changes:
+  - table: archive
+    verb: delete
+    place: probos.knowledge.archive_store:ArchiveStore.erase_entry
+    statements: 1
+    reason: An erase by the Captain (AD-754). The same transaction writes a marker without content to archive_erasures first.
 - module: probos.knowledge.edges
   tables:
-  - knowledge_edges
+    knowledge_edges: current-state
 - module: probos.knowledge.rejection_cache
   tables:
-  - dream_step10_rejections
+    dream_step10_rejections: current-state
 - module: probos.knowledge.semantic_store
   tables:
-  - entities
-  - entities_fts
-  - entity_links
+    entities: current-state
+    entities_fts: current-state
+    entity_links: history
 - module: probos.mesh.routing
   tables:
-  - hebbian_weights
+    hebbian_weights: current-state
 - module: probos.perception.wm_store
   tables:
-  - vision_observations
+    vision_observations: current-state
 - module: probos.persistent_tasks
   tables:
-  - scheduled_tasks
+    scheduled_tasks: current-state
 - module: probos.security.audit
   tables:
-  - audit_log
+    audit_log: history
 - module: probos.security.pairing.store
   tables:
-  - paired_users
-  - pending_pairings
+    paired_users: current-state
+    pending_pairings: current-state
 - module: probos.service_profile
   tables:
-  - service_profiles
+    service_profiles: current-state
 - module: probos.skill_framework
   tables:
-  - agent_development_goals
-  - agent_skills
-  - qualification_records
-  - skill_decay_shadow
-  - skill_definitions
+    agent_development_goals: current-state
+    agent_skills: current-state
+    qualification_records: current-state
+    skill_decay_shadow: current-state
+    skill_definitions: current-state
 - module: probos.skill_request
   tables:
-  - skill_requests
+    skill_requests: current-state
 - module: probos.task_sessions
   tables:
-  - task_session_runs
-  - task_sessions
+    task_session_runs: current-state
+    task_sessions: current-state
 - module: probos.tools.permissions
   tables:
-  - tool_access_grants
+    tool_access_grants: current-state
 - module: probos.tools.work_permits
   tables:
-  - work_permits
+    work_permits: current-state

@@ -1351,6 +1351,10 @@ def _preflight_specs(repo_root: Path) -> list[PhaseSpec]:
             [python, "-P", "scripts/check_store_registry.py", "--check"],
         ),
         PhaseSpec(
+            "store-traces",  # AD-1456 (#2327)
+            [python, "-P", "scripts/check_store_traces.py", "--check"],
+        ),
+        PhaseSpec(
             "compile",
             [python, "-P", "-m", "compileall", "-q", "-j", "0", "src", "tests"],
         ),

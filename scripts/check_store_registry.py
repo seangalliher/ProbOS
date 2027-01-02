@@ -31,7 +31,10 @@ Gating rules
     value is outside its closed vocabulary, ``retention`` is not ``bounded``
     without a ``retention_note``, or ``restore: reconstructed`` without a
     ``reconstruction``. A blank fails on purpose: a placeholder would pass a
-    non-blank test and ship unreviewed.
+    non-blank test and ship unreviewed. An entry of ``table_records`` or of
+    ``declared_changes`` has to have its form too; an answer that stands under
+    ``changes`` in a row of the baseline reports as ``baseline-schema``
+    (AD-1456).
 2.  ``declaration-duplicate-id`` -- two declarations share an ``id``.
 3.  ``declaration-duplicate-path`` -- two declarations claim one
     ``canonical_path``. A store has exactly one canonical spelling.
@@ -45,8 +48,10 @@ Gating rules
     under ``src/probos/`` that ``DECLARATION_MODULES`` does not name, or names
     a module that does not exist. The explicit-tuple pattern is chosen over a
     glob deliberately; this rule is what stops it falling silently behind.
-8.  ``baseline-schema`` -- the baseline document is malformed, or its
-    ``review`` block has a blank ``owner``/``rationale``/``review_by``.
+8.  ``baseline-schema`` -- the baseline document is malformed, or has a key
+    twice or one that is no text (the merge key ``<<`` is one), its ``review``
+    block has a blank ``owner``/``rationale``/``review_by``, or a table has no
+    kind that ``baseline_record`` reads (AD-1455).
 9.  ``undeclared-store`` -- a module holding a detected ``CREATE TABLE`` that
     is in neither the declarations nor the baseline.
 10. ``stale-baseline-row`` -- a baseline row whose module no longer holds a
@@ -239,6 +244,18 @@ _EXECUTE_METHODS: frozenset[str] = frozenset(
     {"execute", "executescript", "executemany"}
 )
 
+#: AD-1456 (#2327): the kinds and the verbs of ``probos.storage.declarations``,
+#: which is not imported here. Tests hold them equal.
+RECORD_KINDS: tuple[str, ...] = ("history", "current-state", "working-record")
+CHANGE_VERBS: tuple[str, ...] = ("delete", "drop", "replace", "update", "upsert")
+
+#: The names that an answer has in a row of the baseline, in the order in which
+#: a declaration writes them.
+_CHANGE_FIELDS: tuple[str, ...] = ("table", "verb", "place", "statements", "reason")
+
+#: The fields of a declaration that hold a member of an enum.
+_ENUM_FIELDS: frozenset[str] = frozenset({"criticality", "retention"})
+
 # Applied to an SQL string already extracted by AST, never to Python source.
 # SQL has no AST available here; this parses the statement, not the module.
 #
@@ -286,8 +303,8 @@ class SymbolIndex:
     src_root: Path | None = None
     #: Each file that could not be read or parsed, with its reason. ``check``
     #: leaves them to the ``compile`` phase; ``check_store_traces.py`` refuses a
-    #: tree that has one (AD-1452). A tracked file that is missing from the disk
-    #: is not listed.
+    #: tree that has one (AD-1452). Since AD-1456 a tracked file that is missing
+    #: from the disk and a part of a declaration that is no literal are here too.
     unread: list[str] = field(default_factory=list)
 
 
@@ -354,6 +371,9 @@ def build_symbol_index(src_root: Path) -> SymbolIndex:
         candidates = sorted(src_root.rglob("*.py"))
     else:
         candidates = sorted(path for path in tracked if path.is_file())
+        index.unread.extend(
+            f"{path.as_posix()}: tracked, and not on the disk" for path in tracked if not path.is_file()
+        )
 
     for py_file in candidates:
         dotted = _module_dotted_path(py_file, src_root)
@@ -547,7 +567,33 @@ def _sql_owner_package(sql_file: Path, src_root: Path) -> str | None:
     return ".".join(parts) if parts else None
 
 
-def detect_sql_file_stores(src_root: Path) -> dict[str, tuple[str, ...]]:
+def read_sql_files(src_root: Path, unread: list[str] | None = None) -> list[tuple[str, str, str]]:
+    """The package, the name and the text of each tracked ``.sql`` file (AD-1456).
+
+    One that is lost to a caller is named in ``unread`` with its reason.
+    """
+    if not src_root.is_dir():
+        return []
+    lost = [] if unread is None else unread
+    tracked = _tracked_files(src_root, "*.sql")
+    found: list[tuple[str, str, str]] = []
+    for sql_file in sorted(src_root.rglob("*.sql") if tracked is None else tracked):
+        package = _sql_owner_package(sql_file, src_root)
+        if package is None:
+            lost.append(f"{sql_file.as_posix()}: it is in no package")
+            continue
+        try:
+            text = sql_file.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError) as exc:
+            lost.append(f"{sql_file.as_posix()}: {exc}")
+            continue
+        found.append((package, sql_file.name, text))
+    return found
+
+
+def detect_sql_file_stores(
+    src_root: Path, unread: list[str] | None = None
+) -> dict[str, tuple[str, ...]]:
     """Rule (c): tables created by tracked ``.sql`` files, by owning package.
 
     A schema in a ``.sql`` file is still a store; it just has no Python AST to
@@ -557,22 +603,8 @@ def detect_sql_file_stores(src_root: Path) -> dict[str, tuple[str, ...]]:
     migration therefore reads as a schema, which fails in the visible direction:
     a reviewer sees the failure, where a false pass would show nothing.
     """
-    if not src_root.is_dir():
-        return {}
-    tracked = _tracked_files(src_root, "*.sql")
-    candidates = sorted(src_root.rglob("*.sql")) if tracked is None else sorted(tracked)
-
     found: dict[str, set[str]] = {}
-    for sql_file in candidates:
-        if not sql_file.is_file():
-            continue
-        package = _sql_owner_package(sql_file, src_root)
-        if package is None:
-            continue
-        try:
-            text = sql_file.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue
+    for package, _name, text in read_sql_files(src_root, unread):
         tables = set(_TABLE_NAME_RE.findall(text))
         if tables:
             found.setdefault(package, set()).update(tables)
@@ -599,7 +631,7 @@ def detect_stores(index: SymbolIndex) -> dict[str, tuple[str, ...]]:
         if tables:
             found[module] = tables
     if index.src_root is not None:
-        for package, tables in detect_sql_file_stores(index.src_root).items():
+        for package, tables in detect_sql_file_stores(index.src_root, index.unread).items():
             found[package] = tuple(sorted(set(found.get(package, ())) | set(tables)))
     return found
 
@@ -607,8 +639,13 @@ def detect_stores(index: SymbolIndex) -> dict[str, tuple[str, ...]]:
 # ── declaration reading (declared -> exists) ─────────────────────────
 
 
-def read_declaration_modules(src_root: Path) -> tuple[tuple[str, ...], list[str]]:
-    """Read ``DECLARATION_MODULES`` from the store registry by AST."""
+def read_declaration_modules(
+    src_root: Path, unread: list[str] | None = None
+) -> tuple[tuple[str, ...], list[str]]:
+    """Read ``DECLARATION_MODULES`` from the store registry by AST.
+
+    A member that is no text is left out, and named in ``unread`` (AD-1456).
+    """
     registry = src_root / "probos" / "storage" / "registry.py"
     if not registry.is_file():
         return (), [
@@ -642,6 +679,10 @@ def read_declaration_modules(src_root: Path) -> tuple[tuple[str, ...], list[str]
         for element in value.elts:
             if isinstance(element, ast.Constant) and isinstance(element.value, str):
                 names.append(element.value)
+            elif unread is not None:
+                unread.append(
+                    f"{registry.as_posix()}: a member of DECLARATION_MODULES is no text: {ast.unparse(element)}"
+                )
         return tuple(names), []
     return (), ["DECLARATION_MODULES is not defined in probos/storage/registry.py"]
 
@@ -661,6 +702,17 @@ def _literal(node: ast.expr) -> Any:
         return ast.literal_eval(node)
     except (ValueError, SyntaxError, TypeError):
         return None
+
+
+def _is_lost(field_name: str, node: ast.expr) -> bool:
+    """Whether :func:`_literal` loses what ``node`` says (AD-1456).
+
+    A name and a call give None, and an attribute gives the marker of an enum,
+    which says nothing in a field that holds none.
+    """
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        return field_name not in _ENUM_FIELDS
+    return _literal(node) is None and not isinstance(node, ast.Constant)
 
 
 def read_vocabulary(src_root: Path) -> tuple[dict[str, dict[str, str]], list[str]]:
@@ -783,6 +835,10 @@ def read_declarations(
                             "statically; write every field explicitly"
                         )
                         continue
+                    if _is_lost(keyword.arg, keyword.value):
+                        index.unread.append(
+                            f"{module_name}:{element.lineno}: {keyword.arg} is no literal: {ast.unparse(keyword.value)}"
+                        )
                     fields[keyword.arg] = _literal(keyword.value)
                 if element.args:
                     errors.append(
@@ -826,6 +882,60 @@ def _enum_value(
         # A bare string is accepted only if it is a legal value of the enum.
         return raw if raw in vocabulary.get(expected_class, {}).values() else None
     return None
+
+
+def record_errors(records: object) -> list[str]:
+    """What is wrong with the ``table_records`` of one store (AD-1448, mirrored by AD-1456)."""
+    if not isinstance(records, tuple):
+        return ["'table_records' must be a literal tuple of (table, kind, basis)"]
+    problems: list[str] = []
+    tables: set[str] = set()
+    for record in records:
+        if (
+            not isinstance(record, tuple)
+            or len(record) != 3
+            or any(not isinstance(text, str) or not text.strip() for text in record)
+        ):
+            problems.append(f"table record {record!r} must be three texts that are not blank")
+            continue
+        table, kind, _basis = record
+        if kind not in RECORD_KINDS:
+            problems.append(f"table {table!r} has the kind {kind!r}, not one of {sorted(RECORD_KINDS)}")
+        if table in tables:
+            problems.append(f"table {table!r} is declared twice")
+        tables.add(table)
+    return problems
+
+
+def change_errors(changes: Any) -> list[str]:
+    """What is wrong with the answers of one store, in a declaration or in a row of the baseline (AD-1456).
+
+    Each is ``(table, verb, place, statements, reason)``. Whether one fits a
+    statement is for ``check_store_traces.py``, which reads the statements.
+    """
+    if not isinstance(changes, tuple):
+        return ["the declared changes must be a literal list of (table, verb, place, statements, reason)"]
+    problems: list[str] = []
+    seen: set[tuple[Any, ...]] = set()
+    for change in changes:
+        if (
+            not isinstance(change, tuple)
+            or len(change) != len(_CHANGE_FIELDS)
+            or any(not isinstance(text, str) or not text.strip() for text in (*change[:3], change[4]))
+            or type(change[3]) is not int
+            or change[3] < 1
+        ):
+            problems.append(f"declared change {change!r} must have a {', a '.join(_CHANGE_FIELDS)}, with a count from 1")
+            continue
+        table, verb, place = change[:3]
+        if verb not in CHANGE_VERBS:
+            problems.append(f"table {table!r} has the verb {verb!r}, not one of {sorted(CHANGE_VERBS)}")
+        if not all(part.strip() for part in place.partition(":")):
+            problems.append(f"table {table!r} has the place {place!r}, not one as module:Class.method")
+        if change[:3] in seen:
+            problems.append(f"table {table!r} has two answers for {verb} in {place}")
+        seen.add(change[:3])
+    return problems
 
 
 def declaration_schema_errors(
@@ -936,6 +1046,13 @@ def declaration_schema_errors(
                     f"{companion!r} cannot also be its own companion schema "
                     "module."
                 )
+    problems.extend(
+        f"[declaration-schema] {origin} {where}: {problem}"
+        for problem in (
+            *record_errors(declaration.get("table_records", ())),
+            *change_errors(declaration.get("declared_changes", ())),
+        )
+    )
     return problems
 
 
@@ -957,16 +1074,68 @@ def _valid_companion_schema_modules(
     return companions
 
 
+class _BaselineLoader(yaml.SafeLoader):
+    """A safe loader that refuses a key given twice in one mapping (AD-1455).
+
+    PyYAML keeps the last one and says nothing, so a blank kind before it would
+    be lost. A key that is no text is refused too: behind the merge key ``<<``
+    a key given twice would not be seen here.
+    """
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen: set[str] = set()
+        for key, _ in node.value:
+            if not isinstance(key, yaml.ScalarNode) or key.tag != self.DEFAULT_SCALAR_TAG:
+                problem = "found a key that is no text, as the merge key `<<` is"
+            elif key.value in seen:
+                problem = f"found the key {key.value!r} twice"
+            else:
+                seen.add(key.value)
+                continue
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping", node.start_mark, problem, key.start_mark
+            )
+        return super().construct_mapping(node, deep=deep)
+
+
+def _row_changes(document: dict[str, Any]) -> dict[str, Any]:
+    """What each row of the baseline has under ``changes``, as it stands there, by module (AD-1456).
+
+    A row without the field is left out. One that has it is not, whatever stands there.
+    """
+    rows = document.get("undeclared_stores")
+    return {
+        row["module"]: row["changes"]
+        for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, dict) and isinstance(row.get("module"), str) and "changes" in row
+    }
+
+
+def baseline_changes(document: dict[str, Any]) -> dict[str, Any]:
+    """The answers of each row in the form of a declaration, by module (AD-1456).
+
+    One of another shape stays as it is, and :func:`change_errors` refuses it.
+    """
+    return {
+        module: tuple(
+            tuple(change[name] for name in _CHANGE_FIELDS)
+            if isinstance(change, dict) and set(change) == set(_CHANGE_FIELDS) else change
+            for change in changes
+        ) if isinstance(changes, list) else changes
+        for module, changes in _row_changes(document).items()
+    }
+
+
 def load_baseline(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
     """Load and shape-check the baseline document."""
     if not path.is_file():
         return None, [
-            f"[baseline-schema] {path.as_posix()} does not exist; generate it "
+            f"[baseline-schema] {path.as_posix()} does not exist or is no file; generate it "
             "with python scripts/check_store_registry.py --update-baseline and "
             "review every row before committing"
         ]
     try:
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=_BaselineLoader)
     except yaml.YAMLError as exc:
         return None, [f"[baseline-schema] {path.name}: does not parse as YAML: {exc}"]
     if not isinstance(document, dict):
@@ -998,6 +1167,40 @@ def load_baseline(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
     return document, errors
 
 
+#: AD-1455 (#2327): what a row can say of a table, with the kind and the basis
+#: that it stands for. The texts are set, so that a row claims no more than a
+#: test can hold. A ``working-record`` needs a reason, and so a declaration.
+_BASELINE_RECORDS: dict[str, tuple[str, str]] = {
+    "history": ("history", "Rows are added. No SQL statement changes or removes one."),
+    "history with removals": ("history", "Rows are added and removed. No SQL statement rewrites one."),
+    "current-state": ("current-state", "No history is named."),
+}
+_FROM_HISTORY_RE = re.compile(r"current-state from (\w+)")
+
+
+def baseline_record(text: object) -> tuple[str, str] | None:
+    """The kind and the basis that ``text`` stands for, or None (AD-1455)."""
+    if not isinstance(text, str):
+        return None
+    named = _FROM_HISTORY_RE.fullmatch(text)
+    if named is not None:
+        return "current-state", f"From {named[1]}."
+    return _BASELINE_RECORDS.get(text)
+
+
+def baseline_kinds(document: dict[str, Any]) -> dict[tuple[str, str], Any]:
+    """What the baseline says of each table, as it stands there, by module and table.
+
+    Rows of another shape are passed over: ``baseline_rows`` reports them.
+    """
+    kinds: dict[tuple[str, str], Any] = {}
+    rows = document.get("undeclared_stores")
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and isinstance(row.get("module"), str) and isinstance(row.get("tables"), dict):
+            kinds.update({(row["module"], table): kind for table, kind in row["tables"].items()})
+    return kinds
+
+
 def baseline_rows(
     document: dict[str, Any], label: str
 ) -> tuple[dict[str, tuple[str, ...]], list[str]]:
@@ -1027,16 +1230,25 @@ def baseline_rows(
                 f"[baseline-schema] {label}: duplicate row for module {module!r}"
             )
             continue
-        tables = raw.get("tables") or []
-        if not isinstance(tables, list) or any(
+        tables = raw.get("tables")
+        if not isinstance(tables, dict) or any(
             not isinstance(item, str) for item in tables
         ):
             errors.append(
-                f"[baseline-schema] {label}[{module}]: tables must be a list of "
-                "strings"
+                f"[baseline-schema] {label}[{module}]: tables must give each "
+                "table its kind, as in `orders: history`"
             )
-            tables = []
-        rows[module] = tuple(sorted(str(item) for item in tables))
+            tables = {}
+        for table, kind in tables.items():
+            if baseline_record(kind) is None:
+                errors.append(
+                    f"[baseline-schema] {label}[{module}]: {table} has {kind!r} "
+                    "for its kind. Read the statements that change the table and "
+                    f"write one of {sorted(_BASELINE_RECORDS)}, or `current-state "
+                    "from <a history of this module>`. A working-record needs a "
+                    "declaration, which gives its reason"
+                )
+        rows[module] = tuple(sorted(tables))
     return rows, errors
 
 
@@ -1234,6 +1446,11 @@ def check(
         rows, row_errors = baseline_rows(document, baseline_path.name)
         errors.extend(row_errors)
         errors.extend(
+            f"[baseline-schema] {baseline_path.name}[{module}]: {problem}"
+            for module, changes in baseline_changes(document).items()
+            for problem in change_errors(changes)
+        )
+        errors.extend(
             compare_to_baseline(detected, declared_modules, rows, baseline_path)
         )
 
@@ -1269,7 +1486,11 @@ def render_baseline(
 ) -> str:
     """Render the baseline YAML, preserving reviewed metadata.
 
-    New rows carry only evidence -- the module and the tables it creates. The
+    A table keeps the kind that its row gives it (AD-1455). A new one gets a
+    blank, which fails ``--check``: a kind is read from the statements, and this
+    script does not guess it.
+
+    Beside that a row carries only evidence -- the module and its tables. The
     review fields live once at document level: every row here means the same
     thing (a store that predates the registry), so per-row rationales would be
     fifty copies of one sentence, and a field that is always the same sentence
@@ -1277,6 +1498,8 @@ def render_baseline(
     fails ``--check`` on purpose.
     """
     previous = previous or {}
+    kinds = baseline_kinds(previous)
+    changes = _row_changes(previous)  # AD-1456: a row keeps its answers; the scan reports one that fits no statement
     review = previous.get("review")
     if not isinstance(review, dict):
         review = {"owner": "", "rationale": "", "review_by": ""}
@@ -1290,7 +1513,11 @@ def render_baseline(
             "review_by": review.get("review_by") or "",
         },
         "undeclared_stores": [
-            {"module": module, "tables": list(detected[module])}
+            {
+                "module": module,
+                "tables": {table: kinds.get((module, table)) or "" for table in detected[module]},
+                **({"changes": changes[module]} if module in changes else {}),
+            }
             for module in sorted(set(detected) - declared_modules)
         ],
     }
@@ -1303,6 +1530,14 @@ def render_baseline(
         "#   python scripts/check_store_registry.py --update-baseline\n"
         "# A blank review.owner/rationale/review_by fails --check on purpose.\n"
         "# Declaring a store means DELETING its row here in the same commit.\n"
+        "#\n"
+        "# Each table has its kind (AD-1455): history, history with removals,\n"
+        "# current-state, or current-state from <a history of this module>. A new\n"
+        "# table gets a blank one, which fails --check: read the statements that\n"
+        "# change it, then write the kind here.\n"
+        "#\n"
+        "# A row answers under changes for each statement that removes rows of a\n"
+        "# history of its module (AD-1456): table, verb, place, statements, reason.\n"
     )
     body = yaml.safe_dump(
         document,
@@ -1367,7 +1602,16 @@ def main(argv: list[str] | None = None) -> int:
         index = build_symbol_index(src_root)
         detected = detect_stores(index)
         declared = _declared_modules_for_baseline(src_root, index)
-        document, _ = load_baseline(baseline_path)
+        document, problems = load_baseline(baseline_path)
+        if document is None and baseline_path.is_file():
+            # It does not parse or is no mapping. A new one would lose each kind and the review block (AD-1455).
+            for problem in problems:
+                print(f"  - {problem}", file=sys.stderr)
+            print(
+                f"{baseline_path.as_posix()} was left as it is; repair it and run this again",
+                file=sys.stderr,
+            )
+            return 1
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         baseline_path.write_text(
             render_baseline(detected, declared, document), encoding="utf-8"
