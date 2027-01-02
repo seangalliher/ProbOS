@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1460 -- an invitation is counted on the thread and never on the member (2027-01-02, #2343)
+
+**Decision.** Before a Captain's question in a group chat ends, at most two members who were not heard are asked once. A thread has one such round in its life. The thread's row keeps how many were asked; nothing keeps who.
+
+**Where.** The facilitator of AD-915 only ranks one round. The fan-out that calls it knows when the exchange ends and whom it asked, so the hook is there. The Ward Room has no such point.
+
+**Whom.** The words of the question against the post record: title, department and work. It costs no model call, reads no private memory and can be explained. Trust was rejected, because the facilitator's own ranking would have brought it in.
+
+**The ceiling and free time.** Neither is enforced in the ship yet (AD-1395). The ledger of AD-1393 is asked and not charged, so it is no cap over several threads, and without it nobody is invited. Admission with a charge and a refund belongs to the one gate of AD-1395. Free time is a running cycle of cause `free`.
+
+**No mark and no link to trust.** A declined invitation ends the member's turn right after the model's answer, before all that reads a turn as work. The round stands after the two trust readers of the fan-out, and the episode of an invited reply is marked, so that no dream learns from it.
+
+**Rejected.** A guard at each place that a decline could mark; a table or a journal row for each invitation; a round that follows on the invited replies; a model that chooses; a hook in the Ward Room.
+
 ### AD-1459 -- the fingerprint of a view is the set of labels in its receipt (2027-01-02, #2325)
 
 **Decision.** Each source in a receipt has a label made of the ids of the items that were shown. Two views are equal where their labels are equal, source by source. There is no number for the whole view: the newest events differ between nearly all thinks, so one number would differ too and would not say where.

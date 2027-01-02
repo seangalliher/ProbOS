@@ -1,5 +1,15 @@
 # ProbOS Progress
 
+**AD-1460 (2027-01-02), #2343 -- a quiet member is invited once before a group chat ends.** Slice 1 of two; slice 2 (show a member when its contribution mattered) waits for #2325.
+- **Why.** In a room of five or more crew one member speaks in each round, and a question ends after a few. A member whose work bears on it may never be asked.
+- **What.** After the last round of a Captain's question, at most two members who were not heard are asked once, each about its own work. The choice uses the words of the post records and no model.
+- **Limits.** One such round in the life of a thread; nobody in a free think or a game; nobody whom AD-1393's ledger would refuse a reaction (it is asked and not charged, so this is no cap over several threads; that waits for AD-1395); not in task rooms, live calls or rooms that an agent created. The Ward Room is left out: nothing there says when a thread ends.
+- **Nothing to add.** It is a full answer, and the member's turn ends there: no memory, confidence, skill, strategy, clinical or trust record of it. As in each group turn, a question with a word such as "sleep" or "offline" makes the member look at its own telemetry before it answers, and that snapshot stays. The thread keeps how many were asked, without a name.
+- **An answer earns nothing.** It is kept as a memory, and no dream learns from its episode.
+- **Setting.** `group_chat.quiet_voices`, off by default; `invite` needs `cognitive_journal.crew_attention_shadow: true`.
+- **Count.** `GET /api/threads/invitation-totals`: threads, asked, added. Not per member.
+- **Shown by.** `tests/test_ad1460_quiet_voices.py`.
+
 **AD-1459 (2027-01-02), #2325 -- a receipt names what the agent added itself, and equal views have equal labels.** Slice S3 of three, the last; it ends #2325.
 - **Why.** A receipt said how many posts a think was shown and not whether two thinks were shown the same ones. It was silent about memories, orders and what an agent reads for itself.
 - **Label.** One new column, `label`: equal for two receipts that were shown the same items of a source, by id. The labels of a receipt, source by source, are the fingerprint of the view. It is made of ids, never of text, and is no proof.
