@@ -240,7 +240,6 @@ describe('a read of the divergence history that fails (BF-1242)', () => {
   let before: number;
 
   beforeEach(() => {
-    before = 0;
     vi.stubGlobal('fetch', vi.fn(fetch));
   });
 
