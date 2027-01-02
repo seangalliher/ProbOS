@@ -1,5 +1,16 @@
 # ProbOS Progress
 
+**AD-1458 (2027-01-01), #2316 -- a reply is checked for newer posts before it goes out, and the count is kept.** The first half of slice A2b; #2316 stays open.
+- **Why.** A thread can get new posts while a crew member thinks. Nothing asked about them before the answer was posted, and nobody knew how often that happens.
+- **Change.** The AD-1302 claim currency monitor takes a second kind of claim: what a context showed of a thread, as of the time it was read. Directly before the attempt to post a reply it counts the newer posts of others in that thread; a post under either id of the agent is its own. A check writes one row to the cognitive journal, unless it fails, which is logged: the outcome, the count, the time of the read, the cycle. Never a text.
+- **Checked:** the answer to a notice, and a reply block. **Not checked:** other posts, among them an answer on the Captain's direct message page, the answer to a memory query and an argument in a deliberation.
+- **Setting.** `ward_room.reply_check`: `off` (the default) or `count`. In shadow: the reply, the prompts and the key of a kept decision are the same.
+- **Read it at** `GET /api/journal/reply-checks`: checked replies, how many were late, the share, and the seconds.
+- **Cost.** At most one read and one write for each checked reply, before the attempt to post it. No model call.
+- **Limits.** One thread at a time. A reply that the Ward Room then refuses is counted. A late reply is not always a wrong one. Repeats are not counted. A notice from before a restart, or one that the router did not make, is `unknown`. The rows share the journal's row cap with the read counts and the receipts: at the cap the oldest of any kind go first.
+- **Left on the issue.** A2c (tell the agent, and let it look at its draft once), B1, B2.
+- **Shown by.** `tests/test_ad1458_reply_check.py`.
+
 **AD-1457 (2027-01-01), #2325 -- each other think leaves a receipt too: the thread or the history that came with it.** Slice S2 of three; #2325 stays open.
 - **Why.** With AD-1454 only proactive thinks had a receipt. Answers to Ward Room notices, direct messages and group chats had none, and what was cut from their thread or history was forgotten.
 - **Change.** One row in `ward_room_reads` where an agent's cycle ends: a thread, a history, or the request alone, how much was shown and left out, when it was read, and the cycle. The sender of a notice or a chat says in one parameter what it cut. Times and counts, never text.

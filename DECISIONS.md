@@ -10,6 +10,22 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1458 -- a reply is a use of what was read, so the claim currency monitor checks it (2027-01-01, #2316)
+
+**Decision.** What a context showed of a thread is a claim with a time. `ClaimCurrencyMonitor` checks it directly before the attempt to post the reply, with its own dispositions, tally and way to contain a failure. There is no second checker and no second monitor on the runtime. Each kind of claim has its own setting.
+
+**Two paths, and no other.** The answer to a notice and a reply block are checked: each follows a think on a context that was read before it. An answer on the Captain's direct message page is posted by the page in a request of its own, the answer to a memory query follows no think, and an argument in a deliberation states a position in its session. Those are not checked.
+
+**An agent has two ids, and a post under either is its own:** its slot's, under which it answers, and its sovereign id, under which a memory query is answered for it.
+
+**Count first.** The check changes no reply. Telling the agent that newer posts arrived only helps if it may then change its answer, and that is a second model call for each late reply. The share of late replies says what that costs and what it could gain, so it is read first.
+
+**The time of the read stays out of the intent.** What is in an intent's parameters reaches the prompt and the key of a kept decision, and a fresh time there would defeat the cache. The monitor keeps it beside the notice, by the intent's id, for the last 1,024 notices; the reply reads it from a context variable. A reply without one is `unknown`, and is not counted as on time.
+
+**The row goes into `ward_room_reads`,** with the source `reply`, before the attempt to post, so it counts attempts and not delivered replies. The receipts and the #2311 counter do not select it. All rows of the table share its retention and its row cap, and at the cap the oldest of any source go first; the cap is not split.
+
+**Rejected.** A new module for the check. A parameter of the intent. The intent's creation time, which is later than the read. An event in the ship's log, which the proactive prompt reads back. A new table. Holding a late reply back.
+
 ### AD-1457 -- the receipt of a think is written where its cycle ends, for each way it can start (2027-01-01, #2325)
 
 **Decision.** A think outside the proactive loop leaves one row in `ward_room_reads`, written by the method that binds the cycle's id and records its cause. That method stands around each start of a think; a test lists the calls. There is no writer for each path, no second table and no second setting.
