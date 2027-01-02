@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1222 -- A member whose list of sources is not known has no SOURCES buttons (2027-01-02, #2034 F503)
+- **The rule.** In Settings, Perception, the page does not guess a crew member's sources. While it knows no list for him, his row says "not known. Press REFRESH DEVICES." in place of CAMERA and SCREEN, and nothing is sent. An empty list is a list. The vessel's default is a list of both sources, so a missing list is not that default.
+- **Reading again.** REFRESH DEVICES reads the sources too.
+- **What it does not cover.** The text gives no cause, and it also shows while the first read has no answer yet. A member whom every answer leaves out cannot be changed there. Lists from reads and from confirmed presses are applied in the order in which they come, as before. So a read that began before a press and is answered after its confirmation can put the older list back, and REFRESH DEVICES is one more way to start such a read. The page cannot tell which list is newer. The order in which the vessel stores two writes is not settled either (F491).
+
 ### AD-1459 -- the fingerprint of a view is the set of labels in its receipt (2027-01-02, #2325)
 
 **Decision.** Each source in a receipt has a label made of the ids of the items that were shown. Two views are equal where their labels are equal, source by source. There is no number for the whole view: the newest events differ between nearly all thinks, so one number would differ too and would not say where.
