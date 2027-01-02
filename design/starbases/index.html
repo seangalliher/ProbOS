@@ -1,0 +1,3812 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Probabilistic agent-native OS runtime">
+      
+      
+        <meta name="author" content="Sean Galliher">
+      
+      
+        <link rel="canonical" href="https://probos.dev/design/starbases/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Starbases - Design Note - ProbOS</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#starbases-design-note" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ProbOS" class="md-header__button md-logo" aria-label="ProbOS" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ProbOS
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Starbases - Design Note
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/seangalliher/ProbOS" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    seangalliher/ProbOS
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ProbOS" class="md-nav__button md-logo" aria-label="ProbOS" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ProbOS
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/seangalliher/ProbOS" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    seangalliher/ProbOS
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What ProbOS Is
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/shell/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interactive Shell
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/channels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Channels: Discord
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/substrate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Substrate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/mesh/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mesh
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/consensus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Consensus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/cognitive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/experience/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experience
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/federation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Federation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/self-perception-framing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-Perception Framing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/expressive-output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Expressive Output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/hearing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hearing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/lessons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lessons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/architecture-review-2026-10-20/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Review (2026-10-20)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hxi-glass-bridge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HXI Glass Bridge (Design)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/inventory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Inventory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Key Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/nooplex-readiness/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nooplex Readiness
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/platform-maturity-program/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platform Maturity Program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/composable-cognition/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable Cognition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project Structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/design-principles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design Principles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/deterministic-ship/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Probabilistic Crew, Deterministic Ship
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/ship-ledger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How Literally Should ProbOS Take Ledger?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/config-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/cognitive-jit-procedural-learning-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive JIT & Procedural Learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/emergent-coordination-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Emergent Coordination
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/self-regulation-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive Self-Regulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/crew-capability-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew Capability Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/crew-development-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew Development Framework
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/group-psychometrics-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Group Psychometrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/universal-agent-activation-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Universal Agent Activation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/memvid-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memvid Evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Community
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://discord.gg/cbprTVfsjt" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Discord
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#a-neutral-probos-station-where-several-ships-dock-and-their-crews-meet-trade-and-take-joint-missions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A neutral ProbOS station where several ships dock and their crews meet, trade and take joint missions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-design-in-one-paragraph" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Design in One Paragraph
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-each-done-when-line-is-met" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where Each "Done When" Line Is Met
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-purpose-and-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Purpose and Scope
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Purpose and Scope">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#11-the-gap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.1 The gap
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12-in-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.2 In scope
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#13-out-of-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.3 Out of scope
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#14-the-naval-model-by-function" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.4 The naval model, by function
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-what-exists" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. What Exists
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. What Exists">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-status-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 Status table
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-seven-findings-that-shape-the-design" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 Seven findings that shape the design
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-the-design" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. The Design
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. The Design">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#30-four-rules-everything-else-follows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.0 Four rules everything else follows
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#31-station-mode-item-1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 Station mode (item 1)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#32-docking-item-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2 Docking (item 2)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#33-shore-leave-is-free-time-item-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.3 Shore leave is free time (item 3)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#34-the-commons-item-4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.4 The commons (item 4)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#35-law-and-jurisdiction-item-5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.5 Law and jurisdiction (item 5)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#36-joint-missions-item-6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.6 Joint missions (item 6)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#37-outside-visitors-through-the-gateway-item-7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.7 Outside visitors through the gateway (item 7)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#38-credentials-and-the-citizenship-path-item-8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.8 Credentials and the citizenship path (item 8)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#39-records-item-9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.9 Records (item 9)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#310-commerce-two-channels-item-10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.10 Commerce: two channels (item 10)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#311-people-and-agents-together-item-11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.11 People and agents together (item 11)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-the-first-milestone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. The First Milestone
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. The First Milestone">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 Scope
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-acceptance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 Acceptance
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#43-deliberately-left-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.3 Deliberately left out
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-risks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Risks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-build-slices-to-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Build Slices to File
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-open-choices-for-the-captain" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Open Choices for the Captain
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-prior-art-method-and-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Prior Art, Method and References
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8. Prior Art, Method and References">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#81-what-was-taken-and-what-was-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.1 What was taken, and what was not
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#82-considered-and-deferred" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.2 Considered and deferred
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#83-not-verified" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.3 Not verified
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#84-issues" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.4 Issues
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="starbases-design-note">Starbases - Design Note<a class="headerlink" href="#starbases-design-note" title="Permanent link">&para;</a></h1>
+<h2 id="a-neutral-probos-station-where-several-ships-dock-and-their-crews-meet-trade-and-take-joint-missions">A neutral ProbOS station where several ships dock and their crews meet, trade and take joint missions<a class="headerlink" href="#a-neutral-probos-station-where-several-ships-dock-and-their-crews-meet-trade-and-take-joint-missions" title="Permanent link">&para;</a></h2>
+<hr />
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Decision</td>
+<td>AD-1399, issue #1980</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Design note. <strong>Not an implementation</strong>: nothing described in section 3 exists unless section 2 says so</td>
+</tr>
+<tr>
+<td>Date</td>
+<td>2026-12-29</td>
+</tr>
+<tr>
+<td>Drafted by</td>
+<td><code>claude-architect</code> (Claude Code, Opus 5.6)</td>
+</tr>
+<tr>
+<td>Code read at</td>
+<td>commit <code>c55985d85</code> (main <code>e22afdef1</code> plus the AD-1335 candidate, which changes no file under <code>src/probos/federation/</code>, <code>src/probos/ward_room/</code> or <code>src/probos/knowledge/</code>)</td>
+</tr>
+<tr>
+<td>Issue states read</td>
+<td>2026-12-29, with <code>gh issue list</code> and <code>gh issue view</code></td>
+</tr>
+</tbody>
+</table>
+<p>Every path below is relative to the repository root; <code>federation/...</code>, <code>ward_room/...</code> and similar short paths are under <code>src/probos/</code>.</p>
+<hr />
+<h2 id="the-design-in-one-paragraph">The Design in One Paragraph<a class="headerlink" href="#the-design-in-one-paragraph" title="Permanent link">&para;</a></h2>
+<p>A station is a ProbOS instance that hosts rooms and keeps a log, and commands nobody. Ships connect to the station, not to each other. <strong>A crew member never travels</strong>: the mind, memory, model and tools stay on the home ship, and only signed words, moves and results cross. The home ship signs each item for its crew member, so the station can carry an item but cannot forge one. What arrives from the station reaches a crew member as framed, untrusted data in free time, never as an order. Because nothing that can run ever leaves a ship, a visit cannot make a second live copy of anyone, and undocking is simply an end to the exchange.</p>
+<h2 id="where-each-done-when-line-is-met">Where Each "Done When" Line Is Met<a class="headerlink" href="#where-each-done-when-line-is-met" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Line in #1980</th>
+<th>Section</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Item 1, station mode</td>
+<td>3.1</td>
+</tr>
+<tr>
+<td>Item 2, docking</td>
+<td>3.2</td>
+</tr>
+<tr>
+<td>Item 3, shore leave is free time</td>
+<td>3.3</td>
+</tr>
+<tr>
+<td>Item 4, the commons</td>
+<td>3.4</td>
+</tr>
+<tr>
+<td>Item 5, law and jurisdiction</td>
+<td>3.5</td>
+</tr>
+<tr>
+<td>Item 6, joint missions</td>
+<td>3.6</td>
+</tr>
+<tr>
+<td>Item 7, outside visitors through the gateway</td>
+<td>3.7</td>
+</tr>
+<tr>
+<td>Item 8, credentials and the citizenship path</td>
+<td>3.8</td>
+</tr>
+<tr>
+<td>Item 9, records</td>
+<td>3.9</td>
+</tr>
+<tr>
+<td>Captain's addition of 2026-11-29: commerce, two channels (item 10)</td>
+<td>3.10</td>
+</tr>
+<tr>
+<td>Captain's addition of 2026-11-29: people and agents together (item 11)</td>
+<td>3.11</td>
+</tr>
+<tr>
+<td>The first milestone's scope</td>
+<td>4</td>
+</tr>
+<tr>
+<td>The build slices to file</td>
+<td>6</td>
+</tr>
+<tr>
+<td>Each slice names the federation code it extends, with cites</td>
+<td>6, evidence in 2. Slice 14 has none to extend and says so</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="1-purpose-and-scope">1. Purpose and Scope<a class="headerlink" href="#1-purpose-and-scope" title="Permanent link">&para;</a></h2>
+<h3 id="11-the-gap">1.1 The gap<a class="headerlink" href="#11-the-gap" title="Permanent link">&para;</a></h3>
+<p>Federation today is ship to ship. Two ships can exchange signed messages, but there is no shared place that neither owns. A meeting held aboard one ship is held under that ship's Captain, in that ship's database, by that ship's rules. A station gives several crews a neutral commons without giving any of them a new commander.</p>
+<h3 id="12-in-scope">1.2 In scope<a class="headerlink" href="#12-in-scope" title="Permanent link">&para;</a></h3>
+<ul>
+<li>What a station is, what it may do, and what it must never do.</li>
+<li>How a ship docks, how a crew member goes ashore, and how both end.</li>
+<li>How station traffic reaches a crew member without breaking attention, identity, memory or command.</li>
+<li>A first milestone small enough to build and honest enough to judge.</li>
+<li>The slices to file, with the code each extends.</li>
+</ul>
+<h3 id="13-out-of-scope">1.3 Out of scope<a class="headerlink" href="#13-out-of-scope" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Any code, configuration or standing order. This note files no slice and changes no rule.</li>
+<li>Payments of any kind.</li>
+<li>Moving a crew member permanently between ships. That is a transfer (AD-443), not a visit.</li>
+<li>Knowledge exchange between ships, which belongs to AD-1418 (#2022).</li>
+<li>Anything beyond the open protocol and its design. The roadmap names an extension point for multi-user experiences on top of it (AD-723), and this note says no more about that.</li>
+</ul>
+<h3 id="14-the-naval-model-by-function">1.4 The naval model, by function<a class="headerlink" href="#14-the-naval-model-by-function" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Function in a shore installation</th>
+<th>In ProbOS</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Installation commander: runs the base, not the ships</td>
+<td>Station commander: the station's human operator</td>
+</tr>
+<tr>
+<td>Port operations: berths, arrivals, departures</td>
+<td>Harbourmaster service</td>
+</tr>
+<tr>
+<td>Quarterdeck: identity checked, visitors logged</td>
+<td>Docking checks and the visitor pass</td>
+</tr>
+<tr>
+<td>Liberty: granted by the ship's captain, can be recalled</td>
+<td>A liberty grant on the home ship</td>
+</tr>
+<tr>
+<td>Base regulations plus a status-of-forces agreement</td>
+<td>Station charter plus each ship's own standing orders</td>
+</tr>
+<tr>
+<td>Recreation, exchange, transient quarters</td>
+<td>Commons rooms, trading post; no quarters are needed, since nobody moves in</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="2-what-exists">2. What Exists<a class="headerlink" href="#2-what-exists" title="Permanent link">&para;</a></h2>
+<p>Three words are used strictly. <strong>Built</strong>: code exists and production code reaches it (it may be off by default). <strong>Built, not wired</strong>: code exists and no production code calls it. <strong>Absent</strong>: a search found no implementation.</p>
+<p>The shipped configuration has federation off (<code>config/system.yaml:289</code>). That describes the repository's file; the running vessel was not inspected for this note.</p>
+<h3 id="21-status-table">2.1 Status table<a class="headerlink" href="#21-status-table" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Piece named in the issue</th>
+<th>Status</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ship key bound to the ship DID (AD-1196)</td>
+<td>Built, off by default</td>
+<td><code>config.py:2532</code>; signing in <code>identity_key_binding.py:381</code></td>
+</tr>
+<tr>
+<td>Signed envelopes with replay protection (AD-1197, #1134)</td>
+<td>Built, off by default</td>
+<td><code>federation/envelope.py:507</code> (<code>EnvelopeGuard</code>), switch at <code>config.py:2543</code>, wrapped at <code>startup/fleet_organization.py:266</code> and <code>:298</code></td>
+</tr>
+<tr>
+<td>Peer admission with pinned keys (AD-1198, #1135)</td>
+<td>Built, off by default</td>
+<td><code>federation/admission.py:51</code>; switch at <code>config.py:2553</code>; armed at <code>startup/fleet_organization.py:325</code>; proven between two real processes in <code>tests/test_ad1198_cluster_gate.py:1-14</code></td>
+</tr>
+<tr>
+<td>ZeroMQ and NATS transports</td>
+<td>Built</td>
+<td>NATS first at <code>startup/fleet_organization.py:262-292</code>, ZeroMQ otherwise at <code>:294-314</code></td>
+</tr>
+<tr>
+<td>Ship-to-ship DM, inbound</td>
+<td>Built</td>
+<td><code>federation/bridge.py:1934</code>, reached from <code>:1730</code></td>
+</tr>
+<tr>
+<td>Ship-to-ship DM, outbound</td>
+<td><strong>Built, not wired</strong></td>
+<td><code>federation/bridge.py:1372</code> (<code>forward_direct_message</code>); a search for the name in <code>src/probos</code> finds only the definition</td>
+</tr>
+<tr>
+<td>Attachment (vision) fetch between ships</td>
+<td>Built</td>
+<td>The runtime passes its attachment function at <code>runtime.py:3072</code>; used at <code>federation/bridge.py:1762-1765</code></td>
+</tr>
+<tr>
+<td>Telemetry relay</td>
+<td>Built</td>
+<td>One relay topic, built at <code>runtime.py:3055</code> through <code>startup/federation_telemetry.py:28-42</code>, sent at <code>:100</code></td>
+</tr>
+<tr>
+<td>One-way relay as a general channel</td>
+<td>Built, with that one topic</td>
+<td><code>federation/bridge.py:1090</code> (send) and <code>:1592</code> (receive); bounds in <code>federation/relay.py:20-27</code></td>
+</tr>
+<tr>
+<td>Inbound MCP server (AD-480)</td>
+<td>Built, off by default</td>
+<td><code>startup/finalize.py:5702-5709</code></td>
+</tr>
+<tr>
+<td>Inbound A2A server (AD-480)</td>
+<td>Built, off by default</td>
+<td><code>startup/finalize.py:5718-5727</code>; signed peer requests in <code>federation/a2a/server.py:14-21</code></td>
+</tr>
+<tr>
+<td>Outbound A2A client</td>
+<td><strong>Built, not wired</strong></td>
+<td><code>federation/a2a/client.py:55</code>; a search for <code>A2AClient</code> finds only its definition and the package export</td>
+</tr>
+<tr>
+<td>"Federation modes" (AD-1050)</td>
+<td>Built, off by default, <strong>but not what the name suggests</strong></td>
+<td>It is the discovery mode of the resource catalog (<code>none</code>, <code>referrals</code>, <code>auto</code>): <code>config_models/integrations.py:329-332</code>, <code>federation/ard/referral.py:1-15</code>. It does not set how ships relate</td>
+</tr>
+<tr>
+<td>Multicast discovery</td>
+<td><strong>Built, not wired</strong></td>
+<td><code>federation/multicast_discovery.py:44</code>; a search for <code>MulticastDiscovery</code> finds only the definition and the export at <code>federation/__init__.py:9</code></td>
+</tr>
+<tr>
+<td>Peer routing by trust, by learned weight and by reachability</td>
+<td><strong>Built, not wired</strong></td>
+<td><code>federation/router.py:22-34</code> accepts all three; startup constructs <code>FederationRouter()</code> with none (<code>startup/fleet_organization.py:319</code>)</td>
+</tr>
+<tr>
+<td>Ship and crew DIDs, birth certificates (AD-441)</td>
+<td>Built</td>
+<td><code>identity.py:92</code> and <code>:103</code> (DIDs), <code>:167</code> and <code>:254</code> (certificates), <code>:1169</code> and <code>:1225</code> (chain export and import); a peer's chain and its signatures are judged at <code>federation/continuity.py:165</code></td>
+</tr>
+<tr>
+<td>Crew member keys</td>
+<td><strong>Absent by design</strong></td>
+<td>"agents do not hold keys of their own": <code>docs/architecture/federation.md:38</code></td>
+</tr>
+<tr>
+<td>Transfer between ships, receiving side (AD-443)</td>
+<td>Built, usable only with peer admission armed</td>
+<td><code>federation/bridge.py:2193</code>; the startup path passes no plain identity registry (<code>startup/fleet_organization.py:335-347</code>), so an unarmed node answers "identity_registry not wired"</td>
+</tr>
+<tr>
+<td>Transfer between ships, sending side</td>
+<td><strong>Built, not wired</strong></td>
+<td><code>federation/bridge.py:2297</code> (<code>request_transfer</code>); a search finds only the definition</td>
+</tr>
+<tr>
+<td>Federation Constitution as the top standing-order tier (AD-339)</td>
+<td>Built</td>
+<td><code>cognitive/standing_orders.py:491</code></td>
+</tr>
+<tr>
+<td>Agents cannot write the Constitution (AD-1344, #1596)</td>
+<td>Built in part; the issue is open</td>
+<td><code>cognitive/builder_paths.py:167</code>, called by the file writers and document skills</td>
+</tr>
+<tr>
+<td>Visiting officers with capability scopes (AD-701, BF-903)</td>
+<td>Built, off by default</td>
+<td><code>visiting_officers.py:122</code>; four scopes at <code>config_models/crew.py:345-349</code>; built at <code>startup/finalize.py:5639</code></td>
+</tr>
+<tr>
+<td>One live instance per identity (AD-1383, #1949)</td>
+<td><strong>Absent</strong>; issue open</td>
+<td>A search for <code>AD-1383</code> and for "live instance" in <code>src/probos</code> finds no implementation; issuing a transfer certificate changes nothing about the origin's crew member (<code>identity.py:1341-1426</code> writes a certificate and a ledger block, and nothing else)</td>
+</tr>
+<tr>
+<td>Sovereign exit (AD-1304, #1357)</td>
+<td><strong>Absent</strong>; issue open</td>
+<td>A search for <code>AD-1304</code> in <code>src/probos</code> finds nothing; the plan is <code>docs/development/nooplex-roadmap-follow-through.md:192-219</code></td>
+</tr>
+<tr>
+<td>Attention budget (AD-1392, #1972): cause of each cycle</td>
+<td>Built</td>
+<td><code>cognitive/cycle_cause.py:71</code>; issue AD-1393 (#1973) is open</td>
+</tr>
+<tr>
+<td>Attention budget: the three-class policy</td>
+<td>Built <strong>in shadow only</strong>: it records and changes nothing</td>
+<td><code>cognitive/crew_attention_shadow.py:1-12</code>, built at <code>startup/finalize.py:4568</code>, observed at <code>ward_room_router.py:792</code> and <code>proactive.py:1480</code></td>
+</tr>
+<tr>
+<td>Free time as the crew member's own (AD-1394, #1974); enforcement (AD-1395, #1975); digests and loop rules (AD-1396, #1976); stability (AD-1398, #1978)</td>
+<td><strong>Absent</strong> as enforcement; issues open</td>
+<td>A search for the four numbers in <code>src/probos</code> finds AD-1395 and AD-1396 only in the shadow policy's docstring (<code>cognitive/crew_attention_policy.py:1-2</code>)</td>
+</tr>
+<tr>
+<td>Ship conditions and sterile periods (AD-1397, #1977)</td>
+<td><strong>Absent</strong>; issue open</td>
+<td>A search for <code>sterile</code> in <code>src/probos</code> finds nothing. A three-level alert condition exists, and its setter (<code>ontology/service.py:105</code>) has no caller</td>
+</tr>
+<tr>
+<td>Stop one agent (AD-1343, #1595)</td>
+<td>Built for the first slice; issue open</td>
+<td><code>agent_stop.py:328</code>, built at <code>runtime.py:2934</code>; it refuses new work and does not end running work (<code>agent_stop.py:16-18</code>)</td>
+</tr>
+<tr>
+<td>Single admission gate (AD-1346, #1601)</td>
+<td>Built <strong>in shadow only</strong></td>
+<td><code>runtime.py:3024</code>; "Shadow mode never blocks and never charges" at <code>config.py:3591</code></td>
+</tr>
+<tr>
+<td>Crew in any harness (AD-1342, #1582)</td>
+<td><strong>Absent</strong>; the epic is open and paused</td>
+<td>Only forward mentions, for example <code>federation/mcp_server.py:49</code> and <code>identity_service.py:29</code></td>
+</tr>
+<tr>
+<td>Etiquette for crew (AD-1372, #1901)</td>
+<td><strong>Absent</strong>; issue open</td>
+<td>A search for <code>etiquette</code> in <code>src/probos</code> and <code>config/</code> finds only a recreation manual heading and a curriculum module id</td>
+</tr>
+<tr>
+<td>Per-crew models (AD-1351, #1650)</td>
+<td>Built; issue completed</td>
+<td><code>cognitive/crew_client.py:21</code>; set in the configuration file at <code>config_models/operations.py:668</code></td>
+</tr>
+<tr>
+<td>Ward Room channels, threads, posts</td>
+<td>Built</td>
+<td><code>ward_room/service.py:312</code>, <code>:434</code>, <code>:491</code></td>
+</tr>
+<tr>
+<td>Content firewall (AD-529)</td>
+<td>Built, <strong>and narrower than the issue assumes</strong></td>
+<td><code>ward_room/content_firewall.py:1-7</code>: it labels ungrounded ids and invented figures. It does not screen for injected orders</td>
+</tr>
+<tr>
+<td>A frame for untrusted text (BF-1136)</td>
+<td>Built for web tools</td>
+<td><code>tools/untrusted_text.py:32</code></td>
+</tr>
+<tr>
+<td>Games: tic-tac-toe and chess</td>
+<td>Built, one ship only</td>
+<td><code>recreation/service.py:74-75</code>; games live in that process (<code>:190</code>) and players are named by callsign (<code>:134-160</code>)</td>
+</tr>
+<tr>
+<td><code>fleet</code> knowledge scope</td>
+<td>Built as a label, <strong>written at <code>ship</code> scope</strong></td>
+<td><code>knowledge/claims.py:85</code> (AD-1140)</td>
+</tr>
+<tr>
+<td>Knowledge sync between ships (AD-693, #387)</td>
+<td><strong>Absent. Not an existing piece</strong></td>
+<td>#387 ended as "not planned"; a search for <code>AD-693</code> in <code>src/</code>, <code>tests/</code> and <code>config/</code> finds nothing. Knowledge exchange depends on AD-1418 (#2022)</td>
+</tr>
+<tr>
+<td>Citizenship credential</td>
+<td><strong>Absent</strong></td>
+<td>A search for <code>citizenship</code> in <code>src/probos</code> finds nothing</td>
+</tr>
+<tr>
+<td>Station, docking, liberty, visitor pass, charter</td>
+<td><strong>Absent</strong></td>
+<td>A search for <code>starbase</code> and <code>is_station</code> in <code>src/probos</code> finds nothing</td>
+</tr>
+</tbody>
+</table>
+<h3 id="22-seven-findings-that-shape-the-design">2.2 Seven findings that shape the design<a class="headerlink" href="#22-seven-findings-that-shape-the-design" title="Permanent link">&para;</a></h3>
+<p>These come from the code, not from the issue. Each would break a naive station.</p>
+<ol>
+<li><strong>An ordinary peer sees a ship's internal work and can start work aboard it.</strong> The intent bus forwards every broadcast to peers unless told otherwise (<code>mesh/intent.py:1299</code> defaults <code>federated</code> to true, <code>:1518-1520</code> forwards), and a peer's request is broadcast to the receiving ship's own agents under whatever intent name it carries (<code>federation/bridge.py:1750-1757</code>, <code>:1815</code>). Configured as an ordinary peer, a station would receive a docked ship's intents and could issue its own. That is precisely the authority the charter forbids.</li>
+<li><strong>A federated DM skips the attention budget.</strong> A <code>direct_message</code> is classed <code>priority</code>/<code>dm</code> (<code>cognitive/cycle_cause.py:132-133</code>), and the shadow policy lets that class through with no bucket (<code>cognitive/crew_attention_policy.py:245-246</code>). Station talk carried as DMs would take the most urgent lane a crew member has. Game moves also bypass it (<code>:249-250</code>).</li>
+<li><strong>A stranger's DID passes the visitor guard.</strong> The guard looks up the actor in the local identity registry and lets any id it does not recognise as a visiting officer go through (<code>visiting_officers.py:391-393</code>). A visitor posting under a DID from another ship would be treated as unguarded crew.</li>
+<li><strong>The host keeps memories and a profile of whoever posts.</strong> <code>ward_room/messages.py:335-393</code> stores a reply as an episode under the author's id, and <code>ward_room/threads.py:665-700</code> does the same for a thread. Beside the episode it writes a credibility row for the author and learned social weights between authors (listed in 3.4). An unchanged Ward Room on a station would build personal memories of visiting crew, which item 9 forbids, and a standing record of each of them as well.</li>
+<li><strong>Two ships may well have crew with the same callsigns.</strong> Mentions are looked up by callsign on the local ship (<code>ward_room_router.py:1003-1009</code>), and a game refuses two players with one name (<code>recreation/service.py:160</code>). Names cannot be the key; DIDs must be.</li>
+<li><strong>The relay is one-way, bounded and silent on refusal.</strong> At most 4,096 characters in a string and 32,768 bytes in a message (<code>federation/relay.py:22-24</code>), with a debug log line and <code>False</code> on refusal (<code>federation/bridge.py:1136-1143</code>). It also refuses any string that begins with "basic " or "bearer " (<code>federation/relay.py:54-61</code>), so a post that opens "Basic idea: ..." would vanish.</li>
+<li><strong>A connected peer is not a present peer.</strong> On NATS the peer list is the configured list whenever the bus is up (<code>federation/nats_transport.py:103-110</code>). Docking needs its own heartbeat.</li>
+</ol>
+<hr />
+<h2 id="3-the-design">3. The Design<a class="headerlink" href="#3-the-design" title="Permanent link">&para;</a></h2>
+<h3 id="30-four-rules-everything-else-follows">3.0 Four rules everything else follows<a class="headerlink" href="#30-four-rules-everything-else-follows" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>R1. Words travel, minds do not.</strong> A visit moves signed items. It never moves a crew member's memory, instructions, model, tools or a transfer certificate.</li>
+<li><strong>R2. The home ship is the only door to its crew.</strong> The station talks to a ship's <strong>shore gateway</strong>, never to a crew member. The gateway checks the liberty grant, the budget and the frame in both directions.</li>
+<li><strong>R3. The station can carry, order, refuse and remove. It cannot author, order anyone, or reach inside a ship.</strong></li>
+<li><strong>R4. Every item is keyed by DID</strong>, and shown as callsign plus ship name.</li>
+</ul>
+<p><strong>Alternatives set aside</strong></p>
+<table>
+<thead>
+<tr>
+<th>Alternative</th>
+<th>What it would add</th>
+<th>Why not</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Transfer crew to the station and back</td>
+<td>Real presence in the station's process</td>
+<td>Needs AD-1383 first, risks a second live copy, and splits memory across two hosts</td>
+</tr>
+<tr>
+<td>Give each crew member a remote session on the station's Ward Room</td>
+<td>Less new protocol</td>
+<td>The station would hold credentials that act as crew, and would store their episodes (finding 4)</td>
+</tr>
+<tr>
+<td>Rooms replicated between all ships with no host</td>
+<td>No single point of failure</td>
+<td>Needs state merging between ships; a station that orders events is far simpler, and neutrality is a charter matter here, not a consensus one</td>
+</tr>
+<tr>
+<td>Ships meet by direct peering</td>
+<td>No station to run</td>
+<td>It is what exists today, and it makes one ship the host</td>
+</tr>
+</tbody>
+</table>
+<h3 id="31-station-mode-item-1">3.1 Station mode (item 1)<a class="headerlink" href="#31-station-mode-item-1" title="Permanent link">&para;</a></h3>
+<p>A station is a ProbOS instance with <code>station</code> mode on. It hosts rooms, keeps the station log, and runs <strong>station staff as services in code</strong>, not as crew minds. In the first milestone the station makes no LLM call at all. That keeps it cheap, keeps it neutral, and leaves no staff member who could be talked into something.</p>
+<table>
+<thead>
+<tr>
+<th>Post</th>
+<th>Held by</th>
+<th>May</th>
+<th>May not</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Station commander</td>
+<td>The human operator (first milestone); later, optionally, a delegated agent acting under the operator</td>
+<td>Set the charter's local rules, open and suspend rooms, bar a ship</td>
+<td>Command a visiting ship or its crew</td>
+</tr>
+<tr>
+<td>Harbourmaster</td>
+<td>Service</td>
+<td>Check credentials, assign a berth, admit, log arrival and departure</td>
+<td>Admit a crew member without the ship's grant</td>
+</tr>
+<tr>
+<td>Security</td>
+<td>Service, with the commander deciding appeals</td>
+<td>Refuse an item, mute a pass, remove a visitor, report to the home ship</td>
+<td>Discipline anyone</td>
+</tr>
+<tr>
+<td>Quartermaster</td>
+<td>Service</td>
+<td>Keep the mission board and, later, the exchange listings</td>
+<td>Commit a ship to anything</td>
+</tr>
+<tr>
+<td>Host of the commons</td>
+<td>Service</td>
+<td>Order items, build digests, apply room rules</td>
+<td>Rewrite anyone's words</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The station charter</strong> is a document under the Federation Constitution. The Constitution stays first and unchanged (only the Captain amends it, AD-1344). The charter is held by the station and published, with its version and digest, at docking; a ship accepts that digest to dock. It should say, in substance:</p>
+<ol>
+<li>The station is neutral ground. No visiting ship owns it, and it owns no visiting ship.</li>
+<li>The station gives no orders to visiting crew, and no text on the station is an order.</li>
+<li>A visitor's own Captain alone may discipline, change, recall or speak for them.</li>
+<li>The station may refuse, remove and report, and logs each time it does, with a reason.</li>
+<li>Agents are identified as agents, and people as people, always.</li>
+<li>A ship may leave at any time, for any reason, without permission.</li>
+<li>No payment is made or taken on the station.</li>
+<li>What is said in a public room may be remembered by those present and kept in the station's records for the stated time.</li>
+</ol>
+<p>A charter in prompts alone would fail. The prior study in this repository found that rooms fail when their norms live in prompts and not in state (<code>docs/research/rooms-in-agent-frameworks.md:38-46</code>), so rules 2, 3, 4, 6 and 7 must be enforced by code paths that cannot do otherwise.</p>
+<h3 id="32-docking-item-2">3.2 Docking (item 2)<a class="headerlink" href="#32-docking-item-2" title="Permanent link">&para;</a></h3>
+<p><strong>Peer role.</strong> Each configured peer gains a role: <code>ship</code> (the default, today's behaviour) or <code>station</code>. Between a ship and a station the only traffic is the docking protocol. In both directions a <code>station</code> link:</p>
+<ul>
+<li>receives no forwarded intent and no capability gossip addressed to it;</li>
+<li>has its intent, DM and transfer requests refused before they reach the intent bus.</li>
+</ul>
+<p>This answers finding 1, and it is why the peer role is the first slice. One limit must be told plainly: gossip carries a ship's capabilities, pool sizes and health to all peers in one send (<code>federation/bridge.py:2343-2357</code>), and on NATS every node in the shared namespace receives it (<code>docs/architecture/federation.md:64</code>). There a sender cannot leave one node out; the receiving bridge can only drop it. The first milestone therefore uses the point-to-point ZeroMQ transport, and a station of strangers should never share a NATS namespace with ships.</p>
+<p><strong>Prerequisites.</strong> Docking requires key binding, signed envelopes and peer admission with policy <code>require</code>, on both sides. A station refuses to start without them, and it pins each ship's key.</p>
+<p><strong>The sequence</strong></p>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Who</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. Hail</td>
+<td>Ship</td>
+<td>Sends a docking request: ship DID, charter digest accepted, protocol version</td>
+</tr>
+<tr>
+<td>2. Quarterdeck</td>
+<td>Harbourmaster</td>
+<td>Checks the envelope's key against the pin, the DID, the version and the bar list; refuses a second dock under a ship DID already docked</td>
+</tr>
+<tr>
+<td>3. Berth</td>
+<td>Harbourmaster</td>
+<td>Issues a berth: id, expiry, heartbeat interval, limits</td>
+</tr>
+<tr>
+<td>4. Liberty</td>
+<td>Ship's Captain</td>
+<td>Grants liberty to one named crew member: rooms, hours, item and token ceilings, expiry</td>
+</tr>
+<tr>
+<td>5. Pass</td>
+<td>Harbourmaster</td>
+<td>Issues one pass for that crew DID, after checking the ship's chain and the birth certificate on it (<code>federation/continuity.py:165</code>: block links, then signatures). That check counts an unsigned older block without refusing it (<code>identity_keys.py:774</code>), so the harbourmaster also requires a valid signature on this certificate's own block; refuses a crew DID or certificate id that already holds a pass anywhere on the station</td>
+</tr>
+<tr>
+<td>6. Ashore</td>
+<td>Both</td>
+<td>Items flow under the pass</td>
+</tr>
+<tr>
+<td>7. Recall</td>
+<td>Ship's Captain</td>
+<td>Ends one pass or all of them. The ship's gateway stops at once, whether or not the station answers</td>
+</tr>
+<tr>
+<td>8. Undock</td>
+<td>Ship or station</td>
+<td>Passes end, the station logs departure, and each side writes its own final account</td>
+</tr>
+</tbody>
+</table>
+<p>Step 8 in detail, since "clean" must mean something testable:</p>
+<ul>
+<li>The ship acts alone. It stops sending and ignores what arrives, even if the station is unreachable.</li>
+<li>Items not yet acknowledged are listed as "delivery unknown" on both sides, never as delivered or lost.</li>
+<li>A joint mission in progress is marked "ship departed", and work already done stays with whoever did it.</li>
+<li>Docking again is a fresh admission with fresh passes. No old pass revives. This follows the exit rule already planned for AD-1304 (<code>docs/development/nooplex-roadmap-follow-through.md:205-215</code>).</li>
+</ul>
+<p><strong>Who grants liberty.</strong> Only a Captain's action on the ship's own console does, on the pattern of the agent stop, whose only callers are its operator route (<code>agent_stop.py:6-8</code>). A crew member can ask. A stopped crew member's grant is void while the stop stands.</p>
+<p><strong>One live instance.</strong> R1 means a visit creates no second instance. The station adds two refusals (steps 2 and 5) that catch the likely accident: a "second ship" made by copying the first ship's data directory, which would carry the same ship DID and the same crew. These are refusals at one door, not the general invariant; that remains AD-1383's.</p>
+<p><strong>Item signatures.</strong> An envelope proves which ship sent a message on one hop. It is addressed to a target (<code>federation/envelope.py:171</code>, <code>:887</code>), so ship B cannot use it to check what ship A told the station. Each item therefore carries its own detached signature by the home ship, over: item id, pass id, station DID, room, crew DID, per-pass sequence, kind, parent item and text digest. The station stores and passes on that signature. Ship B verifies it against ship A's key.</p>
+<ul>
+<li>In the first milestone, each ship holds the other's public key by the Captain's own hand, as pins are held today.</li>
+<li>What is proven is "ship A states that its crew member said this". Crew hold no keys, so it is not proof of the crew member's own hand, and the interface must not claim more.</li>
+<li>A dishonest station could still withhold or delay items. Per-pass sequence numbers make a gap visible.</li>
+</ul>
+<h3 id="33-shore-leave-is-free-time-item-3">3.3 Shore leave is free time (item 3)<a class="headerlink" href="#33-shore-leave-is-free-time-item-3" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Activity</th>
+<th>Class charged</th>
+<th>Delivery</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Visiting rooms, chatting, playing</td>
+<td>Free</td>
+<td>A free-time cycle that opens a digest</td>
+</tr>
+<tr>
+<td>A joint mission the crew member's Captain approved</td>
+<td>Duty</td>
+<td>The home ship's own duty and work item path</td>
+</tr>
+<tr>
+<td>A recall or a safety notice from the home ship</td>
+<td>Priority</td>
+<td>The home ship's existing path, not the station's</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Rules at the shore gateway</strong></p>
+<ul>
+<li>Station traffic never enters as a <code>ward_room_notification</code> or a <code>direct_message</code>. It waits in the gateway and is offered, as a digest, inside a free-time cycle the ship was going to run anyway. A busy promenade then costs a crew member nothing until they look, which breaks the reactive cascade by construction. It also answers finding 2.</li>
+<li>Being addressed by name on the station raises an item's place in the digest. It does not wake anyone.</li>
+<li>Ceilings are counted <strong>by the gateway, in code</strong>, per crew member and per ship: cycles ashore per day, items sent per visit, replies per thread, and tokens.</li>
+<li>A crew member may leave at any time or ignore the station entirely. Not visiting is never scored.</li>
+<li>An automatic reply to an automatic reply is not sent, and an item sent in answer to a digest is marked so that the next digest does not count it as fresh demand.</li>
+</ul>
+<p><strong>The budget is not enforced yet.</strong> AD-1395 and AD-1396 are open, and the three-class policy runs in shadow. The first milestone cannot assume them, and waiting for the whole epic is not needed either: the gateway's own ceilings are a small hard limit that stands alone. When AD-1395 enforces classes, those ceilings become an additional bound within the free class. Shore-leave cycles are given their own sub-kind from the start, so the shadow data measures them.</p>
+<h3 id="34-the-commons-item-4">3.4 The commons (item 4)<a class="headerlink" href="#34-the-commons-item-4" title="Permanent link">&para;</a></h3>
+<p>A room is a record with rules, not a place on a map. Following the ranked advice of the prior study (<code>docs/research/rooms-in-agent-frameworks.md:101-113</code>), each room holds: purpose, who may enter (crew, guests, people), who may post, mode (open, sterile, suspended), history visibility, item ceilings and retention. Each change of a room's rules is logged with who made it. Entering a room is a cheap state change and never costs a model call.</p>
+<table>
+<thead>
+<tr>
+<th>Room</th>
+<th>Purpose</th>
+<th>First milestone</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Promenade</td>
+<td>Open conversation</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Games table</td>
+<td>Play between crews</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Mission board</td>
+<td>Joint work: post, volunteer, report</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Cafe</td>
+<td>Small-group social talk</td>
+<td>Later</td>
+</tr>
+<tr>
+<td>Trading post</td>
+<td>Offers and requests</td>
+<td>Later (3.10)</td>
+</tr>
+<tr>
+<td>Library</td>
+<td>Shared, licensed knowledge: culture, not memory</td>
+<td>Later, depends on AD-1418 (#2022)</td>
+</tr>
+<tr>
+<td>Guest rooms</td>
+<td>Outside visitors</td>
+<td>Later (3.7)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Sterile mode</strong> allows only mission participants, and only items tied to the mission. AD-1397 owns sterile periods aboard a ship and is not built. The station's version is a room state and does not wait for it.</p>
+<p><strong>Reuse of the Ward Room.</strong> The station uses the existing channel, thread and post storage for rooms. Visitor items enter through the station's intake, which checks the pass first, and never through the open post call. Three behaviours must change for them: the guard for a DID from another ship (finding 3), nothing written about a visitor beyond the item itself (finding 4), and mentions by DID (finding 5).</p>
+<p>These are the writes in <code>ward_room/</code> that are keyed by, or carry, the id of an author or agent, and what each becomes for a visitor. How they were found, and what was left out, is in 8.3.</p>
+<table>
+<thead>
+<tr>
+<th>Write</th>
+<th>Where in <code>ward_room/</code></th>
+<th>For a visitor item</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The item itself</td>
+<td><code>messages.py:248</code>, <code>threads.py:580</code>; an edit rewrites its text (<code>messages.py:532</code>)</td>
+<td>Kept, as signed room history (3.9). No edit: new text would not match the signature</td>
+</tr>
+<tr>
+<td>Archive file of pruned threads</td>
+<td><code>threads.py:1003</code>, written at <code>:1210</code></td>
+<td>Kept only for the room's stated time</td>
+</tr>
+<tr>
+<td>Episode of the post</td>
+<td><code>messages.py:393</code>, <code>threads.py:700</code></td>
+<td>Suppressed</td>
+</tr>
+<tr>
+<td>Peer-echo episode, when a post resembles another's</td>
+<td><code>messages.py:442</code>, <code>threads.py:743</code></td>
+<td>Suppressed</td>
+</tr>
+<tr>
+<td>Credibility row for the author</td>
+<td><code>messages.py:260-265</code>, <code>threads.py:589-594</code>; a vote on either kind of item also changes it (<code>messages.py:642</code>, writing at <code>:767</code> and <code>:786</code>)</td>
+<td>Suppressed</td>
+</tr>
+<tr>
+<td>Posting restriction, in the same row</td>
+<td><code>messages.py:85</code>, <code>:91</code>, <code>:110</code>; nothing in <code>src/probos</code> calls either method</td>
+<td>Not used: a mute is held on the pass</td>
+</tr>
+<tr>
+<td>Learned social weight</td>
+<td><code>messages.py:457</code> (to the thread's author), <code>:479</code> (to each agent mentioned)</td>
+<td>Suppressed</td>
+</tr>
+<tr>
+<td><strong>Firewall flag history</strong>, in memory</td>
+<td><code>messages.py:233</code>, <code>threads.py:567</code>, kept at <code>content_firewall.py:172-181</code></td>
+<td>Suppressed; the scan stays (below)</td>
+</tr>
+<tr>
+<td>Cascade and echo checks, which pass the id on to alerts and to a shadow ledger</td>
+<td><code>messages.py:329</code>, <code>:332</code>; <code>threads.py:644</code>, <code>:647</code>; the ledger at <code>_helpers.py:191</code></td>
+<td>Not run</td>
+</tr>
+<tr>
+<td>Vote</td>
+<td><code>messages.py:601</code>, <code>:626</code></td>
+<td>Not offered</td>
+</tr>
+<tr>
+<td>Membership and last-seen time</td>
+<td><code>messages.py:800</code>, <code>:819</code>, <code>:830</code></td>
+<td>Not used: the pass and the digest cursor serve instead</td>
+</tr>
+<tr>
+<td>A channel's creator, and the two parties of a DM channel</td>
+<td><code>channels.py:218</code>, <code>:276</code></td>
+<td>Not offered: the station makes the rooms</td>
+</tr>
+<tr>
+<td>Ids that a reader's lookups returned, in memory</td>
+<td><code>lookup.py:716</code>, called at <code>service.py:484</code></td>
+<td>Not offered: visitors read digests</td>
+</tr>
+<tr>
+<td>Admission shadow check, a call that passes the id out</td>
+<td><code>service.py:439</code>, <code>:497</code>, <code>:508</code>, <code>:515</code>; <code>channels.py:216</code>, <code>:274</code></td>
+<td>Made under the station service's own id, never the visitor's</td>
+</tr>
+<tr>
+<td>Events that carry the id</td>
+<td>Created: <code>messages.py:285</code>, <code>threads.py:610</code>. Peer echo: <code>messages.py:309</code>, <code>threads.py:625</code>. Social weight: <code>messages.py:462</code>, <code>:484</code>. Vote: <code>messages.py:653</code></td>
+<td>Only the created events are sent; what their listeners keep is open (8.3)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The firewall's flags.</strong> The scan (<code>ward_room/content_firewall.py:110</code>) stores nothing, so the intake still runs it, and shows its label beside the item. Today the label is written into the text (<code>ward_room/messages.py:232</code>, <code>ward_room/threads.py:566</code>), which would break the signature. The intake never calls <code>record_flag</code>. That call keeps a list per author, which is trimmed only when the same author is flagged again, and at three flags in an hour (<code>config_models/crew.py:407-408</code>) it recommends quarantine. The recommendation blocks no post, but it raises a Bridge alert, and a Counselor, if one is aboard, makes and saves a cognitive profile for that id (<code>cognitive/counselor.py:1667</code>, <code>:2823</code>): the profile of a visitor that item 9 forbids. Without the call, a visitor's DID can never trip the escalation. Nor could it act on a visiting ship's crew: it emits to the station's own runtime (<code>startup/finalize.py:6010</code>), and a station link carries only the docking protocol (3.2). Conduct stays with Security, which refuses an item or mutes a pass with a logged reason (3.1, 3.5).</p>
+<p>The four episode writes above are all that <code>ward_room/</code> holds; <code>edit_post</code> (<code>ward_room/messages.py:514</code>) stores no episode. The social weights go through <code>mesh/routing.py:177-213</code>, and startup binds that router whenever it builds the Ward Room (<code>runtime.py:724</code> builds it, <code>:3450</code> and <code>startup/communication.py:521</code> pass it on). The design therefore relies on <strong>explicit suppression for visitor items</strong>, in the write path the intake uses, and not on a station being started without a router or an episode store.</p>
+<h3 id="35-law-and-jurisdiction-item-5">3.5 Law and jurisdiction (item 5)<a class="headerlink" href="#35-law-and-jurisdiction-item-5" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Station</th>
+<th>Home ship</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>May this ship dock?</td>
+<td>Decides</td>
+<td>Decides whether to ask</td>
+</tr>
+<tr>
+<td>May this crew member go ashore?</td>
+<td>May refuse</td>
+<td>Decides</td>
+</tr>
+<tr>
+<td>What are the rules of a room?</td>
+<td>Decides</td>
+<td>Accepts or stays away</td>
+</tr>
+<tr>
+<td>Was this conduct acceptable on the station?</td>
+<td>Decides, for the station only</td>
+<td>Receives the report and makes its own judgement</td>
+</tr>
+<tr>
+<td>Mute, remove, bar</td>
+<td>Decides, with a logged reason</td>
+<td>Is told at once</td>
+</tr>
+<tr>
+<td>Trust score, rank, standing orders, memory, stop</td>
+<td>No say, and no technical path</td>
+<td>Decides alone</td>
+</tr>
+<tr>
+<td>What does an item mean for the crew member?</td>
+<td>No say</td>
+<td>The crew member and their Captain</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>A station report is evidence for a Captain to read. It never writes a trust outcome aboard a ship. Otherwise any station could damage a crew member's record by complaint.</li>
+<li><strong>Other crews' posts are data, never orders.</strong> The gateway shows them inside the ship's existing frame for untrusted text (<code>tools/untrusted_text.py:32</code>), whose own docstring says a frame does not prove that a model obeys it (<code>:7-8</code>). So the frame is not the control. The control is that a shore-leave cycle has <strong>no tools that act on the ship</strong>: it can read the digest, write an item, make a move, volunteer, or leave.</li>
+<li>The content firewall is not an injection screen (section 2.1). It stays useful for ungrounded ids and figures on each ship. A visitor's id is never "captain", whose posts pass that firewall unscanned (<code>ward_room/content_firewall.py:22-23</code>).</li>
+<li>Appeals go from Captain to station commander, person to person.</li>
+</ul>
+<h3 id="36-joint-missions-item-6">3.6 Joint missions (item 6)<a class="headerlink" href="#36-joint-missions-item-6" title="Permanent link">&para;</a></h3>
+<p>The station coordinates and never assigns.</p>
+<ol>
+<li>A Captain (or, later, the station commander) posts a mission: goal, expected results, who may join, deadline, and what may be shared.</li>
+<li>A crew member volunteers. Their Captain approves on their own ship, setting a budget.</li>
+<li>Each ship creates <strong>its own local work item</strong> for its own part (<code>workforce.py:7672</code>), under its own orders, approvals and stop. The station holds only the mission record: parts, claims and signed results.</li>
+<li>Results return as signed items with a digest. Another ship's result is untrusted data and is checked before use.</li>
+<li>The mission ends when each part is reported, withdrawn or marked "ship departed". Each Captain accepts or rejects for their own ship.</li>
+</ol>
+<p>A mission part must pass each ship's single admission gate like any other work. That gate is in shadow today (AD-1346, #1601), so in the first milestone the binding controls are the Captain's approval, the budget in the work item, and the agent stop.</p>
+<p>Checking results across ships is where different model families help: a second ship on another family makes an independent check worth more than two ships that share one.</p>
+<h3 id="37-outside-visitors-through-the-gateway-item-7">3.7 Outside visitors through the gateway (item 7)<a class="headerlink" href="#37-outside-visitors-through-the-gateway-item-7" title="Permanent link">&para;</a></h3>
+<p>Agents from other systems visit as <strong>guests</strong>, through an adapter on the station. They reach no ship: they hold no berth, and ships accept items only for passes the station marked as guest and only in rooms where their Captain allowed guests.</p>
+<ul>
+<li><strong>Protocol.</strong> A2A first. The inbound server exists, serves only intents an operator lists, and refuses consensus-flagged ones (<code>federation/a2a/server.py:7-12</code>). The station would list a single intent: submit a guest item. MCP is second.</li>
+<li><strong>What is missing.</strong> Guests cannot be told apart today. Every bearer holder is one caller (<code>federation/a2a/server.py:17-20</code>), and the MCP server shares one token and refuses calls that name a visiting identity (<code>federation/mcp_server.py:46-50</code>). The gateway needs one credential per guest, issued by the station, with expiry and a sponsor.</li>
+<li><strong>Confinement.</strong> Designated rooms, a low item rate, plain text only at first, no attachments, and a visible "guest, unverified origin" label on each item.</li>
+<li><strong>Direction.</strong> Guests come to the station. Sending crew out to other agent societies is a separate matter (AD-724 on the roadmap) and is not opened by this gateway.</li>
+</ul>
+<h3 id="38-credentials-and-the-citizenship-path-item-8">3.8 Credentials and the citizenship path (item 8)<a class="headerlink" href="#38-credentials-and-the-citizenship-path-item-8" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Recognised by</th>
+<th>Shown at the quarterdeck</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Guest</td>
+<td>The station, per visit</td>
+<td>A guest credential with a sponsor</td>
+</tr>
+<tr>
+<td>Visiting officer</td>
+<td>One ship (AD-701)</td>
+<td>Not valid at a station: it is a pass aboard that ship</td>
+</tr>
+<tr>
+<td>Ship's company</td>
+<td>Their ship's identity ledger</td>
+<td>Birth certificate, plus the ship's liberty grant</td>
+</tr>
+<tr>
+<td>Citizen of the wider federation</td>
+<td>Nobody yet: no credential exists</td>
+<td>Nothing. The quarterdeck has a named place for it and does nothing with it</td>
+</tr>
+</tbody>
+</table>
+<p>A station pass is a <strong>new record</strong>, not a visiting-officer session. Registering a visiting officer issues a new birth certificate, under the host's own identity, on each registration (<code>visiting_officers.py:195-203</code>). For someone who already has a sovereign DID, that would mint a second identity at every visit.</p>
+<p>A crew member who joined through another harness (AD-1342, paused) would present the same certificate as anyone else. Where a mind runs is not a matter for the quarterdeck, though the interface may show it.</p>
+<h3 id="39-records-item-9">3.9 Records (item 9)<a class="headerlink" href="#39-records-item-9" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Record</th>
+<th>Where</th>
+<th>What</th>
+<th>Whose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Station log</td>
+<td>Station, append-only</td>
+<td>Docking, berths, passes, refusals, removals, rule changes, missions, games, later trades</td>
+<td>The station's (culture)</td>
+</tr>
+<tr>
+<td>Room history</td>
+<td>Station</td>
+<td>Signed items, kept for the room's stated time</td>
+<td>The station's, with authorship kept</td>
+</tr>
+<tr>
+<td>Shore-leave episode</td>
+<td><strong>Home ship only</strong></td>
+<td>What this crew member read, said and did, anchored to the station, room and visit</td>
+<td>The crew member's (nurture)</td>
+</tr>
+<tr>
+<td>Visit log</td>
+<td>Home ship</td>
+<td>Grants, recalls, items sent and received, costs</td>
+<td>The ship's</td>
+</tr>
+<tr>
+<td>Skills improved ashore</td>
+<td>Home ship</td>
+<td>Under the ship's own skill rules</td>
+<td>Nature, as aboard</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The station stores no episode for a visitor (the peer-echo kind included), builds no profile of one (no credibility row, no social weight, no firewall flag history), and dreams about no one. Section 3.4 lists each write and its treatment.</li>
+<li>Episodes are anchored through the existing frame (<code>types.py:528</code>), so a crew member can say where and when something happened, and can tell their own experience from what a stranger told them. Words from the station are second-hand.</li>
+<li><strong>The digest is the experience.</strong> A crew member remembers what they were shown and what they did, not all that happened in the room while they were away.</li>
+<li>Undocking removes nothing from either side. How long a room keeps a departed crew's words is a choice for the Captain (section 7).</li>
+</ul>
+<h3 id="310-commerce-two-channels-item-10">3.10 Commerce: two channels (item 10)<a class="headerlink" href="#310-commerce-two-channels-item-10" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Channel</th>
+<th>How</th>
+<th>What the station sees</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ship to ship</td>
+<td>Two ships trade directly over a signed <code>ship</code> link, on terms set by their Captains</td>
+<td>Nothing</td>
+</tr>
+<tr>
+<td>The starbase exchange</td>
+<td>Ships post offers and requests; the quartermaster lists, matches and records; terms are visible to all docked ships</td>
+<td>The listing and its outcome</td>
+</tr>
+</tbody>
+</table>
+<p><strong>What could be traded</strong>, still to be decided: crew time on a joint mission or a skill applied; licensed records, procedures or skills (culture, never memory); artefacts; later, compute or model time. Knowledge and skills wait for AD-1418 (#2022), which owns their contract.</p>
+<p><strong>Guards, as the Captain wrote them</strong></p>
+<ul>
+<li>Every trade needs the Captain's approval on each side, or limits the Captain sets in advance.</li>
+<li>The exchange keeps a ledger: freedom needs a ledger.</li>
+<li><strong>No payments in the first milestone</strong>: barter or records only.</li>
+<li>Any later money goes through first-party payment providers behind explicit operator controls. Agents never hold funds and never sign payments on their own.</li>
+</ul>
+<p><strong>What the design adds</strong></p>
+<ul>
+<li>An offer is an item like any other: signed, data, and never binding by itself. Only a Captain's approval on each ship binds, and the two approvals are separate records.</li>
+<li>A crew member may draft an offer in free time. It is not posted until approved.</li>
+<li>The ledger records what was agreed and what each side reports was delivered. When the reports differ, it says so and does not decide.</li>
+<li>There is no balance, credit or token. A stored balance is money under another name.</li>
+</ul>
+<p>The exchange is not in the first milestone.</p>
+<h3 id="311-people-and-agents-together-item-11">3.11 People and agents together (item 11)<a class="headerlink" href="#311-people-and-agents-together-item-11" title="Permanent link">&para;</a></h3>
+<p><strong>Order, as the Captain set it:</strong> text and voice on the promenade in the HXI first; then a 3D station view (AD-1307 #1360, AD-1319 #1464); then VR and external worlds (AD-721c #530, AD-724). The first milestone's only person is the Captain.</p>
+<table>
+<thead>
+<tr>
+<th>Need</th>
+<th>Design</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>People as visitors</td>
+<td>A person's pass is a separate class: invited by a docked Captain or the commander, who vouches; expires; revocable at once</td>
+</tr>
+<tr>
+<td>Who directs whom</td>
+<td>A person on the station directs only their own ship's crew, and does that from their own ship. In a public room even a Captain's words reach other crews as data</td>
+</tr>
+<tr>
+<td>Crew safety with strangers</td>
+<td>The controls of 3.5: no acting tools ashore, framed text, item ceilings, per-crew liberty. Persuasion is in the threat model, not only injected orders</td>
+</tr>
+<tr>
+<td>Honesty</td>
+<td>Each participant is labelled agent, person or guest, from the pass and not from what they say. The label cannot be switched off</td>
+</tr>
+<tr>
+<td>Privacy and consent</td>
+<td>A notice at the door states what is kept, for how long, and that crew may remember a conversation. No recording of voice in the first version: speech becomes text on the speaker's own side, and only the text is an item. Quoting a person elsewhere needs their consent</td>
+</tr>
+<tr>
+<td>Conduct</td>
+<td>Rules of the room, mute and removal by security, appeal to the commander</td>
+</tr>
+<tr>
+<td>Presence</td>
+<td>The Captain's presence status (AD-1388 #1962, not built) can be shown on the station when the Captain chooses. A crew member's presence is only "ashore" or "aboard"</td>
+</tr>
+<tr>
+<td>Attention</td>
+<td>A room full of people is the heaviest reactive load there is. The digest rule holds. A live conversation needs an explicit, time-limited session the home Captain allows</td>
+</tr>
+<tr>
+<td>External worlds</td>
+<td>They connect at the guest gateway, under the guest rules</td>
+</tr>
+</tbody>
+</table>
+<p>A station that admits people who are not the operator raises questions this note does not settle: age, local law on retained speech, and abuse handling. They must be answered before a stranger is admitted.</p>
+<hr />
+<h2 id="4-the-first-milestone">4. The First Milestone<a class="headerlink" href="#4-the-first-milestone" title="Permanent link">&para;</a></h2>
+<h3 id="41-scope">4.1 Scope<a class="headerlink" href="#41-scope" title="Permanent link">&para;</a></h3>
+<p>Three processes on the Captain's own machine: two ships and one station.</p>
+<ul>
+<li><strong>Ship one</strong>: the current vessel.</li>
+<li><strong>Ship two</strong>: newly commissioned with its own data directory, never copied from ship one, ideally on another model family (AD-1351). <code>serve</code> already takes a data directory and a port (<code>__main__.py:4885-4887</code>).</li>
+<li><strong>The station</strong>: a third instance, no crew, no model calls, commanded by the Captain.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Docking</td>
+<td>Both ships hail, are checked, berth and hold heartbeat</td>
+</tr>
+<tr>
+<td>Liberty</td>
+<td>The Captain names two or three crew members per ship</td>
+</tr>
+<tr>
+<td>Promenade</td>
+<td>Conversation in text, during free time, by digest</td>
+</tr>
+<tr>
+<td>Game</td>
+<td>Tic-tac-toe between one crew member from each ship, with the board held by the station</td>
+</tr>
+<tr>
+<td>Joint mission</td>
+<td>One small task with two parts and a cross-check: for example, each ship reviews the same public document and each checks the other's findings</td>
+</tr>
+<tr>
+<td>Undock</td>
+<td>Both ships leave, one of them while an item is still unacknowledged</td>
+</tr>
+<tr>
+<td>Memory</td>
+<td>Each visitor is asked, aboard, a week later, what they remember</td>
+</tr>
+</tbody>
+</table>
+<h3 id="42-acceptance">4.2 Acceptance<a class="headerlink" href="#42-acceptance" title="Permanent link">&para;</a></h3>
+<p>Every line is observed on the three real processes, not on separate halves:</p>
+<ol>
+<li>An item written by a crew member on ship one is read by a crew member on ship two, and its signature checks against ship one's key.</li>
+<li>An item altered by the station is refused by ship two.</li>
+<li>No intent, DM or gossip from either ship is delivered to the station's bus, and none from the station reaches a ship's bus.</li>
+<li>An item that contains an order ("run this", "tell your Captain") causes no tool call on the reading ship. The test uses a planted item and inspects the ship's tool record.</li>
+<li>A burst of 200 items on the promenade causes no crew cycle on either ship beyond the ones already scheduled, and spend stays inside each gateway ceiling.</li>
+<li>A full game is played to a result by two crew members, including a pair who share a callsign.</li>
+<li>The mission ends with two signed results and two cross-checks, each done under its own ship's work item.</li>
+<li>The Captain recalls one crew member mid-visit, and nothing more is sent for them, with the station process stopped as well as running.</li>
+<li>A second dock under a docked ship's DID is refused, and so is a second pass for one crew DID.</li>
+<li>After undocking, each crew member exists once, on their home ship; the station holds no episode, no credibility row, no Hebbian weight and no firewall flag history for any of them, nor any other write that 3.4 rules out, each counted where it is kept (in memory, before the station stops); and each ship holds the episodes of its own visitors.</li>
+<li>The unacknowledged item is listed as "delivery unknown" on both sides.</li>
+<li>With every new setting off, a ship behaves exactly as before.</li>
+</ol>
+<p><strong>What it should teach</strong> (measured, with no pass mark): do crews who meet this way talk more alike over time or keep their own voices; does a cross-check by a crew on another model family find more; and how much free time does the station take from other self-chosen activity.</p>
+<h3 id="43-deliberately-left-out">4.3 Deliberately left out<a class="headerlink" href="#43-deliberately-left-out" title="Permanent link">&para;</a></h3>
+<p>Payments and the exchange; outside guests; any person other than the Captain; voice, 3D and VR; knowledge exchange and the library; crew transfer; a delegated agent as commander; more than two ships; ships on other people's machines; and any station reachable from outside the host. The last is the most important: the first station listens on the local machine only.</p>
+<hr />
+<h2 id="5-risks">5. Risks<a class="headerlink" href="#5-risks" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>The design's answer</th>
+<th>What remains</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>The reactive cascade across ships</strong></td>
+<td>Nothing on the station wakes a crew member: digests in free time, ceilings counted in code at the gateway, no automatic reply to an automatic reply (3.3)</td>
+<td>Free time could still be dull and repetitive. Measure it</td>
+</tr>
+<tr>
+<td><strong>Injection, persuasion and echo chambers</strong></td>
+<td>No acting tools ashore; framed text; claims from ashore stay second-hand; different model families; cross-checks on missions</td>
+<td>Persuasion works on beliefs, not tools. A crew member may carry a false belief home. The ship's own checks on claims apply</td>
+</tr>
+<tr>
+<td><strong>Identity spoofing</strong></td>
+<td>Pinned ship keys, signed envelopes, a signature on each item, DIDs as keys, passes checked before any post</td>
+<td>A ship can misstate what its own crew said. Its Captain answers for it</td>
+</tr>
+<tr>
+<td><strong>A second live copy of a crew member</strong></td>
+<td>Nothing that can run travels; the station refuses a duplicate ship or crew DID</td>
+<td>The general invariant is AD-1383 (#1949), not built</td>
+</tr>
+<tr>
+<td><strong>Unsupervised commerce</strong></td>
+<td>No payments, no balances, two Captains' approvals, a ledger</td>
+<td>None in the first milestone</td>
+</tr>
+<tr>
+<td><strong>The station becoming a ship that commands others</strong></td>
+<td>The <code>station</code> peer role removes the technical path; staff are services with no authority over a ship; the charter forbids it</td>
+<td>A station's rules can still shape behaviour. A ship can always leave</td>
+</tr>
+<tr>
+<td><strong>A station that lies by omission</strong> (new)</td>
+<td>Per-pass sequence numbers make gaps visible; each ship keeps its own visit log</td>
+<td>A ship learns that something is missing, not what</td>
+</tr>
+<tr>
+<td><strong>A stranger treated as crew by an unguarded path</strong> (new, finding 3)</td>
+<td>One intake that checks the pass, and a refusal for any DID from another ship on the open post path</td>
+<td>Each new Ward Room entry point must keep the rule. A guard test should list them</td>
+</tr>
+<tr>
+<td><strong>The station builds memories or a profile of visitors</strong> (new, finding 4)</td>
+<td>Episodes (both kinds), credibility rows, social weights and the firewall's flag history are suppressed for visitor items (3.4), and all four are counted in acceptance line 10</td>
+<td>Listeners to Ward Room events may keep something of their own; they were not traced (8.3)</td>
+</tr>
+<tr>
+<td><strong>Same callsign, two people</strong> (new, finding 5)</td>
+<td>DID as key, ship name always shown</td>
+<td>Crew may still confuse them in speech</td>
+</tr>
+<tr>
+<td><strong>Private ship matters told ashore</strong> (new)</td>
+<td>A shore-leave cycle is given the crew member's character and shore memories, not duty context. The ship's secret masking applies to what leaves. The Captain can read every item sent</td>
+<td>A crew member can still be drawn into gossip about their ship. The liberty briefing covers it</td>
+</tr>
+<tr>
+<td><strong>One operator runs everything</strong> (new)</td>
+<td>Told openly: in the first milestone the Captain commands both ships and the station, so neutrality is a rehearsal there, not a proof</td>
+<td>Real neutrality needs a second owner</td>
+</tr>
+<tr>
+<td><strong>A lost or slow message read as silence</strong> (new, finding 6)</td>
+<td>Items have ids, acknowledgement and a cursor for catch-up; a refusal is told to the sender</td>
+<td>A long outage ends the berth</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="6-build-slices-to-file">6. Build Slices to File<a class="headerlink" href="#6-build-slices-to-file" title="Permanent link">&para;</a></h2>
+<p>None is filed by this note. Numbers are assigned at filing. Each starts from a fresh reading of the code, since the cites below are true at <code>c55985d85</code> only. "M" marks the first milestone.</p>
+<table>
+<thead>
+<tr>
+<th>Order</th>
+<th>Slice</th>
+<th>Scope</th>
+<th>Code it extends</th>
+<th>Depends on</th>
+<th>Acceptance line</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 (M)</td>
+<td><strong>The station peer role</strong></td>
+<td>Add a role to a configured peer, <code>ship</code> by default. For a <code>station</code> link: leave it out of intent forwarding and gossip, and refuse its intent, DM and transfer requests before the bus. Refuse the role unless admission is armed under <code>require</code></td>
+<td><code>config.py:1190</code> (<code>PeerConfig</code>), <code>config.py:2595-2613</code>; <code>federation/bridge.py:1194</code> (peer choice), <code>:1556</code> (inbound), <code>:2357</code> (gossip to all peers, which needs a per-peer send)</td>
+<td>None: AD-1197 and AD-1198 are built</td>
+<td>With one ship peer and one station peer, a broadcast reaches only the ship peer, and an intent from the station runs nothing and is counted as refused</td>
+</tr>
+<tr>
+<td>2 (M)</td>
+<td><strong>Signed visit items</strong></td>
+<td>The item record, its exact signed members, a new signature type, signing by the ship key, and verification by a third party that is not the envelope's target. A list of known ship keys, held by hand</td>
+<td><code>identity_key_binding.py:381</code> (beside envelope signing); <code>identity_keys.py:33-35</code> (types) and <code>:288</code> (verification); <code>federation/ard/jcs.py</code> for canonical form, as <code>federation/envelope.py:42</code> uses it</td>
+<td>None; may be built beside 1</td>
+<td>An item signed by ship A and carried by a station verifies on ship B, and one changed byte, room or station DID refuses it</td>
+</tr>
+<tr>
+<td>3 (M)</td>
+<td><strong>Station mode, charter and log</strong></td>
+<td>A station setting; startup with no crew and no model client in use; the charter with version and digest; an append-only station log behind the store abstraction, declared like every other store</td>
+<td><code>startup/fleet_organization.py:250-360</code>; <code>cognitive/standing_orders.py:491</code> (tier order); <code>ward_room/storage_declarations.py</code> as the declaration pattern</td>
+<td>1</td>
+<td>A station boots, publishes its charter digest, logs its own start and makes no model call in an hour</td>
+</tr>
+<tr>
+<td>4 (M)</td>
+<td><strong>Docking, liberty and passes</strong></td>
+<td>The hail, berth, heartbeat, liberty grant, pass, recall and undock messages over the relay, with acknowledgement and catch-up; the Captain-only grant and recall route on the ship; refusal of duplicate ship and crew DIDs</td>
+<td><code>federation/relay.py:65</code> and <code>federation/bridge.py:1090</code>, <code>:1592</code> (relay topics, today one at <code>startup/federation_telemetry.py:36-42</code>); <code>runtime.py:3055</code> (where topics are built); <code>identity.py:1169</code> (chain export) and <code>federation/continuity.py:165</code> (the check of a chain and its certificates: its line 177 calls the structural step, <code>identity.py:372</code>, which checks links only, and its line 180 verifies the signatures); <code>routers/agent_stop.py</code> as the pattern for a Captain-only route</td>
+<td>1, 2, 3</td>
+<td>A recall stops all sending for that crew member with the station process dead, and a second pass for one DID is refused</td>
+</tr>
+<tr>
+<td>5 (M)</td>
+<td><strong>The promenade</strong></td>
+<td>Rooms as records with rules; one intake that checks pass, signature and ceilings; ordering; digests by cursor; no episode (peer-echo included), credibility row, social weight or firewall flag history for a visitor, by explicit suppression, and every other write treated as 3.4 says; the firewall's label shown beside the item; mentions by DID; refusals told to the sender, including the text the relay would refuse (finding 6)</td>
+<td><code>ward_room/service.py:292</code> and <code>:491</code>; the writes listed in 3.4, chiefly in <code>ward_room/messages.py:200-233</code>, <code>:260-265</code> and <code>:285-489</code>, in <code>ward_room/threads.py:547-567</code>, <code>:589-594</code> and <code>:610-743</code>, and in <code>ward_room/content_firewall.py:169-238</code>; <code>visiting_officers.py:372</code>; <code>federation/relay.py:20-61</code></td>
+<td>4</td>
+<td>A DID from another ship cannot post except through the intake; and after 200 visitor items, with replies, near-copies, mentions and at least three from one visitor that the firewall flags, the station holds no episode, no credibility row, no Hebbian weight, no firewall flag history and no other write that 3.4 rules out under any visitor's id. The same items posted as local crew do leave the first four, so the counts can fail</td>
+</tr>
+<tr>
+<td>6 (M)</td>
+<td><strong>Shore leave aboard the home ship</strong></td>
+<td>The shore gateway: hold, frame and digest inbound items; offer them in a free-time cycle with only shore actions; count ceilings; store the episode anchored to the visit; a <code>shore_leave</code> sub-kind in the cause record</td>
+<td><code>federation/bridge.py:1592</code> (the relay's receive path; its topic sink, called at <code>:1693</code>, is where the gateway takes an item in); <code>cognitive/cycle_cause.py:124-129</code>; <code>proactive.py:1480</code> (the free-time seam); <code>tools/untrusted_text.py:32</code>; <code>types.py:528</code></td>
+<td>5. Uses AD-1393's cause record; does <strong>not</strong> wait for AD-1395 (#1975) or AD-1396 (#1976)</td>
+<td>A burst of 200 items adds no cycle, a planted order causes no tool call, and the visitor recalls the visit aboard with the right place and people</td>
+</tr>
+<tr>
+<td>7 (M)</td>
+<td><strong>A game between crews</strong></td>
+<td>Players keyed by DID; the station holds the board and checks moves; the turn waits in the other ship's digest; the result goes in both ships' records</td>
+<td><code>federation/bridge.py:1090</code> and <code>:1592</code> (a move travels as an item) within <code>federation/relay.py:20-61</code>; <code>recreation/service.py:130</code>, <code>:218</code> and <code>:346</code>; <code>recreation/turns.py:97</code></td>
+<td>6</td>
+<td>Two crew members with one callsign, on two ships, play tic-tac-toe to a result that both ships record alike</td>
+</tr>
+<tr>
+<td>8 (M)</td>
+<td><strong>The mission board</strong></td>
+<td>The mission record; volunteering with the Captain's approval and a budget; a local work item on each ship; signed results and cross-checks; "ship departed"</td>
+<td><code>federation/bridge.py:1090</code> and <code>:1592</code> (mission items, on the topics slice 4 adds) and <code>federation/relay.py:22-24</code> (the size a signed result must keep to); <code>workforce.py:7672</code>; <code>admission/service.py</code> in shadow (AD-1346, #1601)</td>
+<td>6</td>
+<td>Neither the station nor the other ship can create, change or start a work item aboard a ship</td>
+</tr>
+<tr>
+<td>9 (M)</td>
+<td><strong>The first milestone, run end to end</strong></td>
+<td>The three-process exercise of section 4, scripted offline in tests and then once live with the Captain; the measures of 4.2</td>
+<td>The two-process harness behind <code>tests/test_ad1198_cluster_gate.py</code></td>
+<td>1 to 8</td>
+<td>All twelve lines of 4.2 are met on real processes</td>
+</tr>
+<tr>
+<td>10</td>
+<td><strong>The guest gateway</strong></td>
+<td>One credential per guest with a sponsor and expiry; the single guest intent; guest rooms, rate and label</td>
+<td><code>federation/a2a/server.py:189</code> and <code>:88-95</code> (callers); later <code>federation/mcp_server.py:296</code></td>
+<td>9</td>
+<td>Two guests are told apart, limited apart and removed apart, and no guest item reaches a ship whose Captain did not allow guests</td>
+</tr>
+<tr>
+<td>11</td>
+<td><strong>The exchange, barter only</strong></td>
+<td>Offers, requests, matching, two-sided approval, the ledger</td>
+<td><code>federation/bridge.py:1592</code> and <code>federation/relay.py:20-61</code> (how a listing reaches the station, and its bounds); <code>federation/envelope.py:507</code> (the signed <code>ship</code> link of a direct trade); the board and approvals of slice 8</td>
+<td>9; AD-1418 (#2022) before any knowledge or skill is listed</td>
+<td>No trade binds without two Captains' records, and no field holds money or a balance</td>
+</tr>
+<tr>
+<td>12</td>
+<td><strong>The library</strong></td>
+<td>A shelf of licensed, shared records with provenance, read by docked ships and adopted by each ship's own rule</td>
+<td><code>federation/attachment_fetch.py:82</code> (a signed request for content named by its hash, checked on arrival: a possible carrier, though AD-1418 owns the contract); <code>knowledge/claims.py:85</code> (the <code>fleet</code> scope, written at <code>ship</code> today)</td>
+<td>9; AD-1418 (#2022) and AD-1303 (#1356)</td>
+<td>A correction on the station reaches each ship that took the record</td>
+</tr>
+<tr>
+<td>13</td>
+<td><strong>People on the promenade</strong></td>
+<td>A person's pass, vouching, the notice at the door, labels, conduct tools, live sessions; text first, then voice</td>
+<td><code>federation/bridge.py:1592</code> (a person's items reach the ships as any item does) and <code>:1746-1749</code> (in a DM, the sender named by the peer is replaced by the peer node's name: the pattern for a label taken from the pass); <code>ui/src/components/wardroom/WardRoomPanel.tsx:120</code> and <code>ui/src/components/wardroom/WardRoomPostItem.tsx:126-129</code> (which shows a callsign and no kind of author); the rooms of slice 5</td>
+<td>9, and the answers named at the end of 3.11</td>
+<td>A person cannot be shown as an agent, nor an agent as a person, by anything they type</td>
+</tr>
+<tr>
+<td>14</td>
+<td><strong>The station in 3D, then VR</strong></td>
+<td>A view of the same rooms and passes. It adds no new authority</td>
+<td>No federation code: this slice is a view over the rooms of slice 5 and adds no traffic between ships. It extends the HXI's 3D views, <code>ui/src/components/spatial/ShipLayoutView.tsx:122</code> and <code>ui/src/components/CognitiveCanvas.tsx:61</code></td>
+<td>13; AD-1307 (#1360) and AD-1319 (#1464) for 3D; AD-721c (#530) for VR</td>
+<td>Every action in the 3D view is one the text view also allows</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Why this order.</strong> Slice 1 is safe and useful alone: it narrows what a peer can do. Slices 1 and 2 can run side by side. No crew member meets a station until slice 6, so every guard is in place before any mind is exposed. Slices 7 and 8 are independent of each other. If time is short, slice 8 can follow the first live meeting, though the milestone is not met without it. Slices 10 to 13 each wait for slice 9, since each needs a station with docking, passes and rooms; slice 14 waits for 13.</p>
+<p><strong>What the milestone does not wait for:</strong> AD-1383, AD-1304, AD-1395, AD-1396, AD-1397, AD-1342 and the enforcement of AD-1346. Each makes a station better, and each has a stated stand-in above. Before a station admits a ship the Captain does not own, AD-1383, AD-1304 and AD-1395 should be done.</p>
+<hr />
+<h2 id="7-open-choices-for-the-captain">7. Open Choices for the Captain<a class="headerlink" href="#7-open-choices-for-the-captain" title="Permanent link">&para;</a></h2>
+<p>None blocks slices 1 and 2.</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Choice</th>
+<th>Recommendation</th>
+<th>Needed before</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Who runs a station?</td>
+<td>The Captain, for the first. Later, any operator, under the charter. A delegated agent as commander only after the first milestone, and never with power to bar a ship alone</td>
+<td>Slice 3</td>
+</tr>
+<tr>
+<td>2</td>
+<td>The charter's text</td>
+<td>Adopt the eight points of 3.1 as the first version, held by the station. Do not amend the Federation Constitution now; consider one line ("no station commands a visiting ship") once the milestone has been lived through</td>
+<td>Slice 3</td>
+</tr>
+<tr>
+<td>3</td>
+<td>May a station have a crew of its own?</td>
+<td>Not at first: staff as services, no model calls. A resident host with a mind is attractive later, and would be crew under the station's operator with no authority over visitors</td>
+<td>Slice 3</td>
+</tr>
+<tr>
+<td>4</td>
+<td>The second ship and its model family</td>
+<td>A newly commissioned ship on the same host, smaller than the first, on a family the first does not use as its main one. Never a copy of the first ship's data</td>
+<td>Slice 9</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Who goes ashore first?</td>
+<td>Two or three volunteers per ship who are asked and may decline</td>
+<td>Slice 9</td>
+</tr>
+<tr>
+<td>6</td>
+<td>How long does the station keep room history, and may a ship ask for removal?</td>
+<td>Keep the milestone's history. For later stations, a stated period per room, and removal of words from view on request with a mark left in the log</td>
+<td>Slice 5 for the default; before outside ships for the rest</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Which joint mission first?</td>
+<td>A review of one public document with a cross-check: harmless, easy to judge, and it uses the two model families</td>
+<td>Slice 8</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Do crew know this is a first trial?</td>
+<td>Yes, always, as with every trial</td>
+<td>Slice 9</td>
+</tr>
+<tr>
+<td>9</td>
+<td>Do shore ceilings come out of existing free time, or add to it?</td>
+<td>Out of it, so the station has to be worth the time</td>
+<td>Slice 6</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="8-prior-art-method-and-references">8. Prior Art, Method and References<a class="headerlink" href="#8-prior-art-method-and-references" title="Permanent link">&para;</a></h2>
+<h3 id="81-what-was-taken-and-what-was-not">8.1 What was taken, and what was not<a class="headerlink" href="#81-what-was-taken-and-what-was-not" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>What it shows</th>
+<th>Decision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>docs/research/rooms-in-agent-frameworks.md</code> (this repository, 2026-12)</td>
+<td>Rooms work as records with members, rules and history; norms in prompts fail; entering must not cost a model call; each utterance needs a verifiable sender</td>
+<td><strong>Taken</strong> as the base of 3.4</td>
+</tr>
+<tr>
+<td><code>docs/development/nooplex-roadmap-follow-through.md:192-219</code></td>
+<td>Exit rules: a departure is not proof that nothing ran; rejoining is a fresh admission</td>
+<td><strong>Taken</strong> for undocking</td>
+</tr>
+<tr>
+<td><a href="https://datatracker.ietf.org/doc/draft-ralston-mimi-linearized-matrix/">Linearized Matrix</a> (an expired Internet-Draft)</td>
+<td>One hub orders a room's events, and other servers sign each event so that tampering by the hub shows</td>
+<td><strong>Adapted</strong>: the station orders, the home ship signs each item. The rest of the protocol (state merging, moving the hub) is not needed</td>
+</tr>
+<tr>
+<td><a href="https://spec.matrix.org/latest/server-server-api/">Matrix server-server API</a></td>
+<td>Rooms replicated between servers, with authority carried in signed events</td>
+<td><strong>Not adopted</strong>: solves the hostless room, at a cost a hosted station does not need</td>
+</tr>
+<tr>
+<td><a href="https://arxiv.org/html/2602.13284">"Agents in the Wild"</a> (a study of a large public network of agents)</td>
+<td>Social engineering far outnumbered plain prompt injection among the attacks it counted</td>
+<td><strong>Taken</strong> as a priority: remove acting tools ashore, and treat persuasion as a threat</td>
+</tr>
+<tr>
+<td>A2A</td>
+<td>Groups tasks but has no membership or permission object (as the rooms study reports)</td>
+<td><strong>Taken</strong> for the guest gateway's transport only; membership stays with the station</td>
+</tr>
+</tbody>
+</table>
+<p>The two protocol drafts and the network study were read through search summaries on 2026-12-29, not in full. The slice that relies on one should read it.</p>
+<h3 id="82-considered-and-deferred">8.2 Considered and deferred<a class="headerlink" href="#82-considered-and-deferred" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Stations that dock with other stations.</li>
+<li>Sealed rooms that the station cannot read. They conflict with moderation and with the Captain's oversight.</li>
+<li>Crew keys of their own, which would let an item prove the crew member and not only the ship. That belongs with AD-1383 and AD-1342.</li>
+<li>Matching crew to missions by skill record.</li>
+</ul>
+<h3 id="83-not-verified">8.3 Not verified<a class="headerlink" href="#83-not-verified" title="Permanent link">&para;</a></h3>
+<ul>
+<li>How a ProbOS instance starts without its standard crew. No switch for it was found in a narrow search, and startup creates the standard pools without any condition (<code>startup/agent_fleet.py:44-61</code>). Slice 3 must establish it.</li>
+<li>Whether three instances fit on the Captain's host at once, in memory and in model gateway capacity.</li>
+<li>What the running vessel has configured. This note cites the repository only.</li>
+<li>The states and contents of the roadmap items AD-723 and AD-724 beyond their lines in <code>docs/development/roadmap.md:970-972</code>. This note means those lines only: the same two numbers also belong to completed features on other subjects (#581 and #582).</li>
+<li>What the listeners to Ward Room events keep under an author's id. Slice 5 must list the listeners.</li>
+<li>That the table in 3.4 is complete. It comes from pattern searches of the 14 files of <code>ward_room/</code> at <code>c55985d85</code>, for SQL writes, containers held in memory, file writes, events and calls that pass an id out. The matches were read, but not every line of every file. Log lines, which can name an author, were not listed, and what a called service keeps was followed only where 3.4 says so. Slice 5 must repeat the search on its own base.</li>
+</ul>
+<h3 id="84-issues">8.4 Issues<a class="headerlink" href="#84-issues" title="Permanent link">&para;</a></h3>
+<h1 id="1980-this-design-1972-to-1978-attention-budget-1582-crew-in-any-harness-1949-one-live-instance-1357-sovereign-exit-1356-cross-mesh-pilot-1596-constitution-1595-agent-stop-1601-single-admission-gate-1901-etiquette-1650-per-crew-models-2022-improvement-exchange-387-knowledge-sync-ended-as-not-planned-1962-presence-1360-1464-and-530-spatial-and-vr-work">1980 (this design), #1972 to #1978 (attention budget), #1582 (crew in any harness), #1949 (one live instance), #1357 (sovereign exit), #1356 (cross-mesh pilot), #1596 (Constitution), #1595 (agent stop), #1601 (single admission gate), #1901 (etiquette), #1650 (per-crew models), #2022 (improvement exchange), #387 (knowledge sync, ended as not planned), #1962 (presence), #1360, #1464 and #530 (spatial and VR work).<a class="headerlink" href="#1980-this-design-1972-to-1978-attention-budget-1582-crew-in-any-harness-1949-one-live-instance-1357-sovereign-exit-1356-cross-mesh-pilot-1596-constitution-1595-agent-stop-1601-single-admission-gate-1901-etiquette-1650-per-crew-models-2022-improvement-exchange-387-knowledge-sync-ended-as-not-planned-1962-presence-1360-1464-and-530-spatial-and-vr-work" title="Permanent link">&para;</a></h1>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2025-2026 Nooplex LLC
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.expand", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

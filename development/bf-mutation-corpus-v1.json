@@ -1,0 +1,1208 @@
+{
+  "corpus": "bf-mutation-corpus",
+  "declared_base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+  "entries": [
+    {
+      "bf": "BF-1035",
+      "class": "src-module",
+      "contract": "prompts/bf-1035-host-client-removal-wait.md",
+      "edits": [
+        {
+          "path": "src/probos/audio/expressive/host_client.py",
+          "replace": "_END_WAIT_S = 2.0",
+          "search": "_END_WAIT_S = 15.0"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_ad1378_s0_host_client.py::test_a_killed_worker_slow_to_end_leaves_no_directory[3.0]",
+        "tests/test_ad1378_s0_host_client.py::test_a_killed_worker_slow_to_end_leaves_no_directory[9.6]",
+        "tests/test_ad1378_s0_host_client.py::test_a_killed_worker_that_does_not_end_within_the_bound_is_left_with_a_warning"
+      ],
+      "fix_commit": "6aeb454a5d6607ab98e579e18c15018a38af0a78",
+      "id": "C01",
+      "mutant": "`_END_WAIT_S = 15.0` becomes `_END_WAIT_S = 2.0` (the old budget)",
+      "outcome": "case",
+      "row": "BF1035-M1",
+      "skipped_rows": {
+        "BF1035-M0": "no-pytest-oracle"
+      },
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_ad1378_s0_host_client.py::test_a_killed_worker_slow_to_end_leaves_no_directory[3.0]",
+          "tests/test_ad1378_s0_host_client.py::test_a_killed_worker_slow_to_end_leaves_no_directory[9.6]",
+          "tests/test_ad1378_s0_host_client.py::test_a_killed_worker_that_does_not_end_within_the_bound_is_left_with_a_warning"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-1030",
+      "class": "tooling",
+      "contract": "prompts/bf-1030-flaky-tests-and-flake-record.md",
+      "edits": [
+        {
+          "path": "scripts/_ci_shard_pytest_plugin.py",
+          "replace": "normally.\n        faulthandler.cancel_dump_traceback_later()",
+          "search": "normally.\n        self.arm()"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_ci_shard_pytest_plugin.py::test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutdown"
+      ],
+      "fix_commit": "8823e15e283e9318eb15fabf5a3b1b1204a0ec91",
+      "id": "C02",
+      "mutant": "`StallWatchdog.pytest_unconfigure` (`scripts/_ci_shard_pytest_plugin.py:302`): `self.arm()` becomes `faulthandler.cancel_dump_traceback_later()` (add the import inside the mutant).; edit: only the call changes, anchored on the comment line above it (the module already imports faulthandler at its top)",
+      "outcome": "case",
+      "row": "S1-M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_ci_shard_pytest_plugin.py::test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutdown"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-1030",
+      "class": "tooling",
+      "contract": "prompts/bf-1030-s3-shutdown-dump-crash.md",
+      "edits": [
+        {
+          "path": "scripts/_ci_shard_pytest_plugin.py",
+          "replace": "normally.\n        faulthandler.cancel_dump_traceback_later()",
+          "search": "normally.\n        self.arm()"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_ci_shard_pytest_plugin.py::test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutdown"
+      ],
+      "fix_commit": "8823e15e283e9318eb15fabf5a3b1b1204a0ec91",
+      "id": "C03",
+      "mutant": "`scripts/_ci_shard_pytest_plugin.py:302`, `StallWatchdog.pytest_unconfigure`: `self.arm()` becomes `faulthandler.cancel_dump_traceback_later()`.; edit: only the call changes, anchored on the comment line above it (the module already imports faulthandler at its top)",
+      "outcome": "case",
+      "row": "S3-M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_ci_shard_pytest_plugin.py::test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutdown"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-1012",
+      "class": "src-body",
+      "contract": "prompts/bf-1012-kokoro-intent-speed-and-delivery.md",
+      "edits": [
+        {
+          "path": "src/probos/audio/tts/kokoro_backend.py",
+          "replace": "from probos.audio.tts.prosody import resolve_prosody_overrides\n    return min(SPEED_MAX, max(SPEED_MIN, base / resolve_prosody_overrides(emotion)[\"length_scale\"]))",
+          "search": "return min(SPEED_MAX, max(SPEED_MIN, base * rate))"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf1012_kokoro_intent_speed.py::test_each_intent_speaks_at_base_times_its_rule_rate[formal]"
+      ],
+      "fix_commit": "f5c49d549da37b0e4403a636e36ef4ccc343f695",
+      "id": "C04",
+      "mutant": "`kokoro_speed` back to `base / resolve_prosody_overrides(...)[\"length_scale\"]`; edit: the return line divides the base by `resolve_prosody_overrides(emotion)[\"length_scale\"]`, the function imported inside the body (the module imports only `intent_rule_factors`)",
+      "outcome": "case",
+      "row": "M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf1012_kokoro_intent_speed.py::test_each_intent_speaks_at_base_times_its_rule_rate[formal]"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-1009",
+      "class": "src-body",
+      "contract": "prompts/bf-1009-records-history-alert.md",
+      "edits": [
+        {
+          "path": "src/probos/knowledge/records_git_reading.py",
+          "replace": "",
+          "search": " if part.read"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf1009_records_history_alert.py::test_a_part_that_could_not_be_read_raises_and_resolves_nothing"
+      ],
+      "fix_commit": "b4efdca7402cff5f6ed2d3f5142313a22a49eded",
+      "id": "C05",
+      "mutant": "`alert_level`: drop `if part.read`",
+      "outcome": "case",
+      "row": "R-M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf1009_records_history_alert.py::test_a_part_that_could_not_be_read_raises_and_resolves_nothing"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-1008",
+      "class": "data",
+      "contract": "prompts/bf-1008-batch-a-dependabot-and-locks.md",
+      "edits": [
+        {
+          "path": ".github/dependabot.yml",
+          "replace": "version: \"2\"",
+          "search": "version: 2"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf1008_dependabot_config.py::test_the_file_is_version_2_with_only_updates"
+      ],
+      "fix_commit": "48f3cba8d44e176094c6380fedcbd02993ce25fa",
+      "id": "C06",
+      "mutant": "`version: 2` -> `version: \"2\"`",
+      "outcome": "case",
+      "row": "D-M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf1008_dependabot_config.py::test_the_file_is_version_2_with_only_updates"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-1008",
+      "contract": "prompts/bf-1008-batch-f-ui-dependencies.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle",
+        "M4": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-1008",
+      "class": "src-body",
+      "contract": "prompts/bf-1008-c1-pillow-m365-discord-hint.md",
+      "edits": [
+        {
+          "path": "src/probos/perception/supervisor.py",
+          "replace": "pixels = list(img.getdata())",
+          "search": "pixels = img.get_flattened_data()"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf1008_c1_residual_repairs.py::test_c1_f4_ahash_is_pinned_and_raises_no_pillow_deprecation"
+      ],
+      "fix_commit": "60ecef5548d1d840ac55e568c5b1115b8d392abc",
+      "id": "C07",
+      "mutant": "P-1: `pixels = img.get_flattened_data()` becomes `pixels = list(img.getdata())`",
+      "outcome": "case",
+      "row": "C1-M1",
+      "skipped_rows": {
+        "C1-M0": "no-pytest-oracle"
+      },
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf1008_c1_residual_repairs.py::test_c1_f4_ahash_is_pinned_and_raises_no_pillow_deprecation"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-1008",
+      "class": "data",
+      "contract": "prompts/bf-1008-c2-ci-lock-discord-ml-path.md",
+      "edits": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "replace": "Install backend test dependencies\n        run: uv sync",
+          "search": "Install backend test dependencies\n        run: uv sync --locked"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf1008_c2_ci_workflows.py::test_ui_tests_installs_the_committed_lock"
+      ],
+      "fix_commit": "a26e90034327adb3cf41fda455092281347a673d",
+      "id": "C08",
+      "mutant": "`ci.yml` ui-tests: `uv sync --locked --group dev ...` -> `uv sync --group dev ...`; edit: drop ` --locked` from the ui-tests job's install step, anchored on that step's name (the shard job has the same command line)",
+      "outcome": "case",
+      "row": "C2-M1",
+      "skipped_rows": {
+        "C2-M0": "no-pytest-oracle"
+      },
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf1008_c2_ci_workflows.py::test_ui_tests_installs_the_committed_lock"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-1008",
+      "contract": "prompts/bf-1008-f5-recall-text-and-record.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "mutant-in-tests",
+        "M2": "mutant-in-tests",
+        "M3": "mutant-in-tests",
+        "M4": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-1002",
+      "class": "src-body",
+      "contract": "prompts/bf-1002-1820-full-dream-complete-event.md",
+      "edits": [
+        {
+          "path": "src/probos/cognitive/dreaming.py",
+          "replace": "\"episodes_replayed\": len(report.episodes_replayed),",
+          "search": "\"episodes_replayed\": report.episodes_replayed,"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf1002_full_dream_complete_event.py::test_force_dream_emits_the_full_payload_of_a_real_report",
+        "tests/test_bf1002_full_dream_complete_event.py::test_the_monitor_loop_emits_the_full_payload_of_a_real_report",
+        "tests/test_bf1002_full_dream_complete_event.py::test_a_forced_dream_reaches_the_booted_counselor_as_a_full_completion",
+        "tests/test_dreaming.py::TestDreamScheduler::test_full_dream_event_shape_has_no_reflection_outcome_fields"
+      ],
+      "fix_commit": "8f4f82a0a74e1ea8a77743791db11c3a1ed917de",
+      "id": "C09",
+      "mutant": "`\"episodes_replayed\": report.episodes_replayed,` becomes `\"episodes_replayed\": len(report.episodes_replayed),`",
+      "outcome": "case",
+      "row": "M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf1002_full_dream_complete_event.py::test_a_forced_dream_reaches_the_booted_counselor_as_a_full_completion",
+          "tests/test_bf1002_full_dream_complete_event.py::test_force_dream_emits_the_full_payload_of_a_real_report",
+          "tests/test_bf1002_full_dream_complete_event.py::test_the_monitor_loop_emits_the_full_payload_of_a_real_report",
+          "tests/test_dreaming.py::TestDreamScheduler::test_full_dream_event_shape_has_no_reflection_outcome_fields"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-1000",
+      "contract": "prompts/bf-1000-1855-hxi-settings-applied-flag.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M10": "no-pytest-oracle",
+        "M11": "no-pytest-oracle",
+        "M12": "no-pytest-oracle",
+        "M13": "no-pytest-oracle",
+        "M14": "no-pytest-oracle",
+        "M15": "no-pytest-oracle",
+        "M16": "no-pytest-oracle",
+        "M17": "no-pytest-oracle",
+        "M18": "no-pytest-oracle",
+        "M19": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M20": "no-pytest-oracle",
+        "M21": "no-pytest-oracle",
+        "M22": "no-pytest-oracle",
+        "M23": "no-pytest-oracle",
+        "M24": "no-pytest-oracle",
+        "M25": "no-pytest-oracle",
+        "M26": "no-pytest-oracle",
+        "M3": "no-pytest-oracle",
+        "M4": "no-pytest-oracle",
+        "M5": "no-pytest-oracle",
+        "M6": "no-pytest-oracle",
+        "M7": "no-pytest-oracle",
+        "M8": "no-pytest-oracle",
+        "M9": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-999",
+      "contract": "prompts/bf-999-1852-hxi-settings-csrf-refresh.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle",
+        "M4": "no-pytest-oracle",
+        "M5": "no-pytest-oracle",
+        "M6": "no-pytest-oracle",
+        "M7": "no-pytest-oracle",
+        "M8": "no-pytest-oracle",
+        "M9": "no-pytest-oracle",
+        "S-M1": "no-pytest-oracle",
+        "S-M10": "no-pytest-oracle",
+        "S-M11": "no-pytest-oracle",
+        "S-M12": "no-pytest-oracle",
+        "S-M13": "no-pytest-oracle",
+        "S-M14": "no-pytest-oracle",
+        "S-M15": "no-pytest-oracle",
+        "S-M16": "no-pytest-oracle",
+        "S-M17": "no-pytest-oracle",
+        "S-M18": "no-pytest-oracle",
+        "S-M19": "no-pytest-oracle",
+        "S-M2": "no-pytest-oracle",
+        "S-M20": "no-pytest-oracle",
+        "S-M3": "no-pytest-oracle",
+        "S-M4": "no-pytest-oracle",
+        "S-M5": "no-pytest-oracle",
+        "S-M6": "no-pytest-oracle",
+        "S-M7": "no-pytest-oracle",
+        "S-M8": "no-pytest-oracle",
+        "S-M9": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-997",
+      "class": "src-body",
+      "contract": "prompts/bf-997-998-1414-batch-b-hxi-live-state.md",
+      "edits": [
+        {
+          "path": "src/probos/routers/workforce.py",
+          "replace": "visible_items = await store.list_ws_visible_work_items(limit=limit)\n    if len(visible_items) > limit:\n        raise ValueError(\"ws_workforce_source_overflow\")",
+          "search": "visible_items = (await store.list_ws_visible_work_items(limit=limit))[:limit]"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf997_ws_snapshot_and_work_state_resync.py::test_a_snapshot_past_the_cap_carries_the_first_100_rows_and_the_socket_stays_live",
+        "tests/test_ad1133_live_crew_session_refresh.py::test_ws_workforce_snapshot_ordinary_overflow_is_stable"
+      ],
+      "fix_commit": "2eca6cda0edcf41553396fe6fc23ca28cc748d4d",
+      "id": "C10",
+      "mutant": "the router raises `ws_workforce_source_overflow` again; edit: the snapshot line is replaced by the three lines the contract's P-1 SEARCH shows for the base (the store read, then `if len(visible_items) > limit:` raising `ValueError(\"ws_workforce_source_overflow\")`)",
+      "outcome": "case",
+      "row": "B1-M1",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle",
+        "M4": "no-pytest-oracle",
+        "M5": "no-pytest-oracle",
+        "M6": "no-pytest-oracle",
+        "M7": "no-pytest-oracle"
+      },
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_ad1133_live_crew_session_refresh.py::test_ws_workforce_snapshot_ordinary_overflow_is_stable",
+          "tests/test_bf997_ws_snapshot_and_work_state_resync.py::test_a_snapshot_past_the_cap_carries_the_first_100_rows_and_the_socket_stays_live"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-994",
+      "class": "src-body",
+      "contract": "prompts/bf-994-996-1414-batch-a-cli-config.md",
+      "edits": [
+        {
+          "path": "src/probos/__main__.py",
+          "replace": "\":11434\" in llm_url",
+          "search": "url.port == 11434 and url.raw_path.strip(b\"/\") == b\"\""
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf994_init_config_reaches_its_api.py::test_init_writes_the_format_the_typed_url_serves[ollama-v1]",
+        "tests/test_bf994_init_config_reaches_its_api.py::test_init_writes_the_format_the_typed_url_serves[ollama-v1-slash]",
+        "tests/test_bf994_init_config_reaches_its_api.py::test_init_writes_the_format_the_typed_url_serves[v1-dot]",
+        "tests/test_bf994_init_config_reaches_its_api.py::test_the_init_config_reaches_the_api_its_url_serves[detected-default]"
+      ],
+      "fix_commit": "19297f02cc66d3fb69d0e301497a2c97c552873c",
+      "id": "C11",
+      "mutant": "the rule reverts to `\":11434\" in llm_url`; edit: in `_init_api_format` the return line's condition `url.port == 11434 and url.raw_path.strip(b\"/\") == b\"\"` is replaced by `\":11434\" in llm_url` (the smallest edit with the effect the row names)",
+      "outcome": "case",
+      "row": "A1-M1",
+      "skipped_rows": {
+        "A3-M18": "no-pytest-oracle",
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle",
+        "M4": "no-pytest-oracle"
+      },
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf994_init_config_reaches_its_api.py::test_init_writes_the_format_the_typed_url_serves[ollama-v1-slash]",
+          "tests/test_bf994_init_config_reaches_its_api.py::test_init_writes_the_format_the_typed_url_serves[ollama-v1]",
+          "tests/test_bf994_init_config_reaches_its_api.py::test_init_writes_the_format_the_typed_url_serves[v1-dot]",
+          "tests/test_bf994_init_config_reaches_its_api.py::test_the_init_config_reaches_the_api_its_url_serves[detected-default]"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-993",
+      "contract": "prompts/bf-993-setup-logging-level-leak.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "mutant-in-tests",
+        "M2": "mutant-in-tests",
+        "M3": "mutant-in-tests",
+        "M4": "mutant-in-tests",
+        "M5": "mutant-in-tests",
+        "M6": "mutant-in-tests"
+      }
+    },
+    {
+      "bf": "BF-992",
+      "class": "src-body",
+      "contract": "prompts/bf-992-episode-owner-id.md",
+      "edits": [
+        {
+          "path": "src/probos/boot_camp.py",
+          "replace": "count_for_agent(agent_id)",
+          "search": "count_for_agent(state.memory_id)"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf992_boot_camp_episode_owner.py::test_episodes_under_the_sovereign_id_graduate_before_the_timeout"
+      ],
+      "fix_commit": "524e40f39341300dec199ff96b3d1c253f2d4d50",
+      "id": "C12",
+      "mutant": "`boot_camp.py` count reverts to `count_for_agent(agent_id)`",
+      "outcome": "case",
+      "row": "M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf992_boot_camp_episode_owner.py::test_episodes_under_the_sovereign_id_graduate_before_the_timeout"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-991",
+      "class": "src-body",
+      "contract": "prompts/bf-991-diagnostic-intent-message.md",
+      "edits": [
+        {
+          "path": "src/probos/agents/medical/diagnostician.py",
+          "replace": "level = parse_level(intent.get(\"level\"))",
+          "search": "level = parse_level(raw_level)"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf991_diagnostic_intent_message.py::test_l3_message_makes_one_fast_call_with_the_scan_in_its_request",
+        "tests/test_bf991_diagnostic_intent_message.py::test_l5_message_makes_no_call_and_no_scan",
+        "tests/test_bf991_diagnostic_intent_message.py::test_l1_message_requests_the_deep_tier",
+        "tests/test_bf991_diagnostic_intent_message.py::test_l4_message_scans_without_a_call",
+        "tests/test_bf991_diagnostic_intent_message.py::test_the_focus_reaches_the_request",
+        "tests/test_bf991_diagnostic_intent_message.py::test_params_win_over_a_top_level_level",
+        "tests/test_bf991_diagnostic_intent_message.py::test_the_handler_prints_the_parsed_diagnosis",
+        "tests/test_bf991_diagnostic_intent_message.py::test_the_handler_at_l4_prints_the_panel_and_the_no_llm_line",
+        "tests/test_bf991_diagnostic_intent_message.py::test_a_reply_that_is_not_a_diagnosis_is_printed_as_text[text-with-brackets]",
+        "tests/test_bf991_diagnostic_intent_message.py::test_a_reply_that_is_not_a_diagnosis_is_printed_as_text[fenced-json-array]",
+        "tests/test_bf991_diagnostic_intent_message.py::test_llm_text_in_the_panel_is_shown_as_text_not_markup"
+      ],
+      "fix_commit": "14c03ff143d42308e1d91f97debdfeb7c2df1045",
+      "id": "C13",
+      "mutant": "D2: the four lines `params = ...` to `level = parse_level(raw_level)` -> `level = parse_level(intent.get(\"level\"))`; edit: the single line `level = parse_level(raw_level)` is replaced by `level = parse_level(intent.get(\"level\"))` and the lines above it stay (the smallest edit with the row's effect: the level is read from `intent` alone)",
+      "outcome": "case",
+      "row": "M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf991_diagnostic_intent_message.py::test_a_reply_that_is_not_a_diagnosis_is_printed_as_text[fenced-json-array]",
+          "tests/test_bf991_diagnostic_intent_message.py::test_a_reply_that_is_not_a_diagnosis_is_printed_as_text[text-with-brackets]",
+          "tests/test_bf991_diagnostic_intent_message.py::test_l1_message_requests_the_deep_tier",
+          "tests/test_bf991_diagnostic_intent_message.py::test_l3_message_makes_one_fast_call_with_the_scan_in_its_request",
+          "tests/test_bf991_diagnostic_intent_message.py::test_l4_message_scans_without_a_call",
+          "tests/test_bf991_diagnostic_intent_message.py::test_l5_message_makes_no_call_and_no_scan",
+          "tests/test_bf991_diagnostic_intent_message.py::test_llm_text_in_the_panel_is_shown_as_text_not_markup",
+          "tests/test_bf991_diagnostic_intent_message.py::test_params_win_over_a_top_level_level",
+          "tests/test_bf991_diagnostic_intent_message.py::test_the_focus_reaches_the_request",
+          "tests/test_bf991_diagnostic_intent_message.py::test_the_handler_at_l4_prints_the_panel_and_the_no_llm_line",
+          "tests/test_bf991_diagnostic_intent_message.py::test_the_handler_prints_the_parsed_diagnosis"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-989",
+      "class": "src-body",
+      "contract": "prompts/bf-989-guided-reminiscence-agent-recall.md",
+      "edits": [
+        {
+          "path": "src/probos/cognitive/counselor.py",
+          "replace": "profile.memory_integrity_score = result.overall_accuracy\n        profile.confabulation_rate = result.confabulation_rate",
+          "search": "profile.memory_integrity_score = result.overall_accuracy"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf989_guided_reminiscence_recall.py::test_a_counselor_session_writes_no_rate_and_no_alert_level",
+        "tests/test_ad541d_guided_reminiscence.py::TestD3CounselorIntegration::test_reminiscence_updates_profile_scores"
+      ],
+      "fix_commit": "92b99a47c23d8d43a1bb2faf5f9fe6d5f6c3f99b",
+      "id": "C14",
+      "mutant": "C1: restore `profile.confabulation_rate = result.confabulation_rate`; edit: the line is inserted after `profile.memory_integrity_score = result.overall_accuracy` in the Counselor's reminiscence session, where the fix replaced it by a comment",
+      "outcome": "case",
+      "row": "M4",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      },
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_ad541d_guided_reminiscence.py::TestD3CounselorIntegration::test_reminiscence_updates_profile_scores",
+          "tests/test_bf989_guided_reminiscence_recall.py::test_a_counselor_session_writes_no_rate_and_no_alert_level"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-985",
+      "contract": "prompts/bf-985-ci-stall-stack-dumps.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-985",
+      "class": "src-body",
+      "contract": "prompts/bf-985-f3-startup-rollback-knowledge-flush.md",
+      "edits": [
+        {
+          "path": "src/probos/knowledge/store.py",
+          "replace": "pass",
+          "search": "timer.cancel()  # bf-985 F3: the armed commit never fires, and nothing commits instead"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf960_knowledge_flush_race.py::test_cancel_pending_commit_cancels_the_armed_timer_and_commits_nothing[absent]",
+        "tests/test_bf960_knowledge_flush_race.py::test_cancel_pending_commit_cancels_the_armed_timer_and_commits_nothing[present]"
+      ],
+      "fix_commit": "779935b10f9334bc75ad2eda9c6e0db076932b81",
+      "id": "C15",
+      "mutant": "`timer.cancel()  # bf-985 F3: the armed commit never fires, and nothing commits instead` -> `pass`; oracle: tests/test_issue1419_failed_start_rollback.py::test_a_rollback_cancels_the_knowledge_stores_armed_commit_and_leaves_none_running dropped (rule 4 run bound: its file's with-mutant run had not ended 593 s in; bound 450 s)",
+      "outcome": "case",
+      "row": "S-M1",
+      "skipped_rows": {
+        "S-M0": "no-pytest-oracle"
+      },
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf960_knowledge_flush_race.py::test_cancel_pending_commit_cancels_the_armed_timer_and_commits_nothing[absent]",
+          "tests/test_bf960_knowledge_flush_race.py::test_cancel_pending_commit_cancels_the_armed_timer_and_commits_nothing[present]"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-980",
+      "contract": "prompts/bf-980-eventlog-anchor-restart.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-970",
+      "class": "src-body",
+      "contract": "prompts/bf-970-frontmatter-one-reading.md",
+      "edits": [
+        {
+          "path": "src/probos/knowledge/records_store.py",
+          "replace": "gate = _unparsed_gate(rel_path)",
+          "search": "gate = _unparsed_gate(resolved)"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf970_frontmatter_reading.py::test_a_contained_alias_of_an_unparsed_note_is_its_targets_in_the_search_as_in_read_entry[deep]",
+        "tests/test_bf970_frontmatter_reading.py::test_a_contained_alias_of_an_unparsed_note_is_its_targets_in_the_search_as_in_read_entry[refused]",
+        "tests/test_bf970_frontmatter_reading.py::test_a_contained_alias_of_an_unparsed_note_is_its_targets_in_the_search_as_in_read_entry[tab]"
+      ],
+      "fix_commit": "757f77c6e8ede9ae90ca1ad3fd5082a90d5993fd",
+      "id": "C16",
+      "mutant": "`gate = _unparsed_gate(resolved)` -> `gate = _unparsed_gate(rel_path)`",
+      "outcome": "case",
+      "row": "A2-M1",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle"
+      },
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf970_frontmatter_reading.py::test_a_contained_alias_of_an_unparsed_note_is_its_targets_in_the_search_as_in_read_entry[deep]",
+          "tests/test_bf970_frontmatter_reading.py::test_a_contained_alias_of_an_unparsed_note_is_its_targets_in_the_search_as_in_read_entry[refused]",
+          "tests/test_bf970_frontmatter_reading.py::test_a_contained_alias_of_an_unparsed_note_is_its_targets_in_the_search_as_in_read_entry[tab]"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-966",
+      "contract": "prompts/bf-966-969-records-reader-gates.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-961",
+      "contract": "prompts/bf-961-unreadable-stored-list.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-960",
+      "contract": "prompts/bf-960-knowledge-flush-race.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-959",
+      "contract": "prompts/bf-959-records-readers-containment.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-958",
+      "contract": "prompts/bf-958-records-link-containment.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-957",
+      "contract": "prompts/bf-957-records-git-signal.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-955",
+      "contract": "prompts/bf-955-promoted-report-bound.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-953",
+      "contract": "prompts/bf-953-read-floor-spellings.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle",
+        "M4": "no-pytest-oracle",
+        "M5": "no-pytest-oracle",
+        "M6": "no-pytest-oracle",
+        "M7": "no-pytest-oracle",
+        "M8": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-952",
+      "contract": "prompts/bf-952-records-keyword-search.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "A1-M1": "no-pytest-oracle",
+        "A1-M2": "no-pytest-oracle",
+        "A2-M0": "no-pytest-oracle",
+        "A2-M1": "no-pytest-oracle",
+        "A2-M2": "no-pytest-oracle",
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-950",
+      "contract": "prompts/bf-950-oracle-result-age.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M10": "no-pytest-oracle",
+        "M11": "no-pytest-oracle",
+        "M12": "no-pytest-oracle",
+        "M13": "no-pytest-oracle",
+        "M14": "no-pytest-oracle",
+        "M15": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle",
+        "M4": "no-pytest-oracle",
+        "M5": "no-pytest-oracle",
+        "M6": "no-pytest-oracle",
+        "M7": "no-pytest-oracle",
+        "M8": "no-pytest-oracle",
+        "M9": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-949",
+      "contract": "prompts/bf-949-notebook-pull-reader-identity.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle",
+        "M4": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-948",
+      "contract": "prompts/bf-948-list-files-read-policy.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle",
+        "M4": "no-pytest-oracle",
+        "M5": "no-pytest-oracle",
+        "M6": "no-pytest-oracle",
+        "M7": "no-pytest-oracle",
+        "M8": "no-pytest-oracle",
+        "M9": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-947",
+      "contract": "prompts/bf-947-multi-call-agent-work.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-946",
+      "contract": "prompts/bf-946-read-only-delivery-failure-continues.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle",
+        "M4": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-945",
+      "contract": "prompts/bf-945-red-team-url-floor.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-944",
+      "contract": "prompts/bf-944-pool-agents-read-policy.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-943",
+      "contract": "prompts/bf-943-captain-document-write-refusal.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-942",
+      "contract": "prompts/bf-942-eventlog-truncation-anchor.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-940",
+      "contract": "prompts/bf-940-frontmatter-closing-line.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-940",
+      "contract": "prompts/bf-940-frontmatter-writer-policy.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-940",
+      "contract": "prompts/bf-940-records-route-serialisation.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-940",
+      "contract": "prompts/bf-940-unparsed-frontmatter.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-936",
+      "contract": "prompts/bf-936-crew-code-change-orders.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-935",
+      "contract": "prompts/bf-935-scout-within-run-dedup.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-932",
+      "class": "src-body",
+      "contract": "prompts/bf-932-reply-never-waits.md",
+      "edits": [
+        {
+          "path": "src/probos/cognitive/dreaming.py",
+          "replace": "for j in range(i + 1, n):\n                            if False:",
+          "search": "for j in range(i + 1, n):\n                            if pair_pacer.due():"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf932_d1_dream_yields.py::test_d1_step_7g_gives_the_loop_turns_inside_each_of_its_loops"
+      ],
+      "fix_commit": "e80201546de6c3253bd6e0dfc6a3ed26e6f4d5e0",
+      "id": "C17",
+      "mutant": "`dreaming.py`: `if pair_pacer.due():` (1st of 3) becomes `if False:`; edit: the first of the three (the per-agent pass of Step 7g), the one after `for j in range(i + 1, n):`, which anchors the search text (the other two follow `for j in range(i + 1, n_cross):` and `for cj in range(ci + 1, len(component)):`)",
+      "outcome": "case",
+      "row": "M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf932_d1_dream_yields.py::test_d1_step_7g_gives_the_loop_turns_inside_each_of_its_loops"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-930",
+      "contract": "prompts/bf-930-spoken-reply-pause-fix.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle",
+        "M4": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-918",
+      "contract": "prompts/bf-918-m4-m5-store-io-and-pipelined-arbiter.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M4": "no-pytest-oracle",
+        "M5": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-917",
+      "contract": "prompts/bf-917-template-skills-and-recommission.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-913",
+      "contract": "prompts/bf-913-child-start-test-budgets.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-912",
+      "contract": "prompts/bf-912-escalation-approval-is-not-a-commit.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-907",
+      "contract": "prompts/bf-907-trust-slot-keying.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-905",
+      "contract": "prompts/bf-905-erasure-live-scan-fails-closed.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-904",
+      "contract": "prompts/bf-904a-native-build-git-hardening.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    },
+    {
+      "bf": "BF-902",
+      "class": "src-body",
+      "contract": "prompts/bf-902-fts-sidecar-reset-and-reconciliation.md",
+      "edits": [
+        {
+          "path": "src/probos/cognitive/episodic.py",
+          "replace": "if True:  # BF-902 mutant M1",
+          "search": "async with lock:  # BF-902: no store() or restore add lands between the live check and the delete"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf902_fts_reconciliation.py::test_store_of_a_stale_id_during_a_page_waits_for_the_page_and_keeps_its_new_row"
+      ],
+      "fix_commit": "9e34d1fac5d365db1605bd35f9ab2d95abec1baa",
+      "id": "C18",
+      "mutant": "`async with lock:  # BF-902: no store() or restore add lands between the live check and the delete` becomes `if True:  # BF-902 mutant M1`",
+      "outcome": "case",
+      "row": "M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf902_fts_reconciliation.py::test_store_of_a_stale_id_during_a_page_waits_for_the_page_and_keeps_its_new_row"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-897",
+      "class": "src-body",
+      "contract": "prompts/bf-897-build-pipeline-scale-and-operator-checkout.md",
+      "edits": [
+        {
+          "path": "src/probos/cognitive/builder_paths.py",
+          "replace": "if False:",
+          "search": "if os.path.samefile(candidate, root):"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf897_build_pipeline_scale_and_checkout.py::test_refuses_the_operator_checkout_itself",
+        "tests/test_bf897_build_pipeline_scale_and_checkout.py::test_refuses_a_subdirectory_of_the_operator_checkout",
+        "tests/test_bf897_build_pipeline_scale_and_checkout.py::test_execute_refuses_the_operator_checkout_and_leaves_it_unchanged"
+      ],
+      "fix_commit": "2021597030b6732535f147e9234c9cdaa1041047",
+      "id": "C19",
+      "mutant": "`if os.path.samefile(candidate, root):` becomes `if False:`",
+      "outcome": "case",
+      "row": "M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf897_build_pipeline_scale_and_checkout.py::test_execute_refuses_the_operator_checkout_and_leaves_it_unchanged",
+          "tests/test_bf897_build_pipeline_scale_and_checkout.py::test_refuses_a_subdirectory_of_the_operator_checkout",
+          "tests/test_bf897_build_pipeline_scale_and_checkout.py::test_refuses_the_operator_checkout_itself"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-892",
+      "class": "src-body",
+      "contract": "prompts/bf-892-893-spawn-env-and-process-tree.md",
+      "edits": [
+        {
+          "path": "src/probos/cognitive/builder.py",
+          "replace": "env=None,",
+          "search": "env=run_env,"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf892_spawn_env.py::test_run_tests_hides_the_plant_and_keeps_pythonpath"
+      ],
+      "fix_commit": "8b02fa08cf09c675f3b0cf6638758758ca6582d5",
+      "mutant": "`env=run_env,` becomes `env=None,`",
+      "outcome": "quota-full",
+      "row": "M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf892_spawn_env.py::test_run_tests_hides_the_plant_and_keeps_pythonpath"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-891",
+      "class": "src-body",
+      "contract": "prompts/bf-891-procedure-store-write-lock.md",
+      "edits": [
+        {
+          "path": "src/probos/cognitive/procedure_store.py",
+          "replace": "self._write_lock = __import__(\"threading\").Lock()",
+          "search": "self._write_lock = asyncio.Lock()"
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf891_procedure_store_lock.py::test_write_lock_is_loop_owned",
+        "tests/test_procedure_store.py::TestThreadSafety::test_write_lock_exists"
+      ],
+      "fix_commit": "1d2c641e1fcfaf9649b7fee431beb81710819c9d",
+      "mutant": "`self._write_lock = asyncio.Lock()` becomes `self._write_lock = __import__(\"threading\").Lock()`",
+      "outcome": "quota-full",
+      "row": "M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf891_procedure_store_lock.py::test_write_lock_is_loop_owned",
+          "tests/test_procedure_store.py::TestThreadSafety::test_write_lock_exists"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-890",
+      "class": "src-module",
+      "contract": "prompts/bf-890-command-environment-allowlist.md",
+      "edits": [
+        {
+          "path": "src/probos/execution/command_env.py",
+          "replace": "    \"COMSPEC\", \"SYSTEMDRIVE\", \"USERPROFILE\", \"HOMEDRIVE\", \"HOMEPATH\",",
+          "search": "    \"COMSPEC\", \"PATHEXT\", \"SYSTEMDRIVE\", \"USERPROFILE\", \"HOMEDRIVE\", \"HOMEPATH\","
+        }
+      ],
+      "expected_nodes": [
+        "tests/test_bf890_command_env.py::test_windows_allowlist_is_exact"
+      ],
+      "fix_commit": "bb1b77706ce7508c1dd7c2540b16631dcb3db48b",
+      "id": "C20",
+      "mutant": "`    \"COMSPEC\", \"PATHEXT\", \"SYSTEMDRIVE\", \"USERPROFILE\", \"HOMEDRIVE\", \"HOMEPATH\",` becomes `    \"COMSPEC\", \"SYSTEMDRIVE\", \"USERPROFILE\", \"HOMEDRIVE\", \"HOMEPATH\",` (PATHEXT dropped from WINDOWS_COMMAND_EXTRAS)",
+      "outcome": "case",
+      "row": "M1",
+      "skipped_rows": {},
+      "witness": {
+        "base": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+        "failed": [
+          "tests/test_bf890_command_env.py::test_windows_allowlist_is_exact"
+        ],
+        "with": "bad",
+        "without": "good"
+      }
+    },
+    {
+      "bf": "BF-889",
+      "contract": "prompts/bf-889-read-page-text-and-sections.md",
+      "outcome": "no-eligible-row",
+      "skipped_rows": {
+        "M0": "no-pytest-oracle",
+        "M1": "no-pytest-oracle",
+        "M2": "no-pytest-oracle",
+        "M3": "no-pytest-oracle"
+      }
+    }
+  ],
+  "quotas": {
+    "data": 4,
+    "src-body": 9,
+    "src-module": 5,
+    "tooling": 2
+  },
+  "schema_version": 1,
+  "status": "declared",
+  "version": "v1"
+}

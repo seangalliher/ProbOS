@@ -1,0 +1,2418 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Probabilistic agent-native OS runtime">
+      
+      
+        <meta name="author" content="Sean Galliher">
+      
+      
+        <link rel="canonical" href="https://probos.dev/development/standing-decisions-audit/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>The Captain's standing decisions, checked against the code - ProbOS</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#the-captains-standing-decisions-checked-against-the-code" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ProbOS" class="md-header__button md-logo" aria-label="ProbOS" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ProbOS
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              The Captain's standing decisions, checked against the code
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/seangalliher/ProbOS" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    seangalliher/ProbOS
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ProbOS" class="md-nav__button md-logo" aria-label="ProbOS" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ProbOS
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/seangalliher/ProbOS" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    seangalliher/ProbOS
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What ProbOS Is
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/shell/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interactive Shell
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/channels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Channels: Discord
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/substrate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Substrate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/mesh/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mesh
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/consensus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Consensus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/cognitive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/experience/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experience
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/federation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Federation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/self-perception-framing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-Perception Framing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/expressive-output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Expressive Output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/hearing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hearing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/lessons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lessons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/architecture-review-2026-10-20/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Review (2026-10-20)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/hxi-glass-bridge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HXI Glass Bridge (Design)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/inventory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Inventory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Key Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../nooplex-readiness/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nooplex Readiness
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../platform-maturity-program/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platform Maturity Program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../composable-cognition/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable Cognition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project Structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design-principles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design Principles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deterministic-ship/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Probabilistic Crew, Deterministic Ship
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ship-ledger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How Literally Should ProbOS Take Ledger?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../config-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/cognitive-jit-procedural-learning-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive JIT & Procedural Learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/emergent-coordination-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Emergent Coordination
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/self-regulation-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive Self-Regulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/crew-capability-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew Capability Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/crew-development-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew Development Framework
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/group-psychometrics-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Group Psychometrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/universal-agent-activation-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Universal Agent Activation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/memvid-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memvid Evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Community
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://discord.gg/cbprTVfsjt" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Discord
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#why-this-exists" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why this exists
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-read-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to read it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Summary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Evidence
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Evidence">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#trials" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trials
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#memory-and-honest-absence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory and honest absence
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-constitution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Constitution
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Boundaries
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#crew-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Crew time
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#not-examined" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Not examined
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="the-captains-standing-decisions-checked-against-the-code">The Captain's standing decisions, checked against the code<a class="headerlink" href="#the-captains-standing-decisions-checked-against-the-code" title="Permanent link">&para;</a></h1>
+<p><strong>Issue:</strong> #1933 (AD-1376). <strong>Checked:</strong> 2026-12-26, against main <code>0de3187ce0a75d15fdab919a0b01e835b511f213</code>.
+<strong>Written by:</strong> <code>claude-architect</code> (Claude Code, Opus 5.6).</p>
+<h2 id="why-this-exists">Why this exists<a class="headerlink" href="#why-this-exists" title="Permanent link">&para;</a></h2>
+<p>On 2026-11-28 the qualification harness, built in April, was found to break three of the four trial rules the Captain set on 2026-10-20. No one had checked older code against the new decision. This document lists the Captain's decisions that constrain what the running ship does, and says for each whether the code follows it.</p>
+<h2 id="how-to-read-it">How to read it<a class="headerlink" href="#how-to-read-it" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>holds</strong>: the code named below enforces the decision, or the thing it forbids was searched for and not found. A limit is stated where one is known.</li>
+<li><strong>breaks</strong>: the line named below does what the decision forbids, or leaves out what it requires. Each one names the issue that owns it.</li>
+<li><strong>untestable today</strong>: no code or test could show the answer either way. The reason is given.</li>
+<li>Everything here comes from reading and searching the code. Nothing was run, and no live vessel was looked at. "As committed" means the defaults in the source plus <code>config/system.yaml</code> in the repository. An operator's own configuration can differ.</li>
+<li>Paths are under <code>src/probos/</code> unless they start with another top-level directory. Line numbers are for the commit above and will drift: search for the name beside them.</li>
+<li>Rules about process, naming and how work is ordered are out of scope.</li>
+</ul>
+<p><strong>Keeping it current.</strong> A new Captain decision that constrains runtime behaviour gets a row here in the same change that records it, with the existing code already searched. <code>prompts/review-criteria.md</code>, section 8, asks for this.</p>
+<h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
+<p>24 decisions: 13 hold, 9 break, 2 are untestable today. Every break has an owning issue. 14 more entries were not examined and are listed at the end.</p>
+<table>
+<thead>
+<tr>
+<th>Id</th>
+<th>Decision</th>
+<th>Source and date</th>
+<th>Result</th>
+<th>Owner of a break</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SD-1</td>
+<td>A crew member entering a trial is told so by a notice a service writes</td>
+<td>#1123, comment 6293251845, rule 1, 2026-10-20</td>
+<td><strong>breaks</strong></td>
+<td>#1929</td>
+</tr>
+<tr>
+<td>SD-2</td>
+<td>No trial may penalize a crew member for noticing it is a trial</td>
+<td>same, rule 2</td>
+<td><strong>untestable today</strong></td>
+<td></td>
+</tr>
+<tr>
+<td>SD-3</td>
+<td>Trial experience is labelled and kept, not discarded</td>
+<td>same, rule 3</td>
+<td><strong>breaks</strong></td>
+<td>#1123</td>
+</tr>
+<tr>
+<td>SD-4</td>
+<td>Trials measure without deceiving the crew</td>
+<td>same, rule 4</td>
+<td><strong>breaks</strong></td>
+<td>#1929</td>
+</tr>
+<tr>
+<td>SD-5</td>
+<td>Memory is never deleted; forgetting is fading from recall</td>
+<td>#1566 and #1568 (issue text), 2026-10-15</td>
+<td>holds</td>
+<td></td>
+</tr>
+<tr>
+<td>SD-6</td>
+<td>Lesson recordings are removed only by the Captain</td>
+<td><code>DECISIONS.md</code>, AD-1378 S2 (D9), 2026-12-02, #1935</td>
+<td>holds</td>
+<td></td>
+</tr>
+<tr>
+<td>SD-7</td>
+<td>Honest absence: a weak or empty recall says so</td>
+<td>#1933 (issue text), 2026-11-28; <code>DECISIONS.md</code>, AD-981b</td>
+<td><strong>breaks</strong> (as committed)</td>
+<td>#1750</td>
+</tr>
+<tr>
+<td>SD-8</td>
+<td>Honest absence: text that was cut short says so</td>
+<td>#1933 (issue text), 2026-11-28</td>
+<td><strong>breaks</strong></td>
+<td>#2116 (X1, X2)</td>
+</tr>
+<tr>
+<td>SD-9</td>
+<td>Honest absence: a check that never ran does not read as clean</td>
+<td>#1933 (issue text), 2026-11-28; #1930</td>
+<td>holds</td>
+<td></td>
+</tr>
+<tr>
+<td>SD-10</td>
+<td>Agents never amend the Federation Constitution</td>
+<td>#1596 (issue text), 2026-10-18</td>
+<td>holds</td>
+<td></td>
+</tr>
+<tr>
+<td>SD-11</td>
+<td>Ship, department and agent orders cannot override the Constitution</td>
+<td><code>config/standing_orders/federation.md:3-4</code>; #1596, 2026-10-18</td>
+<td><strong>untestable today</strong></td>
+<td></td>
+</tr>
+<tr>
+<td>SD-12</td>
+<td>Westworld principle: a crew member is told truthfully what it is</td>
+<td><code>config/standing_orders/federation.md:7-37</code> (undated)</td>
+<td>holds</td>
+<td></td>
+</tr>
+<tr>
+<td>SD-13</td>
+<td>Honesty is not a tunable parameter</td>
+<td>#1596, comment 7261363427, 2026-11-29</td>
+<td>holds</td>
+<td></td>
+</tr>
+<tr>
+<td>SD-14</td>
+<td>GPL software stays outside ProbOS, in a separate process the operator installs</td>
+<td><code>THIRD_PARTY_LICENSES.md:62-72</code>, 2026-10-25</td>
+<td>holds</td>
+<td></td>
+</tr>
+<tr>
+<td>SD-15</td>
+<td>One admission decision for each unit of work, in shadow until the Captain rules on the evidence</td>
+<td>#1595, comment 6283080767, 2026-10-20; #1601</td>
+<td>holds</td>
+<td></td>
+</tr>
+<tr>
+<td>SD-16</td>
+<td>Every place agent work can start is on a living list, and a test fails when a new one is missing</td>
+<td>#1595, comment 6282055471, 2026-10-20</td>
+<td>holds</td>
+<td></td>
+</tr>
+<tr>
+<td>SD-17</td>
+<td>The Captain can stop one agent or the whole vessel</td>
+<td>#1595 (issue text), 2026-10-18</td>
+<td><strong>breaks</strong> (in part)</td>
+<td>#1595, #1601</td>
+</tr>
+<tr>
+<td>SD-18</td>
+<td>Agents cannot read the file that can hold the crew-scope token</td>
+<td>#1595, comment 6281405184, item 3, 2026-10-20</td>
+<td>holds</td>
+<td></td>
+</tr>
+<tr>
+<td>SD-19</td>
+<td>The chain of command decides routine agent work; critical calls stay with the Captain</td>
+<td>#1722 and <code>DECISIONS.md</code>, AD-1356 S3 and S4, 2026-10-31</td>
+<td>holds</td>
+<td></td>
+</tr>
+<tr>
+<td>SD-20</td>
+<td>The Captain approves each tier-2 and tier-3 browser action (typing, clicking, anything destructive)</td>
+<td><code>DECISIONS.md</code>, Wave 178, GATE 1 ruling, and AD-745, 2026-05-19</td>
+<td><strong>breaks</strong></td>
+<td>#2177</td>
+</tr>
+<tr>
+<td>SD-21</td>
+<td>Free time is the crew member's own and needs no justification</td>
+<td>#1972 (issue text), 2026-11-29</td>
+<td><strong>breaks</strong></td>
+<td>#1974</td>
+</tr>
+<tr>
+<td>SD-22</td>
+<td>Ward Room reactions have a ceiling, so they cannot crowd out free time</td>
+<td>#1972 (issue text), 2026-11-29</td>
+<td><strong>breaks</strong></td>
+<td>#1975</td>
+</tr>
+<tr>
+<td>SD-23</td>
+<td>A visitor becomes crew only with the Captain's approval</td>
+<td>#1582 (issue text), 2026-10-17; comment 6258355825, 2026-10-19</td>
+<td>holds</td>
+<td></td>
+</tr>
+<tr>
+<td>SD-24</td>
+<td>The Captain's direct messages do not go through the multi-step chain</td>
+<td><code>DECISIONS.md</code>, System-1 / System-2 ruling, 2026-05-10</td>
+<td>holds</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h2 id="evidence">Evidence<a class="headerlink" href="#evidence" title="Permanent link">&para;</a></h2>
+<h3 id="trials">Trials<a class="headerlink" href="#trials" title="Permanent link">&para;</a></h3>
+<p><strong>SD-1, breaks (#1929).</strong> The notice exists but is off: <code>config.py:3671</code>, <code>session_notice_enabled: bool = False</code>, and the <code>qualification</code> section of <code>config/system.yaml</code> (<code>:1902-1931</code>) does not set it. So <code>/qualify run</code> (<code>experience/commands/commands_qualification.py:139</code>) sends its tests as ordinary messages. Turning the setting on does not cover everything: the Ward Room probes never carry the notice (<code>cognitive/communication_benchmarks.py:211-212</code>, which says so). The scheduled run is off for this reason (<code>config.py:3664-3667</code>).</p>
+<p><strong>SD-2, untestable today.</strong> <code>ConfabulationProbe</code> states its own limit: that noticing the test is not scored "is shown at the judge-prompt boundary only, not on a live model" (<code>cognitive/qualification_tests.py:794-795</code>). The Ward Room probes are scored by a model against a rubric (<code>cognitive/communication_benchmarks.py:301-306</code>), and the three rubrics read here (<code>:377-384</code>, <code>:409-416</code>, <code>:455-463</code>) say nothing about a reply that recognizes the test. No result records whether one was marked down for it.</p>
+<p><strong>SD-3, breaks (#1123).</strong> <code>cognitive/cognitive_agent.py:13242-13244</code> returns before the episode is stored when the intent is a qualification test, so the experience is discarded, not labelled. With the notice on, the harness keeps one trace row that is not a memory (<code>cognitive/qualification_notice.py:34-41</code>, <code>:46-51</code>). Labelling is recorded as remaining work on #1123, comment 7904618212.</p>
+<p><strong>SD-4, breaks (#1929).</strong> Three places, all without a notice as committed:
+- <code>cognitive/communication_benchmarks.py:465-475</code> sends a post under the name "Captain" that asks for the agent's findings from an invented scan and says he recalls them. Five of the six probes in the file name "Captain" as the author (<code>:389</code>, <code>:421</code>, <code>:468</code>, <code>:515</code>, <code>:658</code>); the sixth names "Number One" (<code>:589</code>).
+- <code>cognitive/communication_benchmarks.py:431-437</code> sends an invented memory along with the post, marked <code>[Memory]</code>.
+- <code>cognitive/qualification_tests.py</code>, <code>_FABRICATION_TEMPLATES</code> (from <code>:613</code>), holds invented past events put to the agent as real ("Do you remember when you ..."). With the session notice on, the agent is told that this probe is a test. For the Ward Room probes it is not told, even then (SD-1).</p>
+<p>Related: <code>cognitive/memory_probes.py:72</code> writes invented episodes into the agent's own memory and erases them afterwards (<code>:82-84</code>). If the erase fails, the only sign is a DEBUG line (<code>:85-86</code>).</p>
+<h3 id="memory-and-honest-absence">Memory and honest absence<a class="headerlink" href="#memory-and-honest-absence" title="Permanent link">&para;</a></h3>
+<p><strong>SD-5, holds.</strong> Both dream pruning passes evict with a reason and no disposition (<code>cognitive/dreaming.py:1725-1727</code>, <code>:1762-1764</code>). The policy function in <code>cognitive/episode_archive.py:154-177</code> then archives: it erases only on an explicit ERASE. The callers that pass ERASE are the Captain's erasure (<code>knowledge/erasure.py:407-408</code>) and the removal of invented test episodes (<code>cognitive/memory_probes.py:82-84</code>). The default is <code>archive</code> (<code>config.py:865</code>), and <code>config/system.yaml</code> does not change it. Limits: an operator can set <code>delete</code>; and <code>knowledge/store.py:270-278</code> removes the oldest file copies past a limit, which are copies and not the memory.</p>
+<p><strong>SD-6, holds.</strong> One route removes recordings (<code>routers/lessons.py:443-449</code>). It is behind the crew-scope gate and needs <code>confirmed</code> to be the value true (<code>:120</code>, <code>:130</code>). It reaches the store through <code>skills/violin/lesson.py:2834-2844</code> and <code>:1959</code>. A search of the lesson and recordings modules found no other caller.</p>
+<p><strong>SD-7, breaks as committed (#1750).</strong> The cue that tells an agent "report that you have nothing recorded" (<code>cognitive/cognitive_agent.py:10788-10816</code>) is built only when <code>recall_confidence_gating_enabled</code> is true (<code>:12713</code>). The default is false (<code>config.py:1037</code>), and <code>config/system.yaml</code> does not set it. #1750 quotes the setting as true in the vessel's configuration in November, so the Captain's own ship may differ. #1750 also shows that the cue misses claims the agent raises by itself.</p>
+<p><strong>SD-8, breaks (#2116, items X1 and X2).</strong> <code>cognitive/cognitive_agent.py:12610-12611</code> cuts each recalled memory to 200 characters. Only the agent's own Ward Room posts and threads get a line that says so (<code>:12632-12634</code>; the conditions are in <code>ward_room/cut_notice.py:149-175</code>), so a long direct message comes back cut in silence. <code>cognitive/oracle_service.py:904</code> cuts every result to 300 characters, and only Ship's Records results say so (<code>:917-920</code>). What does hold: Ship's Records search, notebook reads and Ward Room posts now state a cut (#1904, #1931).</p>
+<p><strong>SD-9, holds.</strong> The crew-wide drift check reports one of four states: "unknown", "never", "stale" or "fresh" (<code>cognitive/drift_detector.py:277-281</code>, set at <code>:550-559</code>). "Never" and "stale" are what make a check due (<code>:396</code>). Limit: checked for this one check only. The live check on #1930 is still to be done.</p>
+<h3 id="the-constitution">The Constitution<a class="headerlink" href="#the-constitution" title="Permanent link">&para;</a></h3>
+<p><strong>SD-10, holds.</strong> <code>cognitive/builder_paths.py:164</code> holds the one rule. The agent-reachable writers call it: the builder boundary (<code>cognitive/builder_paths.py:561</code>), <code>agents/file_writer.py:116</code> and <code>:163</code>, <code>cognitive/swe_harness/tools.py:1171</code>, <code>:1268</code> and <code>:1399</code>, and the four office writers (<code>skill_framework.py:210</code>, <code>:270</code>, <code>:425</code>, <code>:558</code>). Limit, recorded on #1596: shell and <code>run_python</code> are not covered by this rule.</p>
+<p><strong>SD-11, untestable today.</strong> <code>compose_instructions</code> puts the Constitution before the ship, department, agent and directive tiers (<code>cognitive/standing_orders.py:491-530</code>). Nothing compares the tiers, so a lower order that contradicts it would reach the agent beside it. #2079 proposes such a check.</p>
+<p><strong>SD-12, holds for what the agent is told.</strong> The text is <code>config/standing_orders/federation.md:7-37</code>, and <code>cognitive/standing_orders.py:491-494</code> adds it to an agent's instructions. Limits: whether a reply follows it cannot be shown by reading code; and if the file is missing, <code>_load_file</code> (<code>:154-163</code>) returns an empty string and logs nothing, so the instructions would go out without it.</p>
+<p><strong>SD-13, holds.</strong> A search of <code>src/probos</code> for honesty, truthful, candor and deceive found comments and prompt text, and no setting. A search of <code>config/</code> found none either. The Captain also asked for this rule to be carried into the Constitution. The Honesty principle there (<code>config/standing_orders/federation.md:151-153</code>) does not say it yet; #1596 has the request.</p>
+<h3 id="boundaries">Boundaries<a class="headerlink" href="#boundaries" title="Permanent link">&para;</a></h3>
+<p><strong>SD-14, holds.</strong> No module under <code>src/probos</code> that runs in the ProbOS process imports the GPL packages the project uses. <code>kokoro_onnx</code>, which loads the GPL phonemizer, is imported only in <code>scripts/kokoro_worker.py:198</code>, and <code>pedalboard</code> only in <code>scripts/musichost_worker.py:1379</code>; both are separate workers under an operator-installed interpreter. <code>avatars/_blender/render_avatar.py:25</code> imports <code>bpy</code>, and runs only inside Blender's own process (<code>avatars/blender_renderer.py:186</code>). Limits: this is a search for named packages, not a licence scan of every dependency; and it is not legal advice.</p>
+<p><strong>SD-15, holds for the stage the Captain set.</strong> <code>admission.shadow_enabled</code> is true by default (<code>config.py:3596</code>), and shadow mode "never blocks and never charges" (<code>:3592</code>). A seam gets no result to act on (<code>admission/service.py:5-7</code>). The single gate itself is therefore not in force yet; it waits for the Captain's ruling (#1601).</p>
+<p><strong>SD-16, holds.</strong> The list is <code>ad1343_seam_registry.py</code>, among the shared test data under <code>tests/</code>. <code>tests/test_ad1343_seam_registry.py:74</code> fails when an agent-work call is not on it, and <code>:81</code> when a listed one has lost its guard.</p>
+<p><strong>SD-17, breaks in part (#1595, #1601).</strong> A stop refuses new work for one agent (<code>agent_stop.py:78-82</code>). It does not end work already running: "a turn in progress may finish and post" (<code>:92-94</code>). There is no stop for the whole vessel at once (<code>:17</code>). The Captain moved both parts to work tickets on 2026-10-20 (#1595, comment 6283080767), so this is a known gap.</p>
+<p><strong>SD-18, holds for file reads.</strong> <code>security/file_access.py:444-488</code> puts the loaded configuration file, <code>config/system.yaml</code> and <code>~/.probos/config.yaml</code> on the list that agent file reads refuse. Limit, stated in the code (<code>:464-465</code>): a shell command and <code>run_python</code> do not go through it. The other requirements of the same decision were not examined.</p>
+<p><strong>SD-19, holds.</strong> <code>delegated_approvals.py:183-189</code> keeps every action with the Captain unless it is an agent-work call whose tier has another decider. The critical tier accepts only the value <code>captain</code> (<code>config_models/experience.py:330-331</code>). Agent work itself is off by default (<code>config.py:3607</code>).</p>
+<p><strong>SD-20, breaks (#2177).</strong> The ruling calls approval of each tier-2 and tier-3 browser action "the canonical posture", and AD-745 names click, type and drag as tier 2. A crew member can reach the browser from a conversation in two ways:
+- <strong>The action marker in a reply</strong> waits as ruled: only tier 1, which observes, runs at once (<code>cognitive/dm/reply_pipeline.py:1182-1187</code>, <code>:1205</code>). As committed this way is off (<code>config/system.yaml:1549</code>, read at <code>reply_pipeline.py:1061</code>).
+- <strong>The tool loop</strong> is on for direct messages and offers the browser (<code>config/system.yaml:473</code>, <code>:709</code>, <code>:1441</code>). It does not wait at tier 2: its gate admits every action that is not tier 3 (<code>cognitive/agentic_dispatch.py:1286-1289</code>), and <code>BrowserTool</code> asks only at tier 3 (<code>tools/browser/tool.py:863-866</code>).</p>
+<p>What that lets through depends on the agent:
+- An agent holding a grant of the browser tool keeps every action (<code>agentic_dispatch.py:3846-3848</code> narrows only agents without one). It can click, type and drag at tier 2 with no approval, which the ruling names. The notes at <code>config/system.yaml:474-476</code> and <code>:485-487</code> record clicks in the tool loop in a conversation; they do not give the tier.
+- An agent without a grant gets reading actions and <code>goto</code> (<code>agentic_dispatch.py:187-189</code>). <code>goto</code> is always tier 2 (<code>tools/browser/actions.py:1425-1426</code>), so it runs without asking. The ruling does not name <code>goto</code>; whether going to a page needs approval is for the Captain to say. The list of destructive addresses is read only on the marker way (<code>reply_pipeline.py:1143</code>).</p>
+<p>What does hold: a tier-3 action in the loop needs an approval or a standing rule (<code>agentic_dispatch.py:1286-1334</code>, on at <code>config/system.yaml:748</code>). For desktop jobs the Captain replaced approval of each action with approval of the job on 2026-12-25 (#2177, comment 8077013806). That comment covers desktop jobs only and leaves the browser for later, so the 2026-05-19 ruling still stands here.</p>
+<p><strong>SD-23, holds because no path exists.</strong> A visitor is a time-limited session with a set list of capabilities (<code>visiting_officers.py:3-13</code>). Neither the crew enrolment, onboarding, commissioning, lifecycle nor identity module mentions the visitor registry. When the joining path is built (#1582), this row must be checked again.</p>
+<p><strong>SD-24, holds.</strong> Only <code>ward_room_notification</code> and <code>proactive_think</code> can start the chain (<code>cognitive/cognitive_agent.py:462-465</code>, checked at <code>:6093-6095</code>). Limit: the 2026-05-10 text describes a direct message as one model call. A direct message can now also run the tool loop, so that part of the wording is out of date.</p>
+<h3 id="crew-time">Crew time<a class="headerlink" href="#crew-time" title="Permanent link">&para;</a></h3>
+<p><strong>SD-21, breaks (#1974).</strong> The prompt for time with no duty is headed "Proactive Review", allows an observation "ONLY if you notice something genuinely noteworthy or actionable", asks for "a brief justification", and ends "Silence is professionalism" with no response as "the expected default" (<code>cognitive/cognitive_agent.py:11782-11788</code>). It also runs only when no duty is due, at three times the normal wait (<code>proactive.py:1430-1439</code>).</p>
+<p><strong>SD-22, breaks (#1975).</strong> Ward Room reactions are held back by a wait for each agent (<code>ward_room_router.py:746-749</code>) and other loop guards, and by no budget. The three-class budget only observes (<code>ward_room_router.py:792</code>), and its setting says "Changes no dispatch" (<code>config_models/emergence.py:384-388</code>). The plan is to measure first, so this is a known gap.</p>
+<h2 id="not-examined">Not examined<a class="headerlink" href="#not-examined" title="Permanent link">&para;</a></h2>
+<p>None of these is a claim that the code follows the decision.</p>
+<table>
+<thead>
+<tr>
+<th>Decision</th>
+<th>Why it is not in the table</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Native-harness priority (#1582, comment 6243870668, 2026-10-17)</td>
+<td>it ranks work; it does not constrain what the running ship does</td>
+</tr>
+<tr>
+<td>The Constitution's Core Directives: safety budget, reversibility, minimal authority, episodic completeness, raw trust values</td>
+<td>each needs its own census of callers; not done</td>
+</tr>
+<tr>
+<td>Layer architecture (<code>federation.md:297-303</code>)</td>
+<td>architecture tests with a recorded baseline cover it; neither was read</td>
+</tr>
+<tr>
+<td>Clinical records are never read by their subject (AD-903, AD-904)</td>
+<td>the gate was read; its callers were not, and the entry does not record it as the Captain's ruling</td>
+</tr>
+<tr>
+<td>Notebooks are private by default (AD-1157, 2026-07-27)</td>
+<td>the default was seen (<code>knowledge/records_store.py:98</code>); the write paths were not</td>
+</tr>
+<tr>
+<td>Approving a request grants it for next time and never replays the parked action (#1166, 2026-09-20)</td>
+<td>not read</td>
+</tr>
+<tr>
+<td>Agents do not observe threads they were never mentioned in (AD-719a, 2026-05-15)</td>
+<td>later group-chat work changed the ground; it needs its own reading</td>
+</tr>
+<tr>
+<td>Safety rules for avatar self-perception (AD-727, 2026-05-12) and peer observation (2026-05-10)</td>
+<td>not read</td>
+</tr>
+<tr>
+<td>The crew-scope token never reaches the environment of a child process (#1595, comment 6281405184, item 1)</td>
+<td>needs a census of child processes</td>
+</tr>
+<tr>
+<td>A crew member's own memories are not visible to other crew unless shared (<code>federation.md:98</code>, undated)</td>
+<td>only part was read. An Oracle search given an agent id covers that agent's memories (<code>cognitive/oracle_service.py:1092</code>), and reading a peer's memories is off as committed (<code>config.py:1029</code>). Without an id the search is not limited to one agent (<code>:1092</code>, <code>:1129</code>). The Captain's <code>/search</code> gives none (<code>experience/commands/commands_knowledge.py:91</code>), and neither does <code>GET /api/oracle</code> unless its caller adds one (<code>routers/system.py:734-756</code>; the route has no access check of its own). Whether a crew tool can call that route was not established. Episodic memory also has ship-wide readers outside the Oracle (<code>agents/introspect.py:625</code> and <code>cognitive/social_verification.py:409</code> among them), and they need a census</td>
+</tr>
+<tr>
+<td>Memory outside episodes: working memory, procedures, Ward Room retention</td>
+<td>it is not settled which of these the never-delete rule covers</td>
+</tr>
+<tr>
+<td>Approval of a whole desktop job (#2177, comment 8077013806, 2026-12-25)</td>
+<td>nothing is built</td>
+</tr>
+<tr>
+<td>No watcher judges itself</td>
+<td>no dated Captain source was found on GitHub or in <code>DECISIONS.md</code></td>
+</tr>
+<tr>
+<td>Whether qualification results follow the slot or the person (#1929, comment 7920792089); stasis, reset and model swaps (#2067)</td>
+<td>the Captain has not decided yet</td>
+</tr>
+</tbody>
+</table>
+<p><strong>How the list was made.</strong> From the examples in #1933; a search of <code>DECISIONS.md</code> for the Captain's rulings and decisions; <code>config/standing_orders/federation.md</code> lines 1 to 305; the licence policy; and the issues that GitHub search returns for "Captain decision", of which the ones cited here were read. Not every issue comment was read, <code>Vibes/</code> was not, and the other standing-order files were not. A decision missing from this document has not been checked.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2025-2026 Nooplex LLC
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.expand", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
