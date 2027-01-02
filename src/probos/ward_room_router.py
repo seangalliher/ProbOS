@@ -16,7 +16,9 @@ from typing import TYPE_CHECKING, Any, Literal
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_WARD_ROOM, active_stop
 from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_WARD_ROOM, observe_attention  # AD-1393 S3a
+from probos.cognitive.view_note import ViewNote, items_label
 from probos.crew_utils import is_crew_agent
+from probos.knowledge.claim_currency import ClaimCurrencyMonitor, context_read_now, note_context_read  # AD-1458
 from probos.mesh.intent import IntentAuthorizationDenied
 
 if TYPE_CHECKING:
@@ -92,8 +94,12 @@ class WardRoomRouter:
     _admission: "AdmissionService | None" = None
     # AD-1393 S3a (#1973): the shadow attention policy; None (the class default) observes nothing.
     _attention_shadow: "CrewAttentionShadow | None" = None
+    # AD-1458 (#2316): None, the default setting, notes nothing.
+    _claim_currency: ClaimCurrencyMonitor | None = None
     # AD-1438 (#2311): the counter of posts marked read but never shown; None (the class default) is told nothing.
     _read_shadow: "WardRoomReadShadow | None" = None
+    # AD-1457 (#2325): True while perception receipts are on: a notice then says how its thread was cut.
+    _note_views: bool = False
 
     def __init__(
         self,
@@ -113,7 +119,9 @@ class WardRoomRouter:
         agent_stops: "AgentStopService | None" = None,
         admission: "AdmissionService | None" = None,
         attention_shadow: "CrewAttentionShadow | None" = None,
+        claim_currency: ClaimCurrencyMonitor | None = None,
         read_shadow: "WardRoomReadShadow | None" = None,
+        note_views: bool = False,
     ) -> None:
         self._ward_room = ward_room
         self._registry = registry
@@ -130,7 +138,9 @@ class WardRoomRouter:
         self._agent_stops = agent_stops
         self._admission = admission
         self._attention_shadow = attention_shadow
+        self._claim_currency = claim_currency
         self._read_shadow = read_shadow
+        self._note_views = note_views
 
         # State
         self._cooldowns: dict[str, float] = {}  # agent_id -> last_response_timestamp
@@ -521,6 +531,10 @@ class WardRoomRouter:
             # Captain follow-ups in the same thread.
             self._clear_round_posts_for_thread(thread_id)
 
+        thread_read_at = time.time() if self._note_views else 0.0  # AD-1457: before either read of the thread
+        # AD-1458 (#2316): before the thread is read, so that a post which lands meanwhile counts as newer.
+        context_read_at = context_read_now(self._claim_currency)
+
         # --- Get channel info ---
         channel_id = data.get("channel_id", "")
         thread_detail = None
@@ -617,6 +631,7 @@ class WardRoomRouter:
         # --- Build thread context ---
         title = data.get("title", "")
         thread_context = ""
+        view: ViewNote | None = None
         if thread_id:
             if not thread_detail:
                 thread_detail = await self._ward_room.get_thread(thread_id)
@@ -634,6 +649,17 @@ class WardRoomRouter:
                 recent_posts = replies[-_CONTEXT_REPLIES:]
                 stored = thread_detail.get("total_post_count")
                 total = stored if type(stored) is int and stored >= len(replies) else len(replies)
+                if self._note_views:  # AD-1457: the opening and these replies are shown; each stored reply is counted
+                    view = ViewNote(
+                        shown=1 + len(recent_posts),
+                        left_out=total - len(recent_posts),
+                        read_at=thread_read_at,
+                        at_limit=False if type(stored) is int else None,
+                        label=items_label([thread_id, *(  # AD-1459: the opening and the replies that are shown
+                            post.get("id") if isinstance(post, dict) else getattr(post, "id", None)
+                            for post in recent_posts
+                        )]),
+                    )
                 notice = earlier_replies_notice(len(recent_posts), total)
                 if notice:
                     thread_context += "\n" + notice
@@ -697,7 +723,8 @@ class WardRoomRouter:
                 mentioned_agent_ids, channel, thread_id, channel_id,
                 event_type, title, author_id, data, thread_context,
                 cooldown, current_round, round_participants, thread_detail,
-                responder_cap=responder_cap,
+                context_read_at=context_read_at,
+                responder_cap=responder_cap, view=view,
             )
         finally:
             # BF-188: Signal Captain delivery complete (even on error)
@@ -710,7 +737,8 @@ class WardRoomRouter:
         mentioned_agent_ids, channel, thread_id, channel_id,
         event_type, title, author_id, data, thread_context,
         cooldown, current_round, round_participants, thread_detail=None,
-        *, responder_cap: int = 0,
+        context_read_at: float | None = None,
+        *, responder_cap: int = 0, view: ViewNote | None = None,
     ):
         """Route intents to target agents — extracted for BF-188 try/finally.
 
@@ -817,6 +845,7 @@ class WardRoomRouter:
                     "is_captain": is_captain,  # AD-654b: For Priority.classify()
                     "is_dm_channel": getattr(channel, 'channel_type', '') == "dm",
                     "trigger_post_id": trigger_post_id,  # AD-1393 S1b (#1973)
+                    **({} if view is None else view.as_param()),  # AD-1457
                 },
                 context=thread_context,
                 target_agent_id=agent_id,
@@ -827,6 +856,8 @@ class WardRoomRouter:
             # AD-1393 S3a (#1973): the shadow attention policy's decision on this notice; it awaits nothing and its
             # result is not read, so the notice below is the same with the shadow on or off.
             observe_attention(self._attention_shadow, intent, seam=ATTENTION_SEAM_WARD_ROOM)
+            # AD-1458 (#2316): kept beside the notice and not in it, so no prompt and no kept decision can see it.
+            note_context_read(self._claim_currency, intent.id, context_read_at)
             eligible.append((agent_id, intent))
             # BF-1072 (#2143 C2): the cap counts these notices, so a target the filters above skip takes no slot.
             if responder_cap > 0 and len(eligible) >= responder_cap:

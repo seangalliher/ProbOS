@@ -33,6 +33,7 @@ from probos.config import format_trust
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_PROACTIVE, active_stop
 from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_PROACTIVE, observe_attention  # AD-1393 S3a
+from probos.cognitive.added_sources import AddedSources, note_added, noting_added  # AD-1459 (#2325)
 from probos.cognitive.context_ages import (  # AD-1444, AD-1453 (#2316); AD-1454 (#2325)
     NOT_READ_KEY,
     READINGS_KEY,
@@ -72,6 +73,7 @@ from probos.cognitive.proposal_block import PROPOSAL_PATTERN, parse_proposal_blo
 from probos.cognitive.orientation import OrientationContext, count_agent_episodes, derive_watch_section
 from probos.cognitive.provenance import iso_utc, record_write_time
 from probos.cognitive.skill_catalog import read_skill_standing  # BF-1076 (#2143 J7)
+from probos.knowledge.claim_currency import context_read_now, context_read_scope, reply_currency_at  # AD-1458 (#2316)
 from probos.knowledge.records_store import CONTENT_CHARS_KEY  # BF-1015 S2 (#1904)
 from probos.types import AnchorFrame, IntentMessage, Priority
 from probos.utils import format_duration
@@ -1000,6 +1002,7 @@ class ProactiveCognitiveLoop:
 
     async def _write_receipt(
         self, agent_id: str, readings: dict[Any, Any], context_parts: dict[str, Any], read: ReadUpTo | None, result: Any,
+        added: AddedSources | None,
     ) -> dict[str, Any] | None:
         """AD-1454 (#2325): write the receipt of one think; returns the columns that its other rows share.
 
@@ -1010,15 +1013,15 @@ class ProactiveCognitiveLoop:
         return await self._perception_receipts.record(
             agent_id, readings=readings, context_parts=context_parts, read=read,
             outcome=READ_THOUGHT if self._was_answered(result) else READ_FAILED,
-            cycle_id=result_cycle_id(result),
+            cycle_id=result_cycle_id(result), added=added,
         )
 
     async def _record_think(
         self, agent: Any, marks: dict[str, float] | None, readings: dict[Any, Any], context_parts: dict[str, Any],
-        read: ReadUpTo | None, result: Any,
+        read: ReadUpTo | None, result: Any, added: AddedSources | None,
     ) -> None:
         """AD-1454 (#2325): the records of a think that has ended: its receipt, then the counter's rows (AD-1438)."""
-        receipt = await self._write_receipt(agent.id, readings, context_parts, read, result)
+        receipt = await self._write_receipt(agent.id, readings, context_parts, read, result, added)
         if marks is not None:  # AD-1438: a think without an answer showed nothing
             await self._settle_ward_room_reads(
                 agent, marks, READ_THOUGHT if self._was_answered(result) else READ_FAILED, context_parts,
@@ -1625,7 +1628,12 @@ class ProactiveCognitiveLoop:
         # AD-1438 (#2311): the saved read positions before the gather moves them; None (the counter is off) settles nothing.
         _shadow = self._ward_room_read_shadow
         _marks = await _shadow.positions(agent.id) if _shadow is not None else None
-        context_parts = await self._gather_context(agent, trust_score)
+        # AD-1458 (#2316): before the gather, so that a post which lands meanwhile counts as newer. None: not checked.
+        _context_read_at = context_read_now(getattr(rt, "claim_currency", None))
+        # AD-1459 (#2325): what is added to the three sources, for the receipt; None while receipts are off.
+        _added = AddedSources(time.time()) if self._perception_receipts is not None else None
+        with noting_added(_added):  # the orders
+            context_parts = await self._gather_context(agent, trust_score)
         # BF-1174 (#2312): how far that read reached; saved below, once the think has answered.
         _read = context_parts.pop(self._READ_UP_TO, None) if self._from_saved_position else None
         # AD-1453 (#2316): when each source was read; kept below, once the think has answered.
@@ -1703,7 +1711,9 @@ class ProactiveCognitiveLoop:
                 "llm", "timeout", "connection", "unreachable",
                 "rate limit", "api error", "httpx", "openai",
             )
-            result = await agent.handle_intent(intent)
+            with noting_added(_added):  # the notices, and what the agent adds itself
+                note_added("notices", len(standing_taken))
+                result = await agent.handle_intent(intent)
             for _backoff in _BACKOFFS_SECONDS:
                 if result and result.success and result.result:
                     break
@@ -1715,7 +1725,8 @@ class ProactiveCognitiveLoop:
                 if not _is_transient:
                     break
                 await asyncio.sleep(_backoff)
-                result = await agent.handle_intent(intent)
+                with noting_added(_added):  # the same think, asked again
+                    result = await agent.handle_intent(intent)
 
             # AD-1453 (#2316): kept before the next await, so that a think that is cancelled there keeps what it had.
             if _readings and self._was_answered(result):  # a think without an answer had no reading
@@ -1727,7 +1738,7 @@ class ProactiveCognitiveLoop:
             # AD-1228 (A-6): a think that raised, or whose settle did not finish, returns its notices.
             if not standing_settled:
                 self._standing_interests.restore_notices(agent.id, standing_taken)
-            _records = self._record_think(agent, _marks, _readings, context_parts, _read, result)
+            _records = self._record_think(agent, _marks, _readings, context_parts, _read, result, _added)
             if self._perception_receipts is None:
                 await _records
             else:  # AD-1454 (#2325): a stop of this loop waits here until the receipt and the counts are written
@@ -1870,7 +1881,8 @@ class ProactiveCognitiveLoop:
         # AD-437: Extract and process structured actions from proactive response. BF-934: before the similarity (BF-032) and novelty
         # (AD-493) gates, which judge the observation that is left, as the Ward Room pipeline's order already does: a block attached
         # to a repeated observation is carried out, and the repeat is still not posted.
-        with cycle_scope(_cycle_id):  # AD-1360: a reply, thread or DM a block posts is the cycle's
+        # AD-1360: a reply, thread or DM a block posts is the cycle's. AD-1458: a reply answers what the gather read.
+        with cycle_scope(_cycle_id), context_read_scope(_context_read_at):
             cleaned_text, actions_taken = await self._extract_and_execute_actions(
                 agent, response_text
             )
@@ -2552,6 +2564,7 @@ class ProactiveCognitiveLoop:
 
         # AD-1453 (#2316): one time for the three sources below, taken before the first of them is read.
         _read_at = time.time() if self._notes_readings else 0.0
+        _labelled = self._perception_receipts is not None  # AD-1459 (#2325): a label is for a receipt only
 
         # 2. Recent bridge alerts
         if hasattr(rt, 'bridge_alerts') and rt.bridge_alerts:
@@ -2572,7 +2585,10 @@ class ProactiveCognitiveLoop:
                             clock=self._vessel_clock,  # AD-1453: for the alerts
                         )
                 if self._notes_readings:  # AD-1453: the alerts were read
-                    self._source_readings.note(context, agent.id, "alerts", _read_at, failed=False)
+                    self._source_readings.note(
+                        context, agent.id, "alerts", _read_at, failed=False,
+                        ids=[a.id for a in alerts] if _labelled else None,  # AD-1459
+                    )
             except Exception:
                 logger.debug("Bridge alerts fetch failed", exc_info=True)
                 if self._notes_readings:  # AD-1444: the alerts were not read
@@ -2588,6 +2604,7 @@ class ProactiveCognitiveLoop:
                     for o in pending:
                         lines.append(f"  - [{o.id}] from {o.from_post_id}: {o.directive}")
                     context["active_orders"] = "\n".join(lines)
+                    note_added("orders", len(pending))  # AD-1459: nothing while receipts are off
             except Exception:
                 logger.debug("AD-440: order context injection failed", exc_info=True)
 
@@ -2614,7 +2631,10 @@ class ProactiveCognitiveLoop:
                             clock=self._vessel_clock,  # AD-1453: for the events
                         )
                 if self._notes_readings:  # AD-1453: the events were read
-                    self._source_readings.note(context, agent.id, "events", _read_at, failed=False)
+                    self._source_readings.note(
+                        context, agent.id, "events", _read_at, failed=False,
+                        ids=[e.get("id") for e in events[:10]] if _labelled else None,  # AD-1459
+                    )
             except Exception:
                 logger.debug("Event log query failed", exc_info=True)
                 if self._notes_readings:  # AD-1444: the events were not read
@@ -2761,7 +2781,11 @@ class ProactiveCognitiveLoop:
                             logger.debug("update_last_seen failed", exc_info=True)
 
                     if self._notes_readings:  # AD-1453: the Ward Room was read; an agent without a department reads none
-                        self._source_readings.note(context, agent.id, "ward_room", _read_at, failed=False)
+                        self._source_readings.note(
+                            context, agent.id, "ward_room", _read_at, failed=False,
+                            ids=[item["post_id"] for item in context.get("ward_room_activity", ())]
+                            if _labelled else None,  # AD-1459
+                        )
             except Exception:
                 logger.debug("Ward Room context fetch failed for %s", agent.id, exc_info=True)
                 if self._notes_readings:  # AD-1444: the Ward Room was not read in full
@@ -4622,6 +4646,11 @@ class ProactiveCognitiveLoop:
                 )
                 if source and origin is None:  # AD-1443: the reply is worth more than its tag, so it is posted
                     logger.info(unsourced, agent.id, thread_id[:8])
+                # AD-1458 (#2316): did the thread get newer posts since the context was read? Counted, in shadow.
+                await reply_currency_at(
+                    getattr(rt, "claim_currency", None), thread_id=thread_id, agent_id=agent.id,
+                    sovereign_id=getattr(agent, "sovereign_id", None) or agent.id,
+                )
                 try:
                     await rt.ward_room.create_post(
                         thread_id=thread_id,

@@ -10,6 +10,52 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1459 -- the fingerprint of a view is the set of labels in its receipt (2027-01-02, #2325)
+
+**Decision.** Each source in a receipt has a label made of the ids of the items that were shown. Two views are equal where their labels are equal, source by source. There is no number for the whole view: the newest events differ between nearly all thinks, so one number would differ too and would not say where.
+
+**All ids and not the newest.** A view that lost its older post has the same newest item and is another view. The ids are in hand where the cut is made, so this costs no read.
+
+**What an agent adds itself is named by count.** Memories, look-ups, orders, notices and its own reads have a row each when they gave something. The count is taken in the lifecycle, just before the decision, and goes to the receipt in a context variable, because that method is replaced by many tests and has no parameter for it. A cycle inside another one has its own record.
+
+**No content.** A label comes from ids and a row holds counts, so an erase has nothing to take. A label that comes with a request is taken only if it is 16 hex digits.
+
+**A failed write was not confirmed.** The writers of the cognitive journal share one connection and none rolls back, so another commit can keep what a failed one left. The texts say that now.
+
+**Rejected.** A hash of the texts; the head of a chained log, which the Ward Room has no read for; a row for each key of the context, which would make many more rows; a second setting.
+
+### AD-1458 -- a reply is a use of what was read, so the claim currency monitor checks it (2027-01-01, #2316)
+
+**Decision.** What a context showed of a thread is a claim with a time. `ClaimCurrencyMonitor` checks it directly before the attempt to post the reply, with its own dispositions, tally and way to contain a failure. There is no second checker and no second monitor on the runtime. Each kind of claim has its own setting.
+
+**Two paths, and no other.** The answer to a notice and a reply block are checked: each follows a think on a context that was read before it. An answer on the Captain's direct message page is posted by the page in a request of its own, the answer to a memory query follows no think, and an argument in a deliberation states a position in its session. Those are not checked.
+
+**An agent has two ids, and a post under either is its own:** its slot's, under which it answers, and its sovereign id, under which a memory query is answered for it.
+
+**Count first.** The check changes no reply. Telling the agent that newer posts arrived only helps if it may then change its answer, and that is a second model call for each late reply. The share of late replies says what that costs and what it could gain, so it is read first.
+
+**The time of the read stays out of the intent.** What is in an intent's parameters reaches the prompt and the key of a kept decision, and a fresh time there would defeat the cache. The monitor keeps it beside the notice, by the intent's id, for the last 1,024 notices; the reply reads it from a context variable. A reply without one is `unknown`, and is not counted as on time.
+
+**The row goes into `ward_room_reads`,** with the source `reply`, before the attempt to post, so it counts attempts and not delivered replies. The receipts and the #2311 counter do not select it. All rows of the table share its retention and its row cap, and at the cap the oldest of any source go first; the cap is not split.
+
+**Rejected.** A new module for the check. A parameter of the intent. The intent's creation time, which is later than the read. An event in the ship's log, which the proactive prompt reads back. A new table. Holding a late reply back.
+
+### AD-1457 -- the receipt of a think is written where its cycle ends, for each way it can start (2027-01-01, #2325)
+
+**Decision.** A think outside the proactive loop leaves one row in `ward_room_reads`, written by the method that binds the cycle's id and records its cause. That method stands around each start of a think; a test lists the calls. There is no writer for each path, no second table and no second setting.
+
+**A think with nothing before it has a receipt too.** Its source is `request`. So with receipts on a missing one does not mean that there was nothing to say: the think ended after the stop of the ship had taken the writer away, or its write failed, which is logged, or the process was killed before. It says nothing about the cause, which is a row of its own, written before and without regard to the writer. A notice whose thread was gone when the router looked is a `request` too.
+
+**What was left out is the sender's word.** The router, the chat route and the group chat cut a thread or a history before the think starts, so each of them says in one parameter of the intent what it cut, only while receipts are on. Without that word, or when it does not fit the list, the receipt says that it is not known. That parameter stops where the turn perceives its intent, so no prompt and no key of a kept decision holds it.
+
+**A cancellation does not keep a think from its receipt while the writer is there.** It goes on after the write is done. A think that was cancelled while it ran still has no row for its cause (AD-1393); one that is cancelled later can have both.
+
+**The journal opens before the first agent is made, and the writer with it.** It opened in the communication phase, when the vitals monitor, a peer's request, a stored task or the crew's own check could already have set off a think. Now none of them can come before it, with the setting on or off. So the model calls of the start are recorded as later ones are, with the setting off too, and those that are recorded count for the hourly token limit of an agent where one is set; that limit counted too little before.
+
+**The stop is not limited, and a missing receipt is no missing cause.** The order is: the crew's own check, the writer, the writes that are under way, the journal. The stop waits up to 5 s for those writes, then goes on. This limits that one wait and not the stop: a turn that the stop cancels first finishes the write of its receipt, and the stop of the journal waits for SQL that is under way, neither with a limit of its own. A write that takes longer than the 5 s may still be kept, or may fail when the journal stops, which is logged. A think that ends between the writer and the journal can have its cause and has no receipt; one that ends after both has neither. The stop does not wait for such a turn, and did not before.
+
+**Rejected.** A journal that opens early only while receipts are on: two orders of the start, and a token limit that goes on counting too little when they are off. A list in memory of receipts that come before the journal: it needs a bound, and the causes and the model calls stay lost. A stop that waits for each turn. The thread's id in the receipt, because the cycle's cause has it; a second read that counts what a browser did not send; counts read out of the text of a prompt.
+
 ### BF-1203 -- a row of the text index has the rowid of its entity (2027-01-01, #2372)
 
 **Decision.** FTS5 replaces a row only where the rowids meet. The semantic work store writes an entity by an upsert, which keeps its rowid, and its index row under the same rowid, in one transaction.

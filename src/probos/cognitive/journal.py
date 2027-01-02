@@ -291,8 +291,9 @@ _WARD_ROOM_READ_COLUMNS = (
     "at", "agent_id", "channel_id", "outcome", "items", "shown", "left_out", "pushed", "missed", "recovered",
 )
 # AD-1454 (#2325): what a perception receipt adds to that table, which then holds rows for other sources than the Ward
-# Room too: the column, the statement that adds it, and its value in a row that belongs to no receipt. Ids, times, flags
-# and one of three words; no text of a post, an alert or an event. ``start`` adds them to a new table and to an older one.
+# Room too: the column, the statement that adds it, and its value in a row that belongs to no receipt. Ids, times, flags,
+# one word for the source and a label made of ids (AD-1459); no text of anything that was read. ``start`` adds them to a
+# new table and an older one.
 _RECEIPT_COLUMNS: tuple[tuple[str, str, Any], ...] = (
     ("source", "ALTER TABLE ward_room_reads ADD COLUMN source TEXT NOT NULL DEFAULT 'ward_room'", "ward_room"),
     ("cycle_id", "ALTER TABLE ward_room_reads ADD COLUMN cycle_id TEXT NOT NULL DEFAULT ''", ""),
@@ -300,8 +301,11 @@ _RECEIPT_COLUMNS: tuple[tuple[str, str, Any], ...] = (
     ("read_up_to", "ALTER TABLE ward_room_reads ADD COLUMN read_up_to REAL", None),
     ("read_failed", "ALTER TABLE ward_room_reads ADD COLUMN read_failed INTEGER NOT NULL DEFAULT 0", 0),
     ("at_limit", "ALTER TABLE ward_room_reads ADD COLUMN at_limit INTEGER", None),
+    ("label", "ALTER TABLE ward_room_reads ADD COLUMN label TEXT", None),
 )
 _RECEIPT_DEFAULTS: dict[str, Any] = {name: default for name, _statement, default in _RECEIPT_COLUMNS}
+#: AD-1458 (#2316): the ``source`` of a row that is a reply check, and no receipt.
+_REPLY_CHECK = "reply"
 
 
 class CognitiveJournal:
@@ -414,7 +418,12 @@ class CognitiveJournal:
             present = {row[1] for row in await cursor.fetchall()}
             for name, statement, _default in _RECEIPT_COLUMNS:
                 if name not in present:
-                    await self._db.execute(statement)
+                    try:
+                        await self._db.execute(statement)
+                    except sqlite3.OperationalError as exc:
+                        # AD-1459: another start on this file added it after the look above, so it is there.
+                        if str(exc) != f"duplicate column name: {name}":
+                            raise
             self._has_receipt_columns = True
         except Exception:
             logger.warning(
@@ -813,8 +822,9 @@ class CognitiveJournal:
         return written
 
     async def record_ward_room_reads(self, rows: list[dict[str, Any]]) -> int:
-        """AD-1438 (#2311): append one think's read counts in one statement; returns how many rows were written (0
-        without a started journal or its table, without rows, or when the write raised, which is logged at DEBUG)."""
+        """AD-1438 (#2311): append one think's read counts in one statement; returns how many rows were confirmed (0
+        without a started journal or its table, without rows, or when the write raised, which is logged at DEBUG).
+        What a write that raised can still leave: ``perception_receipts``."""
         if not self._db or not self._has_ward_room_reads or not rows:
             return 0
         columns: tuple[str, ...] = _WARD_ROOM_READ_COLUMNS
@@ -828,19 +838,21 @@ class CognitiveJournal:
             await self._db.execute(head + ", ".join([one_row] * len(rows)), values)
             await self._db.commit()
         except Exception:
-            logger.debug("AD-1438: the Ward Room read counts were not recorded", exc_info=True)
+            logger.debug("AD-1438: the write of the Ward Room read counts was not confirmed", exc_info=True)
             return 0
         return len(rows)
 
     async def record_perception_receipts(self, rows: list[dict[str, Any]]) -> int:
         """AD-1454 (#2325): append one think's receipt, a row for each source, in one statement; returns how many rows
-        were written. As ``record_ward_room_reads``, and 0 when the table does not have the columns of a receipt."""
+        were confirmed. As ``record_ward_room_reads``, and 0 when the table does not have the columns of a receipt."""
         return await self.record_ward_room_reads(rows) if self._has_receipt_columns else 0
 
     async def get_perception_rows(
         self, since: float, until: float, *, agent_id: str = "", limit: int = 200,
     ) -> list[dict[str, Any]] | None:
         """AD-1454 (#2325): the rows of ward_room_reads of ``since`` to ``until``, the newest first.
+
+        A reply check (AD-1458) is no receipt and is left out here; it shares the table's retention and row cap.
 
         The rows of one receipt share ``agent_id`` and ``read_at``. A row without a channel is one source, and a row with
         one is a Ward Room channel, from the counter (AD-1438). A row whose ``read_at`` is None belongs to no receipt: a
@@ -853,9 +865,9 @@ class CognitiveJournal:
         try:
             cursor = await self._db.execute(
                 """SELECT at, agent_id, cycle_id, outcome, source, channel_id, read_at, read_up_to, read_failed, items,
-                          shown, left_out, at_limit, pushed, missed, recovered
+                          shown, left_out, at_limit, label, pushed, missed, recovered
                    FROM ward_room_reads
-                   WHERE at >= ? AND at < ? AND (? = '' OR agent_id = ?)
+                   WHERE at >= ? AND at < ? AND (? = '' OR agent_id = ?) AND source != 'reply'
                    ORDER BY at DESC, rowid ASC
                    LIMIT ?""",
                 (since, until, agent_id, agent_id, limit),
@@ -887,6 +899,45 @@ class CognitiveJournal:
             return [dict(row) for row in await cursor.fetchall()]
         except Exception:
             logger.debug("AD-1438: the Ward Room read totals query failed", exc_info=True)
+            return None
+
+    async def record_reply_check(
+        self, *, at: float, agent_id: str, cycle_id: str, outcome: str, newer: int, read_at: float | None,
+    ) -> bool:
+        """AD-1458 (#2316): keep one reply check as a row of ward_room_reads; True when its commit returned.
+
+        False says that the row is not confirmed: after a failed commit a later write can still keep it. ``items`` is the
+        number of newer posts and ``read_at`` when the reply's context was read. The row holds no text and no id of a
+        thread. It shares the table's retention and row cap with the other rows, the oldest first (AD-1438).
+        """
+        return await self.record_perception_receipts([{
+            "at": at, "agent_id": agent_id, "channel_id": "", "outcome": outcome, "items": newer, "shown": 0,
+            "left_out": 0, "pushed": 0, "missed": 0, "recovered": 0,
+            "source": _REPLY_CHECK, "cycle_id": cycle_id, "read_at": read_at,
+        }]) == 1
+
+    async def get_reply_check_totals(self, since: float, until: float) -> list[dict[str, Any]] | None:
+        """AD-1458 (#2316): the reply checks of ``since`` to ``until`` that are still held, a row for each outcome.
+
+        ``replies`` (checked before the attempt to post, so a refused one is in it), ``newer_posts``, and the mean and the
+        longest time from the read of the context to the check, in seconds (None where no time was noted). None without a
+        started journal, without the columns of a receipt, or when the SELECT raises (logged at DEBUG).
+        """
+        if not self._db or not self._has_receipt_columns:
+            return None
+        try:
+            cursor = await self._db.execute(
+                """SELECT outcome, COUNT(*) AS replies, SUM(items) AS newer_posts,
+                          AVG(at - read_at) AS mean_seconds, MAX(at - read_at) AS longest_seconds
+                   FROM ward_room_reads
+                   WHERE at >= ? AND at < ? AND source = 'reply'
+                   GROUP BY outcome
+                   ORDER BY outcome""",
+                (since, until),
+            )
+            return [dict(row) for row in await cursor.fetchall()]
+        except Exception:
+            logger.debug("AD-1458: the reply checks query failed; they are given as unavailable", exc_info=True)
             return None
 
     async def get_recent_chain_traces(

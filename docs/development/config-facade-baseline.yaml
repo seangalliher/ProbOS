@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1952
-  field_definitions: 1950
+  canonical_dump_leaves: 1953
+  field_definitions: 1951
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: e9612f135eb81305091157651b04893abe75aa9bf1cd0ed735c4859359341be1
+canonical_dump_sha256: 4d8159dc510ba655255cb1c60a407ff92372f54e9e1c538e157790afcb15c3f2
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -2924,7 +2924,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 81812e405869c555931d3e01a2fec6e34b9ae3ee6a28ae9a2d0b510497b334a1
+    schema_sha256: 3b1c0b4e2c2ae5caaf545e56f46247173c50729c8740c5bd7c1a9e1824905f82
     fields:
     - {default: 'False', name: enabled}
     - {default: '120.0', name: interval_seconds}
@@ -3517,7 +3517,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 43f8eb72bd52a902f9f7db1d736b4722baa67dc5456603c19496c6fccb5c38e7
+    schema_sha256: 595d23b06673f52a18c46a9b1b80f57d32bc35e2d699f1cc6fc4946e2dd5c408
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
@@ -3914,7 +3914,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: aaee04ea2d38d07ec567994e50713c03fc1b3864c443b3c0e41af84537f8f558
+    schema_sha256: d79c80a8518a1173c4b6198668f6181da4ee10f5b4e152e8512f3fa39e846914
     fields:
     - {default: 'False', name: enabled}
     - {default: '5', name: max_agent_rounds}
@@ -3936,6 +3936,7 @@ models:
     - {default: 'False', name: message_receipts_enabled}
     - {default: 'False', name: room_listing_enabled}
     - {default: 'False', name: reply_source_enabled}
+    - {default: '''off''', name: reply_check}
     - {default: '(''alert'', ''all_hands'', ''captain_announcement'', ''arrival'', ''departure'', ''major_decision'')', name: must_know_kinds}
   WardRoomHebbianConfig:
     qualname: WardRoomHebbianConfig

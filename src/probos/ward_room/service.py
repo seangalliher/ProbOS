@@ -395,6 +395,11 @@ class WardRoomService(EventEmitterMixin):
         """AD-614: Count posts by a specific author in a thread."""
         return await self._threads.count_posts_by_author(thread_id, author_id)
 
+    async def count_newer_posts(self, thread_id: str, after: float, *, not_by: tuple[str, str]) -> int | None:
+        """AD-1458 (#2316): ``ThreadManager.count_newer_posts``: the posts later than ``after`` by others than ``not_by``,
+        the two ids of one agent."""
+        return await self._threads.count_newer_posts(thread_id, after, not_by=not_by)
+
     async def get_conversation_counts(
         self, since: float, until: float, *, not_crew: tuple[str, ...], limit: int,
     ) -> dict[str, Any] | None:

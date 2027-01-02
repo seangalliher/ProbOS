@@ -370,6 +370,27 @@ class ThreadManager:
             row = await cursor.fetchone()
             return row[0] if row else 0
 
+    async def count_newer_posts(self, thread_id: str, after: float, *, not_by: tuple[str, str]) -> int | None:
+        """AD-1458 (#2316): how many posts of others the thread got later than ``after``. No text is read.
+
+        ``not_by`` is the two ids of one agent: its slot's and its ``sovereign_id``, or the first twice. Posts under either,
+        posts by ``system`` (notices, the Ship's Computer) and deleted posts do not count. None when there is no such
+        thread, or when the Ward Room is not open.
+        """
+        if not self._db:
+            return None
+        async with self._db.execute(
+            """SELECT (SELECT COUNT(*) FROM posts p
+                       WHERE p.thread_id = t.id AND p.created_at > ?
+                         AND p.author_id NOT IN (?, ?)
+                         AND p.author_id != 'system'
+                         AND p.deleted = 0)
+               FROM threads t WHERE t.id = ?""",
+            (after, *not_by, thread_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return int(row[0]) if row else None
+
     async def count_all_posts_by_author(
         self, author_id: str, since: float | None = None,
     ) -> int:

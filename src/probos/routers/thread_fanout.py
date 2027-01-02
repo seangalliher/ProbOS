@@ -72,6 +72,8 @@ logger = logging.getLogger(__name__)
 # AD-914: recent-history window injected into each agent's prompt. Module
 # constant — NOT config (zero-config boot). Bounds prompt size.
 _FANOUT_HISTORY_LIMIT = 20
+# The most messages of a room that one read takes, as before AD-1457, which needs to know when the list was full.
+_FANOUT_PRIOR_LIMIT = 1000
 
 # AD-915: recent agent turns inspected by the convergence gate.
 _CONVERGENCE_WINDOW = 12
@@ -203,7 +205,7 @@ def _build_session_history(
     raw stored role.
     """
     if prior is None:
-        prior = store.list_messages(thread_id, limit=1000, before=before)
+        prior = store.list_messages(thread_id, limit=_FANOUT_PRIOR_LIMIT, before=before)
     recent = prior[-_FANOUT_HISTORY_LIMIT:]
     history: list[dict[str, str]] = []
     for m in recent:
@@ -602,9 +604,18 @@ async def _fan_one_round(
     # AD-915: single-read DRY — fetch the prior window once and reuse it for
     # history injection, recency, and the convergence gate. ``before`` is None
     # on cascade rounds so the window includes the just-persisted replies.
-    prior = store.list_messages(thread_id, limit=1000, before=before)
+    prior = store.list_messages(thread_id, limit=_FANOUT_PRIOR_LIMIT, before=before)
     session_history = _build_session_history(
         runtime, store, thread_id, before, prior=prior
+    )
+    # AD-1457 (#2325): what the cut left out, for the receipt of each turn of this round.
+    from probos.cognitive.perception_receipts import history_note
+
+    _view = history_note(
+        runtime, shown=len(session_history),
+        left_out=len(prior) - len(session_history),
+        at_limit=len(prior) >= _FANOUT_PRIOR_LIMIT,
+        ids=(message.id for message in prior[-_FANOUT_HISTORY_LIMIT:]),  # AD-1459: as _build_session_history cuts
     )
     # AD-915: facilitator decides WHO/ORDER; _send_one still does the
     # dispatch+persist (DRY). Tier-2: any facilitation failure degrades to the
@@ -790,6 +801,7 @@ async def _fan_one_round(
             "trigger_speaker": trigger_speaker,
             "room_outputs": room_outputs,  # BF-651
         }
+        params.update(_view)  # AD-1457
         if room_input_hashes or room_inputs_omitted:
             params["room_input_hashes"] = room_input_hashes
             params["room_input_task_id"] = room_input_task_id

@@ -1,5 +1,38 @@
 # ProbOS Progress
 
+**AD-1459 (2027-01-02), #2325 -- a receipt names what the agent added itself, and equal views have equal labels.** Slice S3 of three, the last; it ends #2325.
+- **Why.** A receipt said how many posts a think was shown and not whether two thinks were shown the same ones. It was silent about memories, orders and what an agent reads for itself.
+- **Label.** One new column, `label`: equal for two receipts that were shown the same items of a source, by id. The labels of a receipt, source by source, are the fingerprint of the view. It is made of ids, never of text, and is no proof.
+- **Added sources.** One more row for each that gave something: `memories`, `lookups`, `own`, `orders`, `notices`. They say how many, and not which.
+- **Setting.** The same: `proactive_cognitive.perception_receipts_enabled`, off by default. It changes no prompt.
+- **Cost.** No read, no model call and no second write. The rows share the table with the counts of #2311, and with them the 500,000 rows that a prune aims at.
+- **Words.** Texts that said a failed write of the journal leaves no row now say that it was not confirmed.
+- **Limits.** No label for a chat on an agent's page, whose entries have no ids, and none for added sources. An item that is edited in place keeps its label. What is handed to the model is counted, not what it used.
+- **Shown by.** `tests/test_ad1459_labels_and_added_sources.py`, which also follows one cycle from its receipt to its cause, its model call and its post.
+
+**AD-1458 (2027-01-01), #2316 -- a reply is checked for newer posts before it goes out, and the count is kept.** The first half of slice A2b; #2316 stays open.
+- **Why.** A thread can get new posts while a crew member thinks. Nothing asked about them before the answer was posted, and nobody knew how often that happens.
+- **Change.** The AD-1302 claim currency monitor takes a second kind of claim: what a context showed of a thread, as of the time it was read. Directly before the attempt to post a reply it counts the newer posts of others in that thread; a post under either id of the agent is its own. A check writes one row to the cognitive journal, unless it fails, which is logged: the outcome, the count, the time of the read, the cycle. Never a text.
+- **Checked:** the answer to a notice, and a reply block. **Not checked:** other posts, among them an answer on the Captain's direct message page, the answer to a memory query and an argument in a deliberation.
+- **Setting.** `ward_room.reply_check`: `off` (the default) or `count`. In shadow: the reply, the prompts and the key of a kept decision are the same.
+- **Read it at** `GET /api/journal/reply-checks`: checked replies, how many were late, the share, and the seconds.
+- **Cost.** At most one read and one write for each checked reply, before the attempt to post it. No model call.
+- **Limits.** One thread at a time. A reply that the Ward Room then refuses is counted. A late reply is not always a wrong one. Repeats are not counted. A notice from before a restart, or one that the router did not make, is `unknown`. The rows share the journal's row cap with the read counts and the receipts: at the cap the oldest of any kind go first.
+- **Left on the issue.** A2c (tell the agent, and let it look at its draft once), B1, B2.
+- **Shown by.** `tests/test_ad1458_reply_check.py`.
+
+**AD-1457 (2027-01-01), #2325 -- each other think leaves a receipt too: the thread or the history that came with it.** Slice S2 of three; #2325 stays open.
+- **Why.** With AD-1454 only proactive thinks had a receipt. Answers to Ward Room notices, direct messages and group chats had none, and what was cut from their thread or history was forgotten.
+- **Change.** One row in `ward_room_reads` where an agent's cycle ends: a thread, a history, or the request alone, how much was shown and left out, when it was read, and the cycle. The sender of a notice or a chat says in one parameter what it cut. Times and counts, never text.
+- **Setting.** The same: `proactive_cognitive.perception_receipts_enabled`, off by default. It changes no prompt and no kept decision. It now also works where the proactive loop is off, and a profile may say so.
+- **The start, with the setting on or off.** The cognitive journal now opens before the first agent is made. The cause and the model calls of a think early in the start were lost before. They are now recorded as those of a later think are, and so is its receipt with the setting on. The calls that are recorded count for the hourly token limit of an agent (`llm_rate.per_agent_hourly_token_cap`, 0 and so off by default): where one is set, a crew member that reaches it with them skips proactive thinks until enough of them are more than an hour old.
+- **The stop.** The scheduled qualification check of the crew stops before the journal, with the setting on or off. With it on, the stop then waits up to 5 s for receipts that are being written. That limits this one wait and not the stop: a turn that the stop cancels first finishes the write of its receipt, and the stop of the journal waits for SQL that is under way, both without a limit of their own.
+- **Read it at** `GET /api/journal/perception-receipts`, with the other receipts.
+- **Cost.** One write for each think, before its reply goes back. A cancelled turn waits for that write.
+- **Limits.** The stop takes the writer of receipts away just before it stops the journal, so a think that ends later (a chat, a peer's request) has no receipt. A write that fails is logged and may leave none; one that takes longer than the 5 s may still be kept or may fail. The cause is a row of its own, written before and without regard to the writer, so a missing receipt says nothing about it. A think that was cancelled while it ran has no cause, and it can have a receipt. Memories, orders and the reads that an agent makes itself are not named. What a browser did not send is not known. No fingerprint and no proof.
+- **Left on the issue.** S3, the last: those sources, and a label that is equal for equal views.
+- **Shown by.** `tests/test_ad1457_turn_receipts.py`.
+
 **BF-1203 (2027-01-01), #2372 -- each entity of the semantic work store has one row in the text index.** Ends #2372.
 - **What was wrong.** Each start wrote one more row into the text index for every entity, so a search returned an entity once for each start, and an old text still found it.
 - **Now.** An index row has the rowid of its entity, and the two are written in one transaction. A start checks the index and rebuilds it if it is not right; the log says what the check found and how long it took, or warns that the repair did not complete.

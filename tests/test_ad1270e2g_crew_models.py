@@ -243,6 +243,7 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {   'AssignmentConfig': {'enabled
                           'message_receipts_enabled': False,
                           'room_listing_enabled': False,
                           'reply_source_enabled': False,
+                          'reply_check': 'off',
                           'must_know_kinds': [   'alert', 'all_hands', 'captain_announcement', 'arrival',
                                                  'departure', 'major_decision']},
     'WardRoomHebbianConfig': {   'enabled': True,

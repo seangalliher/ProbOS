@@ -4587,8 +4587,18 @@ def _wire_perception_receipts(*, runtime: Any, config: "SystemConfig") -> Any:
     if not issubclass(type(journal), CognitiveJournal):
         logger.warning("AD-1454: perception receipts are on, but there is no cognitive journal; none are written")
         return None
-    logger.info("AD-1454: each proactive think leaves a perception receipt (/api/journal/perception-receipts)")
+    logger.info("AD-1454: thinks leave perception receipts from now on (/api/journal/perception-receipts)")
     return PerceptionReceipts(journal=journal)
+
+
+def publish_perception_receipts(*, runtime: Any, config: "SystemConfig") -> None:
+    """AD-1457 (#2325): put the writer of receipts on the runtime, or None while the setting is off.
+
+    ``ProbOSRuntime.start`` calls this right after it opened the journal and before it makes the first agent.
+    ``shutdown`` takes the writer away and waits for the writes that are under way, at most ``DRAIN_SECONDS``, before it
+    stops the journal. An agent's cycle, the chat routes, the proactive loop and the Ward Room's router take it from there.
+    """
+    runtime.perception_receipts = _wire_perception_receipts(runtime=runtime, config=config)
 
 
 def _wire_crew_attention_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
@@ -4614,6 +4624,32 @@ def _wire_crew_attention_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
         shadow.run_id,
     )
     return shadow
+
+
+def _wire_reply_check(*, runtime: Any, config: "SystemConfig") -> Any:
+    """AD-1458 (#2316): the claim currency monitor checks replies when ``ward_room.reply_check`` is ``count``.
+
+    It takes the monitor that AD-1302 put on the runtime, or sets one there that checks replies alone. It needs a Ward
+    Room on the runtime (whether that is open is not asked) and a real ``CognitiveJournal`` (a mock is not one). Returns
+    the monitor for the router, or None, and then no reply is checked. The proactive loop, the agents and the post
+    pipeline read it from the runtime.
+    """
+    from probos.cognitive.journal import CognitiveJournal
+    from probos.knowledge.claim_currency import ClaimCurrencyMonitor
+
+    if config.ward_room.reply_check != "count":
+        return None
+    journal = getattr(runtime, "cognitive_journal", None)
+    if runtime.ward_room is None or not issubclass(type(journal), CognitiveJournal):
+        logger.warning("AD-1458: ward_room.reply_check is on, but the Ward Room or the journal is not; no reply is checked")
+        return None
+    monitor = runtime.claim_currency
+    if type(monitor) is not ClaimCurrencyMonitor:
+        monitor = ClaimCurrencyMonitor()
+        runtime.claim_currency = monitor
+    monitor.watch_replies(ward_room=runtime.ward_room, journal=journal)
+    logger.info("AD-1458: answers to notices and reply blocks are checked for newer posts (/api/journal/reply-checks)")
+    return monitor
 
 
 #: AD-1442 (#2336): the audit category of the must-know list.
@@ -4844,8 +4880,15 @@ async def finalize_startup(
     # The loop's first cycle runs as soon as this function next awaits after its start(), so the proactive seam must
     # find runtime.crew_attention_shadow already set; the router below takes the same instance.
     _attention_shadow = _wire_crew_attention_shadow(runtime=runtime, config=config)
+    # AD-1458 (#2316): here for the same reason: the loop's first cycle can already post a reply.
+    _reply_currency = _wire_reply_check(runtime=runtime, config=config)
     # AD-1438 (#2311): built here for the same reason; the loop and the router below take the same instance.
     _ward_room_reads = _wire_ward_room_read_shadow(runtime=runtime, config=config)
+    # AD-1457 (#2325): the writer that the runtime has since its journal is open (``publish_perception_receipts``). None
+    # (the default setting) writes no receipt. The loop and the router below take the same one as the agents' cycles.
+    from probos.cognitive.perception_receipts import perception_receipts_of
+
+    _receipts = perception_receipts_of(runtime)
 
     # --- Proactive Cognitive Loop (Phase 28b) ---
     if config.proactive_cognitive.enabled and runtime.ward_room:
@@ -4935,7 +4978,7 @@ async def finalize_startup(
         )
         proactive_loop.set_ward_room_read_shadow(_ward_room_reads)  # AD-1438: None (the default setting) counts nothing
         # AD-1454 (#2325): None (the default setting) writes no receipt.
-        proactive_loop.set_perception_receipts(_wire_perception_receipts(runtime=runtime, config=config))
+        proactive_loop.set_perception_receipts(_receipts)
         # BF-1174 (#2312): only "saved" reads from the saved position; it does not need the counter to be there.
         proactive_loop.set_read_from_saved_position(config.proactive_cognitive.ward_room_read_positions == "saved")
         proactive_loop.set_context_ages(config.proactive_cognitive.context_ages_enabled)  # AD-1444 (#2316)
@@ -6136,7 +6179,9 @@ async def finalize_startup(
             agent_stops=getattr(runtime, "agent_stops", None),
             admission=getattr(runtime, "admission_service", None),  # AD-1346 M3c: the Ward Room's shadow statement; None shadows nothing
             attention_shadow=_attention_shadow,  # AD-1393 S3a: None (the default setting) observes nothing
+            claim_currency=_reply_currency,  # AD-1458: None (the default setting) notes nothing
             read_shadow=_ward_room_reads,  # AD-1438: None (the default setting) is told nothing
+            note_views=_receipts is not None,  # AD-1457: a notice then says how its thread was cut
         )
         # AD-637c: Only wire router ref for fallback path (NATS disconnected).
         # When NATS is connected, events flow through JetStream → consumer callback.

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from probos import work_item_steps as owned_steps
 from probos.admission.seam import hold_at, shadow_at  # AD-1346 M3c; hold_at: AD-1346 M3d2
-from probos.knowledge.claim_currency import claim_ledger_scope  # AD-1302 S1
+from probos.knowledge.claim_currency import claim_ledger_scope, context_read_of, context_read_scope  # AD-1302 S1, AD-1458
 from probos.cycle_trace import (  # AD-1360
     CycleIdRegistry, bind_cycle, current_cycle_id, cycle_scope, is_cycle_registry, new_cycle_id, unbind_cycle,
 )
@@ -39,6 +39,14 @@ from probos.cognitive.action_billets import WITHDRAWN_MARKER, decision_billet  #
 from probos.cognitive.proposal_block import parse_proposal_block  # BF-934
 from probos.cognitive.context_ages import age_mark, not_read_lines  # AD-1444 (#2316)
 from probos.cognitive.cycle_cause import OUTCOME_ERROR, classify_cause, cycle_outcome, record_cycle_cause  # AD-1393 S1a
+from probos.cognitive.view_note import without_note  # AD-1457
+from probos.cognitive.added_sources import (  # AD-1459 (#2325)
+    AddedSources,
+    current_added,
+    note_perceived,
+    note_recalled,
+    noting_added,
+)
 from probos.cognitive.tiered_knowledge import TieredKnowledgeLoader
 from probos.dm_reply import ToolInvocations  # AD-1295 (#1087)
 from probos.recreation import history as game_history  # AD-1358 S1
@@ -3284,7 +3292,7 @@ class CognitiveAgent(BaseAgent):
         if isinstance(intent, IntentMessage):
             observation = {
                 "intent": intent.intent,
-                "params": intent.params,
+                "params": without_note(intent.params),  # AD-1457: how a list was cut is for the receipt alone
                 "context": intent.context,
                 "intent_id": intent.id,  # AD-432: Preserve for journal traceability
                 "correlation_id": correlation_id,  # AD-492
@@ -7998,14 +8006,17 @@ class CognitiveAgent(BaseAgent):
             logger.debug("AD-654a: No ward_room_post_pipeline on runtime, skipping self-post")
             return
 
+        # AD-1458 (#2316): when the router read the thread of this notice; None while replies are not checked, or not known.
+        _read_at = context_read_of(getattr(_rt, "claim_currency", None), intent.id)
         try:
-            await pipeline.process_and_post(
-                agent=self,
-                response_text=response_text,
-                thread_id=thread_id,
-                event_type=intent.params.get("event_type", ""),
-                post_id=intent.params.get("post_id"),
-            )
+            with context_read_scope(_read_at):
+                await pipeline.process_and_post(
+                    agent=self,
+                    response_text=response_text,
+                    thread_id=thread_id,
+                    event_type=intent.params.get("event_type", ""),
+                    post_id=intent.params.get("post_id"),
+                )
         except Exception:
             logger.warning(
                 "AD-654a: Self-post failed for %s in thread %s",
@@ -8029,20 +8040,36 @@ class CognitiveAgent(BaseAgent):
         AD-1393 S1a (#1973): the cycle's cause (``cycle_cause.classify_cause``, taken before the lifecycle runs) is
         written to the journal's ``cycle_causes`` under the same id when the lifecycle returns (with what it returned)
         or raises an Exception (``error``; the exception goes on). A cycle cancelled while its lifecycle runs writes no
-        row, and nothing is awaited after the cancellation. A cancellation that lands while the row is being written
-        still goes on and may leave that row, which is true of the cycle (the lifecycle had returned or raised). The
+        row; with receipts off nothing is awaited after the cancellation. A cancellation that lands while the row is
+        written still goes on and may leave that row, which is true of the cycle (the lifecycle had returned or raised). The
         cause, the journal and the start time are read before the bind, so ``try`` is the statement after
         ``bind_cycle`` and, once it has returned, the ``finally`` resets it. A read before the bind raises only under an
         injected getter or clock; nothing is bound then, no lifecycle runs, and the exception goes on.
+
+        AD-1457 (#2325): while ``runtime.perception_receipts`` is there, the cycle then writes the receipt of what came
+        with it and of what it added (AD-1459), also after a raise or a cancellation, which goes on once that write has
+        ended. What a write that fails can leave is said in ``perception_receipts``. The journal and the writer
+        are there before the first agent is made. The writer is looked up at the end, because the stop of the ship takes
+        it away before the journal stops: a cycle that ends after that writes no receipt.
         """
         cycle_id = self._issue_cycle_id()
         cause = classify_cause(intent)
+        # AD-1457: imported at use, because it loads the Ward Room's package.
+        from probos.cognitive.perception_receipts import perception_receipts_of
+
+        result: IntentResult | None = None
         journal = getattr(getattr(self, "_runtime", None), "cognitive_journal", None)
         started_at = time.time()
+        # AD-1459 (#2325): what the agent adds itself. A proactive think counts into the record that its loop opened.
+        added = current_added()
+        if cause.intent != "proactive_think":
+            on = perception_receipts_of(getattr(self, "_runtime", None)) is not None
+            added = AddedSources(started_at) if on else None
         token = bind_cycle(cycle_id)
         try:
             try:
-                with own_stages():  # AD-1390 (#1966): not the stages of a turn this cycle may run inside
+                # AD-1390 (#1966), AD-1459: not the stages, nor the record, of a turn that this cycle may run inside
+                with own_stages(), noting_added(added):
                     result = await self._run_cognitive_lifecycle(intent, cognitive_skill_instructions, skill_entries)
             except Exception:
                 await record_cycle_cause(
@@ -8058,6 +8085,12 @@ class CognitiveAgent(BaseAgent):
             return result
         finally:
             unbind_cycle(token)
+            receipts = perception_receipts_of(getattr(self, "_runtime", None))
+            if receipts is not None:  # AD-1457
+                await receipts.record_turn(
+                    self.id, cause=cause, params=getattr(intent, "params", None), cycle_id=cycle_id,
+                    started_at=started_at, result=result, added=added,
+                )
 
     async def _run_cognitive_lifecycle(
         self,
@@ -8085,6 +8118,7 @@ class CognitiveAgent(BaseAgent):
             return await self._run_recreation_turn(intent)
         _t_perceive = time.perf_counter()  # BF-932, AD-1390: log-only stamps; the stages start where perceive ends
         observation = await self.perceive(intent)
+        note_perceived(observation, getattr(intent, "context", ""))  # AD-1459: nothing while receipts are off
         _t_recall = time.perf_counter()
         if recreation_turn is not None:
             observation["_recreation_turn"] = recreation_turn
@@ -8129,6 +8163,7 @@ class CognitiveAgent(BaseAgent):
         if _spine is not None and _spine.has_organs:
             _spine.drive_cycle(observation)
 
+        note_recalled(observation)  # AD-1459: nothing while receipts are off
         decision = await self.decide(observation)
         decision["intent"] = intent.intent  # AD-398: propagate intent name to act()
         # BF-177: propagate duty info so domain agents can distinguish duty-triggered thinks

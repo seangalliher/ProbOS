@@ -2075,7 +2075,22 @@ async def shutdown(
             await runtime.ward_room.stop()
         runtime.ward_room = None
 
-    # Stop Cognitive Journal (AD-431)
+    # Stop Drift Scheduler (AD-566c) -- before the qualification store and (AD-1457, #2325) before the journal: a check that
+    # is cancelled within a crew member's turn still writes the receipt of that turn.
+    drift_sched = getattr(runtime, "_drift_scheduler", None)
+    if drift_sched is not None:
+        with steps("drift scheduler stop", drift_sched):
+            await drift_sched.stop()
+        runtime._drift_scheduler = None
+
+    # Stop Cognitive Journal (AD-431). The writer of receipts goes first (AD-1457): a turn that still runs finds none at
+    # its end. Then the receipts that are being written are waited for: no queue holds a chat or a peer's request.
+    from probos.cognitive.perception_receipts import perception_receipts_of
+
+    receipts = perception_receipts_of(runtime)
+    runtime.perception_receipts = None
+    if receipts is not None:
+        await receipts.drain()  # bounded, and it raises nothing of its own
     if runtime.cognitive_journal:
         with steps("cognitive journal stop", runtime.cognitive_journal):
             await runtime.cognitive_journal.stop()
@@ -2160,11 +2175,7 @@ async def shutdown(
         runtime._procedure_store = None
 
     # Stop Drift Scheduler (AD-566c) — before qualification store
-    drift_sched = getattr(runtime, "_drift_scheduler", None)
-    if drift_sched is not None:
-        with steps("drift scheduler stop", drift_sched):
-            await drift_sched.stop()
-        runtime._drift_scheduler = None
+    # -- done further up (AD-1457), before the journal stops.
 
     # AD-628i: stop the drill calendar's store: the queued change-record rows are committed, then the
     # handle is released. The calendar and LIMDU keep their in-memory drills.

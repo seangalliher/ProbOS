@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Literal
 
+from probos.cognitive.view_note import items_label
 from probos.substrate.vessel_clock import VesselClock, active_age
 from probos.utils import format_duration
 
@@ -122,6 +123,7 @@ class SourceReading:
     read_at: float
     failed: bool
     read_up_to: float | None
+    label: str | None = None  # AD-1459: of the items that the gather took (``items_label``); None if failed or no ids
 
 
 class SourceReadings:
@@ -135,10 +137,16 @@ class SourceReadings:
 
     def note(
         self, context: dict[str, Any], agent_id: str, source: ContextSource, read_at: float, *, failed: bool,
+        ids: Iterable[object] | None = None,
     ) -> None:
-        """Put one reading into the context and, when it failed, how old the agent's last one is."""
+        """Put one reading into the context and, when it failed, how old the agent's last one is.
+
+        AD-1459: ``ids`` are those of the items that the gather took of the source, or None while receipts are off.
+        Without ids there is no label. A reading that failed has none either, whatever ``ids`` holds.
+        """
         up_to = self._had.get((agent_id, source)) if failed else read_at
-        context.setdefault(READINGS_KEY, {})[source] = SourceReading(read_at, failed, up_to)
+        label = None if failed or ids is None else items_label(ids)
+        context.setdefault(READINGS_KEY, {})[source] = SourceReading(read_at, failed, up_to, label)
         if failed:
             last = NO_READING if up_to is None else item_age(up_to, read_at)
             if up_to is not None and up_to > read_at:  # one clock made both, so it was set back; no slack here

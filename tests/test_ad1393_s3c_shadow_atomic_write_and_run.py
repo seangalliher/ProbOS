@@ -388,13 +388,16 @@ def _awaited_lines(function: Any, callee: str) -> list[int]:
 
 
 def test_the_journal_starts_before_the_shadow_is_wired() -> None:
-    # Rule d: init_communication starts the journal (whose start() adds run_id) and finalize_startup wires the shadow;
-    # ProbOSRuntime.start awaits the first before the second. Read from the syntax trees, as S3a's wiring test does.
-    communication_at = _awaited_lines(ProbOSRuntime.start, "init_communication")
+    # Rule d: ProbOSRuntime.start starts the journal (whose start() adds run_id) before finalize_startup wires the shadow.
+    # AD-1457 (#2325): it starts before the first agent is made, and no longer in init_communication. Read from the
+    # syntax trees, as S3a's wiring test does.
+    def _journal_starts(function: Any) -> list[int]:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
+        return [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Await) and isinstance(n.value, ast.Call)
+                and ast.unparse(n.value.func).endswith("cognitive_journal.start")]
+
+    journal_at = _journal_starts(ProbOSRuntime.start)
+    fleet_at = _awaited_lines(ProbOSRuntime.start, "create_agent_fleet")
     finalize_at = _awaited_lines(ProbOSRuntime.start, "finalize_startup")
-    assert len(communication_at) == 1 and len(finalize_at) == 1 and communication_at[0] < finalize_at[0]
-    tree = ast.parse(textwrap.dedent(inspect.getsource(communication.init_communication)))
-    starts = [n for n in ast.walk(tree) if isinstance(n, ast.Await) and isinstance(n.value, ast.Call)
-              and isinstance(n.value.func, ast.Attribute) and n.value.func.attr == "start"
-              and getattr(n.value.func.value, "id", None) == "cognitive_journal"]
-    assert len(starts) == 1
+    assert len(journal_at) == len(fleet_at) == len(finalize_at) == 1 and journal_at < fleet_at < finalize_at
+    assert _journal_starts(communication.init_communication) == []

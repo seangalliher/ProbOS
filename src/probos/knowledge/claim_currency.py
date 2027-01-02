@@ -16,6 +16,12 @@ and so share the object: a claim held in a child task is seen at the parent's si
 
 A path holds words its author chose, and an exception's text can hold a record's content, so no log line carries either:
 a record is named by a digest of its path, an exception by its type.
+
+AD-1458 (#2316): the same monitor checks a second kind of claim: what a context showed of a Ward Room thread, held as the
+time at which it was read. Two kinds of reply are checked, directly before the attempt to post them: the answer to a
+notice, and a reply block. The check asks the Ward Room how many newer posts of others the thread has, and writes a row to
+the cognitive journal. It changes no reply and holds none back. ``ward_room.reply_check`` decides it, apart from the
+setting above; with both off there is no monitor.
 """
 
 from __future__ import annotations
@@ -23,12 +29,15 @@ from __future__ import annotations
 import hashlib
 import logging
 import threading
+import time
+from collections import OrderedDict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
+from probos.cycle_trace import current_cycle_id
 from probos.knowledge.records_store import (
     REVISION_MISSING,
     REVISION_OVER_BUDGET,
@@ -49,6 +58,11 @@ MAX_CHECKS_PER_SINK: Final = 16
 
 VIA_QUERY_FORMATTED: Final = "oracle.query_formatted"
 VIA_ORACLE_QUERY_TOOL: Final = "oracle_query_tool"
+
+#: AD-1458 (#2316): the effect under which a reply in the Ward Room is counted.
+EFFECT_REPLY: Final = "ward_room_reply"
+#: For how many notices the monitor remembers when their thread was read; the oldest goes first.
+MAX_CONTEXT_READS: Final = 1024
 
 FRESH: Final = "fresh"
 STALE: Final = "stale"
@@ -157,6 +171,22 @@ class ContextClaimLedger:
 
 #: Created at module level, as the ``contextvars`` documentation asks.
 CURRENT_CLAIM_LEDGER: Final[ContextVar[ContextClaimLedger | None]] = ContextVar("probos_claim_ledger", default=None)
+#: AD-1458 (#2316): when the context of the reply under way was read; None outside a reply and where nobody noted it.
+CURRENT_CONTEXT_READ: Final[ContextVar[float | None]] = ContextVar("probos_context_read", default=None)
+
+
+class ReplyThreads(Protocol):
+    """What the reply check asks of the Ward Room."""
+
+    async def count_newer_posts(self, thread_id: str, after: float, *, not_by: tuple[str, str]) -> int | None: ...
+
+
+class ReplyCheckLog(Protocol):
+    """Where the reply check keeps what it found."""
+
+    async def record_reply_check(
+        self, *, at: float, agent_id: str, cycle_id: str, outcome: str, newer: int, read_at: float | None,
+    ) -> bool: ...
 
 
 def _error_name(exc: Exception) -> str:
@@ -246,10 +276,16 @@ def _record_label(path: str) -> str:
 
 
 class ClaimCurrencyMonitor:
-    """Ship's Computer observer: at an effect point, the currency of the claims the caller's context holds."""
+    """Ship's Computer observer: at an effect point, the currency of the claims the caller's context holds.
 
-    def __init__(self, records: RecordsStore) -> None:
+    With ``records`` it checks Ship's Records claims (AD-1302); after ``watch_replies`` it checks replies (AD-1458).
+    """
+
+    def __init__(self, records: RecordsStore | None = None) -> None:
         self._records = records
+        self._replies: tuple[ReplyThreads, ReplyCheckLog] | None = None
+        self._context_reads: OrderedDict[str, float] = OrderedDict()
+        self._warned: set[str] = set()
         self._lock = threading.Lock()
         self._tally: dict[tuple[str, str], int] = {}
         self._failures = 0
@@ -264,7 +300,7 @@ class ClaimCurrencyMonitor:
         """
         try:
             ledger = CURRENT_CLAIM_LEDGER.get()
-            if ledger is None:
+            if ledger is None or self._records is None:
                 self._count(effect, NO_LEDGER)
                 return
             refs, waiting = ledger.entries(), ledger.waiting
@@ -290,14 +326,17 @@ class ClaimCurrencyMonitor:
             if len(refs) > MAX_CHECKS_PER_SINK:
                 self._count(effect, UNCHECKED, len(refs) - MAX_CHECKS_PER_SINK)
         except Exception as exc:  # the tool call goes on
-            with self._lock:
-                self._failures += 1
-                first = self._failures == 1
-            logger.log(
-                logging.WARNING if first else logging.DEBUG,
-                "AD-1302 S1: a claim currency check raised %s; the tool call goes on and this check is not counted",
-                _error_name(exc),
+            self._contain(
+                exc, "AD-1302 S1: a claim currency check raised %s; the tool call goes on and this check is not counted",
             )
+
+    def _contain(self, exc: Exception, message: str) -> None:
+        """Count a failed check and log it by type: each ``message`` at WARNING the first time and at DEBUG after."""
+        with self._lock:
+            self._failures += 1
+            first = message not in self._warned
+            self._warned.add(message)
+        logger.log(logging.WARNING if first else logging.DEBUG, message, _error_name(exc))
 
     def _count(self, effect: str, disposition: str, n: int = 1) -> None:
         with self._lock:
@@ -314,6 +353,70 @@ class ClaimCurrencyMonitor:
         """How many checks raised."""
         return self._failures
 
+    @property
+    def watches_records(self) -> bool:
+        """True when it was built with the records store; only then is a claim ledger held."""
+        return self._records is not None
+
+    @property
+    def watches_replies(self) -> bool:
+        """AD-1458: True after ``watch_replies``."""
+        return self._replies is not None
+
+    def watch_replies(self, *, ward_room: ReplyThreads, journal: ReplyCheckLog) -> None:
+        """AD-1458 (#2316): from now on ``check_reply`` asks ``ward_room`` and writes what it found to ``journal``."""
+        self._replies = (ward_room, journal)
+
+    def note_context_read(self, intent_id: str, at: float) -> None:
+        """AD-1458: the thread of the notice ``intent_id`` was read at ``at``. The last ``MAX_CONTEXT_READS`` are kept."""
+        with self._lock:
+            self._context_reads[intent_id] = at
+            while len(self._context_reads) > MAX_CONTEXT_READS:
+                self._context_reads.popitem(last=False)
+
+    def context_read_at(self, intent_id: str) -> float | None:
+        """AD-1458: the time noted for ``intent_id``, or None."""
+        with self._lock:
+            return self._context_reads.get(intent_id)
+
+    async def check_reply(self, *, thread_id: str, agent_id: str, sovereign_id: str) -> None:
+        """AD-1458 (#2316): did the thread get newer posts of others since this reply's context was read?
+
+        ``agent_id`` (the slot's) and ``sovereign_id`` are one agent: a post under either is its own. It reads
+        ``CURRENT_CONTEXT_READ`` in the caller's context. ``fresh`` is none and ``stale`` one or more; ``missing`` is a
+        thread that is not there, or a Ward Room that is not open; ``unknown`` a reply for whose context nobody noted a
+        time. One row goes to the journal, and a stale reply logs one line. That is before the attempt to post, so a row
+        does not say that the reply was posted. No ``Exception`` leaves this method, so the check holds no reply back. A
+        cancellation does leave it.
+        """
+        if self._replies is None:
+            return
+        ward_room, journal = self._replies
+        try:
+            read_at = CURRENT_CONTEXT_READ.get()
+            newer: int | None = 0
+            disposition = UNKNOWN
+            if read_at is not None:
+                newer = await ward_room.count_newer_posts(thread_id, read_at, not_by=(agent_id, sovereign_id))
+                disposition = MISSING if newer is None else STALE if newer else FRESH
+            now = time.time()
+            self._count(EFFECT_REPLY, disposition)
+            if newer and read_at is not None:
+                logger.info(
+                    "AD-1458 reply currency (shadow; the reply is as it was): agent=%s thread=%s took=%.1fs newer_posts=%d",
+                    agent_id, thread_id[:8], now - read_at, newer,
+                )
+            kept = await journal.record_reply_check(
+                at=now, agent_id=agent_id, cycle_id=current_cycle_id(), outcome=disposition,
+                newer=newer or 0, read_at=read_at,
+            )
+            if not kept:
+                raise RuntimeError("the journal did not confirm the row")
+        except Exception as exc:  # the check holds no reply back
+            self._contain(
+                exc, "AD-1458: a reply check raised %s; the reply is not held back, and no row of this check is confirmed",
+            )
+
 
 @contextmanager
 def claim_ledger_scope(monitor: object) -> Iterator[ContextClaimLedger | None]:
@@ -322,7 +425,7 @@ def claim_ledger_scope(monitor: object) -> Iterator[ContextClaimLedger | None]:
     Without the runtime's monitor (the switch is off) there is nothing to read a ledger, so none is held: yields None.
     An ``Exception`` from the ledger's own ending is logged by type and replaces nothing.
     """
-    if type(monitor) is not ClaimCurrencyMonitor:
+    if type(monitor) is not ClaimCurrencyMonitor or not monitor.watches_records:
         yield None
         return
     ledger = ContextClaimLedger()
@@ -342,3 +445,46 @@ def currency_at(monitor: object, *, effect: str, tool_id: str, agent_id: object)
     """The claim currency check of one effect point, in shadow: ``check`` for an exact monitor, else nothing."""
     if type(monitor) is ClaimCurrencyMonitor:
         monitor.check(effect=effect, tool_id=tool_id, agent_id=agent_id if type(agent_id) is str else "")
+
+
+def _reply_monitor(monitor: object) -> ClaimCurrencyMonitor | None:
+    """AD-1458 (#2316): the runtime's monitor while it checks replies, else None; a stand-in for it is not one."""
+    return monitor if type(monitor) is ClaimCurrencyMonitor and monitor.watches_replies else None
+
+
+def context_read_now(monitor: object) -> float | None:
+    """AD-1458: the time, to be taken before a context is read; None while replies are not checked."""
+    return None if _reply_monitor(monitor) is None else time.time()
+
+
+def note_context_read(monitor: object, intent_id: str, at: float | None) -> None:
+    """AD-1458: keep ``at`` for the notice ``intent_id`` while replies are checked. The intent itself is not touched."""
+    watching = _reply_monitor(monitor)
+    if watching is not None and at is not None:
+        watching.note_context_read(intent_id, at)
+
+
+def context_read_of(monitor: object, intent_id: str) -> float | None:
+    """AD-1458: when the thread of the notice ``intent_id`` was read; None when that is not known."""
+    watching = _reply_monitor(monitor)
+    return None if watching is None else watching.context_read_at(intent_id)
+
+
+@contextmanager
+def context_read_scope(read_at: float | None) -> Iterator[None]:
+    """AD-1458: the replies in this block answer a context that was read at ``read_at``; None says that it is not known,
+    and hides what an outer context holds. On every exit the value before it is put back."""
+    token = CURRENT_CONTEXT_READ.set(read_at)
+    try:
+        yield
+    finally:
+        CURRENT_CONTEXT_READ.reset(token)
+
+
+async def reply_currency_at(monitor: object, *, thread_id: str, agent_id: str, sovereign_id: str) -> None:
+    """AD-1458: the check directly before the attempt to post a reply, in shadow; nothing while replies are not checked.
+
+    ``sovereign_id`` is the agent's other id, or its slot's again when it has none."""
+    watching = _reply_monitor(monitor)
+    if watching is not None:
+        await watching.check_reply(thread_id=thread_id, agent_id=agent_id, sovereign_id=sovereign_id)

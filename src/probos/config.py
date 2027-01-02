@@ -3302,9 +3302,16 @@ class ProactiveCognitiveConfig(BaseModel):
         default=False,
         strict=True,
         description=(
-            "AD-1454: when on, each proactive think of a crew member leaves a receipt in the cognitive journal's "
-            "ward_room_reads table: for the Ward Room, the bridge alerts and the system events, when each was read, "
-            "whether the read failed, and how many items were shown and left out. Ids, times and counts, never text. "
+            "AD-1454: when on, thinks of the agents leave receipts in the cognitive journal's ward_room_reads table. A "
+            "proactive think has a row for the Ward Room, the bridge alerts and the system events: when each was read, "
+            "whether the read failed, and how many items were shown and left out. AD-1457: a think outside the "
+            "proactive loop (the answer to a Ward Room notice, a direct message, a game's move) has a row for the "
+            "thread or the history that came with it, or for the request alone. It has that row if the ship still has "
+            "the writer of receipts when the think ends: the writer is there before the first agent is made, and the "
+            "stop of the ship takes it away just before it stops the journal. AD-1459: a receipt also has a row for each "
+            "source that the agent added itself (memories, look-ups, orders, notices, its own reads), and a label that "
+            "is equal for equal items. A write that fails is logged: it was not confirmed, and its rows may be there all "
+            "the same. Ids, times, counts and labels, never text. "
             "Read them at /api/journal/perception-receipts. A receipt is one write per think. Where "
             "ward_room_read_positions is off, this setting also runs that counter, with its reads and its own write. It "
             "adds no model call and changes no prompt."

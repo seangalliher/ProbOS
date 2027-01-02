@@ -162,7 +162,7 @@ class WardRoomReadShadow:
             return
         try:
             if await self._journal.record_ward_room_reads(rows) != len(rows):
-                raise RuntimeError("the journal did not keep the rows")
+                raise RuntimeError("the journal did not confirm the rows")
         except Exception:
             for held in taken:
                 self._remember(self._recovered, *held)
