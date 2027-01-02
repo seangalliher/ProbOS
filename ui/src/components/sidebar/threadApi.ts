@@ -26,6 +26,7 @@ import type { AD791aChatThreadView } from '../../store/useStore';
 import { callLiveChannel } from '../../store/callLiveChannel';
 import { callLiveMark, fenceCallLive, recordCallLive } from '../../store/callLiveFence';
 import { jsonPost, readJson } from '../../utils/crewScopeFetch';
+import { RESOURCE_TIMEOUT_MS } from '../../utils/resourceState';
 import type {
   CrewSessionDetailProjection,
   CrewSessionState,
@@ -574,12 +575,14 @@ export async function patchThread(
 async function requestThreadPatch(
   threadId: string,
   body: PatchThreadBody,
+  signal?: AbortSignal,
 ): Promise<AD791aChatThreadView | null> {
   try {
     const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      ...(signal === undefined ? {} : { signal }),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as AD791aChatThreadView;
@@ -674,7 +677,17 @@ export async function setMeetingActive(
   threadId: string,
   active: boolean,
 ): Promise<AD791aChatThreadView | null> {
-  const updated = await requestThreadPatch(threadId, { meeting_active: active });
+  // BF-1218 (#2034 F502): a press without a whole answer by the deadline was not confirmed. The request is ended, and an
+  // answer that still comes is dropped, because he may have pressed again by then. The vessel can have stored the press.
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<null>((resolve) => {
+    timer = setTimeout(() => { resolve(null); controller.abort(); }, RESOURCE_TIMEOUT_MS);
+  });
+  const updated = await Promise.race([
+    requestThreadPatch(threadId, { meeting_active: active }, controller.signal), expired,
+  ]);
+  clearTimeout(timer);
   // BF-1027 (#1961, review round 1): tell this browser's other tabs before the caller shows the change, so a tab
   // open before the call started joins the player election (and leaves it when the call ends). The server's
   // answer is sent, not the request. Every Start and End control comes through here.

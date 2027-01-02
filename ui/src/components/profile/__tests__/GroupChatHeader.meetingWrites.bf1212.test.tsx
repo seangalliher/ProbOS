@@ -2,9 +2,10 @@
  * H-1 is the case of #2034 F95. The header, the stores and the thread requests are real. There are two doubles. `fetch`
  * (`ad1378Routes`) answers with the bodies of the vessel's `to_dict`. A recording `onCallStarted` stands for `claimStartedCall` of
  * `ProfileChatTab`, without its checks of the mount and of the open thread, and takes no call.
+ * BF-1218 (#2034 F502) has its own describe, with a third double: the clock.
  * `uninstallRoutes` fails a case that asked for an unlisted request. */
 import { act, cleanup, fireEvent, render, screen, type RenderResult } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   installRoutes, uninstallRoutes, type InstalledRoutes, type RecordedCall, type RouteHandler, type RouteSpec,
@@ -12,6 +13,7 @@ import {
 import { applyCallLiveNotice } from '../../../store/callLiveSync';
 import type { Agent } from '../../../store/types';
 import { useStore, type AD791aChatThreadView } from '../../../store/useStore';
+import { RESOURCE_TIMEOUT_MS } from '../../../utils/resourceState';
 import { GroupChatHeader } from '../GroupChatHeader';
 
 const T = 'bf1212-room';
@@ -288,5 +290,76 @@ describe('BF-1212: the call button of a group', () => {
     expect(screen.queryByTestId('add-participant-popover')).toBeNull();
     expect(screen.getByTestId('add-participant-button')).toHaveFocus();
     expect(ledger()).toEqual([]);
+  });
+});
+
+describe('BF-1218: a press of the group call button that gets no answer', () => {
+  async function wait(ms: number): Promise<void> {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+      for (let turn = 0; turn < 12; turn += 1) await vi.advanceTimersByTimeAsync(0);
+    });
+  }
+
+  async function click(): Promise<void> {
+    toggle().focus();
+    fireEvent.click(toggle());
+    await wait(0);
+  }
+
+  /** The next write waits; the returned function confirms it. */
+  function holdConfirmed(live: boolean): () => Promise<void> {
+    let answer: () => void = () => {};
+    const held = new Promise<RouteSpec>((resolve) => { answer = () => { resolve({ body: room(live) }); }; });
+    routes.route(PATCH, () => held);
+    return async () => {
+      answer();
+      await wait(0);
+    };
+  }
+
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([['End', true], ['Start', false]] as const)('W-1 [%s] says so at the deadline, and a late answer changes nothing', async (_label, live) => {
+    open(live);
+    const late = holdConfirmed(!live);
+    try {
+      await click();
+      expect(ledger(), 'premise: the write is waiting').toEqual([live ? END : START]);
+      await wait(RESOURCE_TIMEOUT_MS - 1);
+      expectNoNote();
+
+      await wait(1);
+      expectNote(live ? END_NOTE : START_NOTE);
+      expectButton(live);
+    } finally {
+      await late();
+    }
+    expect(ledger(), 'no line in the chat').toEqual([live ? END : START]);
+    expectNote(live ? END_NOTE : START_NOTE);
+    expectButton(live);
+    expect(started).toEqual([]);
+  });
+
+  it('W-2 an End that is answered after its deadline posts no second line', async () => {
+    open(true);
+    const late = holdConfirmed(false);
+    try {
+      await click();
+      expect(ledger(), 'premise: the first End is waiting').toEqual([END]);
+      routes.route(PATCH, confirmed);
+      await click();
+      expect(ledger(), 'premise: the second End is confirmed').toEqual([END, END, LINE]);
+
+      await wait(RESOURCE_TIMEOUT_MS);
+      expectNoNote();
+    } finally {
+      await late();
+    }
+    expect(ledger()).toEqual([END, END, LINE]);
+    expectNoNote();
+    expectButton(false);
+    expect(started).toEqual([]);
   });
 });

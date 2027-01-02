@@ -1,7 +1,8 @@
 /** BF-1200 (#2034 F471): a Start that the vessel does not confirm starts no camera, asks for no greeting and says so beside the Call button.
  * BF-1213 (#2034 F500): an End that the vessel does not confirm says so beside the End call button, and still stops the camera.
+ * BF-1218 (#2034 F502): a Start or an End that gets no answer by the deadline counts as not confirmed. An End stops the camera at the press.
  * The chat, the call menu, the stores and the thread requests are real. Replaced: the voice, the speech input, the meeting
- * voice, the camera, the call view and `fetch` (`ad1378Routes`).
+ * voice, the camera, the call view, the clock and `fetch` (`ad1378Routes`; `hold` keeps one of its answers back).
  * `uninstallRoutes` fails a case that asked for an unlisted request. */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +14,7 @@ import { applyCallLiveNotice } from '../../../store/callLiveSync';
 import type { Agent } from '../../../store/types';
 import { useSettingsStore } from '../../../store/useSettingsStore';
 import { useStore, type AD791aChatThreadView } from '../../../store/useStore';
+import { RESOURCE_TIMEOUT_MS } from '../../../utils/resourceState';
 import { ProfileChatTab } from '../ProfileChatTab';
 
 const mocks = vi.hoisted(() => ({ speakResponse: vi.fn(), startCameraStream: vi.fn(), stopCameraStream: vi.fn() }));
@@ -69,7 +71,7 @@ const REFUSED: RouteSpec = { status: 503, body: { detail: 'Chat thread store not
 const FAILING: Record<Failure, RouteHandler> = {
   '503': REFUSED,
   null: { body: null },
-  // The request fails at once, as when the vessel cannot be reached. A request that never ends is not covered: it has no deadline.
+  // The request fails at once, as when the vessel cannot be reached. A request that gets no answer: N-1 to N-7.
   'no answer': () => Promise.reject(new TypeError('Failed to fetch')),
   'no flag': { body: mkThread(T_X, false) },
 };
@@ -171,7 +173,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   reset();
   routes = installRoutes({
-    'GET /api/voice/health': { body: { primary_stt: 'browser', engine: 'browser', backend_available: true, healthy: true } },
+    'GET /api/voice/health': { body: { primary_stt: 'browser', engine: 'browser', backend_available: false, healthy: true, model: null } },
     'GET /api/config': { body: { config: {}, section_count: 0, sections: [] } },
     ...agentRoutes(X),
     ...agentRoutes(Y),
@@ -387,10 +389,11 @@ async function showThread(threadId: string | null): Promise<void> {
   await pass();
 }
 
-/** The next write to `key` waits; the returned function refuses it. */
-function hold(key = PATCH): () => Promise<void> {
+/** The next request to `key` waits; the returned function answers it, by default with a refusal. This `fetch` rejects a
+ *  request at its abort, as a real one does. An answer that ignores the abort is in `threadApi.meeting.test.ts`. */
+function hold(key = PATCH, spec: () => RouteSpec = () => REFUSED): () => Promise<void> {
   let answer: () => void = () => {};
-  const held = new Promise<RouteSpec>((resolve) => { answer = () => { resolve(REFUSED); }; });
+  const held = new Promise<RouteSpec>((resolve) => { answer = () => { resolve(spec()); }; });
   installed().route(key, () => held);
   return async () => {
     answer();
@@ -554,5 +557,235 @@ describe('BF-1213: an End that the vessel does not confirm', () => {
     await showThread(T_X2);
     expectCall(false);
     expectNote('start');
+  });
+});
+
+/** Lets `ms` pass, and then what that set off. */
+async function wait(ms: number): Promise<void> {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await pass();
+}
+
+/** He types a message and sends it. */
+async function send(text: string): Promise<void> {
+  const input = screen.getByPlaceholderText('Message...');
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await pass();
+}
+
+/** The press still waits: its button is disabled and the page says nothing. */
+function expectWaiting(button: 'call-start' | 'call-end'): void {
+  expect(screen.getByTestId(button), 'the button waits').toBeDisabled();
+  expectNoNote();
+}
+
+describe('BF-1218: a Start or an End that gets no answer', () => {
+  it('N-1 a Start says so at the deadline; he can start and end a call then, and a late answer to the first changes nothing', async () => {
+    seed(true);
+    await open();
+    const late = hold(PATCH, confirmed);
+    try {
+      await press('Video');
+      expect(writes(), 'premise: the Start is waiting').toEqual([START]);
+      expectWaiting('call-start');
+      await wait(RESOURCE_TIMEOUT_MS - 1);
+      expectWaiting('call-start');
+
+      await wait(1);
+      expectNote('start');
+      expectCall(false);
+      expectNothingStarted();
+
+      installed().route(PATCH, confirmed);
+      await press('Video');
+      expectCall(true);
+      expectNoNote();
+      installed().route(PATCH, ended);
+      await pressEnd();
+      expectCall(false);
+    } finally {
+      await late();
+    }
+    expect(writes()).toEqual([START, START, END]);
+    expectCall(false);
+    expectNoNote();
+    expect(mocks.startCameraStream, 'the camera of the second Start').toHaveBeenCalledTimes(1);
+    expect(callsTo(CHAT_X), 'the greeting of the second Start').toHaveLength(1);
+  });
+
+  it('N-2 an End stops the camera at the press and says so at the deadline; the next End ends the call', async () => {
+    await openLive();
+    const late = hold(PATCH, ended);
+    try {
+      await pressEnd();
+      expect(writes(), 'premise: the End is waiting').toEqual([END]);
+      expectWaiting('call-end');
+      expect(mocks.stopCameraStream, 'the camera stops at the press').toHaveBeenCalledTimes(1);
+      await wait(RESOURCE_TIMEOUT_MS - 1);
+      expectWaiting('call-end');
+
+      await wait(1);
+      expectNote('end');
+      expectCall(true);
+      expect(mocks.stopCameraStream, 'and not again at the deadline').toHaveBeenCalledTimes(1);
+    } finally {
+      await late();
+    }
+    expectNote('end');
+    expectCall(true);
+
+    installed().route(PATCH, ended);
+    await pressEnd();
+    expect(writes()).toEqual([END, END]);
+    expectCall(false);
+    expectNoNote();
+  });
+
+  it.each([['Start', false], ['End', true]] as const)('N-3 [%s] says nothing at the deadline when another tab has done it by then', async (_label, isLive) => {
+    if (isLive) {
+      await openLive();
+    } else {
+      seed(true);
+      await open();
+    }
+    const late = hold();
+    try {
+      await (isLive ? pressEnd() : press('Video'));
+      expect(writes(), 'premise: the write is waiting').toEqual([isLive ? END : START]);
+      expectWaiting(isLive ? 'call-end' : 'call-start');
+      otherTabSays(!isLive);
+      await pass();
+      expectWaiting(isLive ? 'call-start' : 'call-end');
+
+      await wait(RESOURCE_TIMEOUT_MS);
+      expectCall(!isLive);
+      expectNoNote();
+      expectNothingStarted();
+    } finally {
+      await late();
+    }
+    expect(writes()).toEqual([isLive ? END : START]);
+  });
+
+  it('N-4 a Start from a chat without a thread says so when the thread does not come, and a late thread is not adopted', async () => {
+    seed(false);
+    await open();
+    const late = hold(MAKE_X, () => ({ body: mkThread(T_X, false) }));
+    try {
+      await press('Audio');
+      expect(callsTo(MAKE_X), 'premise: a thread was asked for').toHaveLength(1);
+      expectWaiting('call-start');
+      await wait(RESOURCE_TIMEOUT_MS - 1);
+      expectWaiting('call-start');
+
+      await wait(1);
+      expectNote('start');
+      expectCall(false);
+    } finally {
+      await late();
+    }
+    expect(useStore.getState().threadIdByAgent.has(X), 'no thread was adopted').toBe(false);
+    expect(writes(), 'no call was written').toEqual([]);
+    expect(callsTo(MAKE_X)).toHaveLength(1);
+    expectNote('start');
+    expectNothingStarted();
+  });
+
+  it('N-5 the two requests of a Start from a chat without a thread each have the whole deadline', async () => {
+    seed(false);
+    await open();
+    const thread = hold(MAKE_X, () => ({ body: mkThread(T_X, false) }));
+    const call = hold(PATCH);
+    try {
+      await press('Audio');
+      expect(callsTo(MAKE_X), 'premise: a thread was asked for').toHaveLength(1);
+      expectWaiting('call-start');
+      await wait(RESOURCE_TIMEOUT_MS - 1);
+      expectWaiting('call-start');
+      await thread();
+      expect(writes(), 'premise: the Start is waiting').toEqual([START]);
+      expectWaiting('call-start');
+      await wait(RESOURCE_TIMEOUT_MS - 1);
+      expectWaiting('call-start');
+
+      await wait(1);
+      expectNote('start');
+      expectCall(false);
+      expectNothingStarted();
+    } finally {
+      await thread();
+      await call();
+    }
+    expect(callsTo(MAKE_X)).toHaveLength(1);
+    expect(writes()).toEqual([START]);
+  });
+
+  it('N-6 an End that gets no answer leaves the camera of a later call in another chat alone', async () => {
+    await openLive();
+    const late = hold(PATCH, ended);
+    try {
+      await pressEnd();
+      expect(writes(), 'premise: the End is waiting').toEqual([END]);
+      expectWaiting('call-end');
+
+      cleanup(); // he leaves the Chat tab, comes back to another chat and starts a call there
+      useStore.setState({ activeProfileThreadId: T_X2 });
+      installed().route(PATCH_X2, () => {
+        live.add(T_X2);
+        return { body: mkThread(T_X2, true) };
+      });
+      installed().route(CHAT_X, { body: { response: GREETING, thread_id: T_X2, title: T_X2 } });
+      await open();
+      expectCall(false);
+      await press('Video');
+      expectCall(true);
+      expect(mocks.startCameraStream, 'premise: the later call has its camera').toHaveBeenCalledTimes(1);
+      mocks.stopCameraStream.mockClear();
+
+      await wait(RESOURCE_TIMEOUT_MS);
+      expect(mocks.stopCameraStream, 'at the deadline of the End').not.toHaveBeenCalled();
+      expectCall(true);
+      expectNoNote();
+    } finally {
+      await late();
+    }
+    expect(mocks.stopCameraStream, 'after its late answer').not.toHaveBeenCalled();
+    expect(writes()).toEqual([END]);
+    expect(callsTo(PATCH_X2).map((call) => call.body)).toEqual([START]);
+  });
+
+  it.each([['not live', false], ['live by then', true]] as const)('N-7 [%s] a Start that waits for its thread keeps its note when a message gives the chat the thread', async (_label, isLive) => {
+    seed(false);
+    installed().route(CHAT_X, { body: { response: GREETING, thread_id: T_X, title: 'X' } });
+    await open();
+    const late = hold(MAKE_X, () => ({ body: mkThread(T_X, isLive) }));
+    try {
+      await press('Audio');
+      expect(callsTo(MAKE_X), 'premise: a thread was asked for').toHaveLength(1);
+      expectWaiting('call-start');
+
+      await send('Hello.');
+      expect(callsTo(CHAT_X), 'premise: the message was sent').toHaveLength(1);
+      expect(useStore.getState().threadIdByAgent.get(X), 'premise: the chat has its thread now').toBe(T_X);
+      expectWaiting('call-start');
+      if (isLive) {
+        otherTabSays(true);
+        await pass();
+        expectWaiting('call-end');
+      }
+
+      await wait(RESOURCE_TIMEOUT_MS);
+      expectCall(isLive);
+      if (isLive) expectNoNote();
+      else expectNote('start');
+    } finally {
+      await late();
+    }
+    expectCall(isLive);
+    expect(callsTo(MAKE_X)).toHaveLength(1);
+    expect(callsTo(CHAT_X), 'no greeting was asked for').toHaveLength(1);
+    expect(writes(), 'no call was written').toEqual([]);
+    expect(mocks.startCameraStream).not.toHaveBeenCalled();
   });
 });
