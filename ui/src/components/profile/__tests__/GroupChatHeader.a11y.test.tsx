@@ -5,7 +5,7 @@
 // (role="button" + tabIndex=0 + aria-label) and that Enter / Space open the
 // inline editor (the same path the click handler uses).
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { act, render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { useStore, type AD791aChatThreadView } from '../../../store/useStore';
 import type { Agent } from '../../../store/types';
 
@@ -81,7 +81,8 @@ describe('AD-984b GroupChatHeader title a11y', () => {
     expect(screen.queryByRole('button', { name: 'remove Vex' })).not.toBeInTheDocument();
     if (input === 'focus') fireEvent.focus(participant);
     else fireEvent.touchStart(participant);
-    fireEvent.click(screen.getByRole('button', { name: 'remove Vex' }));
+    // BF-1219: this double confirms nothing, so the header sets its note after the press; the awaited act covers it.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'remove Vex' })); });
     expect(removeParticipant).toHaveBeenCalledWith('t1', 'a1');
   });
 
