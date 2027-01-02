@@ -337,15 +337,21 @@ def test_the_census_names_a_seventh_site_a_stray_setter_and_a_wrapped_reply_pipe
 
 
 def test_only_the_captains_round_zero_passes_captain_turn() -> None:
-    """The cascade and the AD-970 kickoff (which passes an ``opener_id``) never mark; behaviour is milestone r2b's."""
+    """The cascade, the AD-970 kickoff (which passes an ``opener_id``) and the AD-1460 invitation round never mark.
+    Behaviour is milestone r2b's."""
     tree = ast.parse((SRC / "routers" / "thread_fanout.py").read_text(encoding="utf-8"))
-    rounds = [
-        n for n in ast.walk(tree)
-        if isinstance(n, ast.Call) and _name(n.func) == "_fan_one_round"
+    calls = [
+        (_name(n.func), {k.arg: ast.unparse(k.value) for k in n.keywords})
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and _name(n.func) in ("_fan_one_round", "_invite_quiet_voices")
     ]
-    marked = {n.lineno: {k.arg: ast.unparse(k.value) for k in n.keywords}.get("captain_turn") for n in rounds}
-    assert len(rounds) == 2, "premise: round 0 and the cascade round are the two callers"
-    assert sorted(v for v in marked.values() if v is not None) == ["opener_id is None"]
+    assert sorted(name for name, _ in calls) == ["_fan_one_round"] * 3 + ["_invite_quiet_voices"], (
+        "premise: round 0, the cascade round and the AD-1460 invitation round, which one caller starts"
+    )
+    marked = [(name, kw.get("trigger_body"), kw["captain_turn"]) for name, kw in calls if "captain_turn" in kw]
+    assert marked == [("_fan_one_round", "captain_body", "opener_id is None")]
+    # A ** argument could carry the mark unseen: only the invitation round has one, and its caller is read above.
+    assert [kw[None] for _, kw in calls if None in kw] == ["round_args"]
     function = next(
         n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_fan_one_round"
     )

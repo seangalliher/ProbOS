@@ -106,7 +106,7 @@ A basis speaks of SQL statements: `probos reset` can delete the whole file, and 
 | channels | current-state | ward-room.threads | update 1 | No history: a channel is archived in place. |
 | chat_thread_messages | history | threads.chat-threads | delete 3 | Rows are added and removed. No SQL statement rewrites one. |
 | chat_thread_tombstones | current-state | threads.chat-threads | replace 1 | No history is named. |
-| chat_threads | current-state | threads.chat-threads | delete 4, update 12 | No history is named. |
+| chat_threads | current-state | threads.chat-threads | delete 4, update 13 | No history is named. |
 | circuit_breaker_history | history | probos.cognitive.circuit_breaker_history_store | none | Rows are added. No SQL statement changes or removes one. |
 | clearance_grants | current-state | probos.clearance_grants | update 1 | No history is named. |
 | clinical_audit | history | probos.cognitive.clinical_audit_store | none | Rows are added. No SQL statement changes or removes one. |

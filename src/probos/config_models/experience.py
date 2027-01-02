@@ -613,6 +613,11 @@ class GroupChatConfig(BaseModel):
     # convergence is not independent going, up to the existing round caps. cognitive/independent_convergence.py
     # states the rule. Default off; enforce changes when a chat ends, which the crew sees, and the Captain arms it.
     independent_convergence: Literal["off", "shadow", "enforce"] = "off"
+    # AD-1460 (#2343): invite asks at most two members who were not heard, once in the life of a thread, before a
+    # Captain's question in a group chat ends (cognitive/quiet_voices.py states the rule). That is up to two more turns,
+    # and the Captain's message waits for them. It needs cognitive_journal.crew_attention_shadow: that ledger is asked,
+    # and not charged, and without it nobody is invited. Default off; the crew is told before the Captain turns it on.
+    quiet_voices: Literal["off", "invite"] = "off"
 
     @model_validator(mode="after")
     def _validate_conversation_trust(self) -> "GroupChatConfig":

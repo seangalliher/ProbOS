@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1953
-  field_definitions: 1951
+  canonical_dump_leaves: 1955
+  field_definitions: 1953
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: 4d8159dc510ba655255cb1c60a407ff92372f54e9e1c538e157790afcb15c3f2
+canonical_dump_sha256: d4053e4d1294504d1b6f822b3be6de92f55891bdecacdf74899d264e0cf8b783
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -1186,7 +1186,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: ac0d63599857d3b6a64ccd492e8eeab08912e6095c10327f92032f9a256b75bb
+    schema_sha256: 97407316bafe12edf97646131d2dca9a22acbb9dd2ae08b52fece48a205a89cf
     fields:
     - {default: 'True', name: enabled}
     - {default: '14', name: retention_days}
@@ -2091,7 +2091,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: ef5a985639e7902bf9dc3d3a24af1a43ea6375a1024aae49e9cfdedba9e86a09
+    schema_sha256: 9bf551ec801a7962c037d3536a0fffded663c766c40aed2e5e17da8cc513edb1
     fields:
     - {default: '0', name: max_speakers_per_turn}
     - {default: 'True', name: convergence_enabled}
@@ -2132,6 +2132,7 @@ models:
     - {default: 'False', name: deliberation_metrics_enabled}
     - {default: '90', name: deliberation_metrics_retention_days}
     - {default: '''off''', name: independent_convergence}
+    - {default: '''off''', name: quiet_voices}
   HearingConfig:
     qualname: HearingConfig
     bases:
@@ -2924,7 +2925,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 3b1c0b4e2c2ae5caaf545e56f46247173c50729c8740c5bd7c1a9e1824905f82
+    schema_sha256: 2ad6c667cf63d3ea1ab096529ce26e8df59d04cb608284b8932bee7510f380bd
     fields:
     - {default: 'False', name: enabled}
     - {default: '120.0', name: interval_seconds}
@@ -2944,6 +2945,7 @@ models:
     - {default: '''off''', name: ward_room_read_positions}
     - {default: 'False', name: context_ages_enabled}
     - {default: 'False', name: perception_receipts_enabled}
+    - {default: '''unranked''', name: recall_rank}
   ProactiveScanCalendarConfig:
     qualname: ProactiveScanCalendarConfig
     bases:
@@ -3517,7 +3519,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 595d23b06673f52a18c46a9b1b80f57d32bc35e2d699f1cc6fc4946e2dd5c408
+    schema_sha256: b60d12dac1eac55a1c37a24742174c5e1eb08e4b18ea3378650f5997a2499a44
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

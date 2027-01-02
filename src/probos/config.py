@@ -3317,6 +3317,18 @@ class ProactiveCognitiveConfig(BaseModel):
             "adds no model call and changes no prompt."
         ),
     )
+    recall_rank: Literal["unranked", "live"] = Field(
+        default="unranked",
+        description=(
+            "BF-1210: whether a crew member's rank counts for how much it recalls for a proactive think. unranked: the "
+            "rank is the agent's rank attribute, as before. Normally there is none, and the recall tier is then "
+            "enhanced, or higher by the clearance of its post or a grant of the Captain. live: the rank is that of "
+            "its trust at that think, as it is for the tier of a direct message. It gives full for a Commander and "
+            "oracle for a Senior (the numbers are in memory.recall_tiers), and the highest of rank, post and "
+            "grant wins. A higher tier can put more memories into the prompt of each proactive think of that member. "
+            "It adds no model call."
+        ),
+    )
 
 
 class ProactiveScanConfig(BaseModel):
