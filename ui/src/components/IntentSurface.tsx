@@ -944,8 +944,11 @@ export function IntentSurface() {
   }
 
   /* ── skip self-mod proposal ── */
+  // BF-1223 (#2034 F420): Skip here and the two Rejects below each add one chat line and send no request. They do not
+  // look at the card's own request, so the line says nothing about what became of it.
+  const pressOnly = 'This sent nothing to the vessel, and a request that was already sent is not taken back.';
   const skipSelfMod = useCallback(() => {
-    addChatMessage('system', 'Skipped \u2014 no agent created.');
+    addChatMessage('system', 'Agent proposal skipped here. ' + pressOnly);
   }, [addChatMessage]);
 
   /* ── Build This Agent (BF-1186, #2034 F418): the enriched text and the guidance stay until the vessel takes the request ── */
@@ -970,12 +973,12 @@ export function IntentSurface() {
 
   /* ── reject build proposal ── */
   const rejectBuild = useCallback(() => {
-    addChatMessage('system', 'Build rejected by Captain.');
+    addChatMessage('system', 'Build proposal rejected here. ' + pressOnly);
   }, [addChatMessage]);
 
   /* ── reject architect proposal ── */
   const rejectDesign = useCallback(() => {
-    addChatMessage('system', 'Design proposal rejected by Captain.');
+    addChatMessage('system', 'Design proposal rejected here. ' + pressOnly);
   }, [addChatMessage]);
 
   return (

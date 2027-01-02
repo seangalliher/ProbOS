@@ -2,7 +2,8 @@
  * "Meeting ended" line. The header, the stores and the thread requests are real, and so is the clock. There is one double:
  * `fetch` (`ad1378Routes`), which answers with the bodies of the vessel's `to_dict`, records every request and, in
  * `uninstallRoutes`, fails a case that asked for an unlisted one. An answer that a case holds back is given in its `finally`.
- * `GroupChatHeader.meetingWrites.bf1212.test.tsx` covers the call button's own note. */
+ * `GroupChatHeader.meetingWrites.bf1212.test.tsx` covers the call button's own note.
+ * BF-1240 (#2034 F526) changes N-7 and adds the T cases: what the title editor sends. They use the same double and hold no answer. */
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -52,6 +53,22 @@ function typeName(name: string): void {
   const input = screen.getByTestId('group-chat-title-input');
   fireEvent.change(input, { target: { value: name } });
   fireEvent.keyDown(input, { key: 'Enter' });
+}
+
+/** Opens the title editor, which starts with the name on screen, and gives its field. */
+function openEditor(): HTMLElement {
+  const name = shown().title;
+  fireEvent.click(screen.getByTestId('group-chat-title'));
+  const input = screen.getByTestId('group-chat-title-input');
+  expect(input, 'premise: the editor starts with the name on screen').toHaveValue(name);
+  return input;
+}
+
+/** Leaves the editor with Enter, or as a click elsewhere does. */
+function leave(how: 'Enter' | 'blur'): void {
+  const input = screen.getByTestId('group-chat-title-input');
+  if (how === 'Enter') fireEvent.keyDown(input, { key: 'Enter' });
+  else fireEvent.blur(input);
 }
 
 const WRITES: Record<Write, WriteCase> = {
@@ -121,7 +138,7 @@ function stored(): AD791aChatThreadView {
 /** The vessel's answer to a PATCH it confirms. An End takes both call keys out. */
 function patched(call: RecordedCall): RouteSpec {
   const body = call.body as { title?: string; meeting_active?: boolean };
-  if (body.title !== undefined) return { body: WRITES.rename.done(stored()) };
+  if (body.title !== undefined) return { body: { ...WRITES.rename.done(stored()), title: body.title } };
   return { body: { ...stored(), metadata: body.meeting_active ? LIVE : {} } };
 }
 /** `ChatThreadMessage.to_dict` (`:209-218`). */
@@ -307,14 +324,16 @@ describe('BF-1219: a rename, an add or a remove', () => {
     expectNote(WRITES.remove.note);
   });
 
-  it('N-7 a title that was opened and left as it was says nothing', async () => {
-    routes.route(PATCH, REFUSED);
+  // BF-1240 (#2034 F526): this case used to expect a request here, because the stored title is another one. That request was the
+  // defect: it asks the vessel to lock a name that he had not changed.
+  it.each(['Enter', 'blur'] as const)('N-7 [%s] a title that was opened and left as it was sends nothing and says nothing', async (how) => {
     open();
-    typeName('Vex, Bones');
+    expect(stored().title, 'premise: the stored title is another one').toBe('New group chat');
+    openEditor();
+    leave(how);
     await pass();
 
-    expect(ledger(), 'premise: the stored title is another one, so a request was sent')
-      .toEqual([[PATCH, { title: 'Vex, Bones', title_locked: true }]]);
+    expect(ledger()).toEqual([]);
     expect(shown()).toEqual(BEFORE);
     expectNoNotes();
   });
@@ -334,6 +353,82 @@ describe('BF-1219: a rename, an add or a remove', () => {
     expect(stored(), 'premise: the thread is the same object').toBe(thread);
     expect(shown(), 'premise: the header shows it').toEqual({ title: 'Vex, Doc', crew: ['Participant Vex', 'Participant Doc'] });
     expectNoNotes();
+  });
+});
+
+describe('BF-1240: the title editor compares with the name that it opened with', () => {
+  /** The store takes the chat with a locked title, as after a rename that was stored. */
+  function renamed(title: string): void {
+    storeTakes({ ...stored(), title, metadata: { title_locked: true } });
+    expect(stored(), 'premise: the store holds it').toMatchObject({ title, metadata: { title_locked: true } });
+  }
+
+  it('T-1 the stored title, typed while another name shows, is a rename', async () => {
+    open();
+    expect(stored().title, 'premise: the stored title is another one').toBe('New group chat');
+    const input = openEditor();
+    fireEvent.change(input, { target: { value: 'New group chat' } });
+    expect(input, 'premise: he typed it').toHaveValue('New group chat');
+    leave('Enter');
+    await pass();
+
+    expect(ledger()).toEqual([[PATCH, { title: 'New group chat', title_locked: true }]]);
+    expect(shown()).toEqual({ ...BEFORE, title: 'New group chat' });
+    expectNoNotes();
+  });
+
+  it.each([
+    ['plain', 'Night watch'],
+    ['with spaces around it', ' Night watch '],
+  ])('T-2 [%s] a locked title that was left as it was sends nothing', async (_label, title) => {
+    open();
+    renamed(title);
+    expect(shown().title, 'premise: the header shows the locked title').toBe(title);
+    openEditor();
+    leave('Enter');
+    await pass();
+
+    expect(ledger()).toEqual([]);
+    expect(shown().title).toBe(title);
+  });
+
+  it('T-3 a name that was set elsewhere while the editor was open is not undone', async () => {
+    open();
+    renamed('Night watch');
+    const input = openEditor();
+    renamed('Day watch');
+    expect(input, 'premise: the editor keeps the name that it opened with').toHaveValue('Night watch');
+    leave('Enter');
+    await pass();
+
+    expect(ledger()).toEqual([]);
+    expect(shown().title).toBe('Day watch');
+  });
+
+  it('T-4 after a rename that failed, opening the title again and leaving it sends nothing, and the note stays', async () => {
+    routes.route(PATCH, REFUSED);
+    open();
+    await press('rename');
+    expect(ledger(), 'premise: the rename was sent').toEqual([WRITES.rename.request]);
+    expectNote(WRITES.rename.note);
+
+    openEditor();
+    leave('Enter');
+    await pass();
+    expect(ledger()).toEqual([WRITES.rename.request]);
+    expectNote(WRITES.rename.note);
+  });
+
+  it('T-5 Escape sends nothing, and the editor then opens with the name on screen', async () => {
+    open();
+    const input = openEditor();
+    fireEvent.change(input, { target: { value: NAME } });
+    expect(input, 'premise: he typed a name').toHaveValue(NAME);
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await pass();
+
+    expect(ledger()).toEqual([]);
+    openEditor();
   });
 });
 

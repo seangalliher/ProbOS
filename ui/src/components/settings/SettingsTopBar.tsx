@@ -182,7 +182,10 @@ export function SettingsStatusBar() {
   const applyStatus = useSettingsStore(s => s.applyStatus);
   const applyMessage = useSettingsStore(s => s.applyMessage);
   const applying = useSettingsStore(s => s.applying);
-  const message = applying ? 'APPLY in progress…' : applyMessage;
+  // BF-1241 (#2034 F326): an APPLY starts with a draft, and its save empties the draft only as it ends. So an empty draft
+  // that is drawn while one runs was discarded.
+  const running = draftCount === 0 ? 'APPLY in progress… Discarding does not stop it.' : 'APPLY in progress…';
+  const message = applying ? running : applyMessage;
 
   if (!snapshot) return null;
   const inSync = draftCount === 0 && applyStatus !== 'rejected';
