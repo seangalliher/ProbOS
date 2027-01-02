@@ -973,6 +973,7 @@ AD-915: ad-hoc group-chat turn-taking facilitator.
 | `deliberation_metrics_enabled` | `bool` | `False` | — |  |
 | `deliberation_metrics_retention_days` | `int` | `90` | ≥ 1 |  |
 | `independent_convergence` | `Literal['off', 'shadow', 'enforce']` | `'off'` | — |  |
+| `quiet_voices` | `Literal['off', 'invite']` | `'off'` | — |  |
 
 ## `visiting_officers`
 
@@ -2381,7 +2382,7 @@ Cognitive Journal — append-only LLM reasoning trace store (AD-431).
 | `retention_days` | `int` | `14` | — |  |
 | `max_rows` | `int` | `500000` | — |  |
 | `prune_interval_seconds` | `float` | `3600.0` | — |  |
-| `crew_attention_shadow` | `bool` | `False` | — | AD-1393 S3a: evaluate the crew attention policy in shadow at the Ward Room router and the proactive loop, and record each decision in this journal's crew_attention_shadow table. Changes no dispatch. |
+| `crew_attention_shadow` | `bool` | `False` | — | AD-1393 S3a: evaluate the crew attention policy in shadow at the Ward Room router and the proactive loop, and record each decision in this journal's crew_attention_shadow table. Changes no dispatch there; group_chat.quiet_voices (AD-1460) asks the same policy before it invites a member. |
 
 ## `knowledge_edges`
 

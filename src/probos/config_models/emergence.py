@@ -385,7 +385,8 @@ class CognitiveJournalConfig(BaseModel):
         default=False,
         description=(
             "AD-1393 S3a: evaluate the crew attention policy in shadow at the Ward Room router and the proactive loop, "
-            "and record each decision in this journal's crew_attention_shadow table. Changes no dispatch."
+            "and record each decision in this journal's crew_attention_shadow table. Changes no dispatch there; "
+            "group_chat.quiet_voices (AD-1460) asks the same policy before it invites a member."
         ),
     )
 

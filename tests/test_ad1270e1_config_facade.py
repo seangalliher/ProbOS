@@ -1622,7 +1622,8 @@ def test_committed_baseline_records_the_measured_surface(
     # AD-1444 (#2316) adds ProactiveCognitiveConfig.context_ages_enabled (1948 -> 1949).
     # AD-1454 (#2325) adds ProactiveCognitiveConfig.perception_receipts_enabled (1949 -> 1950).
     # AD-1458 (#2316) adds WardRoomConfig.reply_check (1950 -> 1951).
-    assert counts["field_definitions"] == 1951  # AD-1206 intentionally adds github_repository.
+    # AD-1460 (#2343) adds GroupChatConfig.quiet_voices (1951 -> 1952).
+    assert counts["field_definitions"] == 1952  # AD-1206 intentionally adds github_repository.
     assert counts["aliased_fields"] == 1
     # AD-1270 (#1324) slice 4c removes the BootCampPhaseConfig model (names 310 -> 309, models 230 -> 229).
     # AD-1346 M3c (#1604) adds AdmissionConfig (309 -> 310, 229 -> 230).

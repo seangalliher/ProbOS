@@ -42,7 +42,7 @@ from probos.cognitive.conversation_trust import (
 from probos.cognitive.dm import DmReplyContext, DmReplyPipeline
 from probos.cognitive.dm.write_ledger import WriteLedger
 from probos.cognitive.context_manifest import context_manifest_metadata  # AD-1357
-from probos.cognitive.live_call import mark_live_call  # AD-1436
+from probos.cognitive.live_call import is_live_call, mark_live_call  # AD-1436
 from probos.dm_reply import DmReply  # AD-1248
 from probos.cognitive.confab_probe import probe_referent
 from probos.cognitive.emergence_taxonomy import BehaviorCode
@@ -51,6 +51,14 @@ from probos.cognitive.referent_gate import (
     ReferentGroundingGate,
     build_default_resolvers,
     extract_referents,
+)
+from probos.cognitive.crew_attention_shadow import CrewAttentionShadow
+from probos.cognitive.quiet_voices import (  # AD-1460
+    EPISODE_INVITED_KEY,
+    MemberPost,
+    asks_something,
+    choose_quiet_voices,
+    declines,
 )
 from probos.cognitive.similarity import jaccard_similarity, text_to_words
 from probos.avatars.divergence_detector import strip_intent_self_tag
@@ -570,6 +578,7 @@ async def _fan_one_round(
     _independence_readings: list[Any] | None = None,
     convergence_gated: bool = True,
     _dispatched: set[str] | None = None,
+    invitations: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """One reactivity round (AD-935): facilitate over ``candidate_ids`` (minus
     ``exclude_ids``) using ``trigger_body`` for mention/relevance, dispatch the
@@ -597,6 +606,10 @@ async def _fan_one_round(
     ``convergence_gated`` False (BF-1096, #2214) facilitates the round as a room that has not converged: a broadcast
     cascade round (AD-963a) asks members not yet heard, whatever the thread agreed. ``_dispatched``, when given,
     receives every agent the round asks, a member who declines included.
+
+    ``invitations`` (AD-1460) gives a member its own text for the prompt, beside ``trigger_body``, which recall and the
+    records read; its intent, the message it posts and the episode of that are marked ``invited``. A member whose free
+    time began meanwhile is not asked.
     """
     candidate_pool = [a for a in candidate_ids if a not in exclude_ids]
     if not candidate_pool:
@@ -790,6 +803,7 @@ async def _fan_one_round(
                 ][:20]
         except Exception:
             logger.debug("BF-651: outputs manifest build failed for %s", thread_id, exc_info=True)
+        invitation = invitations.get(agent_id) if invitations is not None else None  # AD-1460
         params: dict[str, Any] = {
             "text": trigger_body,
             "from": "hxi_profile",
@@ -819,6 +833,12 @@ async def _fan_one_round(
         _scene_block = _render_agent_scene_block(runtime, agent_id)
         if _scene_block:
             params["text"] = f"{_scene_block}\n\n{trigger_body}"
+        if invitation:
+            # AD-1460: ``text`` is the question alone, for all that recalls with it or keeps it. The invitation, with the
+            # scene, stands beside it, and CognitiveAgent._format_direct_message_trigger alone reads it.
+            params["text"] = trigger_body
+            params["invitation"] = f"{_scene_block}\n\n{invitation}" if _scene_block else invitation
+            params["invited"] = True  # a decline ends the turn (CognitiveAgent._run_cognitive_lifecycle)
         if _bind_visual:
             dispatch_frames[agent_id] = _dispatch_frame(agent_id)  # BF-1085: after BF-617's shared append
         # AD-967: present-participant roster so the dispatched agent knows WHO is
@@ -914,7 +934,12 @@ async def _fan_one_round(
                 txt = strip_visual_context_block(txt) or ""
             return res, txt, False
 
+        # AD-1460: its free time may have begun while the round was prepared.
+        if invitation is not None and getattr(agent, "in_free_time", None) is not False:
+            return {"agent_id": agent_id, "callsign": callsign, "text": "", "_declined": True}
         result, reply_text, _denied = await _dispatch_intent()
+        if invitation is not None and declines(reply_text):  # AD-1460: nothing that it holds is carried out
+            return {"agent_id": agent_id, "callsign": callsign, "text": "", "_declined": True}
         # BF-636: an EMPTY result is a transient LLM failure, NOT a reply. For an
         # explicitly ADDRESSED (hard-included) agent — the peer a prior speaker or
         # the Captain named (AD-951) — retry ONCE before giving up; un-addressed
@@ -1086,6 +1111,8 @@ async def _fan_one_round(
             # escalation produced any; an empty/failed escalation leaves the
             # metadata byte-identical to the AD-914 baseline.
             metadata: dict[str, Any] = {"intent_id": intent.id, "fanout": "ad914"}
+            if invitation:
+                metadata["invited"] = True  # AD-1460
             if generated_ids:
                 metadata["generated_attachment_ids"] = generated_ids
             metadata.update(context_manifest_metadata(result))  # AD-1357 (#1749)
@@ -1258,6 +1285,8 @@ async def _fan_one_round(
                         visual_description=_visual_desc,     # AD-987
                     ),
                 )
+                if invitations is not None:  # AD-1460: a memory, and no evidence (dreaming._outcome_evidence)
+                    episode.outcomes[0][EPISODE_INVITED_KEY] = True
                 await episodic_memory.store(episode)
             except Exception as e:
                 logger.warning(
@@ -1610,6 +1639,73 @@ async def _probe_cascade_confab(runtime: Any, thread: Any, token: str) -> None:
         )
 
 
+def _choose_invitations(
+    runtime: Any, store: Any, thread_id: str, *, question: str, agent_ids: list[str], asked: set[str],
+) -> dict[str, str]:
+    """AD-1460 (#2343): the members to invite and the text for each (``cognitive/quiet_voices.py`` states the rule).
+    ``asked`` are the members that this turn has asked. The thread is read again: a call may have begun meanwhile."""
+    thread = store.get_thread(thread_id)
+    if thread is None or thread.task_id is not None or is_live_call(thread) or not asks_something(question):
+        return {}
+    if (thread.metadata or {}).get("created_by_agent"):
+        return {}  # an agent's room (AgentGroupChatService), also when the Captain posts in it later
+    shadow = getattr(runtime, "crew_attention_shadow", None)
+    if type(shadow) is not CrewAttentionShadow:
+        logger.warning(
+            "AD-1460: nobody is invited in thread=%s: group_chat.quiet_voices needs "
+            "cognitive_journal.crew_attention_shadow, whose ledger it asks about each member", thread_id,
+        )
+        return {}
+    heard = asked | store.agent_authors(thread_id)
+    members: list[MemberPost] = []
+    for agent_id in dict.fromkeys(agent_ids):
+        agent = runtime.registry.get(agent_id)
+        if agent_id in heard or getattr(agent, "in_free_time", None) is not False:
+            continue
+        if not shadow.has_room_for_reaction(agent_id, thread_id=thread_id):
+            continue
+        post = runtime.ontology.get_post_for_agent(agent.agent_type)
+        if post is None:
+            continue
+        department = runtime.ontology.get_department(post.department_id)
+        members.append(MemberPost(
+            agent_id=agent_id, title=post.title,
+            department=department.name if department is not None else post.department_id,
+            about=department.description if department is not None else "",
+            work=tuple(capability.summary for capability in post.capabilities),
+        ))
+    return choose_quiet_voices(question, members)
+
+
+async def _invite_quiet_voices(
+    runtime: Any, store: Any, thread_id: str, *, question: str, agent_ids: list[str], asked: set[str],
+    **round_args: Any,
+) -> list[dict[str, Any]]:
+    """AD-1460 (#2343): the one invitation round of a thread; returns the replies, [] when nobody is asked or all
+    decline. ``round_args`` are what each round of this fan-out is given. Tier-2: a failure is logged, and the replies
+    gathered before it stand. The log names no member."""
+    try:
+        invitations = _choose_invitations(
+            runtime, store, thread_id, question=question, agent_ids=agent_ids, asked=asked,
+        )
+        if not invitations or not store.claim_invitations(thread_id, len(invitations)):
+            return []
+        replies = await _fan_one_round(
+            runtime, store, thread_id,
+            trigger_body=f"Captain: {question}", candidate_ids=list(invitations), exclude_ids=set(),
+            vision_messages=None, max_speakers_override=0, convergence_gated=False, invitations=invitations,
+            **round_args,
+        )
+    except Exception:
+        logger.warning(
+            "AD-1460: the invitation round failed for thread=%s; returning the replies gathered so far",
+            thread_id, exc_info=True,
+        )
+        return []
+    logger.info("AD-1460: thread=%s invited=%d added=%d", thread_id, len(invitations), len(replies))
+    return replies
+
+
 async def group_chat_fanout(
     runtime: Any,
     thread_id: str,
@@ -1637,6 +1733,9 @@ async def group_chat_fanout(
     participant count, each member heard once (BF-1096). Each cascade round degrades Tier-2:
     a round failure returns the replies gathered so far. (Async/streaming
     reactivity once a live-refresh exists is forward marker AD-935a.)
+
+    AD-1460 (#2343): with ``group_chat.quiet_voices`` at ``invite``, a Captain's question may get one more round, for
+    members who were not heard (``cognitive/quiet_voices.py`` states the rule). No round follows on it.
     """
     # AD-933a: bound the episode duration measured across the whole fan-out.
     t_start = time.monotonic()
@@ -1756,6 +1855,9 @@ async def group_chat_fanout(
     _independence_readings: list[Any] | None = [] if _independence is not None else None
     # BF-1096 (#2214): every agent round 0 asks, a decline included; broadcast mode counts them as heard.
     round0_dispatched: set[str] = set()
+    asked_rounds: list[set[str]] | None = None  # AD-1460: whom each round asked; kept when an invitation can follow
+    if opener_id is None and getattr(cfg, "quiet_voices", "off") == "invite":
+        asked_rounds = [round0_dispatched]
     round0 = await _fan_one_round(
         runtime, store, thread_id,
         trigger_body=captain_body,
@@ -1900,6 +2002,8 @@ async def group_chat_fanout(
                 f"{r['callsign'] or r['agent_id']}: {r['text']}" for r in trigger_round
             ) or f"{round0_trigger_speaker}: {captain_body}"
             nxt_dispatched: set[str] = set()
+            if asked_rounds is not None:
+                asked_rounds.append(nxt_dispatched)
             try:
                 nxt = await _fan_one_round(
                     runtime, store, thread_id,
@@ -1937,6 +2041,16 @@ async def group_chat_fanout(
             rounds_done += 1
     _record_conversation_trust(runtime, thread, semantic_replies, agent_ids)
     _observe_conversation_corrections(runtime, thread, all_replies, agent_ids)
+    # AD-1460 (#2343): after the two trust readers above, so that no invited reply reaches them.
+    if asked_rounds is not None:
+        invited_replies = await _invite_quiet_voices(
+            runtime, store, thread_id, question=captain_body, agent_ids=agent_ids, asked=set().union(*asked_rounds),
+            sanity_gate=sanity_gate, t_start=t_start, room_roster=room_roster, grounding_cue=grounding_cue,
+            current_input_hashes=current_input_hashes, _semantic_replies=semantic_replies,
+        )
+        if invited_replies:
+            all_replies.extend(invited_replies)
+            round_ends.append(len(semantic_replies))  # one more round for the deliberation shadow
     # AD-1428 S1 (#2076): the deliberation shadow, a measurement no agent sees. None while
     # group_chat.deliberation_metrics_enabled is off (the default), so off adds no await. A task room is not
     # measured, as AD-958 skips it. record() raises no Exception and is bounded by its own deadline (the store

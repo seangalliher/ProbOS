@@ -168,7 +168,9 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {
                            'deliberation_metrics_enabled': False,
                            'deliberation_metrics_retention_days': 90,
                            # AD-1428 S3 (#2076) appended the independent convergence mode.
-                           'independent_convergence': 'off'},
+                           'independent_convergence': 'off',
+                           # AD-1460 (#2343) appended the invitation of quiet members.
+                           'quiet_voices': 'off'},
     'KnowledgeBrowserConfig': {   'enabled': False,
                                   'max_graph_nodes': 500,
                                   'max_graph_edges': 1000,

@@ -38,7 +38,14 @@ from probos.cognitive.action_accounting import CATEGORY as INTENDED_ACTIONS_CATE
 from probos.cognitive.action_billets import WITHDRAWN_MARKER, decision_billet  # BF-934; the marker: BF-1016
 from probos.cognitive.proposal_block import parse_proposal_block  # BF-934
 from probos.cognitive.context_ages import age_mark, not_read_lines  # AD-1444 (#2316)
-from probos.cognitive.cycle_cause import OUTCOME_ERROR, classify_cause, cycle_outcome, record_cycle_cause  # AD-1393 S1a
+from probos.cognitive.cycle_cause import (  # AD-1393 S1a
+    CAUSE_FREE,
+    OUTCOME_ERROR,
+    classify_cause,
+    cycle_outcome,
+    record_cycle_cause,
+)
+from probos.cognitive.quiet_voices import declines  # AD-1460
 from probos.cognitive.view_note import without_note  # AD-1457
 from probos.cognitive.added_sources import (  # AD-1459 (#2325)
     AddedSources,
@@ -1314,6 +1321,13 @@ class CognitiveAgent(BaseAgent):
     _retrieval_strategy_selector: RetrievalStrategySelector | None = None
     # BF-1040 (#2064): this agent's shadow-log counts, made at its first calibrated build (earned_agency).
     _initiative_tally: InitiativeCalibrationTally | None = None
+    _free_cycles: int = 0  # AD-1460: the cycles of cause ``free`` that run for this agent now
+
+    @property
+    def in_free_time(self) -> bool:
+        """AD-1460 (#2343): whether a cycle that ``classify_cause`` calls ``free`` runs for this agent now: a proactive
+        think without a duty, or a move in a game."""
+        return self._free_cycles > 0
 
     # AD-666: Agent Sensorium Registry — formal inventory of context injections.
     # AD-723 v1 (producer-side): the registry is now a dispatch table. Each
@@ -4224,6 +4238,7 @@ class CognitiveAgent(BaseAgent):
         if (
             applied_strategy_ids and self._strategy_advisor
             and observation.get("params", {}).get("_qualification_test") is not True
+            and observation.get("params", {}).get("invited") is not True  # AD-1460: nor does an invited turn
         ):
             for sid in applied_strategy_ids:
                 self._strategy_advisor.record_outcome(
@@ -8065,6 +8080,8 @@ class CognitiveAgent(BaseAgent):
         if cause.intent != "proactive_think":
             on = perception_receipts_of(getattr(self, "_runtime", None)) is not None
             added = AddedSources(started_at) if on else None
+        free = int(cause.cause == CAUSE_FREE)  # AD-1460
+        self._free_cycles += free
         token = bind_cycle(cycle_id)
         try:
             try:
@@ -8085,6 +8102,7 @@ class CognitiveAgent(BaseAgent):
             return result
         finally:
             unbind_cycle(token)
+            self._free_cycles -= free
             receipts = perception_receipts_of(getattr(self, "_runtime", None))
             if receipts is not None:  # AD-1457
                 await receipts.record_turn(
@@ -8166,6 +8184,22 @@ class CognitiveAgent(BaseAgent):
         note_recalled(observation)  # AD-1459: nothing while receipts are off
         decision = await self.decide(observation)
         decision["intent"] = intent.intent  # AD-398: propagate intent name to act()
+        # AD-1460 (#2343): an invited member that has nothing to add ends here. All that follows reads a turn as work
+        # (the clinical checks, skills, act, working memory, episodes, procedures, confidence, the task event).
+        if (
+            intent.params.get("invited") is True and decision.get("action") != "error" and not decision.get("compound")
+            and declines(decision.get("llm_output"))
+        ):
+            self._augmentation_skills_used, self._last_fallback_info = [], None
+            if _wm:
+                _wm.clear_correlation_id()
+            self._current_correlation_id = ""
+            if _captain_dm:
+                write_stages(logger, intent.id, self.id)
+            return IntentResult(
+                intent_id=intent.id, agent_id=self.id, success=True, result=decision.get("llm_output"),
+                confidence=self.confidence, metadata=_build_result_metadata({}, decision, observation),
+            )
         # BF-177: propagate duty info so domain agents can distinguish duty-triggered thinks
         if observation.get("params", {}).get("duty"):
             decision["duty"] = observation["params"]["duty"]
@@ -11235,7 +11269,8 @@ class CognitiveAgent(BaseAgent):
 
     @staticmethod
     def _format_direct_message_trigger(params: dict[str, Any]) -> str:
-        text = str(params.get("text", ""))
+        # AD-1460: an invitation stands beside ``text``, which is then the question alone, for recall and the records.
+        text = str(params.get("invitation") or params.get("text", ""))
         if not params.get("is_group_chat"):
             return f"Captain says: {text}"
         trigger_speaker = params.get("trigger_speaker")

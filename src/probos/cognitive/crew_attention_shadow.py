@@ -10,6 +10,7 @@ ones at DEBUG. ``run`` writes the buffer through the journal every ``FLUSH_INTER
 report written are counted in ``lost``, and rows still buffered when the task is cancelled at shutdown are not written.
 AD-1393 S3c: each row carries the shadow's ``run_id``, a new ``uuid4`` hex for a shadow built without one, which the
 replay keys on (``crew_attention_replay.replay_report``).
+AD-1460: ``has_room_for_reaction`` is the one question whose answer is acted on, by the invitations of a group chat.
 """
 
 from __future__ import annotations
@@ -23,14 +24,16 @@ from collections.abc import Callable
 from typing import Any, Final
 
 from probos.cognitive.crew_attention_policy import (
+    DECISION_ADMIT,
     PARAMS_VERSION,
     AttentionLedger,
     AttentionPolicy,
     ShadowParams,
+    WouldBe,
     shadow_row,
     would_be_from_cause,
 )
-from probos.cognitive.cycle_cause import classify_cause
+from probos.cognitive.cycle_cause import CAUSE_REACTION, classify_cause
 from probos.cognitive.journal import CognitiveJournal
 
 logger = logging.getLogger(__name__)
@@ -92,6 +95,16 @@ class CrewAttentionShadow:
             self._counts["failures"] += 1
             log = logger.warning if self._counts["failures"] == 1 else logger.debug
             log("AD-1393 S3a: the shadow attention policy failed on a would-be cycle; dispatch goes on", exc_info=True)
+
+    def has_room_for_reaction(self, agent_id: str, *, thread_id: str) -> bool:
+        """AD-1460 (#2343): whether the policy would admit one more reaction of ``agent_id`` in ``thread_id`` now. It
+        records and charges nothing. An Exception is logged, and the answer is then False."""
+        try:
+            would_be = WouldBe(at=self._clock(), agent_id=agent_id, cause=CAUSE_REACTION, thread_id=thread_id)
+            return self._policy.evaluate(self._ledger, would_be).decision == DECISION_ADMIT
+        except Exception:
+            logger.warning("AD-1460: the attention ledger could not be read; the member is not invited", exc_info=True)
+            return False
 
     async def flush(self) -> int:
         """Write the buffered rows through the journal; returns how many it wrote."""

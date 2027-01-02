@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1953
-  field_definitions: 1951
+  canonical_dump_leaves: 1954
+  field_definitions: 1952
   incidental: 13
   own_models: 233
   owned: 302
   public_names: 315
-canonical_dump_sha256: 4d8159dc510ba655255cb1c60a407ff92372f54e9e1c538e157790afcb15c3f2
+canonical_dump_sha256: c52a9de99195d8473e7d8e600de744a1017b08d428ae0b28d1bd99fe6e1f5893
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -1186,7 +1186,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: ac0d63599857d3b6a64ccd492e8eeab08912e6095c10327f92032f9a256b75bb
+    schema_sha256: 97407316bafe12edf97646131d2dca9a22acbb9dd2ae08b52fece48a205a89cf
     fields:
     - {default: 'True', name: enabled}
     - {default: '14', name: retention_days}
@@ -2091,7 +2091,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: ef5a985639e7902bf9dc3d3a24af1a43ea6375a1024aae49e9cfdedba9e86a09
+    schema_sha256: 9bf551ec801a7962c037d3536a0fffded663c766c40aed2e5e17da8cc513edb1
     fields:
     - {default: '0', name: max_speakers_per_turn}
     - {default: 'True', name: convergence_enabled}
@@ -2132,6 +2132,7 @@ models:
     - {default: 'False', name: deliberation_metrics_enabled}
     - {default: '90', name: deliberation_metrics_retention_days}
     - {default: '''off''', name: independent_convergence}
+    - {default: '''off''', name: quiet_voices}
   HearingConfig:
     qualname: HearingConfig
     bases:
@@ -3517,7 +3518,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 595d23b06673f52a18c46a9b1b80f57d32bc35e2d699f1cc6fc4946e2dd5c408
+    schema_sha256: 67915e51857cb901a7be4f021706c4a701749f0b761e744343e8c8a79c670327
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
