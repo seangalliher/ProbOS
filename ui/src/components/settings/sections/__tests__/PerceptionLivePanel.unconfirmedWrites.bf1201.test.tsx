@@ -1,5 +1,8 @@
-/** BF-1201 (#2034 F489): a SOURCES press or a MODE press that the vessel did not confirm says so under its buttons. The panel and the
- * stores are real. `uninstallRoutes` fails a case that asked for an unlisted request. */
+/** BF-1201 (#2034 F489): a SOURCES press or a MODE press that the vessel did not confirm says so under its buttons. BF-1215 (F503): a
+ * SOURCES press keeps the changes that have no answer yet. The panel and the stores are real; the settings snapshot is seeded.
+ * The doubles: `installRoutes` stands in for `fetch`, with fixed answers, the sources in `stored`, and `bind` and `setMode` for the
+ * two writes; `hold` keeps an answer back until the case or the teardown lets it go; the clock is vitest's fake one.
+ * `uninstallRoutes` fails a case that asked for an unlisted request. */
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -303,6 +306,160 @@ describe('BF-1201: a MODE press that the vessel did not confirm', () => {
 
     await first.give();
     expect([modeOn(), modeNotes()]).toEqual([['engaged'], [modeText(503)]]);
+  });
+});
+
+describe('BF-1215: a SOURCES press keeps the changes that have no answer yet', () => {
+  const BOTH = ['camera', 'screen'];
+  const sent = (): string[][] => bodies(SOURCES).map((body) => (body as { sources: string[] }).sources);
+  const confirmed = (sources: string[]): RouteSpec => ({ body: { ok: true, agent_id: 'yeo-1', sources } });
+  const inOrder = (sources: string[]): string[] => ALL_SOURCES.filter((source) => sources.includes(source));
+
+  /** Presses one of yeo's buttons and holds the answer. Gives what lets the answer go; the teardown does it too. */
+  async function pressHeld(source: 'camera' | 'screen', answer: RouteSpec): Promise<() => Promise<void>> {
+    const [count, before] = [sent().length, on()];
+    const held = hold(answer);
+    installed().route(SOURCES, held.route);
+    await pressSource(source);
+    expect([sent().length, on()], 'premise: one more list was sent, and no button moved').toEqual([count + 1, before]);
+    return held.give;
+  }
+
+  it.each<[string, string[] | undefined, string[], string[]]>([
+    ['off and off', BOTH, ['screen'], []],
+    ['on and on', [], ['camera'], ['camera', 'screen']],
+    ['on and off', ['screen'], ['screen', 'camera'], ['camera']],
+    ['off and on', ['camera'], [], ['screen']],
+    ['no list known', undefined, ['screen'], []],
+  ])('P-1 [%s] the second of two quick presses holds the first', async (_name, start, one, two) => {
+    stored = start === undefined ? { 'ezri-1': BOTH } : { ...stored, 'yeo-1': start };
+    render(<PerceptionLivePanel />);
+    await press(TABLE);
+    expect(useSourceBindingsStore.getState().bindings['yeo-1'], 'premise: his list, as read').toEqual(start);
+    expect([on(), sourceNotes()], 'premise: what the buttons show').toEqual([start ?? BOTH, []]);
+
+    const first = await pressHeld('camera', confirmed(one));
+    const second = await pressHeld('screen', confirmed(two));
+    expect(sent()).toEqual([one, two]);
+
+    await first();
+    expect(on()).toEqual(inOrder(one));
+    await second();
+    expect([on(), sourceNotes()]).toEqual([inOrder(two), []]);
+  });
+
+  it('P-2 the same button again asks for the same, until the button shows it', async () => {
+    await openTable();
+    const first = await pressHeld('camera', confirmed(['screen']));
+    const second = await pressHeld('camera', confirmed(['screen']));
+    expect(sent()).toEqual([['screen'], ['screen']]);
+
+    await first();
+    await second();
+    expect(on(), 'premise: the button shows the choice').toEqual(['screen']);
+    installed().route(SOURCES, bind);
+    await pressSource('camera');
+    expect([sent()[2], on()]).toEqual([['screen', 'camera'], BOTH]);
+  });
+
+  it('P-3 with two presses under way, the next one starts from the newer', async () => {
+    await openTable();
+    const first = await pressHeld('camera', confirmed(['screen']));
+    const second = await pressHeld('screen', confirmed([]));
+    const third = await pressHeld('camera', confirmed([]));
+    expect(sent()).toEqual([['screen'], [], []]);
+
+    await first();
+    await second();
+    await third();
+    expect([on(), sourceNotes()]).toEqual([[], []]);
+  });
+
+  it('P-4 a refused first press leaves the second one as the start', async () => {
+    await openTable();
+    const first = await pressHeld('camera', NO_STORE);
+    const second = await pressHeld('screen', confirmed([]));
+    expect(sent()).toEqual([['screen'], []]);
+
+    await first();
+    expect([on(), sourceNotes()], 'the newer press speaks for itself').toEqual([BOTH, []]);
+    const third = await pressHeld('camera', confirmed([]));
+    expect(sent()[2]).toEqual([]);
+
+    await second();
+    await third();
+    expect([on(), sourceNotes()]).toEqual([[], []]);
+  });
+
+  it('P-5 a refused second press is not carried along', async () => {
+    await openTable();
+    const first = await pressHeld('camera', confirmed(['screen']));
+    const second = await pressHeld('screen', NO_STORE);
+    expect(sent()).toEqual([['screen'], []]);
+
+    await second();
+    expect([on(), sourceNotes()], 'premise: refused, and it says so').toEqual([BOTH, [sourcesText(503)]]);
+    const third = await pressHeld('camera', confirmed(['screen']));
+    expect(sent()[2]).toEqual(['screen']);
+    const fourth = await pressHeld('screen', confirmed([]));
+    expect(sent()[3]).toEqual([]);
+
+    await first();
+    await third();
+    await fourth();
+    expect([on(), sourceNotes()]).toEqual([[], []]);
+  });
+
+  it('P-6 a confirmed press takes the earlier waiting lists with it, and the buttons show the answer that came last', async () => {
+    await openTable();
+    const first = await pressHeld('camera', confirmed(['screen']));
+    const second = await pressHeld('screen', confirmed([]));
+    expect(sent()).toEqual([['screen'], []]);
+
+    await second();
+    expect(on(), 'premise: only the newer press was answered').toEqual([]);
+    const third = await pressHeld('camera', confirmed(['camera']));
+    expect(sent()[2], 'the screen stays off').toEqual(['camera']);
+
+    // The page cannot tell which of the two writes the vessel stored last. This case sets the order of the answers only.
+    await first();
+    expect(on()).toEqual(['screen']);
+    const fourth = await pressHeld('screen', confirmed(['camera']));
+    expect(sent()[3], 'the third press still counts').toEqual(['camera']);
+
+    await third();
+    await fourth();
+    expect([on(), sourceNotes()]).toEqual([['camera'], []]);
+  });
+
+  it('P-7 each member has his own changes', async () => {
+    await openTable();
+    const first = await pressHeld('camera', confirmed(['screen']));
+    installed().route(SOURCES, bind);
+    await pressSource('screen', 'ezri-1');
+    expect([on(), on('ezri-1')], 'premise: only her press was answered').toEqual([BOTH, ['camera']]);
+    const second = await pressHeld('screen', confirmed([]));
+    expect(bodies(SOURCES)).toEqual([
+      CAMERA_OFF, { agent_id: 'ezri-1', sources: ['camera'] }, { agent_id: 'yeo-1', sources: [] },
+    ]);
+
+    await first();
+    await second();
+    expect([on(), on('ezri-1')]).toEqual([[], ['camera']]);
+  });
+
+  it('P-8 a read of the old list between two presses takes nothing away', async () => {
+    await openTable();
+    const first = await pressHeld('camera', confirmed(['screen']));
+    await press(TABLE);
+    await press(TABLE);
+    expect([installed().callsTo(READ_SOURCES).length, on()], 'premise: read again, and nothing stored yet').toEqual([2, BOTH]);
+
+    const second = await pressHeld('screen', confirmed([]));
+    expect(sent()).toEqual([['screen'], []]);
+    await first();
+    await second();
+    expect(on()).toEqual([]);
   });
 });
 

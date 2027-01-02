@@ -1,9 +1,14 @@
 // AD-1000c + AD-1002: ProfileServiceTab — the per-agent Service Configuration
 // tab. Hosts the CapabilityPanel (Tools / Skills / Capabilities) + the read-only
-// Instructions + Model sections. Uses the deps passthrough so the test stays
-// hermetic (no global fetch mock). HXI #3 (no emoji) is asserted.
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+// Instructions + Model sections. The older cases use the deps passthrough: their
+// fetchToolAccess, fetchCapabilities and fetchInstructions are injected, and no
+// global fetch is mocked. HXI #3 (no emoji) is asserted.
+// The BF-1214 describe passes in its own three readers of those names. They record
+// each read, and every instructions read is held until the case or its afterEach
+// settles it. Its global `fetch` is a stub that none of the readers calls: it records
+// and rejects any request that the readers do not cover.
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { act, render, screen, cleanup, waitFor } from '@testing-library/react';
 import { ProfileServiceTab, type AgentInstructions } from '../ProfileServiceTab';
 
 afterEach(cleanup);
@@ -103,5 +108,138 @@ describe('AD-1002 Instructions + Model sections', () => {
     const d = { ...deps(), fetchInstructions: vi.fn(async () => { throw new Error('boom'); }) };
     render(<ProfileServiceTab agentId="bones" deps={d} />);
     await waitFor(() => expect(screen.getByTestId('instructions-error')).toBeTruthy());
+  });
+});
+
+describe('the instructions shown are those of the crew member on screen (BF-1214)', () => {
+  const LOADING = 'Loading…';
+  const FAILED = 'Instructions unavailable.';
+  const TIER: Record<string, string> = { kirk: 'deep', spock: 'fast' };
+
+  /** One crew member's answer: the file of his personal orders and the model tier tell whose it is. */
+  const answerOf = (id: string): AgentInstructions => {
+    const base = instr();
+    return {
+      ...base,
+      agent_type: id,
+      standing_order_tiers: [
+        ...base.standing_order_tiers.slice(0, 3),
+        { tier: 'agent', source_file: `${id}.md`, present: true, char_count: 7 },
+      ],
+      model: { ...base.model, resolved_tier: TIER[id] },
+    };
+  };
+  const textOf = (id: string): string => `Personal7 chars${id}.md Tier${TIER[id]}`;
+
+  /** What the section shows: its loading line, its error line, or the personal orders and the model tier. */
+  const shown = (): string => {
+    const line = screen.queryByTestId('instructions-loading') ?? screen.queryByTestId('instructions-error');
+    if (line) return line.textContent ?? '';
+    return `${screen.getByTestId('instr-tier-agent').textContent} ${screen.getByTestId('model-resolved').textContent}`;
+  };
+
+  let reads: string[];
+  let held: Array<{ id: string; resolve: (value: AgentInstructions) => void; reject: (reason: Error) => void }>;
+  const readsOf = (id: string): string[] => [`tools ${id}`, `capabilities ${id}`, `instructions ${id}`];
+
+  const answer = (id: string): Promise<void> => act(async () => {
+    for (const read of held) if (read.id === id) read.resolve(answerOf(id));
+  });
+  const fail = (id: string): Promise<void> => act(async () => {
+    for (const read of held) if (read.id === id) read.reject(new Error('instructions fetch failed: 404'));
+  });
+
+  beforeEach(() => {
+    reads = [];
+    held = [];
+    vi.stubGlobal('fetch', async (input: unknown): Promise<Response> => {
+      reads.push(`fetch ${String(input)}`);
+      throw new Error('Not expected');
+    });
+  });
+  // Settles every read that a case left open, also when one of its assertions threw.
+  afterEach(async () => {
+    await act(async () => { for (const read of held) read.resolve(answerOf(read.id)); });
+    vi.unstubAllGlobals();
+  });
+
+  /** Opens the tab for kirk, with his instructions read still held. Gives what shows a crew member in the same tab. */
+  async function open(): Promise<(id: string) => Promise<void>> {
+    const readers = {
+      fetchToolAccess: async (id: string) => { reads.push(`tools ${id}`); return ['file_reader']; },
+      fetchCapabilities: async (id: string) => { reads.push(`capabilities ${id}`); return caps(); },
+      fetchInstructions: (id: string) => {
+        reads.push(`instructions ${id}`);
+        return new Promise<AgentInstructions>((resolve, reject) => { held.push({ id, resolve, reject }); });
+      },
+    };
+    const view = render(<ProfileServiceTab agentId="kirk" deps={readers} />);
+    await act(async () => {});
+    expect(shown(), "premise: kirk's read runs").toBe(LOADING);
+    expect(reads, 'premise: one read of each kind').toEqual(readsOf('kirk'));
+    return async (id) => {
+      view.rerender(<ProfileServiceTab agentId={id} deps={readers} />);
+      await act(async () => {});
+    };
+  }
+
+  it('I-1 while the new read runs, the section says that it loads, and the tab is the same element', async () => {
+    const show = await open();
+    await answer('kirk');
+    expect(shown(), "premise: kirk's text is on screen").toBe(textOf('kirk'));
+    const tab = screen.getByTestId('profile-service-tab');
+
+    await show('spock');
+    expect(shown()).toBe(LOADING);
+    expect(tab.isConnected, 'the tab was not rebuilt').toBe(true);
+
+    await answer('spock');
+    expect(shown()).toBe(textOf('spock'));
+    expect(reads).toEqual([...readsOf('kirk'), ...readsOf('spock')]);
+  });
+
+  it.each<[string, (id: string) => Promise<void>, boolean]>([
+    ['answers last', answer, true],
+    ['fails last', fail, true],
+    ['answers first', answer, false],
+    ['fails first', fail, false],
+  ])('I-2 the earlier read %s: it changes nothing', async (_label, settle, last) => {
+    const show = await open();
+    await show('spock');
+    expect(shown(), 'premise: no text yet').toBe(LOADING);
+    expect(reads, 'premise: both reads run').toEqual([...readsOf('kirk'), ...readsOf('spock')]);
+    if (last) {
+      await answer('spock');
+      expect(shown(), "premise: spock's text is on screen").toBe(textOf('spock'));
+    }
+
+    await settle('kirk');
+    expect(shown()).toBe(last ? textOf('spock') : LOADING);
+
+    await answer('spock');
+    expect(shown()).toBe(textOf('spock'));
+    expect(reads).toEqual([...readsOf('kirk'), ...readsOf('spock')]);
+  });
+
+  it('I-3 the error of one crew member does not stay for the next', async () => {
+    const show = await open();
+    await fail('kirk');
+    expect(shown(), "premise: kirk's error is on screen").toBe(FAILED);
+
+    await show('spock');
+    expect(shown()).toBe(LOADING);
+    await answer('spock');
+    expect(shown()).toBe(textOf('spock'));
+    expect(reads).toEqual([...readsOf('kirk'), ...readsOf('spock')]);
+  });
+
+  it('I-4 the same crew member again reads nothing and keeps the text', async () => {
+    const show = await open();
+    await answer('kirk');
+    expect(shown(), "premise: kirk's text is on screen").toBe(textOf('kirk'));
+
+    await show('kirk');
+    expect(shown()).toBe(textOf('kirk'));
+    expect(reads).toEqual(readsOf('kirk'));
   });
 });
