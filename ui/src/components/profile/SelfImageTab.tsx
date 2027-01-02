@@ -303,6 +303,8 @@ function PanelDivergenceHistory({
   // authoritative and inherits the Python regex test gate.
   const [payload, setPayload] = useState<DivergenceHistoryPayload | null>(null);
   const [disabled, setDisabled] = useState<boolean>(false);
+  // BF-1242 (#2034 F528): the last failure of a read, until an answer replaces the payload.
+  const [readError, setReadError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isActive || !agentId) return;
@@ -323,11 +325,12 @@ function PanelDivergenceHistory({
           if (!cancelled && data !== null) {
             setPayload(data);
             setDisabled(false);
+            setReadError(null);
           }
         })
-        .catch(() => {
-          // Tier-2: silent degrade. Don't surface fetch errors here --
-          // the main telemetry error banner already covers connectivity.
+        .catch((e) => {
+          // Tier-2: keep the payload and record the read failure.
+          if (!cancelled) setReadError(String(e));
         });
     };
 
@@ -341,32 +344,31 @@ function PanelDivergenceHistory({
   }, [agentId, isActive]);
 
   if (disabled) return null;
-  if (!payload) {
+  const failure = readError === null ? null : (
+    <div data-testid="divergence-error" style={{ color: AMBER, marginBottom: 4 }}>
+      history read failed: {readError}
+    </div>
+  );
+  // Defense in depth -- treat malformed payloads (missing aggregate / history)
+  // as not-yet-loaded rather than crashing the parent panel.
+  if (!payload?.aggregate || !Array.isArray(payload.history)) {
     return (
       <PanelHeader title="Divergence history">
-        <span data-testid="divergence-loading" style={{ color: DIM }}>
-          loading…
-        </span>
+        {failure ?? (
+          <span data-testid="divergence-loading" style={{ color: DIM }}>
+            loading…
+          </span>
+        )}
       </PanelHeader>
     );
   }
 
   const { history, aggregate } = payload;
-  // Defense in depth -- treat malformed payloads (missing aggregate / history)
-  // as not-yet-loaded rather than crashing the parent panel.
-  if (!aggregate || !Array.isArray(history)) {
-    return (
-      <PanelHeader title="Divergence history">
-        <span data-testid="divergence-loading" style={{ color: DIM }}>
-          loading…
-        </span>
-      </PanelHeader>
-    );
-  }
   const pct = Math.round(aggregate.percentage * 100);
 
   return (
     <PanelHeader title="Divergence history">
+      {failure}
       <div data-testid="divergence-aggregate" style={{ marginBottom: 6 }}>
         {aggregate.total === 0 ? (
           <span style={{ color: DIM }}>no divergences recorded</span>
