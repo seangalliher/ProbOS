@@ -5,7 +5,7 @@
 // send-routing branch). HXI #3 — inline-SVG glyphs only (UserPlus / Close),
 // amber/dim palette, no emoji.
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { useStore } from '../../store/useStore';
+import { useStore, type AD791aChatThreadView } from '../../store/useStore';
 import type { Agent } from '../../store/types';
 import { AgentAvatarBadge } from '../AgentAvatarBadge';
 import { UserPlus, Close } from '../icons/Glyphs';
@@ -22,6 +22,15 @@ const UNCONFIRMED = {
   start: 'The vessel did not confirm the call. Press Start call to try again.',
   end: 'The vessel did not confirm the end of the call. Press End call to try again.',
 } as const;
+
+/** BF-1219 (#2034 F517, F518): what the header says of another write that the vessel did not confirm. */
+interface FailedWrite {
+  text: string;
+  /** Whether the header shows what he asked for when this is checked: after a failure, and when the thread or the crew list changes. */
+  shown: () => boolean;
+}
+/** The header does not read the chat's lines, so it cannot see that this one has come. */
+const LOST_LINE: FailedWrite = { text: 'The vessel did not confirm the "Meeting ended" line.', shown: () => false };
 
 interface GroupChatHeaderProps {
   threadId: string;
@@ -61,6 +70,12 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
   // PC keys this header by its thread, so the note belongs to one chat.
   const [unconfirmed, setUnconfirmed] = useState<keyof typeof UNCONFIRMED | null>(null);
   useEffect(() => { setUnconfirmed((note) => ((note === 'start') === meetingActive ? null : note)); }, [meetingActive]);
+  // BF-1219 (#2034 F517, F518): the last rename, add, remove or "Meeting ended" line that the vessel did not confirm. Cleared, not
+  // hidden, at the next rename, add or remove that is sent, and when the header comes to show what it asked for. The name on screen
+  // follows the crew list too, so this effect does as well. The line's note also goes at the next call press. Its own slot, so that
+  // the press itself does not clear a name that he typed; a line, or another write still waiting, can replace it when it fails.
+  const [failed, setFailed] = useState<FailedWrite | null>(null);
+  useEffect(() => { setFailed((note) => (note?.shown() ? null : note)); }, [thread, agents]);
 
   // Empty/cold-start: no thread yet -> render nothing (HXI: the control bar
   // appears only once a thread exists).
@@ -91,6 +106,22 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
     setEditing(true);
   };
 
+  // BF-1219: a rename, an add or a remove. One that is not confirmed says so, unless the header already shows what it asked for.
+  async function save(write: Promise<AD791aChatThreadView | null>, note: FailedWrite): Promise<void> {
+    setFailed(null);
+    const updated = await write;
+    if (updated) setChatThread(updated);
+    else if (!note.shown()) setFailed(note);
+  }
+
+  function nameOf(agentId: string): string {
+    const callsign = agents.get(agentId)?.callsign;
+    return callsign ? callsign : agentId;
+  }
+
+  // No members while the store does not hold the chat: a remove then counts as shown, and its note can be lost.
+  const membersNow = (): string[] => useStore.getState().chatThreads.get(threadId)?.participants ?? [];
+
   async function commitTitle() {
     const next = titleDraft.trim();
     setEditing(false);
@@ -100,19 +131,32 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
     if (!next || next === currentTitle) return;
     // ``title_locked`` routes through set_title(lock=True) so first-turn
     // auto-naming skips this thread after a manual rename.
-    const updated = await patchThread(threadId, { title: next, title_locked: true });
-    if (updated) setChatThread(updated);
+    await save(patchThread(threadId, { title: next, title_locked: true }), {
+      // Include the submitted name because sending closes the editor.
+      text: `The vessel did not confirm the new name "${next}".`,
+      // The name on screen, not the stored title. A locked title with text is shown as it is. Otherwise the header shows the
+      // nonempty callsigns that the page has for the chat's crew; if there are none, the trimmed stored title, then `Chat`.
+      shown: () => {
+        const { chatThreads, agents: crew } = useStore.getState();
+        const now = chatThreads.get(threadId);
+        return !!now && chatDisplayName(now, crew) === next;
+      },
+    });
   }
 
   async function handleAdd(agentId: string) {
-    const updated = await addParticipant(threadId, agentId);
-    if (updated) setChatThread(updated);
+    await save(addParticipant(threadId, agentId), {
+      text: `The vessel did not confirm adding ${nameOf(agentId)}.`,
+      shown: () => membersNow().includes(agentId),
+    });
     setPickerOpen(false);
   }
 
   async function handleRemove(agentId: string) {
-    const updated = await removeParticipant(threadId, agentId);
-    if (updated) setChatThread(updated);
+    await save(removeParticipant(threadId, agentId), {
+      text: `The vessel did not confirm removing ${nameOf(agentId)}.`,
+      shown: () => !membersNow().includes(agentId),
+    });
   }
 
   // AD-920: start/end meeting mode. Flips the persisted flag and reflects
@@ -123,10 +167,11 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
   // reuses the existing append endpoint and skips the AD-914 role=="captain"
   // fan-out gate.
   // BF-1212 (#2034 F501): the marker follows an End that the vessel confirmed. AD-923 posted it first, so a failed End left
-  // "Meeting ended" in the chat of a running meeting. A marker whose own post fails is lost without a word.
+  // "Meeting ended" in the chat of a running meeting. BF-1219: a marker whose own post is not confirmed shows a note.
   async function handleToggleMeeting() {
     const wanted = !meetingActive;
     setUnconfirmed(null); // BF-1212: a new press
+    setFailed((note) => (note === LOST_LINE ? null : note)); // BF-1219: that line belonged to the End before
     const updated = await setMeetingActive(threadId, wanted);
     const confirmed = !!updated && Boolean(updated.metadata?.meeting_active) === wanted;
     // BF-1027 (#1961, review round 1): starting the call here is the Captain choosing this tab to play it.
@@ -145,12 +190,14 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
     const marker = names
       ? `Meeting ended — ${n} participant${n === 1 ? '' : 's'}: ${names}.`
       : `Meeting ended — ${n} participants.`;
-    await appendMessage(threadId, {
+    const posted = await appendMessage(threadId, {
       author_id: 'system',
       role: 'system',
       body: marker,
       metadata: { meeting_end: true, participant_count: n },
     });
+    // BF-1219 (#2034 F518): said, and not posted again: the vessel can have stored it, and another post could then double the line.
+    if (!posted) setFailed(LOST_LINE);
   }
 
   return (
@@ -381,6 +428,15 @@ export function GroupChatHeader({ threadId, onCallStarted }: GroupChatHeaderProp
           seedParticipantId={crewParticipants[0]?.id}
           onClose={() => setConvertOpen(false)}
         />
+      )}
+      {/* BF-1219: on a line of its own under the controls, so that none moves. A name has no length limit: it scrolls after three lines. */}
+      {failed !== null && (
+        <div
+          role="alert" data-testid="group-write-note"
+          style={{ flex: '0 0 100%', minWidth: 0, maxHeight: 42, overflowY: 'auto', color: '#e07060', fontSize: 11, lineHeight: '14px', overflowWrap: 'anywhere' }}
+        >
+          {failed.text}
+        </div>
       )}
       {/* BF-1212: last, and on a line of its own, so that no control moves. */}
       {unconfirmed !== null && (
