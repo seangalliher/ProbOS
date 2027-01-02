@@ -599,7 +599,8 @@ describe('AD-1058 call-control wiring', () => {
   });
 
   it('starts a call by ensuring the canonical 1:1 thread (no message first)', () => {
-    expect(profileChatSource).toMatch(/getOrCreateAgentThread\(agentId\)/);
+    // BF-1218 (#2034 F502): the request now runs inside `requestProgressThread`, which hands it a signal and a deadline.
+    expect(profileChatSource).toMatch(/getOrCreateAgentThread\(agentId, signal\)/);
     expect(profileChatSource).toMatch(/setMeetingActive\(tid, true\)/);
     // a video call also starts the shared camera; audio call does not.
     expect(profileChatSource).toMatch(/if \(video\) void startCameraStream\(\)/);
