@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1210 (2027-01-02), #2165 -- the recall of a proactive think can go by the live rank.** The line K3 of #2165; the issue stays open.
+- **What was wrong.** A crew member's rank counted for how much it recalls in a direct message, and never in a proactive think, because that path read an attribute that no code sets.
+- **Now.** With `proactive_cognitive.recall_rank: live` a proactive think takes its recall tier from the live rank, as a direct message does. The default, `unranked`, is the recall as it was.
+- **For the Captain.** On, a Commander or a Senior whose post has a lower clearance can get more memories in each proactive prompt, which costs tokens.
+- **Shown by.** `tests/test_bf1210_proactive_recall_by_live_rank.py`.
+
 **AD-1460 (2027-01-02), #2343 -- a quiet member is invited once before a group chat ends.** Slice 1 of two; slice 2 (show a member when its contribution mattered) waits for #2325.
 - **Why.** In a room of five or more crew one member speaks in each round, and a question ends after a few. A member whose work bears on it may never be asked.
 - **What.** After the last round of a Captain's question, at most two members who were not heard are asked once, each about its own work. The choice uses the words of the post records and no model.

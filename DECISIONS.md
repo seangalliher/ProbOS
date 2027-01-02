@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1210 -- a proactive recall goes by the live rank only when the Captain sets it (2027-01-02, #2165)
+
+**Decision.** The live rank comes from the trust score that the think already runs with. It counts behind `proactive_cognitive.recall_rank: live`; the default keeps the recall as it was.
+
+**Why not at once.** A Commander or a Senior can then get more memories in the prompt of each proactive think, and a Senior's recall has no quality floor. No ceiling on attention is enforced yet (AD-1395), and nobody has measured what the memories are worth.
+
+**Rejected.** Only k or only the budget: a third rule that no other path has. **Put off.** A cap at the full tier, as a third word of the setting, if a trial shows weak memories; one helper for the three copies of the tier, when one rule is left.
+
 ### AD-1460 -- an invitation is counted on the thread and never on the member (2027-01-02, #2343)
 
 **Decision.** Before a Captain's question in a group chat ends, at most two members who were not heard are asked once. A thread has one such round in its life. The thread's row keeps how many were asked; nothing keeps who.
