@@ -23,13 +23,15 @@ const readViewport = (): { w: number; h: number } => ({
   h: Number.isFinite(window.innerHeight) ? window.innerHeight : 0,
 });
 
-const discardMessage = (n: number): string => `Discard ${n} unsaved ${n === 1 ? 'change' : 'changes'}?`;
+const discardMessage = (n: number, applying: boolean): string =>
+  `Discard ${n} unsaved ${n === 1 ? 'change' : 'changes'}?${applying ? ' An APPLY is running; discarding does not stop it.' : ''}`;
 
 export default function SettingsPanel() {
   const open = useSettingsStore(s => s.open);
   const snapshot = useSettingsStore(s => s.snapshot);
   const configRead = useSettingsStore(s => s.configRead);
   const draftCount = useSettingsStore(s => s.draftCount);
+  const applying = useSettingsStore(s => s.applying);
   const closeSettings = useSettingsStore(s => s.closeSettings);
   const discardDraft = useSettingsStore(s => s.discardDraft);
   const retryConfigRead = useSettingsStore(s => s.retryConfigRead);
@@ -101,7 +103,7 @@ export default function SettingsPanel() {
       {showConfirm && (
         <ConfirmStrip
           testId="settings-close-confirm"
-          message={discardMessage(draftCount)}
+          message={discardMessage(draftCount, applying)}
           cancelLabel="Keep editing"
           confirmLabel="Discard and close"
           onCancel={keepEditing}
