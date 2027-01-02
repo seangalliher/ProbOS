@@ -10,6 +10,8 @@
  * - `WebSocket`, in the cases that open the tab with 'socket': it lists each socket in `calls` and delivers only what the
  *   case gives it. The other cases have no WebSocket (`src/test/setup.ts`), so the tab uses its HTTP fallback at once.
  * - fake timers: the tab's polls (2 s and 5 s) run only when a case moves the clock.
+ * BF-1242 (#2034 F528) adds the H cases: a read of the divergence history that fails. They wrap the `fetch` double in a
+ * counter, because it does not list the panel's own reads.
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -144,9 +146,10 @@ async function connect(id: Id): Promise<void> {
   await flush();
 }
 
-/** What the tab shows of its loading line, its error line, its trust signal and its divergence history. */
+/** What the tab shows of its loading line, its error line, its trust signal and its divergence history, in this order. */
 const shown = (): string[] => [
-  'self-image-loading', 'self-image-error', 'signal-trust-delta', 'divergence-loading', 'divergence-history-entry',
+  'self-image-loading', 'self-image-error', 'signal-trust-delta',
+  'divergence-loading', 'divergence-error', 'divergence-history-entry',
 ].flatMap((id) => screen.queryAllByTestId(id).map((element) => element.textContent ?? ''));
 
 /** Shows a crew member in the panel with the store's action that the roster, an orb and the palette reach. */
@@ -292,5 +295,128 @@ describe('the Self-image tab belongs to the crew member on screen (BF-1220)', ()
     await flush();
     expect(shown()).toEqual([SIGNAL.kirk, entryOf('kirk')]);
     expect(calls).toEqual([stream('kirk'), history('kirk')]);
+  });
+});
+
+describe('a read of the divergence history that fails (BF-1242)', () => {
+  const lineOf = (cause: string): string => `history read failed: ${cause}`;
+  /** How often `fetch` was called, for any address. */
+  const asked = (): number => vi.mocked(fetch).mock.calls.length;
+  /** `asked()` before the first read of the history. */
+  let before: number;
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(fetch));
+  });
+
+  /** So far the tab opened kirk's socket and read his history `reads` times; since `before` nothing else was requested. */
+  function expectReads(reads: number): void {
+    expect(calls).toEqual([stream('kirk'), ...Array<string>(reads).fill(history('kirk'))]);
+    expect(asked()).toBe(before + reads);
+  }
+
+  /** Opens the tab with kirk's values on screen and the first read of his history out. */
+  async function openHistory(): Promise<void> {
+    await open('socket');
+    before = asked();
+    await connect('kirk');
+    expect(shown(), 'premise: his history is being read').toEqual([SIGNAL.kirk, HISTORY_LOADING]);
+    expectReads(1);
+  }
+
+  /** Moves the clock to the next read of the history, which is number `reads`. */
+  async function poll(reads: number): Promise<void> {
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expectReads(reads);
+  }
+
+  it.each<{ label: string; fail: () => Promise<void>; cause: string }>([
+    { label: 'unknown', fail: () => answer(history('kirk'), { detail: 'Agent kirk not found' }, 404), cause: 'Error: HTTP 404' },
+    { label: 'lost', fail: () => drop(history('kirk')), cause: 'TypeError: Failed to fetch' },
+    {
+      label: 'not-json',
+      fail: async () => {
+        const page = { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token'); } };
+        for (const read of held) if (read.url === history('kirk')) read.resolve(page as unknown as Response);
+        await flush();
+      },
+      cause: 'SyntaxError: Unexpected token',
+    },
+  ])('H-1 [$label] the first read fails: the line replaces the loading line until a read succeeds', async ({ fail, cause }) => {
+    await openHistory();
+    await fail();
+    expect(shown()).toEqual([SIGNAL.kirk, lineOf(cause)]);
+
+    await poll(2);
+    expect(shown()).toEqual([SIGNAL.kirk, lineOf(cause)]);
+    await answer(history('kirk'), historyOf('kirk'));
+    expect(shown()).toEqual([SIGNAL.kirk, entryOf('kirk')]);
+    expectReads(2);
+  });
+
+  it('H-2 a later read fails: the last history stays under the line, and a second failure replaces the cause', async () => {
+    await openHistory();
+    await answer(history('kirk'), historyOf('kirk'));
+    expect(shown(), 'premise: his history is on screen').toEqual([SIGNAL.kirk, entryOf('kirk')]);
+
+    await poll(2);
+    await drop(history('kirk'));
+    expect(shown()).toEqual([SIGNAL.kirk, lineOf('TypeError: Failed to fetch'), entryOf('kirk')]);
+    expect(screen.getByTestId('divergence-error').nextElementSibling).toBe(screen.getByTestId('divergence-aggregate'));
+
+    await poll(3);
+    await answer(history('kirk'), null, 500);
+    expect(shown()).toEqual([SIGNAL.kirk, lineOf('Error: HTTP 500'), entryOf('kirk')]);
+
+    await poll(4);
+    await answer(history('kirk'), historyOf('kirk'));
+    expect(shown()).toEqual([SIGNAL.kirk, entryOf('kirk')]);
+    expectReads(4);
+  });
+
+  it('H-3 a section that a 503 has hidden stays hidden when a read fails', async () => {
+    await openHistory();
+    await answer(history('kirk'), { detail: 'divergence_detection_disabled' }, 503);
+    expect(shown()).toEqual([SIGNAL.kirk]);
+
+    await poll(2);
+    await drop(history('kirk'));
+    expect(shown()).toEqual([SIGNAL.kirk]);
+
+    await poll(3);
+    await answer(history('kirk'), historyOf('kirk'));
+    expect(shown()).toEqual([SIGNAL.kirk, entryOf('kirk')]);
+    expectReads(3);
+  });
+
+  it('H-4 a 503 hides the line too, and it does not come back with the history', async () => {
+    await openHistory();
+    await answer(history('kirk'), null, 500);
+    expect(shown()).toEqual([SIGNAL.kirk, lineOf('Error: HTTP 500')]);
+
+    await poll(2);
+    await answer(history('kirk'), { detail: 'divergence_detection_disabled' }, 503);
+    expect(shown()).toEqual([SIGNAL.kirk]);
+
+    await poll(3);
+    await answer(history('kirk'), historyOf('kirk'));
+    expect(shown()).toEqual([SIGNAL.kirk, entryOf('kirk')]);
+    expectReads(3);
+  });
+
+  it('H-5 the line stands beside the telemetry error, and neither stays for the next crew member', async () => {
+    await open('http');
+    await answer(telemetry('kirk'), null, 500);
+    expect(shown(), "premise: kirk's telemetry error is on screen").toEqual([FAILED, HISTORY_LOADING]);
+    before = asked();
+    await answer(history('kirk'), null, 500);
+    expect(shown()).toEqual([FAILED, lineOf('Error: HTTP 500')]);
+    expect(asked(), 'a failure asks for nothing').toBe(before);
+
+    await show('spock');
+    expect(shown()).toEqual([LOADING]);
+    await answer(telemetry('spock'), snapshotOf('spock'));
+    expect(shown()).toEqual([SIGNAL.spock, HISTORY_LOADING]);
+    expect(calls).toEqual([telemetry('kirk'), history('kirk'), telemetry('spock'), history('spock')]);
   });
 });
