@@ -358,6 +358,18 @@ class WardRoomConfig(BaseModel):
             "either way."
         ),
     )
+    reply_check: Literal["off", "count"] = Field(
+        default="off",
+        description=(
+            "AD-1458: with count, two kinds of Ward Room reply are checked just before the attempt to post them, a crew "
+            "member's answer to a notice and a reply block: how many posts of others the thread got since the reply's "
+            "context was read, and how long that was. Other posts are not checked, an answer on the Captain's direct "
+            "message page among them. A check writes one row to the cognitive journal's ward_room_reads table, unless it "
+            "fails, which is logged; /api/journal/reply-checks sums the rows. They share the table's row cap with the "
+            "read counts and the receipts. A reply that the Ward Room then refuses is counted. The replies and the "
+            "prompts stay as they are. Off: nothing is checked. It takes effect at the next start."
+        ),
+    )
     must_know_kinds: tuple[MustKnowKind, ...] = Field(
         default=MUST_KNOW_KINDS,
         description=(

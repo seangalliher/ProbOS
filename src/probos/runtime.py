@@ -560,7 +560,9 @@ class ProbOSRuntime:
     identity_key_binding: IdentityKeyBinding | None  # AD-1196
     identity_service: IdentityService | None  # AD-1346 M1a: built at Phase 2 entry, released with the identity registry
     admission_service: AdmissionService | None  # AD-1346 M3a: set in start() after identity_service; set to None in shutdown
-    claim_currency: ClaimCurrencyMonitor | None  # AD-1302 S1: set in start() while records.claim_currency_shadow_enabled is on
+    # AD-1302 S1: set in start() while records.claim_currency_shadow_enabled is on. AD-1458: or by finalize_startup while
+    # ward_room.reply_check is count.
+    claim_currency: ClaimCurrencyMonitor | None
     admission_shadow_store: AdmissionShadowStore | None  # AD-1346 M3b: opened in start() before admission_service; stopped in shutdown
     admission_shadow_recorder: ShadowRecorder | None  # AD-1346 M3b: started in start() after its store; stopped in shutdown before it
     pool_scaler: PoolScaler | None

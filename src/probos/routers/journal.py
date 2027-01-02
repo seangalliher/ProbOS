@@ -96,8 +96,9 @@ async def journal_ward_room_reads(
     passed more of them is undercounted. ``mode`` is the setting now: ``off`` adds no count unless perception receipts
     are on (AD-1454), so zeros under it mean nothing without them. Rows made before it was turned off stay in the
     journal until it prunes them as usual, but only the rows it
-    still holds from the last ``hours`` are reported. ``available`` is False without a started journal or when its read
-    raises an Exception.
+    still holds from the last ``hours`` are reported. The counts share a table and its row cap with the receipts and,
+    since AD-1458, the reply checks: at the cap the oldest rows go first, whichever they are. ``available`` is False
+    without a started journal or when its read raises an Exception.
     """
     until = time.time()
     since = until - hours * 3600.0
@@ -154,7 +155,8 @@ async def journal_perception_receipts(
     and True means that older ones may be missing.
 
     ``enabled`` is the setting now. ``available`` is False without a started journal, without the columns of a receipt,
-    or when the read raises.
+    or when the read raises. The receipts share a table and its row cap with the read counts and, since AD-1458, the reply
+    checks (/reply-checks, not listed here): at the cap the oldest rows go first, whichever they are.
     """
     until = time.time()
     since = until - hours * 3600.0
@@ -169,6 +171,48 @@ async def journal_perception_receipts(
         "limit_reached": len(found) >= limit,
         "receipts": [row for row in found if row["read_at"] is not None],
         "without_receipt": [row for row in found if row["read_at"] is None],
+    }
+
+
+@router.get("/reply-checks")
+async def journal_reply_checks(
+    hours: int = Query(MAX_WINDOW_HOURS, ge=1, le=MAX_WINDOW_HOURS),
+    runtime: Any = Depends(get_runtime),
+) -> dict[str, Any]:
+    """AD-1458 (#2316): the Ward Room replies that were checked in the last ``hours`` (1 to 168, default 168), and for how
+    many of them the thread had got a newer post.
+
+    Checked are a crew member's answers to notices and its reply blocks, each just before the attempt to post it. An
+    attempt that the Ward Room then refused, or that was cancelled, is counted. Other posts are not checked: among them
+    an answer on the Captain's direct message page, the answer to a memory query and an argument in a deliberation.
+
+    ``stale_share`` is ``stale`` over the replies that could be judged (``fresh`` and ``stale``), or null without one.
+    ``outcomes`` has a row for each outcome with ``newer_posts``, ``mean_seconds`` and ``longest_seconds``, the time from
+    the read of the context to the check. ``unknown`` is a reply for whose context nobody noted a time, and ``missing``
+    one whose thread was gone or for which the Ward Room was not open. A newer post is one of somebody else (neither id
+    of the agent, nor ``system``), in the same thread; that a reply came after it does not say that the reply is wrong.
+
+    ``mode`` is the setting now: rows made before it was turned off stay until the journal prunes them. The rows share a
+    table and its row cap with the read counts and the receipts: at the cap the oldest go first, whichever they are.
+    ``available`` is False without a started journal, without the columns, or when the read raises.
+    """
+    until = time.time()
+    since = until - hours * 3600.0
+    journal = runtime.cognitive_journal
+    rows = await journal.get_reply_check_totals(since, until) if journal else None
+    found = {row["outcome"]: row["replies"] for row in rows or []}
+    stale = found.get("stale", 0)
+    judged = stale + found.get("fresh", 0)
+    replies = sum(found.values())
+    return {
+        "hours": hours,
+        "window": {"since": since, "until": until},
+        "mode": runtime.config.ward_room.reply_check,
+        "available": rows is not None,
+        "replies": replies,
+        "stale": stale,
+        "stale_share": round(stale / judged, 4) if judged else None,
+        "outcomes": rows or [],
     }
 
 

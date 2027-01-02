@@ -4626,6 +4626,32 @@ def _wire_crew_attention_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
     return shadow
 
 
+def _wire_reply_check(*, runtime: Any, config: "SystemConfig") -> Any:
+    """AD-1458 (#2316): the claim currency monitor checks replies when ``ward_room.reply_check`` is ``count``.
+
+    It takes the monitor that AD-1302 put on the runtime, or sets one there that checks replies alone. It needs a Ward
+    Room on the runtime (whether that is open is not asked) and a real ``CognitiveJournal`` (a mock is not one). Returns
+    the monitor for the router, or None, and then no reply is checked. The proactive loop, the agents and the post
+    pipeline read it from the runtime.
+    """
+    from probos.cognitive.journal import CognitiveJournal
+    from probos.knowledge.claim_currency import ClaimCurrencyMonitor
+
+    if config.ward_room.reply_check != "count":
+        return None
+    journal = getattr(runtime, "cognitive_journal", None)
+    if runtime.ward_room is None or not issubclass(type(journal), CognitiveJournal):
+        logger.warning("AD-1458: ward_room.reply_check is on, but the Ward Room or the journal is not; no reply is checked")
+        return None
+    monitor = runtime.claim_currency
+    if type(monitor) is not ClaimCurrencyMonitor:
+        monitor = ClaimCurrencyMonitor()
+        runtime.claim_currency = monitor
+    monitor.watch_replies(ward_room=runtime.ward_room, journal=journal)
+    logger.info("AD-1458: answers to notices and reply blocks are checked for newer posts (/api/journal/reply-checks)")
+    return monitor
+
+
 #: AD-1442 (#2336): the audit category of the must-know list.
 MUST_KNOW_AUDIT_CATEGORY = "must_know_list"
 
@@ -4854,6 +4880,8 @@ async def finalize_startup(
     # The loop's first cycle runs as soon as this function next awaits after its start(), so the proactive seam must
     # find runtime.crew_attention_shadow already set; the router below takes the same instance.
     _attention_shadow = _wire_crew_attention_shadow(runtime=runtime, config=config)
+    # AD-1458 (#2316): here for the same reason: the loop's first cycle can already post a reply.
+    _reply_currency = _wire_reply_check(runtime=runtime, config=config)
     # AD-1438 (#2311): built here for the same reason; the loop and the router below take the same instance.
     _ward_room_reads = _wire_ward_room_read_shadow(runtime=runtime, config=config)
     # AD-1457 (#2325): the writer that the runtime has since its journal is open (``publish_perception_receipts``). None
@@ -6151,6 +6179,7 @@ async def finalize_startup(
             agent_stops=getattr(runtime, "agent_stops", None),
             admission=getattr(runtime, "admission_service", None),  # AD-1346 M3c: the Ward Room's shadow statement; None shadows nothing
             attention_shadow=_attention_shadow,  # AD-1393 S3a: None (the default setting) observes nothing
+            claim_currency=_reply_currency,  # AD-1458: None (the default setting) notes nothing
             read_shadow=_ward_room_reads,  # AD-1438: None (the default setting) is told nothing
             note_views=_receipts is not None,  # AD-1457: a notice then says how its thread was cut
         )

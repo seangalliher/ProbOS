@@ -14,6 +14,8 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from probos.knowledge.claim_currency import reply_currency_at
+
 if TYPE_CHECKING:
     from probos.cognitive.novelty_gate import NoveltyGate
     from probos.ward_room.service import WardRoomService
@@ -384,6 +386,11 @@ class WardRoomPostPipeline:
                     logger.debug("AD-832: telemetry log failed", exc_info=True)
         else:
             parent_id = post_id if event_type == "ward_room_post_created" else None
+            # AD-1458 (#2316): did the thread get newer posts since this reply's context was read? Counted, in shadow.
+            await reply_currency_at(
+                getattr(self._runtime, "claim_currency", None), thread_id=thread_id, agent_id=agent.id,
+                sovereign_id=getattr(agent, "sovereign_id", None) or agent.id,
+            )
             await self._ward_room.create_post(
                 thread_id=thread_id,
                 author_id=agent.id,

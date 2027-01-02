@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from probos import work_item_steps as owned_steps
 from probos.admission.seam import hold_at, shadow_at  # AD-1346 M3c; hold_at: AD-1346 M3d2
-from probos.knowledge.claim_currency import claim_ledger_scope  # AD-1302 S1
+from probos.knowledge.claim_currency import claim_ledger_scope, context_read_of, context_read_scope  # AD-1302 S1, AD-1458
 from probos.cycle_trace import (  # AD-1360
     CycleIdRegistry, bind_cycle, current_cycle_id, cycle_scope, is_cycle_registry, new_cycle_id, unbind_cycle,
 )
@@ -7999,14 +7999,17 @@ class CognitiveAgent(BaseAgent):
             logger.debug("AD-654a: No ward_room_post_pipeline on runtime, skipping self-post")
             return
 
+        # AD-1458 (#2316): when the router read the thread of this notice; None while replies are not checked, or not known.
+        _read_at = context_read_of(getattr(_rt, "claim_currency", None), intent.id)
         try:
-            await pipeline.process_and_post(
-                agent=self,
-                response_text=response_text,
-                thread_id=thread_id,
-                event_type=intent.params.get("event_type", ""),
-                post_id=intent.params.get("post_id"),
-            )
+            with context_read_scope(_read_at):
+                await pipeline.process_and_post(
+                    agent=self,
+                    response_text=response_text,
+                    thread_id=thread_id,
+                    event_type=intent.params.get("event_type", ""),
+                    post_id=intent.params.get("post_id"),
+                )
         except Exception:
             logger.warning(
                 "AD-654a: Self-post failed for %s in thread %s",

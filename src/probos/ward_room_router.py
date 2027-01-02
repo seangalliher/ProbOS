@@ -18,6 +18,7 @@ from probos.agent_stop import SEAM_WARD_ROOM, active_stop
 from probos.cognitive.crew_attention_shadow import ATTENTION_SEAM_WARD_ROOM, observe_attention  # AD-1393 S3a
 from probos.cognitive.view_note import ViewNote
 from probos.crew_utils import is_crew_agent
+from probos.knowledge.claim_currency import ClaimCurrencyMonitor, context_read_now, note_context_read  # AD-1458
 from probos.mesh.intent import IntentAuthorizationDenied
 
 if TYPE_CHECKING:
@@ -93,6 +94,8 @@ class WardRoomRouter:
     _admission: "AdmissionService | None" = None
     # AD-1393 S3a (#1973): the shadow attention policy; None (the class default) observes nothing.
     _attention_shadow: "CrewAttentionShadow | None" = None
+    # AD-1458 (#2316): None, the default setting, notes nothing.
+    _claim_currency: ClaimCurrencyMonitor | None = None
     # AD-1438 (#2311): the counter of posts marked read but never shown; None (the class default) is told nothing.
     _read_shadow: "WardRoomReadShadow | None" = None
     # AD-1457 (#2325): True while perception receipts are on: a notice then says how its thread was cut.
@@ -116,6 +119,7 @@ class WardRoomRouter:
         agent_stops: "AgentStopService | None" = None,
         admission: "AdmissionService | None" = None,
         attention_shadow: "CrewAttentionShadow | None" = None,
+        claim_currency: ClaimCurrencyMonitor | None = None,
         read_shadow: "WardRoomReadShadow | None" = None,
         note_views: bool = False,
     ) -> None:
@@ -134,6 +138,7 @@ class WardRoomRouter:
         self._agent_stops = agent_stops
         self._admission = admission
         self._attention_shadow = attention_shadow
+        self._claim_currency = claim_currency
         self._read_shadow = read_shadow
         self._note_views = note_views
 
@@ -527,6 +532,9 @@ class WardRoomRouter:
             self._clear_round_posts_for_thread(thread_id)
 
         thread_read_at = time.time() if self._note_views else 0.0  # AD-1457: before either read of the thread
+        # AD-1458 (#2316): before the thread is read, so that a post which lands meanwhile counts as newer.
+        context_read_at = context_read_now(self._claim_currency)
+
         # --- Get channel info ---
         channel_id = data.get("channel_id", "")
         thread_detail = None
@@ -711,6 +719,7 @@ class WardRoomRouter:
                 mentioned_agent_ids, channel, thread_id, channel_id,
                 event_type, title, author_id, data, thread_context,
                 cooldown, current_round, round_participants, thread_detail,
+                context_read_at=context_read_at,
                 responder_cap=responder_cap, view=view,
             )
         finally:
@@ -724,6 +733,7 @@ class WardRoomRouter:
         mentioned_agent_ids, channel, thread_id, channel_id,
         event_type, title, author_id, data, thread_context,
         cooldown, current_round, round_participants, thread_detail=None,
+        context_read_at: float | None = None,
         *, responder_cap: int = 0, view: ViewNote | None = None,
     ):
         """Route intents to target agents — extracted for BF-188 try/finally.
@@ -842,6 +852,8 @@ class WardRoomRouter:
             # AD-1393 S3a (#1973): the shadow attention policy's decision on this notice; it awaits nothing and its
             # result is not read, so the notice below is the same with the shadow on or off.
             observe_attention(self._attention_shadow, intent, seam=ATTENTION_SEAM_WARD_ROOM)
+            # AD-1458 (#2316): kept beside the notice and not in it, so no prompt and no kept decision can see it.
+            note_context_read(self._claim_currency, intent.id, context_read_at)
             eligible.append((agent_id, intent))
             # BF-1072 (#2143 C2): the cap counts these notices, so a target the filters above skip takes no slot.
             if responder_cap > 0 and len(eligible) >= responder_cap:

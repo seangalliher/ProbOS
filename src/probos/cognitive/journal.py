@@ -302,6 +302,8 @@ _RECEIPT_COLUMNS: tuple[tuple[str, str, Any], ...] = (
     ("at_limit", "ALTER TABLE ward_room_reads ADD COLUMN at_limit INTEGER", None),
 )
 _RECEIPT_DEFAULTS: dict[str, Any] = {name: default for name, _statement, default in _RECEIPT_COLUMNS}
+#: AD-1458 (#2316): the ``source`` of a row that is a reply check, and no receipt.
+_REPLY_CHECK = "reply"
 
 
 class CognitiveJournal:
@@ -842,6 +844,8 @@ class CognitiveJournal:
     ) -> list[dict[str, Any]] | None:
         """AD-1454 (#2325): the rows of ward_room_reads of ``since`` to ``until``, the newest first.
 
+        A reply check (AD-1458) is no receipt and is left out here; it shares the table's retention and row cap.
+
         The rows of one receipt share ``agent_id`` and ``read_at``. A row without a channel is one source, and a row with
         one is a Ward Room channel, from the counter (AD-1438). A row whose ``read_at`` is None belongs to no receipt: a
         think that was skipped, or that ended while receipts were off, or a correction. ``agent_id`` "" means every agent.
@@ -855,7 +859,7 @@ class CognitiveJournal:
                 """SELECT at, agent_id, cycle_id, outcome, source, channel_id, read_at, read_up_to, read_failed, items,
                           shown, left_out, at_limit, pushed, missed, recovered
                    FROM ward_room_reads
-                   WHERE at >= ? AND at < ? AND (? = '' OR agent_id = ?)
+                   WHERE at >= ? AND at < ? AND (? = '' OR agent_id = ?) AND source != 'reply'
                    ORDER BY at DESC, rowid ASC
                    LIMIT ?""",
                 (since, until, agent_id, agent_id, limit),
@@ -887,6 +891,45 @@ class CognitiveJournal:
             return [dict(row) for row in await cursor.fetchall()]
         except Exception:
             logger.debug("AD-1438: the Ward Room read totals query failed", exc_info=True)
+            return None
+
+    async def record_reply_check(
+        self, *, at: float, agent_id: str, cycle_id: str, outcome: str, newer: int, read_at: float | None,
+    ) -> bool:
+        """AD-1458 (#2316): keep one reply check as a row of ward_room_reads; True when its commit returned.
+
+        False says that the row is not confirmed: after a failed commit a later write can still keep it. ``items`` is the
+        number of newer posts and ``read_at`` when the reply's context was read. The row holds no text and no id of a
+        thread. It shares the table's retention and row cap with the other rows, the oldest first (AD-1438).
+        """
+        return await self.record_perception_receipts([{
+            "at": at, "agent_id": agent_id, "channel_id": "", "outcome": outcome, "items": newer, "shown": 0,
+            "left_out": 0, "pushed": 0, "missed": 0, "recovered": 0,
+            "source": _REPLY_CHECK, "cycle_id": cycle_id, "read_at": read_at,
+        }]) == 1
+
+    async def get_reply_check_totals(self, since: float, until: float) -> list[dict[str, Any]] | None:
+        """AD-1458 (#2316): the reply checks of ``since`` to ``until`` that are still held, a row for each outcome.
+
+        ``replies`` (checked before the attempt to post, so a refused one is in it), ``newer_posts``, and the mean and the
+        longest time from the read of the context to the check, in seconds (None where no time was noted). None without a
+        started journal, without the columns of a receipt, or when the SELECT raises (logged at DEBUG).
+        """
+        if not self._db or not self._has_receipt_columns:
+            return None
+        try:
+            cursor = await self._db.execute(
+                """SELECT outcome, COUNT(*) AS replies, SUM(items) AS newer_posts,
+                          AVG(at - read_at) AS mean_seconds, MAX(at - read_at) AS longest_seconds
+                   FROM ward_room_reads
+                   WHERE at >= ? AND at < ? AND source = 'reply'
+                   GROUP BY outcome
+                   ORDER BY outcome""",
+                (since, until),
+            )
+            return [dict(row) for row in await cursor.fetchall()]
+        except Exception:
+            logger.debug("AD-1458: the reply checks query failed; they are given as unavailable", exc_info=True)
             return None
 
     async def get_recent_chain_traces(

@@ -72,6 +72,7 @@ from probos.cognitive.proposal_block import PROPOSAL_PATTERN, parse_proposal_blo
 from probos.cognitive.orientation import OrientationContext, count_agent_episodes, derive_watch_section
 from probos.cognitive.provenance import iso_utc, record_write_time
 from probos.cognitive.skill_catalog import read_skill_standing  # BF-1076 (#2143 J7)
+from probos.knowledge.claim_currency import context_read_now, context_read_scope, reply_currency_at  # AD-1458 (#2316)
 from probos.knowledge.records_store import CONTENT_CHARS_KEY  # BF-1015 S2 (#1904)
 from probos.types import AnchorFrame, IntentMessage, Priority
 from probos.utils import format_duration
@@ -1625,6 +1626,8 @@ class ProactiveCognitiveLoop:
         # AD-1438 (#2311): the saved read positions before the gather moves them; None (the counter is off) settles nothing.
         _shadow = self._ward_room_read_shadow
         _marks = await _shadow.positions(agent.id) if _shadow is not None else None
+        # AD-1458 (#2316): before the gather, so that a post which lands meanwhile counts as newer. None: not checked.
+        _context_read_at = context_read_now(getattr(rt, "claim_currency", None))
         context_parts = await self._gather_context(agent, trust_score)
         # BF-1174 (#2312): how far that read reached; saved below, once the think has answered.
         _read = context_parts.pop(self._READ_UP_TO, None) if self._from_saved_position else None
@@ -1870,7 +1873,8 @@ class ProactiveCognitiveLoop:
         # AD-437: Extract and process structured actions from proactive response. BF-934: before the similarity (BF-032) and novelty
         # (AD-493) gates, which judge the observation that is left, as the Ward Room pipeline's order already does: a block attached
         # to a repeated observation is carried out, and the repeat is still not posted.
-        with cycle_scope(_cycle_id):  # AD-1360: a reply, thread or DM a block posts is the cycle's
+        # AD-1360: a reply, thread or DM a block posts is the cycle's. AD-1458: a reply answers what the gather read.
+        with cycle_scope(_cycle_id), context_read_scope(_context_read_at):
             cleaned_text, actions_taken = await self._extract_and_execute_actions(
                 agent, response_text
             )
@@ -4622,6 +4626,11 @@ class ProactiveCognitiveLoop:
                 )
                 if source and origin is None:  # AD-1443: the reply is worth more than its tag, so it is posted
                     logger.info(unsourced, agent.id, thread_id[:8])
+                # AD-1458 (#2316): did the thread get newer posts since the context was read? Counted, in shadow.
+                await reply_currency_at(
+                    getattr(rt, "claim_currency", None), thread_id=thread_id, agent_id=agent.id,
+                    sovereign_id=getattr(agent, "sovereign_id", None) or agent.id,
+                )
                 try:
                     await rt.ward_room.create_post(
                         thread_id=thread_id,
