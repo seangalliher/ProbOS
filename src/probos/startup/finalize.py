@@ -4620,7 +4620,8 @@ def _wire_crew_attention_shadow(*, runtime: Any, config: "SystemConfig") -> Any:
     runtime.crew_attention_shadow = shadow
     runtime._spawn_background(shadow.run(FLUSH_INTERVAL_SECONDS), name="crew-attention-shadow-flush")
     logger.info(
-        "AD-1393 S3a: the shadow attention policy is on (run %s); it records decisions and changes no dispatch",
+        "AD-1393 S3a: the shadow attention policy is on (run %s); it records decisions and changes no dispatch itself; "
+        "group_chat.quiet_voices (AD-1460) asks it before it invites a member",
         shadow.run_id,
     )
     return shadow

@@ -285,6 +285,7 @@ STORE_WRITE_SCOPES: Final[dict[tuple[str, str], StoreCheck | System | Pending]] 
     (_CHATS, "ChatThreadStore.set_personality_override"): System(SHIP, "a thread's personality_override"),
     (_CHATS, "ChatThreadStore.set_title"): System(SHIP, "a thread's title, and with lock its metadata's title_locked"),
     (_CHATS, "ChatThreadStore.set_meeting_active"): System(SHIP, "a thread's metadata's meeting_active"),
+    (_CHATS, "ChatThreadStore.claim_invitations"): System(SHIP, "a thread's metadata's invitations, a number (AD-1460)"),
     (_CHATS, "ChatThreadStore.set_agent_mode"): System(SHIP, "a thread's agent-mode record: mode, revision, changed_at, changed_by, previous and agent_id, no text (D239)"),
     (_CHATS, "ChatThreadStore.add_participant"): System(SHIP, "a thread's participants and last_active_at"),
     (_CHATS, "ChatThreadStore.add_crew_session_participants"): System(SHIP, "a thread's participants and last_active_at"),

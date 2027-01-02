@@ -116,7 +116,7 @@ def test_every_file_with_a_sql_write_statement_is_a_row_and_every_row_is_one() -
     points = {(path, scope) for path, scope, _line in sql_write_points() if path in scoped}
     assert sorted(points - STORE_WRITE_SCOPES.keys()) == []
     assert sorted(STORE_WRITE_SCOPES.keys() - points) == []
-    assert Counter(type(cover).__name__ for cover in STORE_WRITE_SCOPES.values()) == {"StoreCheck": 20, "System": 81, "Pending": 16}
+    assert Counter(type(cover).__name__ for cover in STORE_WRITE_SCOPES.values()) == {"StoreCheck": 20, "System": 82, "Pending": 16}
     assert {cover.principal for cover in STORE_WRITE_SCOPES.values() if isinstance(cover, System)} == {SHIP}
 
 

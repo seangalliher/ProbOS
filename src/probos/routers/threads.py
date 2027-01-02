@@ -191,6 +191,14 @@ async def list_recents(limit: int = 20, runtime: Any = Depends(get_runtime)) -> 
     return {"recents": [t.to_dict() for t in items]}
 
 
+# AD-1460 (#2343): registered before /{thread_id} so the literal path wins.
+@router.get("/invitation-totals")
+async def invitation_totals(runtime: Any = Depends(get_runtime)) -> dict:
+    """How many threads had an invitation round, how many members were asked and how many invited replies came. Asked
+    minus added is "no message", for whatever reason. No thread and no member is named."""
+    return _get_store(runtime).invitation_totals()
+
+
 # AD-1092: batch per-room status (todos done/total + output count) so the
 # Crew Collaboration list shows progress badges in one call (not N). Registered
 # before /{thread_id} so the literal path wins.

@@ -296,6 +296,8 @@ async def _off_observation(
     assert config["proactive_cognitive"].pop("context_ages_enabled") is False
     # AD-1454 (#2325) adds the switch for perception receipts, off, after this capture.
     assert config["proactive_cognitive"].pop("perception_receipts_enabled") is False
+    # BF-1210 (#2165) adds the rank that a proactive recall goes by, after this capture. The default is as before.
+    assert config["proactive_cognitive"].pop("recall_rank") == "unranked"
     # AD-1229's inert ward_room flag was added after this capture too.
     assert config["ward_room"].pop("message_receipts_enabled") is False
     # AD-1440 (#2338) adds the switch of the room listing after this capture. Off, no prompt changes.
@@ -483,6 +485,8 @@ async def _off_observation(
     # AD-1428 S3 (#2076) adds the independent convergence mode to the group chat section after this capture. It is off
     # by default, and this observation runs no group chat fan-out.
     assert config["group_chat"].pop("independent_convergence") == "off"
+    # AD-1460 (#2343) adds the invitation of quiet members to the same section. It is off by default.
+    assert config["group_chat"].pop("quiet_voices") == "off"
     # AD-1302 S1 (#1355) adds the claim currency switch to the Records section after this capture. It is off by default,
     # and it is read in ProbOSRuntime.start, which this observation never calls.
     assert config["records"].pop("claim_currency_shadow_enabled") is False

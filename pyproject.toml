@@ -27,7 +27,8 @@ dependencies = [
     "aiosqlite>=0.19",
     "rich>=13.0",
     # AD-1428 S4 (#2076): the hidden-profile probe reads a reply's block structure with markdown-it-py's CommonMark
-    # parser. It was already installed as a required dependency of rich; declared here because the import is direct.
+    # parser, and AD-1460 (#2343) the words of a Captain's turn (cognitive/quiet_voices.py). It was already installed as
+    # a required dependency of rich; declared here because the imports are direct.
     "markdown-it-py>=2.2.0",
     "httpx>=0.27",
     "pyzmq>=27.1.0",

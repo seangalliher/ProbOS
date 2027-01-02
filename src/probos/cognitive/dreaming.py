@@ -19,6 +19,7 @@ from probos.cognitive.contradiction_detector import detect_contradictions
 from probos.cognitive.episode_clustering import cluster_episodes
 from probos.cognitive.similarity import jaccard_similarity, text_to_words  # AD-551
 from probos.cognitive.gap_predictor import predict_gaps, detect_gaps, map_gap_to_skill, trigger_qualification_if_needed
+from probos.cognitive.quiet_voices import episode_answers_invitation  # AD-1460
 from probos.cognitive.procedures import (
     extract_procedure_from_cluster,
     extract_chain_procedure,
@@ -98,8 +99,10 @@ def _outcome_evidence(episodes: list[Any]) -> list[Any]:
     promotion, gap detection) -- and not procedure evolution. The steps that keep
     memory keep it: decay, retrieval practice, activation and pruning, source
     attribution, relationship inference.
+
+    AD-1460 (#2343): the reply to an invitation in a group chat is left out too: being asked may earn a member nothing.
     """
-    return [ep for ep in episodes if not episode_ran_in_plan_mode(ep)]
+    return [ep for ep in episodes if not episode_ran_in_plan_mode(ep) and not episode_answers_invitation(ep)]
 
 
 class DreamingEngine:

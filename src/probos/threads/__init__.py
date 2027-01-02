@@ -634,6 +634,58 @@ class ChatThreadStore:
                 raise
         return transition
 
+    def agent_authors(self, thread_id: str) -> set[str]:
+        """AD-1460 (#2343): the agents that have a message in the thread, over all of its messages."""
+        with _closing_connection(self._connect) as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT author_id FROM chat_thread_messages WHERE thread_id = ? AND role = 'agent'",
+                (thread_id,),
+            ).fetchall()
+        return {row["author_id"] for row in rows}
+
+    def claim_invitations(self, thread_id: str, asked: int) -> bool:
+        """AD-1460 (#2343): take the one invitation round of a thread for ``asked`` members.
+
+        True for the first claim, which puts the number in ``metadata.invitations`` (no name). False when the thread had
+        its round, or is gone. A scoped read-modify-write under ``BEGIN IMMEDIATE``, like :meth:`set_meeting_active`.
+        """
+        with _closing_connection(self._connect) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute("SELECT metadata FROM chat_threads WHERE id = ?", (thread_id,)).fetchone()
+                existing: dict = {}
+                if row is not None and row["metadata"]:
+                    try:
+                        existing = json.loads(row["metadata"]) or {}
+                    except (json.JSONDecodeError, TypeError):
+                        existing = {}
+                if row is None or "invitations" in existing:
+                    conn.execute("ROLLBACK")
+                    return False
+                existing["invitations"] = asked
+                conn.execute(
+                    "UPDATE chat_threads SET metadata = ? WHERE id = ?", (json.dumps(existing), thread_id),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return True
+
+    def invitation_totals(self) -> dict[str, int]:
+        """AD-1460 (#2343): over the threads that are here now: ``threads`` that had an invitation round, members
+        ``asked`` in them, and invited replies ``added``. It names no thread and no member."""
+        with _closing_connection(self._connect) as conn:
+            threads, asked = conn.execute(
+                "SELECT COUNT(asked), COALESCE(SUM(asked), 0) FROM (SELECT CASE WHEN json_valid(metadata) "
+                "THEN json_extract(metadata, '$.invitations') END AS asked FROM chat_threads)"
+            ).fetchone()
+            added = conn.execute(
+                "SELECT COUNT(*) FROM chat_thread_messages WHERE role = 'agent' AND CASE WHEN json_valid(metadata) "
+                "THEN json_extract(metadata, '$.invited') END = 1"
+            ).fetchone()[0]
+        return {"threads": threads, "asked": asked, "added": added}
+
     def is_title_locked(self, thread_id: str) -> bool:
         """AD-794: True when ``metadata.title_locked`` is set.
 

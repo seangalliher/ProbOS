@@ -112,7 +112,7 @@ This is project policy, not legal advice.
 - Project: <https://github.com/executablebooks/markdown-it-py>
 - Author: Chris Sewell
 - License: MIT
-- Used by: `src/probos/cognitive/hidden_profile_probe.py` (`_own_lines`, its `commonmark` preset parser)
+- Used by: `src/probos/cognitive/hidden_profile_probe.py` (`_own_lines`, its `commonmark` preset parser) and `src/probos/cognitive/quiet_voices.py` (`_words`, the same preset; AD-1460)
 - Installed via `pyproject.toml` `[project.dependencies]`: `markdown-it-py>=2.2.0` (already installed as a required dependency of `rich`).
 
 ## meteorjson and meteorjson-orjson (BF-1037 S6, #2029)
